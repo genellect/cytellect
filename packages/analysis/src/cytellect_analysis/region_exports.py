@@ -437,6 +437,12 @@ def _recompute_statistics(report, config, result, dependencies=None, provenance=
         if provenance is None:
             raise ValueError("region_export_statistics_source_mismatch")
         with_mask_corrections(calculated, report, provenance)
+    if result.get("record") is not None:
+        from .experiment_comparison_result import with_record
+
+        if provenance is None:
+            raise ValueError("region_export_statistics_source_mismatch")
+        with_record(calculated, report, config, provenance)
     if set(result) - (set(calculated) | {"figure"}):
         raise ValueError("region_export_statistics_unrecognized_fields")
     return calculated

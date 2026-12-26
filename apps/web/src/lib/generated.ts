@@ -2231,6 +2231,26 @@ export interface components {
              */
             protocol_version: "4.0.0";
         };
+        /**
+         * ChangeSize
+         * @description The size of a difference as it is read: in ``percent`` of the second group, as how many ``times`` the second group (from
+         *     twofold on), in percentage ``points`` of a proportion, or ``plain`` in the unit of the values, where the second group is near
+         *     zero. ``low`` to ``high`` is its 95% interval, not adjusted for the number of comparisons: it leaves out "no change" exactly
+         *     when P < 0.05 before the adjustment. None without a P value, and for tests of ranks.
+         */
+        ChangeSize: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent" | "times" | "points" | "plain";
+            /** Value */
+            value: number;
+            /** Low */
+            low?: number | null;
+            /** High */
+            high?: number | null;
+        };
         /** ChannelAcquisition */
         ChannelAcquisition: {
             /** Exposure Ms */
@@ -2744,8 +2764,8 @@ export interface components {
         };
         /**
          * ComparedChange
-         * @description What changes from group b to group a, whether or not it is tested: the means of both over the values that are compared.
-         *     The figure can show others: a group can have further experiments, which another difference compares or none.
+         * @description What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and
+         *     ``mean_b`` are their plain means. The figure can show others: a group can have further experiments.
          */
         ComparedChange: {
             /** Group A */
@@ -2756,8 +2776,9 @@ export interface components {
             mean_a: number;
             /** Mean B */
             mean_b: number;
-            /** Percent Change */
-            percent_change: number | null;
+            change: components["schemas"]["ChangeSize"] | null;
+            /** Through */
+            through?: string[];
         };
         /**
          * ComparedDesign
@@ -2891,6 +2912,19 @@ export interface components {
             needed?: number | null;
             /** Fields */
             fields?: number | null;
+        };
+        /**
+         * ComparisonRecord
+         * @description What the saved analysis knows about how the compared values came about, for the legend and Methods.
+         */
+        ComparisonRecord: {
+            /** Left Out */
+            left_out: components["schemas"]["LeftOutUnit"][];
+            /** Corrected */
+            corrected: number;
+            /** Images */
+            images: number;
+            detector: components["schemas"]["NucleusDetector"] | null;
         };
         /**
          * CompartmentMissingConfirmation
@@ -3550,6 +3584,7 @@ export interface components {
             stratum?: components["schemas"]["StratumRecord"] | null;
             /** Changes */
             changes: components["schemas"]["ComparedChange"][];
+            record?: components["schemas"]["ComparisonRecord"] | null;
             p_value: components["schemas"]["PValueState"];
             /** Notes */
             notes: components["schemas"]["ComparisonNote"][];
@@ -4099,6 +4134,18 @@ export interface components {
             analysis_version?: string | null;
             /** Calculated At */
             calculated_at?: number | null;
+        };
+        /**
+         * LeftOutUnit
+         * @description An experiment (or animal) of which the researcher left images out, and how many of its images are compared.
+         */
+        LeftOutUnit: {
+            /** Unit */
+            unit: string;
+            /** Images */
+            images: number;
+            /** Kept */
+            kept: number;
         };
         /** LegacyParameters */
         LegacyParameters: {
@@ -4909,6 +4956,20 @@ export interface components {
             acquisition_saturation_fraction: number | null;
             /** Acquisition Saturation Missing Reason */
             acquisition_saturation_missing_reason: string | null;
+        };
+        /**
+         * NucleusDetector
+         * @description How StarDist outlined the nuclei; ``diameter_px``: the width of a nucleus in the copies that it saw, where they were sized.
+         */
+        NucleusDetector: {
+            /** Model */
+            model: string;
+            /** Versions */
+            versions: string[];
+            /** Stain */
+            stain: string;
+            /** Diameter Px */
+            diameter_px: number | null;
         };
         /** NucleusRow */
         NucleusRow: {
@@ -6047,8 +6108,6 @@ export interface components {
              * @constant
              */
             aggregation: "unit-mean-of-observations-v1";
-            /** Estimates */
-            estimates?: "comparison-estimates/1.0.0" | null;
         };
         /** RegionComparisonView */
         RegionComparisonView: {

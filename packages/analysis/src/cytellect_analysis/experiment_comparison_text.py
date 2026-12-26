@@ -1,8 +1,7 @@
 """The words of region comparison 3.0.0 on its figure, in its legend and in Methods (presentation only).
 
-Every number comes from the saved result: ``means`` and ``counts`` are what the figure draws, ``comparisons`` and
-``changes`` the differences, each with the means of both groups over the values that it compares. Where some experiments
-lack a group these are not the means drawn, and the text says so. It says what was done, never what should have been.
+Every number comes from the saved result: ``means`` and ``counts`` are what the figure draws, ``changes`` and ``comparisons`` the
+differences with their size as it is read (``change``). It says what was done, never what should have been.
 """
 from __future__ import annotations
 
@@ -18,20 +17,21 @@ from .group_comparison_contracts import metric_scale
 WORDS = {"run": ("experiment", "experiments", "Experiment"), "animal": ("animal", "animals", "Animal")}
 TESTS = {
     "welch-t": "Welch's t test", "paired-t": "paired t test", "mann-whitney-u": "Mann–Whitney U test", "wilcoxon": "Wilcoxon signed-rank test",
-    "anova-t": "one-way analysis of variance with t tests on its residual",
-    "block-anova-t": "analysis of variance with the {units} as blocks (randomised block design) and t tests on its residual",
+    "anova-t": "one-way analysis of variance and t tests", "block-anova-t": "analysis of variance with the {units} as blocks and t tests",
     "anova": "one-way analysis of variance", "block-anova": "analysis of variance with the {units} as blocks", "welch-anova": "Welch's analysis of variance",
     "kruskal-wallis": "Kruskal–Wallis test", "friedman": "Friedman test"}
+# The tests within experiments (or animals).
+WITHIN = frozenset({"paired-t", "wilcoxon", "block-anova-t", "block-anova", "friedman"})
+SCALES = {"log": "the logarithms of the values", "arcsine": "the arcsines of the square roots of the values", "plain": "the values"}
 VALUES = {
     "nucleus_count": "the mean number of nuclei per image", "nucleus_density_per_mm2": "all its nuclei divided by the whole area imaged",
     "positive_count": "the mean number of positive nuclei per image", "positive_fraction": "all its positive nuclei divided by all its nuclei that could be judged"}
 PER_IMAGE = ("nucleus_count", "positive_count")
 # Saved unit labels that say nothing beside a difference.
 UNITLESS = frozenset({"", "dimensionless", "count", "log2 ratio", "fraction of evaluable nuclei"})
-# How the groups were taken: the reasons for which a difference has no P value.
+# How the groups were taken: the reasons for which two are not compared.
 MOSTLY = ("storage_differs", "settings_differ", "pixel_sizes_differ")
-# The tests within experiments (or animals), by their saved names.
-WITHIN = frozenset({"paired-t", "wilcoxon", "block-anova-t", "block-anova", "friedman"})
+NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 MOST_NAMES = 8
 
 
@@ -45,7 +45,7 @@ def words(result: dict[str, Any]) -> tuple[str, str, str]:
 
 
 def number_of(count: int, result: dict[str, Any]) -> str:
-    return f"{count} {words(result)[0 if count == 1 else 1]}"
+    return f"{count} {words(result)[count != 1]}"
 
 
 def numbers(result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -61,10 +61,6 @@ def unit_value_words(result: dict[str, Any], nouns: str) -> str:
     return VALUES.get(result["metric"], f"the mean of all its {nouns}")
 
 
-def _test_name(name: str, result: dict[str, Any]) -> str:
-    return TESTS[name].format(units=words(result)[1])
-
-
 def _listed(names: Iterable[str], word: str = "and") -> str:
     names = list(names)
     if len(names) > MOST_NAMES:
@@ -72,108 +68,40 @@ def _listed(names: Iterable[str], word: str = "and") -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} {word} {names[-1]}"
 
 
-def _reasons(clauses: list[str]) -> str:
-    """Several clauses, which hold lists themselves."""
-    if len(clauses) > MOST_NAMES:
-        clauses = [*clauses[:MOST_NAMES - 1], f"{len(clauses) - MOST_NAMES + 1} more of these reasons hold"]
-    return "; and ".join(filter(None, ("; ".join(clauses[:-1]), clauses[-1])))
-
-
-def _sentence(clause: str) -> str:
+def _capital(text: str) -> str:
     """A clause as a sentence of its own; the name of a group keeps its letters."""
-    return clause[0].upper() + clause[1:] if clause.startswith(("the ", "in ", "fewer ")) else clause
+    return text[0].upper() + text[1:] if text.startswith(("the ", "in ", "outlines ", *(f"{number} " for number in NUMBERS))) else text
 
 
-# ---- Differences ----
-
-def _amount(value: float) -> str:
-    from .figure_annotations import _grouped, _signed_number
-
-    return _grouped(_signed_number(value))
+def _pair(row: dict[str, Any]) -> str:
+    return f"{row['group_a']} versus {row['group_b']}"
 
 
-def _percent(value: float) -> str:
-    return "0%" if abs(value) < .05 else signed(value, 0 if abs(value) >= 9.95 else 1) + "%"
+# ---- The size of a difference ----
+
+def _written(kind: str, value: float) -> str:
+    from .figure_annotations import _grouped, _number, _signed_number
+
+    if kind == "percent":
+        return "0%" if abs(value) < .05 else signed(value, 0 if abs(value) >= 9.95 else 1) + "%"
+    return _grouped((_number if kind == "times" else _signed_number)(value))
 
 
-def _times(value: float) -> str:
-    """A ratio with two digits, or all in front of the point."""
-    from .figure_annotations import _grouped, _number
-
-    return _grouped(_number(value))
-
-
-def _scaled(result: dict[str, Any], row: dict[str, Any], value: float) -> str:
-    """A difference in percent of the second group's mean where the values are amounts, in percentage points for a
-    proportion, else in the unit of the values (without the unit)."""
-    if row["percent_change"] is not None:
-        return _percent(100 * value / row["mean_b"])
-    return _amount(value * (100 if metric_scale(result["metric"]) == "fraction" else 1))
+def _size(result: dict[str, Any], row: dict[str, Any], *, figure: bool = False) -> str:
+    """A difference as it is read, with its interval where it has one."""
+    change, unit = row["change"], result.get("unit") or ""
+    kind, value = change["kind"], _written(change["kind"], change["value"])
+    behind = {"percent": "", "times": " times" if figure else " times as high", "points": " pp" if figure else " percentage points",
+              "plain": "" if figure or unit in UNITLESS else f" {unit}"}[kind]
+    interval = "" if change["low"] is None else f" (95% CI {_written(kind, change['low'])} to {_written(kind, change['high'])})"
+    return ("Δ = " if figure and kind == "plain" else "") + value + behind + interval
 
 
-def _unit(result: dict[str, Any], row: dict[str, Any]) -> tuple[str, str]:
-    """What stands behind a difference on the figure, and in a sentence."""
-    scale, unit = metric_scale(result["metric"]), result.get("unit") or ""
-    return (("", "") if row["percent_change"] is not None else (" pp", " percentage points") if scale == "fraction"
-            else (" log2", " log2 units") if scale == "log2" else ("", "" if unit in UNITLESS else f" {unit}"))
-
-
-def _ratio(result: dict[str, Any], values: Iterable[float]) -> list[str]:
-    """Differences of logarithms as what they are: ratios. Empty for other measures."""
-    return [_times(2 ** value) for value in values] if metric_scale(result["metric"]) == "log2" else []
-
-
-def _as_drawn(result: dict[str, Any], row: dict[str, Any]) -> tuple[bool, bool, bool]:
-    """Whether the figure shows the second mean of a difference, whether it shows the difference, and whether its two lines
-    stand the other way round: a group can have further experiments, which another difference compares."""
+def _turned(result: dict[str, Any], row: dict[str, Any]) -> bool:
+    """Whether the lines of two groups in the figure stand the other way round than their difference."""
     drawn = {own["condition"]: own["mean"] for own in result["means"]}
-    first, second = drawn[row["group_a"]], drawn[row["group_b"]]
-    rounding, value = 1e-9 * max(map(abs, (first, second, row["mean_a"], row["mean_b"]))), row["mean_a"] - row["mean_b"]
-    same = abs(first - second - value) <= rounding
-    return abs(second - row["mean_b"]) <= rounding, same, not same and (first - second) * value < 0
-
-
-def _base(result: dict[str, Any], row: dict[str, Any]) -> str:
-    """The mean that a percentage is of."""
-    return f"the mean of {row['group_b']}" + ("" if _as_drawn(result, row)[0] else f" in the {words(result)[1]} compared")
-
-
-def change(result: dict[str, Any], row: dict[str, Any], *, written: bool = False) -> str:
-    """What changes from the second group to the first, over the values that are compared; ``written``: in a sentence."""
-    value = row["mean_a"] - row["mean_b"]
-    ratio = _ratio(result, [value]) if written else []
-    return (_scaled(result, row, value) + _unit(result, row)[written] + (f", a ratio of {ratio[0]}" if ratio else "")
-            + (f" of {_base(result, row)}" if written and row["percent_change"] is not None and not _as_drawn(result, row)[0] else ""))
-
-
-def described(result: dict[str, Any], row: dict[str, Any]) -> str:
-    """A difference in a sentence, named for what it is: that of the means in the figure, or that within the experiments."""
-    return f"difference {'of the means' if _as_drawn(result, row)[1] else f'within the {words(result)[1]}'} {change(result, row, written=True)}"
-
-
-def effect(result: dict[str, Any], row: dict[str, Any]) -> tuple[str, str]:
-    """The difference of a tested pair, on the figure and in the legend: with its interval, or, for a test of ranks, as the
-    difference of the means."""
-    if row.get("estimate") is None:
-        return change(result, row), described(result, row)
-    values = [row[key] for key in ("estimate", "ci_low", "ci_high")]
-    middle, low, high = (_scaled(result, row, value) for value in values)
-    short, unit = _unit(result, row)
-    if row["percent_change"] is not None:
-        return f"{middle} (95% CI {low} to {high})", f"difference of {middle} (95% CI {low} to {high}, both relative to {_base(result, row)})"
-    ratio = _ratio(result, values)
-    return (f"Δ = {middle}{short} (95% CI {low} to {high})",
-            f"difference of {middle}{unit} (95% CI {low} to {high})" + (f", a ratio of {ratio[0]} (95% CI {ratio[1]} to {ratio[2]})" if ratio else ""))
-
-
-def _direction(row: dict[str, Any]) -> int:
-    """1 where the first group is higher, −1 where it is lower, 0 where the ranks and the means disagree."""
-    value = row["estimate"] if row.get("estimate") is not None else row["mean_a"] - row["mean_b"]
-    sign = (value > 0) - (value < 0)
-    if row.get("estimate") is not None:
-        return sign
-    ranks = (row.get("effect") or 0) - (.5 if "superiority" in (row.get("effect_name") or "") else 0)
-    return sign if ranks * sign > 0 else 0
+    apart = drawn[row["group_a"]] - drawn[row["group_b"]]
+    return apart * (row["change"]["value"] - (row["change"]["kind"] == "times")) < 0 and abs(apart) > 1e-9 * max(map(abs, drawn.values()))
 
 
 def headline(result: dict[str, Any], title: str) -> str | None:
@@ -181,231 +109,147 @@ def headline(result: dict[str, Any], title: str) -> str | None:
     if len(result["spec"]["conditions"]) != 2 or len(result["comparisons"]) != 1:
         return None
     row = result["comparisons"][0]
-    a, b, ranks = row["group_a"], row["group_b"], row.get("estimate") is None
-    if not (row["p_value"] < .05 if ranks else row["ci_low"] > 0 or row["ci_high"] < 0):
+    a, b, change = row["group_a"], row["group_b"], row["change"]
+    if row["p_value"] >= .05:
         return f"{title} did not differ clearly between {a} and {b}"
-    if not (direction := _direction(row)):
+    if change["kind"] == "times":
+        return f"{title} was about {_written('times', change['value'])} times as large with {a} as with {b}"
+    ranks = (row.get("effect") or 0) - (.5 if "superiority" in (row.get("effect_name") or "") else 0)
+    if not change["value"] or row["estimate"] is None and ranks * change["value"] <= 0:
         return f"{title} differed between {a} and {b}"
-    higher, size = "higher" if direction > 0 else "lower", ""
-    if not ranks:
-        logarithms = metric_scale(result["metric"]) == "log2"
-        ratio = 2 ** row["estimate"] if logarithms else row["mean_a"] / row["mean_b"] if row["percent_change"] is not None else None
-        if ratio is not None and ratio >= 2:
-            return f"{title} was about {_times(ratio)} times as large with {a} as with {b}"
-        size = f"about {(change(result, row, written=True) if ratio is None else _percent(100 * (ratio - 1))).lstrip('+−')} "
-    return f"{title} was {size}{higher} with {a} than with {b}"
+    size = _size(result, {"change": {**change, "value": abs(change["value"]), "low": None}}).lstrip("+")
+    return f"{title} was about {size} {'higher' if change['value'] > 0 else 'lower'} with {a} than with {b}"
 
 
 # ---- What was not compared, and why ----
 
-def _how_taken(result: dict[str, Any], codes: Iterable[str], *, untested: bool = False) -> list[str]:
-    """What the files record about groups that were taken differently, a clause for each fact. It holds for each of its
-    groups against each of the others. ``untested``: also that no P value compares them, for groups mostly taken differently."""
-    clauses, area = [], result["metric"] in PER_IMAGE
+def _how_taken(result: dict[str, Any], codes: Iterable[str]) -> list[str]:
+    """What the files record about groups that were taken differently, a clause for each fact."""
+    clauses, size = [], "area" if result["metric"] in PER_IMAGE else "pixel size"
     for item in result["acquisition"].get("differences", []):
-        code, own, others, units = item["code"], item["conditions"], item["others"], item["units"]
-        if code not in codes:
-            continue
-        few = len(others) < 4
-        who, whom, was = _listed(own), _listed(others) if few else f"{others[0]} and {len(others) - 1} other groups", "was" if len(own) == 1 else "were"
-        inside, size = f"in {_listed(units)} " if units else "", "area" if area else "pixel size"
-        settings, sizes = "settings of the microscope", f"{inside}the images of {who} do not all have the same {size} as those of {whom}"
-        partly = f"{inside}the images of {who} were not all taken with the same {settings} as those of {whom}"
-        clause = {
-            "storage_differs": f"the images of {who} are not all stored with the same number of bits as those of {whom}",
-            "settings_differ": f"{who} {was} mostly imaged with other {settings} than {whom}",
-            "settings_differ_in_units": partly, "settings_differ_in_part": partly,
-            "pixel_sizes_differ": f"the images of {who} mostly have another {size} than those of {whom}",
-            "pixel_sizes_differ_in_part": sizes,
-            "days_differ": f"{who} {was} imaged on other days than {whom}",
-            "not_recorded": f"the image files of {who} record no {settings if item.get('of') == 'settings_differ' else 'pixel size'}, those of {whom} do"}[code]
-        if untested:
-            clause += f"; no P value compares {_listed(own, 'or')} with {_listed(others, 'or') if few else f'{others[0]} or the {len(others) - 1} other groups'}"
-        clauses.append(clause)
+        if item["code"] in codes:
+            who, whom, settings = _listed(item["conditions"]), _listed(item["others"]), "settings of the microscope"
+            inside = f"in {_listed(item['units'])} " if item["units"] else ""
+            partly = f"{inside}not all images of {who} were taken with the same {settings} as those of {whom}"
+            was = "was" if len(item["conditions"]) == 1 else "were"
+            clauses.append({
+                "storage_differs": f"the images of {who} are not all stored with the same number of bits as those of {whom}",
+                "settings_differ": f"{who} {was} mostly imaged with other {settings} than {whom}",
+                "settings_differ_in_units": partly, "settings_differ_in_part": partly,
+                "pixel_sizes_differ": f"the images of {who} mostly have another {size} than those of {whom}",
+                "pixel_sizes_differ_in_part": f"{inside}not all images of {who} have the same {size} as those of {whom}",
+                "days_differ": f"{who} {was} imaged on other days than {whom}",
+                "not_recorded": f"the image files of {who} record no {settings if item.get('of') == 'settings_differ' else 'pixel size'}, those of {whom} do"}[item["code"]])
     return clauses
 
 
-def _untested(result: dict[str, Any], reason: str) -> list[str]:
-    return [f"{row['group_a']} and {row['group_b']}" for row in result["method_settings"]["untested"] if row["reason"] == reason]
+def _untested(result: dict[str, Any]) -> list[str]:
+    """Why single differences have no P value, a clause for each reason but the settings; the groups with too few first."""
+    one, several, _ = words(result)
+    settings, reasons = result["method_settings"], defaultdict[str, list[str]](list)
+    for row in settings["untested"]:
+        reasons[row["reason"]].append(_pair(row))
+    lacking = [f"{item['condition']} has {number_of(item['units'], result)}" for item in settings["left_out"]]
+    return [*([f"{_listed(lacking)}, and a P value needs {result['spec']['p_from']}"] if lacking else []),
+            *([f"too few {several} hold both groups ({_listed(reasons['units_needed'])})"] if reasons["units_needed"] else []),
+            *([f"the values, or the changes, are the same in every {one} ({_listed(reasons['no_variation'])})"] if reasons["no_variation"] else [])]
 
 
 def why_untested(result: dict[str, Any]) -> str:
     """Why nothing has a P value: every reason that there is."""
     one, several, _ = words(result)
-    single = f"no group holds more than one {one}"
-    simple = {"one_group": "there is one group", "one_unit": single, "none_chosen": "no groups were chosen to be compared"}
-    if (reason := result["p_value"]["reason"]) in simple:
+    reason, codes = result["p_value"]["reason"], {note["code"]: note for note in result["notes"]}
+    simple = {"one_group": "there is one group", "none_chosen": "no groups were chosen to be compared"}
+    if reason in simple:
         return simple[reason]
-    least, few = result["spec"]["p_from"], [item["condition"] for item in result["method_settings"]["left_out"]]
-    clauses = [single] if any(note["code"] == "one_unit" for note in result["notes"]) else [
-        f"{_listed(few)} {'holds' if len(few) == 1 else 'hold'} fewer than {least} {several}"] if few else []
-    clauses += [f"fewer than {least} {several} hold both {pair}" for pair in _untested(result, "units_needed")]
-    clauses += _how_taken(result, MOSTLY)
-    if reason == "no_variation" or _untested(result, "no_variation"):
-        flat = [group for note in result["notes"] if note["code"] == reason == "no_variation" for group in note["conditions"]]
-        clauses.append(f"the values{f' of {_listed(flat)}' if flat else ', or the changes,'} are the same in every {one}")
-    return _reasons(clauses or [f"fewer than {least} {several} hold all groups" if reason == "units_needed" else
-                               f"some groups were mostly taken differently in the {several} that hold all of them"])
+    single = [f"no group holds more than one {one}"] if "one_unit" in codes else _untested(result)
+    flat = codes.get("no_variation", {}).get("conditions")
+    return "; and ".join([*single, *_how_taken(result, MOSTLY)]) or (
+        f"the values{f' of {_listed(flat)}' if flat else ', or the changes,'} are the same in every {one}" if reason == "no_variation"
+        else f"fewer than {result['spec']['p_from']} {several} hold all groups")
 
 
-def _without_test(result: dict[str, Any]) -> list[str]:
-    """The differences that have no P value beside others that do, and why; and how such groups were taken."""
-    one, several, _ = words(result)
-    reasons: dict[str, list[str]] = defaultdict(list)
-    for row in result["method_settings"]["untested"]:
-        reasons[row["reason"]].append(f"{row['group_a']} versus {row['group_b']}")
-    why = {"no_variation": f"the values, or the changes, are the same in every {one}", "units_needed": f"too few {several} hold both"}
-    return [*(f"No P value for {_listed(rows)}, because {why[reason]}" for reason, rows in reasons.items()),
-            *map(_sentence, _how_taken(result, MOSTLY, untested=True))]
+def _pale(result: dict[str, Any]) -> list[str]:
+    """The experiments that are drawn and that no comparison rests on, and why."""
+    from .publication_figure import natural_order
 
-
-def _overall(result: dict[str, Any]) -> str:
-    groups = result["omnibus"]["conditions"]
-    return "All groups together" if len(groups) == len(result["spec"]["conditions"]) else f"{_listed(groups)} together"
-
-
-def _held(result: dict[str, Any]) -> dict[str, set[str]]:
-    """The groups that have a value in every experiment (or animal) that can hold several."""
-    held: dict[str, set[str]] = defaultdict(set)
-    for unit in result["unit_summary"]:
-        if unit["pair"] is not None:
-            held[unit["pair"]].add(unit["condition"])
-    return held
-
-
-def _whole(result: dict[str, Any], test: str, groups: Iterable[str], sizes: Iterable[int]) -> bool:
-    """Whether a test used the experiments that hold all of its groups, and only these."""
-    groups = set(groups)
-    return test in WITHIN and {*sizes} == {sum(own >= groups for own in _held(result).values())}
-
-
-def _overall_n(result: dict[str, Any]) -> str:
-    """How many experiments the test of all groups used, where the groups have more."""
-    groups, sizes, own = result["omnibus"]["conditions"], result["omnibus"]["group_sizes"], {row["condition"]: row["experimental_units"] for row in result["counts"]}
-    if [own[group] for group in groups] == sizes:
-        return ""
-    return (f"n = {number_of(sizes[0], result)} that {'holds' if sizes[0] == 1 else 'hold'} all of them" if _whole(result, result["spec"]["omnibus"], groups, sizes)
-            else f"n = {_listed(map(str, sizes))}")
-
-
-def _pair_n(result: dict[str, Any], row: dict[str, Any]) -> str:
-    """How many experiments a difference was tested on, where its groups have more."""
-    own, groups, sizes = {count["condition"]: count["experimental_units"] for count in result["counts"]}, (row["group_a"], row["group_b"]), (row["n_a"], row["n_b"])
-    if tuple(own[group] for group in groups) == sizes:
-        return ""
-    return f"n = {number_of(sizes[0], result)} that hold both" if _whole(result, row["test"], groups, sizes) else f"n = {sizes[0]} and {sizes[1]}"
-
-
-def _aside(result: dict[str, Any]) -> list[str]:
-    """The experiments that are drawn and say nothing about a difference, and why."""
-    one, tested = words(result)[0], defaultdict[str, set[str]](set)  # the groups that every group is tested against
-    omnibus = result["omnibus"]
-    for groups in [*([row["group_a"], row["group_b"]] for row in result["comparisons"]), *([omnibus["conditions"]] if omnibus else [])]:
-        for group in groups:
-            tested[group] |= {*groups} - {group}
-    held, reasons = _held(result), defaultdict[tuple[bool, bool], list[str]](list)
-    for row in sorted(result["unit_summary"], key=lambda row: result["spec"]["conditions"].index(row["condition"])):
+    own: dict[str, list[str]] = defaultdict(list)
+    for row in result["unit_summary"]:
         if not row["compared"]:
-            group = row["condition"]
-            others = held.get(row["pair"], set()) - {group}
-            reasons[group in tested, bool(others & tested[group] if group in tested else others)].append(f"{row['experimental_unit']} ({group})")
-    return [f"Drawn pale and not part of the {'test' if test else 'mean'}, because {'not every' if some else 'no'} group {'tested against' if test else 'compared with'} "
-            f"{'it' if len(own) == 1 else 'them'} has a value in the same {one}: {_listed(own)}" for (test, some), own in reasons.items()]
+            own[row["condition"]].append(row["experimental_unit"])
+    told = "; ".join(f"{_listed(natural_order(own[group]))} ({group})" for group in result["spec"]["conditions"] if group in own)
+    return [f"Drawn pale and not compared, because no group that they are compared with has a value in the same {words(result)[0]}: {told}"] if own else []
 
 
-def _within(result: dict[str, Any]) -> list[str]:
-    """That tested differences are not those between the means drawn, and which of them these show the other way round."""
-    several, ways, held = words(result)[1], _ways(result), _held(result)
-    rows = {f"{row['group_a']} versus {row['group_b']}": row for row in result["comparisons"]}
-    other = [name for name, row in rows.items() if not _as_drawn(result, row)[1]]
-    if not other:
+# ---- The tests ----
+
+def _spreads(result: dict[str, Any]) -> set[tuple[str, ...]]:
+    """The sets of groups whose common spread the t tests rest on."""
+    return {tuple(row["method_settings"]["residual_groups"]) for row in result["comparisons"] if row["test"].endswith("anova-t")}
+
+
+def _tests(result: dict[str, Any]) -> list[str]:
+    """The names of the tests, whose spread they rest on, and the scale; with their differences, where there are several."""
+    rows, everybody, spreads = result["comparisons"], {row["condition"] for row in result["means"]}, _spreads(result)
+    told: dict[str, list[str]] = defaultdict(list)
+    for row in rows or [{**result["omnibus"], "test": result["spec"]["omnibus"], "group_a": "", "group_b": ""}]:
+        settings = row["method_settings"]
+        spread = {*settings.get("residual_groups", ())} if "anova" in row["test"] else set()
+        whose = "all groups" if spread == everybody else _listed(settings["residual_groups"]) if len(spreads) < 2 else "the groups within a factor of ten of both"
+        told[TESTS[row["test"]].format(units=words(result)[1]) + (f" with the common spread of {whose}," if spread else "")
+             + ("" if row["test"] == "mann-whitney-u" else f" on {SCALES[settings['scale']]}")].append(_pair(row))
+    return [*told] if len(told) == 1 else [f"{name} ({_listed(own)})" for name, own in told.items()]
+
+
+def _behind(result: dict[str, Any], row: dict[str, Any]) -> str:
+    """The experiments that a difference rests on, where these are not all of both groups."""
+    if row["through"]:
+        return f"compared through {_listed(row['through'])}, because too few {words(result)[1]} hold both"
+    counts = {own["condition"]: own["experimental_units"] for own in result["counts"]}
+    if (counts[row["group_a"]], counts[row["group_b"]]) == (row["n_a"], row["n_b"]):
+        return ""
+    return f"n = {number_of(row['n_a'], result)} that hold both" if row["test"] in WITHIN else f"n = {row['n_a']} and {row['n_b']}"
+
+
+def _overall(result: dict[str, Any]) -> list[str]:
+    if not (omnibus := result["omnibus"]):
         return []
-    one, both = len(other) == 1, all(ways[name] == "all" for name in other)
-    sentences = [f"The difference{'' if one else 's'}{'' if len(other) == len(rows) else f' of {_listed(other)}'} {'is that' if one else 'are those'} within the {several}"
-                 f"{' that hold both groups' if both else ''}, not {'that' if one else 'those'} between the means shown"]
-    for name in other:
-        a, b, higher = rows[name]["group_a"], rows[name]["group_b"], rows[name]["mean_a"] > rows[name]["mean_b"]
-        if _as_drawn(result, rows[name])[2]:
-            further = [f"{group} also has {several} without {lacking}" for group, lacking in ((b, a), (a, b))
-                       if any(unit["condition"] == group and unit["compared"] and lacking not in held.get(unit["pair"], set()) for unit in result["unit_summary"])]
-            sentences.append(f"Within the {several}{' that hold both' if ways[name] == 'all' else ''}, {a} is {'higher' if higher else 'lower'} than {b}, although its mean "
-                             f"in the figure is {'lower' if higher else 'higher'}: {' and '.join(further)}")
-    return sentences
+    groups, name = omnibus["conditions"], result["spec"]["omnibus"]
+    told = "" if any(row["test"] == name + "-t" for row in result["comparisons"]) else f" ({TESTS[name].format(units=words(result)[1])})"
+    return [f"{'All groups' if len(groups) == len(result['spec']['conditions']) else _listed(groups)} together: {p_text(omnibus['p_value'])}{told}"]
 
 
-def _tested_groups(result: dict[str, Any]) -> list[str]:
-    tested = {row["condition"] for row in result["unit_summary"] if row["tested"]}
-    return [group for group in result["spec"]["conditions"] if group in tested]
-
-
-def _ways(result: dict[str, Any]) -> dict[str, str]:
-    """How every test compared its groups: as "independent", within the experiments that hold "all" of its groups, or within
-    experiments as "blocks", of which some lack a group and count for those that they hold."""
-    tests = [(f"{row['group_a']} versus {row['group_b']}", row, row["test"], (row["group_a"], row["group_b"]), (row["n_a"], row["n_b"])) for row in result["comparisons"]]
-    if omnibus := result["omnibus"]:
-        tests.append(("", omnibus, result["spec"]["omnibus"], tuple(omnibus["conditions"]), tuple(omnibus["group_sizes"])))
-    # The differences that rest on one residual are those of one calculation.
-    lacking = [row["method_settings"].get("residual_groups") for _, row, test, groups, sizes in tests if test in WITHIN and not _whole(result, test, groups, sizes)]
-    return {name: "independent" if test not in WITHIN else "blocks" if row["method_settings"].get("residual_groups") in lacking else "all" for name, row, test, _, _ in tests}
-
-
-def _residuals(result: dict[str, Any]) -> list[str]:
-    """Whose spread a common residual holds, where these are not just the groups with a P value."""
-    found: dict[tuple[str, ...], list[str]] = defaultdict(list)
-    for name, row in [*((f"{row['group_a']} versus {row['group_b']}", row) for row in result["comparisons"]), *([("all groups together", result["omnibus"])] if result["omnibus"] else [])]:
-        if "residual_groups" in row["method_settings"]:
-            found[tuple(row["method_settings"]["residual_groups"])].append(name)
-    if len(found) == 1:
-        return [f"The residual is that of {_listed(groups)}" for groups in found if list(groups) != _tested_groups(result)]
-    return [f"The residual of {_listed(names)} is that of {_listed(groups)}" for groups, names in found.items()]
-
-
-def _tests(result: dict[str, Any]) -> str:
-    """The names of the tests; with the differences that they belong to, where there are several."""
-    rows: dict[str, list[str]] = defaultdict(list)
-    for row in result["comparisons"]:
-        rows[row["test"]].append(f"{row['group_a']} versus {row['group_b']}")
-    if not rows:
-        return _test_name(result["spec"]["omnibus"], result)
-    return _test_name(next(iter(rows)), result) if len(rows) == 1 else " and ".join(f"{_test_name(test, result)} ({_listed(own)})" for test, own in rows.items())
-
-
-def _lacking(result: dict[str, Any]) -> str:
-    return ", ".join(f"{item['condition']} ({number_of(item['units'], result)})" for item in result["method_settings"]["left_out"])
+def _turns(result: dict[str, Any]) -> list[str]:
+    return [f"In the figure the means of {row['group_a']} and {row['group_b']} stand the other way round, because the two also have values in different {words(result)[1]}"
+            for row in result["comparisons"] if _turned(result, row)]
 
 
 def test_annotations(result: dict[str, Any], order: list[str], mode: str):
     """What stands above the groups, and the sentences of the legend about the tests."""
     from .figure_annotations import Annotations, Bracket
 
-    notes, spec, rows = Annotations(), result["spec"], result["comparisons"]
-    if not result["p_value"]["shown"]:
-        for row in result["changes"]:
-            told = f"{row['group_a']} versus {row['group_b']}: {described(result, row)}"
-            notes.brackets.append(Bracket(row["group_b"], row["group_a"], [change(result, row)], told))
-            notes.legend.append(told)
-        notes.legend += [f"No P value is given because {why_untested(result)}", *_aside(result)]
-    else:
-        adjusted = len(rows) > 1
-        for row in rows:
+    notes, rows, adjusted = Annotations(), result["comparisons"], len(result["comparisons"]) > 1
+    for row in rows if result["p_value"]["shown"] else [row for row in result["changes"] if row["change"]]:
+        sentence, short = _size(result, row), _size(result, row, figure=True)
+        if "p_value" in row:
             p = row["p_holm"] if adjusted else row["p_value"]
-            shown, sentence = effect(result, row)
-            lines = [text for text in (shown if len(rows) == 1 and mode != "stars" else None, p_stars(p) if mode == "stars" else p_text(p)) if text]
-            if _as_drawn(result, row)[2]:
-                # The two lines stand the other way round: the P value never stands there without the direction of its difference.
-                lines = [f"{change(result, row)}, {lines[-1]}"]
-            legend = f"{row['group_a']} versus {row['group_b']}: " + "; ".join(part for part in (sentence, p_text(p), _pair_n(result, row)) if part)
-            notes.brackets.append(Bracket(row["group_b"], row["group_a"], lines, legend))
-            notes.legend.append(legend)
-        notes.legend.append(f"Test{'s' if len({row['test'] for row in rows}) > 1 else ''}: {_tests(result)}, on the values of the {words(result)[1]}"
-                            + ("; P values adjusted for the number of comparisons (Holm)" if adjusted else ""))
-        if result["omnibus"]:
-            named = "" if rows and all(row["test"].removesuffix("-t") == spec["omnibus"] for row in rows) else _test_name(spec["omnibus"], result)
-            detail = ", ".join(part for part in (named, _overall_n(result)) if part)
-            notes.legend.append(f"{_overall(result)}: {p_text(result['omnibus']['p_value'])}" + (f" ({detail})" if detail else ""))
-        notes.legend += [*_within(result), *_residuals(result), *_without_test(result), *_aside(result)]
-        if lacking := _lacking(result):
-            notes.legend.append(f"Not tested, because of too few {words(result)[1]}: {lacking}")
+            lines = [(p_stars(p) if mode == "stars" else p_text(p)) or ""]
+            if len(rows) == 1 and mode != "stars":
+                lines.insert(0, short)
+            elif _turned(result, row):
+                # The two lines stand the other way round: the P value never stands there without the size.
+                lines = [f"{short.split(' (95%')[0]}, {lines[0]}"]
+            sentence = "; ".join(filter(None, (sentence, p_text(p), _behind(result, row))))
+        else:
+            lines = [short]
+        notes.brackets.append(Bracket(row["group_b"], row["group_a"], lines, f"{_pair(row)}: {sentence}"))
+        notes.legend.append(notes.brackets[-1].legend)
+    if not result["p_value"]["shown"]:
+        notes.legend += [f"No P value is given because {why_untested(result)}", *_pale(result)]
+    else:
+        notes.legend.append(f"Test{'s' if len(tests := _tests(result)) > 1 else ''}: {'; '.join(tests)}"
+                            + ("; P values adjusted for the number of comparisons (Holm), confidence intervals not adjusted" if adjusted else ""))
+        notes.legend += [*_overall(result), *_turns(result), *(f"Without a P value, because {clause}" for clause in (*_untested(result), *_how_taken(result, MOSTLY))), *_pale(result)]
         if mode == "stars":
             notes.legend.append("* P < 0.05, ** P < 0.01, *** P < 0.001; n.s., P ≥ 0.05")
     # Four or more differences are listed in the legend and the table.
@@ -413,8 +257,10 @@ def test_annotations(result: dict[str, Any], order: list[str], mode: str):
     return notes
 
 
+# ---- What the figure does not show, and how it came about ----
+
 def left_out(result: dict[str, Any], nouns: str) -> list[str]:
-    """What the figure does not show, beside missing values and excluded experiments."""
+    """What the figure does not show, beside missing values and images that the researcher left out."""
     one, found = words(result)[0], []
     if cut := result["selection"].get("cut_by_image_edge", 0):
         found.append(f"{cut:,} {nouns} cut by the edge of an image")
@@ -425,82 +271,110 @@ def left_out(result: dict[str, Any], nouns: str) -> list[str]:
     return found
 
 
+def _count(number: int, one: str, several: str) -> str:
+    return f"{NUMBERS[number] if number < len(NUMBERS) else f'{number:,}'} {one if number == 1 else several}"
+
+
+def by_hand(result: dict[str, Any], *, always: bool = False) -> list[str]:
+    """What the researcher left out and corrected, from the saved record; ``always``: also that there was nothing."""
+    if not (record := result.get("record")):
+        return []
+    one, several, _ = words(result)
+    whole, part = ([own for own in record["left_out"] if bool(own["kept"]) == kept] for kept in (False, True))
+    names = [f"{own['unit']}, {own['images']} image{'' if own['images'] == 1 else 's'}" for own in whole]
+    told = [f"{_count(len(whole), one, several)} ({'; '.join(names)}) {'was' if len(whole) == 1 else 'were'} left out by the researcher"] if whole else []
+    if images := sum(own["images"] for own in part):
+        told.append(f"{_count(images, 'image', 'images')} of {_listed(own['unit'] for own in part)} {'was' if images == 1 else 'were'} left out by the researcher")
+    if record["corrected"]:
+        told.append(f"outlines were corrected by hand in {record['corrected']} of {record['images']} images")
+    return [_capital("; ".join(told))] if told and (always or whole or part) else ["No image was left out by the researcher, and no outline was corrected by hand"] if always else []
+
+
 def acquisition_sentences(result: dict[str, Any]) -> list[str]:
-    """How the images shown were taken, beside the reasons why something has no P value."""
+    """How the images shown were taken, beside the reasons why something has no P value, and what the researcher left out."""
     codes = ("settings_differ_in_units", "settings_differ_in_part", "pixel_sizes_differ_in_part", "days_differ", "not_recorded")
     # Where nothing is tested for another reason, no sentence about the tests has said that groups were mostly taken differently.
-    unsaid = MOSTLY if not result["p_value"]["shown"] and result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
-    sentences = [f"{_sentence(clause)}." for clause in _how_taken(result, (*unsaid, *codes))]
+    unsaid = MOSTLY if result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
+    sentences = [f"{_capital(clause)}." for clause in _how_taken(result, (*unsaid, *codes))]
     saturated, images = result["selection"].get("saturated_observations", 0), result["selection"].get("saturated_fields", 0)
     if saturated:
         sentences.append(f"In {saturated:,} of the cells shown ({images} image{'' if images == 1 else 's'}) some pixels had reached the upper limit of the camera or the file.")
-    return sentences
+    return sentences + [f"{sentence}." for sentence in by_hand(result)]
+
+
+def _detected(result: dict[str, Any]) -> str:
+    """How the nuclei were found, in a sentence for a paper; empty where another way than StarDist found the regions."""
+    if not (own := (result.get("record") or {}).get("detector")):
+        return ""
+    version = f"version {_listed(own['versions'])} for Fiji, " if own["versions"] else ""
+    sized = f", on copies reduced so that a nucleus is about {own['diameter_px']} pixels wide" if own["diameter_px"] else ""
+    return f"Nuclei were outlined with StarDist ({version}model “{own['model']}”) in the {own['stain']} channel{sized}; all values were measured in the original pixels."
 
 
 def methods(result: dict[str, Any], sources: list[str]) -> str:
-    """The Methods document; ``sources`` are the sentences about what was measured and how, shared with earlier versions."""
+    """The Methods document: first the sentences for a paper, then the protocol. ``sources`` are the sentences about what was
+    measured and how, shared with earlier versions."""
     from .figure_annotations import _number
 
-    spec, (one, several, _) = result["spec"], words(result)
-    lines = ["# Cytellect common-statistics Methods", "", "Review this saved-settings draft before publication.",
-             "Methods template: cytellect-common-statistics-methods 1.0.0.",
+    spec, one, rows, omnibus = result["spec"], words(result)[0], result["comparisons"], result["omnibus"]
+    n = _listed(f"{row['experimental_units']} for {row['condition']}" for row in numbers(result))
+    paper = [_detected(result), *(f"{sentence}." for sentence in by_hand(result, always=True)),
+             f"For each {one} and group one value was calculated from all its cells together: {unit_value_words(result, 'cells')}. n is the number of "
+             f"{'independent experiments' if spec['unit'] == 'run' else 'animals'} ({n}); cells and images were not treated as independent replicates."]
+    if result["p_value"]["shown"]:
+        paper.append(f"The groups were compared {_way(result)} ({'; '.join(_tests(result))})"
+                     + ("; P values were adjusted for the number of comparisons (Holm), confidence intervals were not." if len(rows) > 1 else "."))
+    else:
+        paper.append(f"No hypothesis test was calculated because {why_untested(result)}.")
+    lines = ["# Methods", "", " ".join(filter(None, paper)), "", "## Protocol", "", "This part records the calculation; the sentences above are for the paper.",
              f"Source revision: {result['revision_id']}; fingerprint: {result['source_fingerprint']}.",
-             f"Comparison {result['region_comparison_version']}; inference core: {result['inference_version']}.",
-             f"The unit of comparison was the {'independent experiment' if spec['unit'] == 'run' else 'animal'}. For each {one} and group one value was "
-             f"calculated from all its cells together: {unit_value_words(result, 'cells')}. Cells and images were not treated as independent replicates.",
+             f"Comparison {result['region_comparison_version']}; inference core: {result['inference_version']}; template: cytellect-common-statistics-methods 1.0.0.",
              "Groups: " + ", ".join(f"{row['condition']} ({number_of(row['experimental_units'], result)}, {row['selected_fields']} images, {row['observations']:,} observations)"
-                                    for row in numbers(result)) + "."]
-    lines += sources
+                                    for row in numbers(result)) + ".", *sources]
     if missing := left_out(result, "cells"):
         lines.append(f"Not used: {'; '.join(missing)}." + (" The size and the total brightness of a cell cut by the edge would be too small."
                                                             if result["selection"].get("cut_by_image_edge") else ""))
-    lines += acquisition_sentences(result)
+    lines += [sentence for sentence in acquisition_sentences(result) if sentence.rstrip(".") not in by_hand(result)]
+    lines += [f"{sentence}." for sentence in (*_turns(result), *_pale(result))]
     if not result["p_value"]["shown"]:
-        lines.append(f"No hypothesis test was calculated because {why_untested(result)}.")
-        lines += [f"{row['group_a']} versus {row['group_b']}: {described(result, row)}." for row in result["changes"]]
-        return "\n\n".join([*lines, *(f"{sentence}." for sentence in _aside(result))]) + "\n"
-    lines += [f"{sentence}." for sentence in [_compared(result), *_within(result), *_aside(result)]]
-    lines.append(f"The values of the {several} were compared by {_tests(result)}. " + (
-        f"The test follows from the number of groups and from whether the {several} hold several of them; neither the values nor a P value chose it."
-        if spec["method"] == "automatic" else
-        "The researcher chose " + ("tests with a spread of its own for every group." if spec["method"] == "separate-variance" else "tests of ranks.")))
-    lines += [f"{sentence}." for sentence in _residuals(result)]
-    tested = _tested_groups(result)
-    if spec["p_from"] == 2 and any(row["experimental_units"] == 2 for row in result["counts"] if row["condition"] in tested):
-        lines.append(f"P values were asked for from two {several} per group; with two, only very large differences are found.")
-    omnibus = result["omnibus"]
+        return "\n\n".join([*lines, *(f"{_pair(row)}: {_size(result, row)}." for row in result["changes"] if row["change"])]) + "\n"
+    lines.append(_how(result))
     if omnibus:
         settings = omnibus["method_settings"]
         freedom = settings.get("degrees_of_freedom_denominator")
-        lines.append(f"{_overall(result)}: {omnibus['method']}, statistic {_number(omnibus['statistic'])}"
-                     + (f" ({settings['degrees_of_freedom_numerator']} and {_number(freedom)} degrees of freedom)" if freedom is not None else "")
-                     + f", {_overall_n(result) or 'n = ' + _listed(map(str, omnibus['group_sizes']))}, {p_text(omnibus['p_value'])}.")
-    for row in result["comparisons"]:
-        lines.append(f"{row['group_a']} versus {row['group_b']}: {row['method']}, statistic {_number(row['statistic'])}"
-                     + (f" ({_number(row['degrees_of_freedom'])} degrees of freedom)" if row.get("degrees_of_freedom") else "")
-                     + f", {_pair_n(result, row) or 'n = ' + str(row['n_a']) + ' and ' + str(row['n_b'])}; {effect(result, row)[1]}; {p_text(row['p_value'])}"
-                     + (f", adjusted for {len(result['comparisons'])} comparisons (Holm) {p_text(row['p_holm'])}" if len(result["comparisons"]) > 1 else "") + ".")
-    lines += [f"{sentence}." for sentence in _without_test(result)]
-    if lacking := _lacking(result):
-        lines.append(f"Not tested, because of too few {several}: {lacking}.")
-    if any(row.get("estimate") is not None for row in result["comparisons"]):
-        lines.append("Intervals are those of each difference alone (95%), not adjusted for the number of comparisons.")
-    lines.append("Settings of the test: " + json.dumps((result["comparisons"] or [omnibus])[0]["method_settings"], ensure_ascii=False, sort_keys=True) + ".")
+        lines.append(f"{_overall(result)[0].split(':')[0]}: {omnibus['method']}, statistic {_number(omnibus['statistic'])}"
+                     + (f" ({settings['degrees_of_freedom_numerator']} and {freedom:.3g} degrees of freedom)" if freedom is not None else "")
+                     + f", n = {_listed(map(str, omnibus['group_sizes']))}, {p_text(omnibus['p_value'])}.")
+    for row in rows:
+        lines.append(f"{_pair(row)}: {row['method']}, statistic {_number(row['statistic'])}"
+                     + (f" ({row['degrees_of_freedom']:.3g} degrees of freedom)" if row.get("degrees_of_freedom") else "")
+                     + (f", spread of {_listed(row['method_settings']['residual_groups'])}" if len(_spreads(result)) > 1 and row["test"].endswith("anova-t") else "")
+                     + f", {_behind(result, row) or 'n = ' + str(row['n_a']) + ' and ' + str(row['n_b'])}; {_size(result, row)}; {p_text(row['p_value'])}"
+                     + (f", adjusted for {len(rows)} comparisons (Holm) {p_text(row['p_holm'])}" if len(rows) > 1 else "") + ".")
+    lines += [f"Without a P value, because {clause}." for clause in (*_untested(result), *_how_taken(result, MOSTLY))]
+    lines.append("Settings of the test: " + json.dumps((rows or [omnibus])[0]["method_settings"], ensure_ascii=False, sort_keys=True) + ".")
     return "\n\n".join(lines) + "\n"
 
 
-def _compared(result: dict[str, Any]) -> str:
-    """Whether the groups were compared within the experiments, and which of these the tests used."""
-    one, several, _ = words(result)
-    ways = _ways(result)
-    pairs = {name: way for name, way in ways.items() if name} or ways
-    if {*pairs.values()} == {"independent"}:
-        return "The groups were compared as independent" + (f", also those of {several} that held several of them" if any(len(own) > 1 for own in _held(result).values()) else "")
-    tested, used = set(_tested_groups(result)), [{*row["units"]} for row in result["pair_ledger"]]
-    how = {"all": f"each difference over the {several} that held both of its groups" if "" not in pairs else f"over the {several} that held all of them",
-           "blocks": f"{several} that lacked a group counted for the groups they held", "independent": "as independent"}
-    if {*pairs.values()} == {"all"} and all(own >= tested for own in used if own & tested):
-        how["all"] = f"every {one} compared held all of them"
-    found = list(dict.fromkeys(way for way in ("all", "blocks", "independent") if way in pairs.values()))
-    told = [how[way] + (f" ({_listed(name for name, own in pairs.items() if own == way)})" if len(found) > 1 else "") for way in found]
-    return f"The groups were compared within the {several}: {'; '.join(told)}"
+def _way(result: dict[str, Any]) -> str:
+    """Within the experiments, as independent, or both, in front of the names of the tests."""
+    ways = {row["test"] in WITHIN for row in result["comparisons"]} or {result["spec"]["omnibus"] in WITHIN}
+    return "as independent" if ways == {False} else f"within the {words(result)[1]}" + ("" if ways == {True} else ", or as independent where too few hold both")
+
+
+def _how(result: dict[str, Any]) -> str:
+    """What the sizes and intervals are, and what chose the test."""
+    spec, several, rows = result["spec"], words(result)[1], result["comparisons"]
+    # A ratio, or beside a group near zero the plain difference: how a percentage came about.
+    said = {(row["change"]["kind"], row["method_settings"]["scale"] == "log" or metric_scale(result["metric"]) == "log2") for row in rows}
+    return " ".join(filter(None, (
+        f"Within the {several}, a difference is the mean over those that hold both groups." if any(row["test"] in WITHIN for row in rows) else "",
+        "Percentages are ratios of geometric means." if ("percent", True) in said else "",
+        "Beside a group near zero a percentage is the plain difference in percent of the other group." if ("percent", False) in said else "",
+        "Percentage points are carried back from the scale of the test at the mean of the second group." if any(kind == "points" for kind, _ in said) else "",
+        f"P values were asked for from two {several} per group; with two, only very large differences are found." if spec["p_from"] == 2
+        and any(min(row["n_a"], row["n_b"]) == 2 for row in rows) else "",
+        f"The test follows from the number of groups and from whether the {several} hold several of them"
+        + (", and groups share a spread while their means are within a factor of ten" if metric_scale(result["metric"]) in ("ratio", "difference") else "")
+        + "; no P value chose it." if spec["method"] == "automatic"
+        else "The researcher chose " + ("tests with a spread of its own for every group." if spec["method"] == "separate-variance" else "tests of ranks."))))

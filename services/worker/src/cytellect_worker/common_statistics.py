@@ -85,6 +85,10 @@ def run_common_statistics(store, job, output):
     else:
         calculate = analyze_region_association if request.mode == "region-association" else analyze_region_comparison
         value = calculate(report, config, request, **_features(store, rev, report, request))
+    if isinstance(request, RegionComparisonRequestV3):
+        from cytellect_analysis.experiment_comparison_result import with_record
+
+        value = with_record(value, report, config, read_json(store.files.get(rev["result_dir"], "provenance.json")))
     result: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(value).model_dump(mode="json")
     # The representative images are drawn here too, not only when the figure is drawn again (#347). A comparison never
     # fails because a stored image cannot be read: the figure is drawn without the images and says so.

@@ -218,8 +218,9 @@ def common_statistics_methods(result):
         else:
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
         lines.extend(recorded_gate_lines(source.get("selection")))
-        lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
-                     f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
+        if not pooled:
+            lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
+                         f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))
         lines.append(acquisition_line(axis, source["acquisition"]))
     if pooled:

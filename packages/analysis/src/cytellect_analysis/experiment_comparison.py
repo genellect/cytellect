@@ -1,32 +1,21 @@
 """Groups compared over independent experiments or animals (region comparison 3.0.0): what is compared with what, and how.
 
-All cells of one experiment (of one animal) make one value, and only these values are tested, so more cells or images
-never raise n. ``compare_units`` makes one record of every comparison (``Compared``): between which groups, over which values,
-within the experiments or as independent, or why not at all. The tests, n, the means, the figure, the differences and what is
-said about the images are read from it.
+All cells of one experiment (of one animal) make one value, and only these values are tested, so more cells or images never
+raise n. ``compare_units`` makes one record of every comparison (``Compared``); tests, n, sizes and sentences are read from it.
 
-1. Where nothing that matters differs among all images of two groups, the shape of the experiment, never a value, says whether
-   they are compared within the experiments or as independent. Their own values decide it: other groups can only join them.
-2. Where something differs, a comparison stays within the experiments that hold all of its groups. Only where these are too
-   few are the groups compared as independent. Groups that were mostly taken differently are not compared (``_Choice``).
-3. The spread is that of all groups that were taken exactly like those compared: within experiments also of sets of groups that
-   share no experiment with them (two cell lines, each with its own runs); as independent only of groups that are independent
-   of each other, and two that are compared within experiments are not. Their number gives the test:
+1. Two groups are compared within the experiments that hold both, from three on. Where fewer hold both, other groups can join
+   them (each beside the control on its own days). Else all their values are compared as independent. Then the same from two.
+2. Values are compared on a scale on which they spread alike at every level: amounts by their logarithms (a difference is a
+   ratio), proportions of cells by the arcsine of their square root. A group near zero (``near_zero``) has no ratios: it is
+   compared by the plain values.
+3. The spread is that of all groups whose means lie within a factor of ten of both: within experiments what is left of value =
+   group + experiment; as independent only where no experiment holds two groups. Groups near zero, or with images taken otherwise
+   than most of their experiment, do not count for others. The two alone give a paired or a Welch t test.
+4. A P value needs three experiments, or two when this is asked for. Asking adds P values and changes nothing else.
 
-   groups      within the experiments   test
-   2           no                       Welch t
-   2           yes                      paired t
-   3 or more   no                       one-way analysis of variance; contrasts with the residual of all groups
-   3 or more   yes                      the same with the experiments as blocks (randomised block design)
-
-4. A group has a P value from three experiments, or from two when this is asked for. Asking adds P values and changes none
-   (apart from the adjustment for their number).
-5. The figure shows the plain mean of the values that count (``Shown``); a difference is that of the values it compares
-   (``Change``), which can be others where some experiments lack a group.
-
-Definitions, and the simulations the defaults rest on: docs/methods.md, "Group comparison 3.0.0". The model is calculated
-without a library of linear algebra: a saved result has to come out the same, to the last bit, on every processor.
-"""
+So a further group can join two others, and says with them how much values spread; it never changes which values are compared.
+Definitions and simulations: docs/methods.md, "Group comparison 3.0.0". Sums are exact, and numbers are kept with twelve digits,
+because the last digits of logarithms and of P values depend on the processor."""
 from __future__ import annotations
 
 import math
@@ -40,24 +29,24 @@ import scipy
 from scipy import stats
 
 from .common_unit_inference import compare_common_units, friedman_common_blocks, omnibus_common_units
-from .experiment_comparison_images import STORAGE, Taken, differences
+from .experiment_comparison_images import Taken, differences
 from .unit_inference import apply_holm
 
 VERSION = "1.0.0"
 AGGREGATION = "unit-mean-of-observations-v1"
 FAMILY = "chosen-contrasts"
-# A p value needs three independent experiments or animals in a group; the researcher can ask for it from two.
+# A P value needs three independent experiments or animals in a group; the researcher can ask for it from two.
 UNITS_FOR_P = 3
-# What the tests say when there is nothing to test against: the values, or the differences, are all the same.
-NO_SPREAD = frozenset({"comparison_not_estimable", "common_statistics_constant_units", "common_statistics_not_estimable",
-                       "common_statistics_insufficient_nonzero_pairs"})
-# Why a difference has no p value although its groups were not mostly taken differently.
+# Groups share a spread while their means are within this factor of each other.
+NEAR = 10
+SCALES = {"log": math.log, "arcsine": lambda value: math.asin(math.sqrt(value)), "plain": float}
+# Why a difference has no P value although its groups can be compared.
 TOO_FEW, NO_VARIATION = "units_needed", "no_variation"
-# Why nothing is said of all groups together where some are compared within experiments and others are not: nobody asked.
-IN_PARTS = "in_parts"
-# Values, or changes, that differ by no more than this part of the values are the same: decimals such as 0.1 are rounded
-# in the last of their 53 bits, and a mean and a difference round again.
-ROUNDING = 2.0 ** -50
+# What the shared tests say when there is nothing to test against.
+NOTHING_TO_TEST = frozenset({"comparison_not_estimable", "common_statistics_constant_units", "common_statistics_not_estimable",
+                             "common_statistics_insufficient_nonzero_pairs"})
+# Values, or changes, that differ by less than this part of them are the same: decimals such as 0.1 are rounded.
+ROUNDING = 1e-12
 
 
 @dataclass(frozen=True)
@@ -72,51 +61,22 @@ class Unit:
 
 @dataclass(frozen=True)
 class Compared:
-    """How some groups are compared with each other: the one record that everything else reads."""
-    # Two groups, or more for the test of all together, in the order of the request.
-    groups: tuple[str, ...]
-    # The values that the comparison rests on, those of the other groups in ``spread`` with them.
-    units: tuple[Unit, ...]
-    # Within the experiments that hold these groups, or as independent.
-    within: bool
-    # The groups, with all others that were taken exactly like them (``_Choice.tested``): together they say how much values spread.
-    spread: tuple[str, ...]
-    # Why the groups are not compared: too few experiments, or the respect in which they were mostly taken differently.
-    why: str | None = None
-
-    def of(self, group: str) -> list[Unit]:
-        return [unit for unit in self.units if unit.group == group]
-
-    def both(self, a: str, b: str) -> tuple[list[Unit], list[Unit]]:
-        """The values of two of the groups: within experiments, those of every experiment that holds both, in one order."""
-        first, second = self.of(a), self.of(b)
-        if not self.within:
-            return first, second
-        shared = {unit.block for unit in first} & {unit.block for unit in second}
-        first, second = (sorted((unit for unit in own if unit.block in shared), key=lambda unit: str(unit.block)) for own in (first, second))
-        return first, second
-
-
-@dataclass(frozen=True)
-class Change:
-    """The difference a − b, over the values that are compared: ``mean_b`` is the mean of the second group, ``mean_a`` that of the
-    first, or what the first would have in the experiments of the second where the two are not in the same ones."""
-    mean_a: float
-    mean_b: float
+    """How two groups are compared: the one record that everything else reads."""
     first: Sequence[Unit]
     second: Sequence[Unit]
+    # Within the experiments, in the same order; or as independent.
     within: bool
-
-
-@dataclass(frozen=True)
-class Shown:
-    """The values of a group that count: those that its comparisons rest on. The mean and n that the figure shows are theirs; the
-    others are drawn pale. In a group without a comparison all count, but one whose experiment holds nothing to set beside it."""
-    units: Sequence[Unit]
+    scale: str
+    # The groups that can say together how much values spread, the two among them.
+    spread: tuple[str, ...]
+    # The groups that join the two where too few experiments hold both.
+    through: tuple[str, ...] = ()
+    # The respect in which the two were mostly taken differently, so that they are not compared.
+    why: str | None = None
 
     @property
-    def mean(self) -> float:
-        return _mean_of(self.units)
+    def size(self) -> int:
+        return min(len(self.first), len(self.second))
 
 
 def unit_value(rows: Sequence[Mapping[str, Any]]) -> float | None:
@@ -126,478 +86,381 @@ def unit_value(rows: Sequence[Mapping[str, Any]]) -> float | None:
     return math.fsum(row["part"] for row in rows) / whole if whole > 0 else None
 
 
-def mean(values: Sequence[float]) -> float:
+def mean(values: Iterable[float]) -> float:
+    values = list(values)
     return math.fsum(values) / len(values)
 
 
-def _mean_of(units: Iterable[Unit]) -> float:
-    return mean([unit.value for unit in units])
+def near_zero(values: Sequence[float]) -> bool:
+    """Whether ratios to these amounts say nothing: one of them is not above zero, or less than a tenth of their mean."""
+    return min(values) <= 0 or min(values) * NEAR < mean(values)
+
+
+def _squares(values: Sequence[float]) -> float:
+    middle = mean(values)
+    return math.fsum((value - middle) ** 2 for value in values)
+
+
+# ---- The model behind a common spread ----
+
+Row = tuple[str, str | None, float]  # group, experiment, value
+
+
+def _telling(rows: Sequence[Row]) -> list[Row]:
+    """The values that say something about a difference: their experiment holds another group that is left as well, and their
+    group has another such value."""
+    while True:
+        groups = Counter(group for group, *_ in rows)
+        several = [row for row in rows if groups[row[0]] > 1]
+        held = Counter(run for _, run, _ in several)
+        left = [row for row in several if held[row[1]] > 1]
+        if len(left) == len(rows):
+            return left
+        rows = left
+
+
+def _parts(rows: Sequence[Row]) -> list[tuple[set[str], set[str | None]]]:
+    """The sets of groups that shared experiments join, also through a third group, with these experiments."""
+    held: dict[str | None, set[str]] = defaultdict(set)
+    for group, run, _ in rows:
+        held[run].add(group)
+    parts: list[tuple[set[str], set[str | None]]] = []
+    for run, groups in held.items():
+        met = [part for part in parts if part[0] & groups]
+        parts = [part for part in parts if part not in met] + [(groups.union(*(part[0] for part in met)), {run}.union(*(part[1] for part in met)))]
+    return parts
+
+
+def _solved(rows: Sequence[tuple[Any, Any, float]]) -> tuple[dict[Any, float], dict[Any, float]]:
+    """Least squares for value = first + second, where the second ones join all first ones: both effects, the first of the first
+    ones held at zero (Cholesky's factor of the equations that are left without the second ones)."""
+    names, members = list(dict.fromkeys(row[0] for row in rows)), defaultdict[Any, list[tuple[int, float]]](list)
+    for first, second, value in rows:
+        members[second].append((names.index(first), value))
+    places, held = range(1, len(names)), [(Counter(place for place, _ in own), math.fsum(value for _, value in own), len(own)) for own in members.values()]
+    lower: dict[tuple[int, int], float] = {}
+    half: dict[int, float] = {}
+    for i in places:
+        for j in range(1, i + 1):
+            rest = math.fsum([*((own[i] if i == j else 0) - own[i] * own[j] / size for own, _, size in held if own[i] and own[j]),
+                              *(-lower[i, k] * lower[j, k] for k in range(1, j))])
+            lower[i, j] = math.sqrt(rest) if i == j else rest / lower[j, j]
+        own_sum = math.fsum(value for first, _, value in rows if first == names[i])
+        half[i] = math.fsum([own_sum, *(-own[i] * total / size for own, total, size in held if own[i]), *(-lower[i, k] * half[k] for k in range(1, i))]) / lower[i, i]
+    effects = dict.fromkeys(range(len(names)), 0.0)
+    for i in reversed(places):
+        effects[i] = (half[i] - math.fsum(lower[k, i] * effects[k] for k in range(i + 1, len(names)))) / lower[i, i]
+    return ({name: effects[place] for place, name in enumerate(names)},
+            {second: (total - math.fsum(count * effects[place] for place, count in own.items())) / size for second, (own, total, size) in zip(members, held, strict=True)})
+
+
+def _fit(rows: Sequence[Row]) -> tuple[dict[str, float], float]:
+    """Least squares for value = group + experiment: the effects of the groups, whose differences count within a part, and the sum
+    of the squares that are left. The fewer of groups and experiments are solved for."""
+    effects: dict[str, float] = {}
+    left: list[float] = []
+    for groups, runs in _parts(rows):
+        own = [row for row in rows if row[0] in groups]
+        if len(groups) <= len(runs):
+            of_groups, of_runs = _solved(own)
+        else:
+            of_runs, of_groups = _solved([(run, group, value) for group, run, value in own])
+        effects.update(of_groups)
+        left += [value - of_groups[group] - of_runs[run] for group, run, value in own]
+    return effects, math.fsum(value * value for value in left)
+
+
+class Model:
+    """Values of several groups with one spread: value = group + experiment, or (all in one) value = group."""
+
+    def __init__(self, rows: Sequence[Row]):
+        self.rows = _telling(rows)
+        self.parts = _parts(self.rows)
+        self.effects, self.left = _fit(self.rows)
+        self.freedom = len(self.rows) - len(self.effects) - len({run for _, run, _ in self.rows}) + len(self.parts)
+        level = max((abs(value) for *_, value in self.rows), default=0.0)
+        self.flat = self.freedom < 1 or self.left <= (ROUNDING * level) ** 2 * len(self.rows)
+
+    def joins(self, *groups: str) -> bool:
+        return any(part.issuperset(groups) for part, _ in self.parts)
+
+    def count(self, group: str) -> int:
+        return sum(own == group for own, *_ in self.rows)
+
+    def variance(self, a: str, b: str) -> float:
+        """That of the difference of two effects, in units of the variance of one value: a value of 1 in all of the first group
+        is all that is left when the two are taken for one."""
+        return 1 / _fit([(b if group == a else group, run, float(group == a)) for group, run, _ in self.rows])[1]
+
+    def together(self, groups: Sequence[str]) -> float:
+        """The F statistic of no difference between these groups."""
+        one = _fit([(groups[0] if group in groups else group, run, value) for group, run, value in self.rows])[1]
+        return max(0.0, one - self.left) / (len(groups) - 1) / (self.left / self.freedom)
 
 
 # ---- What is compared with what ----
 
-def _shared(units: Sequence[Unit]) -> list[Unit]:
-    """The values that say something within experiments: their experiment holds another group that is left as well, and their
-    group has another such value. A group with a single value changes nothing."""
-    while True:
-        groups = Counter(unit.group for unit in units)
-        several = [unit for unit in units if unit.block is not None and groups[unit.group] > 1]
-        held = Counter(unit.block for unit in several)
-        left = [unit for unit in several if held[unit.block] > 1]
-        if len(left) == len(units):
-            return left
-        units = left
+class _Figure:
+    """All values of a figure, and how any two of its groups are compared."""
+
+    def __init__(self, units: Sequence[Unit], groups: Sequence[str], taken: Taken, method: str, scale: str):
+        self.taken, self.method, self.scale = taken, method, scale
+        self.of = {group: own for group in groups if (own := [unit for unit in units if unit.group == group])}
+        self.runs = {group: {unit.block: unit for unit in own if unit.block is not None} for group, own in self.of.items()}
+        held = Counter(run for own in self.runs.values() for run in own)
+        self.shared = {run for run, count in held.items() if count > 1}
+        self._odd = taken.odd([unit for own in self.of.values() for unit in own], bool(self.shared))
+        self._zero = {group for group, own in self.of.items() if scale == "log" and near_zero([unit.value for unit in own])}
+        self._levels = {group: mean(unit.value for unit in own) for group, own in self.of.items()}
+        self._models: dict[Any, Model] = {}
+        self._found: dict[tuple[str, str], Compared] = {}
+
+    def _near(self, *levels: float) -> bool:
+        return self.scale != "log" or max(levels) <= NEAR * min(levels)
+
+    def model(self, own: Compared) -> Model:
+        """The values that say how much those of a comparison spread."""
+        key = own.spread, own.scale, own.within
+        if key not in self._models:
+            change = SCALES[own.scale]
+            self._models[key] = Model([(unit.group, unit.block if own.within else None, change(unit.value)) for group in own.spread
+                                       for unit in self.of[group] if not own.within or unit.block in self.shared])
+        return self._models[key]
+
+    def _record(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> Compared:
+        two = first[0].group, second[0].group
+        if self._zero.intersection(two):
+            return Compared(first, second, within, "plain", two)
+        levels = [mean(unit.value for unit in own) for own in (first, second)]
+        # As independent only values share a spread that all are: those of one experiment move together.
+        common = self.method == "automatic" and within == bool(self.shared) and self._near(*levels)
+        return Compared(first, second, within, self.scale, tuple(
+            group for group, own in self.of.items() if group in two or common and len(own) > 1 and group not in self._odd | self._zero
+            and self._near(self._levels[group], *levels)))
+
+    def _through(self, a: str, b: str, enough: int) -> Compared | None:
+        """Two groups of which too few experiments hold both, joined by others that stand beside each of them."""
+        own = self._record(self.of[a], self.of[b], True)
+        if self.method != "automatic" or len(own.spread) < 3 or {a, b} & self._odd:
+            return None
+        model = self.model(own)
+        runs = {group: {run for other, run, _ in model.rows if other == group} for group in own.spread}
+        if not model.joins(a, b) or min(len(runs[a]), len(runs[b])) < enough:
+            return None
+        others = [group for group in own.spread if group not in (a, b) and model.joins(a, group)]
+        return replace(own, first=[unit for unit in own.first if unit.block in runs[a]], second=[unit for unit in own.second if unit.block in runs[b]],
+                       through=tuple([group for group in others if runs[group] & runs[a] and runs[group] & runs[b]] or others))
+
+    def compared(self, a: str, b: str) -> Compared:
+        if (a, b) not in self._found:
+            self._found[a, b] = self._decided(a, b)
+        return self._found[a, b]
+
+    def _decided(self, a: str, b: str) -> Compared:
+        """The first of these that has three values in both groups, else two, else one: the experiments that hold both, those of
+        groups that others join, all values as independent."""
+        both = [run for run in self.runs[a] if run in self.runs[b]]
+        refused: list[Compared] = []
+        for enough in (UNITS_FOR_P, 2, 1):
+            if len(both) >= enough:
+                return self._judged(self._record([self.runs[a][run] for run in both], [self.runs[b][run] for run in both], True))
+            if enough > 1 and self.shared and (joined := self._through(a, b, enough)) is not None:
+                return joined
+            if not refused and min(len(self.of[a]), len(self.of[b])) >= enough:
+                own = self._judged(self._record(self.of[a], self.of[b], False))
+                if own.why is None:
+                    return own
+                refused.append(own)  # Fewer experiments that hold both can still have been taken alike.
+        return refused[0]
+
+    def _judged(self, own: Compared) -> Compared:
+        return replace(own, why=self.taken.why_not(own.first, own.second, own.within))
+
+    def estimate(self, own: Compared) -> float:
+        """The difference on the scale of the comparison: that of the means, which within the experiments that hold both groups is
+        the mean of their differences."""
+        if own.through:
+            effects = self.model(own).effects
+            return effects[own.first[0].group] - effects[own.second[0].group]
+        first, second = ([SCALES[own.scale](unit.value) for unit in side] for side in (own.first, own.second))
+        return mean(first) - mean(second)
 
 
-def _parts(units: Iterable[Unit], groups: Sequence[str]) -> list[list[str]]:
-    """The sets of groups that shared experiments join, also through a third group."""
-    held: dict[str | None, set[str]] = defaultdict(set)
-    for unit in units:
-        held[unit.block].add(unit.group)
-    parts: list[set[str]] = []
-    for own in held.values():
-        parts = [*(part for part in parts if not part & own), own.union(*(part for part in parts if part & own))]
-    return sorted(([group for group in groups if group in part] for part in parts), key=lambda part: groups.index(part[0]))
+# ---- The tests ----
 
+def kept(value: float) -> float:
+    """A number with the digits that are the same on every processor."""
+    return float(f"{value:.12g}")
 
-@dataclass(frozen=True)
-class _Shape:
-    """What the experiments of some groups that were taken alike say about these."""
-    units: list[Unit]
-    shared: list[Unit]
-    parts: list[list[str]]
-    sizes: Counter[str]
-    kept: Counter[str]
-
-    def within(self, a: str, b: str) -> bool:
-        """Whether two groups are compared within experiments: these join them, also through a third group; setting aside at
-        most one value in five of the two; and leaving three values to each, or two where one of them has no more than two.
-        So the number from which a P value is asked for has no part in it, and another group never takes it away."""
-        size, kept = self.sizes[a] + self.sizes[b], self.kept[a] + self.kept[b]
-        return (min(self.kept[a], self.kept[b]) >= (3 if min(self.sizes[a], self.sizes[b]) > 2 else 2) and 5 * (size - kept) <= size
-                and any(a in part and b in part for part in self.parts))
-
-
-class _Choice:
-    """How any of the groups are compared. Groups that have no part in the answer never change it."""
-
-    def __init__(self, units: Sequence[Unit], groups: Sequence[str], taken: Taken):
-        self.units, self.groups, self.taken = units, groups, taken
-        self.of = {group: [unit for unit in units if unit.group == group] for group in groups}
-        self.several = [group for group in groups if len(self.of[group]) > 1]
-        self._kinds = {group: taken.kinds(own) for group, own in self.of.items() if own}
-        self._found: dict[frozenset[str], Compared] = {}
-        self._shapes: dict[frozenset[str], _Shape] = {}
-
-    def compared(self, *names: str) -> Compared:
-        key = frozenset(names)
-        if key not in self._found:
-            self._found[key] = self._decided([group for group in self.groups if group in key])
-        return self._found[key]
-
-    def tested(self, *names: str) -> Compared:
-        """The same record with all other groups that say with these how much values spread."""
-        own = self.compared(*names)
-        if own.why is not None or not own.within or self._alike(names):
-            return own
-        mixtures: dict[str | None, list[tuple[int, ...]]] = defaultdict(list)
-        for unit in own.units:
-            mixtures[unit.block].append(self.taken.mixture(unit))
-        near = {}
-        for group in self.several:
-            units = [unit for unit in self.of[group] if unit.block in mixtures]
-            if group not in own.groups and len(units) > 1 and all(
-                    not a or not b or a == b for unit in units for other in mixtures[unit.block] for a, b in zip(self.taken.mixture(unit), other, strict=True)):
-                near[group] = units
-        spread = {*own.groups, *self._agreeing(near, True)}
-        return replace(own, units=tuple(unit for unit in self.units if unit.group in spread and unit.block in mixtures),
-                       spread=tuple(group for group in self.groups if group in spread))
-
-    def _decided(self, core: list[str]) -> Compared:
-        own = [unit for group in core for unit in self.of[group]]
-        held: Counter[str | None] = Counter(unit.block for unit in own if unit.block is not None)
-        inside = [unit for unit in own if held[unit.block] == len(core)]
-        if self._alike(core):
-            return self._by_shape(core, own, inside)
-        # Without a comparison the groups are described over the experiments that hold all of them, where there are any.
-        described = Compared(tuple(core), tuple(inside or own), bool(inside), tuple(core), TOO_FEW)
-        if not self.taken.same(own, [STORAGE]):
-            return replace(described, why=STORAGE)  # The numbers of an 8-bit and a 16-bit file mean different things.
-        ways, refused = {False}, None
-        if len(core) > 2:
-            # All together only when every two of them can be compared, and side by side only when no two are compared within
-            # their experiments.
-            pairs = [self.compared(a, b) for a, b in combinations(core, 2)]
-            ways = {pair.within for pair in pairs}
-            if (why := next((pair.why for pair in pairs if pair.why not in (None, TOO_FEW)), None)) is not None:
-                return replace(described, why=why)
-        # From three experiments first: what is compared with two when this is asked for changes no P value that was there.
-        for enough in (UNITS_FOR_P, 2):
-            if len(inside) >= enough * len(core):
-                return replace(described, why=self._why_not(described))
-            if refused is None and ways == {False} and min(len(self.of[group]) for group in core) >= enough:
-                apart = Compared(tuple(core), tuple(own), False, tuple(core))
-                if (why := self._why_not(apart)) is None:
-                    return apart
-                refused = replace(apart, why=why)
-        return refused or replace(described, why=self._why_not(described) or (IN_PARTS if len(ways) > 1 else TOO_FEW))
-
-    def _alike(self, names: Iterable[str]) -> bool:
-        """Whether nothing that matters differs among all images of these groups."""
-        return all(len(set[Any]().union(*own)) < 2 for own in zip(*(self._kinds[group] for group in names), strict=True))
-
-    def _agreeing(self, others: Mapping[str, Sequence[Unit]], within: bool) -> list[str]:
-        """Those of these groups that were taken like every other of them, in each experiment or in all images. What is not
-        recorded agrees with each of two that differ from each other: of these neither stays."""
-        found = [(group, (unit.block if within else None, way), kind) for group, own in others.items() for unit in own for way, kind in enumerate(self.taken.mixture(unit)) if kind]
-        kinds: dict[Any, set[int]] = defaultdict(set)
-        for _, place, kind in found:
-            kinds[place].add(kind)
-        odd = {group for group, place, _ in found if len(kinds[place]) > 1}
-        return [group for group in others if group not in odd]
-
-    def _why_not(self, own: Compared) -> str | None:
-        return next((why for a, b in combinations(own.groups, 2) if (why := self.taken.why_not(own.of(a), own.of(b), own.within)) is not None), None)
-
-    def _by_shape(self, core: Sequence[str], own: Sequence[Unit], inside: Sequence[Unit]) -> Compared:
-        """Groups that were all taken alike, together with all others that were taken in the same way."""
-        near = {*core, *self._agreeing({group: self.of[group] for group in self.several if group not in core and self._alike([*core, group])}, False)}
-        shape = self._shaped(frozenset(near))
-        ways = {shape.within(a, b) for a, b in combinations(core, 2)}
-        if ways == {True}:
-            return Compared(tuple(core), tuple(shape.shared), True, tuple(group for group in self.groups if shape.kept[group]))
-        if len(ways) > 1 or min(shape.sizes[group] for group in core) < 2:
-            return Compared(tuple(core), tuple(inside or own), bool(inside), tuple(core), IN_PARTS if len(ways) > 1 else TOO_FEW)
-        # Values of groups that are compared within experiments move together: beside one of them the others say nothing new
-        # about how much independent values spread, and of two others neither does.
-        others = [group for group in near if group not in core and shape.sizes[group] > 1 and not any(shape.within(group, one) for one in core)]
-        spread = {*core, *(group for group in others if not any(shape.within(group, other) for other in others if other != group))}
-        return Compared(tuple(core), tuple(unit for unit in shape.units if unit.group in spread), False, tuple(group for group in self.groups if group in spread))
-
-    def _shaped(self, names: frozenset[str]) -> _Shape:
-        if names not in self._shapes:
-            units = [unit for unit in self.units if unit.group in names]
-            shared = _shared(units)
-            self._shapes[names] = _Shape(units, shared, _parts(shared, self.groups), Counter(unit.group for unit in units), Counter(unit.group for unit in shared))
-        return self._shapes[names]
-
-
-# ---- The arithmetic of one comparison ----
 
 def _settings(**kwargs) -> dict[str, Any]:
     return {"inference_version": VERSION, "scipy_version": scipy.__version__, "alternative": "two-sided",
             "selection": "by the shape of the experiment; no pretest and no choice by p value", **kwargs}
 
 
-def _factor(matrix: list[list[float]]) -> list[list[float]]:
-    """Cholesky's factor of a symmetric positive definite matrix."""
-    lower: list[list[float]] = []
-    for i, row in enumerate(matrix):
-        lower.append([])
-        for j in range(i + 1):
-            rest = row[j] - math.fsum(lower[i][k] * lower[j][k] for k in range(j))
-            if i == j and rest <= 0:
-                raise ValueError("comparison_not_estimable")
-            lower[i].append(math.sqrt(rest) if i == j else rest / lower[j][j])
-    return lower
-
-
-def _solve(lower: list[list[float]], right: Sequence[float]) -> list[float]:
-    size, found = len(lower), list(right)
-    for i in range(size):
-        found[i] = (found[i] - math.fsum(lower[i][k] * found[k] for k in range(i))) / lower[i][i]
-    for i in reversed(range(size)):
-        found[i] = (found[i] - math.fsum(lower[k][i] * found[k] for k in range(i + 1, size))) / lower[i][i]
-    return found
-
-
-def _product(first: Sequence[float], second: Sequence[float]) -> float:
-    return math.fsum(a * b for a, b in zip(first, second, strict=True))
-
-
-def _additive(rows: Sequence[tuple[int, Any, float]], count: int):
-    """Least squares for value = row + column, where shared columns join all ``count`` rows: Cholesky's factor of the
-    equations of the rows, what stands on their right, the rows (the first is held at zero), and the columns."""
-    members: dict[Any, list[tuple[int, float]]] = defaultdict(list)
-    for row, column, value in rows:
-        members[column].append((row, value))
-    sizes, places = Counter(row for row, *_ in rows), range(count)
-    totals = [math.fsum(value for own, _, value in rows if own == row) for row in places]
-    # What each column holds of every row, its sum and its size.
-    held = [([sum(row == own for row, _ in part) for own in places], math.fsum(value for _, value in part), len(part)) for part in members.values()]
-    matrix = [[(sizes[a] if a == b else 0) - math.fsum(own[a] * own[b] / size for own, _, size in held) for b in places] for a in places]
-    right = [totals[a] - math.fsum(own[a] * total / size for own, total, size in held) for a in places]
-    # Only differences between rows are defined: the first one is held at zero.
-    lower = _factor([row[1:] for row in matrix[1:]])
-    effects = [0.0, *_solve(lower, right[1:])]
-    return lower, right, effects, {column: (total - _product(own, effects)) / size for column, (own, total, size) in zip(members, held, strict=True)}
-
-
-class AdditiveModel:
-    """Least squares for value = group, or value = group + experiment. With experiments as blocks the differences are those
-    within the experiments; one that lacks a group still counts for the groups that it holds. Groups that no experiment joins
-    are parts of their own: differences exist only within a part, the residual is that of all."""
-
-    def __init__(self, units: Sequence[Unit], groups: Sequence[str], *, blocks: bool):
-        centre = mean([unit.value for unit in units])
-        self._sizes = Counter(unit.group for unit in units)
-        self._lower: dict[str, list[list[float]]] = {}  # with what else is known of the part of every group
-        self._right: dict[str, list[float]] = {}
-        self._part, self._effects, self.freedom = dict[str, list[str]](), dict[str, float](), len(units) - len(groups)
-        residuals: list[float] = []
-        for part in _parts(units, groups) if blocks else [[group] for group in groups]:
-            place = {group: index for index, group in enumerate(part)}
-            rows = [(place[unit.group], unit.block, unit.value - centre) for unit in units if unit.group in place]
-            if blocks:
-                lower, right, effects, shifts = _additive(rows, len(part))
-                residuals += [value - effects[group] - shifts[block] for group, block, value in rows]
-                self.freedom -= len(shifts) - 1
-                self._lower.update(dict.fromkeys(part, lower))
-                self._right.update(dict.fromkeys(part, right))
-            else:
-                effects = [math.fsum(value for *_, value in rows) / len(rows)]
-                residuals += [value - effects[0] for *_, value in rows]
-            self._part.update(dict.fromkeys(part, part))
-            self._effects.update(zip(part, effects, strict=True))
-        squares, largest = math.fsum(value * value for value in residuals), max(abs(unit.value - centre) for unit in units)
-        # Whether the values leave nothing to test against: all that is left of them is rounding.
-        rounding = max(2.0 ** -52 * len(units) * largest, ROUNDING * max(abs(unit.value) for unit in units))
-        self.flat = self.freedom < 1 or squares <= rounding ** 2 * len(units)
-        self.square = squares / max(1, self.freedom)
-
-    def _weights(self, a: str, b: str) -> list[float]:
-        return [float((group == a) - (group == b)) for group in self._part[a][1:]]
-
-    def apart(self, a: str, b: str) -> float:
-        return self._effects[a] - self._effects[b]
-
-    def contrast(self, a: str, b: str) -> dict[str, Any]:
-        spread = _product(self._weights(a, b), _solve(self._lower[a], self._weights(a, b))) if self._lower else 1 / self._sizes[a] + 1 / self._sizes[b]
-        estimate, error = self.apart(a, b), math.sqrt(spread * self.square)
-        statistic, half = estimate / error, float(stats.t.ppf(.975, self.freedom)) * error
-        return {"estimate": estimate, "ci_low": estimate - half, "ci_high": estimate + half, "standard_error": error,
-                "statistic": statistic, "degrees_of_freedom": float(self.freedom),
-                "p_value": float(2 * stats.t.sf(abs(statistic), self.freedom)), "alternative": "two-sided", "confidence_level": .95}
-
-    def together(self, groups: Sequence[str]) -> float:
-        """The F statistic of no difference between these groups (of one part), over the residual of all."""
-        first, *others = groups
-        if not self._lower:
-            grand = math.fsum(self._sizes[group] * self._effects[group] for group in groups) / sum(self._sizes[group] for group in groups)
-            between = math.fsum(self._sizes[group] * (self._effects[group] - grand) ** 2 for group in groups)
-        elif len(groups) == len(self._part[first]):
-            between = _product([self._effects[group] for group in self._part[first]], self._right[first])
-        else:
-            weights = [self._weights(group, first) for group in others]
-            columns, apart = [_solve(self._lower[first], row) for row in weights], [self.apart(group, first) for group in others]
-            between = _product(apart, _solve(_factor([[_product(row, column) for column in columns] for row in weights]), apart))
-        return max(0.0, between) / len(others) / self.square
-
-
-def _pair(first: Sequence[Unit], second: Sequence[Unit], test: str) -> dict[str, Any] | None:
-    """The test of two groups alone, or None where there is no spread to test against."""
-    a, b = ([unit.value for unit in own] for own in (first, second))
-    if test in ("welch-t", "paired-t"):
-        spread = [[x - y for x, y in zip(a, b, strict=True)]] if test == "paired-t" else [a, b]
-        if all(max(own) - min(own) <= ROUNDING * max(map(abs, [*a, *b])) for own in spread):
+def _t_test(figure: _Figure, own: Compared) -> dict[str, Any] | None:
+    """The t test of a difference, or None where nothing is left to test it against."""
+    estimate, spread = figure.estimate(own), list(own.spread)
+    if own.within or len(spread) > 2:
+        model = figure.model(own)
+        if model.flat:
             return None
+        spread = [group for group in spread if group in model.effects]
+        a, b = own.first[0].group, own.second[0].group
+        factor = 2 / own.size if own.within and not own.through else model.variance(a, b)
+        error, freedom = math.sqrt(factor * model.left / model.freedom), float(model.freedom)
+        test = ("block-anova-t" if own.within else "anova-t") if len(spread) > 2 else "paired-t"
+    else:
+        sides = [[SCALES[own.scale](unit.value) for unit in side] for side in (own.first, own.second)]
+        parts = [_squares(side) / (len(side) - 1) / len(side) for side in sides]
+        if math.fsum(parts) <= (ROUNDING * max(abs(value) for side in sides for value in side)) ** 2:
+            return None
+        error, test = math.sqrt(math.fsum(parts)), "welch-t"
+        freedom = math.fsum(parts) ** 2 / math.fsum(part ** 2 / (len(side) - 1) for part, side in zip(parts, sides, strict=True))
+    half = float(stats.t.ppf(.975, freedom)) * error
+    return {"test": test, "estimate": kept(estimate), "ci_low": kept(estimate - half), "ci_high": kept(estimate + half), "standard_error": kept(error),
+            "statistic": kept(estimate / error), "degrees_of_freedom": kept(freedom), "p_value": kept(float(2 * stats.t.sf(abs(estimate / error), freedom))),
+            "alternative": "two-sided", "confidence_level": .95,
+            "method": {"welch-t": "Welch t-test", "paired-t": "Paired t-test", "anova-t": "one-way ANOVA, contrast with the common residual",
+                       "block-anova-t": "randomised-block ANOVA, contrast with the common residual"}[test],
+            "method_settings": _settings(p_value_method="Student t reference distribution", scale=own.scale, residual_groups=spread,
+                                         blocks="experiments" if own.within else None)}
+
+
+def _rank_test(own: Compared) -> dict[str, Any] | None:
+    test = "wilcoxon" if own.within else "mann-whitney-u"
+    first, second = ([SCALES[own.scale](unit.value) for unit in side] for side in (own.first, own.second))
     try:
-        return compare_common_units(a, b, test)
+        row = compare_common_units(first, second, test)
     except ValueError as error:
-        if str(error) not in NO_SPREAD:
+        if str(error) not in NOTHING_TO_TEST:
             raise
         return None
-
-
-def _flat(values: Sequence[float]) -> bool:
-    return max(values) - min(values) <= ROUNDING * max(map(abs, values))
+    row["method_settings"].update(selection="chosen by the researcher", scale=own.scale)
+    return {**row, "test": test}
 
 
 def _welch_anova(groups: Sequence[Sequence[float]]) -> dict[str, Any] | None:
-    """Welch's analysis of variance (1951): all groups together, each with a spread of its own. None where one has none.
-    Calculated here because the last digits of SciPy's depend on the processor."""
-    centre, count = mean([value for own in groups for value in own]), len(groups)
-    if any(map(_flat, groups)):
+    """Welch's analysis of variance (1951): all groups together, each with a spread of its own. None where one has none."""
+    count, middles = len(groups), [mean(own) for own in groups]
+    squares = [_squares(own) for own in groups]
+    if any(left <= (ROUNDING * max(map(abs, own))) ** 2 for own, left in zip(groups, squares, strict=True)):
         return None
-    middles = [mean([value - centre for value in own]) for own in groups]
-    weights = [len(own) * (len(own) - 1) / math.fsum((value - centre - middle) ** 2 for value in own) for own, middle in zip(groups, middles, strict=True)]
+    weights = [len(own) * (len(own) - 1) / left for own, left in zip(groups, squares, strict=True)]
     whole = math.fsum(weights)
-    grand = _product(weights, middles) / whole
+    grand = math.fsum(weight * middle for weight, middle in zip(weights, middles, strict=True)) / whole
     rest = math.fsum((1 - weight / whole) ** 2 / (len(own) - 1) for own, weight in zip(groups, weights, strict=True))
-    statistic = math.fsum(weight * (middle - grand) ** 2 for weight, middle in zip(weights, middles, strict=True)) / (count - 1) / (1 + 2 * (count - 2) / (count ** 2 - 1) * rest)
-    freedom = (count ** 2 - 1) / (3 * rest)
-    return {"method": "Welch ANOVA", "statistic": statistic, "p_value": float(stats.f.sf(statistic, count - 1, freedom)), "group_sizes": [len(own) for own in groups],
-            "correction_family": None, "multiplicity": "one test over all groups; separate from the chosen contrasts",
-            "method_settings": _settings(selection="chosen by the researcher", p_value_method="Welch F approximation", alternative="omnibus", equal_variance=False,
-                                         degrees_of_freedom_numerator=count - 1, degrees_of_freedom_denominator=freedom)}
+    statistic = (math.fsum(weight * (middle - grand) ** 2 for weight, middle in zip(weights, middles, strict=True)) / (count - 1)
+                 / (1 + 2 * (count - 2) / (count ** 2 - 1) * rest))
+    return _omnibus("Welch ANOVA", statistic, count - 1, (count ** 2 - 1) / (3 * rest), selection="chosen by the researcher", p_value_method="Welch F approximation")
+
+
+def _omnibus(method: str, statistic: float, between: int, freedom: float, **settings) -> dict[str, Any]:
+    return {"method": method, "statistic": kept(statistic), "p_value": kept(float(stats.f.sf(statistic, between, freedom))), "correction_family": None,
+            "multiplicity": "one test over all groups; separate from the chosen contrasts",
+            "method_settings": _settings(**{"p_value_method": "F distribution", **settings}, degrees_of_freedom_numerator=between, degrees_of_freedom_denominator=kept(freedom))}
+
+
+def _together(figure: _Figure, least: int) -> tuple[dict[str, Any] | None, str | None, str | None, list[Unit]]:
+    """One test of all groups with three values or more (where fewer than three groups have as many, of those with two), its name,
+    why there is none, and its values. There is none, and nothing to say, where the groups are not all compared in one way and with
+    one spread."""
+    core = next((own for enough in (UNITS_FOR_P, 2) if len(own := [group for group, units in figure.of.items() if len(units) >= enough]) > 2), [])
+    pairs = [figure.compared(a, b) for a, b in combinations(core, 2)]
+    if not pairs or any(own.why for own in pairs):
+        return None, None, next((own.why for own in pairs if own.why), TOO_FEW), []
+    within = pairs[0].within
+    if (any(own.within != within or own.scale != figure.scale or figure.method == "automatic" and not {*core} <= {*own.spread} for own in pairs)
+            or within and figure.method == "separate-variance"):
+        return None, None, None, []
+    test = {"rank": ("kruskal-wallis", "friedman"), "separate-variance": ("welch-anova", "")}.get(figure.method, ("anova", "block-anova"))[within]
+    values = {group: figure.of[group] for group in core}
+    if figure.method == "automatic":
+        spread = tuple(group for group in figure.of if group in core or all(group in own.spread for own in pairs))
+        model = figure.model(replace(pairs[0], spread=spread))
+        if not model.joins(*core):
+            return None, None, None, []
+        telling = {(group, run) for group, run, _ in model.rows}
+        values = {group: [unit for unit in own if not within or (group, unit.block) in telling] for group, own in values.items()}
+    elif within:
+        runs = set.intersection(*(set(figure.runs[group]) for group in core))
+        values = {group: [figure.runs[group][run] for run in sorted(runs, key=str)] for group in core}
+    size, numbers = min(map(len, values.values())), [[SCALES[figure.scale](unit.value) for unit in own] for own in values.values()]
+    found: dict[str, Any] | None = None
+    if figure.method == "automatic":
+        if not model.flat:
+            found = _omnibus("randomised-block ANOVA" if within else "one-way ANOVA", model.together(core), len(core) - 1, float(model.freedom),
+                             residual_groups=list(spread), blocks="experiments" if within else None)
+    elif size > 1:
+        try:
+            found = _welch_anova(numbers) if test == "welch-anova" else friedman_common_blocks(numbers) if within else omnibus_common_units(numbers, test)
+        except ValueError as error:
+            if str(error) not in NOTHING_TO_TEST:
+                raise
+    state = None if found is not None and size >= least else TOO_FEW if size < least else NO_VARIATION
+    if found is not None:
+        found.update(group_sizes=list(map(len, numbers)), conditions=core)
+        found["method_settings"]["scale"] = figure.scale
+    return found, test, state, [unit for own in values.values() for unit in own]
 
 
 # ---- The comparisons of one request ----
 
-class _Tests:
-    """The tests of one request, what they found, and why others gave nothing."""
-
-    def __init__(self, choice: _Choice, method: str, least: int):
-        self.choice, self.method, self.least = choice, method, least
-        self.rows: list[dict[str, Any]] = []
-        self.states: dict[tuple[str, str], str] = {}
-        self.whole: dict[str, Any] | None = None
-        self.flat: list[str] = []  # the groups without any spread, where these alone leave no test of all groups
-        self.whole_test: str | None = None
-        self.whole_state: str | None = None
-        # How the groups were compared: for every wanted difference, and for all of them together where they can be.
-        self.compared: list[Compared] = []
-        self.changes: dict[tuple[str, str], Change] = {}
-        # The values of every group that its comparisons rest on, those behind its P values, and how many more experiments a
-        # pair needs that has none.
-        self.counted: dict[str, set[Unit]] = defaultdict(set)
-        self.tested: dict[str, set[Unit]] = defaultdict(set)
-        self.needed: dict[tuple[str, str], int] = {}
-        self.from_two = False
-        self._models: dict[Any, AdditiveModel] = {}
-
-    def _model(self, own: Compared) -> AdditiveModel | None:
-        """The model of a comparison whose spread is that of three groups or more."""
-        if self.method != "automatic" or own.why is not None or len(own.spread) < 3:
-            return None
-        key = own.within, own.units
-        if key not in self._models:
-            self._models[key] = AdditiveModel(own.units, own.spread, blocks=own.within)
-        return self._models[key]
-
-    def _enough(self, size: int, found: bool) -> str | None:
-        """Why a test of groups with ``size`` values has no P value, or None; ``found``: whether it has one from two."""
-        if size < self.least:
-            self.from_two = self.from_two or found
-            return TOO_FEW
-        return None if found else NO_VARIATION
-
-    def difference(self, a: str, b: str) -> None:
-        """The wanted difference a − b: its test, or why it has none."""
-        own = self.choice.tested(a, b)
-        self.compared.append(own)
-        model, row, test = self._model(own), None, ""
-        first, second = (own.of(a), own.of(b)) if model is not None else own.both(a, b)
-        # Values of groups that no experiment holds together are put side by side only when they are compared.
-        size = min(len(first), len(second)) if own.within or own.why is None else 0
-        if size:
-            mean_b = _mean_of(second)
-            self.changes[a, b] = Change(mean_b + model.apart(a, b) if model is not None else _mean_of(first), mean_b, first, second, own.within)
-        if own.why is None and size > 1:
-            self.counted[a].update(first)
-            self.counted[b].update(second)
-            if model is not None:
-                test = "block-anova-t" if own.within else "anova-t"
-                row = None if model.flat else {
-                    **model.contrast(a, b), "n_a": len(first), "n_b": len(second),
-                    "method": ("randomised-block" if own.within else "one-way") + " ANOVA, contrast with the common residual",
-                    "method_settings": _settings(p_value_method="Student t reference distribution", residual="common to all groups", residual_groups=list(own.spread),
-                                                 blocks="experiments" if own.within else None)}
-            else:
-                test = ({"rank": ("mann-whitney-u", "wilcoxon")}.get(self.method) or ("welch-t", "paired-t"))[own.within]
-                if (row := _pair(first, second, test)) is not None:
-                    row["method_settings"].update(selection=_settings()["selection"] if self.method == "automatic" else "chosen by the researcher")
-        why = own.why or self._enough(size, row is not None)
-        if row is None or why is not None:
-            self.states[a, b], self.needed[a, b] = why or NO_VARIATION, max(1, self.least - size) if why == TOO_FEW else 0
-            return
-        self.rows.append({"group_a": a, "group_b": b, **row, "test": test, "n_unit": "independent experiments or animals"})
-        self.tested[a].update(first)
-        self.tested[b].update(second)
-
-    def together(self) -> None:
-        """One test of all groups with three values or more; where fewer than three groups have as many, of those with two."""
-        core = [group for group in self.choice.several if len(self.choice.of[group]) >= UNITS_FOR_P]
-        core = core if len(core) > 2 else self.choice.several
-        own = self.choice.tested(*core) if len(core) > 2 else None
-        if own is None or own.why is not None:
-            self.whole_state = TOO_FEW if own is None else own.why if own.why != IN_PARTS else None
-            return
-        self.compared.append(own)
-        test = {"rank": ("kruskal-wallis", "friedman"), "separate-variance": ("welch-anova", None)}.get(self.method, ("anova", "block-anova"))[own.within]
-        if test is None:
-            return  # Tests with a spread of its own for every group have none of all groups within experiments.
-        values = {group: own.of(group) for group in core}
-        if test == "friedman":
-            full = set.intersection(*({unit.block for unit in of} for of in values.values()))
-            values = {group: sorted((unit for unit in of if unit.block in full), key=lambda unit: str(unit.block)) for group, of in values.items()}
-        size, numbers = min(map(len, values.values())), [[unit.value for unit in of] for of in values.values()]
-        found: dict[str, Any] | None = None
-        if (model := self._model(own)) is not None:
-            if not model.flat:
-                statistic = model.together(core)
-                found = {"method": "randomised-block ANOVA" if own.within else "one-way ANOVA", "statistic": statistic,
-                         "p_value": float(stats.f.sf(statistic, len(core) - 1, model.freedom)), "group_sizes": [len(of) for of in numbers],
-                         "correction_family": None, "multiplicity": "one test over all groups; separate from the chosen contrasts",
-                         "method_settings": _settings(p_value_method="F distribution", alternative="omnibus", degrees_of_freedom_numerator=len(core) - 1,
-                                                      degrees_of_freedom_denominator=model.freedom, blocks="experiments" if own.within else None,
-                                                      residual="common to all groups", residual_groups=list(own.spread))}
-        elif size > 1:
-            try:
-                found = _welch_anova(numbers) if test == "welch-anova" else friedman_common_blocks(numbers) if test == "friedman" else omnibus_common_units(numbers, test)
-            except ValueError as error:
-                if str(error) not in NO_SPREAD:
-                    raise
-        self.whole_state = self._enough(size, found is not None)
-        if test == "welch-anova" and self.whole_state == NO_VARIATION:
-            self.flat = [group for group, of in zip(core, numbers, strict=True) if _flat(of)]
-        for group in core if size > 1 else ():
-            self.counted[group].update(values[group])
-            if self.whole_state is None:
-                self.tested[group].update(values[group])
-        if self.whole_state is None and found is not None:
-            self.whole, self.whole_test = {**found, "conditions": core}, test
+@dataclass(frozen=True)
+class Difference:
+    """What a wanted difference says: how it is compared, its size on the scale of the comparison, and its test."""
+    own: Compared
+    # None where the two are not compared.
+    estimate: float | None
+    row: dict[str, Any] | None
+    # Why it has no P value, and how many more experiments would give one.
+    state: str | None = None
+    needed: int = 0
 
 
-def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Sequence[Sequence[str]] = (), method: str = "automatic",
-                  least: int = UNITS_FOR_P, taken: Taken | None = None) -> dict[str, Any]:
+def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Sequence[Sequence[str]] = (), method: str = "automatic", least: int = UNITS_FOR_P,
+                  taken: Taken | None = None, scale: str = "plain") -> dict[str, Any]:
     """What these values say about the groups: the tests, or why there are none, and what the figure shows.
 
-    ``contrasts``: the pairs [a, b] whose difference a − b is wanted. ``least``: the smallest number of experiments or
-    animals that a group with a P value has. ``taken``: what the files record about the images behind the values.
+    ``contrasts``: the pairs [a, b] whose difference a − b is wanted. ``least``: the smallest number of experiments or animals that a
+    group with a P value has. ``taken``: what the files record about the images. ``scale``: the one on which these values spread alike.
 
-    ``comparisons`` and ``omnibus`` of the answer are the P values. A wanted difference without one is in ``withheld`` when
-    its groups were mostly taken differently, in ``untested`` when they share too few experiments or their values are all
-    the same; ``flat``: the groups whose equal values alone leave no test of all; ``left_out``: those with too few values. ``changes`` holds every wanted difference over the values that
-    it compares, ``shown`` the values of every group that count, ``joined`` the groups whose experiments join them in the
-    figure, ``tested`` the values behind the P values, ``taken`` what is said about how the images were taken, ``from_two``
-    whether two values would give more P values. All of it is in the order of the groups and the units."""
-    groups, wanted = list(groups), [(a, b) for a, b in contrasts]
+    ``differences`` of the answer holds every wanted difference of two groups that have values, ``omnibus`` the test of all groups
+    (without one, ``omnibus_state`` says why, or nothing where the question does not arise). ``shown``: the values of every group
+    that count, because a comparison rests on them; in a group without one all. ``joined``: the groups whose experiments join them in
+    the figure. ``taken``: what is said about how the images were taken. ``from_two``: whether two values would give more P values.
+    All of it is in the order of the groups and the units."""
     keys = Counter((unit.group, unit.block if unit.block is not None else unit.unit) for unit in units)
     if max(keys.values(), default=1) > 1 or any(unit.group not in groups or not math.isfinite(unit.value) for unit in units):
         raise ValueError("comparison_units_invalid")
-    taken = taken or Taken()
-    choice = _Choice(units, groups, taken)
-    tests, counts, present = _Tests(choice, method, least), {group: len(own) for group, own in choice.of.items()}, {group: own for group, own in choice.of.items() if own}
-    known = [(a, b) for a, b in wanted if a in present and b in present]
+    figure = _Figure(units, groups, taken or Taken(), method, scale)
+    wanted, present, from_two = [(a, b) for a, b in contrasts if a in figure.of and b in figure.of], list(figure.of), False
+    found: dict[tuple[str, str], Difference] = {}
     for a, b in wanted:
-        if (a, b) in known:
-            tests.difference(a, b)
-        else:
-            tests.states[a, b], tests.needed[a, b] = TOO_FEW, least
-    if len(present) > 2:
-        tests.together()
-    apply_holm(tests.rows, FAMILY)
-    # Experiments join the groups that are compared or described within them. Groups that nothing is asked about stand with
-    # those that they could be compared with; but where every comparison is one of independent values, no line joins any.
-    asked, compared = {group for own in tests.compared for group in own.groups}, [own for own in tests.compared if own.why is None]
-    beside = [choice.compared(a, b) for a, b in combinations(present, 2) if not asked.issuperset((a, b))]
-    joined = {group for own in [*tests.compared, *beside] if own.within for group in own.groups} if not compared or any(own.within for own in compared) else set()
-    held = Counter(unit.block for unit in units if unit.block is not None)
-    shown = {group: Shown([unit for unit in own if unit in tests.counted[group]] or [unit for unit in own if group in joined and unit.block is not None and held[unit.block] > 1] or own)
-             for group, own in present.items()}
-    reasons = [*tests.states.values(), *([tests.whole_state] if tests.whole_state is not None else [])]
-    reason = None if tests.tested else "one_group" if len(present) < 2 else next(
+        own = figure.compared(a, b)
+        row = None if own.why or own.size < 2 else _rank_test(own) if method == "rank" else _t_test(figure, own)
+        state = own.why or (TOO_FEW if own.size < least else NO_VARIATION if row is None else None)
+        from_two = from_two or row is not None and state == TOO_FEW
+        found[a, b] = Difference(own, None if own.why else kept(figure.estimate(own)), None if state or row is None else
+                                 {"group_a": a, "group_b": b, **row, "n_a": len(own.first), "n_b": len(own.second), "n_unit": "independent experiments or animals"},
+                                 state, max(1, least - own.size) if state == TOO_FEW else 0)
+    omnibus, test, state, values = _together(figure, least) if len(present) > 2 else (None, None, None, [])
+    from_two = from_two or omnibus is not None and state == TOO_FEW
+    rows = [own.row for own in found.values() if own.row is not None]
+    apply_holm(rows, FAMILY)
+    compared, counted = [own.own for own in found.values() if own.own.why is None], set(values)
+    counted.update(unit for own in compared for unit in (*own.first, *own.second))
+    tested = {unit for own in found.values() if own.row is not None for unit in (*own.own.first, *own.own.second)} | (counted & set(values) if state is None and omnibus else set())
+    within = any(own.within for own in compared) or test is not None and test.startswith(("block", "friedman")) if compared or test else bool(figure.shared)
+    reasons = [*(own.state for own in found.values() if own.state), *(TOO_FEW for _ in range(len(contrasts) - len(wanted))), *([state] if state else [])]
+    reason = None if tested else "one_group" if len(present) < 2 else next(
         (code for code in (TOO_FEW, *(own for own in reasons if own != NO_VARIATION), NO_VARIATION) if code in reasons), "none_chosen")
-    tested, compared_with = {group: [unit for unit in units if unit in tests.tested[group]] for group in groups if group in tests.tested}, {b for _, b in wanted}
     return {
-        "kind": "paired" if joined else "independent", "test": tests.rows[0]["test"] if tests.rows else "none", "omnibus_test": tests.whole_test,
-        "comparisons": tests.rows, "omnibus": tests.whole, "omnibus_state": tests.whole_state, "flat": tests.flat, "reason": reason, "from_two": tests.from_two,
-        "withheld": [{"group_a": a, "group_b": b, "reason": why} for (a, b), why in tests.states.items() if why not in (TOO_FEW, NO_VARIATION)],
-        "untested": [{"group_a": a, "group_b": b, "reason": why, **({"needed": more} if (more := tests.needed[a, b]) else {})}
-                     for (a, b), why in tests.states.items() if why == NO_VARIATION or why == TOO_FEW and min(counts[a], counts[b]) >= least],
-        "left_out": [{"condition": group, "units": counts[group], "needed": least - counts[group]} for group in groups if counts[group] < least],
-        "groups": list(tested), "shown": shown, "joined": [group for group in groups if group in joined], "tested": tested,
-        # Groups that nothing puts side by side are described by the means of the figure.
-        "changes": {(a, b): tests.changes.get((a, b)) or Change(shown[a].mean, shown[b].mean, shown[a].units, shown[b].units, False) for a, b in known},
-        "taken": differences(taken, present, choice.compared, known, next(iter(compared_with)) if len(compared_with) == 1 else None)}
+        "kind": "paired" if within else "independent", "differences": found, "comparisons": rows, "omnibus": omnibus if state is None else None, "omnibus_test": test if state is None and omnibus else None,
+        "omnibus_state": state, "reason": reason, "from_two": from_two,
+        # The groups whose equal values alone leave no test of all with a spread for each.
+        "flat": [group for group, own in figure.of.items() if state == NO_VARIATION and len({unit.value for unit in own}) == 1],
+        "shown": {group: [unit for unit in own if unit in counted] or own for group, own in figure.of.items()}, "tested": tested,
+        "joined": [group for group, own in figure.runs.items() if within and figure.shared & own.keys()],
+        "left_out": [{"condition": group, "units": count, "needed": least - count} for group in groups if (count := len(figure.of.get(group, ()))) < least],
+        "taken": differences(figure.taken, figure.of, figure.compared, wanted or [(group, present[0]) for group in present[1:]])}

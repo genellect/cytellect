@@ -180,7 +180,6 @@ class RegionComparisonRequestV3(RegionModel):
     test: ComparedTest | None = None
     omnibus: Literal["anova", "block-anova", "welch-anova", "kruskal-wallis", "friedman"] | None = None
     aggregation: Literal["unit-mean-of-observations-v1"] = "unit-mean-of-observations-v1"
-    estimates: Literal["comparison-estimates/1.0.0"] | None = None
 
     @model_validator(mode="after")
     def known_groups(self):
@@ -226,21 +225,59 @@ class ComparisonNote(RegionModel):
     fields: int | None = None
 
 
+class ChangeSize(RegionModel):
+    """The size of a difference as it is read: in ``percent`` of the second group, as how many ``times`` the second group (from
+    twofold on), in percentage ``points`` of a proportion, or ``plain`` in the unit of the values, where the second group is near
+    zero. ``low`` to ``high`` is its 95% interval, not adjusted for the number of comparisons: it leaves out "no change" exactly
+    when P < 0.05 before the adjustment. None without a P value, and for tests of ranks."""
+    kind: Literal["percent", "times", "points", "plain"]
+    value: FiniteFloat
+    low: FiniteFloat | None = None
+    high: FiniteFloat | None = None
+
+
 class ComparedChange(RegionModel):
-    """What changes from group b to group a, whether or not it is tested: the means of both over the values that are compared.
-    The figure can show others: a group can have further experiments, which another difference compares or none."""
+    """What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and
+    ``mean_b`` are their plain means. The figure can show others: a group can have further experiments."""
     group_a: str
     group_b: str
     mean_a: FiniteFloat
     mean_b: FiniteFloat
-    # Of ``mean_b``, where the values are amounts clearly above zero; a proportion changes by points, a logarithm by a difference.
-    percent_change: FiniteFloat | None
+    # None where the images of the two were mostly taken differently: the values cannot be compared.
+    change: ChangeSize | None
+    # The groups that join the two, where too few experiments hold both.
+    through: list[str] = Field(default_factory=list)
+
+
+class LeftOutUnit(RegionModel):
+    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared."""
+    unit: str
+    images: int
+    kept: int
+
+
+class NucleusDetector(RegionModel):
+    """How StarDist outlined the nuclei; ``diameter_px``: the width of a nucleus in the copies that it saw, where they were sized."""
+    model: str
+    versions: list[str]
+    stain: str
+    diameter_px: int | None
+
+
+class ComparisonRecord(RegionModel):
+    """What the saved analysis knows about how the compared values came about, for the legend and Methods."""
+    left_out: list[LeftOutUnit]
+    # Images whose outlines were corrected by hand, among the ``images`` compared.
+    corrected: int
+    images: int
+    detector: NucleusDetector | None
 
 
 class RegionComparisonResultV3(RegionComparisonResultV2):
     region_comparison_version: Literal["3.0.0"] = "3.0.0"  # type: ignore[assignment]
     spec: RegionComparisonRequestV3  # type: ignore[assignment]
     changes: list[ComparedChange]
+    record: ComparisonRecord | None = None
     p_value: PValueState
     # In the order in which they matter; the screen shows the first two.
     notes: list[ComparisonNote]

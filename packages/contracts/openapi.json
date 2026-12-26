@@ -6224,6 +6224,54 @@
         "type": "object",
         "title": "CellposeDetectorSpec"
       },
+      "ChangeSize": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "percent",
+              "times",
+              "points",
+              "plain"
+            ],
+            "title": "Kind"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "title": "ChangeSize",
+        "description": "The size of a difference as it is read: in ``percent`` of the second group, as how many ``times`` the second group (from\ntwofold on), in percentage ``points`` of a proportion, or ``plain`` in the unit of the values, where the second group is near\nzero. ``low`` to ``high`` is its 95% interval, not adjusted for the number of comparisons: it leaves out \"no change\" exactly\nwhen P < 0.05 before the adjustment. None without a P value, and for tests of ranks."
+      },
       "ChannelAcquisition": {
         "properties": {
           "exposure_ms": {
@@ -7653,16 +7701,22 @@
             "type": "number",
             "title": "Mean B"
           },
-          "percent_change": {
+          "change": {
             "anyOf": [
               {
-                "type": "number"
+                "$ref": "#/components/schemas/ChangeSize"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Percent Change"
+            ]
+          },
+          "through": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Through"
           }
         },
         "additionalProperties": false,
@@ -7672,10 +7726,10 @@
           "group_b",
           "mean_a",
           "mean_b",
-          "percent_change"
+          "change"
         ],
         "title": "ComparedChange",
-        "description": "What changes from group b to group a, whether or not it is tested: the means of both over the values that are compared.\nThe figure can show others: a group can have further experiments, which another difference compares or none."
+        "description": "What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and\n``mean_b`` are their plain means. The figure can show others: a group can have further experiments."
       },
       "ComparedDesign": {
         "properties": {
@@ -8016,6 +8070,45 @@
         ],
         "title": "ComparisonNote",
         "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false)."
+      },
+      "ComparisonRecord": {
+        "properties": {
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutUnit"
+            },
+            "type": "array",
+            "title": "Left Out"
+          },
+          "corrected": {
+            "type": "integer",
+            "title": "Corrected"
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images"
+          },
+          "detector": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NucleusDetector"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left_out",
+          "corrected",
+          "images",
+          "detector"
+        ],
+        "title": "ComparisonRecord",
+        "description": "What the saved analysis knows about how the compared values came about, for the legend and Methods."
       },
       "CompartmentMissingConfirmation": {
         "properties": {
@@ -9778,6 +9871,16 @@
             "type": "array",
             "title": "Changes"
           },
+          "record": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "p_value": {
             "$ref": "#/components/schemas/PValueState"
           },
@@ -11355,6 +11458,31 @@
           "attempts"
         ],
         "title": "JobView"
+      },
+      "LeftOutUnit": {
+        "properties": {
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images"
+          },
+          "kept": {
+            "type": "integer",
+            "title": "Kept"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit",
+          "images",
+          "kept"
+        ],
+        "title": "LeftOutUnit",
+        "description": "An experiment (or animal) of which the researcher left images out, and how many of its images are compared."
       },
       "LegacyParameters": {
         "properties": {
@@ -12991,6 +13119,46 @@
           "acquisition_saturation_missing_reason"
         ],
         "title": "NucleusChannelValues"
+      },
+      "NucleusDetector": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Versions"
+          },
+          "stain": {
+            "type": "string",
+            "title": "Stain"
+          },
+          "diameter_px": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter Px"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "versions",
+          "stain",
+          "diameter_px"
+        ],
+        "title": "NucleusDetector",
+        "description": "How StarDist outlined the nuclei; ``diameter_px``: the width of a nucleus in the copies that it saw, where they were sized."
       },
       "NucleusRow": {
         "properties": {
@@ -16379,18 +16547,6 @@
             "const": "unit-mean-of-observations-v1",
             "title": "Aggregation",
             "default": "unit-mean-of-observations-v1"
-          },
-          "estimates": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "comparison-estimates/1.0.0"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimates"
           }
         },
         "additionalProperties": false,

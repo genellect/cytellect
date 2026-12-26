@@ -9,6 +9,7 @@ images (experiment_comparison_images.py); n, means, differences and notes are re
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from typing import Any
@@ -21,14 +22,26 @@ from .acquisition_record import (
     pixel_sizes,
     records_setting,
 )
-from .common_statistics_contracts import RegionComparisonRequestV3, RegionComparisonResultV3
-from .comparison_estimates import comparison_estimates
+from .common_statistics_contracts import ComparisonRecord, RegionComparisonRequestV3, RegionComparisonResultV3
 from .compartment_observations import LOG2
 from .compartment_observations import UNITS as COMPARTMENT_METRICS
 from .compartment_review import compartment_missing_summary
 from .descriptive import _finite
 from .descriptive_contracts import NUCLEAR_SHAPE_METRICS, CompartmentMissingSummary
-from .experiment_comparison import AGGREGATION, FAMILY, VERSION, Change, Unit, compare_units, mean, unit_value
+from .experiment_comparison import (
+    AGGREGATION,
+    FAMILY,
+    NO_VARIATION,
+    TOO_FEW,
+    VERSION,
+    Difference,
+    Unit,
+    compare_units,
+    kept,
+    mean,
+    near_zero,
+    unit_value,
+)
 from .experiment_comparison_images import DAYS, PIXELS, SETTINGS, STORAGE, Taken
 from .gfp_selection import gate_record_key, gate_warnings
 from .group_comparison_contracts import metric_scale
@@ -46,6 +59,8 @@ PER_IMAGE = frozenset({"nucleus_count", "positive_count"})
 UNIT_WORDS = {"run": "independent experiment", "animal": "animal"}
 # The one experiment of a group that nothing divides, beside groups whose experiments are named.
 UNNAMED = "not named"
+# The scale on which the values of a measure spread alike at every level, by what kind of number it is.
+SCALE = {"ratio": "log", "difference": "log", "fraction": "arcsine", "log2": "plain"}
 # How a difference that was not tested because of how its images were taken stands in the acquisition record.
 WITHHELD = {STORAGE: "acquisition_storage_differs", SETTINGS: "acquisition_settings_differ", PIXELS: "acquisition_pixel_sizes_differ"}
 
@@ -185,8 +200,7 @@ def _how_taken(record, found) -> list[dict[str, Any]]:
     """Completes the record with what was compared and what was not, and returns the lines that this gives."""
     record["differences"] = found["taken"]
     record["units_with_other_settings"] = sorted({name for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for name in item["units"]})
-    reasons = {row["reason"] for row in found["withheld"]} | ({found["omnibus_state"]} & WITHHELD.keys())
-    record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in reasons]
+    record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in {own.state for own in found["differences"].values()} | {found["omnibus_state"]}]
     notes: dict[str, dict[str, Any]] = {}
     for item in record["differences"]:
         note = notes.setdefault(item["code"], {"code": item["code"], "conditions": [], "units": []})
@@ -219,12 +233,24 @@ def _wanted(request) -> list[tuple[str, str]]:
     return [(request.conditions[1], request.conditions[0])] if len(request.conditions) == 2 else []
 
 
-def _percent_change(change: Change, amount: bool) -> float | None:
-    """A difference in percent of its second mean. A brightness above the background can lie around zero, where a percentage
-    says nothing: it is given only when every value is above zero and the mean larger than its spread."""
-    first, second = ([unit.value for unit in own] for own in (change.first, change.second))
-    spread = math.sqrt(math.fsum((value - mean(second)) ** 2 for value in second) / (len(second) - 1)) if len(second) > 1 else 0.0
-    return 100 * (change.mean_a - change.mean_b) / change.mean_b if amount and change.mean_b > spread and min([*first, *second]) > 0 else None
+def _change(own: Difference, metric: str) -> dict[str, Any] | None:
+    """The size of a difference as it is read: what the scale of the comparison says, carried back. Its interval leaves out "no
+    change" exactly when P < 0.05 before the adjustment."""
+    if own.estimate is None:
+        return None
+    values = [own.estimate, *(own.row[key] for key in ("ci_low", "ci_high") if own.row and own.row[key] is not None)]
+    first, second = ([unit.value for unit in side] for side in (own.own.first, own.own.second))
+    kind, base = "plain", mean(second)
+    if own.own.scale == "log" or metric_scale(metric) == "log2":
+        values = [math.exp(value * (1 if own.own.scale == "log" else math.log(2))) for value in values]
+        kind, values = ("times", values) if values[0] >= 2 else ("percent", [100 * (value - 1) for value in values])
+    elif own.own.scale == "arcsine":
+        angle = math.asin(math.sqrt(base))
+        kind, values = "points", [100 * (math.sin(min(max(angle + value, 0), math.pi / 2)) ** 2 - base) for value in values]
+    elif metric_scale(metric) != "log2" and not near_zero(second):
+        # A group near zero beside one that is not: a part of the other group.
+        kind, values = "percent", [100 * value / base for value in values]
+    return dict(zip(("value", "low", "high"), map(kept, values), strict=False), kind=kind)
 
 
 def analyze_experiment_comparison(report, config, request, observed):
@@ -239,28 +265,27 @@ def analyze_experiment_comparison(report, config, request, observed):
     groups, wanted = request.conditions, _wanted(request)
     acquisition, taken = _taken(sources, snapshot, selected, request)
     # What is compared with what is decided here, once; everything below reads it.
-    found = compare_units(units, groups, contrasts=wanted, method=request.method, least=request.p_from, taken=taken)
-    shown, notes = found["shown"], _how_taken(acquisition, found)
-    p_value = {"shown": bool(found["groups"]), "reason": found["reason"], "from_two": found["from_two"]}
-    compared = {(unit.group, unit.unit) for own in shown.values() for unit in own.units}
-    tested = {(unit.group, unit.unit) for own in found["tested"].values() for unit in own}
+    metric, words = request.selection.metric, UNIT_WORDS[request.unit]
+    found = compare_units(units, groups, contrasts=wanted, method=request.method, least=request.p_from, taken=taken, scale=SCALE[metric_scale(metric)])
+    shown, notes, paired = found["shown"], _how_taken(acquisition, found), found["kind"] == "paired"
+    compared, tested = ({(unit.group, unit.unit) for unit in own} for own in ([unit for own in shown.values() for unit in own], found["tested"]))
+    p_value = {"shown": bool(tested), "reason": found["reason"], "from_two": found["from_two"]}
     lines = _lines(found, p_value, request, units, compared, images, unit_ledger)
     if any(row["reason"] == "calibration_unknown" for row in missing):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
-    metric, paired, words = request.selection.metric, found["kind"] == "paired", UNIT_WORDS[request.unit]
-    amount = metric_scale(metric) == "ratio" or metric.endswith("_corrected")
-    changes = {(a, b): {"group_a": a, "group_b": b, "mean_a": own.mean_a, "mean_b": own.mean_b, "percent_change": _percent_change(own, amount)}
-               for (a, b), own in found["changes"].items()}
-    comparisons = [{**row, **changes[row["group_a"], row["group_b"]]} for row in found["comparisons"]]
-    estimates = _estimates(found, metric) if len(groups) == 2 and changes else None
+    changes = {(a, b): {"group_a": a, "group_b": b, "mean_a": mean(unit.value for unit in own.own.first), "mean_b": mean(unit.value for unit in own.own.second),
+                        "change": _change(own, metric), "through": list(own.own.through)} for (a, b), own in found["differences"].items()}
+    comparisons = [{**own.row, **changes[pair]} for pair, own in found["differences"].items() if own.row]
+    untested = {pair: own for pair, own in found["differences"].items() if own.state and own.state not in WITHHELD}
+    lacking = {item["condition"] for item in found["left_out"]}
     contrasts = [[row["group_a"], row["group_b"]] for row in comparisons]
+    test = comparisons[0]["test"] if comparisons else "none"
     spec = RegionComparisonRequestV3.model_validate({
         **request.model_dump(mode="json"),
         "design": {"kind": found["kind"], "units": request.unit, "unit_definition": words,
                    "pairing_basis": f"the same {words} holds the groups" if paired else None},
         "comparison_family": {"family_id": FAMILY, "kind": "planned", "contrasts": contrasts} if contrasts else None,
-        "test": found["test"], "omnibus": found["omnibus_test"],
-        "estimates": "comparison-estimates/1.0.0" if estimates is not None else None})
+        "test": test, "omnibus": found["omnibus_test"]})
     channel = next((item["channel"] for item in sources[0]["channel_provenance"]
                     if item["channel"]["channel_id"] == (getattr(request.selection, "channel_id", None) or (gate or {}).get("channel_id"))), None)
     selection = {"input_rows": len(observations), **selection_counts, **_saturated(report, request, selected)}
@@ -285,20 +310,22 @@ def analyze_experiment_comparison(report, config, request, observed):
                     "input_fields": sum(row["condition"] == group for row in images),
                     "selected_fields": len({row["field_id"] for row in selected if row["condition"] == group}),
                     "samples": len({row["sample"] for row in selected if row["condition"] == group and row.get("sample")}) or None,
-                    "input_units": sum(own == group for own, _ in states), "experimental_units": len(shown[group].units) if group in shown else 0,
+                    "input_units": sum(own == group for own, _ in states), "experimental_units": len(shown.get(group, ())),
                     "explicitly_excluded_units": sum(own == group and state == "excluded" for (own, _), state in states.items()),
                     "cut_observations": sum(row["cut_observations"] for row in images if row["condition"] == group),
-                    "complete_pairs": sum(set(own).issuperset(found["groups"] or shown) for own in blocks.values()) if paired else None}
+                    "complete_pairs": sum(set(own).issuperset({name for name, _ in tested or compared}) for own in blocks.values()) if paired else None}
                    for group in groups],
         "selection": selection, "missingness": missing, "excluded_failed_fields": failed, "acquisition": acquisition,
         "changes": list(changes.values()), "comparisons": comparisons, "omnibus": found["omnibus"],
-        "means": [{"condition": group, "mean": own.mean, "n": len(own.units), "ci_low": None, "ci_high": None,
+        "means": [{"condition": group, "mean": mean(unit.value for unit in own), "n": len(own), "ci_low": None, "ci_high": None,
                    "interval": "not requested"} for group, own in shown.items()],
-        "method_settings": {"test": found["test"], "omnibus": found["omnibus_test"], "correction": "Holm", "family_id": FAMILY,
+        "method_settings": {"test": test, "omnibus": found["omnibus_test"], "correction": "Holm", "family_id": FAMILY,
                             "family_size": len(contrasts), "aggregation": AGGREGATION, "method": request.method, "p_from": request.p_from,
-                            "left_out": found["left_out"], "untested": found["untested"], "withheld": found["withheld"],
-                            "omnibus_untested": found["omnibus_state"]},
-        "estimates": estimates,
+                            "left_out": found["left_out"], "omnibus_untested": found["omnibus_state"],
+                            "untested": [{"group_a": a, "group_b": b, "reason": own.state, **({"needed": own.needed} if own.needed else {})}
+                                         for (a, b), own in untested.items() if own.state != TOO_FEW or not lacking & {a, b}],
+                            "withheld": [{"group_a": a, "group_b": b, "reason": own.state} for (a, b), own in found["differences"].items() if own.state in WITHHELD]},
+        "estimates": None,
         "compartment_missing": None if unresolved is None else CompartmentMissingSummary.model_validate(unresolved).model_dump(mode="json"),
         "stratum": config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
         "p_value": p_value, "notes": [*lines, *notes]}).model_dump(mode="json")
@@ -308,25 +335,23 @@ def _lines(found, p_value, request, units, compared, images, unit_ledger) -> lis
     """The lines about n and the test: why there is no p value, what was not tested, and which experiments say nothing."""
     lines: list[dict[str, Any]] = []
     lacking, reason, sizes = {item["condition"]: item["needed"] for item in found["left_out"]}, p_value["reason"], Counter(unit.group for unit in units)
+    pairs = found["differences"]
     if reason not in (None, "one_group") and max(sizes.values(), default=0) < 2:
         # Said also where the groups were taken differently: taken alike they would have no P value either.
         p_value["reason"] = reason if reason in WITHHELD else "one_unit"
         lines.append({"code": "one_unit"})
         lacking = {}
-    elif reason == "units_needed":
+    elif reason == TOO_FEW:
         # A group with too few, unless more of it would not help either; or a pair that too few experiments hold together.
-        withheld = {row["group_a"] for row in found["withheld"]}
-        few = {group: more for group, more in lacking.items() if group not in withheld} or {
-            row["group_a"]: row["needed"] for row in found["untested"] if row["reason"] == "units_needed"}
+        withheld = {a for (a, _), own in pairs.items() if own.state in WITHHELD}
+        few = {group: more for group, more in lacking.items() if group not in withheld} or {a: own.needed for (a, _), own in pairs.items() if own.state == TOO_FEW}
         lines.append({"code": "units_needed", "conditions": list(few), "needed": max(few.values(), default=1)})
         lacking = {group: more for group, more in lacking.items() if group not in few}
     if lacking and reason != "one_group":
         lines.append({"code": "groups_not_tested", "conditions": list(lacking)})
-    flat = [row["group_a"] for row in found["untested"] if row["reason"] == "no_variation"]
-    if reason == "no_variation":
-        lines.append({"code": "no_variation", "conditions": [] if flat else found["flat"]})
-    elif flat:
-        lines.append({"code": "no_variation", "conditions": flat})
+    flat = [a for (a, _), own in pairs.items() if own.state == NO_VARIATION]
+    if flat or reason == NO_VARIATION:
+        lines.append({"code": NO_VARIATION, "conditions": flat if reason != NO_VARIATION else [] if flat else found["flat"]})
     if aside := [unit for unit in units if (unit.group, unit.unit) not in compared]:
         lines.append({"code": "units_not_compared", "units": sorted({unit.unit for unit in aside}),
                       "conditions": sorted({unit.group for unit in aside}, key=request.conditions.index)})
@@ -336,14 +361,6 @@ def _lines(found, p_value, request, units, compared, images, unit_ledger) -> lis
         lines.append({"code": "units_without_value", "units": sorted({row["experimental_unit"] for row in empty}),
                       "conditions": sorted({row["condition"] for row in empty}, key=request.conditions.index)})
     return lines
-
-
-def _estimates(found, metric) -> dict[str, Any]:
-    """The estimates of a comparison of two groups (comparison-estimates/1.0.0), over the values that it compares."""
-    (treatment, control), own = next(iter(found["changes"].items()))
-    return comparison_estimates([unit.value for unit in own.second], [unit.value for unit in own.first], control_label=control, treatment_label=treatment,
-                                design="paired" if own.within else "independent", test=found["test"], metric=metric,
-                                pairs=[unit.block for unit in own.first] if own.within else None).model_dump(mode="json")
 
 
 def _saturated(report, request, selected) -> dict[str, int]:
@@ -356,3 +373,28 @@ def _saturated(report, request, selected) -> dict[str, int]:
            if row["channel_id"] == channel and (fid, row["region_id"]) in used
            and (row["storage_limit_fraction"] > 0 or (row["acquisition_saturation_fraction"] or 0) > 0)}
     return {"saturated_observations": len(hit), "saturated_fields": len({fid for fid, _ in hit})}
+
+
+def with_record(result, report, config, provenance):
+    """Adds what the saved analysis knows about how the values came about: what the researcher left out and corrected by hand,
+    and how the nuclei were found. ``config["left_out"]``: the images that the set of results does not hold, with their places."""
+    from .mask_corrections import mask_correction_summary
+    from .nuclear_scale import TARGET_DIAMETER_PX
+
+    images, shown = result["source_field_ledger"], {row["field_id"] for row in result["source_field_ledger"] if row["status"] == "selected"}
+    units: dict[str, Counter[str]] = defaultdict(Counter)
+    for row in [*images, *({**row, "explicitly_excluded": True} for row in config.get("left_out", []))]:
+        if row["condition"] in result["spec"]["conditions"] and (unit := row["pair"] or row["experimental_unit"]):
+            units[unit]["images" if row["explicitly_excluded"] else "kept"] += 1
+    recipe, engines = config.get("recipe") or {}, [((provenance.get("fields", {}).get(fid) or {}).get("detector") or {}).get("engine") or {} for fid in sorted(shown)]
+    versions = {found[1] for engine in engines for part in engine.get("artifacts", []) if (found := re.search(r"StarDist_-(.+)\.jar$", part["path"]))}
+    stain = next((item["stain"] or item["label"] for item in config["field_snapshot"][min(shown)]["image_info"]["channels"]
+                  if item["channel_id"] == recipe.get("defining_channel_id")), None)
+    edited = {row["field_id"] for row in mask_correction_summary(report, provenance)["fields"] if row["edit_revision_ids"]}
+    result["record"] = ComparisonRecord.model_validate({
+        "left_out": [{"unit": unit, "images": own["images"], "kept": own["kept"]} for unit, own in sorted(units.items()) if own["images"]],
+        "corrected": len(edited & shown), "images": len(shown),
+        "detector": {"model": recipe["detector"]["model"], "versions": sorted(versions), "stain": stain,
+                     "diameter_px": TARGET_DIAMETER_PX if recipe.get("detection_scale") else None}
+        if recipe.get("source") == "stardist_nuclear" and stain else None}).model_dump(mode="json")
+    return result

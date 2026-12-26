@@ -257,7 +257,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     if missing:
         noun = description.get("observation", "observation") if missing == 1 else nouns
         left_out.append(f"{missing:,} {noun} without a value for this measure")
-    if excluded:
+    if excluded and not canonical.get("record"):
         left_out.append(f"{excluded:,} excluded {unit_word[:-1] if excluded == 1 else unit_word}")
     if left_out:
         lines.append(f"Not shown: {_join(left_out)} (listed in the source tables).")
