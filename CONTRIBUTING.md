@@ -286,3 +286,20 @@ unset CYTELLECT_TEST_DATABASE_URL; docker stop cytellect-postgres
 - SQLite のファイルそのもの、PC 版だけの動き、公開デモを確かめる試験には、印 `sqlite_only` を付ける。PostgreSQL では飛ばす。ほかの理由では付けず、両方で合格するように直す。
 - 複数の行を読む時は、並び順を書く（[決まり](docs/architecture.md#database-access)）。書き忘れは、`tests/test_row_order.py` が見つける。
 - 任意の依存 `cloud` の部品（`psycopg` など）が要る試験は、試験か fixture の中で `pytest.importorskip` を呼ぶ。`python-tests` と Windows の試験は、これらを入れずに、全部の試験を集めるため。ファイルの先頭で呼んで、ファイルごと飛ばさない。分けて動かしたすべての回の記録に同じ行が出て、1 回の実行にまとめる照合が失敗する。
+
+### Web サービスのイメージ
+
+Web サービスの API は、`infra/Dockerfile.python` の段 `cloud-api` で動く（[構成](docs/architecture.md#the-api-of-the-web-service)）。依存、この段、API の起動を変えたら、Docker で組み立てて確かめる。PR の CI の `cloud-image` も、同じことをする。
+
+```bash
+for stage in cloud-api cloud-check; do
+  docker build --target "$stage" -f infra/Dockerfile.python --build-arg CYTELLECT_CODE_REVISION="$(git rev-parse HEAD)" -t "cytellect-$stage-ci" .
+done
+CYTELLECT_TEST_CLOUD_IMAGE=cytellect-cloud-api-ci CYTELLECT_TEST_CLOUD_CHECK_IMAGE=cytellect-cloud-check-ci uv run pytest tests/test_cloud_image.py
+```
+
+シークレットの走査も手元で行う時は、`CYTELLECT_GITLEAKS_TEST_CACHE=<checkout の外のフォルダー>` を足す。固定版の道具を、そこに取る。
+
+- コードに必須の設定（`config.py` の `CLOUD_REQUIRED`）を足したら、同じ PR で、置き場所を 1 つ決める。公開してよい値は `infra/cloud/run/*.json`、鍵は `scripts/cloud_release.py` の `SECRETS` と、[手順書の鍵の表](docs/drafts/cloud-migration/runbooks.md#4-鍵の一覧と交換)。`tests/test_cloud_release.py` が確かめる。表に鍵を足したら、その値の形を `tests/test_scan_secrets.py` の `KEYS` に足す。シークレットの走査がその鍵を見つけることを、この試験が確かめる。見つけなければ、`scripts/scan_secrets.py` の規則に足す。
+- 足した依存のライセンスがソースの提供を求め、その場所が分からないと、組み立てが `image_source_unknown` で止まる。同じ版のソースの場所を確かめ、`scripts/image_notices.py` の `ELSEWHERE` に足す（[記録の決まり](docs/oss.md#web-サービスの-api-のイメージ)）。パッケージが中に持つライブラリで止まった時は、`SOURCES`（ソースの場所）か `LICENSES`（ライセンスと本文。`image_license_unknown` の時）に足す（[元の調べ方](docs/oss.md#パッケージが中に持つライブラリ)）。
+- 土台の Python のイメージは、段 `cloud-python` に digest で固定している。Python と Debian の修正は、この行を替えた時に入る。月に 1 回と、急ぐ修正が出た時に、新しい版へ替える。`docker buildx imagetools inspect python:3.12-slim-bookworm` で版と digest を確かめ、`python:<版>-slim-bookworm@sha256:<digest>` の形で書く。

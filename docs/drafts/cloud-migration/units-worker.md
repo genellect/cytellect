@@ -672,7 +672,7 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 
 **いまの動き** 統計（`run_statistics`）、図（`run_figure_render`、`run_publication_package`）、書き出し（`run_export`）は、解析と同じ作業プロセスで動く。`cloud` では、K12-3 のとおり Modal の CPU の台で動く。新しい比較は、統計の前に、複数の画像をまとめる解析（`POST /v1/workspaces/{wid}/region-cohorts`）を 1 件作る（`web/lib/workspace/comparison-adapter.ts` の `cohort`）。
 
-**変えるもの** 変更 `api/cloud/worker_routes.py`、`worker/cloud/runner.py`、`api/app.py`、`web/lib/workspace/api-adapter.ts`、`web/lib/workspace/comparison-adapter.ts`、`web/components/workspace/review/ConnectedResults.tsx`、`web/components/workspace/review/ConnectedCsvResults.tsx`。新規 `api/cloud/inline.py`、`web/lib/workspace/run-job.ts`、`tests/test_cloud_inline.py`。
+**変えるもの** 変更 `api/cloud/worker_routes.py`、`worker/cloud/runner.py`、`api/app.py`、`web/lib/workspace/api-adapter.ts`、`web/lib/workspace/comparison-adapter.ts`、`web/components/workspace/review/ConnectedResults.tsx`、`web/components/workspace/review/ConnectedCsvResults.tsx`。新規 `api/cloud/inline.py`、`web/lib/workspace/run-job.ts`、`tests/test_cloud_inline.py`。`infra/Dockerfile.python`（段 `cloud-api` に図の書体）、`infra/cloud/run/api.json`。
 
 **仕様**
 - 置き場所 `pool` に `api` を足す（決めるのは、K6-1 の `claim` の 2 番目の段）。`claim` は、待っている仕事の `pool` を、渡す前に毎回決め直す。`CYTELLECT_API_JOBS=0` に戻した時に、前に `api` と書いた仕事が `cpu` で渡るようにするため。`api` にする仕事：統計、数値の表、図、比較のために画像をまとめる解析（`config.cohort_sources` がある `analysis`）、元画像を含まない書き出しと、それを入れる論文用のまとめ。まとめる解析を入れないと、Modal が止まった時に、新しい比較を 1 つも作れない。`api` の仕事は、Modal の費用の台帳に書かない。
@@ -685,6 +685,7 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 - Cloud Run の設定：メモリー 2 GiB、同時 10、時間切れ 900 秒。作業の場所は、メモリーを使わない一時ディスク（`--add-volume=name=work,type=ephemeral-disk,size=10Gi` を `/work` に）で、`CYTELLECT_DATA_DIR=/work`。子プロセスの上限は 600 MB（`worker_memory_mb`）。
 - メモリーの決め方：公開画像で、統計、代表画像のある図、元画像を含む書き出しを 2 件同時に動かし、インスタンスの最大の使用量を見る。80%（1.6 GiB）を超えたら `CYTELLECT_API_JOBS=1`、それでも超えたら 4 GiB にする。子が 600 MB を超えて止まった仕事は、`pool` を `cpu` に替えて 1 回だけやり直す。手元の測定では、1 件の最大が 238 MB から 315 MB。
 - `CYTELLECT_API_JOBS` の既定は 0 で、その時は `api` を使わず、すべて Modal で動く。
+- API のイメージには、図の日本語の書体がない（それまで API は図を描かないため、W20-1 は入れていない）。PC 版の Docker の段 `base` と同じ `fonts-noto-cjk` を足す。足りないと、図の日本語が、Modal の台で描いた図と違う字になる。
 
 **手順** `inline.py` と `run` の窓口、`pool` の決め方、`tick`、画面、検証環境でのメモリーの測定、`CYTELLECT_API_JOBS=2` の順。
 

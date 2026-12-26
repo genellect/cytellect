@@ -38,6 +38,27 @@ test("disabled configuration is account-bound, secret-free and never overwritten
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("the relay of the staging environment is the disabled one but for its place and the sign-in of the Web service", () => {
+  const root = mkdtempSync(join(tmpdir(), "cytellect-deploy-"));
+  try {
+    mkdirSync(join(root, "scripts"));
+    const script = join(root, "scripts", "prepare-disabled.mjs");
+    copyFileSync(new URL("./prepare-disabled.mjs", import.meta.url), script);
+    assert.equal(spawnSync(process.execPath, [script, "a".repeat(32), "11111111-1111-4111-8111-111111111111"]).status, 0);
+    const disabled = JSON.parse(readFileSync(join(root, "wrangler.disabled.json"), "utf8"));
+    // ${...}: scripts/cloud_release.py render, which the runbook of the environment calls. The account is that of the token.
+    delete disabled.account_id;
+    disabled.name = disabled.d1_databases[0].database_name = "cytellect-proposal-staging";
+    disabled.d1_databases[0].database_id = "${RELAY_DATABASE_ID}";
+    disabled.workers_dev = false;
+    Object.assign(disabled.vars, {
+      OWNER_EMAIL: "${RELAY_OWNER_EMAIL}", MAIL_FROM: "${RELAY_MAIL_FROM}",
+      WEB_ENVIRONMENT: "staging", WEB_APP_ORIGIN: "${APP_ORIGIN}",
+    });
+    assert.deepEqual(JSON.parse(readFileSync(new URL("../wrangler.staging.json", import.meta.url), "utf8")), disabled);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("remote verification sends no research context or valid proposal", async () => {
   const calls = [];
   const result = await verifyDisabled("https://example.workers.dev", "x".repeat(32), async (url, options) => {

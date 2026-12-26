@@ -43,7 +43,7 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 | `cloud flag read_only true --reason=<文>` | 見るだけにする。`false` で戻す | K20-1 |
 | `cloud flag purge false --reason=<文>` | 夜間の、ゴミ箱を空にする処理を止める（次の夜から）。`sweep_delete` は使われないファイルを消す処理、`originals_compress` は元画像の圧縮 | K16-2、K5-3 |
 | `cloud flag workers_on_cloudrun true --reason=<文>` | 解析を、Modal の代わりに予備の台で動かす（段階 4 から）。`false` で戻す | K21 |
-| `cloud check` | 鍵や設定を替えた後の確認 | W20-1 |
+| `cloud check` | 鍵や設定を替えた後の確認。新しい値で API が起動できるか、API とジョブの 2 つの住所が同じ DB につながり、書けるか | W20-1 |
 | `cloud ledger --month=<YYYY-MM>` | 台帳の合計を、CPU と GPU、研究室ごとに見る（月は協定世界時） | K6-2 |
 | `cloud limits show`、`cloud limits set --lab=<番号> --images=<数>` | 研究室ごとの枠（段階 4 から） | W07-1 |
 | `cloud close-lab --lab=<番号> --confirm`、`cloud purge-report --lab=<番号>` | 利用を終えた研究室の解析を消す、消した記録を出す（段階 4 から） | W07-3 |
@@ -207,8 +207,10 @@ G. 最初の 1 回だけ、手で置く。
 
     ```sh
     gcloud iam service-accounts keys create "$W/front.json" --iam-account="$(account front)"
+    read -rp "管理者のメール（別紙）: " RELAY_OWNER_EMAIL; read -rp "メールの差出人（別紙）: " RELAY_MAIL_FROM
     ( cd services/proposal-worker
-      CLOUD_RELAY_DATABASE_ID="$RELAY_DATABASE_ID" python3 ../../scripts/cloud_release.py render wrangler.staging.json > wrangler.generated.json
+      CLOUD_RELAY_DATABASE_ID="$RELAY_DATABASE_ID" CLOUD_RELAY_OWNER_EMAIL="$RELAY_OWNER_EMAIL" CLOUD_RELAY_MAIL_FROM="$RELAY_MAIL_FROM" \
+        python3 ../../scripts/cloud_release.py render wrangler.staging.json > wrangler.generated.json
       pnpm cf d1 migrations apply DB --remote --config wrangler.generated.json
       pnpm cf deploy --config wrangler.generated.json                       # オーナーの許可が要る
       pnpm cf secret put IDENTITY_SIGNING_KEY --config wrangler.generated.json < "$W/identity-private.json"
@@ -410,7 +412,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 - A. 入口の鍵：`gcloud iam service-accounts keys create "$W/front.json" --iam-account="cytellect-front@$PROJECT.iam.gserviceaccount.com"`、`services/app-worker` で `pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY --name <入口の Worker の名前> < "$W/front.json"`、`page` を確かめる、`gcloud iam service-accounts keys delete <古い番号> --iam-account=…`。
 - B. 身元の書類：「検証環境を用意する」の 14 で新しい組を作る。公開の側を、いまの一覧に足して `change cytellect-api CYTELLECT_IDENTITY_KEYS`、`restart`。次に、中継サービスの `IDENTITY_SIGNING_KEY` を替える。10 分待ち（漏れた疑いの時は待たずに）、古い公開の側を消して、もう一度 `change` と `restart`。
 - C. 票：`cloud flag accept_analysis false --reason=key` で新しい解析を止め、動いている解析が終わるのを待つ（最長 15 分。急ぐ時は待たない。動いていた解析は、やり直しになる）。`change cytellect-api CYTELLECT_TICKET_KEY`、`restart`、`cloud flag accept_analysis true --reason=key`。
-- D. DB。API の役割は、新しい名前の役割を `pscale role create` で作り、`change`、`restart`。`page` と、解析の一覧が開くことを確かめてから、古い役割を `pscale role delete` で消す。ジョブの既定の役割は、`pscale role reset-default cytellect main` で新しいパスワードにし、すぐ `change cytellect-jobs CYTELLECT_DATABASE_DIRECT_URL`、`cloud check`。替えた時から古いパスワードは使えないので、公開の途中と、夜間の処理の時間（3 時から 4 時）を避ける。Supabase では、画面でパスワードを替える（その間、つながっている依頼は切れる）。
+- D. DB。API の役割は、新しい名前の役割を `pscale role create` で作り、`change`、`cloud check`（新しい住所と権限を、API に渡る前に確かめる）、`restart`。`page` と、解析の一覧が開くことを確かめてから、古い役割を `pscale role delete` で消す。ジョブの既定の役割は、`pscale role reset-default cytellect main` で新しいパスワードにし、すぐ `change cytellect-jobs CYTELLECT_DATABASE_DIRECT_URL`、`cloud check`。替えた時から古いパスワードは使えないので、公開の途中と、夜間の処理の時間（3 時から 4 時）を避ける。Supabase では、画面でパスワードを替える（その間、つながっている依頼は切れる）。
 - E. 画面か CLI で新しい鍵を作り、`change`（組の鍵は 2 回続けて）、最後に `restart` を 1 回。確かめてから、古い鍵を消す。Modal は `modal workspace service-users create` で新しいサービスユーザーを作り、替えた後に古いほうを `delete`。
 - F. 新しい鍵を作り、`gh secret set <名前> --env cloud-<環境>`。検証環境は `gh workflow run cloud-staging.yml` で確かめる。古い鍵を消す。
 - G. 提供元で新しい鍵を作り、`pnpm cf secret put <名前> --config wrangler.enabled.json`（`docs/proposal-deployment.md`）。古い鍵を消す。
@@ -699,7 +701,7 @@ modal container list --env "$ENVIRONMENT" | grep -oE 'ta-[A-Za-z0-9]+' | sort -u
 **手順**
 
 A. ほかの研究室のデータが見える（疑いも含む）
-1. 0〜5 分：「見るだけ」ではなく、入口を閉じる。見ること自体が被害になるため。`services/app-worker` で `echo '{}' | pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY --name cytellect-app`（使えない値を入れる）。これが断られたら（置きかけの版がある時）、すぐ下の `remove-iam-policy-binding` に替える。画面は開くが、すべての `/v1/` が 503 になり、「停止」の通知も届く。Cloudflare に入れない時は、`gcloud run services remove-iam-policy-binding cytellect-api --region="$REGION" --member="serviceAccount:cytellect-front@$PROJECT.iam.gserviceaccount.com" --role=roles/run.invoker`（効くまで数分かかる）。
+1. 0〜5 分：「見るだけ」ではなく、入口を閉じる。見ること自体が被害になるため。`services/app-worker` で `echo '{}' | pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY --name cytellect-app`（使えない値を入れる）。これが断られたら（置きかけの版がある時）、すぐ下の `remove-iam-policy-binding` に替える。画面は開くが、すべての `/v1/` が 503 になり、「停止」の通知も届く。Cloudflare に入れない時は、`gcloud run services remove-iam-policy-binding cytellect-api --region="$REGION" --member="serviceAccount:cytellect-front@$PROJECT.iam.gserviceaccount.com" --role=roles/run.invoker`（効くまで数分かかる）。閉じたことは、`python3 scripts/cloud_check.py page --closed --origin "$APP_ORIGIN"` で確かめる（約 1 分）。`remove-iam-policy-binding` で閉じた時は、入口は開いたまま、API だけが断るので、これは `internal_404_not_found` になる。代わりに、`gcloud run services get-iam-policy cytellect-api --region="$REGION"` に `cytellect-front` がないことを見る。
 2. 5〜15 分：残す。`gcloud logging read '(jsonPayload.event="cross_lab_refused" OR jsonPayload.event="lab_mismatch" OR jsonPayload.event="request")' --freshness=7d --format=json > "$W/records.json"`。Cloudflare の画面で、入口の版の一覧も残す。
 3. 15〜30 分：範囲を調べる。どの版から、どの窓口で、どの研究室の、どの解析が、誰に見えたか。番号だけで書く。1 つ前の版で起きなければ「切り戻す」。
 4. オーナーが、該当する研究室へ知らせる。分かっていること、分かっていないこと、次に知らせる時刻を書く。
@@ -911,7 +913,7 @@ E. データを、バックアップからも消すように求められた
 
 | いつ | すること |
 |---|---|
-| 毎月 | CO-01（台帳と利用の報告）、CO-08（1 枚あたりの保存量）、DB の書き出しの大きさ（記録 `nightly_step` の `database_dump`）、各社の請求の画面 |
+| 毎月 | CO-01（台帳と利用の報告）、CO-08（1 枚あたりの保存量）、DB の書き出しの大きさ（記録 `nightly_step` の `database_dump`）、各社の請求の画面。API のイメージの土台を新しい版に替える PR（[CONTRIBUTING](../../../CONTRIBUTING.md#web-サービスのイメージ)。エージェント） |
 | 四半期ごと | RS-01 と RS-08（DB と画像を戻す）、RL-01（前の版へ戻す） |
 | 90 日ごと | 鍵の交換（[§4](#4-鍵の一覧と交換)） |
 | 年 1 回 | RS-03（空のアカウントから、手順書だけで作り直す） |
