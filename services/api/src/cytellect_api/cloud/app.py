@@ -18,6 +18,7 @@ from ..db import Store, retention_policy, schema_head, uid
 from ..files import ReaderChanged, StoredFileDamaged
 from . import postgres
 from .files import connect_files
+from .identity import IdentityLayer, load_keys
 from .objects import StorageError
 
 # The number of the request that this code runs for, as the X-Request-Id of its answer names it. A line of the log takes it here.
@@ -131,5 +132,6 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
             raise HTTPException(503, refused)
         return {"status": "ready", "version": settings.code_revision, "schema": schema}
 
+    api.add_middleware(IdentityLayer, keys=load_keys(settings.identity_keys), environment=settings.environment)
     # The layer that is added last is the outermost: all others come before it.
     api.add_middleware(Numbered, version=settings.code_revision)

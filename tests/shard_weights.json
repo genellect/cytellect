@@ -24,6 +24,7 @@
  "tests/test_cloud_account.py": 31.7,
  "tests/test_cloud_app.py": 9.0,
  "tests/test_cloud_boundary.py": 4.0,
+ "tests/test_cloud_identity.py": 10.5,
  "tests/test_cloud_measure.py": 16.0,
  "tests/test_cloud_cache.py": 12.0,
  "tests/test_cloud_compression.py": 3.0,
