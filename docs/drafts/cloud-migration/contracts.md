@@ -198,7 +198,7 @@ class Draft:
 - 返したパスを誰かが持っている間、そのファイルは消えない。`cloud` では、使い終わったものから消える。パスを文字列に替えて使う時は、パスも持っておく。
 - `taking` には、その間に使うメモリーの上限をバイトで伝える。前もって分からない時は `None`（`cloud` では 1 つずつ行う）。中では、ファイルを求めない。`local` では何もしない。
 - `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。登録した TIFF の配列（`channel-<id>.npy`、`labels.npy`）は保管せず、元の画像から作り直し、`image_info` のハッシュ値と一致することを確かめる。取り込みの面は、いつも保管する（[§5.1](#51-名前)）。
-- 保管先が答えない時は `StorageError`（`OSError` の子）。保管したファイルが記録と違う時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どれも `cloud` だけで起き、答えは決まっている（[§8.3](#83-新しいエラーコード)）。
+- 保管先が答えない時は `StorageError`（`OSError` の子）。保管したファイルが記録と違う時と、記録にあるのに保管先にない時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どれも `cloud` だけで起き、答えは決まっている（[§8.3](#83-新しいエラーコード)）。
 - `OSError` か `ValueError` をまとめて別の答えに替える所は、その前で、上の 3 つ（`files.STORAGE_FAULTS`）をそのまま通す。「結果がない」「結果が正しくない」「画像が読めない」と、間違って答えないため。
 - `cloud` の `send` は、`.zip` を送らない。ブラウザーが、保管先から直接受け取る（`GET /v1/jobs/{jid}/files/{name}/link`、K5-2）。
 - 書き込みの取引の中で呼ばない（§3.2）。

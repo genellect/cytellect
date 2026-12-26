@@ -1132,6 +1132,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         j = job_record(jid, who)
         if j["state"] != "succeeded" or not j["result_dir"]:
             raise HTTPException(409, "job_not_ready")
+        if store.files.expired(j["result_dir"]):
+            raise HTTPException(410, "export_expired")
         if not store.files.has(j["result_dir"], "result.json"):
             return {"files": ["analysis.zip"]}
         return read_json(store.files.get(j["result_dir"], "result.json"))
