@@ -43,7 +43,6 @@ from test_region_ome import ome_bytes
 from test_saved_files import Workspace
 from web_service import ORIGIN, Service, fetched
 
-pytest.importorskip("boto3")
 SQUARE = [[8, 8], [10, 8], [10, 10], [8, 10]]
 OME = ome_bytes()  # Each has a number of its own.
 PAGES = {"version": "2.0.0", "layout": "field-pages"}
@@ -132,6 +131,7 @@ def every_job(space, now):
 @pytest.fixture(scope="module")
 def both(tmp_path_factory):
     """The same work on a PC and in the Web service."""
+    pytest.importorskip("boto3")
     pc = Workspace(tmp_path_factory.mktemp("pc"))
     with FakeS3() as storage:
         web, now = Service(pc, tmp_path_factory.mktemp("web"), storage), time.time()
@@ -316,6 +316,7 @@ def empty(tmp_path_factory):
 
 @pytest.fixture
 def web(empty, tmp_path):
+    pytest.importorskip("boto3")
     with FakeS3() as storage:
         yield Service(empty, tmp_path / "service", storage)
 
