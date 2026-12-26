@@ -167,6 +167,7 @@ ANY_ORDER = {
     "outcomes.py _missing": ["each is written by itself"],
     "region_cohorts.py assemble": ["a set"],
     "regions.py holds_other_workflow": ["all images of a workspace are of one kind"],
+    "workspace_runs.py nuclear_scale_of": ["sets, and the latest time of each"],
     "workspace_runs.py run_view": ["each belongs to its own step"],
     "workspace_runs.py advance_workspace_runs": ["sets"],
     "workspace_runs.py start_run": ["a set"],

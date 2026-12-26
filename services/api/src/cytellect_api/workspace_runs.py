@@ -49,6 +49,11 @@ RUN_STEPS_PER_PASS = 100
 # thousand fields looks for earlier results after each of them. A run of a thousand fields takes about 0.6 MB here.
 EARLIER_RUNS_KEPT = 50
 _earlier_runs: dict[str, tuple[dict[str, bytes], dict[tuple[str, str], dict]]] = {}
+# How the nuclei of a revision were sized and in which fields (nuclear_scale_of); None for one without nuclei of its own. What a
+# revision was asked for never changes, so it is read once, and here rather than in the database: PostgreSQL gives up on a
+# document whose texts hold a NUL character.
+SIZED_NUCLEI_KEPT = 50_000
+_sized_nuclei: dict[str, tuple[str, tuple[str, ...]] | None] = {}
 
 
 class WorkspaceRunRequest(RegionModel):
@@ -193,6 +198,33 @@ def adopted_of(known, wid, fid, entry: dict[str, Any]):
             and known[rid]["config"].get("field_ids") == [fid]}
 
 
+def nuclear_scale_of(conn, wid):
+    """How the nuclei that this analysis holds were sized (`detection_scale`); None while it holds none.
+
+    Images added to an analysis are detected as those it holds, so what one figure compares was found in one way, and
+    a newer way is used from the next analysis on (requirement A18). Where several were used all the same, it is the
+    one of most fields; of equals, the one used last. Comparison sets only repeat the nuclei of their fields."""
+    own = conn.execute(select(revisions.c.id, revisions.c.created).where(
+        revisions.c.workspace_id == wid, revisions.c.state.in_(["queued", "running", "succeeded"]))).all()
+    unread = [rid for rid, _ in own if rid not in _sized_nuclei]
+    if len(_sized_nuclei) + len(unread) > SIZED_NUCLEI_KEPT:
+        _sized_nuclei.clear()
+        unread = [rid for rid, _ in own]
+    for start in range(0, len(unread), 50):
+        for rid, row in rows_by_id(conn, revisions, unread[start:start + 50], revisions.c.config).items():
+            config = row["config"]
+            way = None if config.get("cohort_sources") is not None else (config.get("recipe") or {}).get("detection_scale")
+            _sized_nuclei[rid] = None if way is None else (way, tuple(config.get("field_ids") or ()))
+    fields_of: dict[str, set] = {}
+    last: dict[str, float] = {}
+    for rid, created in own:
+        if nuclei := _sized_nuclei[rid]:
+            scale, field_ids = nuclei
+            fields_of.setdefault(scale, set()).update(field_ids)
+            last[scale] = max(created, last.get(scale, created))
+    return max(fields_of, key=lambda scale: (len(fields_of[scale]), last[scale], scale), default=None)
+
+
 def same_recipe(a, b):
     # Defaults are normalized by the same scientific request model before comparing.
     from cytellect_analysis.region_contracts import RegionAnalysisRequest
@@ -281,6 +313,7 @@ def _advance_run(store, settings, conn, run, queued) -> bool:
         position = {fid: index for index, fid in enumerate(of_field)}
         adopted = rows_by_field(run["selection_snapshot"])
         earlier = cache(lambda: _earlier_steps(conn, run))
+        scale = cache(lambda: nuclear_scale_of(conn, wid) or settings.nuclear_scale)
         # Settings a step's request does not read are left out: the design and the statistics name every field.
         settings_read = {key: value for key, value in run["spec_snapshot"].items() if key not in READING_ONLY}
         backgrounds = settings_read.pop("backgrounds", None) or {}
@@ -306,7 +339,7 @@ def _advance_run(store, settings, conn, run, queued) -> bool:
                 following = dict.fromkeys(value["field_id"] for value in pending[at:])
                 context.fields.update(rows_by_id(conn, fields, islice(following, RUN_STEPS_PER_WORKSPACE)))
             specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
-            _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, specification, context,
+            _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, scale, specification, context,
                         position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}))
     terminal = all(step["state"] in DONE for step in steps)
     state = (
@@ -408,7 +441,7 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
     return finished
 
 
-def _start_step(store, settings, conn, run, step, preceding, entry, earlier, specification, context, position, record,
+def _start_step(store, settings, conn, run, step, preceding, entry, earlier, scale, specification, context, position, record,
                 entered_queue) -> None:
     """Takes over a result that answers the step's request, or queues its analysis."""
     from .run_recipes import build_run_request
@@ -436,6 +469,7 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, spe
             fid,
             parents,
             step_assignments(run["assignments_snapshot"], step),
+            scale(),
         )
         existing = parents.get(step["target"])
 
