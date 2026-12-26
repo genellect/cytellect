@@ -20165,6 +20165,22 @@
             "type": "object",
             "maxProperties": 100,
             "title": "Field Metadata"
+          },
+          "runs": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "separate",
+                  "shared",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs"
           }
         },
         "additionalProperties": false,

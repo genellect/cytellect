@@ -7144,6 +7144,8 @@ export interface components {
             field_metadata?: {
                 [key: string]: components["schemas"]["RegionFieldMetadata"];
             };
+            /** Runs */
+            runs?: ("separate" | "shared" | "unknown") | null;
         };
         /** StatisticsRequest */
         StatisticsRequest: {

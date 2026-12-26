@@ -364,7 +364,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       if(given.unit_definition!==undefined)setUnit(given.unit_definition??"");
       if(given.pairing_basis!==undefined)setPairing(given.pairing_basis??"");
       if(given.comparisons!==undefined&&!byDesign)setContrasts(given.comparisons??[]);
-      if(given.field_metadata!==undefined)setMetadata(given.field_metadata??{});
+      if(given.field_metadata!==undefined){setMetadata(given.field_metadata??{});setTypedRuns(given.runs??null);}
       const restored=restoredMetric(stat);if(restored)chooseMetric(restored,stat.channel_id??null);
       const sx=stat as typeof stat & {x_metric?:string|null;x_channel_id?:string|null};if(stat.method.y)chooseMetric(displayMetric(stat.method.y.metric),stat.method.y.channel??null);if(stat.method.x){setXMetric(displayMetric(stat.method.x.metric));setXChannel(stat.method.x.channel??null);}else if(sx.x_metric){setXMetric(sx.x_metric);setXChannel(sx.x_channel_id??null);}
     }
@@ -418,9 +418,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     const statistics=primaryInvalid?{...initialSpec?.statistics,method:{kind:"descriptive",test:null,omnibus:null,association:null,x:null,y:null},x_metric:null,x_channel_id:null}:initialSpec?.statistics;
     await onSaveDraft({statistics,additional_analyses:additional.filter(value=>!invalidMethod(value)),figure_proposals:(initialSpec?.figure_proposals??[]).filter(value=>indexes.has(value.analysis_index)&&!(primaryInvalid&&value.analysis_index===0)).map(value=>({...value,analysis_index:indexes.get(value.analysis_index)!}))});setProposedIndex(0);if(primaryInvalid)setOperation("distribution");setError("");
   }
+  // The answer about the runs is kept with the settings when it is given, also one that needs no calculation: it is not
+  // asked again when the analysis is opened again, and an earlier one does not come back.
+  const answered=useRef<RunPreparation|null>(null);
+  useEffect(()=>{if(!typedRuns||answered.current!==typedRuns)return;answered.current=null;void persist().catch(()=>undefined);},[typedRuns]);// eslint-disable-line react-hooks/exhaustive-deps
   async function persist(){if(unsupportedAxes)throw new Error("保存した相関案の横軸と縦軸には同じ測定領域を指定してください。解析案を作り直してください。");if(!onSaveDraft)return;const display={...plot(),kind:operation==="association"?"scatter" as const:operation==="comparison"&&figureKind==="distribution"&&!demo?comparisonKind():figureKind};
     const canonicalMetric=metric==="log2_nucleoplasm_over_nucleolus"?"ncl_log2_nucleoplasm_over_nucleoli":metric;
-    const value={statistics:{method:{kind:operation==="distribution"?"descriptive":operation,test:operation==="comparison"?(rank?(paired?"wilcoxon":"mann-whitney-u"):(paired?"paired-t":"welch-t")):null,omnibus:operation==="comparison"&&!paired&&conditions.length>=3?(rank?"kruskal-wallis":"welch-anova"):null,association:operation==="association"?(rank?"spearman":"pearson"):null,x:operation==="association"?{metric:xMetric,channel:xChannel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null,y:operation==="association"?{metric:canonicalMetric,channel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null},metric:canonicalMetric,channel_id:channel,design:paired?"paired":"independent",unit_definition:unit,pairing_basis:pairing,conditions,comparisons:contrasts,field_metadata:fields,x_metric:xMetric,x_channel_id:xChannel},figure:{metric:canonicalMetric,channel_id:channel,plot:display,...(compositionBy?{composition_by:compositionBy}:{})}};
+    const value={statistics:{method:{kind:operation==="distribution"?"descriptive":operation,test:operation==="comparison"?(rank?(paired?"wilcoxon":"mann-whitney-u"):(paired?"paired-t":"welch-t")):null,omnibus:operation==="comparison"&&!paired&&conditions.length>=3?(rank?"kruskal-wallis":"welch-anova"):null,association:operation==="association"?(rank?"spearman":"pearson"):null,x:operation==="association"?{metric:xMetric,channel:xChannel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null,y:operation==="association"?{metric:canonicalMetric,channel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null},metric:canonicalMetric,channel_id:channel,design:paired?"paired":"independent",unit_definition:unit,pairing_basis:pairing,conditions,comparisons:contrasts,field_metadata:fields,...(typedRuns&&!experiment?{runs:typedRuns}:{}),x_metric:xMetric,x_channel_id:xChannel},figure:{metric:canonicalMetric,channel_id:channel,plot:display,...(compositionBy?{composition_by:compositionBy}:{})}};
     const key=JSON.stringify(value);if(savedDraft.current===key)return;skipOwnSpec.current=true;try{await onSaveDraft(value);savedDraft.current=key;}catch(cause){skipOwnSpec.current=false;throw cause;}
   }
 
@@ -600,6 +604,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!signature||signature===baseline.current.signature||signature===failedSignature.current||busy||stale||disabled)return;
     const timer=setTimeout(()=>void render(),350);return()=>clearTimeout(timer);},[signature,saved?.figureJob,busy,stale,disabled]);// eslint-disable-line react-hooks/exhaustive-deps
   const openingTarget=useRef<ReviewTarget|null>(null),openingCommit=useRef(false);
+  // Counts the opening steps, so that the chosen condition is looked at again once the commit of each is over.
+  const [opened,setOpened]=useState(0),beginOpening=()=>{openingCommit.current=true;setOpened(value=>value+1);};
   const openLatestSaved=useEffectEvent((entry:Saved)=>{if(saved)return;restoreFigure(entry);openedLatest.current=entry.job;
     // A composition someone decided is the one the figure opens with, also when another was drawn last (an undone answer
     // draws nothing new): グラフ draws it. Drafts that name nobody open as they were drawn.
@@ -614,11 +620,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!metric||!entry.target)return;const opening=metricStructure(metric,entry.target);
     // A deep link (step=statistics) shows the view before the saved results load: apply the region at once.
     if(shown&&(mode==="statistics"||mode==="figure"))(onOpeningTarget??onAnalysisTargetChange)?.(opening);else openingTarget.current=opening;});
-  useEffect(()=>{if(measured)openingTarget.current=null;if(!shown||(mode!=="statistics"&&mode!=="figure")||!openingTarget.current)return;(onOpeningTarget??onAnalysisTargetChange)?.(openingTarget.current);openingTarget.current=null;openingCommit.current=true;},[shown,mode,history]);// eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(measured)openingTarget.current=null;if(!shown||(mode!=="statistics"&&mode!=="figure")||!openingTarget.current)return;(onOpeningTarget??onAnalysisTargetChange)?.(openingTarget.current);openingTarget.current=null;beginOpening();},[shown,mode,history]);// eslint-disable-line react-hooks/exhaustive-deps
   // The researcher measured before the statistics view was first shown: their new measurement is what they compare
   // next, so the opening region is no longer applied (DM-04 applies to the first look only).
   useEffect(()=>{if(measured)openingTarget.current=null;},[measured]);
-  useEffect(()=>{if(openedSaved.current||!history[0])return;openedSaved.current=true;openingCommit.current=true;openLatestSaved(history[0]);},[history]);
+  useEffect(()=>{if(openedSaved.current||!history[0])return;openedSaved.current=true;beginOpening();openLatestSaved(history[0]);},[history]);
   // What the side panel chooses now, and the saved result that answers it (genellect/cytellect#257 D-1, owner decision
   // 2026-11-21): a newly chosen condition shows its own result at once, never the previous condition's.
   const gateNow=currentGate?.filter??channelGate;
@@ -671,7 +677,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     // The saved result opened here for the chosen condition is checked like the one opened with the view: a nucleus
     // deleted or excluded, or a field assigned again, afterwards describes the condition again (NS-04).
     if(pending&&available.current){restoreFigure(available.current);openedLatest.current=available.current.job;}
-  },[choiceKey,available.current?.job,shown,busy,mode]);// eslint-disable-line react-hooks/exhaustive-deps
+  },[choiceKey,available.current?.job,shown,busy,mode,opened]);// eslint-disable-line react-hooks/exhaustive-deps
   // A chosen condition without a saved result is calculated at once (owner decisions D-5, 2026-11-21 and 11): in the demo
   // from its recording, elsewhere once 画像 and 実験 hold what it needs. A comparison is tested when the declared design
   // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
@@ -725,7 +731,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const savedChips=<div className={styles.recorded} role="group" aria-label="保存した比較">{tabNames.map(({tab,name})=><button key={tab.entry.job} aria-pressed={!pending&&saved?.job===tab.entry.job} onClick={()=>showRecorded(tab.entry)}>{tabName(tab,name)}{roleMark(roleOf(tab.entry))}</button>)}</div>;
   const runOf=(id:string)=>experiment?experiment.runs?.find(run=>run.id===experiment.fields?.[id]?.run_id)?.label??"":fields[id]?.pair||fields[id]?.experimental_unit||"";
   const runNames=[...new Set([...(experiment?.runs??[]).map(run=>run.label),...sources.map(source=>runOf(source.field))])].filter(label=>label&&sources.some(source=>runOf(source.field)===label));
-  function chooseRuns(value:RunPreparation){setError("");if(!experiment){setTypedRuns(value);return;}void onRunPreparation?.(value).catch(cause=>setError(fail(cause)));}
+  function chooseRuns(value:RunPreparation){setError("");if(!experiment){answered.current=value;setTypedRuns(value);return;}void onRunPreparation?.(value).catch(cause=>setError(fail(cause)));}
   /** What the result's files record: why no test was made, and what stands beside the values. */
   const acquisitionText=(entry:Saved)=>{const parts=[entry.result.acquisition,entry.result.x_source?.acquisition,entry.result.y_source?.acquisition];
     const read=parts.map(value=>resultAcquisition(value,ids=>fieldsText(ids,id=>fields[id]?.condition)));
