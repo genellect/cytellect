@@ -37,6 +37,7 @@ from .db import (
     workspaces,
 )
 from .regions import holds_other_workflow
+from .request_body import Checked
 
 # The most that one request carries of a file. A larger file is sent in several, one after the other: a connection that
 # breaks then costs little, and every way to the server lets it pass.
@@ -366,7 +367,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             raise HTTPException(413, "disk_full")
 
     @api.post("/v1/workspaces/{wid}/imports", status_code=202, response_model=ImportView)
-    def add_import(wid: str, body: ImportRequest, who: Owner):
+    def add_import(wid: str, body: Checked[ImportRequest], who: Owner):
         """Announce the files that were chosen. The same `client_import_id` with the same files gives the same import."""
         workspace(wid, who)
         if settings.demo:
@@ -438,7 +439,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         return file_views(record, [number for number in range(len(record["files"])) if number not in record["out"]])
 
     @api.post("/v1/workspaces/{wid}/imports/{iid}/files", status_code=202, response_model=list[ImportFileView])
-    def add_import_files(wid: str, iid: str, body: MoreFiles, who: Owner):
+    def add_import_files(wid: str, iid: str, body: Checked[MoreFiles], who: Owner):
         """Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes
         and time of change) keeps its number; one without a time of change is always another file. One that gave no picture is
         taken once more: it has its number, and 0 bytes of it have arrived. Answers the asked files in their order; start the reading
@@ -584,7 +585,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         return result
 
     @api.put("/v1/workspaces/{wid}/imports/{iid}/arrangement", status_code=202, response_model=ImportView)
-    def change_arrangement(wid: str, iid: str, body: ImportArrangement, who: Owner):
+    def change_arrangement(wid: str, iid: str, body: Checked[ImportArrangement], who: Owner):
         """Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when
         the new ones are there, all in one step; results that were saved with them stay. A field that is wanted again is the same
         one, with all that was said of it. 409 `import_arrangement_changed` when the import has another `version` by now."""
@@ -622,7 +623,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             return import_view(conn, light(conn, wid, iid))
 
     @api.put("/v1/workspaces/{wid}/reading", status_code=202, response_model=list[ImportView])
-    def change_reading(wid: str, body: ReadingChange, who: Owner):
+    def change_reading(wid: str, body: Checked[ReadingChange], who: Owner):
         """Read fields in another way. New fields take the place of the old ones when all of them are read; until then, and in
         the results that were saved with them, the old ones stay. Answers the imports that are read again."""
         workspace(wid, who)
