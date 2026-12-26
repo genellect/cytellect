@@ -157,7 +157,7 @@
 - `scripts/cloud_release.py`（新規）：`render`（設定のファイルに値を入れる）と `front`（入口の設定を、環境ごとの名前で書き出す）。ほかは W20-2 で足す。
 - `scripts/cloud_check.py`（新規）：`page` と `closed`。標準ライブラリだけを使う。
 - `services/proposal-worker/wrangler.staging.json`（新規）：検証用の中継サービスの設定。値を入れて作る `wrangler.generated.json` は、Git が無視する。
-- `scripts/scan_secrets.py`：`--directory`（履歴の代わりに 1 つのフォルダーを調べる）。
+- `scripts/scan_secrets.py`：`--directory`（履歴の代わりに 1 つのフォルダーを調べる）と `--image`（`docker save` のファイルの中のイメージを調べる）。[手順書の鍵の表](runbooks.md#4-鍵の一覧と交換)の鍵と、アカウントの名前が入った住所を見つける規則も足す。
 - `.github/workflows/ci.yml`：イメージを試すジョブ `cloud-image` と、画面のフォルダーの走査（`web`）。
 - `tests/test_cloud_cli.py`、`tests/test_cloud_release.py`、`tests/test_cloud_check.py`、`tests/test_cloud_image.py`、`tests/test_image_notices.py`（新規）。`tests/test_scan_secrets.py`、`tests/test_cloud_boundary.py`、`tests/test_release_workflow.py`、`services/proposal-worker/scripts/deployment.test.mjs` に足す。
 
@@ -226,7 +226,8 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 - `tests/test_cloud_release.py`：コードが求める設定のそれぞれに、置き場所が 1 つだけあり、ほかの設定は渡さない。3 ファイルの値とイメージの設定で、K7 の確認が通る（両方の環境）。入口の設定は、環境で 2 つの名前だけが違う。足りない値は名前だけを出す。表の数字（最大 3、同時 40、900 秒、1 GiB）を固定する。ファイルに、プロジェクト、メール、`run.app` の住所、32 桁の番号がない。鍵は、手順書の表にある。
 - `tests/test_cloud_check.py`：手元の小さなサーバーで、版の違いと、開いた API を見つける。
 - `tests/test_cloud_image.py`（Docker がある時だけ）：組み立てたイメージを、`api.json` の設定と大きさで、通信なし、読み取り専用で動かす。`/v1/health` が返り、停止の合図で終わる。解析のエンジン、開発の道具、書き換えられるファイルがない。一覧に、入っている部品がすべてある。CI の `cloud-image` が、PR と手動の実行で動かし、必須チェックの `python` がその結果を待つ。`main` への push では動かさない。PC 版は、`main` の `Verify` に失敗が 1 つもない時だけ配布されるので、PC 版にないイメージの失敗で止めないため。
-- CO-07 の検査：書き出した画面のフォルダー（CI の `web`）、イメージの `/app` と `cytellect_*`、`docker history`（`tests/test_cloud_image.py`）を `scan_secrets.py --directory` で調べ、0 件。イメージの環境変数に、[契約 §2](contracts.md#2-設定環境変数)の鍵の名前がない。走査の道具は、入れたパッケージのフォルダーを名前で飛ばすので、`--directory` は番号のフォルダーに移してから調べる。
+- CO-07 の検査：書き出した画面のフォルダー（CI の `web`。`scan_secrets.py --directory`）と、2 つのイメージ（`tests/test_cloud_image.py`。`--image`）で 0 件。イメージは、土台のイメージに組み立てで足した層のすべて（後の段で消したファイルも、層には残る）、設定、組み立ての手順を調べる。土台のファイルと、ほかの配布元のパッケージのファイル（`RECORD` の SHA-256 で確かめる）は、もう公開されているので、数だけを数える。イメージの環境変数に、[契約 §2](contracts.md#2-設定環境変数)の鍵の名前がない。
+- 公開するものは、名前と形によらず、すべて調べる：ファイルの中の文字を取り出し、名前を `file` に替えてから、走査の道具に渡す（道具は、名前と先頭の形も見るため）。圧縮したファイルと書庫は開く。鍵の表のそれぞれの鍵を見つけることは、`tests/test_scan_secrets.py` が、作り物の値で確かめる。表に鍵を足す時は、その形も、この試験に足す。
 - TN-12：検証環境で `python3 scripts/cloud_check.py closed --api <API の住所>`。
 - RS-03（段階 2）：[手順書](runbooks.md)だけで、空のアカウントから作り直す。
 - コマンド：`uv run pytest tests/test_cloud_cli.py tests/test_cloud_release.py tests/test_cloud_check.py tests/test_image_notices.py`。イメージの試験は [CONTRIBUTING](../../../CONTRIBUTING.md#web-サービスのイメージ)。

@@ -173,27 +173,33 @@ def test_its_notices_name_everything_in_it(content, commit):
     assert len(debian.splitlines()) > 50 and set(debian.splitlines()) <= set(content["notices"].splitlines())
 
 
-def test_no_secret_is_in_what_anyone_can_download(tmp_path):
-    """Our own files, and what each step of the build wrote into the image's history."""
+def test_no_secret_is_in_what_anyone_can_download(tmp_path, monkeypatch):
+    """In no layer that the build added to its base image, also not in one that a later step hides, in no setting, and in no step."""
     cache = os.environ.get("CYTELLECT_GITLEAKS_TEST_CACHE")
     if not cache:
         pytest.skip("set CYTELLECT_GITLEAKS_TEST_CACHE to scan with the pinned external tool")
-    held = tmp_path / "held"
-    held.mkdir()
-    stopped = docker("create", IMAGE).strip()
+    images, scanned, added = [name for name in (IMAGE, CHECK_IMAGE) if name], set(), scan_secrets.added
+
+    def noted(*arguments):
+        for name, file in added(*arguments):
+            scanned.add(name)
+            yield name, file
+
+    monkeypatch.setattr(scan_secrets, "added", noted)
+    saved = tmp_path / "images.tar"
+    docker("save", "--output", str(saved), *images)
     try:
-        docker("cp", f"{stopped}:/app", str(held))
-        docker("cp", f"{stopped}:/opt/venv/lib/python3.12/site-packages/cytellect_api", str(held))
-        docker("cp", f"{stopped}:/opt/venv/lib/python3.12/site-packages/cytellect_analysis", str(held))
+        receipt = scan_secrets.scan_images(saved, Path(cache))
     finally:
-        docker("rm", stopped)
-    # The base image names the public key that Python is signed with.
-    history = docker("history", "--no-trunc", "--format", "{{.CreatedBy}}", IMAGE).splitlines()
-    (held / "history.txt").write_text("\n".join(line for line in history if not line.startswith("ENV GPG_KEY=")), encoding="utf-8")
-    assert len(history) > 10 and "CYTELLECT_RUNTIME=cloud" in (held / "history.txt").read_text(encoding="utf-8")
-    assert scan_secrets.scan_directory(held, Path(cache))["finding_count"] == 0
-    (held / "history.txt").write_text("ARG TOKEN=" + "gh" + "p_" + "0a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R", encoding="utf-8")  # Made up.
-    assert scan_secrets.scan_directory(held, Path(cache))["finding_count"] == 1
+        saved.unlink()
+    assert (receipt["images"]["count"], receipt["images"]["rules"]) == (len(images), {})
+    # All that is not public already: our own packages, what the build wrote, and the tests beside them.
+    site = "opt/venv/lib/python3.12/site-packages/"
+    assert {"settings", "etc/passwd", "app/LICENSE", "app/THIRD_PARTY_NOTICES.txt", "opt/venv/bin/cytellect", "opt/venv/pyvenv.cfg",
+            *(f"{site}cytellect_{name}.py" for name in ("api/app", "analysis/options", "worker/main", "showcase/__init__")),
+            *(("app/tests/test_concurrent_actions.py", "app/scripts/cloud_measure.py") if CHECK_IMAGE else ())} <= scanned
+    assert not {name for name in scanned if name.startswith((site + "numpy/", site + "psycopg_binary/", "usr/share/"))}
+    assert receipt["images"]["public_files"] > 5000 > receipt["images"]["files_scanned"]
 
 
 @pytest.mark.skipif(not CHECK_IMAGE, reason="CYTELLECT_TEST_CLOUD_CHECK_IMAGE is not set")

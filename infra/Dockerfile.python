@@ -32,6 +32,7 @@ COPY services services
 RUN uv sync --frozen --no-dev --no-editable --extra cloud && rm /opt/venv/.lock \
     && python -m compileall -q --invalidation-mode unchecked-hash -x '/tests?/' /opt/venv/lib
 FROM cloud-python AS cloud-api
+# Stays the first line: by it, scripts/scan_secrets.py knows where the public base image ends.
 ARG SOURCE_DATE_EPOCH
 RUN pip uninstall --yes --quiet --root-user-action=ignore pip && useradd --uid 10001 --create-home app \
     && python -m compileall -q --invalidation-mode unchecked-hash -x '/tests?/' /usr/local/lib/python3.12
