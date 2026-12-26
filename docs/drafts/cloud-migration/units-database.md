@@ -318,7 +318,7 @@
 | 票が期限の後に届く。その間に、別の試行に替わった | 断る。新しい試行は、そのまま | `test_a_container_that_comes_too_late_is_refused_before_anybody_else_has_asked` |
 | どの台も始まらない | 5 回で、失敗にせず待たせる。定期処理が `pool` ごとに 1 件ずつ試し、1 台が始まれば、残りも渡る | `test_when_no_container_starts_the_jobs_wait_and_are_tried_one_at_a_time` |
 | 印の付いた仕事の 1 つが、その仕事だけの理由で、毎回だめになる | 定期処理は、毎回別の仕事を試す。どれか 1 つが進めば、残りの印が外れる | `test_the_maintenance_tries_another_job_each_time` |
-| だれかの条件が大きい、文に変わった文字がある | 渡す時には読まない。文は、送られたまま残る | `test_a_hand_over_reads_nothing_that_a_researcher_has_written`、`test_the_name_of_a_region_is_kept_as_it_was_sent_and_all_jobs_go_on`、`test_the_reason_why_an_image_is_left_out_is_kept_as_it_was_sent_and_all_jobs_go_on` |
+| 版の条件と、その中の文 | 渡す時には読まない。文は、送られたまま残る | `test_a_hand_over_reads_nothing_that_a_researcher_has_written`、`test_the_name_of_a_region_is_kept_as_it_was_sent_and_all_jobs_go_on`、`test_the_reason_why_an_image_is_left_out_is_kept_as_it_was_sent_and_all_jobs_go_on` |
 | 始まった台が消える、止まらない | 240 秒の後に戻す。止まらない台は、1 回の上限と 60 秒まで。2 回目で失敗 | `test_a_job_whose_containers_vanish_runs_twice_and_then_has_failed`、`test_a_container_that_hangs_does_not_keep_its_job` |
 | 古い試行が、後から `heartbeat` か `finish` を送る | 断る。新しい試行の結果は変わらない | `test_a_word_from_an_older_attempt_changes_nothing`、`test_an_end_that_comes_too_late_is_refused` |
 | 渡す前、始まる前、動いている間に取り消す | 台は、応えるか期限が切れるまで数える。始まる前なら、最初の応えで空き、その場で次の仕事に渡る | `test_a_cancelled_job_keeps_its_container_until_that_one_answers`、`test_the_places_of_a_run_that_is_cancelled_at_once_go_to_the_next_laboratory` |
