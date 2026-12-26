@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import numpy as np
 import postgres_store
 import pytest
+import statements
 from alembic import command
 from cytellect_analysis.discussion_contracts import DISCUSSION_PROMPT_VERSION
 from cytellect_analysis.proposal_contracts import PROPOSAL_PROMPT_VERSION
@@ -26,7 +27,6 @@ from cytellect_api.db import (
     CommitUnanswered,
     Store,
     assistant_messages,
-    digest,
     events,
     fields,
     jobs,
@@ -34,7 +34,6 @@ from cytellect_api.db import (
     result_discussions,
     retention_policy,
     schema_head,
-    sessions,
     tables,
     uid,
     workspaces,
@@ -565,18 +564,18 @@ def test_a_migration_with_another_retention_policy_changes_nothing(empty_schema,
 def test_the_web_service_is_ready_and_writes_once_its_database_is_migrated(empty_schema, tmp_path, monkeypatch, capsys, environment, mode):
     """The API that was started before the migration, in both environments (contracts.md §1.1)."""
     app = create_app(Settings(tmp_path, app_origin="https://app.example", workspace_retention_mode=mode, runtime="cloud",
-                              environment=environment, code_revision="a" * 40,
+                              environment=environment, code_revision="a" * 40, identity_keys=statements.KEYS,
                               database_url=empty_schema + "&application_name=service"))  # Opened as the Web service opens it.
     store = app.state.store
-    client = TestClient(app, base_url="https://app.example", headers={"origin": "https://app.example", "x-cytellect-request": "1"},
-                        cookies={"__Host-cytellect": "a-session"})
+    client = TestClient(app, base_url="https://app.example", headers={
+        "origin": "https://app.example", "x-cytellect-request": "1", statements.HEADER: statements.statement(environment=environment)})
     assert answers(client.get("/v1/ready")) == (503, "schema_outdated")
     assert run_migrate(monkeypatch, capsys, empty_schema, mode)[0] == 0
     ready = client.get("/v1/ready")
     assert (ready.status_code, ready.json()) == (200, {"status": "ready", "version": "a" * 40, "schema": schema_head()})
-    with store.transaction() as conn:
-        conn.execute(sessions.insert().values(digest=digest("a-session"), owner="o", expires=time.time() + 60, revoked=False))
-    assert client.post("/v1/workspaces", json={"title": "w"}).status_code == 201 and len(store.rows(workspaces)) == 1
+    assert client.post("/v1/workspaces", json={"title": "w"}).status_code == 201
+    assert [(row["owner"], row["lab_id"], row["created_by"]) for row in store.rows(workspaces)] == [
+        (f"lab:{statements.LAB}", statements.LAB, statements.PERSON)]
     store.engine.dispose()
 
 

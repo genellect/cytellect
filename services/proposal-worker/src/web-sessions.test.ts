@@ -3,8 +3,9 @@
  * every migration. `web` is the named entrypoint behind the Service Binding, `pc` the public address on the same database.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import example from "../../../fixtures/identity-statement.json";
 import { D1AuthStore } from "./auth-store";
-import { fromBase64url, sha256 } from "./http";
+import { base64url, fromBase64url, sha256 } from "./http";
 import type { Env } from "./index";
 import { configuredMailer, RESEND_ENDPOINT } from "./mail";
 import { sqliteDatabase } from "./test-support";
@@ -509,6 +510,17 @@ describe("the identity statement", () => {
     expect([claims(parts[0]).kid, claims(parts[1]).aud]).toEqual(["test-2", "cytellect-api:production"]);
     expect(await crypto.subtle.verify({ name: "Ed25519" }, next.publicKey, fromBase64url(parts[2]) as Uint8Array<ArrayBuffer>,
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`))).toBe(true);
+  });
+
+  it("stays as the hosted API reads it: the API's tests open fixtures/identity-statement.json, written here", async () => {
+    const { environment, identity: { user, lab, role }, statement, expires_at } = example, [publicKey] = example.keys.keys;
+    const t = await setup({ WEB_ENVIRONMENT: environment, IDENTITY_SIGNING_KEY: JSON.stringify({ ...publicKey, d: base64url(new Uint8Array(32).fill(1)) }) });
+    await t.run("INSERT INTO users (id, email, state, created_at) VALUES (?, ?, 'pending', ?)", user, USER, START);
+    await t.join(USER, role, lab);
+    const session = await t.signIn(USER);
+    vi.setSystemTime(example.signed_at * 1000);
+    // Where this fails, a deployed API may refuse everyone: it has to read the new form before the relay writes it.
+    expect(await t.web.identity(session)).toEqual({ statement: statement.join("."), expires_at });
   });
 
   it("is not issued without a usable key or a known environment, and the key is never told", async () => {

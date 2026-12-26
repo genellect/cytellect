@@ -6,6 +6,12 @@ A revision snapshots input SHA-256, channel mapping, metadata, recipe, masks, ex
 
 The worker persists attempts under short internal IDs, renews a lease, enforces process-tree time/memory limits, rejects stale publication and records sanitized codes. A child watchdog terminates if its parent, lease or workspace is lost. Partial field failures remain visible and prevent statistics until explicitly resolved or excluded in a new revision. Retry retains scientific inputs and uses a distinct attempt directory.
 
+## Who asks
+
+[`principal.py`](../services/api/src/cytellect_api/principal.py) decides it for every request, in every version: `principal(request)` returns who asks, with the owner whose workspaces that opens, or refuses with 401 `session_required`. The PC and Docker versions and a laboratory's own server read the cookie of a session; the Web service reads the relay's statement and no cookie ([below](#the-api-of-the-web-service)). The routes and the upload guard ask this function. `tests/test_cloud_identity.py` finds any other place that reads the cookie, and lists for each version the routes that answer without asking.
+
+A request for the workspace of another owner is answered as one for a workspace that does not exist. `api.state.refused` is called with its number, so that the Web service can log it (W22 of the [cloud migration plan](drafts/cloud-migration/plan.md)).
+
 ## Database access
 
 The API and the worker reach the database only through `Store` ([`db.py`](../services/api/src/cytellect_api/db.py)), which alone opens connections. `Store.open(settings)` uses the SQLite file in the data folder, or PostgreSQL where the settings hold the address of a database ([below](#sqlite-and-postgresql)).
@@ -71,6 +77,7 @@ The Web service, which is in preparation, runs the same `create_app` with `CYTEL
 - **Environment.** `CYTELLECT_ENVIRONMENT` is `staging` or `production`. The two may differ only in what the [contract](drafts/cloud-migration/contracts.md#11-検証環境と本番の違い) (Japanese) lists, so `tests/test_cloud_app.py` lists the places that read it.
 - **Routes.** `REMOVED_ROUTES` are those that the Web service does without: the redemption of an invitation, the end of a session, and the two that add images to the earlier workflow. The API does not start when one of them is not found, since it would stay under another name.
 - **`GET /v1/ready`** says, without a sign-in, whether this version can work with its database now: 200 with the versions of the code and of the schema, or 503 with `database_unreachable`, `schema_outdated`, `retention_policy_missing` or `database_read_only`. It writes nothing to find that out, and answers within 5 seconds when the database does not. A newer schema is ready, so that an earlier version can be put back. `/v1/health` does not ask the database: containers outlive one that stops for a moment.
+- **Who asks** is said by a statement of the person, the laboratory and the role, which the relay signs for five minutes and the entry puts on each request (`X-Cytellect-Identity`). [`cloud/identity.py`](../services/api/src/cytellect_api/cloud/identity.py) checks it once for each request, with the public keys in `CYTELLECT_IDENTITY_KEYS`. Where anything about it is wrong, the answer is that for no statement at all, and neither the answer nor a log says what it was. The owner of a workspace is the laboratory (`lab:` and its number), so its people open each other's workspaces; `lab_id` and `created_by` keep the numbers of the laboratory and of the person. The tests of the relay, the entry and the API read the same statement, `fixtures/identity-statement.json`: a new form is deployed to the API before the relay writes it.
 - **Every answer** names the request (`X-Request-Id`, as the entry sent it or a new number) and the Git commit of the code (`X-Cytellect-Version`). `REQUEST_ID` holds the number for the log.
 - **Below `/v1/internal/`** the origin is not checked. A ticket or an ID token says who asks there, and no route reads a cookie.
 
@@ -78,7 +85,7 @@ The Web service, which is in preparation, runs the same `create_app` with `CYTEL
 
 | Boundary | Current implementation | Replacement |
 |---|---|---|
-| Identity | Invite exchange and hashed sessions; owner ID | Web service: laboratory accounts through the relay service (W05, W06) |
+| Identity | `principal.py`: invite exchange and hashed sessions; owner ID | Web service: the same function with the relay's statement of a laboratory account ([above](#who-asks); the screens are W09) |
 | Database | SQLAlchemy Store and Alembic schema, local SQLite WAL | Web service: the same Store on PostgreSQL ([above](#sqlite-and-postgresql)) |
 | Artifacts | `store.files` over the private data folder ([stored files](#stored-files)) | Web service: private object storage behind the same calls (K4, K5) |
 | Jobs | Store leases + supervised worker | Web service: the same leases, taken by containers that start on demand (K6, K12) |
