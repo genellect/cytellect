@@ -674,9 +674,7 @@ def test_the_pictures_of_rgb_originals_wait_for_memory_as_well(tmp_path, storage
     moved(app.state.store, tmp_path / "service", storage).engine.dispose()
     one, draw, taken = 4 * rgb.size + 1024**2, regions.drawing_original, []
     monkeypatch.setattr(cache, "AT_ONCE", 2 * one)
-    service = create_app(Settings(tmp_path / "service", app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40,
-                                  **storage.settings))
-    reader = TestClient(service, base_url="https://app.example", cookies={service.state.settings.cookie_name: client.cookies["cytellect_dev"]})
+    service, reader = entered(tmp_path / "service", storage)
     counts, drawn_now = service.state.store.files._cache, []
 
     def drawing(series):
