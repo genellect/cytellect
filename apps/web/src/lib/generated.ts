@@ -3787,7 +3787,7 @@ export interface components {
             /** Other Size */
             other_size?: string[];
             /** How */
-            how?: ("one_place" | "several_places") | null;
+            how?: ("one_place" | "several_places" | "undecided") | null;
         };
         /**
          * FieldSummarySelection

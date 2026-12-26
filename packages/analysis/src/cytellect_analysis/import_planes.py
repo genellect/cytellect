@@ -18,13 +18,9 @@ import numpy as np
 from .colour_identity import Colour, KnownColours, stain_of
 from .import_seen import JOINED, MADE_OF, in_words
 from .import_sets import of_the_moment
-from .open_images import RED_GREEN_BLUE, Channel, Picture, storable
+from .open_images import RED_GREEN_BLUE, TRANSMITTED, Channel, Picture, storable
 from .reading_contracts import HeightsChoice, ReadingChoice
 
-# Light through the sample, as microscopes and researchers name it. A stain in the same name counts more: "TD" is the detector
-# behind the sample, "pH3" a stain.
-TRANSMITTED = re.compile(r"(?<![a-z0-9])(?:td\d?|tl\d?|bf|dic|dpc|esid|nomarski|hoffman)(?![a-z])|t[ -]?pmt|bright[ -]?field|tr?ansmi(?:tted|ssion)"
-                         r"|^trans\.?$|phase[ -]?contrast|^phase$", re.I)
 LOOKED_AT, COUNTED_AT = 4_000_000, 1_000_000  # pixels
 REPEATED = frozenset("APVILH")  # axes that take the same place again: angles, phases, views, illuminations, exposures
 SHADES = {(1, 0, 0): "Red", (0, 1, 0): "Green", (0, 0, 1): "Blue", (1, 1, 0): "Yellow", (1, 0, 1): "Magenta", (0, 1, 1): "Cyan"}
@@ -315,7 +311,8 @@ class Left:
 
 
 def said_of(channel: Channel) -> Colour:
-    """What the file says about a colour, light through the sample also by its name. ZEN writes "Dye1" where no dye was set."""
+    """What the file says about a colour, light through the sample also by its name. A stain in the same name counts more: "TD" is the
+    detector behind the sample, "pH3" a stain. ZEN writes "Dye1" where no dye was set."""
     text, dye = channel.name or "", None if re.fullmatch(r"dye ?\d*", channel.dye or "", re.I) else channel.dye
     transmitted = channel.transmitted or stain_of(dye) is None and stain_of(text) is None and bool(TRANSMITTED.search(text))
     return Colour(channel.name or None, dye, channel.excitation_nm, channel.emission_nm, transmitted)

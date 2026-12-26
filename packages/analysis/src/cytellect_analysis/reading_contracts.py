@@ -134,9 +134,9 @@ class FieldReading(RegionModel):
     # Files that the plan put into one field with this one and that have another size in pixels, or another number of planes: fields
     # of their own.
     other_size: list[Text] = Field(default_factory=list, exclude_if=_empty)
-    # The names of the files could be read in two ways, and their pixels decided (same_place.py): they are the colours of this one
-    # place, or pictures of several places, of which this is one.
-    how: Literal["one_place", "several_places"] | None = Field(default=None, exclude_if=_absent)
+    # The names of the files could be read in two ways, and their pixels were asked (same_place.py): they are the colours of this one
+    # place, or pictures of several places, of which this is one. Undecided: the pixels do not tell, and the files stay apart.
+    how: Literal["one_place", "several_places", "undecided"] | None = Field(default=None, exclude_if=_absent)
 
 
 class HeightsChoice(RegionModel):

@@ -166,7 +166,7 @@ class Reading:
     _of_part: dict[Part, tuple[Report, Seen, Group | None]] = field(default_factory=dict)  # the picture that each part belongs to
     _waiting: set[str] = field(default_factory=set)  # sets that are read another time
     _late: dict[str, list[str]] = field(default_factory=dict)  # and the files of those that were not opened
-    _decided: dict[tuple[str, ...], bool] = field(default_factory=dict)  # by the words of names that can be read in two ways: whether they show one place
+    _decided: dict[tuple[str, ...], str] = field(default_factory=dict)  # by the words of names that can be read in two ways: how they are meant (FieldReading.how)
     ready: dict[Path, Held] = field(default_factory=dict)  # files that were opened before their turn
     patience: Patience = field(default_factory=Patience)
     _said: float = field(default_factory=time.monotonic)
@@ -244,7 +244,7 @@ class Reading:
                 if record.get("alone"):
                     files.leave()
                     self.say({"set": one.key, "record": record, "aside": [], "without": [], "waits": False, "read": 0})
-                    return split(one, record["alone"], free)
+                    return split(one, record["alone"], free, record.get("how"))
                 report = self.reports[one.key] = Report(one, record)
                 self._hear(report)
                 self._make(report, files)
@@ -305,8 +305,11 @@ class Reading:
         folder = within or (self.scratch if file.place.is_relative_to(self.scratch) else self.within)
         manager, opened = self.patience(partial(opened_now, file.place, folder))
         try:
-            if not opened.library:  # Bio-Formats says 1 µm of an image without a size
-                opened.pictures = [replace(one, pixel_size_um=None) if one.pixel_size_um == (1, 1) else one for one in opened.pictures]
+            if not opened.library or opened.format == "OME-TIFF":
+                # Bio-Formats says 1 µm of an image without a size: when it reads one, and in the record that it writes, as the exporter
+                # of Fiji does. A step of 1 in Z or time beside it was not set either.
+                opened.pictures = [replace(one, pixel_size_um=None, z_step_um=one.z_step_um if one.z_step_um != 1 else None,
+                                           time_step_s=one.time_step_s if one.time_step_s != 1 else None) if one.pixel_size_um == (1, 1) else one for one in opened.pictures]
             yield opened
         finally:
             manager.__exit__(None, None, None)
@@ -357,7 +360,7 @@ class Reading:
             if one.plan.name not in (None, record["name"]):
                 return None
             if one.plan.sure and not one.how and "how" in record:  # somebody has said since what the names left open
-                if record["how"] == "several_places":
+                if record["how"] != "one_place":
                     return None
                 record = {name: value for name, value in record.items() if name != "how"}
         elif self._overlays.get(one.files[0].id) and any(saved_["samples"] == 3 and not saved_.get("carries") for saved_ in record.get("pictures", ())):
@@ -584,23 +587,24 @@ class Reading:
             if len(by_place) == len(plans) and len(inside) < 2 and not len(heights) * len(times) > 1 < max((z * t for z, t in inside), default=1):
                 if one.plan is not None and not one.plan.sure and len(words) > 1:
                     files.leave()  # they are compared with the others
-                    record["how"] = "one_place" if self._show_one_place(marks_of(one.plan)) else "several_places"
-                if record.get("how") == "several_places":
-                    record["alone"] = "places"
-                else:
+                    record["how"] = self._how_names_are_meant(marks_of(one.plan))
+                if record.get("how", "one_place") == "one_place":
                     record["pictures"] = self._fields_of_plan(one, plans, files, parts, by_place, words, heights, times)
+                else:
+                    record["alone"] = "places"
                 return
             record["alone"] = "apart" if len(inside) > 1 else "each"
             return
         record["alone"] = "each"
 
-    def _show_one_place(self, marks: tuple[str, ...]) -> bool:
+    def _how_names_are_meant(self, marks: tuple[str, ...]) -> str:
         """Whether files whose names can be read in two ways are colours of one place. It is decided once for all names that differ
         by the same words, by the pixels of some of them, spread over all: whoever wrote them meant the same everywhere."""
         if marks not in self._decided:
             there = [one for one in self._undecided.get(marks, ()) if not any(file.id in self.later or file.id in self.lost for file in one.files)]
             chosen = [there[number * len(there) // COMPARED] for number in range(COMPARED)] if len(there) > COMPARED else there
-            self._decided[marks] = one_place([pictures for one in chosen if len(pictures := self._to_compare(one)) > 1])
+            told = one_place([pictures for one in chosen if len(pictures := self._to_compare(one)) > 1])
+            self._decided[marks] = "undecided" if told is None else "one_place" if told else "several_places"
         return self._decided[marks]
 
     def _to_compare(self, one: Together) -> list[np.ndarray]:
@@ -1144,11 +1148,12 @@ def marks_of(plan: PlannedField) -> tuple[str, ...]:
     return tuple(sorted({(said.colour or "").casefold() for said in plan.files}))
 
 
-def split(one: Together, why: str, free: Iterable[str]) -> list[Together]:
+def split(one: Together, why: str, free: Iterable[str], how: str | None = None) -> list[Together]:
     """The sets that the files of one fall into, when they are no image together: each for itself ("each", or "apart" when they do not
-    fit), or, when they show several places ("places"), those of one word together with all their heights and times. The word that was
-    taken for a colour stays when it names a stain. One that only counts ("c1") has counted the places. An image that files were added
-    to is what it was. ``own``: the file without those it names. ``free``: the files that no other set has."""
+    fit), or, when they are not known to show one place ("places", and ``how`` that was found out), those of one word together with all
+    their heights and times. The word that was taken for a colour stays when it names a stain. One that only counts ("c1") has counted
+    the places. An image that files were added to is what it was. ``own``: the file without those it names. ``free``: the files that no
+    other set has."""
     if why == "own":
         return [replace(one, own=True)]
     there = {*free}
@@ -1165,7 +1170,7 @@ def split(one: Together, why: str, free: Iterable[str]) -> list[Together]:
         plans = [one.plan.files[index].model_copy(update={} if colour.stain else {"colour": None, "stain": None}) for index in members]
         several = len(members) > 1
         kept.append(Together([one.files[index] for index in members], plan=PlannedField(files=plans) if several else None,
-                             said=plans[0] if colour.stain and not several else None, how="several_places"))
+                             said=plans[0] if colour.stain and not several else None, how=how))
     return kept
 
 
@@ -1325,13 +1330,20 @@ def none_of(file: File, problem: NoPicture, index: bool = False) -> dict[str, An
 
 def write_copy(path: Path, planes: Sequence[Path], picture: Picture, kind: np.dtype) -> bytes:
     """The colours of a field as our own OME-TIFF, and its record. A small one is not packed: that would take longer than all else
-    that is done with it."""
+    that is done with it. ``kind``: the one type of all of them, which holds the values of each."""
     import tifffile
+
+    def fitting(plane: Path) -> np.ndarray:
+        given = np.load(plane, mmap_mode="r")
+        kept = given.astype(kind, copy=False)
+        if given.dtype != kind and not np.array_equal(kept, given, equal_nan=kind.kind == "f" == given.dtype.kind):
+            raise ValueError("values_do_not_fit_their_type")  # they would come out as others
+        return kept
     sizes = {**picture.sizes, "Z": 1, "T": 1}
     size = math.prod(sizes[axis] for axis in "CYX") * kind.itemsize
     packed = size > PACKED_ABOVE
     document = readers._document(picture, sizes, kind)
-    tifffile.imwrite(path, (np.load(plane, mmap_mode="r") for plane in planes), shape=(sizes["C"], sizes["Y"], sizes["X"]), dtype=kind,
+    tifffile.imwrite(path, map(fitting, planes), shape=(sizes["C"], sizes["Y"], sizes["X"]), dtype=kind,
                      photometric="minisblack", description=document, metadata=None, software="Cytellect", bigtiff=size > 2 ** 31,
                      compression="zlib" if packed else None, compressionargs={"level": 1} if packed else None, predictor=packed and kind.kind != "f")
     return document

@@ -1469,6 +1469,27 @@ def test_what_the_names_leave_open_is_decided_by_the_pixels(bench):
     assert [(row["display_name"], len(row["image_info"]["channels"]), row["image_info"]["reading"].get("how")) for row in rows(bench)] == [("WT", 2, None), ("KO", 2, None)]
 
 
+def test_what_neither_names_nor_pixels_tell_stays_apart_and_is_said(bench):
+    """Single nuclei in the middle of small pictures (BBBC039): they agree where they lie on each other, whichever cells they are."""
+    plane, counted, contents = tifffile.imread(min((PUBLIC / "bbbc039/image").glob("*.tif"))), ("c1", "c2"), []
+    for down, across in ((350, 427), (324, 472), (399, 146), (272, 371)):
+        tifffile.imwrite(out := io.BytesIO(), plane[down - 32:down + 32, across - 32:across + 32], metadata=None)
+        contents.append(out.getvalue())
+    pairs = ("WT", counted, contents[:2]), ("KO", counted, contents[2:])
+    files, plan = unsure(*pairs)
+    view = chosen(bench, files, plan=plan)
+    told = "名前でも画素でも、同じ場所の別の色か、別の場所の画像かが決まらないため、別々の画像にした"
+    apart = [(name, [("c1", None)], "undecided", True) for name in ("WT_c1", "WT_c2", "KO_c1", "KO_c2")]
+    def seen():
+        return [(row["display_name"], [(one["channel_id"], one["stain"]) for one in row["image_info"]["channels"]], row["image_info"]["reading"].get("how"), told in row["reading_lines"])
+                for row in rows(bench)]
+    assert seen() == apart
+    again(bench, view)
+    assert seen() == apart
+    arranged(bench, view, plan=unsure(*pairs, sure=True)[1], change=("WT_c1", "WT_c2", "KO_c1", "KO_c2"))
+    assert [(name, len(colours), how) for name, colours, how, _ in seen()] == [("WT", 2, None), ("KO", 2, None)]
+
+
 def test_a_stain_in_the_name_stays_with_its_file(bench):
     """GFP_1 and RFP_1 may be two cell lines."""
     files, plan = unsure(("1", ("GFP", "RFP"), one_stain(0, 1)))
@@ -1885,6 +1906,18 @@ def test_a_recorded_pixel_size_of_one_micrometre_is_one(tmp_path):
     tifffile.imwrite(tmp_path / "i.tif", plane, imagej=True, resolution=(1, 1), metadata={"unit": "um"})
     for name in ("o.ome.tif", "i.tif"):
         assert recorded_pixel_size(tmp_path / name)["pixel_size_x_um"] == 1.0
+
+
+def test_an_import_doubts_a_size_of_one_micrometre_in_an_ome_record(bench):
+    """Bio-Formats writes 1 for an image without a size, for its steps in Z, too. What ImageJ says in its own words is taken."""
+    def ome(size, step):
+        tifffile.imwrite(into := io.BytesIO(), RNG.integers(0, 4000, (3, 20, 24)).astype(np.uint16), ome=True, metadata={
+            "axes": "ZYX", **{f"PhysicalSize{axis}": value for axis, value in (("X", size), ("Y", size), ("Z", step))}, **{f"PhysicalSize{axis}Unit": "um" for axis in "XYZ"}})
+        return into.getvalue()
+    tifffile.imwrite(own := io.BytesIO(), RNG.integers(0, 4000, (20, 24)).astype(np.uint16), imagej=True, resolution=(1, 1), metadata={"unit": "um"})
+    chosen(bench, [("unset.ome.tif", ome(1.0, 1.0)), ("only steps.ome.tif", ome(1.0, .5)), ("set.ome.tif", ome(.25, 1.0)), ("own words.tif", own.getvalue())])
+    found = {row["display_name"]: ((row["image_info"]["calibration"] or {}).get("pixel_size_x_um"), (row["image_info"]["reading"].get("heights") or {}).get("step_um")) for row in rows(bench)}
+    assert found == {"unset": (None, None), "only steps": (None, .5), "set": (.25, 1.0), "own words": (1.0, None)}
 
 
 # --- what stays behind ---
