@@ -137,6 +137,9 @@ fields = Table(
     Column("display_name", String),
     # The place among the workspace's images, in the order they were registered (next_position).
     Column("position", Integer),
+    # Of the Web service, empty on a PC: which object is which file of the image, by the name that the file has on a PC:
+    # {name: {"key", "codec", "sha256", "bytes", "stored_bytes"}} (cloud/files.py). In the other tables alike.
+    Column("storage", JSON(none_as_null=True)),
     Index("uq_fields_workspace_client_upload_id", "workspace_id", "client_upload_id", unique=True),
 )
 revisions = Table(
@@ -179,6 +182,9 @@ attempts = Table(
     Column("workspace_id", String, nullable=False, index=True),
     Column("job_id", String, nullable=False),
     Column("created", Float, nullable=False),
+    # Of the Web service, empty on a PC: the files of its result, as `fields.storage`, and the container that made them.
+    Column("outputs", JSON(none_as_null=True)),
+    Column("worker", JSON(none_as_null=True)),
 )
 tables = Table(
     "numerical_tables",
@@ -188,6 +194,7 @@ tables = Table(
     Column("metadata", JSON, nullable=False),
     Column("row_count", Integer, nullable=False),
     Column("created", Float, nullable=False),
+    Column("storage", JSON(none_as_null=True)),
 )
 proposal_drafts = Table(
     "proposal_drafts", meta,

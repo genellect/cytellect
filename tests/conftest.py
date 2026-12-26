@@ -16,6 +16,7 @@ import pytest
 # well: the image of the Web service names its own.
 DEVELOPER_SERVICES = re.compile(
     r"CYTELLECT_(CELLPOSE_REMOTE_\w+|MODAL_PROXY_\w+|PROPOSAL_URL|PROPOSAL_TOKEN|CLOUD_ACCOUNT_FILE|DATABASE_(DIRECT_)?URL"
+    r"|OBJECT_\w+"
     r"|RUNTIME|ENVIRONMENT)")
 
 

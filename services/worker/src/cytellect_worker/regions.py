@@ -6,6 +6,7 @@ This worker independently validates snapshots and source files before measuring.
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 from copy import deepcopy
 from functools import partial
@@ -24,6 +25,7 @@ from cytellect_analysis.masks import (
     polygon_mask,
     validate_label_array,
 )
+from cytellect_analysis.nuclear_detection import detect_sized_nuclei
 from cytellect_analysis.nuclear_scale import automatic_detection_max_side, estimate_nuclear_diameter
 from cytellect_analysis.plan_adoption import validate_revision_plan
 from cytellect_analysis.region_contracts import (
@@ -39,6 +41,7 @@ from cytellect_analysis.region_contracts import (
     RegionSignalRecipe,
     RegionStoredFile,
     ScaledNuclearRecipe,
+    SizedNuclearRecipe,
     region_report_from_json,
     scientific_specification,
     validate_nuclear_role_evidence,
@@ -232,6 +235,22 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info):
         "effective_mask_sha256": _array_hash(labels, "<u4")}
 
 
+def _sized_nuclei(image, recipe, destination, executable, scratch_root):
+    """Up to three detections of one field, one after another in the running engine; the folder of the kept one stays."""
+    def folder(number):
+        return destination / "engine" / str(number + 1)
+
+    def detect(side, number):
+        return detect_nuclei(image, recipe.detector, folder(number), executable, scratch_root=scratch_root,
+                             detection_max_side=side)
+
+    labels, engine_info, scale = detect_sized_nuclei(image, detect, diameter_px=recipe.nucleus_diameter_px)
+    for number in range(len(scale["looks"])):
+        if number != scale["kept"]:
+            shutil.rmtree(folder(number), ignore_errors=True)
+    return labels, engine_info, scale
+
+
 def run_region_analysis(store, settings, job, output):
     """Measure manual/imported or confirmed nuclear regions without invented markers."""
     revision = store.one(revisions, id=job["revision_id"])
@@ -338,7 +357,7 @@ def run_region_analysis(store, settings, job, output):
                 raise ValueError("region_source_shape_or_dtype_invalid")
             if request.recipe.defining_channel_id is not None and request.recipe.defining_channel_id not in channels:
                 raise ValueError("region_unknown_defining_channel")
-            nuclear = isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe))
+            nuclear = isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe))
             if nuclear and image_info.labels_array is not None:
                 raise ValueError("region_automatic_source_has_imported_labels")
             previously_selected = parent is not None and fid in parent["config"]["field_snapshot"]
@@ -391,7 +410,7 @@ def run_region_analysis(store, settings, job, output):
                         or _array_hash(labels, "<u4") != old_mask["mask_sha256"]):
                     raise ValueError("region_parent_mask_mismatch")
                 mask_revision_id = old_mask["mask_revision_id"]
-                if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
+                if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
                     detector = deepcopy(previous_provenance.get("fields", {}).get(fid, {}).get("detector"))
                     channel = next(c for c in image_info.channels if c.channel_id == request.recipe.defining_channel_id)
                     image = channels[channel.channel_id]
@@ -418,15 +437,17 @@ def run_region_analysis(store, settings, job, output):
                     if (isinstance(request.recipe, ScaledNuclearRecipe)
                             and detector.get("detection_max_side_px") != request.recipe.detection_max_side_px):
                         raise ValueError("region_parent_detector_provenance_invalid")
-                    if (isinstance(request.recipe, AutoScaledNuclearRecipe)
-                            and (detector.get("detection_scale") or {}).get("protocol") != request.recipe.detection_scale):
-                        raise ValueError("region_parent_detector_provenance_invalid")
+                    if isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
+                        # That of the recipe; a set of nuclei that were sized in different ways names that of every field.
+                        way = (config.get("nuclear_scales") or {}).get(fid, request.recipe.detection_scale)
+                        if (detector.get("detection_scale") or {}).get("protocol") != way:
+                            raise ValueError("region_parent_detector_provenance_invalid")
                     detector["executed_this_attempt"] = False
                     provenance_fields[fid]["detector"] = detector
             else:
                 if (edit and edit.field_id == fid) or (previously_selected and fid in previous_report.get("field_tables", {})):
                     raise ValueError("region_parent_mask_missing")
-                if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
+                if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
                     channel = next(c for c in image_info.channels if c.channel_id == request.recipe.defining_channel_id)
                     image = channels[channel.channel_id]
                     detection_started = True
@@ -468,6 +489,9 @@ def run_region_analysis(store, settings, job, output):
                             image, request.recipe.detector, destination / "engine", settings.fiji_executable or "",
                             scratch_root=output.parent,
                         )
+                    elif isinstance(request.recipe, SizedNuclearRecipe):
+                        labels, engine_info, scale_record = _sized_nuclei(
+                            image, request.recipe, destination, settings.fiji_executable or "", output.parent)
                     elif isinstance(request.recipe, AutoScaledNuclearRecipe):
                         # The detection copy is sized from this field's own nuclear pixels.
                         scale_record = estimate_nuclear_diameter(image, request.recipe.detection_scale)
@@ -500,7 +524,7 @@ def run_region_analysis(store, settings, job, output):
                     }
                     if isinstance(request.recipe, ScaledNuclearRecipe):
                         provenance_fields[fid]["detector"]["detection_max_side_px"] = request.recipe.detection_max_side_px
-                    if isinstance(request.recipe, AutoScaledNuclearRecipe):
+                    if isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
                         provenance_fields[fid]["detector"]["detection_scale"] = scale_record
                     detection_started = False
                     if isinstance(request.recipe, RegionSignalRecipe) and engine_info.get("status") == "indeterminate":
@@ -597,6 +621,7 @@ def run_region_analysis(store, settings, job, output):
         "measurement_protocol": protocol, "detector_executed": detector_executed,
         "detector_attempted": detector_attempted,
         **({"cohort_sources": cohort, "cohort_version": config["cohort_version"]} if cohort is not None else {}),
+        **({"nuclear_scales": config["nuclear_scales"]} if config.get("nuclear_scales") else {}),
         **policy,
     })
     return output
