@@ -137,14 +137,16 @@ class Files(Protocol):
 
 **目的** 登録、結果の公開、削除も窓口に通し、窓口を通らない読み書きが増えないことを、試験で守る。
 
-**いまの動き**
-- 画像と表の登録は、公開先のフォルダーに直接書き、失敗したら消す（`api/regions.py:181`、`api/region_ome.py:157`、`api/app.py:406`、`505`、`979`）。どれも、K2-1 の後は、書き終えてから取引を開く。
-- 結果の場所は `store.relative_path(output)` で記録する（`worker/supervision.py:357`、`services/showcase/src/cytellect_showcase/_executor.py:70`、`services/showcase/src/cytellect_showcase/build.py:442`）。
-- 削除は、`cleanup`（`worker/main.py:763`）が呼ぶ `purge_workspace`（K2-1）が、2 つの取引の間で行う。
+**いまの動き**（変える前の `44d62b5c8`）
+- 画像と表の登録は、公開先のフォルダーに直接書き、失敗したら消す。染色ごとの画像（`api/regions.py` の `upload_region_field`）、OME（`api/region_ome.py` の `upload_ome`）、旧形式の画像、作り物の画像、数値の表（`api/app.py` の `upload_field`、`synthetic`、`import_table`）の 5 つ。どれも、K2-1 の後は、書き終えてから取引を開く。K2-2 の後は、COMMIT の答えが届かない時（`CommitUnanswered`）だけ、書いたファイルを残す。
+- 結果の場所は `store.relative_path(output)` で記録する（`worker/supervision.py` の `execute` と、公開デモの `_executor.py` の `run_job`、`build.py` の `execute_job`）。
+- 削除は、`cleanup`（`worker/main.py`）が呼ぶ `purge_workspace`（K2-1）が、2 つの取引の間で行う。
+- 画像の確認の写し（`api/intake.py` の 2 か所）と、`cleanup` が見る `runs` と `workspaces` は、`safe_path` で引く。
 
 **変えるもの**
 - `api/files.py`：`Draft`、`draft`、`publish_run`、`delete_workspace` を足す。
-- 上の 5 つの登録、`api/intake.py`（作業場所を `files.work` に）、`worker/supervision.py`、`worker/main.py` の `purge_workspace` と `cleanup`、公開デモの 2 か所。
+- 上の 5 つの登録、`api/intake.py`（作業場所を `files.work` に）、`worker/supervision.py`、`worker/main.py` の `purge_workspace` と `cleanup`、公開デモの 2 か所。染色ごと、OME、旧形式の 3 つは、窓口の関数が `draft` を開き、いまの処理をそのまま移した `save_region_field`、`save_ome`、`save_field` に渡す（失敗の読み替えの外で開き、消せない時の答えを変えないため）。W13-1 が、初めの 2 つを 1 つにまとめる。
+- `tests/conftest.py`：見張りが、書き込みの取引の中の `Draft.publish()` と `Draft.keep()` も挙げる。確定の前に `keep()` を呼ぶと、確定に失敗した時に、行のないファイルが残るため。
 - 新規 `tests/test_file_access.py`。
 
 **仕様**
@@ -156,22 +158,36 @@ class Draft:
     def keep(self) -> None: ...           # DB への記録が終わった後に呼ぶ
 
 @contextmanager
-def draft(self, wid: str, kind: Literal["fields", "tables"], item: str) -> Iterator[Draft]: ...
+def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
+          received: Mapping[str, str] | None = None) -> Iterator[Draft]: ...   # received は cloud だけ（K5-2）
 def publish_run(self, job: Mapping, output: Path) -> str: ...
 def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int: ...
 ```
 
 - `local` の `draft`：`workspaces/<解析>/<kind>/<番号>` を作り、最初からそこに書く。`keep()` を呼ばずに抜けたら、フォルダーごと消す。別の場所に書いてから名前を替える方法は使わない（Windows では、開いているファイルがあると失敗する）。
-- 登録の順番は、(1) `draft` に書く、(2) 中身を確かめる、(3) `publish()`、(4) 取引で行を足す、(5) `keep()`。同じ画像の送り直しで既存の行を返す時は、`publish()` も `keep()` も呼ばない。行に入れる `storage` は、`publish()` の返した値（`local` では空）。
+  - `CommitUnanswered` で抜けた時だけは、`keep()` を呼ばなくても残す（[契約 §3.1](contracts.md#31-つなぎ方)）。登録する側は、この例外をほかの失敗に替えずに通すだけでよい。
+    依頼が打ち切られるなど、後の失敗がこの例外に代わった時も残す（`__context__` をたどる）。
+  - 抜ける時にフォルダーがもうなければ（送っている間に、解析が消された時）、何が失敗していても、答えは 404 `workspace_not_found`。
+- 登録の順番は、(1) `draft` に書く、(2) 中身を確かめる、(3) `publish()`、(4) 取引で行を足す、(5) `keep()`。同じ画像の送り直しで既存の行を返す時は、`publish()` も `keep()` も呼ばない。取引の中の 2 回目の確認で見つかった時だけは、`publish()` の後なので、`keep()` を呼ばずに抜ける。行に入れる `storage` は、`publish()` の返した値（`local` では空）。列は K5-1 が足すので、それまでは使わない。
+- 1 つの取引で 2 つ以上の行を足す時は、`contextlib.ExitStack` で `draft` を並べて開く（作り物の画像の 6 枚）。取引が後になる時は、`pop_all()` で開いたまま持っておける。その時は、`with held:` の中で取引を行う。`held.close()` では、取引の失敗が `draft` に伝わらず、`CommitUnanswered` でも消えてしまう。
 - `publish_run` は、`local` では `store.relative_path(output)` を返すだけ。
 - `delete_workspace` は、`workspaces/<解析>`、`runs/<試行>`、旧形式の場所（`artifacts` か `results` の下にある `result_dir` だけ）を消し、消したフォルダーの数を返す。ないものは飛ばす。`purge_workspace` は、1 つ目の取引で読んだ番号を渡し、2 つの取引の間でこれを呼ぶ。`cloud` の側は K5-2、呼ぶ所は K16-1。
-- `tests/test_file_access.py`：`api/` と `worker/` のすべてのファイルの構文木から、`safe_path` と `relative_path` の呼び出しと、`store.root` や `settings.data_dir` に名前をつなぐ式を探す。`safe_path` と `relative_path` を使ってよいのは `api/files.py` と `api/db.py` だけ。`data_dir` に名前をつないでよいのは、この 2 つと `api/config.py`、K4-1 に挙げた PC 版だけのモジュール。ほかで見つけたら、ファイルと行を示して失敗する。
+  - 番号が、空か、1 つのフォルダーの名前でない時は `ValueError("invalid_storage_path")`（`draft` も同じ）。空の番号で、全部の解析を消さないため。
+  - 置き場所が答えない時は、「ない」と数えずに、その失敗を出す。行だけを消すと、ファイルを探せなくなるため（Python 3.14 の `Path.exists` は、この時も偽を返すので使わない）。
+- `tests/test_file_access.py`：`api/` と `worker/` のすべてのファイルの構文木から、`safe_path` と `relative_path` と、データの置き場所そのもの（`store.root` と `settings.data_dir`）を使う所を探す。名前をつなぐ式だけを探すと、変数に入れてからつなぐ書き方を見落とすので、使う所を全部挙げる。
+  - `safe_path` と `relative_path` を使ってよいのは `api/files.py` と `api/db.py` だけ。置き場所そのものを使ってよいのは、この 2 つと `api/config.py`、K4-1 に挙げた PC 版だけのモジュールのうち、いま使っている 5 つ（`local.py`、`local_storage.py`、`app_update.py`、`desktop.py`、`cloud_account.py`）。使わなくなったら、一覧から外す。
+  - 子プロセスに設定を渡す文（`configuration["data_dir"] = str(settings.data_dir)`）だけは、どこにあってもよい。
+  - ほかで見つけたら、ファイルと行を示して失敗する。`cloud` の窓口（`api/cloud/files.py`、K5-1）は、作る時に一覧へ足す。
 
 **手順** `api/files.py` に 3 つの関数を足す。表、チャンネル別、OME、旧形式、合成の登録の順に移す。`publish_run`、`purge_workspace` を移す。最後に `tests/test_file_access.py` を足す。
 
 **試験**
-- `tests/test_files.py`：`test_a_draft_without_keep_leaves_nothing`、`test_a_kept_draft_stays`、`test_delete_workspace_can_be_repeated`、`test_only_results_folders_of_the_old_layout_are_deleted`。
+- `tests/test_files.py`
+  - `draft`：`test_a_draft_without_keep_leaves_nothing`、`test_a_kept_draft_stays`、`test_a_draft_stays_when_nobody_knows_whether_its_row_was_saved`、`test_a_draft_takes_no_place_that_is_taken`、`test_only_a_folder_of_its_own_is_made_or_deleted`。
+  - 削除：`test_delete_workspace_can_be_repeated`、`test_only_results_folders_of_the_old_layout_are_deleted`、`test_a_folder_on_a_drive_that_does_not_answer_is_not_called_deleted`。
+  - 5 つの登録：`test_a_registration_publishes_whole_files_before_its_row_and_keeps_them_after`（`publish()` の呼び忘れは、`local` の動きには出ないので、ここで見つける）、`test_what_is_sent_into_a_workspace_that_is_deleted_meanwhile_is_told_so`。
 - `tests/test_file_access.py`：`test_only_the_window_builds_stored_paths` と、短いコードの文字列で検査そのものが見つけることを確かめる `test_the_check_finds_a_direct_use`。
+- `tests/test_store_connections.py`：取引の中の `store.files.draft`、`publish_run`、`delete_workspace`、`Draft.publish`、`Draft.keep` を、わざと呼ぶ試験を足す。
 - `tests/test_local_layout.py` が、記録したまま合格する。`uv run pytest tests/test_files.py tests/test_file_access.py tests/test_local_layout.py tests/test_region_api.py tests/test_lifecycle.py`。
 
 **完了の条件** 直接の読み書きがあると CI が失敗する。K4-1 と同じ基準との比較と、ブランチでの Fiji と Windows の試験に合格する。

@@ -17,18 +17,18 @@ The API and the worker reach the database only through `Store` ([`db.py`](../ser
 | `store.one()`, `store.rows()` | One read. |
 | `store.now(conn)` | The time that leases are given and compared with. |
 
-Inside a transaction or a `read()`, every read of the same `Store` uses the connection that is already open. A second one could wait for connections whose holders wait for this transaction. Files are written before the transaction that records them opens, and deleted again when it refuses.
+Inside a transaction or a `read()`, every read of the same `Store` uses the connection that is already open. A second one could wait for connections whose holders wait for this transaction. Files are written before the transaction that records them opens, and deleted again when it refuses ([drafts](#stored-files)).
 
 - **Order.** A database returns the rows of a read in any order unless the read names one: PostgreSQL moves a row that is written, and a new index can change the order in SQLite as well. `store.rows()` returns images as they were registered (`fields.position`, which each registration sets with `next_position()`) and other rows as they were made (`row_order()`). Every other read of several rows names its order. `tests/test_row_order.py` finds the reads that do not, and lists the ones that need none with the reason.
 - **Copies of an image's row.** A revision's configuration, its export and the key of a saved AI answer hold the columns that `field_snapshot()` returns and no others. A column added to `fields` therefore changes no saved value, and a question that was asked before is not charged again.
 - **Results.** A run's next step asks which fields an analysis measured, which outlines they have and why a field failed. These facts are copied from the report, `measurements.json`, to `revisions.outcome`, once and together with the success of the analysis ([`outcomes.py`](../services/api/src/cytellect_api/outcomes.py)). Results saved before migration 0015 get theirs before the first run after the update: their reports are read once. A report that could not be read then is looked at again whenever a run starts.
-- **Deletion.** The worker removes a deleted or expired workspace in three parts (`purge_workspace`): a transaction that closes it and reads which folders belong to it, the deletion of these folders, and a transaction that removes its rows and empties its title. A purge that stops in between keeps the title, and the next cleanup starts it again. A request that was already under way can leave a folder or a row after the purge; about once a minute, cleanup looks for these and purges the workspace again.
+- **Deletion.** The worker removes a deleted or expired workspace in three parts (`purge_workspace`): a transaction that closes it and reads which folders belong to it, the deletion of these folders (`store.files.delete_workspace()`), and a transaction that removes its rows and empties its title. A purge that stops in between keeps the title, and the next cleanup starts it again. A request that was already under way can leave a folder or a row after the purge; about once a minute, cleanup looks for these and purges the workspace again.
 
-`tests/conftest.py` watches every test. When the code it runs asks for a stored file (`store.files`, `store.safe_path()`) or opens, creates, moves or deletes one inside a write transaction, or borrows a second connection while one is open, the test fails and names the place.
+`tests/conftest.py` watches every test. When the code it runs asks for a stored file (`store.files`, `store.safe_path()`) or opens, creates, moves or deletes one inside a write transaction, publishes or keeps a draft there, or borrows a second connection while one is open, the test fails and names the place.
 
 ## Stored files
 
-The API and the worker read saved files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage.
+The API and the worker read, save and delete files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage. None of their other modules builds a path of a saved file: `tests/test_file_access.py` reads the source and names the lines that use the data folder or turn a name into a path. It does not see what is joined to a path that the window gave, or what is asked of `work()`: that is for files of this computer alone, which the Web service may lose at any time. Only the settings and the modules that run the PC version around the service (its lock, owner, updates and storage) use the data folder itself.
 
 | Call | Use |
 |---|---|
@@ -36,8 +36,13 @@ The API and the worker read saved files through `store.files` ([`files.py`](../s
 | `field()`, `field_has()`, `table()` | A file of a registered field or of an imported table. |
 | `folder()` | A result folder, for the analysis functions that take one, with the names of the files they read there. `statistics_files()` ([`saved_files.py`](../packages/analysis/src/cytellect_analysis/saved_files.py)) names those an export copies. |
 | `work()` | A place for files that are not a result, such as attempts, scratch, the engine cache and the saved previews. |
+| `draft()` | The folder of an image or a table that is being registered, for one `with` block. What is not kept by its end is deleted. |
+| `publish_run()` | Puts the finished output of an attempt where results are kept, and returns the place to record (`result_dir`). |
+| `delete_workspace()` | Deletes the folders of a workspace. What is gone is skipped, so that it can be repeated. |
 
-A saved file is only read; a change is a new result elsewhere. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). Registration, the place recorded for a finished result and deletion still use `store.safe_path()` and `store.relative_path()` until K4-3 of the [cloud migration plan](drafts/cloud-migration/plan.md) moves them.
+A registration writes the files into `draft.folder`, checks them, calls `draft.publish()`, adds the row in a transaction and calls `draft.keep()` after it. An upload that was sent again and finds its row keeps nothing. Where the database did not answer COMMIT (`CommitUnanswered`), the files stay, because their row may be saved. The PC version writes the files in their place from the start, so `publish()` does nothing there. For the Web service, it is the step that will put them into object storage (K5).
+
+A saved file is only read; a change is a new result elsewhere. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`).
 
 ## SQLite and PostgreSQL
 
