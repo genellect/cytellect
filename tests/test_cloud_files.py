@@ -6,7 +6,6 @@ hold synthetic (合成) bytes. The storage is one on this computer (fake_s3.py).
 
 import io
 import json
-import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,8 +14,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
-from cytellect_api import stored_arrays
+from cytellect_api import regions, stored_arrays
 from cytellect_api.app import create_app
+from cytellect_api.cloud import cache
 from cytellect_api.cloud import files as window
 from cytellect_api.cloud.files import CloudFiles, connect_files
 from cytellect_api.cloud.objects import AnswerBroken, StorageError, field_key, run_key
@@ -27,6 +27,7 @@ from fake_s3 import FakeS3
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from test_api_worker import HEADERS, authenticated
+from test_cloud_cache import highest
 from test_csv import content
 from test_intake_inspect import DAPI, GFP, ome_from_public
 from test_region_api import tiff_bytes
@@ -197,8 +198,24 @@ def test_a_folder_has_the_files_that_were_named_and_are_there(pc, place):
 
 def test_a_work_place_need_not_exist(place):
     files, _ = place
-    for parts in (("tmp", "x"), ("workspaces", "w", "fields", "f", "previews")):
-        assert not files.work(*parts).exists() and files.work(*parts).parts[-len(parts):] == parts
+    assert not files.work("tmp", "x").exists() and files.work("tmp", "x").parts[-2:] == ("tmp", "x")
+
+
+def test_a_preview_is_drawn_once(pc, place):
+    files, fid, drawn = place[0], pc.images["two files"], []
+
+    def draw():
+        drawn.append(1)
+        return b"{}", b"picture"
+
+    for _ in range(2):
+        assert files.preview(pc.wid, fid, ("key.json", "key.png"), draw, 100) == [b"{}", b"picture"]
+    assert drawn == [1] and files.preview(pc.wid, fid, ("other.json", "other.png"), draw, 100) == [b"{}", b"picture"] and drawn == [1, 1]
+    with files.taking(100), files.taking(None):
+        pass
+    for path in files._local.work("cache", "workspaces", pc.wid, "fields", fid, "previews").iterdir() if isinstance(files, CloudFiles) else (
+            files.work("workspaces", pc.wid, "fields", fid, "previews").iterdir()):
+        path.unlink()
 
 
 # In the Web service alone
@@ -214,11 +231,13 @@ def test_a_file_is_fetched_once_and_no_question_asks_the_storage(pc, web, storag
     first = files.field(pc.wid, fid, "ch0.tif")
     assert files.field(pc.wid, fid, "ch0.tif") == first and got(storage) == ["ch0.tif.cyz"]
     assert first == web.root / "cache/workspaces" / pc.wid / "fields" / fid / "ch0.tif"
-    # The one file of several colours is fetched for the first of them alone, and not for an array that is there without it.
+    # The one file of several colours is fetched and read for the first of them, and gives the arrays of all.
+    folder = web.root / "cache/workspaces" / pc.wid / "fields" / pc.images["ome"]
     for name in ("channel-c1.npy", "channel-c2.npy"):
         files.field(pc.wid, pc.images["ome"], name)
-    (web.root / "cache/workspaces" / pc.wid / "fields" / pc.images["ome"] / "ome.tif").unlink()
-    files.field(pc.wid, pc.images["ome"], "channel-c1.npy")
+        assert there(folder) == ["channel-c1.npy", "channel-c2.npy", "ome.tif"]
+        (folder / "ome.tif").unlink(missing_ok=True)
+        (folder / "ome.tif").touch()
     assert got(storage) == ["ch0.tif.cyz", "ome.tif.cyz"]
 
 
@@ -233,7 +252,7 @@ def test_of_an_import_only_the_plane_is_fetched_that_is_asked_for(pc, web, stora
         [kept] = conn.execute(select(fields.c.storage).where(fields.c.id == fid)).scalars()
         conn.execute(update(fields).where(fields.c.id == fid).values(storage={"ome.tif": kept["ome.tif"]}))
     assert not files.field_has(pc.wid, fid, f"channel-{TUBULIN}.npy")
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError, match="^stored_file_missing$"):
         files.field(pc.wid, fid, f"channel-{TUBULIN}.npy")
     assert not [key for key in storage.objects if TUBULIN in key or DNA in key]
 
@@ -255,7 +274,7 @@ def test_an_image_without_its_original_has_no_arrays(pc, web, storage):
 def test_an_array_that_is_kept_as_well_is_not_made_again(pc, web, storage, monkeypatch):
     """Of an original that was packed as a JPEG, another version of the reader may make other pixels (K5-3)."""
     fid, lab = pc.images["two files"], web.one(workspaces, id=pc.wid)["lab_id"]
-    monkeypatch.setattr(window, "rebuild_array", None)
+    monkeypatch.setattr(window, "rebuild_arrays", None)
     array = on_the_pc(pc, "fields", fid, "channel-dna.npy")
     key, record = field_key(lab, pc.wid, fid, uid(), "array0.npy"), web.one(fields, id=fid)["image_info"]["channel_arrays"]["dna"]
     web.files._objects.put(key, array)
@@ -296,7 +315,7 @@ def test_an_answer_that_breaks_off_is_asked_for_once_more(pc, web, storage):
     storage.cut = 2
     with pytest.raises(AnswerBroken):
         files.field(pc.wid, fid, "ch1.tif")
-    assert there(web) == ["ch0.tif"]
+    assert there(web.root / "cache") == ["ch0.tif"]
     assert files.field(pc.wid, fid, "ch1.tif").read_bytes() == GFP
 
 
@@ -401,7 +420,8 @@ def test_no_file_is_asked_for_inside_a_write_transaction(pc, web, storage):
     with web.transaction():
         for ask in (lambda: files.get(result_dir, "result.json"), lambda: files.has(result_dir, "result.json"), lambda: files.record(result_dir, "result.json"),
                     lambda: files.folder(result_dir, ()), lambda: files.field(pc.wid, fid, "ch0.tif"), lambda: files.field_has(pc.wid, fid, "ch0.tif"),
-                    lambda: files.table(pc.wid, pc.table, "table.json"), lambda: files.work("tmp"), lambda: files.work("workspaces", pc.wid)):
+                    lambda: files.table(pc.wid, pc.table, "table.json"), lambda: files.work("tmp"), lambda: files.work("workspaces", pc.wid),
+                    lambda: files.preview(pc.wid, fid, ("a",), lambda: [b""], 1), lambda: files.taking(1)):
             with pytest.raises(RuntimeError, match="^stored_file_inside_transaction$"):
                 ask()
     with web.read():  # Several reads of one state may ask for a file between them.
@@ -409,111 +429,50 @@ def test_no_file_is_asked_for_inside_a_write_transaction(pc, web, storage):
     assert len(storage.asked) == 1
 
 
-# The cache
+# The cache (test_cloud_cache.py)
 
-def used(path, seconds_ago):
-    os.utime(path, (time.time() - seconds_ago, path.stat().st_mtime))
-
-
-def there(store):
-    return sorted(path.name for path in (store.root / "cache").rglob("*") if path.is_file())
+def there(folder):
+    return sorted(path.name for path in folder.rglob("*") if path.is_file())
 
 
-def test_the_files_that_were_not_used_for_the_longest_time_make_room(pc, web):
-    files, size = web.files, len(DAPI)
-    files._cache_bytes = 3 * size + 1000
-    first, second, third, last = [(pc.images["two files"], "ch0.tif"), (pc.images["two files"], "ch1.tif"), (pc.images["with outlines"], "ch0.tif"),
-                                  (pc.images["import"], f"outline-{DNA}.npy")]
-    paths = {one: files.field(pc.wid, *one) for one in (first, second, third)}
-    for one, seconds in ((first, 3000), (second, 2000), (third, 1000)):
-        used(paths[one], seconds)
-    files.field(pc.wid, *first)  # In use again.
-    files.field(pc.wid, *last)
-    assert [paths[one].exists() for one in (first, second, third)] == [True, False, True]
-    assert files.field(pc.wid, *second).read_bytes() == GFP and not paths[third].exists()
+def test_the_files_of_the_storage_make_room_for_each_other(pc, web):
+    files, fid, cache, size = web.files, pc.images["two files"], web.root / "cache", len(DAPI)
+    files._cache.most = 2 * size + 1000
+    first = files.field(pc.wid, fid, "ch0.tif")
+    for one in ((fid, "ch1.tif"), (pc.images["import"], f"outline-{DNA}.npy")):
+        files.field(pc.wid, *one)
+    assert there(cache) == ["ch0.tif", f"outline-{DNA}.npy"] and first.read_bytes() == DAPI
+    # An array brings its original with it, and both are larger than what is left beside the one that is in use.
+    del first
+    assert files.field(pc.wid, fid, "channel-reporter.npy").is_file() and there(cache) == ["ch1.tif", "channel-reporter.npy"]
 
 
-def test_a_file_that_is_in_use_stays_even_when_there_is_no_room(pc, web):
-    files, fid = web.files, pc.images["two files"]
-    files._cache_bytes = 1
-    paths = [files.field(pc.wid, fid, name) for name in ("ch0.tif", "ch1.tif")]
-    assert there(web) == ["ch0.tif", "ch1.tif"]
-    used(paths[0], 59)
-    used(paths[1], 61)
-    files.table(pc.wid, pc.table, "table.json")
-    assert there(web) == ["ch0.tif", "table.json"]
-    # A program that has a file open can go on reading it.
-    with paths[0].open("rb") as file:
-        used(paths[0], 100)
-        files.table(pc.wid, pc.table, "input.csv")
-        assert not paths[0].exists() and file.read() == DAPI
-
-
-def test_the_files_of_a_folder_stay_until_whoever_asked_can_read_them(pc, web, monkeypatch):
-    files, result_dir, restore = web.files, f"labs/{web.one(workspaces, id=pc.wid)['lab_id']}/{pc.wid}/runs/{pc.attempt}", window.restore
-    files._cache_bytes = 1
-
-    def slow(pieces, record, target):
-        restore(pieces, record, target)
-        for path in (web.root / "cache").rglob("*.*"):  # Minutes have passed since the others came.
-            used(path, 100)
-
-    monkeypatch.setattr(window, "restore", slow)
+def test_the_files_of_a_folder_stay_as_long_as_it_is_needed(pc, web):
+    files, result_dir = web.files, f"labs/{web.one(workspaces, id=pc.wid)['lab_id']}/{pc.wid}/runs/{pc.attempt}"
+    files._cache.most = 1
     folder = files.folder(result_dir, pc.results)
-    monkeypatch.undo()
-    files.table(pc.wid, pc.table, "table.json")  # Another file needs room at once.
-    assert {name: (folder / name).read_bytes() for name in pc.results} == pc.results and not files._stay
+    assert {name: (folder / name).read_bytes() for name in pc.results} == pc.results
+    del folder
+    files.table(pc.wid, pc.table, "table.json")
+    assert there(web.root / "cache") == ["table.json"]
 
 
-def test_previews_make_room_as_the_other_files_and_are_found_again(pc, web):
-    files, fid = web.files, pc.images["two files"]
-    folder = files.work("workspaces", pc.wid, "fields", fid, "previews")
-    folder.mkdir(parents=True)
-    for name, seconds in (("old.png", 5000), ("new.png", 0)):
-        (folder / name).write_bytes(bytes(1000))
-        os.utime(folder / name, (time.time() - seconds, time.time() - seconds))
-    path = files.field(pc.wid, fid, "ch0.tif")
-    first = path.stat()
-    files._cache_bytes = len(DAPI) + len(GFP) + 1500
-    files.field(pc.wid, fid, "ch1.tif")
-    assert there(web) == ["ch0.tif", "ch1.tif", "new.png"]
-    # The API finds a preview by the size and the time of its image: they stay when the image is fetched again (regions.py).
-    path.unlink()
-    again = files.field(pc.wid, fid, "ch0.tif").stat()
-    assert (again.st_size, again.st_mtime_ns) == (first.st_size, first.st_mtime_ns)
+def test_an_image_has_the_same_size_and_time_whenever_it_is_fetched(pc, web):
+    """The API finds a preview by them (regions.py)."""
+    def seen():
+        found = web.files.field(pc.wid, pc.images["two files"], "channel-dna.npy").stat()
+        return found.st_size, found.st_mtime_ns
 
-
-def test_what_a_stopped_process_left_is_deleted(pc, web):
-    files, fid = web.files, pc.images["two files"]
-    path = files.field(pc.wid, fid, "ch0.tif")
-    left = path.with_name("ch1.tif.partial")
-    left.write_bytes(bytes(1000))
-    used(path, 100)
-    os.utime(left, (0, 0))
-    files._cache_bytes = 1
-    files.field(pc.wid, fid, "ch1.tif")
-    assert there(web) == ["ch1.tif"]
-
-
-def test_a_file_that_comes_slowly_is_not_taken_for_an_old_one(pc, web, monkeypatch):
-    """A container may stand still for minutes between two requests."""
-    files, restore = web.files, window.restore
-    files._cache_bytes = 1
-
-    def slow(pieces, record, target):
-        restore(pieces, record, target)
-        if target.name.startswith("ch0.tif."):
-            os.utime(target, (time.time() - 100, time.time() - 100))
-            files.table(pc.wid, pc.table, "table.json")  # Another file needs room meanwhile.
-
-    monkeypatch.setattr(window, "restore", slow)
-    assert files.field(pc.wid, pc.images["two files"], "ch0.tif").read_bytes() == DAPI
+    first = seen()
+    for path in (web.root / "cache").rglob("*.npy"):
+        path.unlink()
+    assert seen() == first
 
 
 def test_two_processes_with_one_folder_do_not_write_into_one_file(pc, web, storage):
     """Each container has one process. Neither of two would know what the other one is writing."""
     first, fid = web.files, pc.images["two files"]
-    second, stream = CloudFiles(web, first._objects, first._cache_bytes), first._objects.stream
+    second, stream = CloudFiles(web, first._objects, first._cache.most), first._objects.stream
     begun, go = threading.Event(), threading.Event()
 
     class All:  # The first has written all of it when the second begins.
@@ -534,7 +493,7 @@ def test_two_processes_with_one_folder_do_not_write_into_one_file(pc, web, stora
     with ThreadPoolExecutor(1) as threads:
         assert first.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
         go.set()
-        assert answers[0].result(30).read_bytes() == DAPI and there(web) == ["ch0.tif"]
+        assert answers[0].result(30).read_bytes() == DAPI and there(web.root / "cache") == ["ch0.tif"]
 
 
 def test_eight_who_ask_at_once_get_one_answer(pc, web, storage):
@@ -576,54 +535,6 @@ def test_eight_files_come_at_the_same_time(pc, web, storage):
         assert list(threads.map(ask, [names[0]] * 4 + [names[2]] * 4)) == [None] * 4 + [DAPI] * 4
 
 
-def test_only_so_much_comes_at_the_same_time_and_a_large_file_has_its_turn(pc, web, storage, monkeypatch):
-    """What comes takes memory. A file that is larger than all that may come at once comes alone."""
-    files, two, size = web.files, pc.images["two files"], len(DAPI)
-    monkeypatch.setattr(window, "AT_ONCE", 2 * size + 1000)
-    small = [(two, "ch0.tif"), (two, "ch1.tif"), (pc.images["with outlines"], "ch0.tif")]
-    large = [(pc.images["import"], "ome.tif"), (pc.images["import"], f"channel-{DNA}.npy")]
-    coming, most, order, gate = [], [], [], threading.Lock()
-
-    def begun(method, key):
-        with gate:
-            coming.append(key)
-            order.append(key.rpartition("/")[2])
-            most.append(sorted(name.rpartition("/")[2] for name in coming))
-        time.sleep(0.2)
-        with gate:
-            coming.remove(key)
-
-    storage.hold = begun
-    with ThreadPoolExecutor(5) as threads:
-        waiting = []
-        for one in (small[0], small[1], large[0], small[2], large[1]):
-            waiting.append(threads.submit(files.field, pc.wid, *one))
-            time.sleep(0.03)
-        assert all(done.result(30).is_file() for done in waiting)
-    assert order[2:] == ["ome.tif.cyz", "ch0.tif.cyz", "array1.npy.cyz"]  # In the order in which they were asked for.
-    assert max(most, key=len) == ["ch0.tif.cyz", "ch1.tif.cyz"] and ["ome.tif.cyz"] in most and ["array1.npy.cyz"] in most
-
-
-def test_an_array_that_waits_long_for_its_turn_still_finds_its_original(pc, web, storage, monkeypatch):
-    files, fid, held = web.files, pc.images["two files"], threading.Event()
-    files._cache_bytes = 1
-    room = files._room
-
-    def slow(size):
-        if size > len(DAPI) + 100 and not held.is_set():  # The first file that comes now is the array: it waits behind others.
-            held.set()
-            for path in (web.root / "cache").rglob("ch0.tif"):
-                used(path, 1000)
-            files.table(pc.wid, pc.table, "table.json")
-        return room(size)
-
-    array = pc.store.one(fields, id=fid)["image_info"]["channel_arrays"]["dna"]["bytes"]
-    assert array != len(DAPI)
-    monkeypatch.setattr(files, "_room", lambda size: slow(size + 200 if size == array else size))
-    assert files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == on_the_pc(pc, "fields", fid, "channel-dna.npy")
-    assert held.is_set() and not files._stay
-
-
 # How the service gets there
 
 def test_the_settings_say_where_the_files_are(tmp_path, storage):
@@ -631,7 +542,7 @@ def test_the_settings_say_where_the_files_are(tmp_path, storage):
     for settings, kind in ((Settings(tmp_path), LocalFiles), (Settings(tmp_path, file_cache_bytes=5, **storage.settings), CloudFiles)):
         connect_files(store, settings)
         assert type(store.files) is kind
-    assert store.files._cache_bytes == 5
+    assert store.files._cache.most == 5
 
 
 def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
@@ -640,7 +551,7 @@ def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
     before = sorted(tmp_path.rglob("*"))
     for ask in (lambda: web.files.draft("w", "fields", "f"), lambda: web.files.publish_run({}, tmp_path), lambda: web.files.delete_workspace("w", ()),
                 lambda: web.files.send("x", media_type="text/csv", filename="x"), lambda: web.files.work("workspaces", "w", "imports", "i", "files"),
-                lambda: web.files.work("workspaces", "w", "fields", "f"), lambda: web.files.work("workspaces")):
+                lambda: web.files.work("workspaces", "w", "fields", "f", "previews"), lambda: web.files.work("workspaces")):
         with pytest.raises(NotImplementedError):
             ask()
     assert sorted(tmp_path.rglob("*")) == before
@@ -674,6 +585,56 @@ def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path,
     monkeypatch.setattr(stored_arrays, "READERS", {2: stored_arrays.READERS[1]})
     changed = picture(client, "two files", "dna")
     assert (changed.status_code, changed.json()) == (500, {"detail": "image_reader_changed"})
+
+
+def test_a_workspace_is_opened_within_the_limits_and_shows_the_pictures_of_a_pc(tmp_path, storage, monkeypatch):
+    """The screen asks for every colour of every image at the same moment. There is room for three of these images, and for the drawing
+    of one picture at a time."""
+    client, app, _ = authenticated(tmp_path / "pc")
+    client.headers.update(HEADERS)
+    wid, images = client.post("/v1/workspaces", json={"title": "images"}).json()["id"], []
+    colours = {"channels": [{"channel_id": name, "label": name, "identity_confirmed": True} for name in ("c1", "c2")], "metadata": {}}
+    for number in range(12):
+        answer = (client.post(f"/v1/workspaces/{wid}/region-fields/ome", files={"ome": ("image.ome.tif", ome_from_public(), "image/tiff")}) if number % 2 else
+                  client.post(f"/v1/workspaces/{wid}/region-fields", data={"specification": json.dumps(colours)},
+                              files={slot: (f"{slot}.tif", image, "image/tiff") for slot, image in (("ch0", DAPI), ("ch1", GFP))}))
+        images.append(answer.json()["id"])
+    most, at_once = 5_000_000, 11_000_000
+    moved(app.state.store, tmp_path / "service", storage).engine.dispose()
+    monkeypatch.setattr(cache, "AT_ONCE", at_once)
+    service = create_app(Settings(tmp_path / "service", app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40,
+                                  file_cache_bytes=most, **storage.settings))
+    reader = TestClient(service, base_url="https://app.example", cookies={service.state.settings.cookie_name: client.cookies["cytellect_dev"]})
+    files, asked = service.state.store.files, [(image, colour) for image in images for colour in ("c1", "c2")]
+
+    def picture(one):
+        return reader.get(f"/v1/region-fields/{one[0]}/preview", params={"channel_id": one[1]})
+
+    with highest(files._cache, tmp_path / "service/cache") as taken, ThreadPoolExecutor(len(asked)) as threads:
+        answers = list(threads.map(picture, asked))
+    for one, answer in zip(asked, answers, strict=True):
+        assert (answer.status_code, answer.content) == (200, client.get(f"/v1/region-fields/{one[0]}/preview", params={"channel_id": one[1]}).content)
+    # All originals and arrays together are 20 MB.
+    assert 2_000_000 < taken[0] <= most and 5_000_000 < taken[1] <= at_once
+    assert files._cache._size <= most and files._cache._memory == files._cache._coming == 0
+
+
+def test_the_outlines_of_one_image_are_made_at_a_time(web, monkeypatch):
+    """How much memory they take depends on how long they are."""
+    together, most = set(), []
+
+    def contours(labels):
+        together.add(threading.get_ident())
+        most.append(len(together))
+        time.sleep(0.01)
+        together.discard(threading.get_ident())
+        return labels.tolist()
+
+    monkeypatch.setattr(regions, "contours", contours)
+    np.save(web.root / "labels.npy", np.arange(3))
+    with ThreadPoolExecutor(8) as threads:
+        assert list(threads.map(lambda _: regions.outlines(web, web.root / "labels.npy"), range(8))) == [[0, 1, 2]] * 8
+    assert most == [1] * 8
 
 
 def test_the_helper_has_moved_every_table(pc, web):

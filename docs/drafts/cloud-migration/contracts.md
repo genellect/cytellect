@@ -52,7 +52,7 @@
 | `CYTELLECT_DATA_DIR` | API、台 | — | `cloud` では消えてよい作業場所。API は `/tmp/cytellect`（K22 から `/work`）、台は `/work` |
 | `CYTELLECT_OBJECT_ENDPOINT` / `_BUCKET` / `_REGION` | API | リージョンは `auto` | 保管先 |
 | `CYTELLECT_OBJECT_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` | API | — | 保管先の鍵。台には渡さない |
-| `CYTELLECT_FILE_CACHE_BYTES` | API | `268435456`（256 MiB） | 取得したファイルを手元に置く上限。古い順に消す |
+| `CYTELLECT_FILE_CACHE_BYTES` | API | `268435456`（256 MiB） | 手元に置くファイルの合計の上限。取っている途中のものも数える。入らない依頼は、順番を待つ。使い終わったものを、古い順に消す（K5-1） |
 | `CYTELLECT_IDENTITY_KEYS` | API | — | 身元の書類（§7）を確かめる公開鍵の JWKS |
 | `CYTELLECT_TICKET_KEY` | API | — | 解析の票（§6.3）の署名の鍵。32 バイトの base64url |
 | `CYTELLECT_MAINTENANCE_CALLERS` | API | — | 定期処理の窓口を呼べるサービスアカウント（カンマ区切り） |
@@ -126,7 +126,7 @@
 ### 3.3 移行
 
 - 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（`0017` は取り込みが使い、2026-12-25 に、後の番号を 1 つずつずらした）。
-- `main` に入った移行の前に、別の移行を差し込まない。`main` に入った版は、すぐに PC 版として配られる。その番号まで上がった DB では、前に差し込んだ移行は動かず、表がないままになる（手元で確かめた。試験は新しい DB から始めるので、気づかない）。下の表の順と違う順で `main` に入る時は、後から入るほうが、いちばん後の番号を取る（あいだの番号は空いたままでよい）。
+- `main` に入った移行の前に、別の移行を差し込まない。`main` に入った版は、すぐに PC 版として配られる。その番号まで上がった DB では、前に差し込んだ移行は動かず、表がないままになる（手元で確かめた）。`main` に入った順は、`tests/test_row_order.py` の一覧 `RELEASED` が持つ。新しい移行は、その最後に足す。下の表の順と違う順で `main` に入る時は、後から入るほうが、いちばん後の番号を取る（あいだの番号は空いたままでよい）。
 - `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は `/v1/ready` のたびに版を比べ、DB が古ければ 503 にする。
 - `cytellect cloud migrate` は、その環境の保存の決まり（`CYTELLECT_WORKSPACE_RETENTION_MODE`）も `retention_policy` に記録する。記録済みの決まりと違えば、何も変えずに失敗する。記録と違う決まりの API は、DB に 1 行も書けず、503 `service_read_only` を返す（残すと決めた解析を消さず、別の環境の DB に新しい解析を置かないように）。
 
@@ -171,6 +171,8 @@ class Files(Protocol):
     def field(self, wid: str, fid: str, name: str) -> Path: ...  # 画像のファイル
     def field_has(self, wid: str, fid: str, name: str) -> bool: ...
     def table(self, wid: str, tid: str, name: str) -> Path: ...  # 数値の表のファイル
+    def preview(self, wid: str, fid: str, names: Sequence[str], draw: Callable[[], Sequence[bytes]], memory: int) -> list[bytes]: ...  # 縮小画像。前に描いたものか、いま描いたもの
+    def taking(self, memory: int | None) -> ContextManager[None]: ...   # 大きいファイルから計算する間に使うメモリー。cloud では、入るまで待つ
     def work(self, *parts: str) -> Path: ...                     # 公開しない作業場所
     def free(self) -> int | None: ...                            # あと何バイト書けるか。答えられない時は None（cloud）
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
@@ -192,6 +194,8 @@ class Draft:
 - `work` は、その計算機だけのファイルの場所。`cloud` では、いつ消えてもよいものだけを置く。
 - 取り込み（R2）で選ばれたファイルは、`local` では `work("workspaces", <解析>, "imports", …)` に置き、解析と一緒に消す。`cloud` では、オブジェクトに置き（`imports.storage`）、`work` はこの場所を断る。
 - `local` の置き場所、名前、中身は、いまと同じにする（配布済みの PC 版のデータがそのまま読める）。
+- 返したパスを誰かが持っている間、そのファイルは消えない。`cloud` では、使い終わったものから消える。パスを文字列に替えて使う時は、パスも持っておく。
+- `taking` には、その間に使うメモリーの上限をバイトで伝える。前もって分からない時は `None`（`cloud` では 1 つずつ行う）。中では、ファイルを求めない。`local` では何もしない。
 - `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。登録した TIFF の配列（`channel-<id>.npy`、`labels.npy`）は保管せず、元の画像から作り直し、`image_info` のハッシュ値と一致することを確かめる。取り込みの面は、いつも保管する（[§5.1](#51-名前)）。
 - 保管したファイルが記録と違う時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どちらも `cloud` だけで起きる。
 - 書き込みの取引の中で呼ばない（§3.2）。

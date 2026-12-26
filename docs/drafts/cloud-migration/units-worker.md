@@ -27,7 +27,7 @@
 | ファイル | か所 | 変え方 |
 |---|---|---|
 | `app.py` | 65 | 読み取りは `result_file`。結果を使わず確かめるだけの 5 か所（`start_analysis`、`edit`、`export`、`reconfigure`、`resegment`）は `require_result`。`preview` は `files.field`、`table_statistics` は `files.table`、`job_result` と `job_file` は `files.has`、`get`、`record`、`send`。書く所と消す所は K4-3 |
-| `regions.py` | 55 | 読み取りの窓口は `result_file`。`labels.npy` と `compartment-summary.json` の有無は `files.has`、確かめるだけの `metadata` は `require_result`。`preview` は `files.field`、縮小画像の控えは `files.work`。登録は K4-3 |
+| `regions.py` | 55 | 読み取りの窓口は `result_file`。`labels.npy` と `compartment-summary.json` の有無は `files.has`、確かめるだけの `metadata` は `require_result`。`preview` は `files.field`、縮小画像の控えは `files.work`（K5-1 で `files.preview` に分けた）。登録は K4-3 |
 | `region_partitions.py` | 15 | `_plain_file` を消し、`files.get` と `files.field` の例外を、いまのコードに読み替える |
 | `region_ome.py`、`intake.py` | 15、16 | K4-3 |
 | `figure_render.py` | 8 | `result.json` は `files.get`、`analysis.zip` の有無は `files.has` |
@@ -56,7 +56,7 @@ class Files(Protocol):
 - `LocalFiles.get`：データの置き場所に名前をつなぐ。`..`、絶対パス、空の名前は `ValueError("invalid_storage_path")`。途中のどこかがリンクか Windows のジャンクションなら `StoredLinkError`（`FileNotFoundError` の子）、ファイルでなければ `FileNotFoundError`。返すのは、いまの `safe_path` と同じパス。ファイルの代わりに、データの置き場所の中にリンクかフォルダーがある時だけは、答えのコードが変わる（今までは、リンクの先を読んでいた）。製品のコードはどちらも作らず、`result_dir` には、最初の版から `..` のない相対の場所だけを記録しているので、保存済みのデータでは動きが変わらない。データの置き場所そのものがリンクでもよい（`Store.root` は、たどった先のパス）。
 - `has` は、`get` が返せる時だけ真。ファイルの有無で決まったコードを返している所（`get_masks` の `field_failed`、`preview` の `region_original_image_mismatch` など）は、先に `has` で確かめ、いまと同じコードを返す。`field` は `workspaces/<解析>/fields/<画像>/<名前>`、`table` は `workspaces/<解析>/tables/<表>/<名前>`。`send` は `FileResponse`。
 - `folder` は、フォルダーを受け取る `analysis/` の関数（`validate_region_masks`、`build_export_bundle` と `build_region_bundle` の `statistics_roots`）に使う。`names` は、その関数が読むファイル。`local` は、足りないファイルを確かめずにフォルダーを返す。足りない時は、いまと同じく受け取った関数が失敗を出す。ほかに `require_result` が、記録した場所を確かめるために、`names` を空にして呼ぶ。
-- `work` は、`runs`、`engine-cache`、`tmp`、縮小画像の控え（`workspaces/<解析>/fields/<画像>/previews`）に使う。あるかどうかは確かめない。
+- `work` は、`runs`、`engine-cache`、`tmp` に使う。あるかどうかは確かめない。縮小画像の控え（`workspaces/<解析>/fields/<画像>/previews`）は、K5-1 で `preview` に分けた。
 - `region_partitions.py` の読み替え：`StoredLinkError` は `partition_source_link_forbidden`、ほかの `FileNotFoundError` は `partition_source_file_missing`、`ValueError` は `partition_source_path_invalid`。大きさの上限とハッシュ値の検査は残す。ファイルを読む前に、3 つの版を `require_result` で確かめるのも、いまと同じ（データの置き場所の外を指す版は `partition_source_invalid`）。
 - `job_file`：`figure.zip` と `publication.zip` は、`files.record()` と記録（`figure-archive.json`、`publication-archive.json`）を比べてから `files.send()` で返す。ほかの名前の検査と順番は変えない。
 
@@ -206,14 +206,15 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
 
 **変えるもの**
 - `pyproject.toml` と `uv.lock`：任意の依存 `cloud`（K2-2）に `boto3` を足す。
-- 新規 `api/cloud/objects.py`、`api/cloud/compression.py`、`api/cloud/files.py`、`api/stored_arrays.py`。
+- 新規 `api/cloud/objects.py`、`api/cloud/compression.py`、`api/cloud/files.py`、`api/cloud/cache.py`、`api/stored_arrays.py`。
 - 変更 `api/cloud/app.py` の `install`（K7）：`connect_files(store, settings)`（`api/cloud/files.py`）を呼び、`store.files` を `CloudFiles` に替える。保管先につながらない時は 503 `busy_try_again`、記録と違うファイルには 500 `stored_file_damaged`、元画像は記録のとおりなのに同じ配列を作れない時は 500 `image_reader_changed` を返す。
 - 変更 `api/config.py`：[契約 §2.1](contracts.md#21-api解析の台夜間の処理) の `CYTELLECT_OBJECT_*` と `CYTELLECT_FILE_CACHE_BYTES`。住所、バケット、2 つの鍵は必須（`CLOUD_REQUIRED`）。
 - `cytellect cloud check`（W20-1）には、保管先の確認 `check_storage(settings)`（`api/cloud/objects.py`。`incoming/` に 1 つ書き、読み、消す）を渡す。命令は W20-1 が作る。
-- 新規の移行 `0018_field_storage` と `api/db.py`：`fields.storage`、`numerical_tables.storage`、`job_attempts.outputs`、`job_attempts.worker`（どれも JSON、値がなくてもよい）。取り込みの表がある DB では、`replaced_fields.storage` と `imports.storage` も。
-- 変更 `api/files.py`：`free() -> int | None`（書ける残り。取り込みが、受け取る前に空きを確かめる）と、`StoredFileDamaged`、`ReaderChanged`。
+- 新規の移行 `0018_field_storage`（取り込みの表があれば、その 2 つにも `storage` を足す。もうあれば足さない）と `api/db.py`：`fields.storage`、`numerical_tables.storage`、`job_attempts.outputs`、`job_attempts.worker`（どれも JSON、値がなくてもよい）。取り込みの表がある DB では、`replaced_fields.storage` と `imports.storage` も。
+- 変更 `api/files.py`：`free() -> int | None`（書ける残り。取り込みが、受け取る前に空きを確かめる）、`preview`（描いた縮小画像を、画像の横に控える。`api/regions.py` から移した）、`taking`（PC 版では何もしない）と、`StoredFileDamaged`、`ReaderChanged`。
+- 変更 `api/regions.py`：縮小画像は `preview` で、結果の輪郭は `taking` の中で作る。
 - 変更 `api/app.py` の `list_tables`：いまの 5 つの列（`id`、`workspace_id`、`metadata`、`row_count`、`created`）だけを返す。画像の側は、K2-2 の `field_snapshot(row)` と画面に返す列の一覧が、足した列を外す。
-- 新規 `tests/fake_s3.py`、`tests/web_service.py`、`tests/test_cloud_compression.py`、`tests/test_cloud_objects.py`、`tests/test_cloud_files.py`、`tests/test_stored_arrays.py`。
+- 新規 `tests/fake_s3.py`、`tests/web_service.py`、`tests/test_cloud_compression.py`、`tests/test_cloud_objects.py`、`tests/test_cloud_cache.py`、`tests/test_cloud_files.py`、`tests/test_stored_arrays.py`。
 
 **仕様**
 
@@ -238,9 +239,16 @@ class Objects:                                            # boto3 は作る時�
 - `CloudFiles.get`、`has`、`record`、`folder`：`result_dir` は `labs/<研究室>/<解析>/runs/<試行>` の形だけを受け付け（ほかは `ValueError("invalid_storage_path")`）、`job_attempts.outputs` を引く。`field`、`field_has`、`table` は `storage` を引く。名前がなければ `FileNotFoundError`。`has`、`field_has`、`record` は、保管先に聞かずに DB だけで答える。
 - `result_dir` か `key` が、`workspaces.lab_id` と違う研究室か、別の解析を指す時は、保管先に聞かずに `StoredFileDamaged("lab_mismatch")` で止め、その前に `on_lab_mismatch(解析, 研究室)` を呼ぶ。W22 が、ここで `event = "lab_mismatch"` を記録する。
 - 取得：大きさか SHA-256 が違う時と、途中で切れた時は、1 回だけ取り直す。保管先にない時は、行を読み直して、もう 1 回だけ取る（K5-3 が置き場所を差し替えた直後のことがある）。同じファイルを取りに行ったほかの依頼から「ない」と聞いた時も、同じ。
-- 手元の控えは `<data_dir>/cache/` の下に、PC 版と同じ相対の名前で置く。依頼ごとに違う `.partial` に書いてから名前を替える（1 つのフォルダーを 2 つのプロセスが使っても、1 つのファイルに 2 つが書かないように）。合計が `CYTELLECT_FILE_CACHE_BYTES` を超えたら、使った時刻の古い順に消す。60 秒以内に使ったものと、作り直しを待つ元画像と、`folder` がほかの名前を集めている間のファイルは消さない。`work` は、縮小画像の控えも `<data_dir>/cache/` の下に置き、同じ上限に数え、同じ順に消す（Cloud Run では、手元のファイルもメモリーを使うため）。`workspaces/` の下で受け付けるのは、作り直せる縮小画像の控えだけ。ほかは `NotImplementedError`。更新の時刻はいつも同じにする（縮小画像の控えが、画像の更新の時刻を鍵に使うため）。
-- 同じファイルを同時に求められたら、1 回だけ取りに行く。同時に戻す元の大きさの合計は 192 MiB まで。1 つで超えるものは単独で扱い、小さいものに追い越されない。
-- 作り直し：`storage` にない `channel-<id>.npy` と `labels.npy` は、`api/stored_arrays.py` の `rebuild_array(info, name, original, target, reader)` で元画像から作る。`reader` は、元画像の項目に記録した読み取りの番号（[契約 §5.1](contracts.md#51-名前)）。何を残し、何を作り直すかは、同じファイルの `kept_files(info)` と `original_of(info, name)` が決める。チャンネルは `image_info.channels` の並び順で `ch<番号>.tif` か `ome.tif` の面に対応し、読み取りは登録と同じ `read_region_channel`、`read_region_ome_channels`、`read_label_tiff`、書き方は `np.save(..., allow_pickle=False)`。`image_info` に記録したハッシュ値と違う時、読み取りが断る時、番号の指す読み取りがない時は `ReaderChanged`（元画像のハッシュ値は、取った時に確かめてある）。
+- 手元の控え（`api/cloud/cache.py`）は `<data_dir>/cache/` の下に、PC 版と同じ相対の名前で置く。Cloud Run では、手元のファイルもメモリーを使う。依頼ごとに違う `.partial` に書いてから名前を替える（1 つのフォルダーを 2 つのプロセスが使っても、1 つのファイルに 2 つが書かないように）。更新の時刻はいつも同じにする（縮小画像の控えが、画像の更新の時刻を鍵に使うため）。同じファイルを同時に求められたら、1 回だけ取りに行く。
+- 上限は 2 つ。どちらも、何がどれだけ同時に求められても守る。
+  - 控えのファイルの合計：取っている途中のものも数えて `CYTELLECT_FILE_CACHE_BYTES` まで。
+  - 同時に使うメモリー（`AT_ONCE`）：ファイルを取って戻す、配列を作り直す、縮小画像を描く、輪郭を求めるのに使う分を、合わせて 256 MiB まで。使う量は、種類ごとの式で見積もる（`compression.unpacking`、`stored_arrays.rebuilding`、`regions.drawing`）。式が、実際に使う量より小さくないことを、試験が測って確かめる。輪郭は、長さで量が変わり、前もって分からないので、1 つずつ行う。
+- 入らない依頼は、来た順に待つ。小さいものは、大きいものを追い越さない。1 つで上限を超えるものは、ほかが終わってから、それだけで扱う。120 秒のあいだ、誰も進まず、誰も終わらなければ、503 `busy_try_again`。
+- ファイルを持ったまま次のファイルを求める依頼（輪郭の内訳の表など）は、何も持たない依頼より先に通す。全員が、ほかの依頼の持つファイルを待って止まった時は、1 つの依頼だけを、終わるまで、1 つ目の上限を超えて進める（超えるのは、その依頼が要るファイルの分だけ）。
+- 渡したパスか、そこから作ったパスか、それを通して読む配列（`mmap_mode`）を誰かが持っている間、ファイルは消さない。使い終わったものを、使った時刻の古い順に消し、空になったフォルダーも消す。
+- 大きい配列のメモリーは、使い終わったらすぐ計算機へ返す（`give_memory_back`。C の部品の `M_MMAP_THRESHOLD`）。スレッドごとに持ち続けると、数えた量と合わなくなるため。
+- `work` は、`workspaces/` の下を受け付けない（`NotImplementedError`）。描いた縮小画像は `preview` が控えに置き、同じ上限に数える。すぐに置く場所がなければ、控えずに返す。
+- 作り直し：`storage` にない `channel-<id>.npy` と `labels.npy` は、`api/stored_arrays.py` の `rebuild_arrays(info, original, source, targets, reader)` で元画像から作る。1 つの元画像からできる配列は、まとめて作る（OME-TIFF は全部の色を 1 度に読み、画面はどの色も求めるため）。`reader` は、元画像の項目に記録した読み取りの番号（[契約 §5.1](contracts.md#51-名前)）。何を残し、何を作り直すかは、同じファイルの `kept_files(info)`、`original_of(info, name)`、`arrays_of(info, original)` が決める。チャンネルは `image_info.channels` の並び順で `ch<番号>.tif` か `ome.tif` の面に対応し、読み取りは登録と同じ `read_region_channel`、`read_region_ome_channels`、`read_label_tiff`、書き方は `np.save(..., allow_pickle=False)`。`image_info` に記録したハッシュ値と違う時、読み取りが断る時、番号の指す読み取りがない時は `ReaderChanged`（元画像のハッシュ値は、取った時に確かめてある）。
 - 取り込みの面は作り直さない。読み取りの部品の版で値が変わりうること、`outline-<id>.npy` がどの TIFF にもないこと、`ome.tif` には全部の色が入り、1 色を見るだけでも全部を取ることになる（色の数にも大きさにも上限がない）ことによる。
 - 書き込みの取引の中（`store.writing()` が真）で `CloudFiles` を呼んだら `RuntimeError("stored_file_inside_transaction")`。
 - `send`、`draft`、`publish_run`、`delete_workspace` は、K5-2 が作るまで `NotImplementedError`。コンテナと一緒に消える場所に、黙って書かないため。
@@ -248,10 +256,11 @@ class Objects:                                            # boto3 は作る時�
 
 **手順** 圧縮、名前と `Objects`、移行、作り直し、`CloudFiles`、`connect_files` の順に作る。
 
-**試験**（CI。`uv run --extra cloud pytest tests/test_cloud_compression.py tests/test_cloud_objects.py tests/test_cloud_files.py tests/test_stored_arrays.py`）
+**試験**（CI。`uv run --extra cloud pytest tests/test_cloud_compression.py tests/test_cloud_objects.py tests/test_cloud_cache.py tests/test_cloud_files.py tests/test_stored_arrays.py`）
 - `test_cloud_compression.py`：登録済みの公開画像と、いろいろな型の配列が 1 バイトも違わずに戻る。変わった 1 バイトを見つける（`test_a_changed_byte_is_found`）。大きいファイルがメモリーに載らない。書いた形が契約のとおりで、始めの版が書いたものを読める。
 - `test_cloud_objects.py`：`test_a_second_write_is_refused`、`test_a_name_with_an_empty_number_is_refused`、`test_a_link_opens_only_its_own_object`（別の名前、別の操作、署名なし、901 秒後が 403。TN-03）、`test_an_object_is_written_read_and_deleted`。
-- `test_cloud_files.py`：同じ試験の組を、手元のフォルダーと `fake_s3` の両方で動かす。控えの上限、取り直し、差し替えの直後の読み直し、取引の中の呼び出し、同時の 8 本の読み取り、別の研究室の `key`。`create_app` が保管先の画像から出す縮小画像が、PC 版と 1 バイトも違わない。
+- `test_cloud_cache.py`：20 枚の 4 色を同時に求めて、2 つの上限が一度も破られず、元画像を 1 回ずつだけ取ること。大きいものの順番、待った後の断り、ファイルを持ったまま待つ依頼、消す順、失敗の後に何も残らないこと。
+- `test_cloud_files.py`：同じ試験の組を、手元のフォルダーと `fake_s3` の両方で動かす。取り直し、差し替えの直後の読み直し、取引の中の呼び出し、同時の 8 本の読み取り、別の研究室の `key`。`create_app` が保管先の画像から出す縮小画像が、PC 版と 1 バイトも違わない。12 枚の全部の色を同時に求めても、上限が破られず、すべて出る。
 - `test_stored_arrays.py`：登録済みの公開画像（8 ビット、16 ビット、RGB、OME の 1 面から 3 面、2 ファイル、輪郭付き）で、作り直した配列が登録の時と 1 バイトも違わない。読み取りの番号ごとに、9 種類のファイルの配列のハッシュ値を固定する。`np.save` の見出しが変わらないことを、3 行 5 列の 0 の配列で確かめる。落ちた時にすることは[契約 §5.1](contracts.md#51-名前)。
 - 本物の保管先では、`CYTELLECT_TEST_OBJECTS=real` を付けた時だけ、検証環境の `incoming/` の下で `test_cloud_objects.py` を動かす。手で行い、オーナーの許可が要る。
 
@@ -305,7 +314,7 @@ class Objects:                                            # boto3 は作る時�
 - `CloudFiles.delete_workspace(wid, runs)`：`labs/<研究室>/<解析>/` の下のすべてと、その解析の `fields.storage` が指す、この外の `key`（圧縮の前の `incoming/`）を消し、消した数を返す。取り込み（R2）の `replaced_fields.storage` と `imports.storage` が指す `incoming/` の `key` も同じ。消せなかった名前があれば `ValueError("objects_left")`（`purges.state` は `objects` のまま残り、次の夜に続ける）。行を消す前に呼ぶ（K16-1）。
 - 書き出し、論文用のまとめ、まとめてのダウンロードは 14 日で期限切れにする（`EXPORT_KINDS`、`EXPORT_DAYS = 14`。試行の `created` から数える）。1 回の書き出しと論文用のまとめで、元画像を含めると 1 枚あたり 19 MB 増え、残し続けると 20 MB の基準を超えるため。期限が過ぎたら、`job_file` と下の窓口は 410 `export_expired`、`POST /v1/jobs/{jid}/publication-package` は 409 `publication_source_unavailable` を返す。PC 版では期限を付けない。オブジェクトは、`expire_exports(store, objects, now)` が、15 日を過ぎた試行の分を消し、`outputs` を空にする（夜間に K19-1 が呼ぶ）。画面の文：「書き出したファイルの保存期間（14 日）が過ぎました。もう一度書き出してください。」
 - `GET /v1/jobs/{jid}/files/{name}/link`（`cloud` だけ、`.zip` だけ）：いまの `job_file` と同じ確認の後に、`{"url", "expires"}` を返す。住所は 15 分で切れる GET。画面は、`.zip` の保存の時だけこれを呼び、返った住所を開く。元画像を含む ZIP が、API のメモリーと、東京から外への通信に載らないようにするため。`local` と公開デモは、いまの窓口のまま。
-- 保管先につながらない時に、「結果がない」「結果が正しくない」と答えない。`api/region_partitions.py`、`api/region_cohorts.py`、`api/app.py` の `job_file` の 3 か所は、いま、読み取りの失敗（`OSError`）をまとめて 409 か 404 に変えるので、`StorageError` だけは通し、503 `busy_try_again`（K5-1）にする。読む時に試すには、終わった解析が要るので、ここで行う。
+- 保管先につながらない時に、「結果がない」「結果が正しくない」と答えない。`api/region_partitions.py`、`api/region_cohorts.py`、`api/app.py` の `job_file`、`api/discussions.py` の `discussion_history` の 4 か所は、いま、読み取りの失敗（`OSError`）をまとめて 409、404、「前の考察はない」のどれかに変えるので、`StorageError` だけは通し、503 `busy_try_again`（K5-1）にする。読む時に試すには、終わった解析が要るので、ここで行う。
 - 取り込み（R2）を `cloud` につなぐ時：選ばれたファイルは、ブラウザーが `incoming/<研究室>/<取り込み>/<番号>` へ直接送り（W13 と同じ一時的な住所）、置き場所を `imports.storage` に入れる。PC 版の置き場所 `work("workspaces", <解析>, "imports", …)` は使わない。`cloud` のそこは手元の控えで、使わないものから消えるので、`CloudFiles.work` が断る。測る面、輪郭を探す面、`ome.tif` は解析の台が作り、ほかの結果と同じ `declare`、PUT、`finish` で、`field_key` の名前に置く。つなぐまでは、取り込みの窓口を `cloud` の API から外しておく（`REMOVED_ROUTES`。K7）。空きの確認（`free()`）は、`cloud` では行わない。
 - `send`：ほかのファイルは、手元の控えから `FileResponse` で返す。30 MiB を超えるファイルは、長さのヘッダーを付けずに流す（Cloud Run は、長さを付けた応答を 32 MiB までしか返せない）。`.zip` は 404 `artifact_not_found`。`record` は `job_attempts.outputs` の値を返し、取得しない。
 
@@ -386,7 +395,7 @@ class Objects:                                            # boto3 は作る時�
 - 取り込みの画像では、表の「元画像」は、保管した面（測る `channel-<id>.npy` と、輪郭を探す `outline-<id>.npy`）のこと。書き出しに元画像を含める時は `ome.tif`。面は作り直さず、記録のハッシュ値だけを確かめる（[契約 §5.1](contracts.md#51-名前)）。
 - 旧形式の版では、`<役割>.npy`、`masks.npz`、`synthetic-truth.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
 - ほかの解析の版を指す番号は、行を入れずに `absent` に入れる。ない行とないファイルも `absent` に入れ、台は、PC 版で見つからなかった時と同じように扱う。
-- `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_array`（K5-1）で、記録した読み取りの番号で作る。ファイルが記録と違えば `bundle_file_damaged`、同じ配列を作れなければ `image_reader_changed`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
+- `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_arrays`（K5-1）で、記録した読み取りの番号で作る。ファイルが記録と違えば `bundle_file_damaged`、同じ配列を作れなければ `image_reader_changed`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
 - `run_bundle(root, work, session=None, cancel=None, memory_mb=4096) -> Ended(error, output, outcome, peak_rss_mb)`：手元の SQLite（`Store(root)`）の全部の行を消し、束の行を入れ、仕事を `running` にして、いまの `supervision.execute` を `extra={"bundle": …}` で呼ぶ。`cancel` が立ったら手元の仕事を `cancelled` にする（監視が 1 秒以内に子を止める）。`outcome` は、K2-1 の `outcomes.attempt_outcome(job, output)` の値。`workspaces` の行は、`deleted` を偽、`expires` を今から 1 日後に替えて入れる（クラウドの `expires` は作った時の 24 時間後のまま延びず、手元の `Store` は `ttl` なので、替えないと、1 日たった解析の仕事がすべて止まる）。設定は `Settings(root, fiji_executable=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""), job_timeout_seconds=work["run_seconds"], worker_memory_mb=memory_mb)` を手元で作り、AI の鍵などを渡さない。`memory_mb` は、K22 だけが 600 にする。
 
 **手順** `worker/` の 2 つの小さな変更、`bundle.py`、`bundle_store.py`、`run.py`、`tests/bundle_plugin.py`、CI の順。

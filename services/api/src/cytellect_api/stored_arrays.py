@@ -12,7 +12,7 @@ them all, and there is no highest number of colours or of pixels.
 """
 
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -56,44 +56,60 @@ def original_of(info: Mapping[str, Any], name: str) -> str | None:
     return "ome.tif" if "ome" in info["inputs"] else f"ch{_place(info, _colour(name))}.tif"
 
 
+def arrays_of(info: Mapping[str, Any], original: str) -> list[str]:
+    """The arrays that are made from an original: from one with several colours that of each, in their order."""
+    names = [*(f"channel-{one['channel_id']}.npy" for one in info.get("channels", ())), LABELS]
+    return [name for name in names if original_of(info, name) == original]
+
+
 def recorded_array(info: Mapping[str, Any], name: str) -> dict[str, Any]:
     """The size and the hash that an array had when the image was registered."""
     return dict(info["labels_array"] if name == LABELS else info["channel_arrays"][_colour(name)])
 
 
-def _read(info: Mapping[str, Any], name: str, original: Path) -> np.ndarray:
-    if name == LABELS:
-        return read_label_tiff(original, info["shape"])
-    if "ome" in info["inputs"]:
-        return read_region_ome_channels(original)[0][_place(info, _colour(name))]
-    return read_region_channel(original, info.get("input_mode", "native"))
+def _read(info: Mapping[str, Any], original: str, source: Path) -> Iterable[np.ndarray]:
+    if original == "labels.tif":
+        return [read_label_tiff(source, info["shape"])]
+    if original == "ome.tif":
+        return read_region_ome_channels(source)[0]
+    return [read_region_channel(source, info.get("input_mode", "native"))]
 
 
 # The readers that have read the images of the Web service, by the number that is recorded with their originals (`reader`,
-# contracts.md, section 5.1). What a number stands for never changes, or those images could not be opened any more. A reader that
-# gives other values for any file, or that refuses one that the last one here has read, gets the next number, and the last one stays.
-READERS: dict[int | None, Callable[[Mapping[str, Any], str, Path], np.ndarray]] = {1: _read}
+# contracts.md, section 5.1): each gives what arrays_of() names, from the file. What a number stands for never changes, or those
+# images could not be opened any more. A reader that gives other values for any file, or that refuses one that the last one here has
+# read, gets the next number, and the last one stays.
+READERS: dict[int | None, Callable[[Mapping[str, Any], str, Path], Iterable[np.ndarray]]] = {1: _read}
 READER = 1  # of an image that is registered now
 
 
-def rebuild_array(info: Mapping[str, Any], name: str, original: Path, target: Path, reader: int | None) -> None:
-    """Write `target`, an array of an image, from its original, whose hash was compared when it was fetched. ReaderChanged when that
-    does not give the file that was recorded, and then, as after any other error, there is no `target`."""
+def rebuilding(info: Mapping[str, Any], original: str) -> int:
+    """How many bytes of memory rebuild_arrays() takes at most (tests/test_stored_arrays.py measures it). The reader has the pixels of
+    a file up to three times, and unpacks them besides."""
+    times = 2 if original == "labels.tif" else 12 if info.get("input_mode") == "display-rgb" else 4
+    return times * sum(recorded_array(info, name)["bytes"] for name in arrays_of(info, original)) + 1024**2
+
+
+def rebuild_arrays(info: Mapping[str, Any], original: str, source: Path, targets: Mapping[str, Path], reader: int | None) -> None:
+    """Write arrays of an image, each to its place in `targets`, from their original, whose hash was compared when it was fetched.
+    ReaderChanged when that does not give the files that were recorded, and then, as after any other error, none of them is there."""
     if reader not in READERS:
         raise ReaderChanged
     try:
-        plane = READERS[reader](info, name, original)
+        planes = dict(zip(arrays_of(info, original), READERS[reader](info, original, source), strict=True))
     except (RegionReadError, ValueError) as refused:
         if isinstance(refused.__context__, (OSError, MemoryError)):  # These say nothing about the file.
             raise refused.__context__ from None
         raise ReaderChanged from None
     try:
-        with target.open("wb") as file:  # By its path, np.save would add an ending to the name.
-            np.save(file, plane, allow_pickle=False)
-        with target.open("rb") as file:
-            digest = hashlib.file_digest(file, "sha256").hexdigest()
-        if {"sha256": digest, "bytes": target.stat().st_size} != recorded_array(info, name):
-            raise ReaderChanged
+        for name, target in targets.items():
+            with target.open("wb") as file:  # By its path, np.save would add an ending to the name.
+                np.save(file, planes[name], allow_pickle=False)
+            with target.open("rb") as file:
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+            if {"sha256": digest, "bytes": target.stat().st_size} != recorded_array(info, name):
+                raise ReaderChanged
     except BaseException:
-        target.unlink(missing_ok=True)
+        for target in targets.values():
+            target.unlink(missing_ok=True)
         raise

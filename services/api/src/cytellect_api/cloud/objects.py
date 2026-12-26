@@ -24,6 +24,7 @@ NUMBER = r"(0|[1-9][0-9]*)"
 FIELD_FILE = re.compile(rf"(ch{NUMBER}|ome|labels)\.tif|(array|outline){NUMBER}\.npy")
 PIECE = 1024**2
 CONNECTIONS = 40  # that are kept open: as many requests as one container answers at the same time
+SECONDS = {"connect_timeout": 5, "read_timeout": 30}  # for which one try waits, for the next piece of an answer too
 
 
 def _numbers(*values: str) -> str:
@@ -132,7 +133,7 @@ class Objects:
             "s3", endpoint_url=endpoint, region_name=region, aws_access_key_id=access_key_id, aws_secret_access_key=secret_access_key,
             # The bucket in the host's name: not every storage takes it in the path. An address of numbers, as in the tests, has it
             # there all the same. No checksum that only Amazon knows: whoever reads compares the SHA-256 of the file.
-            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}, connect_timeout=5, read_timeout=30,
+            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}, **SECONDS,
                           retries={"mode": "standard", "total_max_attempts": 3}, max_pool_connections=CONNECTIONS,
                           request_checksum_calculation="when_required", response_checksum_validation="when_required"))
 

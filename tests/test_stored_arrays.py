@@ -5,6 +5,7 @@ for red, green and blue and for several colours are written from their pixels.""
 import hashlib
 import io
 import json
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -17,9 +18,11 @@ from cytellect_api.files import ReaderChanged
 from cytellect_api.stored_arrays import (
     READER,
     READERS,
+    arrays_of,
     kept_files,
     original_of,
-    rebuild_array,
+    rebuild_arrays,
+    rebuilding,
     recorded_array,
 )
 from test_api_worker import HEADERS, authenticated
@@ -72,6 +75,11 @@ def registered(tmp_path_factory):
     return found
 
 
+def rebuild(info, name, original, target, reader=READER):
+    """One of the arrays, as it comes when the others of the same file are there."""
+    rebuild_arrays(info, original_of(info, name), original, {name: target}, reader)
+
+
 KINDS = ("8-bit", "16-bit", "packed 16-bit", "rgb", "ome of one", "ome of two", "ome of three", "two files", "with outlines")
 
 
@@ -82,13 +90,19 @@ def test_what_is_not_kept_is_made_again_to_the_byte(registered, tmp_path, kind):
     again = there - set(kept)
     assert set(kept) < there and all(name.endswith(".npy") for name in again) and len(again) == len(info["channels"]) + (kind == "with outlines")
     for name in again:
-        rebuild_array(info, name, folder / original_of(info, name), tmp_path / "again", READER)
+        rebuild(info, name, folder / original_of(info, name), tmp_path / "again")
         content = (folder / name).read_bytes()
         assert (tmp_path / "again").read_bytes() == content
         assert recorded_array(info, name) == {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
     # Every file that is kept has the name of an object, and nothing is made again from what is not kept.
     assert all(field_key(uid(), uid(), uid(), uid(), name) for name in kept.values())
     assert {original_of(info, name) for name in again} <= set(kept) and {original_of(info, name) for name in kept} == {None}
+    # An original gives all of its arrays at once.
+    assert sorted(name for original in kept for name in arrays_of(info, original)) == sorted(again)
+    for original in kept:
+        targets = {name: tmp_path / f"{name}.all" for name in arrays_of(info, original)}
+        rebuild_arrays(info, original, folder / original, targets, READER)
+        assert all(target.read_bytes() == (folder / name).read_bytes() for name, target in targets.items())
 
 
 # The size and the SHA-256 of the arrays that each reader has made of these files. Their pixels are public ones, and how the file around
@@ -114,20 +128,48 @@ def test_a_reader_gives_what_it_gave_on_the_day_of_the_registration(registered, 
     stay, as with another version of a library, the arrays of the images with this number are kept before the new version is taken."""
     info, folder = registered[kind]
     assert MADE[reader][kind].keys() == {path.name for path in folder.glob("*.npy")}
-    for name, (size, digest) in MADE[reader][kind].items():
-        record = {"bytes": size, "sha256": digest}
-        then = {**info, "labels_array": record} if name == "labels.npy" else {**info, "channel_arrays": {name[8:-4]: record}}
-        rebuild_array(then, name, folder / original_of(info, name), tmp_path / "again", reader)
+    records = {name: {"bytes": size, "sha256": digest} for name, (size, digest) in MADE[reader][kind].items()}
+    then = {**info, "labels_array": records.pop("labels.npy", None), "channel_arrays": {name[8:-4]: record for name, record in records.items()}}
+    for name in MADE[reader][kind]:
+        rebuild(then, name, folder / original_of(info, name), tmp_path / "again", reader)
         if reader == READER:  # The one that registers images today.
-            assert recorded_array(info, name) == record
+            assert recorded_array(info, name) == recorded_array(then, name)
 
 
 def test_an_image_of_a_reader_that_is_gone_is_not_called_damaged(registered, tmp_path):
     info, folder = registered["8-bit"]
     for reader in (0, max(READERS) + 1, None):
         with pytest.raises(ReaderChanged, match="^image_reader_changed$"):
-            rebuild_array(info, "channel-c1.npy", folder / "ch0.tif", tmp_path / "again", reader)
+            rebuild(info, "channel-c1.npy", folder / "ch0.tif", tmp_path / "again", reader)
     assert not (tmp_path / "again").exists()
+
+
+def test_of_several_arrays_none_stays_when_one_is_not_the_recorded_one(registered, tmp_path):
+    info, folder = registered["ome of three"]
+    arrays = {**info["channel_arrays"], "c3": {"bytes": 1, "sha256": "0" * 64}}
+    with pytest.raises(ReaderChanged):
+        rebuild_arrays({**info, "channel_arrays": arrays}, "ome.tif", folder / "ome.tif", {f"channel-{name}.npy": tmp_path / name for name in arrays}, READER)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("kind", [*KINDS, "ome of four"])
+def test_making_arrays_takes_no_more_memory_than_is_counted_for_it(registered, tmp_path, kind):
+    """In a container it waits until so much is free (cytellect_api/cloud/cache.py)."""
+    info, folder = registered[kind if kind in registered else "ome of two"]
+    if kind == "ome of four":
+        folder = tmp_path
+        (tmp_path / "ome.tif").write_bytes(ome(DAPI, GFP, DAPI, GFP))
+        colours = {f"c{number + 1}": info["channel_arrays"][f"c{number % 2 + 1}"] for number in range(4)}
+        info = {**info, "channels": [{"channel_id": name} for name in colours], "channel_arrays": colours}
+    for original in kept_files(info):
+        targets = {name: tmp_path / f"{name}.all" for name in arrays_of(info, original)}
+        tracemalloc.start()
+        try:
+            rebuild_arrays(info, original, folder / original, targets, READER)
+            taken = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert taken <= rebuilding(info, original) <= 4 * taken + 1024**2
 
 
 # What an import records of a stack of two colours (docs/generic-regions.md, "Imports"). The ids are made of what the files say.
@@ -163,11 +205,11 @@ def test_another_array_than_the_recorded_one_is_refused(registered, tmp_path):
     record = info["channel_arrays"]["c1"]
     for other in ({**record, "sha256": "0" * 64}, {**record, "bytes": record["bytes"] + 1}):
         with pytest.raises(ReaderChanged, match="^image_reader_changed$"):
-            rebuild_array({**info, "channel_arrays": {"c1": other}}, "channel-c1.npy", folder / "ch0.tif", tmp_path / "again", READER)
+            rebuild({**info, "channel_arrays": {"c1": other}}, "channel-c1.npy", folder / "ch0.tif", tmp_path / "again")
     for other in (GFP, DAPI[:1000], b""):  # Other values, and files that the reader refuses.
         (tmp_path / "ch0.tif").write_bytes(other)
         with pytest.raises(ReaderChanged, match="^image_reader_changed$") as refused:
-            rebuild_array(info, "channel-c1.npy", tmp_path / "ch0.tif", tmp_path / "again", READER)
+            rebuild(info, "channel-c1.npy", tmp_path / "ch0.tif", tmp_path / "again")
         assert refused.value.__cause__ is None and (refused.value.__context__ is None or refused.value.__suppress_context__)
     assert not (tmp_path / "again").exists()
 
@@ -184,11 +226,11 @@ def test_a_fault_of_this_computer_is_not_called_a_damaged_file(registered, tmp_p
     for place in ("cytellect_api.region_inputs.read_tiff", "cytellect_api.region_ome.read_tiff", "cytellect_api.region_inputs.read_pixels"):
         monkeypatch.setattr(place, fail)
     with pytest.raises(type(fault)):
-        rebuild_array(info, name, folder / original_of(info, name), tmp_path / "again", READER)
+        rebuild(info, name, folder / original_of(info, name), tmp_path / "again")
     monkeypatch.undo()
     monkeypatch.setattr(stored_arrays.np, "save", fail)
     with pytest.raises(type(fault)):
-        rebuild_array(info, name, folder / original_of(info, name), tmp_path / "again", READER)
+        rebuild(info, name, folder / original_of(info, name), tmp_path / "again")
     assert not (tmp_path / "again").exists()
 
 

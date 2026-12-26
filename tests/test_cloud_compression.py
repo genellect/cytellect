@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_api.cloud import compression
-from cytellect_api.cloud.compression import BLOCK, pack, restore
+from cytellect_api.cloud.compression import BLOCK, pack, restore, unpacking
 from cytellect_api.files import StoredFileDamaged
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
@@ -86,6 +86,13 @@ def test_a_file_of_any_length_comes_back_however_its_pieces_arrive(kept, back, l
     record, stored = kept(content)
     for size in (1024**2, 65_537, len(stored)) if length > 100 else (1, 5, 1024):
         assert back(stored, record, size) == content
+
+
+def test_a_block_that_cannot_be_made_smaller_comes_back(kept, back):
+    """As those of a large JPEG: what is kept of it is longer than the block."""
+    noise = np.random.default_rng(1).bytes(BLOCK + 1000)
+    record, stored = kept(noise)
+    assert len(stored) > len(noise) and back(stored, record) == noise
 
 
 def test_the_bytes_of_a_value_are_packed_together(kept, tmp_path):
@@ -208,6 +215,21 @@ def test_what_another_program_wrote_takes_no_memory(back, stored):
         assert tracemalloc.get_traced_memory()[1] < 4 * BLOCK
     finally:
         tracemalloc.stop()
+
+
+@pytest.mark.parametrize("length", [0, 1000, BLOCK // 3, BLOCK, 3 * BLOCK + 5])
+def test_unpacking_takes_no_more_memory_than_is_counted_for_it(tmp_path, length):
+    """In a container it waits until so much is free (cytellect_api/cloud/cache.py). Half a block of noise is as large as it was."""
+    noise = np.random.default_rng(1).bytes(length // 2)
+    (tmp_path / "source").write_bytes((noise + bytes(length - len(noise)))[::-1])
+    record = pack(tmp_path / "source", tmp_path / "kept")
+    tracemalloc.start()
+    try:
+        restore(in_pieces((tmp_path / "kept").read_bytes()), record, tmp_path / "back")
+        taken = tracemalloc.get_traced_memory()[1] - record["stored_bytes"]  # What the storage would send is in memory here.
+    finally:
+        tracemalloc.stop()
+    assert taken <= unpacking(record) <= 5 * BLOCK + 4 * 1024**2
 
 
 def test_a_large_file_is_never_in_memory(tmp_path):
