@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import statements
 from cytellect_analysis.region_exports import replay_region_bundle
-from cytellect_api import app, common_statistics, region_cohorts, region_enqueue, region_ome, regions
+from cytellect_api import app, common_statistics, db, region_cohorts, region_enqueue, region_ome, regions
 from cytellect_api.cloud import files as window
 from cytellect_api.cloud.objects import Objects, workspace_prefix
 from cytellect_api.cloud.outputs import KINDS, kept_files
@@ -86,10 +86,10 @@ def every_job(space, now):
     The numbers and the times that are saved with them are chosen, so that a PC and the Web service have the same."""
     numbers, left = itertools.count(1), {}
     with pytest.MonkeyPatch.context() as patch:
-        for module in (app, region_cohorts, region_enqueue, region_ome, regions):
+        for module in (app, db, region_cohorts, region_enqueue, region_ome, regions):
             patch.setattr(module, "uid", lambda: f"{next(numbers):08}-0000-4000-8000-000000000000")
-        for module in (app, common_statistics, region_cohorts, region_enqueue):
-            patch.setattr(module, "time", SimpleNamespace(time=lambda: now))
+        for module in (app, common_statistics, db, region_cohorts, region_enqueue):
+            patch.setattr(module, "time", SimpleNamespace(**{**vars(time), "time": lambda: now}))
 
         def run(called, url, **request):
             queued, job = space.run(url, **request)

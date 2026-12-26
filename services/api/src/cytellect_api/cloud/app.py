@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+import logging
 import re
 from contextvars import ContextVar
 
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -17,6 +19,7 @@ from ..config import Settings
 from ..db import Store, retention_policy, schema_head, uid
 from ..files import ReaderChanged, StoredFileDamaged
 from . import postgres
+from .dispatch import AGAIN_SECONDS, dispatch
 from .files import connect_files
 from .identity import IdentityLayer, load_keys
 from .objects import StorageError
@@ -24,6 +27,8 @@ from .objects import StorageError
 # The number of the request that this code runs for, as the X-Request-Id of its answer names it. A line of the log takes it here.
 REQUEST_ID: ContextVar[str | None] = ContextVar("cytellect_request_id", default=None)
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+RUNS = re.compile(r"/v1/workspaces/([^/]+)/runs")
+log = logging.getLogger(__name__)
 
 # Not in the Web service: people sign in at the relay, and nobody adds images to the earlier workflow (the screen /legacy).
 REMOVED_ROUTES = (
@@ -64,6 +69,36 @@ class Numbered:
             await self.app(scope, receive, numbered)
         finally:
             REQUEST_ID.reset(token)
+
+
+class HandsOver:
+    """Hands the waiting jobs to containers before an answer 202 goes out: each route that queues a job answers so, and no other one
+    does. After the answer this container may get no more time to do it. When it fails the answer stays 202: the job is saved, and the
+    next one that ends, or the maintenance every ten minutes, hands it over."""
+
+    def __init__(self, app: ASGIApp, api: FastAPI, settings: Settings, store: Store):
+        self.app, self.api, self.settings, self.store = app, api, settings, store
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def handed_over(message: Message) -> None:
+            if message["type"] == "http.response.start" and message["status"] == 202:
+                await self.hand_over(scope["path"])
+            await send(message)
+
+        await self.app(scope, receive, handed_over if scope["type"] == "http" else send)
+
+    async def hand_over(self, path: str) -> None:
+        # The steps of a run that has just begun are not queued yet. Whatever else was asked for is.
+        begun = RUNS.fullmatch(path)
+        for wait in (AGAIN_SECONDS, None):
+            try:
+                await run_in_threadpool(dispatch, self.store, self.settings, self.api.state.spawner, [begun[1]] if begun else [])
+                return
+            except Exception as error:
+                if wait is None:
+                    log.error("dispatch_failed %s", type(error).__name__)  # Its text can hold a row.
+                else:
+                    await asyncio.sleep(wait)
 
 
 def _remove(api: FastAPI, method: str, path: str) -> None:
@@ -132,6 +167,9 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
             raise HTTPException(503, refused)
         return {"status": "ready", "version": settings.code_revision, "schema": schema}
 
+    # What starts the containers (cloud/dispatch.py, Spawner). Nothing does yet: until K12-3 of the plan the jobs wait.
+    api.state.spawner = None
+    api.add_middleware(HandsOver, api=api, settings=settings, store=store)
     api.add_middleware(IdentityLayer, keys=load_keys(settings.identity_keys), environment=settings.environment)
     # The layer that is added last is the outermost: all others come before it.
     api.add_middleware(Numbered, version=settings.code_revision)
