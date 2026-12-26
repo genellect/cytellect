@@ -201,6 +201,92 @@ def test_a_file_that_ends_anywhere_gives_every_plane_that_is_whole(tmp_path):
     assert seen > 60
 
 
+@pytest.mark.parametrize("damaged", [0, 3])
+@pytest.mark.parametrize("form", [{"compression": "zlib"}, {"compression": "zlib", "rowsperstrip": 9, "predictor": True}, {"compression": "zlib", "tile": (32, 32)}, {"compression": "packbits"}],
+                         ids=["zlib", "zlib in strips, by differences", "zlib in tiles", "PackBits"])
+def test_damage_inside_of_packed_pixels_costs_one_plane(tmp_path, form, damaged):
+    """As by a bad block of a disk. What was packed by zlib has a sum at its end, by which it is noticed. The other planes are used,
+    also when the damaged one is the first."""
+    planes, draw = np.stack([smooth(90, 80) + 1000 * index for index in range(12)]).astype(np.uint16), random.Random(20261225)
+    stack_file(tmp_path / "whole.tif", planes, "a page for each", **form)
+    with tifffile.TiffFile(tmp_path / "whole.tif") as tif:
+        strips = [(place, length) for place, length in zip(tif.pages[damaged].dataoffsets, tif.pages[damaged].databytecounts, strict=True) if length > 40]
+    for turn in range(12):
+        content, (place, length) = bytearray((tmp_path / "whole.tif").read_bytes()), draw.choice(strips)
+        start = place + draw.randrange(2, length - 20)
+        content[start:start + 16] = bytes(16) if turn % 2 else bytes(draw.randrange(256) for _ in range(16))
+        if form["compression"] == "packbits":  # which has no sum: a run that is much too long is noticed
+            content[place:place + length] = b"\x81\x07" * (length // 2) + b"\x07" * (length % 2)
+        (tmp_path / "a.tif").write_bytes(content)
+        with open_images(tmp_path / "a.tif") as file:
+            picture = file.pictures[0]
+            assert sizes(picture)[:2] == (2, 6)
+            for index in range(12):
+                if index == damaged:
+                    with pytest.raises(MissingPlane):
+                        file.plane(picture, c=index % 2, z=index // 2)
+                else:
+                    assert np.array_equal(file.plane(picture, c=index % 2, z=index // 2), planes[index])
+            assert not file.cut
+
+
+def in_a_file(folder, kind):
+    """A picture that is packed, or that has a list at its end, and is not black there."""
+    grey, colours = smooth(150, 160, kind=np.uint8) // 2 + 60, np.stack([smooth(150, 160, kind=np.uint8) // 2 + 60 + 20 * index for index in range(3)], -1)
+    if kind in ("chchd10.czi", "retina.lif"):
+        return shutil.copyfile(FORMATS / kind, folder / kind)
+    if kind.startswith("TIFF"):
+        way = kind.split()[1]
+        tifffile.imwrite(folder / "a.tif", grey, metadata=None, compression=way, rowsperstrip=30)
+        return folder / "a.tif"
+    if kind == "JPEG 2000":
+        (path := folder / "a.jp2").write_bytes(bytes(imagecodecs.jpeg2k_encode(colours, level=0, reversible=True)))
+    elif kind in ("GIF", "WEBP"):
+        Image.fromarray(colours).save(path := folder / f"a.{kind.lower()}", **({"lossless": True} if kind == "WEBP" else {}))
+    elif kind == "a film as GIF":
+        frames = [Image.fromarray(grey + 10 * index) for index in range(4)]
+        frames[0].save(path := folder / "a.gif", save_all=True, append_images=frames[1:])
+    else:
+        (path := folder / f"a.{kind[:4].strip().lower()}").write_bytes(saved(kind, colours))
+    return path
+
+
+@pytest.mark.parametrize("kind", ["PNG", "PNG of 16 bits", "JPEG", "JPEG in steps", "JPEG 2000", "GIF", "a film as GIF", "WEBP", "TIFF zlib", "TIFF lzw", "TIFF jpeg", "chchd10.czi", "retina.lif"])
+def test_zeros_behind_a_copy_that_stopped_are_no_pixels(tmp_path, kind):
+    """The file has its full length, and nothing but zeros at its end. A plane that comes out is that of the whole file, and that
+    others are lost is said."""
+    path, draw = in_a_file(tmp_path, kind), random.Random(20261225)
+    content = path.read_bytes()
+    with open_images(path) as file:
+        whole = [every_plane(file, picture) for picture in file.pictures]
+        assert not file.cut
+    said = 0
+    for turn in range(14):
+        lost = draw.randrange(100, len(content) * 9 // 10) if turn < 10 else draw.randrange(30, 400)
+        if kind == "retina.lif":  # whose pixels are not packed: only that a picture is not there tells that the one before it breaks off
+            lost = draw.randrange(512 * 512 + 60, len(content) * 8 // 10)
+        path.write_bytes(content[:-lost] + bytes(lost))
+        try:
+            with open_images(path) as file:
+                missing = 0
+                for picture, planes in zip(file.pictures, whole, strict=True):
+                    assert sizes(picture)[3:] == planes.shape[3:] and len(planes) == picture.sizes["C"]
+                    for c, z, t in np.ndindex(*sizes(picture)[:3]):
+                        try:
+                            assert np.array_equal(file.plane(picture, c=c, z=z, t=t), planes[c, z, t]), (turn, lost)
+                        except MissingPlane:
+                            missing += 1
+                assert file.cut or not missing and content[-lost:].count(0) > lost // 2 or lost < 400, (turn, lost)
+                said += file.cut or missing > 0
+        except NoPicture as problem:
+            assert problem.why == "cut_off", (turn, lost, problem.tried)
+            said += 1
+    assert said >= 8
+    path.write_bytes(content + bytes(5000))  # zeros behind a whole file cost nothing
+    with open_images(path) as file:
+        assert not file.cut and all(np.array_equal(every_plane(file, picture), planes) for picture, planes in zip(file.pictures, whole, strict=True))
+
+
 def test_only_a_plane_that_the_file_has_can_be_missing(tmp_path):
     """A page behind all that the record speaks of, a record that was copied together with one plane, and a list of private notes
     that is lost: every plane is there."""

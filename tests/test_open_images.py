@@ -1436,7 +1436,7 @@ def test_a_picture_that_no_reader_can_unpack_says_so():
     """The photons of a lifetime image, which Leica packs in a way of its own. The picture made from them can be read."""
     from liffile import LifFlimImage
     with pytest.raises(MissingPlane):
-        reading._Lif._reader(object.__new__(reading._Lif), object.__new__(LifFlimImage))({"H": 0})
+        reading._Lif._reader(object.__new__(reading._Lif), object.__new__(LifFlimImage), {})({"H": 0})
 
 
 @needs_fiji

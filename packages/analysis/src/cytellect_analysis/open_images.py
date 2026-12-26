@@ -265,6 +265,10 @@ class _Ending(io.BufferedReader):
     def fileno(self) -> int:
         raise OSError("without_a_place")
 
+    def ends_with_zeros(self, path: Path) -> None:
+        """Something that should lie in the file does not: then it ends where it was written (``_written``)."""
+        self.size = self.reach = _written(path)
+
     def read(self, size: int | None = -1, /) -> bytes:
         at = self.tell()
         wanted = max(self.size - at, 0) if size is None or size < 0 else size
@@ -310,6 +314,21 @@ class _Ending(io.BufferedReader):
                 self._follows = b""
         self.seek(max(self.size - 1, 0))
         return _proven(look, super().read(1))
+
+
+def _written(path: Path) -> int:
+    """Where a file ends, but for zeros. A copy that stopped may leave them for what it did not bring, and nothing that is packed
+    ends with many of them: so what is packed ends there. A few may belong to what stands before them."""
+    end = size = path.stat().st_size
+    with path.open("rb") as stream:
+        while end > 0:
+            start = max(0, end - (1 << 20))
+            stream.seek(start)
+            if part := stream.read(end - start).rstrip(b"\0"):
+                end = start + len(part)
+                break
+            end = start
+    return end if size - end >= 64 else size
 
 
 def _values(stream: Any, place: int, kind: np.dtype, shape: tuple[int, ...], first: bool = False) -> np.ndarray:
@@ -632,7 +651,7 @@ class _Czi(ImageFile):
         from czifile import CziFile
         self._stream = _Ending(path)
         self._file = CziFile(self._stream)
-        listed = self._list()
+        listed = self._list(path)
         document: Any = None
         with _tolerant():
             document = self._file.metadata(asdict=True)
@@ -669,7 +688,7 @@ class _Czi(ImageFile):
                 # The last of four values of a pixel is how much of it shows.
                 colours=scene.sizes.get("S", 1) in (3, 4), samples=range(min(scene.sizes.get("S", 1), 3)))
 
-    def _list(self) -> bool:
+    def _list(self, path: Path) -> bool:
         """The list of the images, by the file. When the file ends before it, each image is found by its own head, which says
         what it is of; whether that is all, nobody knows then."""
         from czifile import CziSegment
@@ -677,7 +696,8 @@ class _Czi(ImageFile):
         header, listed = file.header, False
         if header.directory_position:
             with _tolerant():
-                listed = CziSegment(file, header.directory_position).sid == "ZISRAWDIRECTORY" and bool(file.subblock_directory)
+                listed = CziSegment(file, header.directory_position).sid == "ZISRAWDIRECTORY" and bool(file.subblock_directory) and all(
+                    entry.file_position and all(entry.dims) and all(entry.shape) for entry in file.subblock_directory)
         if not listed:
             found, place = [], 0
             with _tolerant():  # the last part may break off anywhere
@@ -687,6 +707,9 @@ class _Czi(ImageFile):
                         found.append(entry := segment.data().directory_entry)  # type: ignore[attr-defined]
                         entry.file_position = place
                     place = segment.data_offset + segment.allocated_size
+            if header.directory_position < size:  # the list is not where the head says
+                self._stream.ends_with_zeros(path)
+                size = self._stream.size
             if not found:
                 raise CutOff("ends_before_its_first_plane") if header.directory_position >= size else NotThisFormat("no_images")
             known.update(subblock_directory=tuple(found))
@@ -694,6 +717,10 @@ class _Czi(ImageFile):
             known.update(attachment_directory=())
         # The image that lies last in the file: when that is whole, all of them are.
         last = max(file.filtered_subblock_directory, key=lambda entry: entry.file_position)
+        # Nothing that is packed ends with zeros, and where the head of an image should be there are none.
+        if int(last.compression) or last.file_position < size and CziSegment(file, last.file_position).sid != "ZISRAWSUBBLOCK":
+            self._stream.ends_with_zeros(path)
+            size = self._stream.size
         self.cut = not listed and header.directory_position >= size or last.file_position + 48 > size
         if not self.cut:
             try:
@@ -789,6 +816,8 @@ class _Lif(ImageFile):
             raise NotThisFormat
         self.pictures, paths, blocks = [], {str(image.path) for image in self._file.images}, self._file.memory_blocks
         reached = max((block.offset + block.size for block in blocks.values()), default=0)
+        if any(int(node.get("Size") or 0) and node.get("MemoryBlockID") not in blocks for node in self._file.xml_element.iter("Memory")):
+            self._stream.ends_with_zeros(path)
         for series, image in enumerate(self._file.images):
             # The pixels of an image lie unpacked in a block of their own. The blocks follow each other, each behind its name.
             node = image.xml_element.find("./Memory")
@@ -1631,7 +1660,8 @@ ZLIB, PACKBITS = (8, 32946), 32773
 
 
 class _Plane:
-    """The pixels of one page of a TIFF, by the strips or tiles in which they lie. ``size``: how long its file is."""
+    """The pixels of one page of a TIFF, by the strips or tiles in which they lie. ``size``: how long its file is, or, when they
+    are packed, up to where it was written (``_written``)."""
 
     def __init__(self, page: Any, size: int):
         self._page, self._form, self._size = page, page.keyframe, size
@@ -1706,7 +1736,7 @@ class _Plane:
             with self._stream() as stream:
                 for index in late:
                     stream.seek(self.pieces[index][0])
-                    self._unpacked(stream.read(self.pieces[index][1]), index)
+                    self._unpacked(stream.read(self._there(index)), index)
         except CutOff:
             return True
         except MemoryError:
@@ -1714,6 +1744,11 @@ class _Plane:
         except Exception:  # noqa: S110 (what cannot be unpacked is no sign that the file ends)
             pass
         return False
+
+    def _there(self, index: int) -> int:
+        """How many bytes of a strip or tile are there."""
+        place, length = self.pieces[index]
+        return min(length, max(self._size - place, 0))
 
     @contextmanager
     def _stream(self) -> Iterator[Any]:
@@ -1739,7 +1774,7 @@ class _Plane:
             if first:
                 index = next(index for index, (place, _) in enumerate(pieces) if place)
                 stream.seek(pieces[index][0])
-                return self._unpacked(stream.read(pieces[index][1]), index)[0]
+                return self._unpacked(stream.read(self._there(index)), index)[0]
             if form.jpegheader is not None and not late:  # one JPEG with marks where each tile begins: as a whole it has no seams
                 return self._page.asarray()
             plane = np.full(form.shaped, form.nodata, form._dtype)
@@ -1750,7 +1785,7 @@ class _Plane:
                     pixels, (sample, depth, row, column, _), (depths, rows, columns, _) = self._unpacked(data, index)
                     target = plane[sample, depth:depth + depths, row:row + rows, column:column + columns]
                     target[...] = pixels[:target.shape[0], :target.shape[1], :target.shape[2]]
-            asked = [place for place, _ in pieces], [length for _, length in pieces]
+            asked = [place for place, _ in pieces], [self._there(index) for index in range(len(pieces))]
             if form.maxworkers > 1:
                 with ThreadPoolExecutor(form.maxworkers) as pool:
                     for some in stream.read_segments(*asked, flat=False, buffersize=1 << 24):
@@ -1770,28 +1805,34 @@ class _Plane:
         try:
             if jpeg and not _all_begun(data):
                 raise CutOff("ends_before_this_plane")
-            pixels = _proven(lambda follows: self._loosely(data + follows, index)[0], data[-1:])
+            pixels = _proven(lambda follows: self._loosely(data + follows, index, ended)[0], data[-1:])
         except CutOff:
             if ended:
                 raise
             raise MissingPlane("cannot_be_unpacked") from None
         return pixels, *self._decoded(None, index)[1:]
 
-    def _loosely(self, data: bytes, index: int) -> tuple[Any, Any, Any]:
-        """The same, when the library stumbles over what no pixel needs: zlib ends with a sum, and PackBits does not end at all."""
+    def _loosely(self, data: bytes, index: int, ended: bool = False) -> tuple[Any, Any, Any]:
+        """The same, when the library stumbles over what no pixel needs: something may follow what was packed by zlib, and PackBits
+        does not end at all. The sum at the end of zlib tells whether the pixels are right: only when the file ends there
+        (``ended``) are they taken without it. What cannot be unpacked is a plane that the file lacks."""
         way = self._form.compression
         try:
             return self._decoded(data, index)
         except MemoryError:
             raise
-        except Exception:
-            if way in ZLIB and self._form.fillorder == 1:
-                data = zlib.compress(zlib.decompressobj().decompress(data, self._longest), 0)
-            elif way == PACKBITS and (length := _packed_length(data, self._need(index))) < len(data):
-                data = data[:length]
-            else:
-                raise
-            return self._decoded(data, index)
+        except Exception as problem:
+            with _tolerant():
+                if way in ZLIB and self._form.fillorder == 1:
+                    stream = zlib.decompressobj()
+                    pixels = stream.decompress(data, self._longest)
+                    while not (stream.eof or ended) and stream.decompress(stream.unconsumed_tail, 1 << 20):
+                        pass  # on to the sum
+                    if stream.eof or ended:
+                        return self._decoded(zlib.compress(pixels, 0), index)
+                elif way == PACKBITS and (length := _packed_length(data, self._need(index))) < len(data):
+                    return self._decoded(data[:length], index)
+            raise MissingPlane("cannot_be_unpacked") from problem
 
     def _decoded(self, data: bytes | None, index: int) -> tuple[Any, Any, Any]:
         form = self._form
@@ -1837,6 +1878,7 @@ class _Tiff(ImageFile):
         self._told = dict[str, Any]()  # what the library is told about the file
         self._end = self._size  # before which a stack in one piece has to end
         self._last: tuple[Any, Any] = (None, None)  # the page that was read last, and its pixels
+        self._until = dict[Path, int]()  # up to where the files with packed pixels were written
         self._stream, self._by_place = _Ending(path, self._list.other), False
         self._open()
         self._find_set(folder or path.parent)
@@ -1966,7 +2008,13 @@ class _Tiff(ImageFile):
         for page in self._file.pages:
             reach = max([reach, *(place + length for place, length in zip(page.dataoffsets, page.databytecounts, strict=False) if place)])
             most = max(most, sum(page.databytecounts))
-        return self._size - reach > most
+        if self._size - reach <= most:
+            return False
+        for page in self._file.pages:  # by what the pixels need, whatever the pages say of their length
+            with _tolerant():
+                pieces = self._plane(page).pieces
+                reach, most = max([reach, *(place + length for place, length in pieces)]), max(most, sum(length for _, length in pieces))
+        return _written(self._path) - reach > most
 
     def _series(self) -> Sequence[Any]:
         """The pages by what the file says of them, as long as that fits."""
@@ -1998,8 +2046,12 @@ class _Tiff(ImageFile):
         return self._path.resolve() if page.parent is self._file else Path(page.parent.filehandle.path)
 
     def _plane(self, page: Any) -> _Plane:
-        own = page.parent is self._file
-        return _Plane(page, self._size if own else page.parent.filehandle.size)
+        path = self._file_of(page)
+        if page.keyframe.compression == 1:
+            return _Plane(page, self._size if page.parent is self._file else page.parent.filehandle.size)
+        if path not in self._until:
+            self._until[path] = _written(path)
+        return _Plane(page, self._until[path])
 
     def _ends_in(self, series: Any) -> bool:
         """Whether the file, or one of its set, ends before a plane of a series does. When the list of the pages breaks off and no
@@ -2390,39 +2442,27 @@ class _Raster(ImageFile):
         Image.init()
         with path.open("rb") as stream:
             head = stream.read(4096)
+        source: Path | io.BytesIO = path
+        if head.startswith((PNG, *JPEG2000, b"\xff\xd8\xff", b"GIF8", b"RIFF")):  # packed: without its end nobody says what is missing
+            content = path.read_bytes()
+            ended, self.cut = _with_end(content)
+            source = path if ended is content else io.BytesIO(ended)
         # Every frame, where Pillow does not give the values: it keeps 8 bits of a colour, and spreads 12 over 16.
         self._known: np.ndarray | None = None
         if head.startswith(PNG) and head[24:26] in (b"\x10\x02", b"\x10\x04", b"\x10\x06"):
             import imagecodecs
-            self.format, content = "PNG", path.read_bytes()
-            try:
-                self._known = np.asarray(imagecodecs.png_decode(content))[None]
-            except Exception:
-                self._known = np.asarray(imagecodecs.png_decode(_png_with_end(content)))[None]
+            self.format, self._known = "PNG", np.asarray(imagecodecs.png_decode(ended))[None]
         elif head.startswith(JPEG2000) and b"colr\x01\0\0\0\0\0\x12" not in head:  # those of luminance Pillow turns into colours
             import imagecodecs
-            self.format, self.library, content = "JPEG2000", "imagecodecs", path.read_bytes()
-            try:
-                self._known = np.asarray(imagecodecs.jpeg2k_decode(content))[None]
-            except Exception as problem:
-                raise CutOff("ends_before_its_first_plane") if content.rstrip(b"\0")[-2:] != b"\xff\xd9" else problem from None
+            self.format, self.library, self._known = "JPEG2000", "imagecodecs", np.asarray(imagecodecs.jpeg2k_decode(ended))[None]
         elif numbers := re.match(rb"P([2356])" + rb"(?:\s|#[^\n]*\n)+(\d+)" * 3 + rb"\s", head):
             self.format, self._known = "PPM", _portable(path.read_bytes(), numbers)[None]
         if self._known is None:
             try:
-                self._look(path)
-            except MemoryError:
-                raise
-            except Exception as problem:
+                self._look(source)
+            except OSError as problem:
                 self.close()
-                content = path.read_bytes()
-                if head.startswith(PNG):
-                    content = _png_with_end(content)
-                elif head.startswith(b"\xff\xd8\xff") and content.rstrip(b"\0")[-2:] != b"\xff\xd9":
-                    content = _jpeg_with_end(content)
-                else:
-                    raise CutOff("ends_before_its_first_plane") if "truncated" in str(problem) else problem from None
-                self._look(io.BytesIO(content))
+                raise CutOff("ends_before_its_first_plane") if "truncated" in str(problem) else problem from None
         frames = int(getattr(self._image, "n_frames", 1)) if self._known is None else len(self._known)
         first = self._read({"T": 0})
         sizes = {"T": frames, "Y": first.shape[0], "X": first.shape[1], **({"S": first.shape[2]} if first.ndim == 3 else {})}
@@ -2505,44 +2545,96 @@ def _portable(content: bytes, head: re.Match[bytes]) -> np.ndarray:
     return numbers.reshape(shape).astype(value.newbyteorder("="))
 
 
-def _png_with_end(content: bytes) -> bytes:
-    """A PNG whose pixels are there, but not all that stands behind them: sums, and a mark of its end. When some of its rows are
-    missing, whoever reads it says so."""
-    parts, rows, at, ends = [content[:8]], list[bytes](), 8, False
-    while at + 8 <= len(content) and not ends:
-        length, kind = struct.unpack_from(">I4s", content, at)
-        part, at, ends = content[at + 8:at + 8 + length], at + 12 + length, kind == b"IEND"
-        if kind == b"IDAT":
-            rows.append(part)
-        elif not rows and not ends:
-            parts.append(_chunk(kind, part))
-    if ends:
-        raise ValueError("damaged")
+def _with_end(content: bytes) -> tuple[bytes, bool]:
+    """A packed picture as whoever unpacks it needs it, and whether some of it is lost: as it is, when it has come to its end; with
+    an end, when only that is missing, and nothing that a pixel needs (``_proven``); of a film the frames that are whole. ``CutOff``
+    when there is none. Zeros behind it are no pixels: a copy that stopped may leave them for what it did not bring."""
+    body = content.rstrip(b"\0")
+    if content.startswith(PNG):
+        return _png_with_end(content), False
+    if content.startswith(b"GIF8"):
+        return (content, False) if body.endswith(b";") else _gif_with_end(body)
+    if content.startswith(b"RIFF"):  # WebP says how long it is. A few zeros at its end may be its own
+        needed = 8 + int.from_bytes(content[4:8], "little")
+        if len(content) >= needed and needed - len(body) < 16:
+            return content, False
+        _proven(lambda follows: _pixels(body + follows * (1 + max(needed - len(body), 0) // len(follows))), body[-1:])
+        return body.ljust(needed, b"\xaa"), False
+    if body.endswith(b"\xff\xd9"):
+        return content, False
+    if content.startswith(JPEG2000):
+        import imagecodecs
+        _proven(lambda follows: imagecodecs.jpeg2k_decode(body + follows), body[-1:])
+    elif not _all_begun(body):
+        raise CutOff("ends_before_its_first_plane")
+    else:
+        _proven(lambda follows: _pixels(body + follows), body[-1:])
+    return body + (b"\xd9" if body.endswith(b"\xff") else b"") + b"\xff\xd9" * 2048, False
+
+
+def _pixels(content: bytes) -> np.ndarray:
+    """The last frame of a picture, and how many it has."""
+    from PIL import Image
+    with Image.open(io.BytesIO(content), formats=["GIF", "WEBP", "JPEG", "MPO"]) as image:
+        frames = int(getattr(image, "n_frames", 1))
+        if frames > 1 and image.format != "MPO":
+            image.seek(frames - 1)
+        return np.append(np.asarray(image.convert("RGBA") if image.format in ("GIF", "WEBP") else image).ravel(), [frames % 256, frames // 256])
+
+
+def _gif_with_end(body: bytes) -> tuple[bytes, bool]:
+    """The same for a GIF. It is a list of parts, and the pixels of each frame lie in pieces that say how long they are."""
     try:
-        parts += [_chunk(b"IDAT", zlib.compress(zlib.decompressobj().decompress(b"".join(rows)), 1)), _chunk(b"IEND", b"")]
-        from PIL import Image
-        with Image.open(io.BytesIO(b"".join(parts)), formats=["PNG"]) as image:
-            image.load()
-    except (OSError, SyntaxError, ValueError, zlib.error):
-        raise CutOff("ends_before_its_first_plane") from None
-    return b"".join(parts)
+        _proven(lambda follows: _pixels(body + follows), body[-1:])
+        return body + b"\0;", False
+    except CutOff:
+        at, ends = 13 + (6 << (body[10] & 7) if body[10] & 0x80 else 0), 0
+        with suppress(IndexError):
+            while (kind := body[at]) in (0x21, 0x2C):
+                at += 2 if kind == 0x21 else 11 + (6 << (body[at + 9] & 7) if body[at + 9] & 0x80 else 0)
+                while length := body[at]:
+                    at += length + 1
+                at += 1
+                ends = at if kind == 0x2C else ends
+        if not ends:
+            raise
+        return body[:ends] + b";", True
+
+
+def _png_with_end(content: bytes) -> bytes:
+    """A PNG as it is, when it is whole: then the sums of the parts with its pixels are right. When only its end is missing, but no
+    row, with an end."""
+    parts, rows, at, damaged, body = [content[:8]], list[bytes](), 8, False, content.rstrip(b"\0")
+    while at + 8 <= len(body):
+        length, kind = struct.unpack_from(">I4s", body, at)
+        part, total = body[at + 8:at + 8 + length], body[at + 8 + length:at + 12 + length]
+        if kind == b"IDAT":
+            damaged = damaged or len(total) == 4 and zlib.crc32(kind + part) != int.from_bytes(total, "big")
+            rows.append(part)
+        elif kind == b"IEND" and not damaged:
+            return content
+        elif not rows:
+            parts.append(_chunk(kind, part))
+        at += 12 + length
+    # How many bytes its rows have, each with one that says how it was packed. They may come in seven turns, ever finer ones.
+    width, height, bits, kind, _, _, turns = struct.unpack_from(">IIBBBBB", body.ljust(29, b"\0"), 16)
+    bits *= {2: 3, 4: 2, 6: 4}.get(kind, 1)
+    spread = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)) if turns else ((0, 0, 1, 1),)
+    needed = sum(-(-(height - top) // down) * (1 + -(-(-(-(width - left) // across) * bits) // 8)) for left, top, across, down in spread if width > left and height > top)
+    stream = zlib.decompressobj()
+    try:
+        pixels = stream.decompress(b"".join(rows), needed)
+    except zlib.error as problem:
+        raise MissingPlane("cannot_be_unpacked") if damaged else CutOff("ends_before_its_first_plane") from problem
+    if damaged and not stream.eof:
+        raise MissingPlane("cannot_be_unpacked")
+    if len(pixels) < needed or not rows:
+        raise CutOff("ends_before_its_first_plane")
+    return b"".join([*parts, _chunk(b"IDAT", zlib.compress(pixels, 1)), _chunk(b"IEND", b"")])
 
 
 def _chunk(kind: bytes, part: bytes) -> bytes:
     return struct.pack(">I", len(part)) + kind + part + struct.pack(">I", zlib.crc32(kind + part))
-
-
-def _jpeg_with_end(content: bytes) -> bytes:
-    """A JPEG whose pixels are there, but not its mark of the end."""
-    from PIL import Image
-
-    def look(follows: bytes) -> np.ndarray:
-        with Image.open(io.BytesIO(content + follows), formats=["JPEG", "MPO"]) as image:
-            return np.asarray(image)
-    if not _all_begun(content):
-        raise CutOff("ends_before_its_first_plane")
-    _proven(look, content[-1:])
-    return content + (b"\xd9" if content.endswith(b"\xff") else b"") + b"\xff\xd9" * 2048
 
 
 class ReaderUnavailable(RuntimeError):
@@ -3049,7 +3141,7 @@ def _opened(reader: Callable[..., ImageFile], path: Path, folder: Path) -> Image
 def _needs_a_plane(file: ImageFile) -> None:
     """A file may open and still hold nothing: one plane has to come out. Of a set that is there in part it may be any.
     ``CutOff`` when the file ends before every one of them."""
-    ended, tried = True, 0
+    ended, tried, damaged = True, 0, 0
     problem: Exception = ValueError("no_pictures")
     for picture in [one for one in file.pictures if not one.beside][:8] or file.pictures[:1]:
         sizes = [picture.sizes[axis] for axis in "TZC"]
@@ -3063,7 +3155,8 @@ def _needs_a_plane(file: ImageFile) -> None:
                 raise
             except Exception as one:
                 problem, ended = one, ended and isinstance(one, CutOff)
-            if tried > 20_000 or not isinstance(problem, MissingPlane):  # as one plane cannot be unpacked, the others cannot either
+                damaged += not isinstance(one, MissingPlane) or str(one) == "cannot_be_unpacked"
+            if tried > 20_000 or damaged > 100:  # when so many planes, from all over the file, cannot be unpacked, the others cannot either
                 break
     raise CutOff("ends_before_its_first_plane") if ended and tried else ValueError(f"no plane could be read: {type(problem).__name__}: {problem}")
 
@@ -3137,7 +3230,8 @@ def open_images(path: Path, within: Path | None = None) -> Iterator[ImageFile]:
                 why = "damaged"
     if file is None:
         # Only now, when nobody reads it, is it told why. That it ends early explains more than what a reader stumbled over.
-        raise NoPicture(tried, absent, "companions_missing" if absent else "cut_off" if ended or why == "damaged" and _ends_short(path) else why)
+        ended = ended or why == "damaged" and (_ends_short(path) or path.stat().st_size - _written(path) > 4096)
+        raise NoPicture(tried, absent, "companions_missing" if absent else "cut_off" if ended else why)
     try:
         yield file
     finally:
