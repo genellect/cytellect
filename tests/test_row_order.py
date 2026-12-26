@@ -342,6 +342,8 @@ def test_an_update_numbers_the_images_and_changes_nothing_that_was_saved(tmp_pat
     store = Store(tmp_path)
     after = saved_rows(tmp_path / "cytellect.sqlite")
     assert before.pop("alembic_version") != after.pop("alembic_version") == [{"version_num": schema_head()}]
+    # Tables that came later are empty.
+    assert not any(after.pop(name) for name in set(after) - set(before))
     # To the byte, with JSON as it is written in the file.
     assert {name: [{column: row[column] for column in old} for old, row in zip(before[name], rows, strict=True)]
             for name, rows in after.items()} == before

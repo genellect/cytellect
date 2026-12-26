@@ -27,7 +27,7 @@ from cytellect_api.db import (
 )
 from fake_containers import MANUAL, analysis, do, job, step, workspace
 from sqlalchemy import func, select, update
-from test_concurrent_actions import together
+from test_concurrent_actions import JOB_SECONDS, ROUNDS, together
 
 PLACES = {"cpu": 9, "gpu": 4}
 CELLS = {"recipe": {"source": "cellpose_cell", "detector": {"engine": "cellpose-sam"}}}
@@ -72,7 +72,8 @@ def taken(handed):
 # Two and more callers
 
 @pytest.mark.parametrize("callers", [8, 24])
-def test_54_jobs_are_handed_over_54_times(store, callers):
+@pytest.mark.parametrize("turn", range(ROUNDS))
+def test_54_jobs_are_handed_over_54_times(store, callers, turn):
     """DB-02 of tests.md: many requests at the same moment, and then one more whenever a job ends."""
     wid = workspace(store, "lab")
     waiting = [job(store, wid, float(index)) for index in range(54)]
@@ -80,7 +81,7 @@ def test_54_jobs_are_handed_over_54_times(store, callers):
 
     def work(one):
         begun = start(store, one)
-        time.sleep(0.02)
+        time.sleep(JOB_SECONDS)
         done.append((one.job, begun is not None and finish(store, one)))
         hand_over()
 
