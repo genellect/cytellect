@@ -314,6 +314,35 @@ def test_api_shows_nuclei_whose_nucleoli_file_is_missing_but_no_table_without_th
     assert without.status_code == 409 and without.json()["detail"] == "field_not_measured"
 
 
+def test_of_two_faults_the_one_of_the_nuclei_is_told_first(tmp_path, monkeypatch):
+    """Then that of the nucleoli, and at last that of their record: as before the Web service, which has to ask for all files first."""
+    client, store, _ = _api(tmp_path, monkeypatch, {"7": "candidate", "19": "candidate"})
+    nuclei, nucleoli, record = (store.safe_path("results", *names) for names in (
+        ("nuclear", "f1", "labels.npy"), ("nucleoli", "f1", "labels.npy"), ("nucleoli", "provenance.json")))
+    whole, child = nuclei.read_bytes(), nucleoli.read_bytes()
+
+    def told(nucleolar="nucleoli"):
+        answer = _get(client, nucleolar_revision_id=nucleolar)
+        return answer.status_code, answer.json()["detail"] if answer.status_code != 200 else {
+            row["nucleoli"]["reason"] for row in answer.json()["rows"]}
+
+    record.unlink()
+    without_record = told()
+    assert without_record == (500, "internal_error")
+    np.save(nucleoli, np.zeros_like(np.load(nucleoli)))  # Other outlines than the recorded ones: their record is not asked for.
+    assert told() == (200, {"nucleolar_revision_unavailable"})
+    mismatch = (409, "nucleus_table_mask_mismatch")
+    np.save(nuclei, np.zeros_like(np.load(nuclei)))
+    assert told() == told("no such revision") == told("nuclear") == mismatch
+    nucleoli.write_bytes(child)
+    assert told() == mismatch
+    with nuclei.open("wb") as file:  # No label image at all.
+        np.savez(file, labels=np.zeros((2, 2)))
+    assert told() == mismatch
+    nuclei.write_bytes(whole)
+    assert told() == without_record and told("no such revision")[0] == 404
+
+
 def test_corrected_values_state_where_their_background_came_from():
     """A confirmed ROI, an unconfirmed automatic candidate and no background are told apart in the table and CSV."""
     from cytellect_analysis.nucleus_table import _channel_background

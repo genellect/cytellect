@@ -25,7 +25,13 @@ from .workspace_selection import selection_at
 def joining(*paths):
     """How many bytes of memory reading and joining these saved label images takes at most (tests/test_nucleus_table.py measures it):
     more for each pixel with nucleoli, where all pixels are sorted together with their places."""
-    return sum(np.load(path, allow_pickle=False, mmap_mode="r").size for path in paths) * (12 if len(paths) == 1 else 36) + 1024**2
+    def pixels(path):
+        try:
+            return np.load(path, allow_pickle=False, mmap_mode="r").size
+        except (AttributeError, EOFError, OSError, ValueError):  # It is no label image, as _labels() will say.
+            return 0
+
+    return sum(map(pixels, paths)) * (12 if len(paths) == 1 else 36) + 1024**2
 
 
 def _saved_field(store, rev, field_id):
@@ -47,6 +53,14 @@ def _labels(path, mask):
     if not isinstance(labels, np.ndarray) or labels.ndim != 2 or _array_hash(labels, "<u4") != mask.mask_sha256:
         raise HTTPException(409, "nucleus_table_mask_mismatch")
     return labels
+
+
+def _outcome(ask):
+    """What `ask` gives, and the error with which it ended instead: for whoever has something to say before that error."""
+    try:
+        return ask(), None
+    except Exception as error:
+        return None, error
 
 
 def register_nucleus_table_routes(api, store, owner, revision):
@@ -79,34 +93,52 @@ def register_nucleus_table_routes(api, store, owner, revision):
                                  if entry.get("field_id") == field_id and entry.get("exclusion_reason")), None)
         if workspace_reason and not any(item.get("region_id") is None for item in exclusions):
             exclusions = [*exclusions, {"field_id": field_id, "region_id": None, "reason": workspace_reason}]
-        child_path = nucleoli = states = source = None
+        found = failed = record = unrecorded = nucleoli = states = source = None
         child_exclusions: list = []
         calibration_matches, missing_reason = True, "nucleolar_revision_not_selected"
-        if nucleolar_revision_id is not None:
+
+        def nucleolar():
+            """The nucleolar revision and its _saved_field(), without that where this field was not measured."""
             child = measured(nucleolar_revision_id, who)
             child_recipe = child["config"].get("recipe", {})
             if (child["workspace_id"] != rev["workspace_id"] or child_recipe.get("source") != "fiji_nuclear_compartment"
                     or child_recipe.get("compartment") != "nucleoli" or child_recipe.get("nuclear_revision_id") != rid
                     or field_id not in child["config"].get("field_ids", [])):
                 raise HTTPException(422, "nucleus_table_nucleolar_source_invalid")
-            # Where this field's nucleoli cannot be read (not measured or a damaged mask), the nuclei
-            # are still shown, with the nucleolar values marked unavailable, never zero.
-            missing_reason = "nucleolar_revision_unavailable"
             try:
-                child_table, child_mask, child_path, child_exclusions = _saved_field(store, child, field_id)
-                record = read_json(result_file(store, child, "provenance.json")).get("fields", {}).get(field_id, {})
+                return child, _saved_field(store, child, field_id)
             except HTTPException as exc:
                 if exc.detail != "field_not_measured":
                     raise
-        # In the Web service it waits here until so much memory is free. The files are there by now.
-        with store.files.taking(joining(path, *([child_path] if child_path else []))):
+                return child, None
+
+        # All files are asked for before the labels are read, for which the Web service waits until so much memory is free. What is
+        # wrong with the nuclei is told first all the same, then what is wrong with the nucleoli, and at last with their record.
+        if nucleolar_revision_id is not None:
+            found, failed = _outcome(nucleolar)
+            if found and found[1]:
+                record, unrecorded = _outcome(lambda: read_json(result_file(store, found[0], "provenance.json"))
+                                              .get("fields", {}).get(field_id, {}))
+        with store.files.taking(joining(path, *([found[1][2]] if found and found[1] else []))):
             labels = _labels(path, mask)
-            if child_path is not None:
-                try:
-                    nucleoli = _labels(child_path, child_mask)
-                except HTTPException:
-                    child_exclusions = []
+            if failed is not None:
+                raise failed
+            if found is not None:
+                # Where this field's nucleoli cannot be read (not measured or a damaged mask), the nuclei
+                # are still shown, with the nucleolar values marked unavailable, never zero.
+                missing_reason = "nucleolar_revision_unavailable"
+                child, saved = found
+                if saved is not None:
+                    child_table, child_mask, child_path, of_the_child = saved
+                    try:
+                        nucleoli = _labels(child_path, child_mask)
+                    except HTTPException:
+                        pass
             if nucleoli is not None:
+                if unrecorded is not None:
+                    raise unrecorded
+                child_exclusions, missing_reason = of_the_child, "nucleolar_revision_not_selected"
+                record = record or {}
                 pinned = record.get("nuclear_source") or {}
                 # The nucleoli must have been derived from exactly these saved nuclei.
                 if pinned.get("revision_id") != rid or pinned.get("mask_sha256") != mask.mask_sha256:
