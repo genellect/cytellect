@@ -58,7 +58,7 @@ describe("workspace inference boundaries", () => {
     expect(()=>comparisonRequest({...choices,metric:"nucleolar_count",gfp:{...gfp,unit:"cell_roi"}})).toThrow("細胞ROI");
   });
   it("assembles exact saved sources with CAS; review is separate and explicit", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j", state: "succeeded"}] : {active_revision: "latest"});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j" ? {id: "j", state: "succeeded"} : {active_revision: "latest"});
     expect(await adapter.cohort("w", sources, {f1: {condition: "A"}, f2: {condition: "B"}})).toBe("cohort");
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith("/v1/workspaces/w/region-cohorts", {expected_active_revision_id: "latest", sources: [{field_id: "f1", revision_id: "r0"}, {field_id: "f2", revision_id: "r1"}], metadata: {f1: {condition: "A"}, f2: {condition: "B"}}});
@@ -68,7 +68,7 @@ describe("workspace inference boundaries", () => {
   it("keeps unresolved nucleoli as missing only with the policy and the confirmed per-field list (Q-05)", async () => {
     const ledger = {f1: {nuclei: 3, resolved: 2, missing: {no_candidate: 1}, excluded: 0}};
     const {adapter, request, post} = fake(async path => path.includes("/compartment-ledger") ? {policy: MISSING_POLICY, fields: ledger}
-      : path.endsWith("/jobs") ? [{id: "j", state: "succeeded"}] : {active_revision: "latest"});
+      : path === "/v1/jobs/j" ? {id: "j", state: "succeeded"} : {active_revision: "latest"});
     expect(await adapter.compartmentLedger("r0", "f 1")).toEqual(ledger);
     expect(request).toHaveBeenCalledWith("/v1/revisions/r0/compartment-ledger?field_id=f%201");
     await adapter.cohort("w", sources, {f1: {condition: "A"}, f2: {condition: "B"}}, null, MISSING_POLICY);
@@ -80,7 +80,7 @@ describe("workspace inference boundaries", () => {
   it("resumes the accepted cohort despite an active-revision change after a polling failure", async () => {
     let polls = 0; let active = 0;
     const {adapter, post} = fake(async path => {
-      if (path.endsWith("/jobs")) {if (++polls === 1) throw new TypeError("offline"); return [{id: "j", state: "succeeded"}];}
+      if (path === "/v1/jobs/j") {if (++polls === 1) throw new TypeError("offline"); return {id: "j", state: "succeeded"};}
       return {active_revision: `active-${++active}`};
     });
     await expect(adapter.cohort("w", sources, {})).rejects.toThrow("offline");
@@ -96,7 +96,7 @@ describe("workspace inference boundaries", () => {
     const uncertain = fake(async () => ({active_revision: null}), async () => {throw new TypeError("offline");});
     await expect(uncertain.adapter.cohort("w", sources, {})).rejects.toThrow();
     await expect(uncertain.adapter.cohort("w", sources, {})).rejects.toThrow("受付状態"); expect(uncertain.post).toHaveBeenCalledTimes(1);
-    const mismatch = fake(async path => path.endsWith("/jobs") ? [{id: "j", state: "succeeded"}] : {revision_id: "other", analysis_kind: "region-comparison", region_comparison_version: "2.0.0"});
+    const mismatch = fake(async path => path === "/v1/jobs/j" ? {id: "j", state: "succeeded"} : {revision_id: "other", analysis_kind: "region-comparison", region_comparison_version: "2.0.0"});
     await expect(mismatch.adapter.compare("w", "cohort", comparisonRequest(choices))).rejects.toThrow("出典");
   });
 });

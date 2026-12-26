@@ -79,10 +79,10 @@ READS = {"store", "files", "draft", "result_file", "find"}  # by which code come
 # These may go on with less, or never see a storage.
 GO_ON = {
     "api/acquisition.py read_missing_records": "reads it the next time",
-    "api/outcomes.py _read": "says that the result was not readable, and reads it again later",
+    "api/outcomes.py _read": "lets a storage that does not answer pass, and says of a damaged result that it was not readable",
     "api/proposals.py draft_proposal": "sends the request without the pictures, and reads nothing else than rows",
     "api/proposals.py publish": "compares rows",
-    "api/workspace_runs.py advance_workspace_runs": "queues the next analysis from rows",
+    "api/workspace_runs.py _start_step": "queues the next analysis from rows",
     "api/files.py draft": "passes it on after it has tidied up",
     "api/app.py save_field": "is no route of the Web service",
     "api/local_storage.py": "is of the PC version",

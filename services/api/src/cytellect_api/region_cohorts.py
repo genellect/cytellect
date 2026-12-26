@@ -2,6 +2,7 @@
 import hashlib
 import json
 import time
+from collections import Counter
 from copy import deepcopy
 from typing import Annotated, Literal
 
@@ -19,15 +20,26 @@ from cytellect_analysis.region_metadata import current_annotations, image_conten
 from cytellect_analysis.regions import Id, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
-from sqlalchemy import select, update
+from sqlalchemy import Text, cast, select, update
 
 from .acquisition import read_missing_records
 from .analysis_spec import saved_experiment
 from .channel_assignments import apply_channel_assignments, effective_assignments
-from .db import fields, jobs, revisions, row_order, uid, workspace_selections, workspaces
+from .db import (
+    fields,
+    jobs,
+    revisions,
+    row_order,
+    rows_by_id,
+    uid,
+    workspace_selections,
+    workspaces,
+)
 from .files import STORAGE_FAULTS
 from .regions import is_region
+from .request_body import Checked
 from .results import require_result, result_file
+from .run_recipes import nuclear_recipe_of_way
 from .storage import read_json
 from .workspace_selection import WorkspaceSelection, assert_selection
 
@@ -38,8 +50,8 @@ class CohortSource(RegionModel):
 
 
 class RegionCohortRequest(RegionModel):
-    sources: Annotated[list[CohortSource], Field(min_length=1, max_length=100)]
-    metadata: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1, max_length=100)]
+    sources: Annotated[list[CohortSource], Field(min_length=1)]
+    metadata: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1)]
     expected_active_revision_id: Id | None
     workspace_selection: WorkspaceSelection | None = None
     # Unresolved-nucleoli policy (Q-05): nuclei without an established nucleolus stay as missing;
@@ -85,7 +97,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         return adoption
 
     @api.post("/v1/workspaces/{wid}/region-cohorts", status_code=202)
-    def assemble(wid: str, body: RegionCohortRequest, who: Owner):
+    def assemble(wid: str, body: Checked[RegionCohortRequest], who: Owner):
         workspace(wid, who)
         read_missing_records(store, wid)
         registered = {row["id"]: row for row in store.rows(fields, workspace_id=wid)}
@@ -116,10 +128,13 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             raise HTTPException(409, "cohort_all_workspace_fields_required")
         snapshot, pins, source_records, backgrounds = {}, {}, {}, {}
         exclusions: list[dict] = []
+        recipes: dict[str, dict] = {}
         recipe = policy = meanings = None
+        with store.read() as conn:
+            known = rows_by_id(conn, revisions, [source.revision_id for source in body.sources])
         for source in sorted(body.sources, key=lambda item: item.field_id):
-            saved = revision(source.revision_id, who)
-            if saved["workspace_id"] != wid or not is_region(saved):
+            saved = known.get(source.revision_id)
+            if not saved or saved["workspace_id"] != wid or not is_region(saved):
                 raise HTTPException(404, "revision_not_found")
             require_result(store, saved)
             config = saved["config"]
@@ -128,7 +143,10 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                 raise HTTPException(409, "cohort_source_field_missing")
             if recipe is not None and (comparable_region_recipe(config["recipe"]) != comparable_region_recipe(recipe) or config.get("measurement") != policy):
                 raise HTTPException(409, "cohort_recipe_mismatch")
-            recipe, policy = config["recipe"], config.get("measurement")
+            # A source can be such a set itself: then its recipe names the way of most of its fields, and this one's stands beside it.
+            way = (config.get("nuclear_scales") or {}).get(fid)
+            recipes[fid] = nuclear_recipe_of_way(config["recipe"], way) if way else config["recipe"]
+            recipe, policy = recipes[fid], config.get("measurement")
             current_meanings = channel_meanings(config, fid)
             if meanings is not None and current_meanings != meanings:
                 raise HTTPException(409, "cohort_channel_identity_mismatch")
@@ -170,11 +188,22 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             exclusions.extend(item for item in config.get("exclusions", []) if item["field_id"] == fid)
             if fid in config.get("backgrounds", {}):
                 backgrounds[fid] = deepcopy(config["backgrounds"][fid])
+        # An analysis keeps one way of sizing its nuclei (workspace_runs.nuclear_scale_of). A set that holds several all the
+        # same is recorded with the recipe of the way that most of its fields have, and names the way of every field.
+        ways = {fid: value["detection_scale"] for fid, value in recipes.items() if value.get("detection_scale")}
+        counts = Counter(ways.values())
+        if len(counts) > 1:
+            common = max(counts, key=lambda way: (counts[way], way))
+            recipe = next(recipes[fid] for fid in ways if ways[fid] == common)
+        if recipe and recipe.get("nucleus_diameter_px") is not None:
+            recipe = {**recipe, "nucleus_diameter_px": None}  # Given for a field; its provenance keeps it.
         request = RegionAnalysisRequest.model_validate({"field_ids": sorted(ids), "recipe": recipe, "measurement": policy,
                                                        "backgrounds": backgrounds, "exclusions": exclusions})
         config = {**region_request_config(request), "analysis_kind": "region-2d",
                   "field_snapshot": snapshot, "cohort_sources": pins,
                   "cohort_version": "1.0.0" if policy == {"version": "1.1.0", "mode": "raw_intensity"} else "1.1.0"}
+        if len(counts) > 1:
+            config["nuclear_scales"] = ways
         if adoption:
             config["workspace_selection"] = adoption
         if body.compartment_missing is not None:
@@ -192,10 +221,13 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             elif conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
                 raise HTTPException(409, "workspace_selection_required")
             # Same request after response loss can recover its queued/completed job.
-            existing = conn.execute(select(revisions).where(revisions.c.workspace_id == wid,
-                revisions.c.state.in_(["queued", "running", "succeeded"])).order_by(*row_order(revisions))).mappings().all()
+            # The fingerprint is searched for as text: PostgreSQL does not look into a document that holds a NUL character.
+            existing = [item for item in conn.execute(select(revisions.c.id, revisions.c.config).where(
+                revisions.c.workspace_id == wid, revisions.c.state.in_(["queued", "running", "succeeded"]),
+                cast(revisions.c.config, Text).contains(fingerprint)).order_by(*row_order(revisions))).mappings()
+                if item["config"].get("cohort_request_sha256") == fingerprint]
             for item in existing:
-                if (item["config"].get("cohort_request_sha256") == fingerprint and not item["config"].get("reuse_revision")
+                if (not item["config"].get("reuse_revision")
                         and live["active_revision"] in (body.expected_active_revision_id, item["id"])):
                     job = conn.execute(select(jobs).where(jobs.c.revision_id == item["id"], jobs.c.kind == "analysis")
                                        .order_by(*row_order(jobs))).mappings().first()
@@ -211,8 +243,9 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             if stratum is not None and (current is None or design_sha256(current) != stratum["design_sha256"]):
                 raise HTTPException(409, "cohort_stratum_design_changed")
             # Recheck immutable source identity under the same write lock as enqueue.
+            unchanged = rows_by_id(conn, revisions, source_records)
             for sid, expected in source_records.items():
-                current = conn.execute(select(revisions).where(revisions.c.id == sid)).mappings().first()
+                current = unchanged.get(sid)
                 if (not current or current["workspace_id"] != wid or current["state"] != "succeeded"
                         or current["result_dir"] != expected["result_dir"] or current["config"] != expected["config"]):
                     raise HTTPException(409, "cohort_source_changed")

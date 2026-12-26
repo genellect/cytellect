@@ -91,6 +91,8 @@ class JobView(BaseModel):
     # When the statistics behind a result were calculated (server time): a statistics job's own creation, and for a
     # figure re-render the creation of the statistics job it re-draws, never the re-render's (#257 RP-04).
     calculated_at: float | None = None
+    # The statistics job whose result a figure re-render draws, so that a result redrawn many times is read once.
+    source_job_id: str | None = None
 
 
 class ContourView(BaseModel):

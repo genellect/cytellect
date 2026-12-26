@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import psutil
+from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, jobs, workspaces
 from cytellect_api.files import ReaderChanged, StorageError, StoredFileDamaged
@@ -22,6 +23,7 @@ from .supervision import terminate_tree
 ERROR_CODES = {
     # Generic child failure: reported as such rather than as a supervision failure.
     "analysis_failed",
+    "disk_full",
     "fiji_not_configured",
     "fiji_adapter_not_installed",
     "raw_export_not_implemented",
@@ -97,7 +99,8 @@ def _run_job(store, settings, job, descriptor):
             handlers[job["kind"]]()
         write_json(descriptor.parent / "status.json", {"error": None})
     except Exception as exc:
-        write_json(descriptor.parent / "status.json", {"error": error_code(exc)})
+        write_json(descriptor.parent / "status.json",
+                   {"error": "disk_full" if ended_by_full_disk(store, exc) else error_code(exc)})
 
 
 def _stop_children():

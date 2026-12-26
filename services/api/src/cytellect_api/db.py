@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextvars import ContextVar
 from pathlib import Path, PurePath, PureWindowsPath
 from types import MappingProxyType
+from weakref import WeakSet
 
 from sqlalchemy import (
     JSON,
@@ -401,6 +402,26 @@ _OPEN: ContextVar[Mapping[int, Connection]] = ContextVar("cytellect_open_connect
 _WRITING: ContextVar[frozenset[int]] = ContextVar("cytellect_writing_stores", default=frozenset())
 
 
+class _SqliteConnection(sqlite3.Connection):
+    """Can end what is still being read. SQLite shows a connection the database as it was for as long as one of its reads is
+    not finished, also after a rollback. A loop over a result that is left early (`return`, `break`, `any()`, an error)
+    leaves such a read behind until Python happens to clean it up."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cursors: WeakSet[sqlite3.Cursor] = WeakSet()
+
+    def cursor(self, *args, **kwargs):
+        cursor = super().cursor(*args, **kwargs)
+        self._cursors.add(cursor)
+        return cursor
+
+    def end_reads(self):
+        for cursor in list(self._cursors):
+            cursor.close()
+        self._cursors.clear()
+
+
 @contextlib.contextmanager
 def _opened(store: "Store", conn: Connection, *, writing: bool) -> Iterator[None]:
     """Registers the open connection of `store` for the block."""
@@ -448,6 +469,21 @@ def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=Non
         job |= facts(conn, workspace_id, kind, payload, config)
     conn.execute(jobs.insert().values(**job))
     return job["id"]
+
+
+# The most ids one statement names (SQLite takes 32,766 values in one statement, older builds 999).
+IDS_AT_ONCE = 500
+
+
+def rows_by_id(conn, table, ids, *columns) -> dict[str, dict]:
+    """The rows of `table` with these ids, by id and in the order of `ids`: all columns, or only the ones given (and the
+    id)."""
+    wanted, found = list(dict.fromkeys(ids)), {}
+    chosen = select(table) if not columns else select(table.c.id, *columns)
+    for start in range(0, len(wanted), IDS_AT_ONCE):
+        for row in conn.execute(chosen.where(table.c.id.in_(wanted[start:start + IDS_AT_ONCE]))).mappings():
+            found[row["id"]] = dict(row)
+    return {key: found[key] for key in wanted if key in found}
 
 
 def migrations():
@@ -523,8 +559,14 @@ class Store:
         self.assert_retention_mode()
         self.engine = create_engine(
             "sqlite:///" + (self.root / "cytellect.sqlite").as_posix(),
-            connect_args={"check_same_thread": False, "timeout": 30},
+            connect_args={"check_same_thread": False, "timeout": 30, "factory": _SqliteConnection},
         )
+
+        @event.listens_for(self.engine, "checkin")
+        def end_reads(dbapi, _):
+            # Whoever takes the connection next has to see what was saved meanwhile. None: it was given up.
+            if dbapi is not None:
+                dbapi.end_reads()
 
         @event.listens_for(self.engine, "connect")
         def pragma(dbapi, _):
@@ -583,6 +625,11 @@ class Store:
     def workspace_view(self, record):
         self.assert_retention_mode()
         return {**dict(record), "expires": None if self.workspace_retention_mode == "manual" else record["expires"]}
+
+    @property
+    def shared(self) -> bool:
+        """Whether this is the database of the Web service, which several machines share."""
+        return self._postgres
 
     def open_connection(self) -> Connection | None:
         """The connection of the transaction or read() open in this context, or None."""

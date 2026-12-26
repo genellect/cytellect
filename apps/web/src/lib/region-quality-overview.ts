@@ -58,7 +58,7 @@ function build(report:Row,revision:Pick<RegionRevision,"id"|"config">):Extract<R
  requireValue(recipe.version===(recipe.source==="stardist_nuclear"?"1.1.0":"1.0.0"));
  id(recipe.region_set_id);text(recipe.label);
  requireValue(recipe.defining_channel_id===null||typeof recipe.defining_channel_id==="string");
- const fields=config.field_ids;requireValue(Array.isArray(fields)&&fields.length>0&&fields.length<=100);
+ const fields=config.field_ids;requireValue(Array.isArray(fields)&&fields.length>0);
  const order=fields.map(id);requireValue(new Set(order).size===order.length);
  const outcomes=record(report.field_outcomes),tables=record(report.field_tables),masks=record(report.field_masks);
  sameKeys(outcomes,order);

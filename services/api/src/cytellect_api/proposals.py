@@ -47,6 +47,7 @@ from cytellect_analysis.region_contracts import (
     AutoScaledNuclearRecipe,
     RegionImageInfo,
     ScaledNuclearRecipe,
+    SizedNuclearRecipe,
     validate_nuclear_role_evidence,
 )
 from fastapi import Depends, HTTPException
@@ -66,6 +67,7 @@ from .db import (
     workspaces,
 )
 from .regions import is_region
+from .request_body import Checked
 
 MAX_RESPONSE_BYTES = 64 * 1024
 PROVIDER_ERROR_CODES = frozenset({
@@ -491,11 +493,12 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
     if region and len(region) != len(rows):
         raise HTTPException(409, "proposal_mixed_input_modes")
     if region:
-        if config.get("recipe", {}).get("version") in ("1.2.0", "1.5.0", "1.7.0"):
+        if config.get("recipe", {}).get("version") in ("1.2.0", "1.5.0", "1.7.0", "1.9.0"):
             version = config["recipe"]["version"]
-            adopted: AdoptedNuclearRecipe | ScaledNuclearRecipe | AutoScaledNuclearRecipe = (
+            adopted: AdoptedNuclearRecipe | ScaledNuclearRecipe | AutoScaledNuclearRecipe | SizedNuclearRecipe = (
                 ScaledNuclearRecipe.model_validate(config["recipe"]) if version == "1.5.0"
                 else AutoScaledNuclearRecipe.model_validate(config["recipe"]) if version == "1.7.0"
+                else SizedNuclearRecipe.model_validate(config["recipe"]) if version == "1.9.0"
                 else AdoptedNuclearRecipe.model_validate(config["recipe"]))
             for row in region:
                 validate_nuclear_role_evidence(adopted, RegionImageInfo.model_validate(row["image_info"]))
@@ -523,7 +526,7 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
             token = f"ch{index + 1}"
             links.append(ProposalChannelLink(token=token, channel_id=channel_id, stain=spec.get("stain")))
             recipe = config.get("recipe", {})
-            adopted_role = (recipe.get("version") in ("1.2.0", "1.5.0", "1.7.0")
+            adopted_role = (recipe.get("version") in ("1.2.0", "1.5.0", "1.7.0", "1.9.0")
                             and recipe.get("nuclear_role_source") in ("recorded_stain", "user_selected_role"))
             role = ("nuclear" if recipe.get("defining_channel_id") == channel_id
                     and (recipe.get("nuclear_stain_confirmed") is True or adopted_role) else None)
@@ -870,7 +873,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
         return AssistantMessages(messages=[message_view(row) for row in rows])
 
     @api.patch("/v1/workspaces/{wid}/assistant-messages/{mid}", response_model=AssistantMessage)
-    def record_effect(wid: str, mid: str, body: AssistantEffect, who: Owner):
+    def record_effect(wid: str, mid: str, body: Checked[AssistantEffect], who: Owner):
         """What the researcher did with an answer (applied its settings, ran it). The answer never does it."""
         workspace(wid, who)
         with store.transaction() as conn:
@@ -884,7 +887,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             return message_view(conn.execute(MESSAGE_ROWS.where(assistant_messages.c.id == mid)).mappings().one())
 
     @api.post("/v1/workspaces/{wid}/proposal-drafts", response_model=ProposalDraftResponse)
-    def draft_proposal(wid: str, body: ProposalDraftRequest, who: Owner):
+    def draft_proposal(wid: str, body: Checked[ProposalDraftRequest], who: Owner):
         workspace(wid, who)
         if body.transmission_confirmed is not True:
             raise HTTPException(428, "proposal_transmission_not_confirmed")
