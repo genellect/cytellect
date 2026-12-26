@@ -19,6 +19,12 @@ NUCLEAR_SCALE_PROTOCOL = "nuclear-size/1.2.0"
 MARKER_PROTOCOL = "2.1.0"
 
 
+def nuclear_recipe_of_way(recipe: dict, way: str) -> dict:
+    """The same nuclei, sized in this way."""
+    same = {name: value for name, value in recipe.items() if name not in ("version", "detection_scale", "nucleus_diameter_px")}
+    return {**same, "version": "1.7.0" if way in EARLIER_NUCLEAR_SCALES else "1.9.0", "detection_scale": way}
+
+
 def _round(value):
     # Match JavaScript Math.round for the nonnegative detector calibrations.
     return floor(value + 0.5)

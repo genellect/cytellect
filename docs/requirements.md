@@ -139,8 +139,9 @@ L05: Versioned release bundles contain tracked allowlisted sources and static UI
 Owner decision 2026-10-22: a researcher's own installation (Windows setup or
 Docker Desktop on loopback) may keep workspaces until explicit deletion; the
 Windows setup offers this as its default choice and 24-hour deletion remains
-selectable. Hosted/cloud deployments keep T09/L04 continuous TTL deletion and
-refuse manual mode for a non-loopback origin.
+selectable. A laboratory's own server keeps T09/L04 continuous TTL deletion and
+refuses manual mode for a non-loopback origin. The web service follows WS-06; its
+staging environment deletes an analysis 30 days after its last use.
 
 T09/L04 retain their default TTL semantics. An explicit lab installation may
 select manual workspace retention: no age-based access expiry or deletion,

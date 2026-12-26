@@ -29,6 +29,7 @@ from cytellect_analysis.nuclear_scale import (
 )
 from cytellect_analysis.region_contracts import NuclearDetectorSpec, RegionAnalysisRequest, SizedNuclearRecipe
 from cytellect_analysis.region_exports import _sized_field, _sized_methods, region_methods
+from cytellect_api.db import workspaces
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
 from skimage.segmentation import expand_labels
@@ -620,6 +621,12 @@ def test_a_set_of_nuclei_that_were_sized_in_different_ways_says_so_for_every_fie
     repeated = finish_analysis(app, settings)
     assert repeated["field_failures"] == [] and set(repeated["field_tables"]) == set(ways)
     assert app.state.store.one(regions.revisions, id=again.json()["revision_id"])["config"]["nuclear_scales"] == ways
+    # A set that is made of this one, too: whatever the recipe of the source says, each field keeps its own way.
+    made = {**body, "sources": [{**source, "revision_id": saved["id"]} for source in body["sources"]],
+            "expected_active_revision_id": app.state.store.one(workspaces, id=wid)["active_revision"]}
+    later, report, _, _ = region_set(client, app, settings, wid, made)
+    assert report["field_failures"] == [] and set(report["field_tables"]) == set(ways)
+    assert later["config"]["nuclear_scales"] == ways
 
 
 def test_a_set_of_one_way_names_it_once_and_keeps_its_record(tmp_path, monkeypatch):

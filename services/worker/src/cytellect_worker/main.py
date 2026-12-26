@@ -773,20 +773,8 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
     return threads, failures
 
 
-def _delete_folder(path) -> bool:
-    """Delete a folder with what is in it; False when there is none. What another cleanup deletes first is not missed."""
-    def failed(_function, _path, error):
-        if not isinstance(error, FileNotFoundError):
-            raise error
-
-    if not path.exists():
-        return False
-    shutil.rmtree(path, onexc=failed)
-    return True
-
-
 def purge_workspace(store, wid) -> bool:
-    """Remove a deleted or expired workspace: its folders, then its rows. Returns whether its folder was there.
+    """Remove a deleted or expired workspace: its folders, then its rows. Returns whether it had any folder.
 
     The files go between two transactions, never inside one. The first closes the workspace, so that no request revives
     it, and reads which folders are its own. The second removes the rows and empties the title: an empty title marks a
@@ -803,29 +791,22 @@ def purge_workspace(store, wid) -> bool:
         results = [value for table in (revisions, jobs) for value in conn.execute(
             select(table.c.result_dir).where(table.c.workspace_id == wid)).scalars() if value]
         runs = set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars())
-    for value in results:
-        # Results of the first versions; since then a result is part of its attempt (runs).
-        target = store.safe_path(value)
-        if target != store.root and target.parts[len(store.root.parts)] in {"artifacts", "results"}:
-            _delete_folder(target)
-    existed = _delete_folder(store.safe_path("workspaces", wid))
-    for attempt in runs:
-        _delete_folder(store.safe_path("runs", attempt))
+    deleted = store.files.delete_workspace(wid, sorted(runs), results)
     with store.transaction() as conn:
         if set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars()) - runs:
-            return existed  # An attempt recorded meanwhile: its row is needed to find its folder next time.
+            return deleted > 0  # An attempt recorded meanwhile: its row is needed to find its folder next time.
         for table in WORKSPACE_ROWS:
             conn.execute(delete(table).where(table.c.workspace_id == wid))
         conn.execute(update(workspaces).where(workspaces.c.id == wid)
                      .values(deleted=True, title="", bytes=0, active_revision=None))
-    return existed
+    return deleted > 0
 
 
 def _returned_after_purge(store) -> list[str]:
     """Purged workspaces that hold something again. A request that had passed its checks before the deletion can end
     after the purge: an upload leaves a folder, a request that failed leaves its row. (purge_workspace refuses one that
     is alive, whatever its title.)"""
-    folder = store.safe_path("workspaces")
+    folder = store.files.work("workspaces")
     folders = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
     with store.read() as conn:
         purged = select(workspaces.c.id).where(workspaces.c.title == "")
@@ -845,14 +826,14 @@ def cleanup(store):
         try:
             # Live engine owners hold OS locks. Finished/crashed jobs leave only
             # creation journals; original inputs and result trees have none.
-            reap_owned_temporaries(store.safe_path("runs"), recursive=True)
+            reap_owned_temporaries(store.files.work("runs"), recursive=True)
         except (OSError, ValueError):
             pass
         # A warm descriptor (settings, the proposal token included) left by a worker that stopped while warming
         # ahead (#317 SP-10); a live one is removed by its slot once the child has read it, or at the latest after
         # WARM_AHEAD_SECONDS.
         try:
-            for descriptor in store.safe_path("runs").glob(".warm-*.json"):
+            for descriptor in store.files.work("runs").glob(".warm-*.json"):
                 if descriptor.stat().st_mtime < now - 5 * WARM_AHEAD_SECONDS:
                     descriptor.unlink(missing_ok=True)
         except (OSError, ValueError):
