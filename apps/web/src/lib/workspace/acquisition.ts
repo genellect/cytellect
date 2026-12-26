@@ -43,11 +43,13 @@ const WITHHELD: Record<string, string> = {
   acquisition_dates_disjoint: "群の撮影日が 1 日も重なりません。処理の差と日の差を分けられません",
   acquisition_pair_dates_differ: "同じ実験回の中で、群の撮影日が違います。処理の差と日の差を分けられません",
   acquisition_pixel_sizes_differ: "画素の大きさが違う視野があります。µm² で比べてください",
+  acquisition_value_types_differ: "数値の種類が違う画像（16 ビットと小数など）があります。明るさの目盛りが同じとは限りません",
 };
 
 const NO_P: Record<string, string> = {
   acquisition_settings_differ: "撮影設定が違うため、p 値なし", acquisition_dates_disjoint: "群の撮影日が重ならないため、p 値なし",
   acquisition_pair_dates_differ: "同じ実験回で群の撮影日が違うため、p 値なし", acquisition_pixel_sizes_differ: "画素の大きさが違うため、p 値なし",
+  acquisition_value_types_differ: "画像の数値の種類が違うため、p 値なし",
 };
 /** Said in place of the choice about the runs when no answer to it could give a p value: a question whose answer changes
  * nothing is not asked. */

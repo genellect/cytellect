@@ -315,6 +315,8 @@ export const messages:Record<string,string> = {
  // Another tab changed what this one still shows.
  field_not_found:"この画像は、別の画面で変わりました。ページを開き直してください。",
  import_not_found:"この取り込みは、別の画面で消されました。ページを開き直してください。",
+ import_arrangement_changed:"ほかの画面で、同じ取り込みが変えられています。少し待って、もう一度選んでください。",
+ import_file_has_fields:"このファイルから画像ができたため、取り込みから外せません。",
  import_aside_not_found:"選んだ画像が、いまの読み取りの結果にありません。一覧から選び直してください。",
  batch_must_include_reused_fields:"修正済みの視野を含めて全視野解析を実行してください。",
  stale_region_mask:"領域の版が更新されています。最新の領域を確認してから修正してください。",
@@ -391,6 +393,7 @@ export const messages:Record<string,string> = {
  analysis_run_nuclear_proposal_invalid:"核染色が決まっていません。「染色対応」で核染色を選んでください。",
  job_memory_limit:"この画像の解析に、メモリーが足りませんでした。ほかのアプリを閉じて、もう一度実行してください。",
  job_time_limit:"解析が時間内に終わりませんでした。もう一度実行してください。",
+ region_rows_exceed_memory:"領域と色が多く、この視野の表がメモリーに入らないため、測っていません。輪郭は残っています。この視野を外すと、残りの視野で進めます。測るには、画像を分けて入れ直してください。",
  analysis_run_image_gone:"この画像は、解析の途中で外れました。ほかの画像は、もう一度検出すると続けられます。",
  analysis_run_settings_invalid:"検出条件の値と範囲を確認してください。",
  analysis_run_cell_channel_required:"細胞を検出する画像を選択してください。",
