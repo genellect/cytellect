@@ -8,6 +8,17 @@ from .db import Store
 
 
 def main():
+    try:
+        return run()
+    except ValueError as error:
+        # The name of a setting that the Web service needs (config.check_cloud_settings), and never its value.
+        if not str(error).startswith("cloud_setting_"):
+            raise
+        print(error, file=sys.stderr)
+        return 2
+
+
+def run():
     if len(sys.argv) > 1 and sys.argv[1] == "local":
         from .local import main as local_main
 

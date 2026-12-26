@@ -2,8 +2,8 @@
 
 import json
 import secrets
-import shutil
 import time
+from contextlib import ExitStack
 from typing import Annotated, Literal
 
 import numpy as np
@@ -144,7 +144,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     @api.middleware("http")
     async def security(request: Request, call_next):
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        # The Web service's own callers prove who they are by a ticket or an ID token. Their routes read no cookie, which is
+        # what a page of another site could misuse.
+        internal = settings.runtime == "cloud" and request.scope["path"].startswith("/v1/internal/")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not internal:
             if (
                 request.headers.get("origin") != settings.app_origin
                 or request.headers.get("x-cytellect-request") != "1"
@@ -435,9 +438,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         ):
             raise HTTPException(422, "provide_dapi_and_ncl_or_gfp_or_one_ome")
         fid = uid()
-        folder = store.safe_path("workspaces", wid, "fields", fid)
-        folder.mkdir(parents=True)
         uploads = {"ome": ome} if ome else {r: f for r, f in {"dapi": dapi, "ncl": ncl, "gfp": gfp}.items() if f is not None}
+        with store.files.draft(wid, "fields", fid) as draft:
+            return await save_field(draft, wid, fid, md, uploads, legacy, mapping, channel_roles)
+
+    async def save_field(draft, wid, fid, md, uploads, legacy, mapping, channel_roles):
+        """Write what was sent into the draft, read it and add its row."""
+        folder = draft.folder
         total = 0
         try:
             input_info = {}
@@ -452,7 +459,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                             raise HTTPException(413, "field_upload_limit")
                         output.write(chunk)
                 input_info[role] = {"sha256": sha256(path), "bytes": path.stat().st_size}
-            if ome:
+            if "ome" in uploads:
                 indices = json.loads(mapping)
                 if not isinstance(indices, list) or any(type(v) is not int for v in indices):
                     raise ValueError("invalid_mapping")
@@ -476,11 +483,12 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 "legacy": legacy,
                 "inputs": input_info,
                 "axes": "YX",
-                "channel_mapping": json.loads(mapping) if ome else list(channels),
+                "channel_mapping": json.loads(mapping) if "ome" in uploads else list(channels),
                 "channel_roles": list(channels),
                 "channel_dtypes": {role: str(array.dtype) for role, array in channels.items()},
             }
             require_disk(store)
+            draft.publish()
             with store.transaction() as c:
                 w = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
                 if not store.workspace_is_live(w):
@@ -497,14 +505,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 c.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 touch(c, wid)
                 saved = dict(c.execute(select(fields).where(fields.c.id == fid)).mappings().one())
+            draft.keep()
             return saved
-        except CommitUnanswered:
-            raise
-        except HTTPException:
-            shutil.rmtree(folder)
+        except (CommitUnanswered, HTTPException):
             raise
         except Exception as exc:
-            shutil.rmtree(folder)
             if ended_by_full_disk(store, exc):
                 raise HTTPException(413, "disk_full") from None
             raise HTTPException(422, "unsupported_or_invalid_image") from None
@@ -518,24 +523,22 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         workspace(wid, who)
         rows = []
         generated_bytes = 0
-        created_folders = []
-        try:
+        drafts = []
+        with ExitStack() as opened:
             # The images are complete before the write transaction opens; a refusal inside it removes them again.
             for i in range(6):
                 fid = uid()
-                folder = store.safe_path("workspaces", wid, "fields", fid)
-                created_folders.append(folder)
-                folder.mkdir(parents=True)
+                draft = opened.enter_context(store.files.draft(wid, "fields", fid))
+                drafts.append(draft)
+                folder = draft.folder
                 channels, nuclei, nucleoli = synthetic_field(i)
                 inputs = {}
                 for role, array in channels.items():
                     np.save(folder / f"{role}.npy", array, allow_pickle=False)
                     tifffile.imwrite(folder / f"{role}.tif", array)
-                    inputs[role] = {
-                        "sha256": sha256(folder / f"{role}.tif"),
-                        "bytes": (folder / f"{role}.tif").stat().st_size,
-                    }
-                    generated_bytes += inputs[role]["bytes"]
+                    size = (folder / f"{role}.tif").stat().st_size
+                    inputs[role] = {"sha256": sha256(folder / f"{role}.tif"), "bytes": size}
+                    generated_bytes += size
                 np.savez_compressed(folder / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
                 md = FieldMetadata(
                     condition="Control" if i % 2 == 0 else "Treatment",
@@ -556,6 +559,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 }
                 rows.append(dict(id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=True))
             require_disk(store)
+            for draft in drafts:
+                draft.publish()
             with store.transaction() as c:
                 current = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
                 touch(c, wid)
@@ -570,13 +575,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + generated_bytes)
                 )
-        except CommitUnanswered:
-            raise
-        except Exception:
-            for folder in created_folders:
-                if folder.exists():
-                    shutil.rmtree(folder)
-            raise
+            for draft in drafts:
+                draft.keep()
         return {
             "field_ids": [row["id"] for row in rows],
             "synthetic": True,
@@ -1016,12 +1016,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             raise HTTPException(413, "table_size_limit")
         parsed = parse_numeric_csv(content, mode=mode)
         tid = uid()
-        folder = store.safe_path("workspaces", wid, "tables", tid)
-        try:
+        with store.files.draft(wid, "tables", tid) as draft:
             # Written before the write transaction opens; a refusal inside it removes them again.
-            folder.mkdir(parents=True)
-            (folder / "input.csv").write_bytes(content)
-            write_json(folder / "table.json", parsed)
+            (draft.folder / "input.csv").write_bytes(content)
+            write_json(draft.folder / "table.json", parsed)
+            draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 current = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
@@ -1040,12 +1039,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + len(content))
                 )
-        except CommitUnanswered:
-            raise
-        except Exception:
-            if folder.exists():
-                shutil.rmtree(folder)
-            raise
+            draft.keep()
         return {"table_id": tid, "row_count": len(parsed["rows"]), "metadata": parsed["metadata"],
                 "design": table_design(parsed["rows"])}
 
@@ -1242,4 +1236,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
     register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult)
+    if settings.runtime == "cloud":
+        from .cloud.app import install
+
+        install(api, settings, store)
     return api

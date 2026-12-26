@@ -387,6 +387,7 @@ class WorkerSupervisor:
 
         env["CYTELLECT_CLOUD_ACCOUNT_FILE"] = str(account_file(self.settings.data_dir))
         env.update(CYTELLECT_DATA_DIR=str(self.settings.data_dir), CYTELLECT_DATABASE_URL=self.settings.database_url,
+                   CYTELLECT_RUNTIME=self.settings.runtime, CYTELLECT_ENVIRONMENT="",
                    CYTELLECT_APP_ORIGIN=self.settings.app_origin, CYTELLECT_SECURE_COOKIES="false",
                    CYTELLECT_DEMO=str(self.settings.demo).lower(),
                    CYTELLECT_FIJI_EXECUTABLE=self.settings.fiji_executable,
