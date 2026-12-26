@@ -1420,6 +1420,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         // Only this channel's role is settled: the others keep theirs, and one without a role is measured, as when the
         // nuclear stain is chosen in 染色対応.
         await storeAssignments(field.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.id===item.channel?"nuclear":value.role==="unused"?"unused":"measure"})),field.id);}
+      for(const item of choice.shared??[]){const from=state.data?.fields.find(value=>value.id===item.from);
+        if(!from||!state.data?.fields.some(value=>value.id===item.fieldId))throw new Error("登録した画像が見つかりません。");
+        await storeAssignments(from.channels.map(value=>({channel_id:value.id,stain:value.stain,role:value.role??"measure"})),item.fieldId);}
       // An answer's proposed nuclear channel that is now the nuclear stain of its field is confirmed (as 「核染色に … を指定」).
       for(const [id,proposal] of answers){const field=state.data?.fields.find(value=>value.id===answerField(id));
         const left=proposal.needs_confirmation.filter(token=>field?.channels.find(value=>value.id===token)?.role!=="nuclear");

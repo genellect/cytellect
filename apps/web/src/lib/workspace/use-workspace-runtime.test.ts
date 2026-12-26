@@ -1139,6 +1139,19 @@ describe("the kind of request (#284 W7)",()=>{
     await expect(runtime.applySetup({nuclear:[{fieldId:"f1",channel:"c9"}],design:null})).rejects.toThrow();
     expect(saved).toHaveLength(1);
   });
+  it("gives an image added later the saved stains of the earlier ones, as they are",async()=>{
+    const context=fixture(),stained=[{id:"c4",label:"DAPI",stain:"DAPI",role:"nuclear"},{id:"c5",label:"GFP",stain:"my GFP",role:"unused"}],saved:unknown[]=[];
+    const field=(id:string,channels:unknown)=>({id,label:id,width:10,height:10,channels,previews:{},results:{}});
+    context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:stained,fields:[field("f1",stained),field("f2",stained.map(value=>({...value,stain:null,role:null})))]}) as never);
+    const restore=context.adapter.restore.getMockImplementation()!;
+    context.adapter.restore.mockImplementation(async(...args:Parameters<typeof restore>)=>{const value=await restore(...args);return {...value,fields:[...value.fields,{...value.fields[0],id:"f2"}]} as never;});
+    (context.adapter as unknown as {saveChannelAssignments:unknown}).saveChannelAssignments=vi.fn(async(_workspace:string,body:unknown)=>{saved.push(body);});
+    await context.runtime.load("w");
+    await context.runtime.applySetup({nuclear:[],shared:[{fieldId:"f2",from:"f1"}],design:null});
+    expect(saved).toEqual([expect.objectContaining({field_ids:["f1","f2"],assignments:[{channel_id:"c4",stain:"DAPI",role:"nuclear"},{channel_id:"c5",stain:"my GFP",role:"unused"}]})]);
+    await expect(context.runtime.applySetup({nuclear:[],shared:[{fieldId:"gone",from:"f1"}],design:null})).rejects.toThrow();
+    expect(saved).toHaveLength(1);
+  });
   it("waits for the researcher's choice when an answer names several nuclear stains",async()=>{
     const context=fixture();let role:"nuclear"|null=null;
     const channels=()=>[{id:"c4",label:"DRAQ",stain:"DRAQ",role},{id:"c5",label:"DAPI",stain:"DAPI",role:role?"measure" as const:null}];

@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
-import {automaticSetup, controlGroup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedByFolders, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
+import {automaticSetup, controlGroup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedByFolders, sharedStains, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
 // runs in folders (Rep1/未処理/…).
@@ -104,6 +104,18 @@ describe("what is saved without asking", () => {
     const measured = fields().map(field => ({...field, channels: field.channels.map(channel => ({...channel, role: "measure" as const}))}));
     expect(nuclearItems(measured)).toEqual([]);
     expect(undecidedNuclei(measured)).toEqual([]);
+  });
+  it("gives images added later the stains of those with the same channels, once", () => {
+    const [added, ...earlier] = fields("nuclear"), open = {...added, channels: channels()};
+    const setup = automaticSetup([open, ...earlier], automaticSetup(fields(), null)!.design)!;
+    expect(setup).toEqual({nuclear: [], shared: [{fieldId: added.id, from: earlier[0].id}], design: null});
+    expect(undecidedNuclei([open, ...earlier])).toEqual([]);
+    expect(sharedStains([added, ...earlier])).toEqual([]);
+    // Without a name of its own as well; one that names another stain is not decided for the researcher.
+    const unnamed = {...open, channels: open.channels.map(channel => ({...channel, stain: null}))};
+    expect(sharedStains([unnamed, ...earlier])).toHaveLength(1);
+    const other = {...open, channels: open.channels.map(channel => channel.id === "c2" ? {...channel, stain: "FBL"} : channel)};
+    expect(sharedStains([other, ...earlier])).toEqual([]);
   });
   it("leaves an unnamed stain to the researcher and still places the groups", () => {
     const unnamed = fields().map(field => ({...field, channels: field.channels.map(channel => ({...channel, label: channel.id, stain: null, stainSource: "unresolved"}))}));
