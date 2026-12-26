@@ -136,7 +136,8 @@ def detector_line(plane: np.ndarray, levels: Iterable[float] = ()) -> dict[str, 
 
     Whole numbers within 16 bits stay what they are: the same image saved in 16 and in 32 bits is the same to a detector.
     Other values are put on a line from zero, or from the smallest one if any is below zero, to the largest: without
-    negative values, the ratio of two of them stays that ratio. ``levels`` are brightnesses that the detector compares with: they
+    negative values, the ratio of two of them stays that ratio, unless the image lies so far above zero that hardly a step would be
+    left for it. ``levels`` are brightnesses that the detector compares with: they
     lie on the line with room above them, so that what is brighter in the image is so in the copy. Which pixels are brighter the
     image decides, and not the rounding: such a level is put between two steps, and ``detector_copy`` puts the pixels on its two sides.
     """
@@ -158,8 +159,10 @@ def detector_line(plane: np.ndarray, levels: Iterable[float] = ()) -> dict[str, 
     low, high = (float(value) for value in np.percentile(some, CENTRAL)) if some.size else (0.0, 0.0)
     if (reach := STRAY * (high - low)) > 0:
         white = min(white, high + reach)
-        if low - black > reach:
+        if low - black > reach:  # a few stray dark values
             black = min(0.0, low)
+        if low - black > reach:  # the whole image lies on a large constant, as numbers with a sign that were read without it
+            black = low
     for level in levels:
         black = min(black, max(level, lowest))
         if black < level < highest:

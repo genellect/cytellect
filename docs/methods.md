@@ -69,8 +69,9 @@ is copied for them, once per field and channel, on one straight line (`pixel_val
 bits stay what they are (moved to begin at 0 if some are negative); other values go from 0, or from the smallest one if any
 is negative, to the largest one, in 65,535 steps. A few stray values, as after a division by almost nothing, must not press
 everything else into a few steps: the line goes at most 100 times the range from the 0.01st to the 99.99th percentile beyond
-that range, so that a small object 100 times brighter than all the rest keeps its brightness, and at the dark end it ends at
-the percentile. Values beyond the line are cut to its ends. A pixel without a number is 0. The line, and how many pixels were
+that range, so that a small object 100 times brighter than all the rest keeps its brightness. At the dark end it then begins at
+0 again, or at the percentile where that is below 0 or more than 100 times the range above it, as in an image on a large
+constant. Values beyond the line are cut to its ends. A pixel without a number is 0. The line, and how many pixels were
 cut or had no number, are in the provenance of the detection (`copies_seen_by_the_detector`) and in the exported Methods. The
 hash that binds saved outlines to their image is that of the plane itself. The measurement never uses the copy.
 

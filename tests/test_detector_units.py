@@ -252,15 +252,45 @@ def test_what_lies_above_a_threshold_is_found_however_little_it_covers(threshold
     np.testing.assert_array_equal(copy > steps, expected)
 
 
+@pytest.mark.parametrize("name,moved", [
+    ("numbers with a sign, read without it", lambda p: p.astype(np.uint32) + 2 ** 31), ("fractions", lambda p: p * 0.01 + 1e7),
+    ("far below zero", lambda p: p * 0.01 - 1e7), ("with a stray value at 0", lambda p: with_strays(p * 0.01 + 1e7, 0.0)),
+    ("with a stray value below", lambda p: with_strays(p * 0.01 + 1e7, -1e12))])
+def test_an_image_on_a_large_constant_keeps_its_steps(name, moved, tmp_path, monkeypatch):
+    stand_in(monkeypatch)
+    found = {}
+    for form, plane in (("itself", image()), ("moved", moved(image()))):
+        copy, line = detector_copy(plane)
+        assert len(np.unique(copy)) > 0.9 * len(np.unique(plane))
+        store, settings, config = nuclear_fields(tmp_path / form)
+        with_planes(store, config, {"dna": plane})
+        config.update(measurement={"version": "1.1.0", "mode": "raw_intensity"}, backgrounds={})
+        assert analysed(store, settings, config, "nuclear")["field_failures"] == []
+        found[form] = np.load(store.safe_path("results", "nuclear", "f1", "labels.npy")) > 0
+    assert found["itself"].any() and np.mean(found["itself"] != found["moved"]) < 1e-3
+    assert line["steps_per_unit"] * np.ptp(np.percentile(moved(image()), (1, 99))) > 6000
+
+
+def test_the_line_begins_at_zero_where_it_can():
+    """Then a pixel that is twice as bright is so in the copy: some detectors compare brightnesses as ratios."""
+    fractions = image() * 1e-3 + 0.5
+    low = float(np.percentile(fractions - 20, 0.01))
+    for plane, black in ((fractions, 0), (fractions + 100, 0), (with_strays(fractions, -1e7), 0), (fractions - 20, float((fractions - 20).min())),
+                         (with_strays(fractions - 20, -1e7), low), (with_strays(fractions - 20, -90.0), -90)):
+        line = detector_line(plane)
+        assert line["value_of_step_0"] == pytest.approx(black, abs=0.2), black
+        assert line["steps_per_unit"] * 60 > 6000
+
+
 def without_numbers(plane):
     plane = plane.copy()
     plane[::7, ::5] = np.nan
     return plane
 
 
-def with_strays(plane):
+def with_strays(plane, *values):
     plane = plane.copy()
-    plane[3, 3], plane[5, 7] = 1e9, -1e7
+    plane[3, 3:3 + 2 * len(values):2] = values
     return plane
 
 
@@ -270,7 +300,7 @@ FORMS = {
     "half precision": lambda p: (p / 65535).astype(np.float16), "beyond 16 bits": lambda p: p.astype(np.uint32) * 40 + 7,
     "of 64 bits": lambda p: p.astype(np.uint64) * 2 ** 48 + 2 ** 63, "whole, some below 0": lambda p: p.astype(np.int32) // 2 - 900,
     "whole": lambda p: p.astype(np.float32), "without numbers": lambda p: without_numbers((p * 0.37).astype(np.float32)),
-    "whole, without numbers": lambda p: without_numbers(p.astype(np.float32)), "strays": lambda p: with_strays((p * 0.37).astype(np.float32))}
+    "whole, without numbers": lambda p: without_numbers(p.astype(np.float32)), "strays": lambda p: with_strays((p * 0.37).astype(np.float32), 1e9, -1e7)}
 
 
 @pytest.mark.parametrize("form", FORMS)
