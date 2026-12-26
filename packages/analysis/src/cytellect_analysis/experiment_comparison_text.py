@@ -242,7 +242,8 @@ def why_untested(result: dict[str, Any]) -> str:
     clauses += [f"fewer than {least} {several} hold both {pair}" for pair in _untested(result, "units_needed")]
     clauses += _how_taken(result, MOSTLY)
     if reason == "no_variation" or _untested(result, "no_variation"):
-        clauses.append(f"the values, or the changes, are the same in every {one}")
+        flat = [group for note in result["notes"] if note["code"] == reason == "no_variation" for group in note["conditions"]]
+        clauses.append(f"the values{f' of {_listed(flat)}' if flat else ', or the changes,'} are the same in every {one}")
     return _reasons(clauses or [f"fewer than {least} {several} hold all groups" if reason == "units_needed" else
                                f"some groups were mostly taken differently in the {several} that hold all of them"])
 

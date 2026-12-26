@@ -172,6 +172,14 @@ def test_too_few_experiments_are_said_before_the_settings(runs_of, codes):
     assert ("fewer than 3 experiments" in said or "no group holds more than one experiment" in said) == (min(runs_of) < 3)
 
 
+def test_the_group_whose_equal_values_leave_no_test_is_named():
+    """With a spread for every group all of them can be tested together only when each has one."""
+    images = [*runs("Mock", (380, 375, 370)), *runs("Mock", (385, 390, 395)), *runs("A", (120, 150, 190), first=4), *runs("B", (300, 220, 270), first=7)]
+    result = compared(images, method="separate-variance")
+    assert noted(result) == [("no_variation", ["Mock"])] and told(result)[0][0] == "No P value is given because the values of Mock are the same in every experiment"
+    assert compared(images)["p_value"]["shown"]
+
+
 def test_a_line_never_leaves_the_values_of_its_group():
     """Organoids on two days, each with a control in fewer runs that shows nothing, and taken with another setting: nothing is
     tested, and the line of the control lies on its values."""
@@ -392,8 +400,11 @@ class Raw:
         return any(same([self.value[a, name] - self.value[b, name] for name in self.shared(a, b)]) or all(same([self.value[group, name] for name in self.of[group]]) for group in (a, b))
                    for a, b in pairs)
 
-    def all_the_same(self):
-        assert self.flat(*(self.changes or itertools.combinations(self.groups, 2)))
+    def all_the_same(self, listed):
+        if listed is None:
+            assert self.flat(*(self.changes or itertools.combinations(self.groups, 2)))
+        else:  # a test with a spread for every group
+            assert self.names(listed) == [group for group in self.groups if len({round(self.value[group, name], 9) for name in self.of[group]}) == 1 and len(self.of[group]) > 1]
 
     def one_by_one(self, listed, why):
         for pair in (tuple(pair.split(" versus ")) for pair in re.findall(rf"{ONE} versus {ONE}", listed)):
@@ -450,7 +461,7 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (r"fewer than (\d) experiments hold all groups", lambda raw, least: len(raw.shared(*raw.groups)) < int(least) or pytest.fail("hold all")),
     (r"some groups were mostly taken differently in the experiments that hold all of them", lambda raw: raw.result["omnibus"] is None or pytest.fail("all groups")),
     (rf"No P value for {PAIRS}, because (too few experiments hold both|the values, or the changes, are the same in every experiment)", Raw.one_by_one),
-    (r"the values, or the changes, are the same in every experiment", Raw.all_the_same),
+    (rf"the values(?:, or the changes,| of {NAMES}) are the same in every experiment", Raw.all_the_same),
     (r"Not tested, because of too few experiments: (.+)", Raw.not_tested),
     (rf"(All groups|{NAMES}) together: P [=<] [\d.]+(?: \([^)]*?(?:n = (\d+) experiments? that holds? all of them|n = [\d, and]+)?\))?", Raw.all_together),
     (rf"The residual (?:of (?:{PAIRS}|.*all groups together) )?is that of {NAMES}", Raw.residual),
