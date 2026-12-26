@@ -10,9 +10,9 @@ import google from "./google-g.svg";
 import {Bar} from "./Parts";
 import styles from "./entry.module.css";
 
-/** Opens the sign-in of the service. Before the page is ready it leads to the start. */
+/** Opens the sign-in of the service. It leads somewhere once the page knows where the person was going, not before. */
 function GoogleButton() {
-  const [next, setNext] = useState("/"), [opening, setOpening] = useState(false);
+  const [next, setNext] = useState<string | null>(null), [opening, setOpening] = useState(false);
   useEffect(() => {
     setNext(requestedPath());
     // Back from Google with 「戻る」, the button is there to be pressed again.
@@ -20,7 +20,7 @@ function GoogleButton() {
     window.addEventListener("pageshow", back);
     return () => window.removeEventListener("pageshow", back);
   }, []);
-  return <a className={styles.google} href={signInAddress(next)} aria-disabled={opening || undefined}
+  return <a className={styles.google} href={next === null ? undefined : signInAddress(next)} aria-disabled={opening || undefined}
     onClick={event => {if (opening) event.preventDefault(); else setOpening(true);}}><img src={google.src} width={28} height={28} alt=""/>Google でログイン</a>;
 }
 const Contact = ({children}: {children: string}) => <p className={styles.under}>{children}<a href={CONTACT_URL}>お問い合わせ</a></p>;

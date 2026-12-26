@@ -620,6 +620,10 @@ When a session ends during the work, the screen stays as it is, with chosen imag
 button 「ログイン」. The sign-in opens in a tab of its own and ends at `/login/?done`, which closes the tab, or says so where the
 browser does not allow it. Once the same person is in again, the line goes and the work continues.
 
+While images wait to be taken, the screen says how many it has (「受け取り」). An analysis whose run is still under way is open as
+soon as that is known: images are chosen and the run is stopped meanwhile. This holds for the other builds too. What did not come
+while the session was over is read after the sign-in.
+
 Images may be dropped on every screen but the sign-in and the account, also while it still waits for an answer or for the
 analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes them. Dropped on the analyses, they begin a new
 one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.

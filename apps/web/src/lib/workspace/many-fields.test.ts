@@ -139,6 +139,54 @@ describe("a workspace of 300 fields (I07)", () => {
     refused = false;runtime.showFields(["f000"]);runtime.showFields(["f020"]);await settled();
     expect(field().previews.c1).toMatch(/^blob:/);expect(field().error).toBeUndefined();expect(inPlaceOfRows()).toBeUndefined();
   });
+  it("reads again what did not come while the session was over, and nothing else", async () => {
+    server({adopted: true});const runtime = await open();await settled();
+    const field = (id: string) => runtime.getSnapshot().data!.fields.find(value => value.id === id)!, answer = api.request.getMockImplementation()!;
+    let over = true;const ended = () => {if (over) throw new Error("session_required");};
+    api.request.mockImplementation(async (path: string, options?: RequestInit) => {ended();return answer(path, options);});
+    api.preview.mockImplementation(async () => {ended();return new Response(new Blob(["png"]), {status: 200});});
+    runtime.showFields(["f020"]);runtime.showCards(["f030"]);await settled();
+    expect(field("f020").error).toContain(RESULTS_FAILED);expect(field("f030").error).toBe(PREVIEW_FAILED);
+    over = false;api.request.mockClear();api.preview.mockClear();runtime.readMissed();await settled();
+    expect([field("f020").error, field("f030").error]).toEqual([undefined, undefined]);
+    expect(field("f020").previews.c1).toMatch(/^blob:/);expect(runtime.currentResult("f020", "nuclei")!.rows).toHaveLength(1);expect(listImage(field("f030"), "c1")).toMatch(/^blob:/);
+    expect(api.request.mock.calls).toHaveLength(1);expect(images().sort()).toEqual(["f020", "f030"]);
+  });
+  describe("opened while a run is under way", () => {
+    /** The answers about the run, each given when the test says so. */
+    async function reopened(state: "running" | "none") {
+      server();const answer = api.request.getMockImplementation()!, held = new Map<string, () => void>();
+      const run = (at: string) => ({id: "run", workspace_id: "w", spec_version: 1, spec_current: true, target: "nuclei", state: at, created: 1, updated: 1, sequence: 1, steps: [{field_id: "f000", target: "nuclei", state: at, revision_id: null, job_id: null, recipe: null, error: null}]});
+      const hold = (name: string) => new Promise<void>(go => held.set(name, go));
+      let cancelled = false;
+      api.request.mockImplementation(async (path: string, options?: RequestInit) => {
+        if (path.includes("/runs/current")) {await hold("current");return state === "none" ? null : run("running");}
+        if (/\/runs\/run(\?|$)/.test(path)) {await hold("run");return run(cancelled ? "cancelled" : "succeeded");}
+        return answer(path, options);
+      });
+      api.post.mockImplementation(async (path: string) => {if (!path.endsWith("/cancel")) throw new Error(path);cancelled = true;return run("running");});
+      const runtime = createWorkspaceRuntime({adapter: createApiAdapter({wait: async () => {}})}), opening = runtime.load("w");
+      await vi.waitFor(() => expect(held.has("current")).toBe(true));
+      const now = () => {const {loading, busy} = runtime.getSnapshot();return {loading, busy};};
+      return {runtime, opening, now, cancelled: () => cancelled, give: (name: string) => {held.get(name)!();held.delete(name);}, asks: (name: string) => vi.waitFor(() => expect(held.has(name)).toBe(true))};
+    }
+    it("is open as soon as that is known, stays busy with the run, and its stop ends it", async () => {
+      const t = await reopened("running");
+      expect(t.now()).toEqual({loading: true, busy: true});
+      t.give("current");await t.asks("run");
+      expect(t.now()).toEqual({loading: false, busy: true});
+      await expect(t.runtime.importFiles([new File(["x"], "a.tif")])).rejects.toThrow("現在の処理が終わるまで");
+      t.runtime.stop();expect(t.cancelled()).toBe(true);
+      t.give("run");await t.opening;
+      expect(t.now()).toEqual({loading: false, busy: false});
+    });
+    it("is open once it is known that there is no run yet", async () => {
+      const t = await reopened("none");
+      expect(t.now()).toEqual({loading: true, busy: true});
+      t.give("current");await t.opening;
+      expect(t.now()).toEqual({loading: false, busy: false});
+    });
+  });
   it("goes on saying that a saved result is lost once the rest of its field is read", async () => {
     server({adopted: true, lost: "f020"});const runtime = await open();await settled();
     const field = () => runtime.getSnapshot().data!.fields.find(value => value.id === "f020")!;

@@ -8,5 +8,5 @@ import {Session, Waiting} from "./Parts";
 export default function CloudScreen() {
   const {account, error, retry} = useSignedIn(), [dropped, take] = useDropped();
   if (account) return <SignedIn.Provider value={account}><Session><CloudWorkspace dropped={dropped} onFiles={take}/></Session></SignedIn.Provider>;
-  return <Waiting text="接続を確認中…" error={error} problem={dropped.problem} onRetry={retry}/>;
+  return <Waiting text="接続を確認中…" error={error} held={dropped.files.length} problem={dropped.problem} onRetry={retry}/>;
 }

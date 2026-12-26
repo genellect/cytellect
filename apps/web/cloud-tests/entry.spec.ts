@@ -6,13 +6,19 @@ import axe from "axe-core";
 /** Two people of one laboratory, one of another, and one who has a Google account and no laboratory. */
 const YAMADA = "yamada@example.ac.jp", SATO = "sato@example.ac.jp", SUZUKI = "suzuki@example.ac.jp", TANAKA = "tanaka@example.ac.jp";
 /** One field of BBBC013 in two stains, as a folder. */
-const IMAGES = ["A01-dapi.tif", "A01-gfp.tif"].map(name => ({ name, bytes: readFileSync(`../../fixtures/public/bbbc013/${name}`).toString("base64") }));
+const read = (name: string) => ({ name, bytes: readFileSync(`../../fixtures/public/bbbc013/${name}`).toString("base64") });
+const IMAGES = ["A01-dapi.tif", "A01-gfp.tif"].map(read), TWO_FIELDS = [...IMAGES, ...["A12-dapi.tif", "A12-gfp.tif"].map(read)];
 
 const button = (page: Page) => page.getByRole("link", { name: "Google でログイン" });
 /** Chooses an account on the page that stands in for Google. */
-const choose = (page: Page, who: string) => page.getByRole("link", { name: who }).click();
+async function choose(page: Page, who: string) {
+  await page.bringToFront();
+  await page.getByRole("link", { name: who }).click();
+}
 /** From the sign-in through Google as `who`. */
 async function enter(page: Page, who: string) {
+  // The browser draws only the tab in front, and nothing is pressed in one that is not drawn.
+  await page.bringToFront();
   await button(page).click();
   await choose(page, who);
 }
@@ -22,20 +28,21 @@ async function signIn(page: Page, who: string, path = "/") {
   await expect(page).not.toHaveURL(/\/login\//);
 }
 async function signOut(page: Page) {
+  await page.bringToFront();
   await page.goto("/account/");
   await page.getByRole("button", { name: "ログアウト" }).click();
   await expect(page).toHaveURL(/\/login\/$/);
 }
 const START = "画像をここに入れる";
 /** The two images in the list of the analysis screen, not yet added. */
-const chosen = (page: Page) => page.getByText("受け取り：2");
+const chosen = (page: Page) => page.getByRole("region", { name: "取り込みの一覧" }).getByText("受け取り：2");
 /** Drops the folder EdU_inhibitor with the images on the start, and waits for the analysis screen to have them. */
 async function dropFolder(page: Page) {
   await expect(page.getByRole("heading", { name: START })).toBeVisible();
   await drop(page);
   await expect(chosen(page)).toBeVisible();
 }
-const drop = (page: Page) => page.evaluate(images => {
+const drop = (page: Page, given = IMAGES) => page.evaluate(images => {
   const files = images.map(({ name, bytes }) => new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], name));
   const entry = { isDirectory: true, isFile: false, createReader: () => { const rest = [files.map(file => ({ isDirectory: false, isFile: true, fullPath: `/EdU_inhibitor/${file.name}`, file: (done: (file: File) => void) => done(file) })), []]; return { readEntries: (done: (entries: unknown[]) => void) => done(rest.shift()!) }; } };
   const event = new DragEvent("drop", { bubbles: true, cancelable: true });
@@ -44,7 +51,7 @@ const drop = (page: Page) => page.evaluate(images => {
   document.querySelector("header")!.dispatchEvent(event);
   // What the page does not take, the browser opens in its place.
   return event.defaultPrevented;
-}, IMAGES);
+}, given);
 /** Answers to `path` wait until the function that this returns is called. */
 async function hold(page: Page, path: string) {
   let go!: () => void;
@@ -192,6 +199,7 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   const analyses = async () => (await (await context.request.get("/v1/workspaces")).json() as unknown[]).length;
   const before = await analyses();
   const answer = asleep.waitForResponse(response => /\/v1\/(?!auth)/.test(response.url()));
+  await asleep.bringToFront();
   await asleep.getByRole("button", { name: "追加", exact: true }).click();
   expect((await answer).status()).toBe(409);
   // It becomes the new person's tab, with nothing of the one before.
@@ -317,15 +325,6 @@ test("images dropped while a screen still waits, or on the analyses, begin the a
     await expect(page).toHaveURL(/\/workspace\/$/);
     await page.unroute(held);
   }
-  // An analysis that is being opened takes them too.
-  await page.getByRole("button", { name: "追加", exact: true }).click();
-  await expect(page).toHaveURL(/\?id=/);
-  const go = await hold(page, "**/v1/workspaces/*/region-fields");
-  await page.reload();
-  await expect(page.getByText("読み込み中…").first()).toBeVisible();
-  expect(await drop(page)).toBe(true);
-  go();
-  await expect(chosen(page)).toBeVisible();
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "解析", exact: true })).toBeVisible();
   expect(await drop(page)).toBe(true);
@@ -334,6 +333,94 @@ test("images dropped while a screen still waits, or on the analyses, begin the a
   // Whoever hears a screen instead of seeing it is where the images are.
   await expect(page.getByRole("region", { name: "取り込みの一覧" })).toBeFocused();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("画像解析");
+});
+
+for (const run of ["not yet begun", "under way"]) test(`an analysis takes images while it is opened, its detection ${run}`, async ({ page }) => {
+  await signIn(page, SUZUKI, "/workspace/");
+  await dropFolder(page);
+  const runs = /\/v1\/workspaces\/[^/]+\/runs$/;
+  if (run === "not yet begun") await page.route(runs, route => route.request().method() === "POST" ? undefined : route.continue());
+  const asked = page.waitForRequest(request => runs.test(request.url()) && request.method() === "POST");
+  await page.getByRole("button", { name: "追加", exact: true }).click();
+  if (run === "under way") await (await asked).response(); else await asked;
+  const go = await hold(page, "**/v1/workspaces/*/region-fields");
+  await page.reload();
+  await expect(page.getByText("読み込み中…").first()).toBeVisible();
+  expect(await drop(page)).toBe(true);
+  // It says that it has them.
+  await expect(page.getByText("受け取り：2")).toBeVisible();
+  go();
+  await expect(chosen(page)).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "視野一覧" }).getByRole("button", { name: "画像", exact: true })).toBeEnabled();
+  // The run is picked up again, and can be stopped. The list of chosen images outlasts it.
+  const stop = page.getByRole("button", { name: "実行を中止" });
+  await expect(stop).toHaveCount(run === "under way" ? 1 : 0);
+  if (run === "under way") await stop.click();
+  await expect(stop).toHaveCount(0);
+  await expect(page.getByText("受け取り：2")).toHaveCount(1);
+});
+
+test("images dropped while the session is over are named, and an image that did not come is read after the sign-in", async ({ page, context }) => {
+  await signIn(page, SUZUKI, "/workspace/");
+  await expect(page.getByRole("heading", { name: START })).toBeVisible();
+  await context.clearCookies();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const line = page.getByRole("link", { name: "ログイン", exact: true });
+  await expect(line).toBeVisible();
+  await drop(page, TWO_FIELDS);
+  await expect(page.getByText("受け取り：4")).toBeVisible();
+  await expect(page.getByText("視野 0")).toHaveCount(0);
+  const signInAgain = async () => {
+    const [tab] = await Promise.all([context.waitForEvent("page"), line.click()]);
+    await Promise.all([tab.waitForEvent("close"), enter(tab, SUZUKI)]);
+    await page.bringToFront();
+  };
+  await signInAgain();
+  await page.getByRole("region", { name: "取り込みの一覧" }).getByRole("button", { name: "追加", exact: true }).click();
+  const fields = page.getByRole("complementary", { name: "視野一覧" }), shown = (field: string) => page.getByRole("group", { name: new RegExp(`^${field} `) });
+  await expect(fields.getByRole("img")).toHaveCount(2);
+  await expect(shown("A01").first()).toBeVisible();
+  // The session ends before another field is opened: its image does not come.
+  await context.clearCookies();
+  await fields.getByRole("button", { name: /A12/ }).click();
+  await expect(line).toBeVisible();
+  await expect(page.getByText("画像を読み込み中…").first()).toBeVisible();
+  await signInAgain();
+  await expect(shown("A12").first()).toBeVisible();
+  await expect(page.getByText("画像を読み込み中…")).toHaveCount(0);
+});
+
+test("a folder that cannot be read is named as such while an analysis is still being opened", async ({ page }) => {
+  await signIn(page, SUZUKI, "/account/");
+  const go = await hold(page, "**/v1/workspaces/*/region-fields");
+  await page.goto("/workspace/?id=11111111-1111-4111-8111-111111111111");
+  const broken = () => page.evaluate(() => {
+    const event = new DragEvent("drop", { bubbles: true, cancelable: true });
+    const entry = { isDirectory: true, createReader: () => ({ readEntries: (_: unknown, refuse: (error: Error) => void) => refuse(new Error("gone")) }) };
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [], items: [{ kind: "file", getAsFile: () => null, webkitGetAsEntry: () => entry }] } });
+    document.querySelector("header")!.dispatchEvent(event);
+  });
+  const said = page.getByText("フォルダーを読み込めません。もう一度入れてください。");
+  await expect(page.getByText("読み込み中…").first()).toBeVisible();
+  await broken();
+  await expect(said).toBeVisible();
+  go();
+  // The same in an analysis that is open.
+  await page.goto("/workspace/");
+  await dropFolder(page);
+  await broken();
+  await expect(said).toBeVisible();
+});
+
+test("the button leads to where the sign-in was opened for, or it cannot be pressed yet", async ({ page }) => {
+  // The page as it is before its programs run.
+  await page.route("**/_next/static/chunks/**", route => route.abort());
+  await page.goto("/login/?next=%2Fworkspace%2F");
+  await expect(page.getByText("Google でログイン")).toBeVisible();
+  await expect(button(page)).toHaveCount(0);
+  await page.unroute("**/_next/static/chunks/**");
+  await page.reload();
+  await expect(button(page)).toHaveAttribute("href", /next=%2Fworkspace%2F$/);
 });
 
 test("the analysis screen that cannot be fetched keeps the images, and opens with them once the connection is back", async ({ page }) => {
@@ -398,6 +485,7 @@ test("a sign-in over another one ends the session before it, also when both were
   const opens = async (value: string) => (await fetch(new URL("/v1/auth/web/me", page.url()), { headers: { cookie: `__Host-cytellect-session=${value}` } })).status;
   const other = await context.newPage();
   for (const tab of [page, other]) {
+    await tab.bringToFront();
     await tab.goto("/login/?next=%2Faccount%2F");
     await button(tab).click();
     await expect(tab.getByRole("link", { name: YAMADA })).toBeVisible();
