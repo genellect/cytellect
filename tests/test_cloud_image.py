@@ -113,7 +113,7 @@ def test_its_settings_are_public_and_no_key_has_a_place_there(described):
 
 
 CONTENT = """
-import importlib.metadata, importlib.util, json, os, pathlib, shutil
+import importlib.metadata, importlib.util, json, os, pathlib, re, shutil
 import cytellect_api.app, numpy, psycopg, sqlalchemy
 
 def compiled(module):
@@ -132,6 +132,8 @@ print(json.dumps({
                      if not os.path.exists(importlib.util.cache_from_source(path))],
     "notes": [str(file) for package in importlib.metadata.distributions() for file in package.files
               if file.name in ("uv_cache.json", "direct_url.json", "INSTALLER")],
+    "libraries": sorted({file.name for package in importlib.metadata.distributions() for file in package.files if ".libs/" in str(file)}),
+    "texts": sorted({text for text in re.findall(r"; its text: (/\\S+)", open("/app/THIRD_PARTY_NOTICES.txt").read()) if os.path.isfile(text)}),
     "driver": psycopg.pq.__impl__,
     "authorities": open("/etc/ssl/certs/ca-certificates.crt").read().count("BEGIN CERTIFICATE"),
     "notices": open("/app/THIRD_PARTY_NOTICES.txt").read(),
@@ -167,10 +169,26 @@ def test_its_notices_name_everything_in_it(content, commit):
     """docs/oss.md: with the license and the place of the source."""
     packages = content["notices"].split("Python packages\n")[1].split("Debian packages\n")[0]
     assert dict(re.findall(r"^- (\S+) (\S+)$", packages, re.MULTILINE)) == content["packages"]
-    assert packages.count("  License: ") == packages.count("  Source: https://") == len(content["packages"])
+    for line in (r"^  License: ", r"^  Source: https://"):
+        assert len(re.findall(line, packages, re.MULTILINE)) == len(content["packages"])
     assert f"/tree/{commit}\n" in content["notices"] and "LGPL-3.0-only" in packages
     debian = docker("run", "--rm", *CONTAINER, "--entrypoint", "dpkg-query", IMAGE, "-W", "-f", "- ${Package} ${Version}\\n")
     assert len(debian.splitlines()) > 50 and set(debian.splitlines()) <= set(content["notices"].splitlines())
+
+
+def test_its_notices_name_the_libraries_inside_the_packages_and_what_others_made_in_ours(content):
+    notices = content["notices"]
+    assert len(content["libraries"]) > 50 and all(f"\n    {name}\n" in notices for name in content["libraries"])
+    # The source of exactly this build of each library whose license asks for it.
+    asking = [name for name in content["libraries"] if re.match("lib(crypt|keyutils|quadmath)-", name)]
+    places = [notices.split(f"\n    {name}\n")[1].split("\n    lib")[0] for name in asking]
+    assert len(asking) >= 5 and all("      Source: https://" in place for place in places)
+    # Their texts, where the packages bring none: of Debian's packages in the image, or in the list itself.
+    texts = set(re.findall(r"; its text: (\S+)", notices))
+    assert {text for text in texts if text.startswith("/")} == set(content["texts"])
+    assert all(f"\n{text}\n\n" in notices.split("\nLicense texts\n")[1] for text in texts - set(content["texts"]))
+    ours = notices.split("\n- cytellect ")[1].split("\n- ")[0]
+    assert ours.count("      License: OFL-1.1") >= 2 and "BBBC013-A01-draq.tif\n      License: CC-BY-3.0" in ours
 
 
 def test_no_secret_is_in_what_anyone_can_download(tmp_path, monkeypatch):

@@ -149,7 +149,7 @@
 
 **変えるもの**
 - `infra/Dockerfile.python`：新しい段 `cloud-api` と、それに試験が使う部品と `tests/`、`fixtures/public/`、`scripts/cloud_measure.py` を足した段 `cloud-check`（本物の DB での試験と、東京からの測定に使う。K2-3、M1-1）。
-- `scripts/image_notices.py`（新規）：イメージの中身の版、ライセンス、ソースの場所を、組み立ての中で書き出す。ライセンスの読み方は `scripts/corresponding_source.py` と共有する。
+- `scripts/image_notices.py`、`scripts/image_licenses/`（新規）：イメージの中身の版、ライセンス、ソースの場所を、組み立ての中で書き出す。ライセンスの読み方は `scripts/corresponding_source.py` と共有する。フォルダーには、配布元が付けていないライセンスの本文を置く。
 - `api/cli.py`：`CYTELLECT_RUNTIME` が `cloud` の時だけ、ほかの何よりも先に `api/cloud/start.py` の `prepare()` を呼ぶ。`serve` に、`cloud` の時だけの引数を足す。
 - `api/cloud/start.py`（新規）：秘密の値の読み込み。W22 が、ここに記録の設定を足す。
 - `api/cloud/cli.py`（K2-2 が作る）：`check` を足す。
@@ -176,7 +176,7 @@
 - 同じコミットからは、いつ組み立てても同じファイルになる。ファイルの時刻もそろえると、digest まで同じになる（組み立て方は [W20-2](#w20-2-検証環境への自動の反映)）。時刻を書き残す所（`uv` の導入の記録、コンパイルしたファイル、利用者の行）は、書かないか、時刻によらない形にしてある。
 - 動かすファイルは、どれも利用者 10001 には書き換えられない。書くのは `/tmp` だけ。
 - 本番の DB の住所は、イメージの `/etc/ssl/certs/ca-certificates.crt` を指す（K7）。土台のイメージに入っている。
-- 公開するイメージなので、中身のそれぞれに、版、ライセンス、その版のソースの場所を `THIRD_PARTY_NOTICES.txt` に書く（[docs/oss.md](../../oss.md)）。`psycopg` は LGPL。ライセンスの本文がない部品と、ソースの提供が要るのに場所が分からない部品があれば、組み立てが止まる。
+- 公開するイメージなので、中身のそれぞれに、版、ライセンス、その版のソースの場所を `THIRD_PARTY_NOTICES.txt` に書く（[docs/oss.md](../../oss.md)）。Python のパッケージが中に持つ C のライブラリと、`cytellect_analysis` の中にある書体と公開画像も書く。`psycopg` は LGPL。ライセンスの本文がない部品と、ソースの提供が要るのに場所が分からない部品があれば、組み立てが止まる。
 
 コマンド。`cloud` の時は、どのコマンドも最初に `prepare()` を通る。順番は、記録の設定（W22 の後）、秘密の値の読み込み、K7 の必須の値の確認（`config.check_cloud_settings()`）。`cli.py` の `main()` の中で呼ぶ。`main()` は、足りない設定の名前だけを 1 行で出し、終了コード 2 で終わる（K7）。
 
