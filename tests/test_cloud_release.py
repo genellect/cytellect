@@ -26,6 +26,8 @@ GIVEN = {"CLOUD_APP_ORIGIN": "https://app.example", "CLOUD_IMAGE": "registry.exa
 # The public key is the example of RFC 8037.
 IDENTITY_KEYS = '{"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "example", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}]}'
 ADDRESS = "postgresql+psycopg://service:a-password@db.invalid/cytellect"
+STORAGE = {"CYTELLECT_OBJECT_ENDPOINT": "https://storage.example", "CYTELLECT_OBJECT_BUCKET": "bucket-1",
+           "CYTELLECT_OBJECT_ACCESS_KEY_ID": "an-id", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY": "a-password"}
 SAFE = {"staging": "?sslmode=require", "production": "?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt"}
 # What the service needs in one environment alone, or runs without.
 STAGING_ALONE = {"CYTELLECT_RETENTION_SECONDS"}
@@ -46,7 +48,7 @@ def task(document):
 def settings_of(document, address):
     """The environment variables of its container, where the database is at `address`: what the file says, and the keys as one
     text for each store."""
-    stores = {"cytellect-api": {"CYTELLECT_DATABASE_URL": address, "CYTELLECT_IDENTITY_KEYS": IDENTITY_KEYS},
+    stores = {"cytellect-api": {"CYTELLECT_DATABASE_URL": address, "CYTELLECT_IDENTITY_KEYS": IDENTITY_KEYS, **STORAGE},
               "cytellect-jobs": {"CYTELLECT_DATABASE_DIRECT_URL": address}}
     assert {store: set(kept) for store, kept in stores.items()} == {store: set(names) for store, names in cloud_release.SECRETS.items()}
     [container] = task(document)["containers"]
@@ -100,6 +102,7 @@ def test_the_service_starts_with_what_the_files_give(name, environment, policy):
         assert options.enabled() == options.PATHS  # contracts.md §1: the Web service calculates in all of the new ways.
     assert (settings.runtime, settings.environment, settings.app_origin) == ("cloud", environment, "https://app.example")
     assert settings.database_url == address and settings.retention_policy == policy
+    assert (settings.object_endpoint, settings.object_bucket) == ("https://storage.example", "bucket-1")
 
 
 def test_the_jobs_run_with_the_settings_of_the_api():
@@ -257,10 +260,16 @@ def test_no_file_names_an_account_or_an_address():
     assert found == [] and sorted(path.name for path in FILES["api"].parent.iterdir()) == ["api.json", "migrate.json", "nightly.json"]
 
 
-def test_every_key_is_in_the_table_of_the_runbook():
-    """Where it is kept and how it is changed (docs/drafts/cloud-migration/runbooks.md §4)."""
+def test_everything_in_the_stores_is_in_the_runbook():
+    """The keys in its table, with how each is changed, and the values that are no keys in the line below it
+    (docs/drafts/cloud-migration/runbooks.md §4)."""
     text = (ROOT / "docs/drafts/cloud-migration/runbooks.md").read_text(encoding="utf-8")
-    rows = [row.split("|") for row in text.split("\n## 4. ")[1].split("\n## ")[0].splitlines() if row.startswith("| `")]
+    section = text.split("\n## 4. ")[1].split("\n## ")[0].splitlines()
+    rows = [row.split("|") for row in section if row.startswith("| `")]
     kept = {(name, store) for cells in rows for name in re.findall(r"`(\w+)`", cells[1]) for store in re.findall(r"`([\w-]+)`", cells[2])}
     assert len(rows) > 10
+    [others] = [line for line in section if line.startswith("鍵ではないが、同じ入れ物に置く値：")]
+    for part in others.split("：", 1)[1].split("。"):
+        if store := re.match(r"`([\w-]+)` に ", part):
+            kept |= {(name, store[1]) for name in re.findall(r"`(CYTELLECT_\w+)`", part)}
     assert {(name, store) for store, names in cloud_release.SECRETS.items() for name in names} <= kept

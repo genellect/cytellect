@@ -8,6 +8,7 @@ import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -161,6 +162,8 @@ def test_a_folder_and_a_work_place_need_not_exist(store):
     assert store.files.folder("runs/a/output", ("result.json", "absent.json")) == store.safe_path("runs/a/output")
     assert store.files.folder("runs/b/output", ()) == store.safe_path("runs/b/output")
     assert store.files.work("engine-cache", "x") == store.safe_path("engine-cache", "x")
+    # What an import keeps of its own lies here on a PC, and goes with the workspace.
+    assert store.files.work("workspaces", "w", "imports", "i") == store.root / "workspaces/w/imports/i"
     for ask in (lambda: store.files.folder("../outside", ()), lambda: store.files.work("..", "outside")):
         with pytest.raises(ValueError, match="^invalid_storage_path$"):
             ask()
@@ -233,6 +236,11 @@ def test_what_fails_because_the_workspace_was_deleted_says_so(store, error):
     with pytest.raises(asyncio.CancelledError), store.files.draft("w", "fields", "other"):
         store.files.delete_workspace("w", ())
         raise asyncio.CancelledError
+
+
+def test_the_space_that_is_left_is_that_of_the_data_folder(store, monkeypatch):
+    monkeypatch.setattr("cytellect_api.files.shutil.disk_usage", lambda folder: SimpleNamespace(free=12) if folder == store.root else None)
+    assert store.files.free() == 12
 
 
 def test_a_draft_takes_no_place_that_is_taken(store):

@@ -47,7 +47,7 @@ def finish_analysis(app, settings):
     return read_json(output / "measurements.json")
 
 
-def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw"):
+def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recipes=({}, {}), pixels=None):
     client, app, settings = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", json={"title": "cohort"}, headers=HEADERS).json()["id"]
     sources, originals, metadata = [], {}, {}
@@ -60,11 +60,12 @@ def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw"):
             upload = client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS,
                 data={"specification": json.dumps({"version": "1.1.0", "channels": [{
                     "channel_id": "ch1", "label": "DAPI", "stain": "DAPI", "identity_source": "filename"}]})},
-                files={"ch0": ("fixture.tif", tiff_bytes(np.arange(144, dtype=np.uint16).reshape(12, 12)), "image/tiff")})
+                files={"ch0": ("fixture.tif", tiff_bytes(np.arange(144, dtype=np.uint16).reshape(12, 12) if pixels is None else pixels), "image/tiff")})
             assert upload.status_code == 201, upload.text
             fid = upload.json()["id"]
             request = {"field_ids": [fid], "recipe": {"version": "1.2.0", "region_set_id": "nuclei", "label": "Nuclei",
-                "source": "stardist_nuclear", "defining_channel_id": "ch1", "nuclear_role_source": "recorded_stain"}}
+                "source": "stardist_nuclear", "defining_channel_id": "ch1", "nuclear_role_source": "recorded_stain",
+                **recipes[index]}}
         else:
             fid = make_field(client, wid).json()["id"]
             request = region_request(fid)

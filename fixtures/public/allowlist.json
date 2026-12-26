@@ -1820,5 +1820,80 @@
     "source": "https://bbbc.broadinstitute.org/BBBC013 ; https://bbbc.broadinstitute.org/BBBC039 ; https://github.com/broadinstitute/cellpainting-gallery ; https://zenodo.org/records/6643470 ; https://zenodo.org/records/6643490",
     "license": "CC-BY-3.0 ; CC-BY-4.0 ; CC0-1.0",
     "note": "Outlines Cytellect detected on these public images (scripts/baseline.py); the adjacent manifest.json lists the fields and the SHA-256 of every image"
+  },
+  "fixtures/public/nuclear-size/chromocentres-48h.tif": {
+    "sha256": "7f0831f84ac6b2883f7cee3f46dcc33f5f224ec4e9ca1042bed16a2f5fc636ee",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1495 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/chromocentres-24h.tif": {
+    "sha256": "0358b55f1f2348897914f240e452f08d23d1173ce3dd9aa741f0af1809379ef0",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1495 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/organoid.tif": {
+    "sha256": "065733f47fb9a17fc6b8820759d651324af1c445846be2df76beaa84b02d9153",
+    "source": "https://zenodo.org/records/17587777 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/wide-nucleus.tif": {
+    "sha256": "175e5320d5a8cf33e9859bb386e7ce09cd5085d9a6bbd6830d4566d1a8f9bcfe",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/wide-nuclei.tif": {
+    "sha256": "3a02865618c36bd4f0e1c0d8f9529ccfff54e8f87aa7c7c9bd8326fbd823fde4",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/one-small-nucleus.tif": {
+    "sha256": "600ddcc8b4c29b84516585436744759de6534fdf8e8387caed269827b087c471",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/detections.npz": {
+    "sha256": "8906f9ef43f30aed507dd814fb494405e96585ec41be1f2b6d306bd83facfa8c",
+    "source": "Outlines that Fiji/StarDist found in the adjacent crops, and those that S-BSST265 publishes; adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/noisy-plane-12.tif": {
+    "sha256": "615b64003ffe86cafb049ac4d6b8e321790e01ea5be12572bb901ff949054912",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/noisy-plane-10.tif": {
+    "sha256": "3e7859b90bbccae98e834e24cf95f5bfede512403c50505a14ad60ec213cca92",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/empty-plane-6.tif": {
+    "sha256": "d5a3e8359a261b016dca511718fae6b887ba3340b84aaebf31dca5cd27c0af42",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/touching-wide-nuclei.tif": {
+    "sha256": "1804cec3561532dbeb0132c02cea42aebbb698aac7977d0c283d22eed784540f",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/empty-plane-3.tif": {
+    "sha256": "e0c9aa65dbc39fa44477e950c0cb809fd9f903c039e9322dc31ca1cbe7e673bb",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/embryo.tif": {
+    "sha256": "c9f25b5e39e65cc970aed513241430b7ceb3e260923046910e3885e1cf7dfecb",
+    "source": "https://bbbc.broadinstitute.org/BBBC038 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/very-wide-nucleus.tif": {
+    "sha256": "2114139eb02d9d6089968e220c9507a2fb665f104dd92dda6921949cc635ea86",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/glow-without-nuclei.tif": {
+    "sha256": "273ac2346a0e665af7dd1b701b9d5b261022ff4cca29301f3e71de82d3afd5c7",
+    "source": "https://idr.openmicroscopy.org/search/?query=Name:idr0010 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
   }
 }
