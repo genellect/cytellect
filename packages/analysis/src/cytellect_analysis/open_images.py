@@ -2104,7 +2104,7 @@ class _Tiff(ImageFile):
         used = {str(self._file_of(one)) for one in series.pages if one is not None} if self.files else set()
         picture = replace(record, name=record.name or name, dtype=np.dtype(series.dtype), beside=beside, files=tuple(sorted(used)))
         sizes["S"], samples, colours, shown = _colours(page, sizes.get("S", 1), read, None if self._file.is_imagej else look)
-        picture = replace(picture, inverted=_shows_dark(page), dtype=np.dtype(np.uint8) if colours and page.photometric == TABLE else picture.dtype)
+        picture = replace(picture, inverted=shown is read and _shows_dark(page), dtype=np.dtype(np.uint8) if colours and page.photometric == TABLE else picture.dtype)
         written = (self._file.imagej_metadata or {}) if self._file.is_imagej else {}
         if picture.dtype == np.uint16 and [written.get(name) for name in ("cf", "c0", "c1")] == [0, -32768, 1]:
             shown, picture = partial(_signed, shown), replace(picture, dtype=np.dtype(np.int16))
@@ -2205,9 +2205,11 @@ def _colours(page: Any, count: int, read: Read, look: Callable[[], np.ndarray] |
     used = tuple(index for index in range(count) if index < own or extra[index - own] not in (1, 2))  # 1 and 2: how much of the pixel shows
     if kind == TABLE and count == 1 and page.colormap is not None and look is not None:
         table = np.asarray(page.colormap).T
-        table = (table // 257 if table.max() > 255 else table).astype(np.uint8)
+        table = (table >> 8 if table.max() > 255 else table).astype(np.uint8)  # some write 256 times the colour, some 257 times
         if _are_names(look, table):
             return 3, (0, 1, 2), True, lambda at: table[read(at)]
+        if _are_greys(look, table):
+            return 1, (0,), False, lambda at: table[read(at), 0]
     if kind == INKS and own == 4:
         return 3, (0, 1, 2), True, lambda at: _printed(read(at))
     if own == 3 and (page.compression == JPEG2000_LUMINANCE or kind == LUMINANCE and page.compression not in JPEG):
@@ -2257,11 +2259,16 @@ def _are_names(look: Callable[[], np.ndarray], table: np.ndarray) -> bool:
     pixels of the picture lie between. In doubt the numbers stay what they are: with real measured pictures and any table the
     colours came to 0.9 of the numbers at least, and with 40 of 45 photographs to less than 0.8."""
     size, numbers = len(table), np.zeros(0)
-    if _is_scale(table) or size > 256:
-        return False
+    # Red, green and blue in six steps each are the colours that all browsers had, and show no measurement.
+    if size <= 256 and not (table % 51).any() and len(np.unique(table, axis=0)) == 216:
+        return True
     with _tolerant():
-        numbers = np.squeeze(look())
+        numbers = np.squeeze(look()) if size <= 256 else numbers
     if numbers.ndim != 2 or numbers.max() >= size:
+        return False
+    if (table.min(axis=1) != table.max(axis=1)).any() and _is_made_for(int(numbers.max()), table):
+        return True
+    if _is_scale(table):
         return False
     step = max(1, numbers.size // 2_000_000)
     rows, columns, pairs = numbers[::step].astype(np.intp), numbers[:, ::step].astype(np.intp), np.zeros((size, size))
@@ -2280,6 +2287,25 @@ def _are_names(look: Callable[[], np.ndarray], table: np.ndarray) -> bool:
             found += float(pairs[number] @ (np.cumsum(share) - share / 2)[place])
         return found
     return between(np.abs(colours[:, None] - colours).sum(axis=-1)) < 0.8 * between(np.abs(names[:, None] - names))
+
+
+def _is_made_for(largest: int, table: np.ndarray) -> bool:
+    """Whether a table was made for one picture, by a program that keeps only the colours that occur in it. One that shows what was
+    measured is as long as the numbers can be, and goes on behind the largest of them."""
+    return len(table) < 256 or largest < 254 and not table[largest + 1:].any()
+
+
+def _are_greys(look: Callable[[], np.ndarray], table: np.ndarray) -> bool:
+    """Whether the numbers of a picture are the names of the greys in a table that was made for it (``_is_made_for``), or that has all
+    of them in an order of its own. One of full length that runs down shows large values as dark."""
+    greys, numbers = table[:, 0].astype(np.int64), np.zeros(0, np.int64)
+    if (table.min(axis=1) != table.max(axis=1)).any() or not 1 < len(table) <= 256 or len(table) == 256 and (np.diff(greys) <= 0).all():
+        return False
+    with _tolerant():
+        numbers = np.unique(look()).astype(np.int64)
+    if not len(numbers) or numbers[-1] >= len(table) or len(np.unique(greys[numbers])) < len(numbers):
+        return False
+    return len(np.unique(greys)) == 256 or _is_made_for(int(numbers[-1]), table)
 
 
 def _is_scale(table: np.ndarray) -> bool:
@@ -2375,6 +2401,8 @@ class _Raster(ImageFile):
             table[:len(given)] = given
             if _are_names(lambda: np.asarray(self._image), given):
                 return "RGB"
+            if _are_greys(lambda: np.asarray(self._image), given) and all(self._is_grey(number) for number in range(frames)):
+                return "L"
             if frames > 1:  # of a film it gives the frames behind the first one only as they look
                 import imagecodecs
                 self._known = imagecodecs.gif_decode(source.read_bytes() if isinstance(source, Path) else source.getvalue(), asrgb=False)
@@ -2387,6 +2415,11 @@ class _Raster(ImageFile):
         if mode in ("I", "F") or mode.startswith("I;"):
             return None
         return "L" if mode in ("L", "LA", "1") else "RGB"
+
+    def _is_grey(self, number: int) -> bool:
+        self._image.seek(number)
+        seen = np.asarray(self._image.convert("RGB"))
+        return bool((seen[..., :1] == seen).all())
 
     def _read(self, at: dict[str, int]) -> np.ndarray:
         from PIL import ImageOps

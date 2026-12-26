@@ -26,6 +26,7 @@ from cytellect_analysis.reading_contracts import ReadingChoice
 from PIL import Image
 from test_open_images import (  # noqa: F401 (the fixtures work by their names)
     FORMATS,
+    RNG,
     described,
     every_plane,
     fluoview,
@@ -821,6 +822,48 @@ def test_colours_that_are_written_as_luminance(tmp_path, shared, form):
         picture = file.pictures[0]
         planes = every_plane(file, picture)[:, 0, 0]
         assert picture.colours and np.abs(planes - right).max() <= 1 and planes.dtype == np.uint8
+
+
+@pytest.mark.parametrize("levels", [(0, 10, 200), range(60, 188), range(200, 3, -2), (200, 7, 90, 13)], ids=["three", "60 to 187", "from bright to dark", "in no order"])
+@pytest.mark.parametrize("kind", ["GIF", "PNG", "TIFF"])
+def test_greys_that_a_file_only_counts_are_the_values(tmp_path, kind, levels):
+    """Many programs keep a table of only those greys that occur, and write for each pixel where in it the grey stands."""
+    numbers_, table = RNG.integers(0, len(levels), (50, 60)).astype(np.uint8), np.array(levels, np.uint8)
+    numbers_[0, :min(len(levels), 60)], numbers_[1, 0] = range(min(len(levels), 60)), len(levels) - 1
+    picture = Image.fromarray(numbers_)
+    picture.putpalette(np.repeat(table, 3).tobytes())
+    picture.save(path := tmp_path / f"a.{kind.lower()}", **({"optimize": False} if kind == "GIF" else {}))
+    with open_images(path) as file:
+        first = file.pictures[0]
+        assert sizes(first) == (1, 1, 1, 50, 60)
+        # The table of a TIFF always has its full length. One that runs down may be there to show large values as dark: that is said.
+        doubt = kind == "TIFF" and levels[0] > levels[1] > levels[-1]
+        assert np.array_equal(file.plane(first), numbers_ if doubt else table[numbers_]) and first.inverted is doubt
+
+
+@pytest.mark.parametrize("kind", ["PNG", "TIFF"])
+@pytest.mark.parametrize("form", ["more contrast", "a curve", "large values are dark", "large values are dark, and more contrast"])
+def test_a_table_of_greys_that_shows_measured_values_leaves_them(tmp_path, kind, form):
+    """It is as long as the numbers can be, whatever the largest one is."""
+    steps = np.arange(256)
+    table = {"more contrast": np.clip(steps * 3 - 40, 0, 255), "a curve": 255 * (steps / 255) ** .5, "large values are dark": 255 - steps,
+             "large values are dark, and more contrast": np.clip(255 - steps * 2, 0, 255)}[form].astype(np.uint8)
+    values = numbers(50, 60, kind=np.uint8, top=140)
+    picture = Image.fromarray(values)
+    picture.putpalette(np.repeat(table, 3).tobytes())
+    picture.save(path := tmp_path / f"a.{kind.lower()}")
+    with open_images(path) as file:
+        assert np.array_equal(file.plane(file.pictures[0]), values)
+
+
+@pytest.mark.parametrize("kind", ["GIF", "PNG", "TIFF"])
+def test_the_fixed_colours_of_the_web_are_colours(tmp_path, kind):
+    """The numbers of these 216 say nothing about how bright they are."""
+    levels = np.array([(red, green, blue) for red in range(0, 256, 51) for green in range(0, 256, 51) for blue in range(0, 256, 51)], np.uint8)
+    seen = levels[(np.add.outer(np.arange(60) * 5, np.arange(70) * 3) % 216).astype(np.uint8)]
+    Image.fromarray(seen).convert("P", palette=Image.Palette.WEB, dither=Image.Dither.NONE).save(path := tmp_path / f"a.{kind.lower()}")
+    with open_images(path) as file:
+        assert file.pictures[0].colours and np.array_equal(np.moveaxis(every_plane(file, file.pictures[0])[:, 0, 0], 0, -1), seen)
 
 
 @pytest.mark.parametrize(("kind", "most", "colours"), [(5, 4095, False), (2, 4095, False), (6, 65535, True), (3, 1000, True), (5, 100, False)])
