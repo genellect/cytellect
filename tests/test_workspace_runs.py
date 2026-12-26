@@ -794,6 +794,11 @@ def test_earlier_runs_are_read_as_far_back_as_a_step_asks_and_as_its_field_goes(
         assert asked() == ["cancelled", "adopted", "first", "oldest"]
         assert [step["revision_id"] for step in finished("a", "nuclei")] == ["newest-a", "cancelled-a", "first-a", "oldest-a"]
         assert not list(finished("a", "nucleoli")) and asked() == []
+        # A search that waits while another one reads on finds what that one read.
+        finished = _earlier_steps(conn, run)
+        waiting = finished("a", "nuclei")
+        assert [next(waiting), *finished("a", "nuclei")][1:] == [*finished("a", "nuclei")] and len(list(waiting)) == 3
+        read.clear()
     # The next pass reads none of them again.
     with store.read() as conn:
         assert len(list(_earlier_steps(conn, run)("a", "nuclei"))) == 4 and asked() == []
@@ -857,10 +862,10 @@ class Growing:
             self.name(width)
 
     def name(self, width, dapi="DAPI"):
-        """Saves the stains of one image."""
+        """Saves the stains of one image. None: no colour is said to show the nuclei."""
         channels = {row["id"]: row for row in self.ask("GET", "region-fields")}[self.fields[width]]["image_info"]["channels"]
         entries = [{"channel_id": channel["channel_id"], "stain": stain, "role": role}
-                   for channel, stain, role in zip(channels, (dapi, "NPM1"), ("nuclear", "measure"), strict=True)]
+                   for channel, stain, role in zip(channels, (dapi or "DAPI", "NPM1"), ("nuclear" if dapi else "measure", "measure"), strict=True)]
         self.ask("PUT", "channel-assignments", {"version": self.ask("GET", "channel-assignments")["version"],
                                                 "field_ids": [self.fields[width]], "assignments": entries})
 
@@ -935,24 +940,48 @@ def test_an_image_that_arrives_leaves_the_candidates_of_the_others_adoptable(gro
     assert growing.adopted() == {2, 3, 4} and growing.detected == [2, 3, 4]
 
 
-def test_a_trial_on_one_image_does_not_come_back_after_the_run_of_all(growing):
-    """One image is tried, then all are run with the same conditions and adopted, and the stains of another one are corrected. The
-    run of all is no longer current, and the older trial must not take the place of what was adopted."""
-    growing.add(2)
-    trial = growing.start(2)
-    growing.finish()
-    assert growing.current()[1] == trial
-    growing.add(3)
-    every = growing.start(2, 3)
-    growing.finish()
-    growing.ask("POST", f"runs/{every}/accept")
-    assert growing.current()[1] == every
-    growing.name(3, dapi="Hoechst")
-    assert growing.current()[1] is None
-    # A run of the corrected image alone is the newest of its image; the trial still is not one of image 2.
-    again = growing.start(3)
-    growing.finish()
-    assert growing.current()[1] == again
+ADD, RUN, BEGIN, CANCEL, ADOPT, NAME = "add", "run", "begin", "cancel", "adopt", "name"
+
+
+@pytest.mark.parametrize(("history", "shown"), [
+    pytest.param([(ADD, 2), (RUN, 2)], 1, id="tried on one image"),
+    pytest.param([(ADD, 2, 3), (RUN, 2), (RUN, 2, 3), (ADOPT, 2)], 2, id="then all are run and adopted"),
+    # An older trial must not take the place of what was adopted, whatever was tried or renamed after it.
+    pytest.param([(ADD, 2, 3), (RUN, 2), (RUN, 2, 3), (ADOPT, 2), (NAME, 3, "Hoechst")], None, id="a stain is corrected"),
+    pytest.param([(ADD, 2, 3), (RUN, 2), (RUN, 2, 3), (ADOPT, 2), (NAME, 3, "Hoechst"), (RUN, 3)], 3, id="and its image is run again"),
+    pytest.param([(ADD, 2, 3), (RUN, 2), (RUN, 2, 3), (ADOPT, 2), (RUN, 3), (NAME, 3, "Hoechst")], None, id="a stain is corrected after a trial"),
+    pytest.param([(ADD, 2, 3), (RUN, 2), (RUN, 2, 3), (ADOPT, 2), (NAME, 3, "Hoechst"), (RUN, 3), (NAME, 3, "DAPI")], None, id="a stain is set back"),
+    pytest.param([(ADD, 2, 3, 4), (RUN, 2, 3), (RUN, 3, 4), (ADOPT, 2), (NAME, 4, "Hoechst")], None, id="one image was adopted from a newer run"),
+    # Candidates that wait stay, whatever became of a newer run of their images.
+    pytest.param([(ADD, 2, 3), (RUN, 2, 3), (ADD, 4), (BEGIN, 2, 3, 4), (CANCEL, 2), (NAME, 4, "Hoechst")], 1, id="the newer run was cancelled"),
+    pytest.param([(ADD, 2, 3), (RUN, 2, 3), (ADD, 4), (BEGIN, 2, 3, 4), (NAME, 4, "Hoechst")], 1, id="the newer run goes on"),
+    pytest.param([(ADD, 2, 3), (RUN, 2, 3), (ADD, 4), (NAME, 4, None), (RUN, 2, 3, 4), (NAME, 4, "DAPI")], 1, id="the newer run failed"),
+    pytest.param([(ADD, 2, 3, 4), (RUN, 2, 3), (RUN, 3, 4), (NAME, 4, "Hoechst")], 1, id="the newer run shares one image"),
+    # What was stopped or failed can never be adopted: it does not stand in front of what still can, nor alone.
+    pytest.param([(ADD, 2, 3), (BEGIN, 2, 3), (CANCEL, 1), (ADD, 4), (RUN, 2, 3, 4), (NAME, 4, "Hoechst")], None, id="the older run was stopped"),
+    pytest.param([(ADD, 2), (RUN, 2), (ADD, 3), (NAME, 3, None), (RUN, 2, 3), (ADD, 4), (RUN, 2, 4), (NAME, 4, "Hoechst")], 1, id="the run between them failed"),
+    pytest.param([(ADD, 2, 3), (RUN, 2), (RUN, 3), (NAME, 3, "Hoechst")], 1, id="the newer run is of another image"),
+    pytest.param([(ADD, 2, 3), (RUN, 2), (ADOPT, 1), (RUN, 3), (NAME, 3, "Hoechst")], 1, id="the newer run is of another image than what was adopted"),
+    pytest.param([(ADD, 2, 3), (RUN, 2, 3), (NAME, 3, "Hoechst"), (RUN, 3), (NAME, 3, "DAPI")], 1, id="the newer run tried another name"),
+])
+def test_the_run_that_the_screen_opens_with(growing, history, shown):
+    """The runs are counted from 1; None: no results wait, and the screen shows what was adopted. Those that wait can be adopted."""
+    runs = []
+    for act, *values in history:
+        if act in (RUN, BEGIN):
+            runs.append(growing.start(*values))
+            if act == RUN:
+                growing.finish()
+            else:
+                advance_workspace_runs(growing.app.state.store, growing.settings)
+        elif act in (CANCEL, ADOPT):
+            growing.ask("POST", f"runs/{runs[values[0] - 1]}/{'cancel' if act == CANCEL else 'accept'}")
+        else:
+            getattr(growing, act)(*values)
+    current = growing.current()[1]
+    assert current == (runs[shown - 1] if shown else None)
+    if shown and (ADOPT, shown) not in history:
+        growing.ask("POST", f"runs/{current}/accept")
 
 
 def test_a_run_goes_on_while_an_image_arrives(growing, monkeypatch):

@@ -301,6 +301,10 @@ def test_the_api_counts_the_bodies_of_its_requests(tmp_path):
     too_large = client.post("/v1/workspaces", headers=HEADERS, content=b" " * (BODY_LIMIT + 1))
     assert (too_large.status_code, too_large.json()) == (413, {"detail": "request_body_limit"})
     assert client.post("/v1/workspaces", headers=HEADERS, json={"title": "a" * 100}).status_code == 201
+    # Six records for each of 50,000 images are read (docs/requirements.md, I07), and refused here for what they say.
+    for records, answer in ((300_000, (422, {"detail": "invalid_request_parameters"})), (500_001, (413, {"detail": "request_body_limit"}))):
+        many = client.post("/v1/workspaces", headers=HEADERS, content=json.dumps([{}] * records))
+        assert (many.status_code, many.json()) == answer
     client.cookies.clear()
     unknown = client.post("/v1/invitations/redeem", headers=HEADERS, json={"token": "a" * SIGNED_OUT_BODY_LIMIT})
     assert (unknown.status_code, unknown.json()) == (401, {"detail": "session_required"})
