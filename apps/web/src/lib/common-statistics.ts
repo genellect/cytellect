@@ -34,6 +34,7 @@ export const commonWarnings:Record<string,string>={
  selected_regions_have_saturated_pixels:"明るさが上限に達した領域を含みます。その領域の値は、実際より低く出ています。",
  saturation_of_selected_regions_unknown:"計算で作られた画像を含みます。明るさが上限に達した領域があるかどうかは、分かりません。",
  channel_gate_saturation_unknown:"判定に使ったチャンネルの明るさが上限に達したかどうかは、分かりません。",
+ ...Object.fromEntries(["gfp_gate_value_types_differ","channel_gate_value_types_differ"].map(code=>[code,"陽性を決めるしきい値を、数値の種類が違う画像（16 ビットと小数など）に当てています。明るさの目盛りが違うと、陽性と陰性が正しく分かれません。対照の視野には、測る画像と同じ種類のファイルを選んでください。"])),
  channel_gate_saturated_nuclei_present:"判定に使ったチャンネルに、飽和画素を含む核があります。線形範囲を確認してください。",
  channel_gate_selection_and_outcome_share_channel:"選別と同じチャンネルの輝度を、選別した核で比較しています。値がしきい値で区切られているため、陽性と陰性の差は独立した結果ではありません。",
  association_does_not_establish_causation_no_regression_or_batch_adjustment:"相関は因果関係を示しません。回帰分析・バッチ補正は行っていません。",

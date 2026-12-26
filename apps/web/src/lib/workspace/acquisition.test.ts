@@ -20,6 +20,8 @@ describe("what the files record, in words (genellect/cytellect#337)", () => {
     // Without separate runs no p value was expected: only the fact is said.
     // The reason stands whatever was chosen about the runs: the choice is not offered then.
     expect(withheldText(["acquisition_settings_differ"])).toBe("撮影設定が違うため、p 値なし");
+    expect(withheldText(["acquisition_value_types_differ"])).toBe("画像の数値の種類が違うため、p 値なし");
+    expect(resultAcquisition({settings: settings(), test_withheld: ["acquisition_value_types_differ"]}, where).alerts).toEqual(["数値の種類が違う画像（16 ビットと小数など）があります。明るさの目盛りが同じとは限りません。p 値は出しません。"]);
     expect(resultAcquisition({settings: settings(), test_withheld: ["acquisition_dates_disjoint"]}, where).alerts[0]).toContain("撮影日が 1 日も重なりません");
     // A result calculated before the records were read says nothing about them.
     expect(resultAcquisition({field_batches: {}}, where)).toEqual({alerts: [], note: ""});

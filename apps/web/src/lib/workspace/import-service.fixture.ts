@@ -153,15 +153,17 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     const planned = (own.plan.fields ?? []).map(field => ({...field, files: field.files.flatMap(({path, colour}) => {const number = numberOf(path);if (number < 0) return [];taken.add(number);return [{number, colour}];})}));
     // Whoever wrote the names meant the same everywhere: it is decided once for all that differ by the same words.
     const words = ({files}: typeof planned[number]) => JSON.stringify([...new Set(files.map(({colour}) => colour?.toLowerCase()))].sort()), open = planned.filter(({sure, files}) => sure === false && new Set(files.map(({colour}) => colour)).size > 1);
+    /** A set is named by its files, whether the plan speaks of them or not. */
+    const keyOf = (files: number[]) => files.map(number => `${own.files[number].path}#${number}`).join("\n");
     const apart = new Set(open.map(words).filter(same => !open.filter(field => words(field) === same).every(({files}) => onePlace(files.map(({number}) => own.files[number]).filter(whole)))));
     for (const field of planned) {
       const several = open.includes(field) && apart.has(words(field));
       for (const files of several ? Map.groupBy(field.files, ({colour}) => colour).values() : [field.files]) {
         const arrived = files.map(({number}) => number).filter(number => whole(own.files[number]));
-        if (arrived.length) units.push({key: several && files.length === 1 ? `${own.files[arrived[0]].path}#${arrived[0]}` : own.files[arrived[0]].path, files: arrived, of: files.length, name: several ? null : field.name});
+        if (arrived.length) units.push({key: keyOf(arrived), files: arrived, of: files.length, name: several ? null : field.name});
       }
     }
-    own.files.forEach((file, number) => {if (!taken.has(number) && whole(file)) units.push({key: `${file.path}#${number}`, files: [number], of: 1});});
+    own.files.forEach((file, number) => {if (!taken.has(number) && whole(file)) units.push({key: keyOf([number]), files: [number], of: 1});});
     const without = own.files.filter(file => !whole(file)).map((file): Row => ({set: "", why: "not_received", path: file.path, row: NOT_RECEIVED}));
     own.progress = {...own.progress, read: 0, now: null};
     pass = {job, import: own.id, revised: own.revised, before: own.found, units, sets: new Map(), aside: [], without, held: [], there: new Set()};

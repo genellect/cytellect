@@ -1,5 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {UNREACHABLE_CODE} from "../api";
+import {planOf} from "./import-plan";
 import {createWorld, type Window} from "./import-world.fixture";
 import {createImports, folderOf, underWay} from "./imports";
 
@@ -149,7 +150,7 @@ describe("a connection that ends", () => {
 });
 
 describe("files that are chosen again", () => {
-  it("go on where they stopped, in every import that lacks them, and what is new among them is arranged with them", async () => {
+  it("go on where they stopped, in every import that lacks them; what is new among them is an import of its own", async () => {
     const world = createWorld(), first = await opened(world), sets: Array<Array<[string, string, number?]>> = [[["a.tif", "image 1", 7], ["A06_c1.tif", "image 2", 7]], [["b.tif", "image 3", 8]]];
     for (const set of sets) {void first.imports.add(first.choose(...set));await until(world, () => first.asked("PUT").length === (set === sets[0] ? 1 : 3));}
     world.close(first.window);
@@ -158,11 +159,45 @@ describe("files that are chosen again", () => {
     const named: string[] = [];
     void imports.add(choose(...sets[1]), key => named.push(key));await world.rest();
     void imports.add(choose(...sets[0], ["A06_c2.tif", "image 4", 7], ["memo.docx", "x"]), key => named.push(key));await world.rest();
-    expect(world.service.imports()).toHaveLength(2);expect(named).toEqual([window.state().items[1].key, window.state().items[0].key]);
-    expect(window.state().items.map(({stage}) => stage)).toEqual(["done", "done"]);expect(window.state().items[0].left).toEqual(["memo.docx"]);
-    // Two files of one image, though one of them came later.
-    expect(world.service.fields().filter(({import: own}) => own === "i1").map(({name, files}) => [name, files.length])).toEqual([["A06", 2], ["a", 1]]);
+    const {items} = window.state();
+    expect(world.service.imports()).toHaveLength(3);expect(named).toEqual([items[1].key, items[0].key, items[2].key]);
+    expect(items.map(({stage, left}) => [stage, left])).toEqual([["done", []], ["done", []], ["done", ["memo.docx"]]]);
+    expect(paths(window)).toEqual(["a.tif", "A06_c1.tif", "b.tif", "A06_c2.tif"]);
     expect(asked("PUT").filter(line => line.includes("/i2/"))).toEqual(["PUT /imports/i2/files/0?offset=0", "PUT /imports/i2/files/0?offset=4"]);
+  });
+  it("change nothing of the images that are there, whatever the new names would mean beside theirs", async () => {
+    // The two days are called in two ways: read together, no name would say a colour any more.
+    const pairs = (names: readonly string[], ends: readonly string[], day: number) => names.flatMap(name => ends.map((end): [string, string, number] => [`${name}-${end}.tif`, `image ${name} ${end}`, day]));
+    const old = pairs(["WT_1", "WT_2", "KO_1", "KO_2"], ["ch1", "ch2"], 1), late = pairs(["WT_3", "KO_3"], ["c1", "c2"], 2);
+    expect(planOf(old.map(([path]) => path)).fields).toHaveLength(4);expect(planOf([...old, ...late].map(([path]) => path)).fields).toEqual([]);
+    const world = createWorld({plan: planOf}), {window, imports, item, choose} = await opened(world), there = () => world.service.fields().map(({id, name, files}) => [id, name, files.length]);
+    world.faults.set("KO_2-ch2.tif", {code: "internal_error", status: 500});
+    void imports.add(choose(...old));await world.rest();
+    const before = there();expect(before.map(([, ...said]) => said)).toEqual([["WT_1", 2], ["WT_2", 2], ["KO_1", 2], ["KO_2", 1]]);
+    world.faults.clear();void imports.add(choose(...old, ...late));await world.rest();
+    expect(there().slice(0, 3)).toEqual(before.slice(0, 3));expect(there().slice(3).map(([, ...said]) => said)).toEqual([["KO_2", 2], ["WT_3", 2], ["KO_3", 2]]);
+    // The same, given to the import itself.
+    void imports.complete(item().key, choose(...pairs(["WT_4"], ["c1", "c2"], 3)));await world.rest();
+    expect(there().slice(0, 3)).toEqual(before.slice(0, 3));expect(there().slice(3).map(([, ...said]) => said).sort()).toEqual([["KO_2", 2], ["KO_3", 2], ["WT_3", 2], ["WT_4", 2]]);
+    expect(window.state().items.map(({stage}) => stage)).toEqual(["done", "done"]);
+  });
+  it("complete an image that lacks a colour, where the researcher gives them to its import", async () => {
+    const {world, window, imports, item, choose} = await opened(createWorld({plan: planOf})), there = () => world.service.fields().map(({id, name, files}) => [id, name, files.length]);
+    void imports.add(choose(["A05_DAPI.tif", "image 1"], ["A06_DAPI.tif", "image 2"], ["A06_GFP.tif", "image 3"]));await world.rest();
+    const before = there();expect(before.map(([, ...said]) => said)).toEqual([["A05_DAPI", 1], ["A06", 2]]);
+    void imports.complete(item().key, choose(["A05_GFP.tif", "image 4"], ["A07_GFP.tif", "image 5"]));await world.rest();
+    expect(there().map(([, ...said]) => said)).toEqual([["A05", 2], ["A06", 2], ["A07_GFP", 1]]);expect(there()[1]).toEqual(before[1]);expect(window.state().items).toHaveLength(1);
+    // The page is read again, and does not know what was said of the files before.
+    const now = there();world.close(window);const again = await opened(world);
+    void again.imports.complete(again.item().key, choose(["A08_DAPI.tif", "image 6"], ["A08_GFP.tif", "image 7"]));await world.rest();
+    expect(there().slice(0, 3)).toEqual(now);expect(there().slice(3).map(([, ...said]) => said)).toEqual([["A08", 2]]);
+  });
+  it("and called like a file that is there are read by themselves: the plan would mean that one", async () => {
+    const {world, window, imports, item, choose} = await opened(), there = () => world.service.fields().map(({id, name, files}) => [id, name, files.length]);
+    void imports.add(choose(["A06_c1.tif", "image 1", 1], ["a.tif", "image 2", 1]));await world.rest();
+    const before = there();expect(before.map(([, ...said]) => said)).toEqual([["A06_c1", 1], ["a", 1]]);
+    void imports.complete(item().key, choose(["A06_c1.tif", "image 3", 2], ["A06_c2.tif", "image 4", 2]));await world.rest();
+    expect(there().slice(0, 2)).toEqual(before);expect(paths(window)).toEqual(["A06_c1.tif", "a.tif", "A06_c1.tif", "A06_c2.tif"]);
   });
   it("go on in all imports that lack one of them, also when they are chosen together", async () => {
     const world = createWorld(), first = await opened(world), sets: Array<[string, string]> = ["a.tif", "b.tif"].map((name, at) => [name, `image ${at} ${"x".repeat(40)}`]);
@@ -217,11 +252,24 @@ describe("an import that waits for files", () => {
     void imports.add(choose(["plate/a.tif", "image 1"]), undefined, ["plate/b.tif", "plate/memo.docx"]);await world.rest();
     expect(paths(window)).toEqual(["plate/a.tif"]);expect(lost()).toEqual([[["plate/b.tif unreadable"], ["plate/memo.docx"]]]);
     void imports.complete(item().key, choose(["b.tif", "image 2"]));await world.rest();
-    expect(paths(window)).toEqual(["plate/a.tif", "b.tif"]);expect(lost()).toEqual([[[], ["plate/memo.docx"]]]);
+    expect(paths(window)).toEqual(["plate/a.tif", "plate/b.tif"]);expect(lost()).toEqual([[[], ["plate/memo.docx"]]]);
     void imports.add([], undefined, ["c.tif"]);await world.rest();
     expect(window.state().items.map(({stage, view}) => [stage, !!view])).toEqual([["done", true], ["done", false]]);
     void imports.complete(window.state().items[1].key, choose(["c.tif", "image 3"]));await world.rest();
-    expect(paths(window)).toEqual(["plate/a.tif", "b.tif", "c.tif"]);expect(lost()[1]).toEqual([[], []]);
+    expect(paths(window)).toEqual(["plate/a.tif", "plate/b.tif", "c.tif"]);expect(lost()[1]).toEqual([[], []]);
+  });
+  it("has the image whole when the one of its files that a drop could not open is chosen again", async () => {
+    const {world, window, imports, item, choose, asked} = await opened(), there = () => world.service.fields().map(({name, files}) => [name, files.length]);
+    void imports.add(choose(["plate/A01_c1.tif", "image 1"], ["plate/A02_c1.tif", "image 2"], ["plate/A02_c2.tif", "image 3"]), undefined, ["plate/A01_c2.tif", "plate/A03_c1.tif", "plate/A03_c2.tif"]);
+    await until(world, () => window.state().under?.phase === "reading");
+    // What cannot come is not promised.
+    expect(window.state().promised.map(([path]) => path)).toEqual(["plate/A01_c1.tif", "plate/A02_c1.tif"]);
+    await world.rest();expect(there()).toEqual([["plate/A01", 1], ["plate/A02", 2]]);
+    const [, kept] = world.service.fields();
+    void imports.complete(item().key, choose(["A01_c2.tif", "image 4"]));await world.rest();
+    expect(there()).toEqual([["plate/A01", 2], ["plate/A02", 2]]);expect(world.service.fields()[1].id).toBe(kept.id);
+    // (Its plan has named the file from the beginning.)
+    expect(asked("PUT /imports/i1/arrangement")).toEqual([]);
   });
   it("waits as before when it could not be given up", async () => {
     const world = createWorld(), first = await opened(world), told = vi.fn();
