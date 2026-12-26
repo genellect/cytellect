@@ -2,9 +2,12 @@
 in conftest.py that fails a test whose code uses a second one, or a stored file, inside a write transaction."""
 
 import ast
+import contextlib
 import contextvars
+import gc
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -234,6 +237,63 @@ def test_only_the_store_opens_connections():
                     and "engine" in ast.unparse(node.func.value) and path.relative_to(ROOT).as_posix() not in allowed):
                 found.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
     assert found == []
+
+
+def left_by_return(conn):
+    for row in conn.execute(select(workspaces.c.id)):
+        return row
+
+
+def left_by_any(conn):
+    return any(row for row in conn.execute(select(workspaces.c.id)))
+
+
+def left_by_an_error(conn):
+    for row in conn.execute(select(workspaces.c.id)):
+        raise ValueError(row)
+
+
+def left_on_the_raw_connection(conn):
+    raw = conn.connection.dbapi_connection
+    raw.left = raw.execute("SELECT id FROM workspaces")
+    raw.left.fetchone()
+
+
+@pytest.mark.parametrize("block", ["read", "transaction"])
+@pytest.mark.parametrize("leave", [left_by_return, left_by_any, left_by_an_error, left_on_the_raw_connection])
+def test_a_read_that_is_left_early_hides_nothing_from_who_comes_next(tmp_path, leave, block):
+    """SQLite shows a connection the old state for as long as one of its reads is not finished. Without the end that the
+    Store puts to it, Python's cleaning up decides when that is, so it is switched off here."""
+    store = Store(tmp_path / "data")
+    with store.transaction() as conn:
+        for wid in ("first", "second", "third"):
+            add(conn, wid)
+    gc.disable()
+    try:
+        with contextlib.suppress(ValueError), getattr(store, block)() as conn:
+            leave(conn)
+        # As the worker, or another request: on a connection of its own.
+        other = Store(store.root)
+        with other.transaction() as conn:
+            add(conn, "saved meanwhile")
+        assert store.one(workspaces, id="saved meanwhile")
+    finally:
+        gc.enable()
+
+
+def test_a_connection_that_somebody_still_reads_on_is_given_to_nobody_else(tmp_path, monkeypatch):
+    store = Store(tmp_path / "data")
+    with store.read() as conn:
+        used = conn.connection.dbapi_connection
+
+    def busy(self):
+        raise sqlite3.ProgrammingError("Recursive use of cursors not allowed.")
+    with monkeypatch.context() as patch:
+        patch.setattr(db._SqliteConnection, "end_reads", busy)
+        store.one(workspaces, id="w")
+    assert store.engine.pool.checkedout() == 0
+    with store.read() as conn:
+        assert conn.connection.dbapi_connection is not used
 
 
 ACTS = '''
