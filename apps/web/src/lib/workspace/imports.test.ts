@@ -634,6 +634,15 @@ describe("a file that is taken out", () => {
     void imports.complete(item().key, choose(["d_c1.tif", "image 3"], ["d_c2.tif", "image 4"]));await world.rest();
     expect(paths(window)).toEqual(["a.tif", "b.tif", "d_c1.tif"]);expect(world.service.fields()[2].files).toEqual([4, 5]);
   });
+  it("leaves a gap in the numbers: one behind it that is chosen again is still the same image", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    world.faults.set("c.tif", {code: "disk_full", status: 413});
+    void imports.add(choose(["a.tif", "image 1"], ["notes.txt", "text"], ["c.tif", "image 3"]));await world.rest();
+    void imports.takeOut(item().key, [1]);await world.rest();world.faults.clear();
+    void imports.complete(item().key, choose(["c.tif", "image 3"]));await until(world, () => item().stage === "reading");
+    expect(window.state().promised).toEqual([["c.tif"]]);
+    await world.rest();expect(paths(window)).toEqual(["a.tif", "c.tif"]);expect(item().view!.progress.files).toBe(2);
+  });
   it("is missed no more: what has arrived is read", async () => {
     const world = createWorld(), first = await opened(world);
     void first.imports.add(first.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await until(world, () => first.asked("PUT").length >= 3);world.close(first.window);
