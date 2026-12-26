@@ -109,12 +109,12 @@ class StatisticsDraft(RegionModel):
     design: Literal["independent", "paired"] | None = None
     unit_definition: str = Field(default="", max_length=200)
     pairing_basis: str = Field(default="", max_length=200)
+    # How the cells of the runs were prepared, as the researcher said it beside the p value; omitted until they do.
+    runs: Literal["separate", "shared", "unknown"] | None = Field(default=None, exclude_if=lambda value: value is None)
     conditions: list[Label] = Field(default_factory=list, max_length=30)
     comparisons: list[Annotated[list[Label], Field(min_length=2, max_length=2)]] = Field(
         default_factory=list, max_length=100)
     field_metadata: dict[Id, RegionFieldMetadata] = Field(default_factory=dict, max_length=100)
-    # How the cells of these runs were prepared, as the researcher said it beside the p value; omitted until they do.
-    runs: Literal["separate", "shared", "unknown"] | None = Field(default=None, exclude_if=lambda value: value is None)
     # Drafts may be incomplete. Scientific confirmations remain in the execution contracts.
 
 

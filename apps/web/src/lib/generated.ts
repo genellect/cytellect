@@ -7136,6 +7136,8 @@ export interface components {
              * @default
              */
             pairing_basis: string;
+            /** Runs */
+            runs?: ("separate" | "shared" | "unknown") | null;
             /** Conditions */
             conditions?: string[];
             /** Comparisons */
@@ -7144,8 +7146,6 @@ export interface components {
             field_metadata?: {
                 [key: string]: components["schemas"]["RegionFieldMetadata"];
             };
-            /** Runs */
-            runs?: ("separate" | "shared" | "unknown") | null;
         };
         /** StatisticsRequest */
         StatisticsRequest: {
