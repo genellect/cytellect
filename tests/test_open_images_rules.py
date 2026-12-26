@@ -310,16 +310,19 @@ def test_only_a_plane_that_the_file_has_can_be_missing(tmp_path):
 
 
 @pytest.mark.parametrize("damage", ["no entries", "more entries than can be", "no next page", "a next page where there is none", "zeros over a list"])
-@pytest.mark.parametrize("record", ["ImageJ", "none"])
+@pytest.mark.parametrize("record", ["ImageJ", "none", "a text at the end of the file"])
 def test_a_list_of_pages_that_is_damaged_breaks_off_there(tmp_path, damage, record):
     """The planes before it are the ones of their colours and heights, those behind it are missing, and it is said."""
     planes, text = numbers(12, 40, 50), IMAGEJ.format(12, 2, 6)
     with tifffile.TiffWriter(tmp_path / "a.tif") as out:
         for index, plane in enumerate(planes):
-            out.write(plane, contiguous=False, metadata=None, photometric="minisblack", description=text if index == 0 and record == "ImageJ" else None)
+            out.write(plane, contiguous=False, metadata=None, photometric="minisblack", description=text if index == 0 and record == "ImageJ" else "of a sample" if index == 0 else None)
     content = bytearray((tmp_path / "a.tif").read_bytes())
     with tifffile.TiffFile(tmp_path / "a.tif") as tif:
-        start, entries, pixels = tif.pages[5].offset, len(tif.pages[5].tags), tif.pages[2].dataoffsets[0]
+        start, entries, pixels, said = tif.pages[5].offset, len(tif.pages[5].tags), tif.pages[2].dataoffsets[0], tif.pages[0].tags[270].offset
+    if record == "a text at the end of the file":
+        content[said + 4:said + 12] = struct.pack("<II", 9000, len(content))
+        content += b"notes of the sample, " * 428 + b"end of them\0"
     link, there = start + 2 + 12 * entries, 6 if "next page" in damage else 5
     if "next page" in damage:
         content[link:link + 4] = struct.pack("<I", 0 if damage == "no next page" else pixels)

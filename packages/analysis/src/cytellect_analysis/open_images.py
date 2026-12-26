@@ -1495,7 +1495,7 @@ class _Pages:
     def __init__(self, path: Path):
         self.starts, self.broken, self.open, self.back = list[int](), False, False, False
         self.planes, self.uses = 1, tuple[int, ...]()  # of the first page: how many planes of MetaMorph lie in one piece behind it, and where its values lie
-        self.reach = 0  # where the last of the lists and of the values that they name ends, but for the pixels
+        self.reach, self.values = 0, set[tuple[int, int]]()  # where the last of the lists ends, and where the values lie that they name, but for the pixels
         # What the library is told instead of a name that leads nowhere, so that its list ends there, too (``_Ending``).
         self.other = dict[int, bytes]()
         with path.open("rb") as stream:
@@ -1520,7 +1520,8 @@ class _Pages:
                     self.broken = True
                     break
                 said, named = page
-                self.reach = max(self.reach, named + form.named, *(end for place, length, _ in said.values() if (end := place + length) <= form.size))
+                self.reach = max(self.reach, named + form.named)
+                self.values |= {(place, length) for place, length, _ in said.values() if not following <= place < named and place + length <= form.size}
                 seen.add(following)
                 pages.append((following, named, all(place + length <= form.size for code in NEEDED if code in said for place, length, _ in [said[code]])))
                 if len(pages) == 1:
@@ -2011,19 +2012,23 @@ class _Tiff(ImageFile):
             self._copied = pages == 1 or named
 
     def _goes_on(self) -> bool:
-        """Whether there lies more behind all that the pages name than one of them takes: then the name of the next page is lost,
-        and with it all that follow."""
+        """Whether there lies more behind the lists and the pixels of all pages than one of them takes, but for what the lists name
+        there, such as the text of the file: then the name of the next page is lost, and with it all that follow."""
         reach, most = self._list.reach, 4096
+
+        def left(end: int) -> int:
+            return end - reach - sum(place + length - max(place, reach) for place, length in self._list.values if place + length > reach)
+
         for page in self._file.pages:
             reach = max([reach, *(place + length for place, length in zip(page.dataoffsets, page.databytecounts, strict=False) if place)])
             most = max(most, sum(page.databytecounts))
-        if self._size - reach <= most:
+        if left(self._size) <= most:
             return False
         for page in self._file.pages:  # by what the pixels need, whatever the pages say of their length
             with _tolerant():
                 pieces = self._plane(page).pieces
                 reach, most = max([reach, *(place + length for place, length in pieces)]), max(most, sum(length for _, length in pieces))
-        return _written(self._path) - reach > most
+        return left(_written(self._path)) > most
 
     def _series(self) -> Sequence[Any]:
         """The pages by what the file says of them, as long as that fits."""
