@@ -818,9 +818,10 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const [setupTried,setSetupTried]=useState("");
   const setupWaits=!!setupKey&&setupTried!==setupKey;
   // Without a known stain name the researcher picks the image that shows nuclei; only its detection waits for it.
-  const undecided=demo||r.loading?undefined:undecidedNuclei(setupFields)[0];
-  const undecidedField=undecided&&fields.find(value=>value.id===undecided.fieldId);
-  const undecidedIds=undecided?.fieldIds??[];
+  // It is asked about the image that is selected, where that one needs an answer; else about the first that does.
+  const undecidedKinds=demo||r.loading?[]:undecidedNuclei(setupFields),selectedKind=undecidedKinds.find(({fieldIds})=>!!field&&fieldIds.includes(field.id)),undecided=selectedKind??undecidedKinds[0];
+  const undecidedField=selectedKind?field:undecided&&fields.find(value=>value.id===undecided.fieldId);
+  const undecidedIds=undecidedKinds.flatMap(({fieldIds})=>fieldIds);
   // Nuclear detection after registration (requirements IN-05, owner decision 2026-12-21, plan C): the fields just
   // registered get nuclear candidates, so their outlines and each nucleus's values show without another action, as in
   // the public demo. It starts once the runtime is idle and the names are settled: saving a nuclear stain changes the
