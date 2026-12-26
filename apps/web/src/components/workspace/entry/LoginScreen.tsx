@@ -49,22 +49,18 @@ export default function LoginScreen() {
     window.addEventListener("hashchange", read);
     return () => window.removeEventListener("hashchange", read);
   }, []);
-  if (returned && "unknown" in returned) return <div className={styles.page}>
-    <Bar/>
-    <main className={styles.stage}>
-      <h1>ログインできません</h1>
-      <p role="alert" className={styles.why}>{returned.unknown && <b>{returned.unknown}</b>}このアカウントは登録されていません。</p>
-      <div className={styles.actions}><GoogleButton/></div>
-      <Contact>利用の登録は</Contact>
-    </main>
-  </div>;
+  const unknown = returned && "unknown" in returned ? returned : null;
+  const problem = returned && "failed" in returned ? signInMessage(returned.failed) : "";
   return <div className={`${styles.page} ${styles.login}`}>
     <Bar/>
     <main>
-      <h1>ログイン</h1>
-      <div role="alert">{returned && <p className={styles.problem}>{signInMessage(returned.failed).split(/(?<=。)/).map(sentence => <span key={sentence}>{sentence}</span>)}</p>}</div>
+      <h1>{unknown ? "ログインできません" : "ログイン"}</h1>
+      <div role="alert">
+        {unknown && <p className={styles.why}>{unknown.unknown && <b>{unknown.unknown}</b>}このアカウントは登録されていません。</p>}
+        {problem && <p className={styles.problem}>{problem.split(/(?<=。)/).map(sentence => <span key={sentence}>{sentence}</span>)}</p>}
+      </div>
       <GoogleButton/>
-      <Contact>はじめての方は</Contact>
+      <Contact>{unknown ? "利用の登録は" : "はじめての方は"}</Contact>
     </main>
     <Light/>
   </div>;
