@@ -139,10 +139,12 @@ class SaturationRecord(RegionModel):
     found_by: Literal["type", "recorded_bits", "values"] | None
     # The channel is a sum along Z: the limit is that of the planes that were added, and a pixel is saturated where any of them is.
     of_added_planes: bool = Field(default=False, exclude_if=lambda value: not value)
+    # The values were calculated: a pixel at the limit is saturated, but of a region without one nobody can know it.
+    elsewhere_unknown: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def known_or_not(self):
-        if (self.limit is None) != (self.found_by is None):
+        if (self.limit is None) != (self.found_by is None) or self.elsewhere_unknown and self.found_by != "values":
             raise ValueError("saturation_record_inconsistent")
         return self
 

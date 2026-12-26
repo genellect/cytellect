@@ -79,8 +79,8 @@ def test_every_type_is_measured_with_its_own_values(protocol, dtype):
         exact = [float(value) for value in inside]
         assert (row.mean, row.median, row.integrated) == (sum(exact) / len(exact), sorted(exact)[(len(exact) - 1) // 2]
                                                           if len(exact) % 2 else sum(exact) / 2, sum(exact))
-        # Nobody can know it of fractions, and of whole numbers with signs beyond 16 bits (saturation.py).
-        assert row.storage_limit_fraction == (None if np.dtype(dtype).name in ("int32", "int64", "float16", "float32", "float64") else 0)
+        # Nobody can know it of fractions, and of whole numbers in a type that no detector gives (saturation.py).
+        assert row.storage_limit_fraction == (0 if dtype in (np.int8, np.int16) else None)
         assert "missing_pixels" not in row.model_dump()
         if protocol == "1.0.0":
             assert row.mean_corrected == pytest.approx(row.mean - 1) and row.integrated_corrected == row.integrated - len(exact)

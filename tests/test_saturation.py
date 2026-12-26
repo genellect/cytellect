@@ -44,17 +44,25 @@ def found(plane, bits=None):
     return record.found_by, record.limit
 
 
+def known(plane, bits=None):
+    """Whether a region without a pixel at the limit has none that is saturated."""
+    record = record_of(plane, bits)
+    return record.limit is not None and not record.elsewhere_unknown
+
+
 @pytest.mark.parametrize("number", range(len(IMAGES)))
 def test_a_limit_is_found_where_an_image_was_cut_and_nowhere_else(number):
     plane = image(number)
-    assert found(plane) == ("type", 65535) and found(plane.astype(np.float32)) == ("type", 65535)
     fractions = plane * np.float32(0.37) + np.float32(3)
-    assert found(fractions) == (None, None)  # calculated: it may have been cut before, and nothing shows it
+    assert found(plane) == ("type", 65535) and known(plane)
+    for calculated in (fractions, plane.astype(np.float32), plane.astype(np.uint32), plane.astype(np.int64)):
+        assert found(calculated) == (None, None)  # it may have been cut before, and nothing shows it, also in whole numbers
     ended = cut(plane)
     top = int(ended.max())
-    assert found(ended) == ("values", top) and found(ended.astype(np.int32)) == ("values", top)
+    assert found(ended) == ("values", top) and known(ended)
+    assert found(ended.astype(np.int32)) == ("values", top) and not known(ended.astype(np.int32))
     scaled = ended * np.float32(0.37) + np.float32(3)
-    assert found(scaled) == ("values", float(scaled.max()))
+    assert found(scaled) == ("values", float(scaled.max())) and not known(scaled)
     # So dark that few different values are left: their number falls towards the largest one, as in any image.
     for values in (3, 6, 12, 40):
         dark = (plane // max(1, int(plane.max()) // values)).astype(np.uint16)
@@ -68,10 +76,18 @@ def test_the_end_of_a_detector_needs_no_shelf():
     assert found(plane) == ("type", 65535) and found(plane, bits=12) == ("recorded_bits", 4095)
     plane[10, 11] = 4095  # two pixels at exactly the end of 12 bits
     assert found(plane) == ("values", 4095) and found(plane.astype(np.float64)) == ("values", 4095)
+    # Whole numbers that end where a detector ends are still its own; an average that ends there is not.
+    assert known(plane) and known(plane.astype(np.float32)) and known(np.minimum(image(1), 255).astype(np.float32))
+    halved = plane.astype(np.float32)
+    halved[0, 0] = 0.5
+    assert found(halved) == ("values", 4095) and not known(halved)
     # A record that a value goes beyond is not of these values: they were scaled after the image was taken.
     assert found(plane, bits=11) == ("values", 4095) and found(image(1), bits=10) == ("type", 65535)
     assert found(np.minimum(image(1), 3000), bits=12) == ("values", 3000)  # full below the end of its numbers
     assert found(image(0), bits=16) == ("type", 65535)
+    # A colour of a camera that lies in the file beside one of fractions, and so in their type: the file says what it was.
+    assert found(image(0).astype(np.float32), bits=16) == ("recorded_bits", 65535) and known(image(0).astype(np.float32), bits=16)
+    assert found(image(0) * np.float32(0.5), bits=16) == (None, None)
 
 
 def test_an_image_of_two_values_or_of_the_numbers_of_regions_shows_no_limit():
@@ -129,8 +145,10 @@ def test_the_same_pixels_are_saturated_in_every_form_of_an_image(protocol):
     expected = {int(label): float(np.mean(plane[labels == label] == top)) for label in np.unique(labels) if label}
     assert 0 < sum(share > 0 for share in expected.values()) < len(expected)
     for name, table in {**dict.fromkeys(channels, single), "sum": stack}.items():
-        assert {row.region_id: row.storage_limit_fraction for row in table.rows if row.channel_id == name} == expected, name
-        assert all(row.storage_limit_missing_reason is None for row in table.rows)
+        # Of values that were calculated, it is unknown for a region without a pixel at the limit.
+        said = expected if name in ("sixteen", "sum") else {label: share or None for label, share in expected.items()}
+        assert {row.region_id: row.storage_limit_fraction for row in table.rows if row.channel_id == name} == said, name
+        assert all((row.storage_limit_fraction is None) == (row.storage_limit_missing_reason == "storage_limit_unknown") for row in table.rows)
         assert type(table).model_validate_json(table.model_dump_json()) == table
     records = {item.channel.channel_id: item.saturation for item in (*single.channel_provenance, *stack.channel_provenance)}
     assert {name: (record.found_by, record.of_added_planes) for name, record in records.items()} == {
@@ -141,6 +159,26 @@ def test_the_same_pixels_are_saturated_in_every_form_of_an_image(protocol):
     # Results from before the decision are calculated again as they were: only the end of the type counts.
     before = measured(protocol, channels, labels, limits=end_of_type(channels))
     assert all(row.storage_limit_fraction == 0 for row in before.rows) and '"saturation":' not in before.model_dump_json()
+
+
+@pytest.mark.parametrize("apart,shows", [(150, False), (4, True)])
+@pytest.mark.parametrize("form", [np.float32, np.uint32, "average"])
+def test_a_sum_that_another_program_made_never_says_that_a_cut_region_is_not(apart, shows, form):
+    """ "Sum Slices" of ImageJ writes whole numbers in 32 bits: what was cut off in some of the planes leaves no trace in them. Where
+    bright objects lie at one place in all planes, a limit shows at the pixels that were cut in every plane, and only there."""
+    plane = image(1)
+    stack = cut(np.stack([plane, np.roll(plane, apart, axis=0), np.roll(plane, apart, axis=1)]))
+    added = stack.sum(axis=0, dtype=np.int64)
+    added = (added / 3).astype(np.float32) if form == "average" else added.astype(form)
+    labels, channels = regions_of(plane), {"a": added}
+    table = measured("3.0.0", channels, labels, limits=limits_of(info(channels), channels, {}))
+    truly = {label for label in np.unique(labels[(stack == stack.max()).any(axis=0)]).tolist() if label}
+    said = {row.region_id: row.storage_limit_fraction for row in table.rows}
+    assert table.channel_provenance[0].saturation.elsewhere_unknown == shows == any(said.values())
+    assert 5 < len(truly) < len(said) and None in said.values() and 0 not in said.values()
+    # The sum that Cytellect makes of the same planes knows it of every region.
+    own = measured("3.0.0", channels, labels, limits=limits_of(summed_info(["a"]), channels, {"a": stack.max(axis=0)}))
+    assert {row.region_id for row in own.rows if row.storage_limit_fraction} == truly and None not in {row.storage_limit_fraction for row in own.rows}
 
 
 @pytest.mark.parametrize("limit", [0.3, 0.7])
@@ -161,7 +199,8 @@ def test_a_limit_beyond_what_the_type_holds_is_reached_by_no_pixel():
     """Whole numbers of a 16-bit camera as 16-bit fractions, which end at 65,504."""
     plane = np.arange(200, 300, dtype=np.float16).reshape(10, 10)
     plane[0, 0] = 65_504
-    table = measured("3.0.0", {"a": plane}, np.eye(10, dtype=np.uint32))
+    limits = limits_of(info(["a"], recorded_bits={"a": 16}), {"a": plane}, {})
+    table = measured("3.0.0", {"a": plane}, np.eye(10, dtype=np.uint32), limits=limits)
     assert table.channel_provenance[0].saturation.limit == 65_535 and table.rows[0].storage_limit_fraction == 0
 
 

@@ -3,14 +3,17 @@
 It is decided here, once for every image and colour, and a result that speaks of saturated pixels means this decision. A pixel is
 saturated when it holds the largest value that the image can hold. In this order, that is
 
-1. the end of the detector's numbers, where the file records how many bits it has (12 bits: 4,095), or else the end of the type (255,
-   65,535; whole numbers that fit into 16 bits are taken as such in every type);
+1. the end of the detector's numbers, where the file records how many bits it has (12 bits: 4,095), or else the end of a type of 8 or
+   16 bits (255, 65,535);
 2. a limit that shows in the values (``limit_in``): far more pixels hold the largest of them than the values just below would let
    expect. That finds 12-bit cameras whose files say nothing, and 16-bit images that were saved as fractions.
 
-Fractions, and numbers beyond 16 bits, were calculated from what the detector gave: scaled, averaged, deconvolved. That can hide its
-limit. Where none shows in such values, it is unknown whether a pixel is saturated, and never 0 %. A sum of planes along Z has no
-limit of its own: a pixel of it is saturated where it is in any of the planes, which their largest values show.
+No detector gives fractions or numbers of 32 bits: they were calculated from what it gave, by scaling, averaging, adding ("Sum
+Slices" of ImageJ), deconvolving. That can hide its limit, also where the results are whole numbers. Where none shows in such values,
+it is unknown whether a pixel is saturated, and never 0 %. Where one shows, it is where all that went into a pixel was cut off: of a
+region without such a pixel it is unknown, too, unless the values are still those of the detector (whole, and ending at 255, 1,023 ...
+65,535). A sum of planes along Z that Cytellect makes has no limit of its own: a pixel of it is saturated where it is in any of the
+planes, which their largest values show.
 """
 from __future__ import annotations
 
@@ -35,7 +38,6 @@ if TYPE_CHECKING:
 # At the end of a detector of 10 to 16 bits FEW are enough: by chance an image ends at exactly 4,095 once in thousands.
 NEAR, LEAST, TIMES, FEW = 8, 10, 3, 2
 ENDS = frozenset(2**bits - 1 for bits in range(10, 17))
-SIXTEEN_BITS = 65535
 
 Number = int | float
 
@@ -79,19 +81,22 @@ def limit_in(held: Mapping[Number, int]) -> Number | None:
 
 def record_of(plane: np.ndarray, bits: int | None = None, *, of_added_planes: bool = False) -> SaturationRecord:
     """Where the values of an image end, and how that was found. ``bits``: of the detector, as the file records them."""
-    held, integers = largest_values(plane), plane.dtype.kind in "iu"
+    held = largest_values(plane)
     top = next(iter(held), None)
-    end: Number | None = None
-    if integers and plane.dtype.itemsize <= 2:
-        end = largest_value(plane.dtype)
-    elif top is not None and top <= SIXTEEN_BITS and (ends := extremes(plane)) is not None and ends[0] >= 0 and whole(plane):
-        end = SIXTEEN_BITS
-    found_by = None if end is None else "type"
-    if bits is not None and top is not None and end is not None and top < 2**bits <= end:  # otherwise the record is not of these values
-        end, found_by = 2**bits - 1, "recorded_bits"
+    given = plane.dtype.kind in "iu" and plane.dtype.itemsize <= 2  # by a detector, as far as the type says; else calculated
+    end: Number | None = largest_value(plane.dtype) if given else None
+    found_by = "type" if given else None
+    if bits is not None and top is not None and top < 2**bits and (2**bits <= end if end is not None else _counts(plane)):
+        end, found_by = 2**bits - 1, "recorded_bits"  # otherwise the record is not of these values
     if top != end and (limit := limit_in(held)) is not None:
         end, found_by = limit, "values"
-    return SaturationRecord(limit=end, found_by=found_by, of_added_planes=of_added_planes)  # type: ignore[arg-type]
+    hidden = found_by == "values" and not given and not (end in ENDS | {255} and _counts(plane))
+    return SaturationRecord(limit=end, found_by=found_by, of_added_planes=of_added_planes, elsewhere_unknown=hidden)  # type: ignore[arg-type]
+
+
+def _counts(plane: np.ndarray) -> bool:
+    """Whether a plane holds numbers as a detector gives them: whole, and none below zero."""
+    return (ends := extremes(plane)) is not None and ends[0] >= 0 and whole(plane)
 
 
 @dataclass(frozen=True)
@@ -103,10 +108,14 @@ class Limit:
 
     def share(self, pixels: np.ndarray, box: tuple[slice, slice], inside: np.ndarray) -> float | None:
         """The saturated part of a region: of its pixels, which lie ``inside`` this box. None where nobody can know."""
-        if self.value is None or self.added is None:
-            return None if self.value is None else limit_fraction(pixels, self.value)
-        held = np.isfinite(pixels)
-        return float(np.mean(reaches(np.asarray(self.added[box])[inside], self.value)[held])) if held.any() else 0.0
+        if self.value is None:
+            return None
+        if self.added is None:
+            share = limit_fraction(pixels, self.value)
+        else:
+            held = np.isfinite(pixels)
+            share = float(np.mean(reaches(np.asarray(self.added[box])[inside], self.value)[held])) if held.any() else 0.0
+        return None if share == 0 and self.record is not None and self.record.elsewhere_unknown else share
 
 
 def end_of_type(channels: Mapping[str, np.ndarray]) -> dict[str, Limit]:

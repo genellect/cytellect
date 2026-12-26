@@ -21421,6 +21421,11 @@
             "type": "boolean",
             "title": "Of Added Planes",
             "default": false
+          },
+          "elsewhere_unknown": {
+            "type": "boolean",
+            "title": "Elsewhere Unknown",
+            "default": false
           }
         },
         "additionalProperties": false,

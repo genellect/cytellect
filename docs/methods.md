@@ -107,16 +107,19 @@ A pixel is saturated when it holds the largest value that the image can hold: th
 true brightness is unknown. Which value that is, is decided once for every image and colour (`saturation.py`), in this order:
 
 1. The end of the detector's numbers where the file records how many bits it has (12 bits: 4,095; `recorded_bits`), else the end
-   of the type, 255 or 65,535. Whole numbers that fit into 16 bits are taken as such in every type. A record that a value goes
-   beyond is not used: the values were changed after the image was taken.
+   of a type of 8 or 16 bits, 255 or 65,535. A record that a value goes beyond is not used: the values were changed after the image
+   was taken.
 2. A limit that shows in the values. At least 10 pixels hold the largest one, and at least three times as many as the median of the
    eight values below it. At exactly the end of 10 to 16 bits (1,023, 2,047, 4,095, …) two pixels are enough. An image with fewer
    than nine different values has none.
-3. In whole numbers within 16 bits without such a limit no pixel is saturated. Fractions and larger numbers were calculated from what
-   the detector gave (scaled, averaged, deconvolved), which can hide its limit: there it is **unknown**, never 0 %.
+3. In an image of 8 or 16 bits without such a limit no pixel is saturated. No detector gives fractions or numbers of 32 bits: they
+   were calculated from what it gave (scaled, averaged, deconvolved, added as by "Sum Slices" of ImageJ), which can hide its limit,
+   also where they are whole numbers. There it is **unknown**, never 0 %. Where a limit shows in such values, it is where all that
+   went into a pixel was cut off: the share of the regions with such pixels is given, and of the others it is unknown
+   (`elsewhere_unknown`), unless the values are still those of a detector: whole, and ending at 255, 1,023, 2,047 … 65,535.
 
-Of a sum along Z the added planes decide, not the sum: a pixel is saturated where it is in any of them, which their largest values
-show.
+Of a sum along Z that Cytellect makes the added planes decide, not the sum: a pixel is saturated where it is in any of them, which
+their largest values show.
 
 `storage_limit_fraction` is the part of a region's pixels that are saturated in this sense; where that is unknown it is null, with
 `storage_limit_missing_reason: storage_limit_unknown`. `acquisition_saturation_fraction` stays for a limit that a person enters, and
@@ -144,7 +147,7 @@ below the cut hold more than a third as many pixels themselves, so that it does 
 regions was taken for one.
 
 **Limit.** An image that was calculated and saved again in 8 or 16 bits (deconvolved, divided by a flat field, stitched with
-blending) shows no limit any more, and says 0 %.
+blending, a sum that stays below 65,536) shows no limit any more, and says 0 %.
 
 ### Limits that stay, and what happens at them
 

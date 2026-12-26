@@ -274,15 +274,17 @@ def _values_line(report):
 
 def _saturation_lines(report):
     """Which pixels count as saturated, for the channels where they are not simply those at the end of 8 or 16 bits."""
-    found = Counter((entry["channel"]["channel_id"], record["limit"], record["found_by"], record.get("of_added_planes", False))
+    found = Counter((entry["channel"]["channel_id"], record["limit"], record["found_by"], record.get("of_added_planes", False),
+                     record.get("elsewhere_unknown", False))
                     for table in report["field_tables"].values() for entry in table["channel_provenance"]
                     if (record := entry.get("saturation")))
     words = {"type": "the end of the type of the file", "recorded_bits": "the end of the bits that the file records",
              "values": "a limit that shows in the values: far more pixels hold it than the values just below it"}
     said = [f"channel {cid} of {count} field{'' if count == 1 else 's'}: "
             + ("unknown, because the values were calculated after the image was taken and show no limit" if limit is None else
-               f"{limit:.10g}, {words[found_by]}" + (", in any of the planes that were added along Z" if added else ""))
-            for (cid, limit, found_by, added), count in sorted(found.items(), key=str)]
+               f"{limit:.10g}, {words[found_by]}" + (", in any of the planes that were added along Z" if added else "")
+               + (" (unknown for regions without such a pixel, because the values were calculated after the image was taken)" if hidden else ""))
+            for (cid, limit, found_by, added, hidden), count in sorted(found.items(), key=str)]
     return [f"The storage-limit fraction counts the pixels at the largest value that the image can hold (rule {SATURATION_RULE}). "
             "Where that is not the end of an 8 or 16-bit file: " + "; ".join(said) + "."] if said else []
 

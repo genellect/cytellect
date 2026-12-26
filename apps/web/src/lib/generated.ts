@@ -7526,6 +7526,11 @@ export interface components {
              * @default false
              */
             of_added_planes: boolean;
+            /**
+             * Elsewhere Unknown
+             * @default false
+             */
+            elsewhere_unknown: boolean;
         };
         /** SavedCellProcessing */
         SavedCellProcessing: {
