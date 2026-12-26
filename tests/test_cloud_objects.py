@@ -11,6 +11,7 @@ import os
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -298,6 +299,36 @@ def test_an_answer_that_breaks_off_is_no_object(storage, objects):
     assert objects.get(incoming_key(LAB, ITEM, 0)) == bytes(3_000_000)
 
 
+def test_a_fault_of_tls_in_the_middle_of_an_answer_is_one_that_breaks_off(storage, objects, monkeypatch):
+    """The library passes it on as it comes, with the address in its text."""
+    from urllib3.exceptions import SSLError
+    from urllib3.response import HTTPResponse
+
+    objects.put(incoming_key(LAB, ITEM, 0), bytes(3_000_000))
+    read, pieces = HTTPResponse.read, []
+
+    def broken(answer, *args, **options):
+        pieces.append(answer)
+        if len(pieces) > 1:
+            raise SSLError(f"{storage.endpoint}: decryption failed or bad record mac")
+        return read(answer, *args, **options)
+
+    monkeypatch.setattr(HTTPResponse, "read", broken)
+    with pytest.raises(AnswerBroken, match="^SSLError$") as failed:
+        objects.get(incoming_key(LAB, ITEM, 0))
+    assert failed.value.__cause__ is None and failed.value.__suppress_context__
+
+
+def test_nothing_of_the_address_is_logged_when_many_ask_at_once(storage, objects, caplog):
+    many = window.CONNECTIONS + 8
+    objects.put(incoming_key(LAB, ITEM, 0), b"text")
+    together = threading.Barrier(many)
+    storage.hold = lambda method, name: together.wait(30)
+    with ThreadPoolExecutor(many) as threads:
+        assert set(threads.map(lambda _: objects.get(incoming_key(LAB, ITEM, 0)), range(many))) == {b"text"}
+    assert not caplog.records
+
+
 def test_a_fault_is_named_without_the_address(storage, tmp_path, waits):
     """Its text is written to the log and shown by `cytellect cloud check`."""
     def refused(**changed):
@@ -414,6 +445,6 @@ def test_a_storage_that_does_not_do_its_work_is_found(storage, settings, tmp_pat
         check_storage(settings)
 
 
-def test_the_keys_are_not_shown(storage, tmp_path):
+def test_neither_the_keys_nor_the_address_are_shown(storage, tmp_path):
     settings = Settings(tmp_path, **storage.settings)
-    assert storage.secret not in repr(settings) and storage.access_key not in repr(settings)
+    assert not [value for value in (storage.secret, storage.access_key, storage.endpoint, storage.bucket) if value in repr(settings)]

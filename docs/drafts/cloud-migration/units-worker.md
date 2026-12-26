@@ -232,8 +232,8 @@ class Objects:                                            # boto3 は作る時�
     def url(self, method: Literal["GET", "PUT", "HEAD"], key, *, headers=None) -> str: ...   # 900 秒で切れる
 ```
 
-- `put` と PUT の住所は `If-None-Match: *` を付ける。保管先が 412 か、409 `ObjectLockedByBucketPolicy`（[契約 §5.1](contracts.md#51-名前)）を返したら `ObjectExists`。429 `TooManyRequests` が続いたら、1 秒おいて、もう 1 回だけ送る。`Path` を渡すと、読みながら送る。署名は v4、つなぐまで 5 秒、読むまで 30 秒、やり直しは `standard` で合計 3 回、同時の接続は 16 本。住所の形と検査値の設定は[契約 §5.3](contracts.md#53-一時的な住所)。
-- 保管先につながらない時と、ほかの断りは `StorageError`（`OSError` の子）。文は、保管先のコードか失敗の種類だけにし、住所を入れない。中身の途中で切れた時は、その子の `AnswerBroken`。
+- `put` と PUT の住所は `If-None-Match: *` を付ける。保管先が 412 か、409 `ObjectLockedByBucketPolicy`（[契約 §5.1](contracts.md#51-名前)）を返したら `ObjectExists`。429 `TooManyRequests` が続いたら、1 秒おいて、もう 1 回だけ送る。`Path` を渡すと、読みながら送る。署名は v4、つなぐまで 5 秒、読むまで 30 秒、やり直しは `standard` で合計 3 回、つないだまま残す接続は 40 本（1 つの台が同時に受ける依頼の数）。住所の形と検査値の設定は[契約 §5.3](contracts.md#53-一時的な住所)。
+- 保管先につながらない時と、ほかの断りは `StorageError`（`OSError` の子）。文は、保管先のコードか失敗の種類だけにし、住所を入れない。中身の途中で切れた時と、途中で TLS の誤りが出た時は、その子の `AnswerBroken`。住所とバケットは、設定の `repr` にも、部品が書く警告の記録にも出さない。
 - `pack(source, target) -> {"codec", "sha256", "bytes", "stored_bytes"}`：ファイルからファイルへ、4 MiB ずつ圧縮する。圧縮した区切りをその場で戻して元と比べ、違えば `ValueError("compression_failed")`。`restore(pieces, record, target)`：保管先から届く順に戻しながら書き、大きさか SHA-256 が記録と違えば `StoredFileDamaged`（`api/files.py`。`ValueError("stored_file_damaged")` の子）。どちらも、数 GB のファイルでも、メモリーに載せるのは 1 つの区切りの分だけで、失敗したら `target` を残さない。
 - `CloudFiles.get`、`has`、`record`、`folder`：`result_dir` は `labs/<研究室>/<解析>/runs/<試行>` の形だけを受け付け（ほかは `ValueError("invalid_storage_path")`）、`job_attempts.outputs` を引く。`field`、`field_has`、`table` は `storage` を引く。名前がなければ `FileNotFoundError`。`has`、`field_has`、`record` は、保管先に聞かずに DB だけで答える。
 - `result_dir` か `key` が、`workspaces.lab_id` と違う研究室か、別の解析を指す時は、保管先に聞かずに `StoredFileDamaged("lab_mismatch")` で止め、その前に `on_lab_mismatch(解析, 研究室)` を呼ぶ。W22 が、ここで `event = "lab_mismatch"` を記録する。

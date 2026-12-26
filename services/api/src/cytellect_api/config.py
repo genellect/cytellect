@@ -190,9 +190,10 @@ class Settings:
     workspace_retention_mode: str = "ttl"
     # The address of a PostgreSQL database, with its password; without one the Store uses SQLite in data_dir.
     database_url: str = field(default="", repr=False)
-    # The object storage that keeps the files; without an address they are in data_dir (cloud/files.py).
-    object_endpoint: str = ""
-    object_bucket: str = ""
+    # The object storage that keeps the files; without an address they are in data_dir (cloud/files.py). The address can hold the
+    # number of the account.
+    object_endpoint: str = field(default="", repr=False)
+    object_bucket: str = field(default="", repr=False)
     object_region: str = "auto"
     object_access_key_id: str = field(default="", repr=False)
     object_secret_access_key: str = field(default="", repr=False)
