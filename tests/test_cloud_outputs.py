@@ -149,7 +149,7 @@ def test_outlines_that_were_taken_over_are_not_those_of_a_detection(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs a right that a user of Windows does not have")
-@pytest.mark.parametrize("target", ["a file", "a folder", "nothing"])
+@pytest.mark.parametrize("target", ["a file", "a folder", "nothing", "a file that is left out"])
 def test_a_link_is_no_file_of_a_result(tmp_path, target):
     """The product makes none. Behind one there could be any file of the container."""
     output = written(tmp_path / "output", ["measurements.json", "provenance.json"])
@@ -157,8 +157,10 @@ def test_a_link_is_no_file_of_a_result(tmp_path, target):
     place = output / FIELD / "labels.npy"
     if target == "a folder":
         place = output / FIELD
-    place.parent.mkdir(exist_ok=True)
-    place.symlink_to({"a file": elsewhere / "labels.npy", "a folder": elsewhere, "nothing": tmp_path / "gone"}[target])
+    if target == "a file that is left out":
+        place = output / FIELD / "engine/cellpose-probability.npy"
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.symlink_to({"a file": elsewhere / "labels.npy", "a file that is left out": elsewhere / "labels.npy", "a folder": elsewhere, "nothing": tmp_path / "gone"}[target])
     with pytest.raises(ValueError, match="^output_not_allowed$"):
         kept_files("analysis", None, output)
 
