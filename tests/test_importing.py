@@ -698,7 +698,7 @@ def test_the_process_reads_one_import_and_ends(root):
         (root.parent / name).mkdir()
     job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size, "mark": "a.tif", "number": 0, "copy": 0}],
            "out": str(root.parent / "out"), "scratch": str(root.parent / "scratch"), "within": str(root), "plan": {"fields": []}, "use": [], "forms": {}, "single": {}, "known": [],
-           "rows": [], "others": [], "former": [], "copies": [], "seen": {}, "again": "", "coming": {}, "later": [], "lost": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
+           "rows": [], "others": [], "former": [], "copies": [], "elsewhere": [], "seen": {}, "again": "", "coming": {}, "later": [], "lost": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
     out = io.StringIO()
     main(io.StringIO(json.dumps(job) + "\n"), out)
     events = [json.loads(line) for line in out.getvalue().splitlines()]

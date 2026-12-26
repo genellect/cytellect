@@ -11,7 +11,7 @@ file of an image stands for that image, and what lies beside the copy belongs to
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from .import_seen import Seen, called, called_after, in_words, joined_from, shown_in
@@ -67,11 +67,11 @@ def note[Key](image: Image, index: dict[Key, list[Image]], keys: Iterable[Key]) 
 
 class Images:
     def __init__(self, rows: Iterable[Mapping[str, Any]] = (), others: Iterable[Mapping[str, Any]] = (), use: frozenset[str] = frozenset(),
-                 former: Iterable[Mapping[str, Any]] = (), copies: frozenset[str] = frozenset()):
+                 former: Iterable[Mapping[str, Any]] = (), copies: frozenset[str] = frozenset(), elsewhere: Iterable[Mapping[str, Any]] = ()):
         """``rows``: the images of this import (told_of in the worker), with those that wait for the end of the reading; ``others``:
         the other ones of the workspace. ``use``: the keys of the pictures that the researcher uses although they were set aside.
         ``former``: images that are gone; an image of another import may have their place. ``copies``: the keys of the pictures that
-        were set aside for images that were there before."""
+        were set aside for images that were there before. ``elsewhere``: what other imports set aside, by what is in it, and for which images."""
         rows, others = [*rows], [*others]
         self.use, self.copies = use, copies
         self.all = list[Image]()
@@ -99,6 +99,11 @@ class Images:
         self._laid = dict[frozenset[Part], tuple[str, Image]]()  # what was set aside for an image, by what is in its files
         there = {image.id: image for image in self.all}
         self._left = {frozenset((mark, number) for mark, number in one["parts"]): (one["left_for"]["why"], there[one["left_for"]["id"]]) for one in former if one["left_for"]}
+        self._elsewhere = dict[Part, list[tuple[frozenset[Part], str, list[tuple[Image, Seen]]]]]()
+        for one in elsewhere:
+            told = frozenset((digest, number) for digest, number in one["content"]), one["why"], [(there[by["id"]], Seen.of_kept(by["made_of"])) for by in one["images"]]
+            for part in told[0]:
+                self._elsewhere.setdefault(part, []).append(told)
         for image in waiting:
             image.takes = True
             self._take(image)
@@ -217,7 +222,18 @@ class Images:
         found += [image for part in seen.content for image in self._by_content.get(part, ())
                   if image.is_in and image is not own and (was_aside and not image.new or not image.content < content)]
         before = [*{id(image): image for image in found}.values()]
-        return ("instead", before[0].name, before, len(before)) if before else None
+        if before:
+            return "instead", before[0].name, before, len(before)
+        why, there = self._told_elsewhere(seen) if own is None or own.fixed or own.asked == "back" else ("", [])
+        return (why, there[0][0].name, [image for image, _ in there], len(there) if why == "instead" else 1) if there else None
+
+    def _told_elsewhere(self, seen: Seen) -> tuple[str, list[tuple[Image, Seen]]]:
+        """Why another import set the same bytes aside, and the images that it did that for, as far as they are there."""
+        content = frozenset(seen.content)
+        for told, why, images in self._elsewhere.get(seen.content[0], ()) if content else ():
+            if content <= told and (there := [(image, by) for image, by in images if image.is_in]):
+                return why, there
+        return "", []
 
     def _holding(self, seen: Seen, own: Image | None = None) -> Image | None:
         """An image that holds the same bytes, and maybe more."""
@@ -258,6 +274,12 @@ class Images:
                     own.why = why
                     self._laid[own.content] = why, new  # its file may lie in another folder, which says nothing of this
                     taken([own])
+        why, there = self._told_elsewhere(seen) if new.fixed else ("", [])
+        for own, by in there if why == "instead" else ():
+            if own is not new and not own.fixed and not own.gone and (shown := shown_in(replace(by, home=seen.home), seen, True)):
+                own.why = shown
+                self._laid[own.content] = shown, new
+                taken([own])
         taken([image for image in self._back.get(seen.home, ()) if image.seen and shown_in(seen, image.seen, True)], gone=False)
         for image in found.values():
             image.heirs.append(new)

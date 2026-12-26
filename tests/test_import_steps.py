@@ -1284,6 +1284,49 @@ def test_a_joined_picture_of_another_import_takes_the_place_of_the_tiles_when_it
         again(bench, first)
 
 
+@pytest.mark.parametrize("kind", ["tiles", "views"])
+def test_a_picture_that_another_import_shows_is_set_aside_also_when_it_is_chosen_alone(bench, kind):
+    """The first import knows of the same bytes why they are not used. The researcher can use the picture all the same."""
+    files = [joined(bench, 16, "w_1.tif"), joined(bench, 17, "w_2.tif"), joined(bench, 40, "w_stitched.tif")] if kind == "tiles" else views((40, 44), "MAX", "overlay", "thumb")
+    first = chosen(bench, files)
+    there, told = state(bench), {one["path"]: (one["why"], one["of"]) for one in first["aside"]}
+    assert len(there) == 1 and len(told) == len(files) - 1
+    for path, content in files:
+        if path in told:
+            view = chosen(bench, [(f"slides/{path}", content)])
+            for _ in range(2):
+                assert state(bench) == there and [(one["why"], one["of"], one["count"]) for one in view["aside"]] == [(*told[path], 1)]
+                again(bench, first)
+                view = again(bench, view)
+    why = view["aside"][0]["why"]
+    view = arranged(bench, view, use=[view["aside"][0]["id"]])
+    assert len(rows(bench)) == 2 and state(bench).items() >= there.items()
+    assert [(one["why"], one["used"]) for one in view["aside"]] == [(why, True)]
+    view = arranged(bench, view, use=[])
+    assert state(bench) == there and [one["used"] for one in view["aside"]] == [False]
+
+
+def test_a_joined_picture_that_waits_in_another_import_waits_also_when_it_is_chosen_alone(bench):
+    """Used there, it takes the place of the tiles, and both imports say so."""
+    tiles, whole = [joined(bench, 16, f"w_{number}.tif") for number in (1, 2)], joined(bench, 40, "w_stitched.tif")
+    first = added(bench, chosen(bench, tiles), [whole])
+    there = state(bench)
+    second = chosen(bench, [(f"slides/{whole[0]}", whole[1])])
+    assert state(bench) == there and there.keys() == {"w_1", "w_2"} and [(one["why"], one["count"]) for one in second["aside"]] == [("instead", 2)]
+    second = arranged(bench, second, use=[second["aside"][0]["id"]])
+    for _ in range(2):
+        assert [*state(bench)] == ["w_stitched"]
+        assert {(one["path"], one["why"], one["of"]) for one in bench.view(first["id"])["aside"]} == {
+            ("w_1.tif", "tiles", "w_stitched"), ("w_2.tif", "tiles", "w_stitched"), ("w_stitched.tif", "copy", "w_stitched")}
+        again(bench, first)
+        second = again(bench, second)
+    # The tiles lie in the first import, and can be used there.
+    first = bench.view(first["id"])
+    arranged(bench, first, use=[one["id"] for one in first["aside"] if one["why"] == "tiles"])
+    now = state(bench)
+    assert now.keys() == {"w_1", "w_2", "w_stitched"} and {name: now[name] for name in there} == there
+
+
 def test_a_tile_that_is_used_beside_its_joined_picture_stays_when_that_is_read_in_another_way(bench):
     def stacked(side):
         out = io.BytesIO()

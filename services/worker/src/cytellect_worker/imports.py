@@ -230,10 +230,26 @@ class Pass:
                         "used": row["import_key"] is not None and (row["import_id"], picture_key(row)) in self._used} for row in self.rows if row["import_id"] != iid],
             "former": [{**told_of(row), "own": row["import_id"] == iid, "left_for": self._left_for(row), "parts": row["made_of"]["parts"], "content": row["made_of"]["content"],
                         "words": row["made_of"].get("words", ""), "there": self._folder(row["id"]).is_dir()} for row in self.former.values() if not row["made_of"]["read"]["passing"]],
+            "elsewhere": self._elsewhere(),
             "copies": [one["id"] for one in self.record["found"].get("aside", ()) if one["why"] in ("copy", "instead")],
             "seen": self.record["seen"], "again": again, "later": {} if wide else self.slow, "lost": self.carried.lost,
             "within": str(below), "out": str(self.attempt / "output"),
             "scratch": str(self.attempt / "scratch"), "keep_free": RESERVE_BYTES, "room": {"heap_mb": limits.heap_mb, "seconds": limits.silence_s}}
+
+    def _elsewhere(self) -> list[dict[str, Any]]:
+        """What other imports of the workspace set aside, with the images that show it: the same bytes are set aside for these here, too."""
+        iid, wid = self.record["id"], self.record["workspace_id"]
+        with self.store.read() as conn:
+            saved = conn.execute(select(imports.c.id, imports.c.found).where(imports.c.workspace_id == wid, imports.c.id != iid).order_by(imports.c.id)).all()
+        by_key = {(row["import_id"], picture_key(row)): row for row in self.rows if row["import_id"] not in (None, iid)}
+        by_id, told = {row["id"]: row for row in self.rows}, list[dict[str, Any]]()
+        for other, found in saved:
+            for one in found.get("aside", ()):
+                images = [*(by_key.get((other, key)) for key in one["instead"]), *(by_id.get(fid) for fid in one["others"])]
+                there = [{"id": row["id"], "made_of": row["made_of"]} for row in images if row is not None and row["made_of"]]
+                if there and one["content"] and one["why"] not in ("copy", "regions"):
+                    told.append({"why": one["why"], "content": one["content"], "images": there})
+        return told
 
     def _left_for(self, row: Mapping[str, Any]) -> dict[str, Any] | None:
         """The image of another import that has the place of one of this import now, and what this was to that."""
@@ -597,6 +613,7 @@ class Pass:
             return {}
         with self.store.read() as conn:
             saved = conn.execute(select(imports.c.id, imports.c.files, imports.c.found).where(imports.c.id.in_(asked)).order_by(imports.c.id)).mappings().all()
+        now = {frozenset(map(tuple, row["made_of"]["content"])): row["display_name"] for row in new.values()}
         found = {}
         for record in saved:
             numbers = {file["place"]: number for number, file in enumerate(record["files"])}
@@ -604,8 +621,10 @@ class Pass:
             leave = {picture_key(row): {
                 "id": picture_key(row), "path": row["import_path"], "picture": row["made_of"].get("picture"), "why": gone[fid]["why"], "count": 1,
                 "of": new[heirs[fid][0]]["display_name"], "instead": [], "parts": row["made_of"]["parts"], "set": f"{fid} left",
+                "content": row["made_of"]["content"], "others": heirs[fid][:1],
                 "numbers": sorted({numbers[place] for place, _ in row["made_of"]["parts"] if place in numbers})} for fid, row in left.items() if row["import_id"] == record["id"]}
-            there = [{**one, "why": "copy", "of": came[one["id"]]} if one["id"] in came else one for one in record["found"].get("aside", ()) if one["id"] not in leave]
+            there = [{**one, "why": "copy", "of": name} if (name := came.get(one["id"]) or one["why"] == "instead" and now.get(frozenset(map(tuple, one["content"])))) else one
+                     for one in record["found"].get("aside", ()) if one["id"] not in leave]
             found[record["id"]] = {**record["found"], "aside": [*there, *leave.values()]}
         return found
 
