@@ -232,6 +232,37 @@ def test_nobody_is_told_so_as_long_as_others_have_their_turn(folder, monkeypatch
     assert now[0] > 26 * module.WAIT and idle(cache)
 
 
+def test_in_a_standstill_all_who_have_waited_long_enough_are_told_at_once(folder, monkeypatch):
+    """That one of them gives up does not let the others wait anew. The clock stands still after the wait."""
+    now = [0.0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    cache = Cache(folder, 1000)
+
+    def take():
+        with cache.memory(1):
+            pass
+
+    with ThreadPoolExecutor(5) as threads:
+        with cache.memory(module.AT_ONCE):
+            answers = [threads.submit(take) for _ in range(5)]
+            until(lambda: len(cache._for_memory) == 5)
+            now[0] += module.WAIT * 1.1
+            for answer in answers:
+                with pytest.raises(StorageError, match="^no_room$"):
+                    answer.result(30)
+    del answers, answer
+    assert idle(cache)
+
+
+def test_whoever_asks_for_a_folder_without_files_leaves_nothing(folder):
+    """As an export of a result does that has none in the folder, twice in one request."""
+    cache = Cache(folder, 1000)
+    first, second = cache.hold(folder, []), cache.hold(folder, [])
+    assert first == second == folder
+    del first, second
+    assert idle(cache) and cache.get(folder / "a", file(folder / "a", 200)).is_file()
+
+
 def test_several_files_that_are_needed_together_come_even_if_they_are_larger_together(folder):
     cache, paths = Cache(folder, 1000), [folder / name for name in "abc"]
     needed = cache.hold(folder, paths)

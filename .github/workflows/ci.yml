@@ -6,6 +6,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# git gives up a fetch from GitHub that stays below 500,000 bytes a second for 60 seconds, and actions/checkout tries again.
+# On 2026-12-25 five fetches took 20 to 38 minutes, and four jobs ran into their time limit (docs/ci.md).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 500000
+  GIT_HTTP_LOW_SPEED_TIME: 60
 # A release requires every check on the exact main commit it ships (local-release.yml), so a run
 # on main is never cancelled or replaced: each one gets its own group (a later merge would
 # otherwise cancel it, or replace it while it waits). Pull requests and manual runs on other
@@ -284,6 +289,7 @@ jobs:
         run: pnpm --filter @cytellect/app-worker check && pnpm --filter @cytellect/app-worker test
       - run: node --test apps/web/scripts/finalize-local-export.test.mjs
       - run: node --test apps/web/scripts/build-cloud.test.mjs
+      - run: node --test apps/web/scripts/flow-*.test.mjs
       - name: The browser judges a chosen image as registration does
         run: uv run pytest tests/test_browser_intake.py
       - run: pnpm build
@@ -581,6 +587,8 @@ jobs:
           CYTELLECT_REAL_INPUTS: /tmp/cytellect-workspace-inputs
           CYTELLECT_REAL_OUTPUT: /tmp/cytellect-workspace-evidence
           CYTELLECT_REQUIRE_REAL_FIJI: "1"
+          # The comparison of two groups as well, which the installed Windows version is tested with after a merge.
+          CYTELLECT_COMPARISON_REAL: "1"
         run: |
           export CYTELLECT_TEST_PYTHON="$(uv run python -c 'import sys; print(sys.executable)')"
           uv run cytellect serve > /tmp/cytellect-api.log 2>&1 &

@@ -93,6 +93,7 @@ Cytellect の文書の一覧。利用者は「利用ガイド」から、開発�
 
 - [検証の階層](validation.md)（英語）
 - [幅広い実画像での結果](varied-images.md)：公開の実画像 85 点を製品に入れた結果と、直す作業
+- [実際にある形の実験 20 通りと、3 つのものさし](flow-yardsticks.md)：画像を選んでから図まで行けるかを測った結果と、測り方
 - [独立した再現レビュー](scientific-review.md)（英語）
 - [公開画像での検証：BBBC039v1](public-validation.md)（英語）
 - [公開画像での検証：GFP](public-gfp-validation.md)（英語）

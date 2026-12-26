@@ -92,6 +92,8 @@ class Cache:
     def hold(self, path: Path, files: Iterable[Path]) -> Held:
         """`path`, for somebody who needs `files`: those that are there, and those that will come."""
         held, each, thread = Held(path), tuple(files), threading.get_ident()
+        if not each:
+            return held  # Whoever needs nothing has no hand: nothing would ever take an empty one away in time.
         with self._changed:
             self._hands.setdefault(thread, Counter()).update(each)
             held._use = _Use(thread, each, self._ended)
@@ -253,6 +255,7 @@ class Cache:
                 with self._changed:
                     turn = self._turn(line) is me
                     if turn and fits():
+                        self._moved = time.monotonic()
                         return
                     still = time.monotonic() - max(begun, self._moved)
                     if still > WAIT:
@@ -262,14 +265,14 @@ class Cache:
                     gc.collect()  # An error that is over may still have a path, in a circle with itself.
                     swept = True
         finally:
-            with self._changed:
+            with self._changed:  # To give up is no progress: whoever else has waited as long hears it at once, not after another wait.
                 del line[me]
-                self._move()
+                self._changed.notify_all()
 
     # The rest is called with the lock.
 
     def _move(self) -> None:
-        """Somebody has had his turn, has given up or has ended: whoever waits looks again."""
+        """Somebody has ended: whoever waits looks again."""
         self._moved = time.monotonic()
         self._changed.notify_all()
 
