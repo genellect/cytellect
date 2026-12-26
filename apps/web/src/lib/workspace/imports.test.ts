@@ -553,6 +553,16 @@ it("names a file no longer that another window has sent, though it was not read"
   expect(one.item().failed).toEqual([]);expect(paths(one.window)).toEqual(["a.tif"]);
 });
 
+it("names a file no longer that another window has sent and had read, as soon as a change of its own shows it", async () => {
+  const one = await opened(), {world} = one;
+  world.unreadable.add("b.tif");void one.imports.add(one.choose(["a.tif", "image 1"], ["b.tif", "image 2"], ["x.jpg", "label x"]));await world.rest();
+  const other = await opened(world);world.unreadable.clear();
+  void other.imports.complete(other.item().key, other.choose(["b.tif", "image 2"]));await world.rest();
+  expect(one.item().failed).toMatchObject([{path: "b.tif"}]);
+  void one.imports.use(one.item().key, [one.item().view!.aside[0].id]);await world.rest();
+  expect(one.item().failed).toEqual([]);expect(paths(one.window).sort()).toEqual(["a.tif", "b.tif", "x.jpg"]);
+});
+
 describe("a choice of pictures that lie aside", () => {
   /** Two windows on one import with two such pictures; the second one has not heard yet what the first one does. */
   async function both() {
