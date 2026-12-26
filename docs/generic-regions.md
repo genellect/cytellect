@@ -229,6 +229,9 @@ same steps, and in one of them the computer gets in the way. Started again, both
    however that one came there (I12), or shows it. Among files that are read together a rule decides which one is used: the
    joined picture and not its tiles, the stack and not its projection. A picture that is added later and shows what is there
    already is set aside itself (`instead`); when the researcher uses it, those that it shows leave in the same step.
+   A copy stands for its image: what lies beside the copy belongs to that image, so a folder that is chosen again gives no
+   image of its tiles. Between two imports, or two folders, names say nothing and only equal bytes tell what belongs together
+   ("DMSO" of two days is two samples). So a picture that one import has set aside for an image is set aside in the others, too.
 4. **What the researcher decided belongs to a picture** and moves only to the same picture. A picture is the files that hold
    it, and its number among the pictures of each of them: never another one of the same file. Where several become one, that
    one gets what was decided for all of them; where one becomes several, each of them gets it. What was decided for the tiles
