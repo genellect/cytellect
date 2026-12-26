@@ -17,6 +17,7 @@ from typing import Literal
 
 from ..config import Settings
 from ..db import uid
+from ..files import StorageError
 
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 NUMBER = r"(0|[1-9][0-9]*)"
@@ -25,6 +26,7 @@ FIELD_FILE = re.compile(rf"(ch{NUMBER}|ome|labels)\.tif|(array|outline){NUMBER}\
 PIECE = 1024**2
 CONNECTIONS = 40  # that are kept open: as many requests as one container answers at the same time
 SECONDS = {"connect_timeout": 5, "read_timeout": 30}  # for which one try waits, for the next piece of an answer too
+LINK_SECONDS = 900  # for which an address is good
 
 
 def _numbers(*values: str) -> str:
@@ -70,9 +72,14 @@ def table_key(lab: str, workspace: str, table: str, name: str) -> str:
     return f"{workspace_prefix(lab, workspace)}tables/{_numbers(table)}/{name}.cyz"
 
 
+def run_place(lab: str, workspace: str, attempt: str) -> str:
+    """Of all files of a result: what the database records as its place (`result_dir`)."""
+    return f"{workspace_prefix(lab, workspace)}runs/{_numbers(attempt)}"
+
+
 def run_key(lab: str, workspace: str, attempt: str, number: int, *, packed: bool = True) -> str:
     """A file of a result. A ZIP is not packed a second time: it is downloaded as it is."""
-    return f"{workspace_prefix(lab, workspace)}runs/{_numbers(attempt)}/{_place(number)}.{'cyz' if packed else 'zip'}"
+    return f"{run_place(lab, workspace, attempt)}/{_place(number)}.{'cyz' if packed else 'zip'}"
 
 
 def deletion_key(workspace: str, milliseconds: int, event: Literal["trash", "restore", "purge"]) -> str:
@@ -88,11 +95,6 @@ def belongs(key: str, lab: str | None, workspace: str) -> bool:
 
 class ObjectExists(FileExistsError):
     """An object of this name is there. The storage may have written it for the same request, whose answer was lost."""
-
-
-class StorageError(OSError):
-    """The storage did not do what it was asked, or did not answer. The text is the code that it gave, or the kind of the fault,
-    and nothing of its address."""
 
 
 class AnswerBroken(StorageError):
@@ -192,11 +194,11 @@ class Objects:
                     yield found["Key"], found["Size"], found["LastModified"].timestamp()
 
     def url(self, method: Literal["GET", "PUT", "HEAD"], key: str, *, headers: Mapping[str, str] | None = None) -> str:
-        """An address with which anybody may do this one thing with this one object for 15 minutes. Whoever sends to it has to send
+        """An address with which anybody may do this one thing with this one object for LINK_SECONDS. Whoever sends to it has to send
         `If-None-Match: *` and the `headers` that are given here (content-type, content-disposition), which are signed with it."""
         given = {{"content-type": "ContentType", "content-disposition": "ContentDisposition"}[name.lower()]: value
                  for name, value in (headers or {}).items()}
-        return self._client.generate_presigned_url(f"{method.lower()}_object", ExpiresIn=900, Params={
+        return self._client.generate_presigned_url(f"{method.lower()}_object", ExpiresIn=LINK_SECONDS, Params={
             "Bucket": self._bucket, "Key": key, **({"IfNoneMatch": "*"} if method == "PUT" else {}), **given})
 
 

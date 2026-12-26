@@ -41,6 +41,16 @@ class ReaderChanged(ValueError):
         super().__init__("image_reader_changed")
 
 
+class StorageError(OSError):
+    """The object storage of the Web service did not do what it was asked, or did not answer. The text is the code that it gave, or
+    the kind of the fault, and nothing of its address."""
+
+
+# What is wrong with the place of the files, and not with what a request asks for. The Web service has an answer for each of these
+# (cloud/app.py): whoever makes another error out of all that can go wrong with a file lets these pass.
+STORAGE_FAULTS = (StorageError, StoredFileDamaged, ReaderChanged)
+
+
 class Draft:
     """The folder of an image or a table that is being registered. Its files are written there and checked; then come
     publish(), the transaction that adds the row, and keep()."""
@@ -81,6 +91,16 @@ class Files(Protocol):
 
 
 def _exists(folder: Path) -> bool:
+def unanswered(error: BaseException | None) -> bool:
+    """Whether nobody knows if a row was saved: the database ended the connection before it answered COMMIT. The error that says so
+    may have been replaced since, as when a request is ended while it closes its files."""
+    from .db import CommitUnanswered
+
+    while error is not None and not isinstance(error, CommitUnanswered):
+        error = error.__context__
+    return error is not None
+
+
     """Not Path.exists: since Python 3.14 it is False for a drive that does not answer, too."""
     try:
         folder.stat()
@@ -89,7 +109,7 @@ def _exists(folder: Path) -> bool:
     return True
 
 
-def _delete(folder: Path) -> bool:
+def delete_folder(folder: Path) -> bool:
     """Delete a folder with what is in it; False when there is none. What another process deletes first is not missed."""
     def failed(_function, _path, error):
         if not isinstance(error, FileNotFoundError):
@@ -222,25 +242,19 @@ class LocalFiles:
         `received` names the originals that the Web service holds already."""
         from fastapi import HTTPException
 
-        from .db import CommitUnanswered
-
         draft = Draft(self._folder("workspaces", wid, kind, item))
         draft.folder.mkdir(parents=True)
         try:
             yield draft
         except BaseException as error:
-            # The error that says so may have been replaced since, as when a request is ended while it closes its files.
-            replaced: BaseException | None = error
-            while replaced is not None and not isinstance(replaced, CommitUnanswered):
-                replaced = replaced.__context__
-            if replaced is not None:
+            if unanswered(error):
                 draft.keep()
             elif isinstance(error, Exception) and not _exists(draft.folder):
                 raise HTTPException(404, "workspace_not_found") from None
             raise
         finally:
             if not draft.kept:
-                _delete(draft.folder)
+                delete_folder(draft.folder)
 
     def publish_run(self, job: Mapping, output: Path) -> str:
         """Put the finished `output` of a job's attempt where results are kept, and return the place to record
@@ -256,8 +270,8 @@ class LocalFiles:
             folder = self._store.safe_path(place)
             names = folder.parts[len(self._store.root.parts):]
             if len(names) > 1 and names[0] in {"artifacts", "results"}:
-                deleted += _delete(folder)
-        deleted += _delete(self._folder("workspaces", wid))
+                deleted += delete_folder(folder)
+        deleted += delete_folder(self._folder("workspaces", wid))
         for attempt in runs:
-            deleted += _delete(self._folder("runs", attempt))
+            deleted += delete_folder(self._folder("runs", attempt))
         return deleted
