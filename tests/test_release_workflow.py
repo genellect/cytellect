@@ -300,6 +300,8 @@ def test_the_images_of_the_web_service_are_tried_before_merging_and_never_hold_u
     images = job(CI, "cloud-image")
     assert condition("cloud-image").strip() == "if: github.event_name != 'push' && needs.changes.outputs.python == 'true'"
     assert "for stage in cloud-api cloud-check; do" in images and '--build-arg "CYTELLECT_CODE_REVISION=$GITHUB_SHA"' in images
+    # A failure ends the job.
+    assert "continue-on-error" not in images and "||" not in images
     # Without one of these the tests would be skipped, and the job would pass.
     [tried] = [step for step in images.split("\n      - ") if "uv run pytest tests/test_cloud_image.py" in step]
     needed = re.findall(r'os\.environ\.get\("(\w+)"', (ROOT / "tests/test_cloud_image.py").read_text(encoding="utf-8"))

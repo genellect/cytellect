@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from cytellect_analysis import options
 from cytellect_api import config
 from cytellect_api.cloud import start
 
@@ -63,10 +64,12 @@ def image_settings():
 def sources(document):
     """Where each setting of a container comes from. A name that comes twice is there twice."""
     [container] = task(document)["containers"]
-    plain = [(entry["name"], "the file") for entry in container["env"] if "value" in entry]
-    held = {entry["name"]: entry["valueFrom"]["secretKeyRef"] for entry in container["env"] if "valueFrom" in entry}
-    assert set(held) <= set(start.SECRETS) and {where["key"] for where in held.values()} == {"latest"}
-    kept = [(name, where["name"]) for where in held.values() for name in cloud_release.SECRETS[where["name"]]]
+    plain = [(entry["name"], "the file") for entry in container["env"] if entry.keys() == {"name", "value"}]
+    held = {entry["name"]: entry["valueFrom"]["secretKeyRef"]["name"] for entry in container["env"] if "valueFrom" in entry}
+    assert set(held) <= set(start.SECRETS) and len(plain) + len(held) == len(container["env"])
+    assert [entry for entry in container["env"] if "valueFrom" in entry] == [
+        {"name": name, "valueFrom": {"secretKeyRef": {"name": store, "key": "latest"}}} for name, store in held.items()]
+    kept = [(name, store) for store in held.values() for name in cloud_release.SECRETS[store]]
     return [*((name, "the image") for name in image_settings()), *plain, *kept]
 
 
@@ -94,6 +97,7 @@ def test_the_service_starts_with_what_the_files_give(name, environment, policy):
         settings = config.Settings.from_env()
         assert os.environ.get("CYTELLECT_DATABASE_DIRECT_URL") == (None if name == "api" else address)
         assert os.environ["CYTELLECT_IDENTITY_KEYS"] == IDENTITY_KEYS
+        assert options.enabled() == options.PATHS  # contracts.md §1: the Web service calculates in all of the new ways.
     assert (settings.runtime, settings.environment, settings.app_origin) == ("cloud", environment, "https://app.example")
     assert settings.database_url == address and settings.retention_policy == policy
 
@@ -103,51 +107,55 @@ def test_the_jobs_run_with_the_settings_of_the_api():
     [api], [migrate], [nightly] = (task(rendered(name))["containers"] for name in ("api", "migrate", "nightly"))
     assert migrate["env"] == nightly["env"]
     assert [entry for entry in migrate["env"] if entry["name"] != "CYTELLECT_JOB_SECRETS"] == api["env"]
-    assert migrate["args"] == ["cytellect", "cloud", "migrate"] and nightly["args"] == ["cytellect", "cloud", "nightly"]
 
 
-def test_the_containers_are_as_large_and_as_many_as_planned():
-    """contracts.md §11 and the costs reckon with these."""
-    api = rendered("api")
-    [container] = task(api)["containers"]
-    limits = {"cpu": "1", "memory": "1Gi"}
-    service, revision = api["metadata"]["annotations"], api["spec"]["template"]["metadata"]["annotations"]
-    assert (api["kind"], api["metadata"]["name"]) == ("Service", "cytellect-api")
-    assert (service["run.googleapis.com/minScale"], service["run.googleapis.com/maxScale"]) == ("0", "3")
-    assert (revision["autoscaling.knative.dev/minScale"], revision["autoscaling.knative.dev/maxScale"]) == ("0", "3")
-    assert (revision["run.googleapis.com/startup-cpu-boost"], service["run.googleapis.com/ingress"]) == ("true", "all")
-    assert (task(api)["containerConcurrency"], task(api)["timeoutSeconds"], container["resources"]["limits"]) == (40, 900, limits)
-    # Not /v1/ready: a container that starts while the database stops for a moment is to stay.
-    assert container["startupProbe"] == {
-        "httpGet": {"path": "/v1/health", "port": 8080}, "periodSeconds": 2, "failureThreshold": 60}
-    assert api["spec"]["template"]["metadata"]["labels"] == {"commit": COMMIT}
-    for name, seconds, retries in (("migrate", "600", 0), ("nightly", "3600", 1)):
-        job = rendered(name)
-        [container] = task(job)["containers"]
-        assert (job["kind"], job["metadata"]["name"], job["spec"]["template"]["spec"]["taskCount"]) == ("Job", f"cytellect-{name}", 1)
-        assert "parallelism" not in job["spec"]["template"]["spec"]
-        assert (task(job)["timeoutSeconds"], task(job)["maxRetries"], container["resources"]["limits"]) == (seconds, retries, limits)
+def described(name, **values):
+    """All that Google is told of a service or a job, but for the settings, which the tests above compare."""
+    document = rendered(name, **values)
+    [container] = task(document)["containers"]
+    del container["env"]
+    return document
 
 
-def test_the_values_get_to_their_places():
-    for name, account in (("api", "api@accounts.example"), ("migrate", "jobs@accounts.example"), ("nightly", "jobs@accounts.example")):
-        document = rendered(name)
-        [container] = task(document)["containers"]
-        assert (container["image"], task(document)["serviceAccountName"]) == (GIVEN["CLOUD_IMAGE"], account)
-        assert "${" not in json.dumps(document)
+SIZE = {"limits": {"cpu": "1", "memory": "1Gi"}}
 
 
-def test_a_new_version_gets_no_request_before_it_was_tried():
-    assert rendered("api", CLOUD_SERVING="cytellect-api-00007-abc")["spec"]["traffic"] == [
-        {"revisionName": "cytellect-api-00007-abc", "percent": 100}]
+def test_the_service_is_described_as_planned_and_with_nothing_else():
+    """One more line, such as one of those that say who may call the API or how its CPU is paid for, is to be decided here as well.
+    contracts.md §11 and the costs reckon with the numbers."""
+    assert described("api", CLOUD_SERVING="cytellect-api-00007-abc") == {
+        "apiVersion": "serving.knative.dev/v1", "kind": "Service",
+        "metadata": {"name": "cytellect-api", "annotations": {
+            "run.googleapis.com/ingress": "all", "run.googleapis.com/minScale": "0", "run.googleapis.com/maxScale": "3"}},
+        "spec": {
+            "template": {
+                "metadata": {"labels": {"commit": COMMIT}, "annotations": {
+                    "autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "3",
+                    "run.googleapis.com/startup-cpu-boost": "true"}},
+                "spec": {"serviceAccountName": "api@accounts.example", "containerConcurrency": 40, "timeoutSeconds": 900, "containers": [{
+                    "image": GIVEN["CLOUD_IMAGE"], "ports": [{"name": "http1", "containerPort": 8080}], "resources": SIZE,
+                    # Not /v1/ready: a container that starts while the database stops for a moment is to stay.
+                    "startupProbe": {"httpGet": {"path": "/v1/health", "port": 8080}, "periodSeconds": 2, "failureThreshold": 60}}]}},
+            # The version that people use keeps them until the new one was tried.
+            "traffic": [{"revisionName": "cytellect-api-00007-abc", "percent": 100}]}}
     # Only the first of all has none before it.
     assert rendered("api", CLOUD_SERVING="none")["spec"]["traffic"] == [{"latestRevision": True, "percent": 100}]
-    assert "traffic" not in rendered("migrate")["spec"]
+
+
+@pytest.mark.parametrize(("name", "seconds", "retries"), [("migrate", "600", 0), ("nightly", "3600", 1)])
+def test_a_job_is_described_as_planned_and_with_nothing_else(name, seconds, retries):
+    assert described(name) == {
+        "apiVersion": "run.googleapis.com/v1", "kind": "Job", "metadata": {"name": f"cytellect-{name}"},
+        "spec": {"template": {"spec": {"taskCount": 1, "template": {"spec": {
+            "serviceAccountName": "jobs@accounts.example", "timeoutSeconds": seconds, "maxRetries": retries, "containers": [{
+                "image": GIVEN["CLOUD_IMAGE"], "args": ["cytellect", "cloud", name], "resources": SIZE}]}}}}}}
 
 
 def run(*arguments, **values):
+    # What Python needs to start differs from computer to computer: it gets all variables but those of a release.
+    others = {name: value for name, value in os.environ.items() if not name.startswith("CLOUD_")}
     ended = subprocess.run([sys.executable, str(ROOT / "scripts/cloud_release.py"), *arguments], capture_output=True, text=True,
-                           encoding="utf-8", env={"PATH": os.environ["PATH"], "PYTHONUTF8": "1", **values})
+                           encoding="utf-8", env={**others, "PYTHONUTF8": "1", **values})
     return ended.returncode, ended.stdout, ended.stderr
 
 
