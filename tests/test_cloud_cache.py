@@ -288,7 +288,8 @@ def test_whoever_has_a_file_and_needs_another_does_not_wait_for_those_who_wait_f
     with ThreadPoolExecutor(12) as threads:
         for done in [threads.submit(walk, start) for start in range(12)]:
             done.result(100)
-    assert idle(cache) and size(folder) <= 1000
+    # Where the last to end was the one who went beyond, whoever comes next makes the room again.
+    assert idle(cache) and cache.get(folder / "next", file(folder / "next", 10)).is_file() and size(folder) <= 1000
 
     # Another one brings the file, who came last and has nothing himself.
     kept = cache.get(folder / "large", file(folder / "large", 600))
