@@ -27,8 +27,10 @@ from cytellect_analysis.images import (
     render_preview_with_display,
     sha256,
 )
+from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
 from cytellect_analysis.pixel_size import field_pixel_size
+from cytellect_analysis.plane_pictures import reduction
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldInput,
@@ -44,7 +46,7 @@ from cytellect_analysis.region_contracts import (
 from cytellect_analysis.region_metadata import region_metadata_child_config
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from PIL import Image
-from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
 from sqlalchemy import func, select, update
 
 from .acquisition import current_report, file_calibration, read_missing_records
@@ -72,6 +74,16 @@ class RegionFieldView(BaseModel):
     image_info: RegionImageInfo
     synthetic: bool
     display_name: str | None = None
+
+    @computed_field(description="How an import read it, in words: one line for each thing that can be seen or changed")  # type: ignore[prop-decorator]
+    @property
+    def reading_lines(self) -> list[str]:
+        return [] if self.image_info.reading is None else reading_lines(self.image_info.reading.model_dump())
+
+    @computed_field(description="What of the reading changes the values, for the axis of a figure of this field")  # type: ignore[prop-decorator]
+    @property
+    def axis_note(self) -> str | None:
+        return None if self.image_info.reading is None else axis_note(self.image_info.reading.model_dump())
 
 
 def is_region(value):
@@ -149,6 +161,14 @@ class GfpGateRequest(BaseModel):
 PREVIEW_RENDERER = "grayscale-png/2"
 
 
+def outlines_of(path):
+    """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
+    they have about as many corners as can be seen there; the regions themselves are the label image."""
+    labels = np.load(path, allow_pickle=False, mmap_mode="r")
+    by = reduction(labels.shape)
+    return contours(labels, int(1.4 * by) if by > 1 else 1)
+
+
 def register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision):
     Owner = Annotated[str, Depends(owner)]
@@ -181,7 +201,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         except ValidationError:
             raise HTTPException(422, "invalid_region_field_specification") from None
         channel_files = [ch0, ch1, ch2, ch3]
-        if any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files)):
+        if (len(spec.channels) > len(channel_files)
+                or any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files))):
             raise HTTPException(422, "region_channel_file_count_mismatch")
         fid = uid()
         folder = store.safe_path("workspaces", wid, "fields", fid)
@@ -329,7 +350,9 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
 
     @api.get("/v1/region-fields/{fid}/preview", response_class=Response, responses=REGION_PREVIEW_PNG_RESPONSE)
     def preview(fid: str, channel_id: str, who: Owner, low: float = 0, high: float = 100, gain: float = 1,
-                size: Literal["full", "reduced", "small"] = "full"):
+                size: Literal["full", "reduced", "small"] = "full", plane: Literal["measured", "outline"] = "measured"):
+        """A colour of a field. `plane=outline` shows the plane that outlines are detected on (the largest value of a stack);
+        it is the measured one where there is no other."""
         f = field_record(fid, who)
         if not is_region(f):
             raise HTTPException(404, "field_not_found")
@@ -371,18 +394,19 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     return Response(output.getvalue(), media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
-        path = store.files.field(f["workspace_id"], fid, f"channel-{channel_id}.npy")
+        shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
+        path = store.files.field(f["workspace_id"], fid, f"{shown}-{channel_id}.npy")
         # Rendered previews are kept next to the field's own planes (#317 A7): reopening a workspace with large
         # images rendered each plane again. The key holds the plane's identity, the display settings and the
         # renderer's version; the folder goes with the field when the workspace is deleted.
-        key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, channel_id, low, high, gain, path.stat().st_size,
+        key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, *(["outline"] if shown == "outline" else []), channel_id, low, high, gain, path.stat().st_size,
                                          path.stat().st_mtime_ns, *([size] if size != "full" else [])]).encode("ascii")).hexdigest()[:32]
         cache = store.files.work("workspaces", f["workspace_id"], "fields", fid, "previews")
         png_path, display_path = cache / f"{key}.png", cache / f"{key}.json"
         if png_path.is_file() and display_path.is_file():
             png, header = png_path.read_bytes(), display_path.read_text(encoding="ascii")
         else:
-            pixels = np.load(path, allow_pickle=False)
+            pixels = np.load(path, allow_pickle=False, mmap_mode="r")
             png, display = render_preview_with_display(
                 {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False, side=REDUCED_SIDES.get(size),
             )
@@ -492,7 +516,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if not store.files.has(rev["result_dir"], field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
         report = read_json(result_file(store, rev, "measurements.json"))
-        return {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+        return {"regions": outlines_of(result_file(store, rev, field_id, "labels.npy")),
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
     @api.get("/v1/revisions/{rid}/region-result")
@@ -508,7 +532,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         validate_region_report_policy(typed, rev["config"])
         masks = None
         if store.files.has(rev["result_dir"], field_id, "labels.npy"):
-            masks = {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+            masks = {"regions": outlines_of(result_file(store, rev, field_id, "labels.npy")),
                      "metadata": report.get("field_masks", {}).get(field_id)}
         config = rev["config"]
         return {"report": json.loads(typed.model_dump_json()), "masks": masks,

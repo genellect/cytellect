@@ -19,6 +19,14 @@ from matplotlib.ticker import MaxNLocator
 from .common_statistics_contracts import CommonStatisticsResult
 from .compartment_observations import DEFINITIONS as COMPARTMENT_DEFINITIONS
 from .compartment_review import compartment_missing_lines, compartment_missing_tables
+from .experiment_comparison_text import (
+    SETTING_NAMES,
+    above_background,
+    brightness_methods,
+    over_units,
+    positive_methods,
+)
+from .experiment_comparison_text import methods as experiment_comparison_methods
 from .experiment_strata import stratum_methods_lines
 from .exports_csv import write_csv
 from .figure_sources import attach_svg_sources, bind_points
@@ -32,6 +40,7 @@ from .figures import (
     series_color,
 )
 from .gfp_selection import recorded_gate_lines
+from .import_words import methods_lines
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
@@ -100,7 +109,7 @@ def _label(source, ja=False):
     label = labels[metric.removesuffix("_corrected")][ja]
     if channel:
         label = f"{channel['label']}: {label}"
-    correction = ("背景補正" if ja else "background corrected") if metric.endswith("_corrected") else ""
+    correction = ("背景補正" if ja else "background corrected") if metric.endswith("_corrected") or above_background(source) else ""
     suffix = ", ".join(s for s in (correction, source["unit"]) if s)
     return f"{label}\n({suffix})"
 
@@ -133,12 +142,9 @@ def estimate_lines(estimates, result=None):
     return lines
 
 
-_SETTING_NAMES = {"exposure_ms": "exposure", "gain": "gain", "binning": "binning", "detector": "detector",
-                  "objective_na": "objective NA", "objective_magnification": "objective magnification"}
-
-
-def acquisition_line(axis, acquisition):
-    """What the result holds about its acquisition: the files' records, or the researcher's earlier statement."""
+def acquisition_line(axis, acquisition, *, decided=False):
+    """What the result holds about its acquisition: the files' records, or the researcher's earlier statement. ``decided``: what
+    was done about them is said on its own (3.0.0)."""
     if "test_withheld" not in acquisition:
         return (f"{axis} acquisition basis: {acquisition['review']['basis']}; "
                 "comparability is researcher-confirmed, not established by the software.")
@@ -148,14 +154,14 @@ def acquisition_line(axis, acquisition):
         recorded = f"{len(settings['recorded_field_ids'])} of {settings['field_count']} fields"
         found.append({"same": f"the image files of all {settings['field_count']} fields record the same acquisition settings",
                       "different": "the image files record different "
-                                   + ", ".join(dict.fromkeys(_SETTING_NAMES[row["item"]] for row in settings["differences"])),
+                                   + ", ".join(dict.fromkeys(SETTING_NAMES[row["item"]] for row in settings["differences"])),
                       "partial": f"the acquisition settings are recorded for {recorded}",
                       "absent": "the image files record no acquisition settings"}[settings["state"]])
     if sizes["state"] == "different":
         found.append("the pixel size differs between images")
     return (f"{axis} acquisition: " + ("; ".join(found) or "the pixel size is the same in all images"
                                        if found or sizes["state"] == "same" else "the pixel size is not known for every image")
-            + ". The settings were read from the files; no intensity normalization was applied.")
+            + ". The settings were read from the files" + ("." if decided else "; no intensity normalization was applied."))
 
 
 def pixel_area_words(source):
@@ -168,12 +174,13 @@ def pixel_area_words(source):
 def common_statistics_methods(result):
     spec = result["spec"]
     association = result["analysis_kind"] == "region-association"
+    pooled = over_units(result)
     # A descriptive comparison (test "none") never calls its units independent.
     descriptive = not runs_independent(result)
     # What a request of 2.1.0 or 1.2.0 says about the runs; the earlier ones had only the confirmation.
     chosen = (spec.get("design") or {}).get("runs")
     unit_noun = "recorded experimental unit" if descriptive else "independent experimental unit"
-    lines = ["# Cytellect common-statistics Methods", "", "Review this saved-settings draft before publication.",
+    lines = [] if pooled else ["# Cytellect common-statistics Methods", "", "Review this saved-settings draft before publication.",
              "Methods template: cytellect-common-statistics-methods 1.0.0.",
              f"Source revision: {result['revision_id']}; fingerprint: {result['source_fingerprint']}.",
              f"Inference core: {result['inference_version']}; request protocol: {spec['version']}.",
@@ -212,13 +219,18 @@ def common_statistics_methods(result):
         elif source["metric"].startswith("area_"):
             lines.append(f"{axis} counts original mask pixels" +
                          (f" multiplied by {pixel_area_words(source)}." if source["metric"] == "area_um2" else "."))
-        else:
+        elif not (pooled and source["brightness"]):
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
+        if pooled:
+            lines.extend([*brightness_methods(source), *positive_methods(source)])
+        lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
         lines.extend(recorded_gate_lines(source.get("selection")))
         lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                      f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))
-        lines.append(acquisition_line(axis, source["acquisition"]))
+        lines.append(acquisition_line(axis, source["acquisition"], decided=pooled and source["brightness"] is not None))
+    if pooled:
+        return experiment_comparison_methods(result, [*stratum_methods_lines(result.get("stratum")), *lines])
     if association:
         if recorded_gate_lines(result["x_source"].get("selection")):
             lines.append("Both axes used the same explicit GFP selection and identical retained region identities before independent-unit aggregation.")
@@ -280,6 +292,11 @@ def _tables(result):
     if result["analysis_kind"] == "region-association":
         tables["associations"] = result["associations"]
     else:
+        if result.get("positive"):
+            # Every nucleus that was judged, and the limits that it was judged by.
+            tables["positive-nuclei"] = result["nucleus_ledger"]
+            tables["positive-limits"] = [{key: ", ".join(value) if key == "conditions" else value for key, value in own.items() if key not in ("counts", "limit_at")}
+                                         for own in result["positive"]["units"]]
         tables["comparisons"] = result["comparisons"]
         tables["omnibus"] = [result["omnibus"]] if result["omnibus"] else []
         estimates = result.get("estimates")
@@ -387,12 +404,17 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     spec, rows = canonical["spec"], canonical["unit_summary"]
     plot, association = spec["plot"], canonical["analysis_kind"] == "region-association"
     order = plot["group_order"] or spec["conditions"]
-    style = figure_settings(plot)
+    # A comparison 3.0.0 is drawn whatever was asked for: the limits of a journal's preset stop no figure.
+    style = figure_settings({**plot, "preset": "custom"} if over_units(canonical) else plot)
     glyphs: list[dict[str, Any]] = []
     graphical_summary: list[dict[str, Any]] = []
     ja = plot["language"] == "ja"
     # The publication figure names its axes in English (plan FS); a figure asked for in Japanese keeps
     # the earlier drawing, which labels in the language requested.
+    if over_units(canonical):
+        # Always the publication figure: the earlier drawings expect every group in every run, and describe medians of fields.
+        plot = canonical["spec"]["plot"] = {**plot, "language": "en", "presentation": plot.get("presentation") or {"version": "1.0.0"}}
+        ja, figure_version = False, figure_version if figure_version in PUBLICATION_VERSIONS else FIGURE_VERSION
     if figure_version in PUBLICATION_VERSIONS and not ja and plot.get("presentation") and plot["kind"] in RUN_VALUE_KINDS:
         from .figure_forms import figure_forms
 
@@ -588,9 +610,29 @@ def _write_svg_font_stack(path: Path):
 
 def _render_publication(canonical, output: Path, template, order, images=None, formats=FIGURE_FORMATS,
                         figure_version=FIGURE_VERSION):
+    """The publication figure. A comparison 3.0.0 is drawn at every width: its names take the room that they need
+    (figure_names.py), and what then still touches gets more. A panel becomes wider; a figure of a fixed width keeps only the
+    P values on its brackets, then none (the legend has them), and becomes wider only where its names cannot stand."""
+    plot = canonical["spec"]["plot"]
+    panel = ((plot.get("presentation") or {}).get("size") or ("panel" if plot.get("presentation") else "custom")) == "panel"
+    tries: list[tuple[float, bool, str | None]] = [(0.0, True, None), *([(wider, True, None) for wider in (8.0, 16.0, 28.0, 45.0)] if panel else []),
+                                                   (45.0 * panel, False, None), (45.0 * panel, False, "none")]
+    if over_units(canonical):
+        tries += [(wider, False, only) for wider in (15.0, 30.0, 60.0, 120.0, 240.0, 480.0) if wider > 45.0 * panel for only in (None, "none")]
+    for wider, effects, annotation in tries:
+        try:
+            return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation)
+        except ValueError as error:
+            if str(error) not in ("figure_text_outside_canvas", "figure_labels_overlap") or (wider, effects, annotation) == tries[-1]:
+                raise
+    raise AssertionError("unreachable")
+
+
+def _publication(canonical, output: Path, template, order, images, formats, figure_version, wider: float, effects: bool, annotation: str | None):
     """Common-statistics figures 2.0.0 and 2.1.0: the publication layout of plan.md (FS, FQ, FA, FL)."""
     from .figure_forms import figure_forms
     from .figure_legend import association_legend, comparison_legend
+    from .figure_names import LEAST_MM, check_texts
     from .figure_style import PNG_DPI, rc
     from .publication_figure import (
         bind_fonts,
@@ -599,6 +641,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
         draw_comparison,
         layout,
         resolve_presentation,
+        run_names,
     )
 
     spec = canonical["spec"]
@@ -607,6 +650,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
     presentation = resolve_presentation(canonical, plot) if not association else {
         "version": "1.0.0", "size": (plot.get("presentation") or {}).get("size") or default_size(plot),
         "annotation": (plot.get("presentation") or {}).get("annotation") or "value"}
+    presentation = {**presentation, **({"annotation": annotation} if annotation is not None else {})}
     forms = figure_forms(canonical)
     image_figure = None
     images_missing = False
@@ -620,7 +664,8 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
 
         levels = len(comparison_annotations(canonical, order, presentation["annotation"]).brackets)
         paired_runs = spec["design"]["kind"] == "paired" and presentation["color_by"] == "run"
-        size = layout(plot, presentation, len(order), legend=paired_runs, bracket_levels=levels, names=order)
+        listed = run_names(canonical) if over_units(canonical) else None
+        size = layout(plot, presentation, len(order), legend=paired_runs, bracket_levels=levels, names=order, listed=listed)
         if presentation.get("composition") == "images-quantification" and images:
             try:
                 image_figure = build_panels(canonical, order, images, presentation.get("image_fields"))
@@ -640,9 +685,13 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
             elif presentation["size"] == "custom":
                 # A custom width narrower than the images beside the panel is widened to the panel's layout.
                 panel = layout(plot, {**presentation, "size": "panel"}, len(order), legend=paired_runs, names=order,
-                               bracket_levels=levels)
+                               bracket_levels=levels, listed=listed)
                 size.width_mm = max(size.width_mm, panel.width_mm + image_width + 3)
             size.height_mm = max(size.height_mm, len(image_figure.panels) * tile + 12)
+        if listed is not None:
+            # A plate has more groups than a column has room for, however small their names.
+            size.width_mm = max(size.width_mm, 17 + LEAST_MM * len(order) + (image_width if image_figure is not None else 0))
+    size.width_mm += wider
     style = size.style()
     with plt.rc_context(rc(size.font_size)):
         if image_figure is not None:
@@ -662,9 +711,12 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
                 ax = fig.add_subplot(grid[1])
                 ax.set_gid("panel-b-quantification")
             drawn = (draw_association(fig, ax, canonical, plot, order) if association
-                     else draw_comparison(fig, ax, canonical, plot, presentation, order))
+                     else draw_comparison(fig, ax, canonical, plot, presentation, order, effects=effects,
+                                          room_mm=size.width_mm - image_width if image_figure is not None else None))
             # The panel may have widened for a long axis title; the manifest records the drawn size.
             style = {**style, "width_inches": fig.get_figwidth(), "width_mm": fig.get_figwidth() * 25.4}
+            if over_units(canonical):
+                style = {**style, "height_inches": fig.get_figheight(), "height_mm": fig.get_figheight() * 25.4}
             if association:
                 # The researcher's axis ranges, tick steps and log display, checked as in the earlier figures
                 # (a log axis refuses non-positive values). A comparison lays out its own value axis.
@@ -687,7 +739,10 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
             if (plot.get("style") or {}).get("show_legend") is False and shown is not None:
                 shown.remove()
             bind_fonts(fig)
-            _validate_text_layout(fig, ax)
+            if over_units(canonical):
+                check_texts(fig, ax)
+            else:
+                _validate_text_layout(fig, ax)
             for suffix in formats:
                 file_metadata: dict[str, str | None] = {"Creator": "Cytellect common statistics " + figure_version}
                 if suffix == "svg":
@@ -728,7 +783,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
     if image_figure is not None:
         from .figure_images import legend_sentence
 
-        panels = ["a, " + legend_sentence(image_figure), "b,"]
+        panels = ["a, " + (legend_sentence(image_figure, "the mean shown in b") if over_units(canonical) else legend_sentence(image_figure)), "b,"]
         arrays: dict[str, Any] = {f"{index}-{cid}": array for index, panel in enumerate(image_figure.panels)
                                   for cid, array in panel.channels.items()}
         arrays.update({f"{index}-labels": panel.labels for index, panel in enumerate(image_figure.panels)})

@@ -5,11 +5,19 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .descriptive import region_report_measurement_policy
+from .descriptive import ReportOfSeveral, region_report_measurement_policy
 from .region_policy import MEASUREMENT_POLICY
 
 
 def source_fingerprint(report, config):
+    if isinstance(report, ReportOfSeveral):
+        if "fingerprint" not in report.checked:
+            report.checked["fingerprint"] = _fingerprint(report, config)
+        return report.checked["fingerprint"]
+    return _fingerprint(report, config)
+
+
+def _fingerprint(report, config):
     measurement = _measurement_policy(report, config)
     source = {key: config.get(key) for key in (
         "recipe", "field_ids", "field_snapshot", "backgrounds", "exclusions", "review_record")}

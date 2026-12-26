@@ -49,7 +49,7 @@ def collect_dependencies(store, revision, report, provenance):
             entry[kind] = {"identity": identity}
             if kind == "nuclear":
                 entry[kind].update(config=source["config"], report=source_report, report_sha256=sha256(path))
-            entry[kind + "_labels"] = np.load(store.files.get(source["result_dir"], fid, "labels.npy"), allow_pickle=False)
+            entry[kind + "_labels"] = np.load(store.files.get(source["result_dir"], fid, "labels.npy"), allow_pickle=False, mmap_mode="r")
         if fid in summaries:
             entry["summary"] = summaries[fid]
         dependencies[fid] = entry

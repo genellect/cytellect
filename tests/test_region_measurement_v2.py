@@ -165,9 +165,9 @@ def test_area_um2_capability_is_distinct_from_missing_calibration_and_legacy_unc
     validate_area_backgrounds(None, {"actin": np.ones((2, 2), dtype=bool)})
 
 
-@pytest.mark.parametrize("value", [np.zeros((6, 8, 3), dtype=np.uint8), np.zeros((6, 8), dtype=float),
+@pytest.mark.parametrize("value", [np.zeros((6, 8, 3), dtype=np.uint8), np.zeros((6, 8), dtype=complex),
                                  np.zeros((3, 8), dtype=np.uint8), np.zeros((6, 8), dtype=bool)])
-def test_source_is_still_native_2d_uint8_or_uint16(value):
+def test_source_is_one_plane_of_numbers(value):
     with pytest.raises(ValueError, match="region_source_shape_or_dtype_invalid"):
         measure_regions_area({"actin": value}, arrays()[1], specification())
 
@@ -180,10 +180,9 @@ def test_invalid_masks_are_not_approximated(value):
         measure_regions_area({"actin": arrays()[0]}, value, specification())
 
 
-def test_source_limit_and_channel_identity_not_relaxed_for_area():
-    with pytest.raises(ValueError, match="region_plane_limit_exceeded"):
-        measure_regions_area({"actin": np.zeros((1, 4097), dtype=np.uint8)},
-                             np.zeros((1, 4097), dtype=np.uint32), specification())
+def test_any_side_is_measured_and_channel_identity_not_relaxed_for_area():
+    assert measure_regions_area({"actin": np.zeros((1, 4097), dtype=np.uint8)},
+                                np.ones((1, 4097), dtype=np.uint32), specification()).rows[0].area_px == 4097
     with pytest.raises(ValueError, match="region_channel_or_background_mapping_mismatch"):
         measure_regions_area({"gfp": arrays()[0]}, arrays()[1], specification())
     base = specification().model_dump()

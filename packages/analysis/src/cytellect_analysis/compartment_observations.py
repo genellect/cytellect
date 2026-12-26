@@ -25,7 +25,7 @@ from .group_comparison_contracts import CompartmentSummarySelectionV11
 SELECTION_VERSION = "1.0.0"
 LOG2 = "log2_nucleoplasm_over_nucleolus"
 GEOMETRY_KEYS = ("nucleus_area_px", "nucleolar_count", "nucleolar_area_px", "nucleoplasm_area_px")
-SUMMARY_REASONS = frozenset({"no_nucleolus", "no_nucleoplasm", "nonpositive_signal"})
+SUMMARY_REASONS = frozenset({"no_nucleolus", "no_nucleoplasm", "nonpositive_signal", "no_pixel_with_a_number"})
 ECCENTRICITY = "nucleolar_eccentricity"
 LARGEST = "largest_nucleolus_fraction"
 CIRCULARITY = "nucleolar_circularity"
@@ -145,12 +145,13 @@ def _selector(selector):
     return model.model_validate(raw)
 
 
-def prepare_compartment_observations(report, field_snapshot, selector, summaries, shapes=None):
+def prepare_compartment_observations(report, field_snapshot, selector, summaries, shapes=None, *, without_pixel_size=False):
     """Validate the reviewed nucleoplasm source and bind each field's summary to its mask.
 
     ``summaries`` maps every measured field to its saved compartment-summary.json.
     ``shapes`` (field -> nucleus ID -> nucleolar_shape.NucleolarShape, from the same
     adopted nuclear and nucleolar masks) is required only for the nucleolar shape summaries.
+    ``without_pixel_size``: an area in µm² is missing in an image without a pixel size; otherwise such an image is refused.
     Returns ``(observations, source_fields, unit, excluded_failed_fields)`` with the
     same record shape as :func:`prepare_region_observations`.
     """
@@ -202,10 +203,10 @@ def prepare_compartment_observations(report, field_snapshot, selector, summaries
                     value, reason = shape[LARGEST], None
             elif selector.metric == "nucleolar_area_um2":
                 calibration = field["calibration"]
-                if calibration is None:
+                if calibration is None and not without_pixel_size:
                     raise ValueError("compartment_summary_calibration_required")
-                value, reason = (float(row["nucleolar_area_px"]) * calibration["pixel_size_x_um"]
-                                 * calibration["pixel_size_y_um"]), None
+                value, reason = (None, "calibration_unknown") if calibration is None else (
+                    float(row["nucleolar_area_px"]) * calibration["pixel_size_x_um"] * calibration["pixel_size_y_um"], None)
             else:
                 value, reason = float(row[selector.metric]), None
             base = by_region.get((fid, nid))
@@ -221,7 +222,7 @@ def prepare_compartment_observations(report, field_snapshot, selector, summaries
     return observations, fields, UNITS[selector.metric], excluded
 
 
-def compartment_comparison_source(report, config, selection, summaries, shapes=None):
+def compartment_comparison_source(report, config, selection, summaries, shapes=None, *, without_pixel_size=False):
     """Same review/source gates as region comparisons, then compartment observations."""
     from .region_comparison import _source
 
@@ -229,7 +230,7 @@ def compartment_comparison_source(report, config, selection, summaries, shapes=N
     snapshot, *_ = _source(report, config, SimpleNamespace(selection=area))
     require_compartment_source(config.get("recipe"), selection.region_set_id)
     observations, sources, unit, failed = prepare_compartment_observations(report, snapshot, selection, summaries,
-                                                                           shapes)
+                                                                           shapes, without_pixel_size=without_pixel_size)
     return snapshot, observations, sources, unit, failed
 
 

@@ -10,7 +10,7 @@ describe("why an edit of the outlines was not saved", () => {
   it("says every refusal of the edit itself in words, never as a code", () => {
     // The codes the shared edit functions raise. The three about broken arrays cannot come from a drawing.
     const source = readFileSync(new URL("../../../../../packages/analysis/src/cytellect_analysis/masks.py", import.meta.url), "utf8");
-    const edits = [source.slice(source.indexOf("def polygon_mask"), source.indexOf("def validate_label_array")), source.slice(source.indexOf("def apply_label_edit"), source.indexOf("def apply_edit("))].join("\n");
+    const edits = [source.slice(source.indexOf("def polygon_window"), source.indexOf("def validate_label_array")), source.slice(source.indexOf("def apply_label_edit"), source.indexOf("def apply_edit("))].join("\n");
     const codes = [...new Set([...edits.matchAll(/raise ValueError\("([a-z_]+)"\)/g)].map(match => match[1]))]
       .filter(code => !["invalid_edit_labels", "invalid_allowed_mask", "unsupported_label_operation", "label_outside_allowed_mask"].includes(code));
     expect(codes.length).toBeGreaterThanOrEqual(15);

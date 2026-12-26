@@ -8,6 +8,8 @@ Each acquired image plane is auto-scaled separately. The current viewer requests
 
 The displayed black point is `lo`; the white point is `lo + max(hi − lo, 1) / gain`. The viewer labels these in stored pixel-value units. They are not the storage datatype limits, a background ROI, detector normalization limits, or measured region intensities. The details retain the actual source minimum/maximum, exact percentile values, normalization span, datatype and gain. A constant plane is identified separately from nonconstant data whose chosen percentiles coincide. Increasing display gain does not establish that the original data are saturated.
 
+(2026-12-25) Planes of 8 and 16 bits up to 4,096 px a side are drawn as described above. For values of other types `max(hi − lo, 1)` is `hi − lo`: an image of fractions between 0 and 1 is not black. A pixel that holds no number is black and counts for none of these values. A plane beyond 4,096 px a side is drawn smaller by a whole number (`pixels_per_picture_pixel`), every pixel of the picture being the mean of a square of gray values; `lo` and `hi` still come from the whole plane (percentiles other than 0 and 100 from every second, third … row and column beyond 16.7 million pixels). Its outlines are sent with fewer corners, within one pixel of that picture. The outlines that are measured and exported are the saved labels.
+
 The native composite independently scales acquired NCL (red), GFP (green) and nuclear-stain (blue) planes. An unacquired component remains black and has no fabricated range. Generic channel IDs are identifiers: even a channel named `merge` is shown as its own grayscale plane. The historical `dapi` role does not identify the actual nuclear dye.
 
 Normal imported grayscale values use `native-grayscale` as the display basis. Compatibility imports use `legacy-imported`; this flag does not prove that the submitted TIFF was RGB. Where RGB was used, the stored plane is the existing maximum of its three RGB components, ignoring alpha. Such values do not establish camera-native intensities. Existing valid finite floating-point stored planes can be displayed; this does not broaden the accepted upload formats.
@@ -19,6 +21,24 @@ The header is exposed only through the existing restricted CORS policy. PNGs and
 The picture of a generic channel is also given smaller (`size=reduced`: the longest side is at most 1024 pixels, `size=small`: at most 256). Each of its pixels is the mean of a square of `k` × `k` pixels of the full-size PNG, rounded; at the edge, of those that exist. `k` is the longest side divided by 1024 or 256, rounded up. A smaller picture of `w` × `h` pixels therefore stands for `w·k` × `h·k` pixels from the upper left corner, which can reach up to `k − 1` pixels beyond the right and the lower edge of the image. A screen that lays outlines or masks over it has to draw it at that size, not stretched to the size of the image; no screen asks for these pictures yet. The black and white points follow from the whole plane as before, so an image has the same brightness in every size. An original RGB picture is always given in full size. Nothing is measured on any of them.
 
 Display protocol 1.0.0 adds no manual image range, saved display recipe or quantitative pipeline; the two-group view's shared range (below) is a separate display-only step. The current gain control retains its behavior across views. Public precomputed samples have a separate display pipeline and are not assigned invented original-value ranges. Use measurement tables, with appropriate acquisition checks, for comparisons between images.
+
+## Shared display range 1.2.0 (all images side by side, 2026-12-25)
+
+The [flow view](web.md#the-flow-view-2026-12-25) shows all images of an analysis at once, by group. There every stain has
+one scale of brightness for all images, so that what is brighter on the screen is brighter in the file and groups can be
+compared by eye (`apps/web/src/lib/flow/brightness.ts`). On a scale of its own, an image without cells would show its noise as
+brightly as others show their nuclei.
+
+The server still draws each picture from the lowest to the highest value of its own plane and names both in the receipt. The
+browser reads from the 256 steps of the small picture between which values the image is seen well (its 0.5th and 99.8th
+percentile), and puts all pictures of the stain on one scale: black is the median of the images' dark values, white the 95th
+percentile (nearest rank) of their bright ones. A few images in a hundred that are far brighter do not make the others dark;
+what lies above white is white. Images whose numbers have another type (a photo of 8 bits beside images of 16) have a scale of
+their own. The scale follows the pictures as they are loaded, and is drawn anew only when an end moves by 2 % or more. A photo
+in its own colours is shown as it is.
+
+The image that is open has the same scale. 「この画像だけを見やすい明るさにする」 shows it between its own two values, to judge the
+outlines of a dim image; no value depends on either.
 
 ## Shared display range 1.1.0 (two groups side by side, 2026-10-26)
 

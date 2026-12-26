@@ -172,13 +172,14 @@ def _design_ledger(snapshot, observations, report, request, control_fields=None,
 # Why a comparison requested with a test is described instead, in the order one reason is named. Each is a fact read from
 # the files or the dates; the means, the runs' differences and the figure are never withheld for it.
 WITHHELD = ("acquisition_settings_differ", "acquisition_dates_disjoint", "acquisition_pair_dates_differ",
-            "acquisition_pixel_sizes_differ")
+            "acquisition_pixel_sizes_differ", "acquisition_value_types_differ")
 
 
 def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
     """The acquisition of a request that reads the files' records (acquisition-record/1.0.0): what they say about the
-    fields used, and whether that leaves a test meaningful. It stops only where no value exists or can be compared: µm²
-    without a pixel size, and images stored on different intensity scales."""
+    fields used, and whether that leaves a test meaningful. It stops only where no value exists: µm² without a pixel size.
+    Values of images that hold different types of numbers (8 and 16 bits, or an image divided by another one) can lie on
+    different scales: they are described, and not tested."""
     metric, area, sampled = request.selection.metric, reads_no_stain(request.selection.metric), samples_space(request.selection.metric)
     used = {row["field_id"] for row in selected}
     if metric == "area_um2" and any(
@@ -195,7 +196,7 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
         channel = request.selection.channel_id
         if len({provenance["dtype"] for field in sources if field["field_id"] in used
                 for provenance in field["channel_provenance"] if provenance["channel"]["channel_id"] == channel}) > 1:
-            raise ValueError("region_comparison_incompatible_intensity_scale")
+            withheld.append("acquisition_value_types_differ")
         settings = compare_settings(infos, [channel])
         if settings["state"] == "different":
             withheld.append("acquisition_settings_differ")

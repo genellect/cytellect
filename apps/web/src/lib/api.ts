@@ -82,7 +82,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  if(!API_CONFIGURED && !showcase) throw new ApiError("server_not_configured",503);
  assertLocalHost();
  const headers = new Headers(options.headers);
- if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+ if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
  const send = () => fetch(API + path, {...options, headers, credentials: "include", cache: "no-store"});
  const result = showcase ? await showcaseTransport()!.fetch(path, {...options, headers}) : LOCAL_MODE ? await localExchange(send, path, (options.method || "GET").toUpperCase()) : await sent(send);
@@ -121,6 +121,7 @@ export const messages:Record<string,string> = {
  // Declared strata (experiment design 1.1.0): what to check or recalculate next.
  cohort_stratum_required:"層別の実験では層の選択が必要です。「統計」で比較する層を選んでください。",
  cohort_stratum_without_design:"保存した実験デザインに層がありません。「実験」で層の設定を確認してください。",
+ cohort_experiment_changed:"別の画面で、群か実験回が変わりました。画面を更新してから、もう一度保存してください。",
  cohort_stratum_design_changed:"層または視野の割り当てが変更されました。画面を更新し、層を選び直して計算してください。",
  cohort_stratum_mixed:"選んだ層とは別の層の視野が含まれています。「実験」で各視野の層を確認してください。",
  cohort_stratum_incomplete:"選んだ層の視野がそろっていません。未測定の視野を測定するか、理由を付けて除外してから計算してください。",
@@ -198,7 +199,6 @@ export const messages:Record<string,string> = {
  proposal_channel_identity_conflict:"視野によって同じチャンネルの染色名が異なります。染色の設定を確認してください。",
  proposal_channel_coverage_incomplete:"視野のチャンネル構成が揃っていません。対象の視野と染色の設定を確認してください。",
  proposal_requires_images:"この提案には画像が必要です。画像を追加してから送信してください。",
- proposal_channel_limit:"AI に送れるチャンネルは6種類までです。対象のチャンネルを確認してください。",
  proposal_transmission_not_confirmed:"AI に送る内容を確認してから生成してください。",
  proposal_context_unsupported:"現在の画像や設定を提案に引き継げませんでした。対象の視野と設定を確認してください。",
  proposal_request_superseded:"別の依頼に切り替わりました。現在の依頼の結果を確認してください。",

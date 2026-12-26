@@ -4,14 +4,17 @@ from math import floor
 
 from cytellect_analysis.cellpose_engine import CellposeDetectorSpec, NclParentCellposeDetectorSpec
 from cytellect_analysis.ncl_objects import NclObjectDetector
+from cytellect_analysis.nuclear_scale import PROTOCOLS as EARLIER_NUCLEAR_SCALES
 from cytellect_analysis.nucleolar_detector_v2 import MINIMUM_CONTRAST_SNR
 from cytellect_analysis.region_contracts import RegionAnalysisRequest
+from cytellect_analysis.region_policy import RAW_VERSION
 
 from .analysis_spec import AnalysisSpec
 
 # Protocols of new detection runs. The public demo's in-browser runtime pins the ones its recordings were made
 # with (services/showcase runtime.py), so its replay is unchanged until the demo is recorded again.
-NUCLEAR_SCALE_PROTOCOL = "nuclear-size/1.1.0"
+# CYTELLECT_NUCLEAR_SCALE takes an earlier way of sizing the nuclei back into use for new runs (config.py).
+NUCLEAR_SCALE_PROTOCOL = "nuclear-size/1.3.0"
 # Marker protocol 2.2.0 (decisions 20, 22) failed its pre-registered acceptance criteria on public images
 # (docs/public-nucleolar-shape-validation.md); it is not the default. Adopting it awaits the owner's decision.
 MARKER_PROTOCOL = "2.1.0"
@@ -45,8 +48,10 @@ def _nucleolar_defaults(definition):
 
 
 def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
-                      channel_assignments: dict) -> RegionAnalysisRequest:
-    """Mirror runtimeRecipe; parents are persisted, owned revisions resolved by orchestration."""
+                      channel_assignments: dict, nuclear_scale: str | None = None,
+                      raw_version: str | None = None) -> RegionAnalysisRequest:
+    """Mirror runtimeRecipe; parents are persisted, owned revisions resolved by orchestration. ``raw_version``: how the
+    analysis has measured raw values so far (region_enqueue.raw_version_of); it goes before the one of ``spec``."""
     spec = AnalysisSpec.model_validate(spec).model_dump(mode="json")
     if target not in ("nuclei", "nucleoli", "nucleoplasm", "cell"):
         raise ValueError("analysis_run_target_invalid")
@@ -93,13 +98,16 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
             "percentile_low": 1, "percentile_high": 99.8}
         detector.update(probability=settings["nuclearProbability"], nms=settings["nuclearNms"])
         role = parent_recipe.get("nuclear_role_source") if parent_recipe.get("defining_channel_id") == channel else None
-        # Re-running saved automatically scaled nuclei keeps their scale protocol (saved records are not upgraded).
-        scale = (parent_recipe.get("detection_scale") if parent_recipe.get("defining_channel_id") == channel
-                 and parent_recipe.get("version") == "1.7.0" and parent_recipe.get("detection_scale") else None)
-        recipe = {"id": "region-2d", "version": "1.7.0" if side is None else "1.5.0", "region_set_id": "nuclei",
+        # Re-running saved automatically scaled nuclei keeps their scale protocol (saved records are not upgraded) and
+        # the diameter that was given for them.
+        same = parent_recipe if parent_recipe.get("defining_channel_id") == channel else {}
+        scale = same.get("detection_scale") or nuclear_scale or NUCLEAR_SCALE_PROTOCOL
+        sized = ({"version": "1.5.0", "detection_max_side_px": side} if side is not None
+                 else {"version": "1.7.0", "detection_scale": scale} if scale in EARLIER_NUCLEAR_SCALES
+                 else {"version": "1.9.0", "detection_scale": scale, "nucleus_diameter_px": same.get("nucleus_diameter_px")})
+        recipe = {"id": "region-2d", "region_set_id": "nuclei",
                   "label": "核", "source": "stardist_nuclear", "defining_channel_id": channel,
-                  "nuclear_role_source": role or "user_selected_role", "detector": detector,
-                  **({"detection_scale": scale or NUCLEAR_SCALE_PROTOCOL} if side is None else {"detection_max_side_px": side})}
+                  "nuclear_role_source": role or "user_selected_role", "detector": detector, **sized}
     else:
         if not parent or parent_recipe.get("source") != "stardist_nuclear" or parent_recipe.get("defining_channel_id") != channel:
             raise ValueError("analysis_run_nuclear_parent_required")
@@ -165,7 +173,9 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
                 raise ValueError("analysis_run_nucleolar_parent_required")
             recipe["nucleolar_revision_id"] = child["id"]
     measurement = spec["measurement"] or ({"version": "1.2.0", "mode": "automatic_background"}
-                  if settings["background"] == "automatic" else {"version": "1.1.0", "mode": "raw_intensity"})
+                  if settings["background"] == "automatic" else {"version": RAW_VERSION, "mode": "raw_intensity"})
+    if raw_version is not None and measurement["mode"] == "raw_intensity":
+        measurement = {**measurement, "version": raw_version}
     backgrounds = {}
     confirmed = []
     if settings["background"] == "confirmed_roi":

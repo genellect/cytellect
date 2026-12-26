@@ -9,6 +9,7 @@
  *  - The control group is taken only from a name that means one (Untreated, DMSO, WT, Control). Otherwise no group is
  *    called the control and the groups are shown in their order. */
 import {applySuggestions, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
+import {CONTROL_WORDS} from "./channel-words";
 import {emptyDesign, type ExperimentDesign} from "./experiment-design";
 import {stainOf} from "./grouping";
 
@@ -60,10 +61,16 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
     byConfiguration.set(key, [...byConfiguration.get(key) ?? [], field]);
   }
   return [...byConfiguration.values()].flatMap(members => {
-    const first = members[0];
     // Roles already saved are the researcher's, also when none of them is the nuclear stain (「核の画像はない」, 染色対応).
-    if (first.channels.some(channel => channel.role) || members.some(field => field.nuclearChannelId)) return [];
+    const settled = members.find(field => field.channels.some(channel => channel.role) || field.nuclearChannelId);
+    const open = settled ? members.filter(field => !field.channels.some(channel => channel.role) && !field.nuclearChannelId) : members, first = open[0];
+    if (!first) return [];
     const channels = first.channels.map(channel => ({id: channel.id, label: channelLabel(channel)}));
+    if (settled) {
+      // Images that came later are read like those with the same channels that were there before them.
+      const before = settled.nuclearChannelId ?? settled.channels.find(channel => channel.role === "nuclear")?.id;
+      return before ? [{fieldId: first.id, fields: open.length, channels, proposed: before, basis: "前の画像"}] : [];
+    }
     const known = first.channels.filter(nuclearStain);
     const proposed = known.length === 1 ? known[0] : undefined;
     return [{fieldId: first.id, fields: members.length, channels, proposed: proposed?.id ?? "",
@@ -93,11 +100,8 @@ export function groupingItem(design: ExperimentDesign | null, fields: readonly S
   return {suggestions, groups: suggestedGroups(suggestions), runs: new Set(suggestions.map(value => value.runLabel)).size, fields: suggestions.length, controlChoice: choice};
 }
 
-/** (`\u578b` is written as an escape: the bundled font covers the words of the screen, and this one is only compared.)
- * Names that mean a control group, as a whole label or as one word of it. `NT` and `NC` count only alone: they are
- * also initials of other things. */
-const CONTROL_WORDS = new Set(["untreated", "dmso", "vehicle", "control", "ctrl", "ctl", "cont", "wt", "wildtype", "mock", "sicontrol", "sictrl", "sinc",
-  "shcontrol", "shctrl", "scramble", "scrambled", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生\u578b", "コントロール"]);
+/** Labels that mean a control group as a whole: `NT` and `NC` count only alone, as they are also initials of other things. A
+ * word of CONTROL_WORDS counts as one word of the label as well. */
 const CONTROL_LABELS = new Set(["nt", "nc", "wild type", "wild-type", "non treated", "non-treated", "not treated", "no treatment", "negative control"]);
 
 /** The one group whose name means a control, or null when none or several do: then nothing is guessed. */

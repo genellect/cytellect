@@ -264,15 +264,18 @@ def region_report_measurement_policy(report):
     raise ValueError("region_measurement_protocol_mismatch")
 
 
-def prepare_region_observations(report, field_snapshot, selector, features=None):
-    """Validate every source observation before selection or statistical aggregation.
+class ReportOfSeveral(dict):
+    """A report from which several measures are read, one after the other. What was checked of its tables is kept with it, so
+    that they are checked once. Neither it nor the snapshot of its fields may be changed after the first of them."""
 
-    ``features`` maps (metric, channel ID) to field -> nuclear-features/1.0.0 record; it is required only for a
-    nuclear shape metric, whose values are bound to the measured nuclei by identity and pixel area.
-    """
-    selector = RegionSelection.model_validate(selector)
+    def __init__(self, report):
+        super().__init__(report)
+        self.checked: dict[Any, Any] = {}
+
+
+def _checked_regions(report, field_snapshot, region_set_id):
+    """Every table of a report with its rows by region and channel, after everything that holds for all of its measures."""
     measurement = region_report_measurement_policy(report)
-    require_region_metric(measurement, selector.metric)
     tables = {fid: region_table_from_json(json.dumps(value))
               for fid, value in report.get("field_tables", {}).items()}
     for table in tables.values():
@@ -280,9 +283,9 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                 or getattr(table, "measurement", None) != measurement):
             raise ValueError("region_measurement_protocol_mismatch")
     excluded = _coverage(report, field_snapshot, tables)
-    fields, objects, definitions, identities = [], {}, set(), set()
+    fields, regions, channel_maps, definitions = [], {}, {}, set()
     for fid, table in sorted(tables.items()):
-        if table.field_id != fid or table.region_set.region_set_id != selector.region_set_id:
+        if table.field_id != fid or table.region_set.region_set_id != region_set_id:
             raise ValueError("descriptive_region_identity_mismatch")
         if report.get("revision_id") is not None and table.analysis_revision_id != report["revision_id"]:
             raise ValueError("descriptive_region_identity_mismatch")
@@ -303,11 +306,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                 or set(channel_map) != set(provenance_map)
                 or any(channel_map[cid] != provenance_map[cid].channel for cid in channel_map)):
             raise ValueError("descriptive_channel_identity_mismatch")
-        if selector.channel_id is not None:
-            if selector.channel_id not in channel_map:
-                raise ValueError("descriptive_channel_identity_mismatch")
-            channel = channel_map[selector.channel_id]
-            identities.add((channel.label, channel.stain, image_info.get("input_mode", "native")))
+        channel_maps[fid] = channel_map
         rows: dict[int, dict[str, Any]] = defaultdict(dict)
         for row in table.rows:
             if (row.field_id != fid or row.analysis_revision_id != table.analysis_revision_id
@@ -334,8 +333,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                 expected = area_px * (table.calibration.pixel_size_x_um * table.calibration.pixel_size_y_um)
                 if area_um2 != expected or missing_reason is not None:
                     raise ValueError("descriptive_calibration_mismatch")
-            chosen = channels[selector.channel_id] if selector.channel_id is not None else next(iter(channels.values()))
-            objects[fid, rid] = chosen
+            regions[fid, rid] = channels
         fields.append({"field_id": fid, "metadata": _metadata(field_snapshot[fid]),
                        "image_info": image_info,
                        "analysis_revision_id": table.analysis_revision_id,
@@ -354,8 +352,32 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                 raise ValueError("descriptive_invalid_metadata") from None
     if len(definitions) > 1:
         raise ValueError("descriptive_region_definition_mismatch")
+    return tables, fields, regions, channel_maps, excluded
+
+
+def prepare_region_observations(report, field_snapshot, selector, features=None):
+    """Validate every source observation before selection or statistical aggregation.
+
+    ``features`` maps (metric, channel ID) to field -> nuclear-features/1.0.0 record; it is required only for a
+    nuclear shape metric, whose values are bound to the measured nuclei by identity and pixel area.
+    """
+    selector = RegionSelection.model_validate(selector)
+    require_region_metric(region_report_measurement_policy(report), selector.metric)
+    kept = report.checked if isinstance(report, ReportOfSeveral) else {}
+    if selector.region_set_id not in kept:
+        kept[selector.region_set_id] = _checked_regions(report, field_snapshot, selector.region_set_id)
+    tables, checked, regions, channel_maps, excluded = kept[selector.region_set_id]
+    fields = [dict(field) for field in checked]
+    identities = set()
+    for fid, channel_map in channel_maps.items() if selector.channel_id is not None else ():
+        if selector.channel_id not in channel_map:
+            raise ValueError("descriptive_channel_identity_mismatch")
+        channel = channel_map[selector.channel_id]
+        identities.add((channel.label, channel.stain, field_snapshot[fid].get("image_info", {}).get("input_mode", "native")))
     if len(identities) > 1:
         raise ValueError("descriptive_channel_identity_mismatch")
+    objects = {key: channels[selector.channel_id] if selector.channel_id is not None else next(iter(channels.values()))
+               for key, channels in regions.items()}
     exclusions = _region_exclusions(report, set(field_snapshot), objects, selector.region_set_id)
     if any(exclusions.get((item["field_id"], None)) != item["reason"] for item in excluded):
         raise ValueError("descriptive_failure_exclusion_mismatch")
@@ -373,6 +395,8 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
             feature_values[fid] = nuclear_features.bind(by_field[fid], selector.metric, region_areas)
             field["nuclear_features"] = nuclear_features.provenance(by_field[fid])
     observations = []
+    places = {fid: _metadata(field_snapshot[fid]) for fid in tables}
+    marks = {fid: json.dumps([fid, selector.region_set_id], separators=(",", ":"))[:-1] for fid in tables}
     for (fid, rid), row in sorted(objects.items()):
         reason = exclusions.get((fid, None)) or exclusions.get((fid, rid))
         if feature_values:
@@ -381,10 +405,10 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
         else:
             value = getattr(row, selector.metric)
             value_reason = row.area_missing_reason if selector.metric == "area_um2" else None
-        observations.append({"observation_id": json.dumps([fid, selector.region_set_id, rid], separators=(",", ":")),
+        observations.append({"observation_id": f"{marks[fid]},{rid}]",
                              "field_id": fid, "region_id": rid, "region_set_id": selector.region_set_id,
                              "mask_revision_id": row.mask_revision_id, "analysis_revision_id": row.analysis_revision_id,
-                             "channel_id": selector.channel_id, **_metadata(field_snapshot[fid]),
+                             "channel_id": selector.channel_id, **places[fid],
                              "value": value, "excluded": bool(reason),
                              "exclusion_reason": reason, "gate_selected": True,
                              "missing_reason": value_reason if value is None else None})

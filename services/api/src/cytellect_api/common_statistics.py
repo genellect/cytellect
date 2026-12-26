@@ -3,12 +3,15 @@ import time
 from typing import Annotated, Any, Literal
 
 from cytellect_analysis.common_statistics_contracts import (
+    COMMON_COMPARISON_REQUESTS,
     CommonStatisticsRequest,
     RegionAssociationResult,
     RegionComparisonResultV2,
+    RegionComparisonResultV3,
+    result_tag,
 )
 from fastapi import Depends, HTTPException
-from pydantic import Field, TypeAdapter
+from pydantic import Discriminator, Tag, TypeAdapter
 
 from .analysis_spec import require_source_strata
 from .channel_gates import require_gate_source
@@ -22,12 +25,17 @@ class CommonComparisonView(RegionComparisonResultV2):
     figure: dict[str, Any]
 
 
+class ExperimentComparisonView(RegionComparisonResultV3):
+    figure: dict[str, Any]
+
+
 class AssociationView(RegionAssociationResult):
     figure: dict[str, Any]
 
 
 CommonStatisticsView = Annotated[
-    CommonComparisonView | AssociationView, Field(discriminator="analysis_kind")
+    Annotated[CommonComparisonView, Tag("comparison")] | Annotated[ExperimentComparisonView, Tag("comparison-3")]
+    | Annotated[AssociationView, Tag("association")], Discriminator(result_tag)
 ]
 
 
@@ -86,11 +94,11 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
         supported = (
             payload.get("mode") == "region-association" and payload.get("version") in ("1.0.0", "1.1.0", "1.2.0")
         ) or (
-            payload.get("mode") == "region-experimental-unit" and payload.get("version") in ("2.0.0", "2.1.0")
+            payload.get("mode") == "region-experimental-unit" and payload.get("version") in COMMON_COMPARISON_REQUESTS
         )
         if job["kind"] != "statistics" or not supported or job["state"] != "succeeded" or not job["result_dir"]:
             raise HTTPException(404, "artifact_not_found")
-        value: CommonComparisonView | AssociationView = TypeAdapter(CommonStatisticsView).validate_json(
+        value: CommonComparisonView | ExperimentComparisonView | AssociationView = TypeAdapter(CommonStatisticsView).validate_json(
             store.files.get(job["result_dir"], "result.json").read_text(encoding="utf-8")
         )
         if value.revision_id != job["revision_id"]:

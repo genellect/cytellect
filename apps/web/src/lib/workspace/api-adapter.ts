@@ -43,7 +43,11 @@ export interface ImportedField {
     /** What the file records about its acquisition (acquisition-record/1.0.0). */
     acquisition?: {acquired_on?: string | null} | null;
     /** The pixel size an OME file records, kept also after another one is entered. */
-    calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata" | "imagej_metadata" | "metamorph_metadata"} | null};
+    calibration_proposal?: {pixel_size_x_um: number; pixel_size_y_um: number; source: "ome_metadata" | "imagej_metadata" | "metamorph_metadata"} | null;
+    /** How an import read it from the chosen files. */
+    reading?: components["schemas"]["FieldReading"] | null};
+  /** The same in words, and what of it changes the values (「Z 14 枚の合計」). */
+  reading_lines?: string[]; axis_note?: string | null;
 }
 export interface MeasurementRow {
   region_id: number; channel_id: string; area_px: number; area_um2: number | null;
@@ -74,8 +78,9 @@ export interface MeasuredChannelProvenance {
 /** Raw values (3.0.0) or raw values plus an automatic, unconfirmed background candidate (4.0.0). */
 /** Mask corrections the workspace offers; delete goes through the exclusion/delete path. */
 export type MaskOperation = "add" | "replace" | "split" | "merge";
-export type MeasurementPolicy = {version: "1.1.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
-export const rawMeasurement: MeasurementPolicy = {version: "1.1.0", mode: "raw_intensity"};
+export type MeasurementPolicy = {version: "1.1.0" | "1.3.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
+/** Raw values with the level of the background beside them. The API measures an analysis that already holds raw values in the version of these. */
+export const rawMeasurement: MeasurementPolicy = {version: "1.3.0", mode: "raw_intensity"};
 export const automaticBackground: MeasurementPolicy = {version: "1.2.0", mode: "automatic_background"};
 /** The name the workspace list shows for a registered field: the last segment of its grouping key or file name.
  * It is saved only as a label (1–120 characters, no control characters); nothing is inferred from it. */
@@ -84,7 +89,7 @@ export function displayNameOf(key: string): {display_name?: string} {
   const control = [...name].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
   return name && name.length <= 120 && !control ? {display_name: name} : {};
 }
-const measurementOf = (result: SavedResult) => result.measurement !== undefined ? result.measurement : result.protocol === "1.0.0" ? null : result.protocol === "2.0.0" ? {version:"1.0.0",mode:"area_only"} : result.protocol === "4.0.0" ? automaticBackground : rawMeasurement;
+const measurementOf = (result: SavedResult) => result.measurement !== undefined ? result.measurement : result.protocol === "1.0.0" ? null : result.protocol === "2.0.0" ? {version:"1.0.0",mode:"area_only"} : result.protocol === "4.0.0" ? automaticBackground : {version:"1.1.0",mode:"raw_intensity"};
 interface Report {
   revision_id: string; protocol_version?: string; field_tables: Record<string, {rows: MeasurementRow[]; channel_provenance?: MeasuredChannelProvenance[]}>;
   field_failures: Array<{field_id: string; reason: string}>;
@@ -93,14 +98,14 @@ interface Report {
 export interface FigureChoice {metric: string; channel: string | null; width: number; height: number; label: string; xLabel?: string; fontSize?: number; language?: "ja" | "en"; yMin?: number | null; yMax?: number | null; yTickStep?: number | null; pointSize?: number | null}
 export interface SavedFigure {job: string; revision: string; choice: FigureChoice; result: DescriptiveResult}
 export interface Recipe {
-  id: "region-2d"; version: "1.0.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.7.0" | "1.8.0"; region_set_id: string; label: string;
+  id: "region-2d"; version: "1.0.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.7.0" | "1.8.0" | "1.9.0"; region_set_id: string; label: string;
   source: "manual" | "stardist_nuclear" | "fiji_positive_regions" | "fiji_nuclear_compartment" | "cellpose_cell"; defining_channel_id: string;
   compartment?: "nucleoli" | "nucleoplasm"; nuclear_revision_id?: string; nuclear_channel_id?: string;
   detector?: AnyCellposeProcessingDetector | NclObjectProcessingDetector | NuclearProcessingDetector | SignalProcessingDetector | {engine?: "fiji-nucleolar-compartments"; protocol_version?: "1.0.0" | "1.1.0"; threshold_method?: "otsu" | "manual"; threshold?: number | null; smoothing_sigma_px: number; minimum_area_px: number; maximum_area_px?: number | null; split_touching: boolean}
     | {engine: "cytellect-nucleolar-v2"; protocol_version: "2.0.0" | "2.1.0" | "2.2.0"; source: "dapi_poor" | "marker"; smoothing_sigma_px: number; rim_exclusion_px: number; relative_threshold: number; marker_fraction: number; background_radius_px: number; minimum_area_px: number; maximum_area_px: number | null; minimum_solidity: number; minimum_area_um2?: number | null; minimum_contrast_snr?: number};
   nucleolar_revision_id?: string;
   nuclear_role_source?: "recorded_stain" | "user_selected_role";
-  detection_max_side_px?: number; detection_scale?: "nuclear-size/1.0.0" | "nuclear-size/1.1.0";
+  detection_max_side_px?: number; detection_scale?: "nuclear-size/1.0.0" | "nuclear-size/1.1.0" | "nuclear-size/1.2.0"; nucleus_diameter_px?: number | null;
 }
 export interface ProposalMetric {metric:string;channel:string|null;region?:string|null}
 export interface ProposalStatistics {kind:"descriptive"|"comparison"|"association";test:string|null;omnibus:string|null;association:string|null;x?:ProposalMetric|null;y?:ProposalMetric|null}
@@ -178,10 +183,10 @@ export function channelSpecification(channel: ChannelDefinition) {
 export function nuclearRecipe(channel: ChannelDefinition, detectionMaxSide?: number | null): Recipe {
   if (channel.role !== "nuclear") throw new Error("核検出に使うチャンネルを選択してください。");
   if (detectionMaxSide != null && (!Number.isInteger(detectionMaxSide) || detectionMaxSide < 64 || detectionMaxSide > 2048)) throw new Error("検出用画像の長辺は64〜2048pxで指定してください。");
-  // Without an explicit size the detection copy follows the estimated nucleus size (nuclear-size/1.1.0),
-  // so high-resolution images are not split into nuclear texture.
-  return {id: "region-2d", version: detectionMaxSide == null ? "1.7.0" : "1.5.0", region_set_id: "nuclei", label: "核", source: "stardist_nuclear",
-    ...(detectionMaxSide == null ? {detection_scale: "nuclear-size/1.1.0" as const} : {detection_max_side_px: detectionMaxSide}),
+  // Without an explicit size the detection copy follows the size of the nuclei (nuclear-size/1.2.0): high-resolution
+  // nuclei are not split into their texture, and touching ones in tissue are not taken for one.
+  return {id: "region-2d", version: detectionMaxSide == null ? "1.9.0" : "1.5.0", region_set_id: "nuclei", label: "核", source: "stardist_nuclear",
+    ...(detectionMaxSide == null ? {detection_scale: "nuclear-size/1.2.0" as const} : {detection_max_side_px: detectionMaxSide}),
     defining_channel_id: channel.token, nuclear_role_source: channel.evidence === "user" ? "user_selected_role" : "recorded_stain"};
 }
 
@@ -204,6 +209,12 @@ export function savedDistribution(figure: SavedFigure): {points: DistributionPoi
 /** No answer reached the browser (the service stopped or the network failed), as opposed to a refusal. */
 export const connectionLost = (error: unknown) => error instanceof TypeError || (error instanceof ApiError && (error.status === 0 || error.code === "network_unavailable"));
 
+/** Whether a row says more than that its image is there. An image without one is an image whose outlines are not found yet,
+ * so images that an import adds meanwhile change nothing that was selected (says_something in workspace_selection.py). */
+const saysSomething = (entry: SelectionEntry) => !entry.field_id || !!entry.revision_id || !!entry.exclusion_reason || Object.keys(entry.target_revisions ?? {}).length > 0 || !!entry.intake;
+const sameSelection = (one: WorkspaceSelection | null, other: WorkspaceSelection) => one?.version === other.version
+  && JSON.stringify(one.entries.filter(saysSomething)) === JSON.stringify(other.entries.filter(saysSomething));
+
 export function createApiAdapter(overrides: Partial<Transport> = {}) {
   const transport = {...defaults, ...overrides};
   const check = () => {if (typeof window !== "undefined") assertWorkspaceConnection(window.location.hostname, API);};
@@ -214,10 +225,16 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   };
   const uploadKeys = new Map<string, string>();
   let selection: WorkspaceSelection | null = null;
-  async function loadSelection(workspace: string) {selection = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`); return selection;}
+  // An image that an import registered has no entry until something is adopted for it or it is left out.
+  let registered: readonly string[] = [];
+  function withEveryField(saved: WorkspaceSelection): WorkspaceSelection {
+    const held = new Set(saved.entries.map(entry => entry.field_id)), others = registered.filter(id => !held.has(id));
+    return others.length ? {...saved, entries: [...saved.entries, ...others.map(id => ({id, field_id: id, revision_id: null, exclusion_reason: null}))]} : saved;
+  }
+  async function loadSelection(workspace: string) {selection = withEveryField(await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`)); return selection;}
   async function saveSelection(workspace: string, entries: SelectionEntry[]) {
     if (!selection) throw new Error("保存状態を再読み込みしてください。");
-    selection = await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries});
+    selection = withEveryField(await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries}));
     return selection;
   }
   /** Joins an accepted upload to its row. A resend of an already registered field keeps that field's row only. */
@@ -237,7 +254,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   async function assertSelection(workspace: string) {
     if (!selection) await loadSelection(workspace);
     const current = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`);
-    if (JSON.stringify(current) !== JSON.stringify(selection)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
+    if (!sameSelection(selection, current)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
   }
   async function adopt(workspace: string, result: SavedResult) {
     // Re-adopting the already adopted revision is not a change and writes nothing.
@@ -275,7 +292,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       measurement: config.measurement ?? null, backgrounds: config.backgrounds ?? {}, confirmedChannelIds: config.confirmed_channel_ids ?? []};
   }
   return {
-    async create() {const record = await client.post<Workspace>("/v1/workspaces", {title: "画像解析"}); await loadSelection(record.id); return record;},
+    async create(title?: string) {const record = await client.post<Workspace>("/v1/workspaces", {title: title || "画像解析"}); await loadSelection(record.id); return record;},
     selection: () => selection,
     /** The selection saved with a comparison (null for a comparison made without one). */
     async comparisonSelection(revision: string) {
@@ -295,9 +312,8 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       return client.request<ChannelAssignments>(`/v1/workspaces/${workspace}/channel-assignments`, {method: "PUT", body: JSON.stringify(assignments)});
     },
     async isSelectionCurrent(workspace: string) {
-      const expected = JSON.stringify(selection);
-      const current = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`);
-      return JSON.stringify(current) === expected;
+      const expected = selection;
+      return sameSelection(expected, await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`));
     },
     /** Writes the row of an attempted field before its images are sent, so an interruption keeps its names. */
     async registerImport(workspace: string, id: string, intake?: IntakeRecord) {
@@ -334,6 +350,10 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     },
     async excludeField(workspace: string, id: string, reason: string | null) {
       return saveSelection(workspace, selection!.entries.map(entry => entry.id === id ? {...entry, exclusion_reason: reason} : entry));
+    },
+    /** Several fields leave the analysis, or come back, in one step. */
+    async excludeFields(workspace: string, ids: ReadonlySet<string>, reason: string | null) {
+      return saveSelection(workspace, selection!.entries.map(entry => ids.has(entry.id) ? {...entry, exclusion_reason: reason} : entry));
     },
     async recoverField(workspace: string, field: string) {
       await assertSelection(workspace);
@@ -417,6 +437,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`),
       ]);
       for (const revision of revisions) revisionRecipes.set(revision.id, revision.config.recipe);
+      registered = fields.map(field => field.id);
       const adopted = await loadSelection(workspace);
       return {record, fields, revisions, jobs, selection: adopted};
     },

@@ -13,8 +13,9 @@ from cytellect_analysis.region_contracts import (
     validate_nuclear_role_evidence,
 )
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content
+from cytellect_analysis.region_policy import RawIntensityPolicy
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 
 from .channel_assignments import (
     apply_channel_assignments,
@@ -52,6 +53,32 @@ def enqueue_region_job(conn, settings, wid, rid, run_step=None):
     if settings.workspace_retention_mode == "ttl":
         conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time() + settings.retention_seconds))
     return jid
+
+
+def way_of(conn, wid, way):
+    """How this analysis made what it holds, by a setting of its revisions (``way``, an expression of their config); None
+    while it holds nothing that was made so.
+
+    Images added to an analysis are treated as those that it holds, so what one figure compares was made in one way, and a
+    newer way is used from the next analysis on. Where several were used all the same, it is the one of most fields; of
+    equals, the one used last. Comparison sets only repeat the revisions of their fields."""
+    config = revisions.c.config
+    fields_of: dict[str, set] = {}
+    last: dict[str, float] = {}
+    for used, field_ids, created in conn.execute(
+        select(way, config["field_ids"], revisions.c.created).where(
+            revisions.c.workspace_id == wid, revisions.c.state.in_(["queued", "running", "succeeded"]),
+            way.is_not(None), config["cohort_sources"].as_string().is_(None))
+    ):
+        fields_of.setdefault(used, set()).update(field_ids or [])
+        last[used] = max(created, last.get(used, created))
+    return max(fields_of, key=lambda used: (len(fields_of[used]), last[used]), default=None)
+
+
+def raw_version_of(conn, wid):
+    """The version in which this analysis measures raw values (region_policy.RawIntensityPolicy); None while it holds none."""
+    measured = revisions.c.config["measurement"]
+    return way_of(conn, wid, case((measured["mode"].as_string() == "raw_intensity", measured["version"].as_string())))
 
 
 def validate_region_request(store, body, selected, reused_masks=()):
@@ -123,6 +150,8 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
         selected = [f for f in selected if f["id"] in body.field_ids]
     with store.read() as read_conn:
         assignment_snapshot = assignments_at(read_conn, wid)
+        if body.measurement is not None and body.measurement.mode == "raw_intensity" and (version := raw_version_of(conn or read_conn, wid)):
+            body = body.model_copy(update={"measurement": RawIntensityPolicy(version=version, mode="raw_intensity")})
     for field in selected:
         # A candidate on a proposed stain (IN-05) is judged with it; what is saved stays the researcher's assignments.
         validate_assigned_roles(body.recipe, with_nuclear(effective_assignments(assignment_snapshot, field["id"]), proposed_nuclear))

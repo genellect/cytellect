@@ -1,0 +1,1004 @@
+{
+ "about": "研究者の表を読む作業（J2b）で、作る時に見る研究（development）と、決まりを決めた後に 1 回だけ見る研究（evaluation）。どちらも、公開の記録のうち、表のセルが画像の名前に現れるもの。結果を見る前に決めた。Zenodo は番号のハッシュで分け、BioImage Archive は、前の作業で列の名前を見たものを development、新しく引いたものを evaluation にした。表と画像の関係は、ここではまだ見ていない：使えるかどうか（顕微鏡の画像で、表に群がある）は、開いた時に決めて、外したものも数える。",
+ "development": [
+  "zenodo.10044967",
+  "zenodo.10927535",
+  "zenodo.10932251",
+  "zenodo.11073052",
+  "zenodo.12509122",
+  "zenodo.12636746",
+  "zenodo.12761294",
+  "zenodo.13236994",
+  "zenodo.13380936",
+  "zenodo.13685286",
+  "zenodo.13759516",
+  "zenodo.14041241",
+  "zenodo.14139319",
+  "zenodo.14163786",
+  "zenodo.14649225",
+  "zenodo.14751512",
+  "zenodo.14759239",
+  "zenodo.14800535",
+  "zenodo.14827155",
+  "zenodo.14884057",
+  "zenodo.15115578",
+  "zenodo.15328390",
+  "zenodo.15528775",
+  "zenodo.15689363",
+  "zenodo.17543163",
+  "zenodo.17550730",
+  "zenodo.17569912",
+  "zenodo.17579155",
+  "zenodo.17596663",
+  "zenodo.18504893",
+  "zenodo.18669865",
+  "zenodo.19890985",
+  "zenodo.21332762",
+  "zenodo.21350276",
+  "zenodo.23485154",
+  "zenodo.23656603",
+  "zenodo.24089867",
+  "zenodo.24769656",
+  "zenodo.24786597",
+  "zenodo.25054388",
+  "zenodo.25077694",
+  "zenodo.25401120",
+  "zenodo.3479089",
+  "zenodo.3814727",
+  "zenodo.4411974",
+  "zenodo.4460638",
+  "zenodo.44884",
+  "zenodo.4598136",
+  "zenodo.4903631",
+  "zenodo.5114678",
+  "zenodo.5658524",
+  "zenodo.5812405",
+  "zenodo.5869818",
+  "zenodo.5895076",
+  "zenodo.5979613",
+  "zenodo.6259698",
+  "zenodo.6403185",
+  "zenodo.6723849",
+  "zenodo.6874806",
+  "zenodo.6896851",
+  "zenodo.6949450",
+  "zenodo.7194797",
+  "zenodo.7271762",
+  "zenodo.7613703",
+  "zenodo.7656899",
+  "zenodo.7659210",
+  "zenodo.7665262",
+  "zenodo.7853188",
+  "zenodo.7950222",
+  "zenodo.7960856",
+  "zenodo.8140410",
+  "zenodo.8201849",
+  "zenodo.8400619"
+ ],
+ "evaluation": [
+  "S-BIAD1157",
+  "S-BIAD1207",
+  "S-BIAD1241",
+  "S-BIAD1267",
+  "S-BIAD1298",
+  "S-BIAD130",
+  "S-BIAD1351",
+  "S-BIAD171",
+  "S-BIAD1740",
+  "S-BIAD1780",
+  "S-BIAD1852",
+  "S-BIAD2097",
+  "S-BIAD2194",
+  "S-BIAD2203",
+  "S-BIAD2337",
+  "S-BIAD2396",
+  "S-BIAD2411",
+  "S-BIAD2418",
+  "S-BIAD2611",
+  "S-BIAD2751",
+  "S-BIAD2849",
+  "S-BIAD3270",
+  "S-BIAD3271",
+  "S-BIAD3354",
+  "S-BIAD3728",
+  "S-BIAD3802",
+  "S-BIAD3996",
+  "S-BIAD4056",
+  "S-BIAD479",
+  "S-BIAD537",
+  "S-BIAD570",
+  "S-BIAD573",
+  "S-BIAD582",
+  "S-BIAD599",
+  "S-BIAD609",
+  "S-BIAD650",
+  "S-BIAD976",
+  "zenodo.10407947",
+  "zenodo.10593546",
+  "zenodo.10798945",
+  "zenodo.11073042",
+  "zenodo.11237850",
+  "zenodo.13380404",
+  "zenodo.13752242",
+  "zenodo.14258453",
+  "zenodo.14392311",
+  "zenodo.14563112",
+  "zenodo.14604021",
+  "zenodo.14653475",
+  "zenodo.14824250",
+  "zenodo.1494935",
+  "zenodo.15042009",
+  "zenodo.15231478",
+  "zenodo.15268752",
+  "zenodo.15370205",
+  "zenodo.17350040",
+  "zenodo.17414605",
+  "zenodo.17491084",
+  "zenodo.17589464",
+  "zenodo.17652131",
+  "zenodo.18015317",
+  "zenodo.18076025",
+  "zenodo.19043056",
+  "zenodo.19098295",
+  "zenodo.19440802",
+  "zenodo.19630647",
+  "zenodo.20183820",
+  "zenodo.20758452",
+  "zenodo.21030749",
+  "zenodo.21261399",
+  "zenodo.21495802",
+  "zenodo.21707020",
+  "zenodo.22780381",
+  "zenodo.23056595",
+  "zenodo.23982019",
+  "zenodo.24141816",
+  "zenodo.24402746",
+  "zenodo.24602132",
+  "zenodo.24796716",
+  "zenodo.25540676",
+  "zenodo.3776486",
+  "zenodo.3896128",
+  "zenodo.4556614",
+  "zenodo.4721836",
+  "zenodo.5012969",
+  "zenodo.5016179",
+  "zenodo.5501303",
+  "zenodo.5702329",
+  "zenodo.6528287",
+  "zenodo.6974577",
+  "zenodo.7236748",
+  "zenodo.7566324",
+  "zenodo.7607772",
+  "zenodo.7765022",
+  "zenodo.7803294",
+  "zenodo.8059091",
+  "zenodo.8185119",
+  "zenodo.8298760",
+  "zenodo.8367352",
+  "zenodo.8385969"
+ ],
+ "answers_about": "evaluation の研究ごとに、名前と表だけを見て、読む前に決めた正しい答え。apart：違いを、黙って 1 つにまとめてはいけない列（染色を含む）。free：さらに分けてもよい列。unit：n で数えるものの列で、null は、表では分からない。images：使う画像の名前の形。",
+ "answers": {
+  "S-BIAD1157": {
+   "apart": [
+    "Imaging_Day"
+   ],
+   "free": [
+    "Culture(well)"
+   ],
+   "unit": "BioSample",
+   "counts": "run"
+  },
+  "S-BIAD1207": {
+   "apart": [
+    "Well type (empty/control etc)"
+   ],
+   "unit": null,
+   "groups": "HFD、HFD_drug（hfd_pk）、RCD、RCD_drug（rcd_pk）の 4 群。表の群の列は、薬の群だけ試料の番号になっている"
+  },
+  "S-BIAD1241": {
+   "images": "^Study Component 1/",
+   "apart": [
+    "Biosample",
+    "Channel 1"
+   ],
+   "free": [
+    "method"
+   ],
+   "unit": null
+  },
+  "S-BIAD1298": {
+   "images": "^AMID-04.*nd2$",
+   "apart": [
+    "position_in_tube",
+    "time_in_water"
+   ],
+   "free": [
+    "slide_id"
+   ],
+   "unit": null
+  },
+  "S-BIAD130": {
+   "images": "Supp figure 4 d",
+   "apart": [
+    "Treatment/condition"
+   ],
+   "unit": null,
+   "names_tell": "表にない違いが、名前にだけある"
+  },
+  "S-BIAD171": {
+   "apart": [
+    "Age",
+    "Strain",
+    "Treatment",
+    "Timepoint",
+    "Channel 2"
+   ],
+   "free": [
+    "Sex"
+   ],
+   "unit": null
+  },
+  "S-BIAD1740": {
+   "apart": [
+    "Compound Name"
+   ],
+   "free": [
+    "Concentration"
+   ],
+   "unit": "Mouse ID",
+   "counts": "animal",
+   "names_tell": "表にない違いが、名前にだけある"
+  },
+  "S-BIAD2194": {
+   "images": "/raw/|Fig3_Lung_Cancer/(IF|HE)\\.",
+   "apart": [
+    "Sample_related"
+   ],
+   "unit": null
+  },
+  "S-BIAD2396": {
+   "apart": [
+    "BPD concentration (�M)",
+    "Sensor variant"
+   ],
+   "unit": "Biological Replicate",
+   "counts": "run"
+  },
+  "S-BIAD2411": {
+   "images": "Acan WFA PV NeuN",
+   "apart": [
+    "Experimental group"
+   ],
+   "free": [
+    "Primary antibodies"
+   ],
+   "unit": "Animal ID",
+   "counts": "animal"
+  },
+  "S-BIAD2418": {
+   "images": "^FLIM/raw/",
+   "apart": [
+    "Outcome (RESPONDER, NON-RESPONDER)",
+    "Sample Type (CORE/RESECTION)"
+   ],
+   "free": [
+    "RCB group"
+   ],
+   "unit": "ID",
+   "counts": "animal"
+  },
+  "S-BIAD2611": {
+   "images": "^analysis_cortical_components/fixed/raw_images/",
+   "apart": [
+    "Induction"
+   ],
+   "unit": "Replicate",
+   "counts": "run"
+  },
+  "S-BIAD2751": {
+   "images": "^Figure3/3[EF]/",
+   "apart": [
+    "Condition"
+   ],
+   "unit": null
+  },
+  "S-BIAD3270": {
+   "apart": [
+    "development_stage_ontology_term_id",
+    "tissue_ontology_term_id"
+   ],
+   "unit": "donor_id",
+   "counts": "animal"
+  },
+  "S-BIAD3271": {
+   "images": "^G22_cell_death",
+   "apart": [
+    "Treatment"
+   ],
+   "unit": null
+  },
+  "S-BIAD3354": {
+   "only": "Image acquisition：Epifluorescence microscopy",
+   "apart": [
+    "Cells",
+    "Pathogen",
+    "Antibody1",
+    "Antibody2"
+   ],
+   "free": [
+    "Biosample",
+    "Specimen",
+    "Figure"
+   ],
+   "unit": null
+  },
+  "S-BIAD3728": {
+   "apart": [
+    "Group"
+   ],
+   "unit": null
+  },
+  "S-BIAD3802": {
+   "apart": [
+    "Sensor",
+    "Axial_Resolution_um"
+   ],
+   "free": [
+    "Objective",
+    "Imaging Depth_um",
+    "Sex",
+    "Age",
+    "Genotype",
+    "FOV"
+   ],
+   "unit": "Animal ID",
+   "counts": "animal"
+  },
+  "S-BIAD3996": {
+   "images": "raw_tiff",
+   "apart": [
+    "Species",
+    "Developmental Stage",
+    "Target"
+   ],
+   "unit": null
+  },
+  "S-BIAD479": {
+   "images": "Raw/",
+   "apart": [
+    "Organism",
+    "Condition",
+    "Ch1",
+    "Ch2",
+    "Ch3",
+    "Ch4"
+   ],
+   "unit": null
+  },
+  "S-BIAD570": {
+   "only": "表にある画像",
+   "apart": [
+    "Species",
+    "Tissue",
+    "Target2",
+    "Target3",
+    "Target4"
+   ],
+   "unit": "PatientID",
+   "counts": "animal"
+  },
+  "S-BIAD573": {
+   "apart": [
+    "Compound",
+    "Concentration",
+    "Ch1",
+    "Ch2"
+   ],
+   "unit": null
+  },
+  "S-BIAD582": {
+   "images": "/mps/",
+   "apart": [
+    "genotype",
+    "stain ID"
+   ],
+   "unit": null
+  },
+  "S-BIAD609": {
+   "apart": [
+    "Tissue",
+    "Genotype"
+   ],
+   "unit": null,
+   "names_tell": "表にない違いが、名前にだけある"
+  },
+  "S-BIAD650": {
+   "images": "^TEM-noDAB",
+   "apart": [
+    "Condition"
+   ],
+   "free": [
+    "Magnification"
+   ],
+   "unit": null,
+   "names_tell": "表にない違いが、名前にだけある"
+  },
+  "S-BIAD976": {
+   "images": "^NeuroConnectivity_Morph/",
+   "apart": [
+    "Condition"
+   ],
+   "unit": "Rep",
+   "counts": "run"
+  },
+  "zenodo.11073042": {
+   "images": "^images/",
+   "apart": [
+    "Histology_class"
+   ],
+   "unit": "Case",
+   "counts": "animal"
+  },
+  "zenodo.14392311": {
+   "apart": [
+    "Mouse model",
+    "Pathogen"
+   ],
+   "unit": "Experiment name",
+   "counts": "run"
+  },
+  "zenodo.14604021": {
+   "images": "^Figure_4C_S2H/.*Stack",
+   "apart": [
+    "Exp_group"
+   ],
+   "unit": "Animal_code",
+   "counts": "animal"
+  },
+  "zenodo.1494935": {
+   "images": "^actin_tubulin",
+   "apart": [
+    "Cell.line",
+    "treatment"
+   ],
+   "unit": null
+  },
+  "zenodo.19630647": {
+   "images": "H3K9bu",
+   "apart": [
+    "strain",
+    "placental layer"
+   ],
+   "unit": "ID",
+   "counts": "animal"
+  },
+  "zenodo.20758452": {
+   "apart": [
+    "genotype",
+    "age"
+   ],
+   "unit": "mouse_id",
+   "counts": "animal"
+  },
+  "zenodo.21261399": {
+   "images": "^images/",
+   "apart": [
+    "medium",
+    "day"
+   ],
+   "unit": "experiment",
+   "counts": "run"
+  },
+  "zenodo.21495802": {
+   "apart": [
+    "cell_type",
+    "functionalization",
+    "ecm_protein",
+    "PAM_percent",
+    "stiffness_kPa"
+   ],
+   "free": [
+    "description"
+   ],
+   "unit": null
+  }
+ },
+ "not_used": {
+  "画像の群を言う表がない": [
+   "S-BIAD1267",
+   "S-BIAD1780",
+   "S-BIAD2097",
+   "S-BIAD2203",
+   "S-BIAD2849",
+   "S-BIAD537",
+   "zenodo.10407947",
+   "zenodo.10593546",
+   "zenodo.10798945",
+   "zenodo.13380404",
+   "zenodo.14563112",
+   "zenodo.14653475",
+   "zenodo.14824250",
+   "zenodo.15042009",
+   "zenodo.17350040",
+   "zenodo.17652131",
+   "zenodo.18015317",
+   "zenodo.18076025",
+   "zenodo.19043056",
+   "zenodo.19098295",
+   "zenodo.20183820",
+   "zenodo.21707020",
+   "zenodo.22780381",
+   "zenodo.23982019",
+   "zenodo.24602132",
+   "zenodo.24796716",
+   "zenodo.25540676",
+   "zenodo.3776486",
+   "zenodo.3896128",
+   "zenodo.4556614",
+   "zenodo.4721836",
+   "zenodo.5012969",
+   "zenodo.5016179",
+   "zenodo.5501303",
+   "zenodo.6528287",
+   "zenodo.6974577",
+   "zenodo.7236748",
+   "zenodo.7566324",
+   "zenodo.7607772",
+   "zenodo.7765022",
+   "zenodo.7803294",
+   "zenodo.8059091",
+   "zenodo.8185119",
+   "zenodo.8298760",
+   "zenodo.8367352"
+  ],
+  "細胞や組織の顕微鏡画像ではない": [
+   "S-BIAD1852",
+   "S-BIAD2337",
+   "S-BIAD4056",
+   "zenodo.14258453",
+   "zenodo.15231478",
+   "zenodo.15268752",
+   "zenodo.15370205",
+   "zenodo.19440802",
+   "zenodo.21030749",
+   "zenodo.23056595",
+   "zenodo.24141816",
+   "zenodo.24402746",
+   "zenodo.5702329",
+   "zenodo.8385969"
+  ],
+  "画像の名前が、どの表でも見つからない符号": [
+   "zenodo.17414605",
+   "zenodo.17491084",
+   "zenodo.17589464"
+  ],
+  "ほかの研究と同じ研究室": [
+   "S-BIAD1351"
+  ],
+  "ファイルの中の画像の名前が、記録にない": [
+   "zenodo.13752242"
+  ],
+  "印の一覧で、正しい群を決められない": [
+   "S-BIAD599"
+  ],
+  "前から知っていた（実験 F18）": [
+   "zenodo.11237850"
+  ]
+ },
+ "second_about": "1 回目の結果を見て直した後に、もう 1 回だけ見る研究。evaluation と同じ決まった乱数の順の、続きの場所から引き、開いて使えるものを全部使う。正しい答えは、直した版（b5040d1cc）で止めてから、読む前に決めた。書き方は answers と同じ。",
+ "second_answers": {
+  "S-BIAD1181": {
+   "apart": [
+    "siRNA",
+    "DNA_transfection",
+    "Cell_Line"
+   ],
+   "free": [
+    "Antibody_in_IF"
+   ],
+   "unit": null
+  },
+  "S-BIAD1257": {
+   "only": "表にある画像",
+   "apart": [
+    "Stage",
+    "Cahnnels"
+   ],
+   "free": [
+    "Age",
+    "Sex",
+    "Thickness (microns)",
+    "Preservation"
+   ],
+   "unit": "DonorID",
+   "counts": "animal"
+  },
+  "S-BIAD1479": {
+   "images": "Light microscopy/",
+   "apart": [
+    "Line",
+    "Treatment",
+    "Channel 1"
+   ],
+   "free": [
+    "Age (hours post fertilization)",
+    "Organism",
+    "Figure",
+    "Modality",
+    "Microscope"
+   ],
+   "unit": null
+  },
+  "S-BIAD1501": {
+   "images": "^photobleaching_images_Hs578T/",
+   "apart": [
+    "Compound Name"
+   ],
+   "free": [
+    "Well type",
+    "Concentration",
+    "Timepoint",
+    "Well"
+   ],
+   "unit": null
+  },
+  "S-BIAD1502": {
+   "only": "表にある画像",
+   "apart": [
+    "Primary 1",
+    "Primary 2"
+   ],
+   "free": [
+    "Date",
+    "Experiment Batch"
+   ],
+   "unit": "Experiment",
+   "counts": "run"
+  },
+  "S-BIAD2080": {
+   "apart": [
+    "genotype",
+    "stage",
+    "RFP.protein"
+   ],
+   "free": [
+    "IF.expt",
+    "GFP.protein",
+    "Cy5.protein"
+   ],
+   "unit": "sample.id",
+   "counts": "animal"
+  },
+  "S-BIAD229": {
+   "only": "表にある画像",
+   "apart": [
+    "Characteristics [Cell Line]",
+    "Term Source 1 REF"
+   ],
+   "unit": null,
+   "groups": "植物の系統（iNAP4、iNAPc、cpYFP、AT1.03）と細胞（葉肉、孔辺）。表では、AT1.03 が、下へ引いてコピーした時に AT1.04、AT1.05… と増えている"
+  },
+  "S-BIAD2333": {
+   "images": "^Figure 6D",
+   "apart": [
+    "genotype",
+    "condition"
+   ],
+   "free": [
+    "time"
+   ],
+   "unit": null
+  },
+  "S-BIAD2453": {
+   "images": "SORCE HE/",
+   "apart": [
+    "Treatment Arm"
+   ],
+   "free": [
+    "Gender",
+    "WHO Performance Status",
+    "T stage",
+    "Regional Lymph Node Status",
+    "Tumour Size",
+    "ISUP Nuclear Grade",
+    "Tumour Necrosis",
+    "Leibovich Group",
+    "Raw Leibovich Score"
+   ],
+   "unit": "Patient ID",
+   "counts": "animal"
+  },
+  "S-BIAD2505": {
+   "images": "\\.tif$",
+   "apart": [
+    "Genotype",
+    "Timepoint",
+    "Assay"
+   ],
+   "free": [
+    "Channel 2 (Green)",
+    "Channel 3 (Red)"
+   ],
+   "unit": null
+  },
+  "S-BIAD3797": {
+   "apart": [
+    "Location"
+   ],
+   "unit": "Donor",
+   "counts": "animal"
+  },
+  "S-BIAD677": {
+   "only": "data type：raw data",
+   "apart": [
+    "donor age",
+    "infection",
+    "time [days post infection]",
+    "stained antibody name"
+   ],
+   "free": [
+    "magnification",
+    "view",
+    "micrsocope type",
+    "stained cellular component"
+   ],
+   "unit": "donor ID",
+   "counts": "animal"
+  },
+  "S-BIAD681": {
+   "apart": [
+    "Species",
+    "Assay",
+    "Condition"
+   ],
+   "free": [
+    "Microscope",
+    "File type"
+   ],
+   "unit": null
+  },
+  "S-BIAD796": {
+   "only": "Image type：czi raw data",
+   "apart": [
+    "Genotype/ZF line",
+    "Treatment"
+   ],
+   "free": [
+    "ZF strain",
+    "Transiently  expressed",
+    "Channel 1",
+    "Channel 2"
+   ],
+   "unit": null
+  },
+  "S-BIAD1466": {
+   "apart": [
+    "Treatment",
+    "Stain"
+   ],
+   "free": [
+    "Figure",
+    "Channel"
+   ],
+   "unit": null
+  },
+  "S-BIAD1860": {
+   "apart": [
+    "Drug",
+    "Treatment time",
+    "Cell type"
+   ],
+   "free": [
+    "Concentration",
+    "source data",
+    "processed data"
+   ],
+   "unit": null
+  },
+  "S-BIAD3197": {
+   "apart": [
+    "treatment",
+    "eb_day"
+   ],
+   "unit": "harvest_date",
+   "counts": "run"
+  },
+  "S-BIAD3222": {
+   "only": "表にある画像",
+   "apart": [
+    "Genotype Neurons",
+    "Genotype Astrocytes"
+   ],
+   "free": [
+    "Staining"
+   ],
+   "unit": "n",
+   "counts": "run"
+  },
+  "S-BIAD3709": {
+   "apart": [
+    "Organ",
+    "Treatment"
+   ],
+   "unit": null
+  },
+  "S-BIAD3922": {
+   "apart": [
+    "Diet regimen",
+    "Organ"
+   ],
+   "free": [
+    "Cell type",
+    "Diet phase 1",
+    "Diet phase 2"
+   ],
+   "unit": null
+  },
+  "S-BIAD1604": {
+   "apart": [
+    "Gene symbol"
+   ],
+   "free": [
+    "Section"
+   ],
+   "unit": "Biological replicate",
+   "counts": "run"
+  },
+  "S-BIAD166": {
+   "apart": [
+    "Genotype",
+    "Treatment",
+    "Staining"
+   ],
+   "unit": "Mouse_ID",
+   "counts": "animal",
+   "anew": "番号は群ごとに 1 から始まる"
+  },
+  "S-BIAD2232": {
+   "apart": [
+    "Sample",
+    "Image Type",
+    "Histochemical Stain"
+   ],
+   "free": [
+    "Specimen"
+   ],
+   "unit": null
+  },
+  "S-BIAD2260": {
+   "only": "表にある画像",
+   "apart": [
+    "Sample"
+   ],
+   "unit": null
+  },
+  "S-BIAD3480": {
+   "apart": [
+    "Genotype/label in Figure"
+   ],
+   "free": [
+    "Figure"
+   ],
+   "unit": null
+  },
+  "S-BIAD3699": {
+   "apart": [
+    "Group"
+   ],
+   "free": [
+    "Diet",
+    "Magnification"
+   ],
+   "unit": "Animal ID",
+   "counts": "animal"
+  },
+  "S-BIAD597": {
+   "images": "/cells/",
+   "apart": [
+    "Condition",
+    "Measurement"
+   ],
+   "unit": null
+  },
+  "S-BIAD626": {
+   "apart": [
+    "Genotype/Gene_Expressed",
+    "Treatment"
+   ],
+   "free": [
+    "Organism",
+    "Associated_GeneIdentifier"
+   ],
+   "unit": null
+  },
+  "S-BIAD1892": {
+   "apart": [
+    "strain",
+    "treatment"
+   ],
+   "unit": "biological.replicate",
+   "counts": "run"
+  },
+  "S-BIAD2255": {
+   "images": "^Figure 1/Microscopy/",
+   "apart": [
+    "timepoint"
+   ],
+   "unit": "donor",
+   "counts": "animal"
+  },
+  "S-BIAD4045": {
+   "apart": [
+    "Treatment"
+   ],
+   "free": [
+    "DMSO (% v/v)",
+    "RT53 (µM)",
+    "RSL3 (µM)",
+    "Ferrostatin-1 (µM)",
+    "Deferoxamine (µM)"
+   ],
+   "unit": "Biological replicate",
+   "counts": "run"
+  },
+  "S-BIAD622": {
+   "apart": [
+    "Strain",
+    "Time Point"
+   ],
+   "free": [
+    "Type"
+   ],
+   "unit": "Replicate",
+   "counts": "run"
+  },
+  "S-BIAD3621": {
+   "apart": [
+    "Genotype",
+    "Marker"
+   ],
+   "unit": "Biological Replicate",
+   "counts": "run"
+  },
+  "S-BIAD500": {
+   "apart": [
+    "Sample"
+   ],
+   "unit": null
+  },
+  "S-BIAD965": {
+   "apart": [
+    "Sample",
+    "Red/Magenta",
+    "Green",
+    "Blue/Gray"
+   ],
+   "unit": null
+  }
+ },
+ "second_not_used": {
+  "画像の群を言う表がない": [
+   "S-BIAD1597",
+   "S-BIAD207",
+   "S-BIAD2259",
+   "S-BIAD3103",
+   "S-BIAD3320",
+   "S-BSST749",
+   "S-BIAD1519",
+   "S-BIAD2121",
+   "S-BIAD3150",
+   "S-BIAD1182",
+   "S-BIAD1352",
+   "S-BSST801",
+   "S-BIAD3221"
+  ],
+  "細胞や組織の顕微鏡画像ではない": [
+   "S-BIAD904"
+  ],
+  "ほかの研究と同じ研究室": [
+   "S-BIAD1212",
+   "S-BIAD2103"
+  ]
+ }
+}

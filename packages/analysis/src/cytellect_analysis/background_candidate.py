@@ -13,7 +13,9 @@ Per field and channel:
 2. Exclude bright pixels of this channel: values strictly above
    ``median + BRIGHT_K * MAD_SCALE * max(MAD, BRIGHT_MAD_FLOOR)`` of the pixels
    left after step 1. The floor is one storage unit, so a quantized background
-   whose MAD is zero does not exclude every pixel above its median. A robust
+   whose MAD is zero does not exclude every pixel above its median. The unit of
+   fractional values is one step of their 16-bit copy (pixel_values.py), and is
+   recorded (``value_step``). A pixel without a number is excluded, too. A robust
    rule is used instead of Otsu because Otsu always splits even a unimodal noise
    distribution and would discard about half of a clean background.
 3. Tile the plane into ``TILE_SIZE_PX`` square tiles from the origin; partial
@@ -27,16 +29,24 @@ Per field and channel:
 5. Require at least ``MIN_TILES`` retained tiles whose centres fall in at least
    ``MIN_QUADRANTS`` image quadrants. The background mask is the unexcluded
    pixels of the retained tiles.
+
+A large field is read in bands of rows, and its medians are found without
+sorting its pixels; the result is that of the field in one piece.
 """
 from __future__ import annotations
 
 import math
-from typing import Literal
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol
 
 import numpy as np
 from scipy import ndimage
 
+from .field_bands import band_rows, let_go
 from .options import fast
+from .pixel_values import detector_line, is_plane
+from .regions import _array_digest
 
 ALGORITHM = "cytellect-automatic-background"
 PROTOCOL_VERSION = "1.0.0"
@@ -113,7 +123,10 @@ def _level(pixels: np.ndarray) -> tuple[float, float]:
 
 
 def _counted_level(pixels: np.ndarray) -> tuple[float, float]:
-    counts = np.bincount(pixels)
+    return _level_of_counts(np.bincount(pixels))
+
+
+def _level_of_counts(counts: np.ndarray) -> tuple[float, float]:
     twice = _twice_median(counts)
     away = np.abs(2 * np.arange(counts.size) - twice)  # of every value from the median, doubled
     return twice / 2, _twice_median(np.bincount(away, counts)) / 4
@@ -144,60 +157,251 @@ def _sorted_tile_levels(values: np.ndarray, kept: np.ndarray) -> tuple[np.ndarra
     return twice / 2, twice_median(np.abs(2 * values.astype(np.int32) - twice[:, None])) / 4
 
 
+def _middle(parts: Callable[[], Iterable[np.ndarray]]) -> float:
+    """The median of any number of 64-bit floats, given part by part as often as asked: digit by digit of their bits, which
+    sort like the numbers once those of the negative ones are turned over. Nothing is held but the counts of a digit."""
+    def keys(values: np.ndarray) -> np.ndarray:
+        bits = (values + 0.0).view(np.uint64)  # one zero, not two
+        return np.where(bits >> np.uint64(63), ~bits, bits | np.uint64(1 << 63))
+
+    size = sum(part.size for part in parts())
+    prefixes = {rank: (0, rank) for rank in {(size - 1) // 2, size // 2}}  # the digits found, and the place among those that share them
+    for shift in (48, 32, 16, 0):
+        counts = {prefix: np.zeros(65536, np.int64) for prefix, _ in prefixes.values()}
+        for part in parts():
+            bits = keys(part)
+            leading = bits >> np.uint64(shift + 16) if shift < 48 else np.zeros(bits.shape, np.uint64)
+            for prefix, count in counts.items():
+                count += np.bincount(((bits[leading == prefix] >> np.uint64(shift)) & np.uint64(0xFFFF)).astype(np.int64), minlength=65536)
+        for rank, (prefix, place) in prefixes.items():
+            until = np.cumsum(counts[prefix])
+            digit = int(np.searchsorted(until, place, side="right"))
+            prefixes[rank] = ((prefix << 16) | digit, place - (int(until[digit - 1]) if digit else 0))
+    middle = [prefixes[rank][0] for rank in ((size - 1) // 2, size // 2)]
+    low, high = np.array([key ^ (1 << 63) if key >> 63 else ~key & (2 ** 64 - 1) for key in middle], np.uint64).view(np.float64)
+    return float((low + high) / 2)
+
+
+def _any_tile_levels(values: np.ndarray, kept: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``_tile_levels`` of values of any type, sorted instead of searched."""
+    rows, count = np.arange(len(kept)), kept.sum(axis=1)
+
+    def median(of: np.ndarray) -> np.ndarray:
+        ordered = np.sort(np.where(kept, of, np.inf), axis=1)
+        return (ordered[rows, (count - 1) // 2] + ordered[rows, count // 2]) / 2
+
+    values = values.astype(np.float64)
+    medians = median(values)
+    return medians, median(np.abs(values - medians[:, None]))
+
+
 def pixel_median(pixels: np.ndarray) -> float:
-    """The median of 8- or 16-bit pixels."""
-    return _twice_median(np.bincount(pixels)) / 2 if fast("measurement") else float(np.median(pixels))
+    """The median of pixels."""
+    if pixels.dtype in (np.uint8, np.uint16) and fast("measurement"):
+        return _twice_median(np.bincount(pixels)) / 2
+    return float(np.median(pixels))
 
 
-def automatic_background(image: np.ndarray, regions: np.ndarray, *, near: np.ndarray | None = None,
-                         protocol: str = PROTOCOL_VERSION) -> tuple[np.ndarray | None, dict]:
-    """Return a boolean background candidate mask, or None with a reason.
+def bands_of(shape: tuple[int, ...]) -> list[slice]:
+    """The bands of rows in which a field is read: whole tiles, but for what is left at the lower edge."""
+    return list(band_rows(shape, multiple=TILE_SIZE_PX))
 
-    ``regions`` is a label array or boolean mask in original image coordinates;
-    every nonzero pixel is excluded. ``near`` is ``perinuclear(regions)``, for a
-    caller that computes it once for all its channels. No input is modified.
-    """
+
+class Regions(Protocol):
+    """An array, or what gives its rows when they are asked for."""
+    @property
+    def shape(self) -> tuple[int, ...]: ...
+    def __getitem__(self, rows: slice, /) -> np.ndarray: ...
+
+
+@dataclass(frozen=True)
+class Occupied:
+    """Every pixel that one of these label arrays has: as one array for a field of one band, else by rows."""
+    labels: tuple[np.ndarray, ...]
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self.labels[0].shape
+
+    def __getitem__(self, rows: slice, /) -> np.ndarray:
+        found: np.ndarray = self.labels[0][rows] != 0
+        for more in self.labels[1:]:
+            found = found | (more[rows] != 0)
+        return found
+
+
+def perinuclear_rows(regions: Regions, rows: slice) -> np.ndarray:
+    """``perinuclear`` for some rows of a field."""
+    around = slice(max(0, rows.start - PERINUCLEAR_MARGIN_PX), rows.stop + PERINUCLEAR_MARGIN_PX)
+    return perinuclear(regions[around])[rows.start - around.start:][:rows.stop - rows.start]
+
+
+def occupied_sha256(regions: Regions) -> str:
+    """The SHA-256 of the mask of every pixel that belongs to a region, as a whole mask is hashed."""
+    digest = _array_digest(regions.shape, "|u1")
+    for rows in bands_of(regions.shape):
+        digest.update(np.ascontiguousarray(regions[rows], dtype=bool))
+        let_go(*regions.labels if isinstance(regions, Occupied) else ())
+    return digest.hexdigest()
+
+
+class _Search:
+    """The background candidate of one plane, whatever its size."""
+
+    def __init__(self, image: np.ndarray, regions: Regions, near: np.ndarray | None) -> None:
+        self.image, self.regions, self.near = image, regions, near
+        self.small = image.dtype in (np.uint8, np.uint16)
+        self.quick = fast("measurement")
+        self.bands = bands_of(image.shape)
+        self.threshold: float | None = None
+        self.selected: np.ndarray | None = None
+        self._left_out: tuple[slice, np.ndarray] | None = None
+
+    def margin(self, rows: slice) -> np.ndarray:
+        """The pixels in and around the regions."""
+        if self.near is not None:
+            return self.near[rows]
+        if len(self.bands) == 1:
+            self.near = (perinuclear if self.quick else _perinuclear_by_distance)(self.regions[rows])
+            return self.near
+        return perinuclear_rows(self.regions, rows)
+
+    def excluded(self, rows: slice) -> np.ndarray:
+        if self._left_out is not None and self._left_out[0] == rows:
+            return self._left_out[1]
+        found, pixels = self.margin(rows), self.image[rows]
+        if pixels.dtype.kind == "f":
+            found = found | ~np.isfinite(pixels)
+        if self.threshold is not None:
+            found = found | (pixels > self.threshold)
+            self._left_out = (rows, found)
+        return found
+
+    def remaining(self) -> Iterator[np.ndarray]:
+        for rows in self.bands:
+            yield self.image[rows][~self.excluded(rows)]
+            let_go(self.image)
+
+    def level(self) -> tuple[float, float] | None:
+        """Median and MAD of what the margin leaves."""
+        if self.small and (self.quick or len(self.bands) > 1):
+            counts = np.zeros(2 ** (8 * self.image.dtype.itemsize), np.int64)
+            for part in self.remaining():
+                counts += np.bincount(part, minlength=counts.size)
+            return _level_of_counts(np.trim_zeros(counts, "b")) if counts.any() else None
+        if len(self.bands) == 1:
+            pixels = next(self.remaining())
+            return _level(pixels) if pixels.size else None
+        if not any(part.size for part in self.remaining()):
+            return None  # nothing left, or no pixel at all
+        centre = _middle(lambda: (part.astype(np.float64) for part in self.remaining()))
+        return centre, _middle(lambda: (np.abs(part.astype(np.float64) - centre) for part in self.remaining()))
+
+    def tiles(self, array: np.ndarray) -> np.ndarray:
+        """The whole tiles of a band, one in a row."""
+        rows, columns = len(array) // TILE_SIZE_PX, array.shape[1] // TILE_SIZE_PX
+        cropped = array[:rows * TILE_SIZE_PX, :columns * TILE_SIZE_PX]
+        return (cropped.reshape(rows, TILE_SIZE_PX, columns, TILE_SIZE_PX)
+                .transpose(0, 2, 1, 3).reshape(rows * columns, TILE_SIZE_PX * TILE_SIZE_PX))
+
+    def eligible(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The tiles with enough pixels left, by their place in the field, and the median and MAD of each."""
+        levels = (_any_tile_levels if not self.small else _sorted_tile_levels if self.quick or len(self.bands) > 1
+                  else _tile_levels)
+        found: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        columns = self.image.shape[1] // TILE_SIZE_PX
+        for rows in self.bands:
+            kept = ~self.tiles(self.excluded(rows))
+            index = np.flatnonzero(MIN_UNEXCLUDED_DENOMINATOR * kept.sum(axis=1)
+                                   >= MIN_UNEXCLUDED_NUMERATOR * TILE_SIZE_PX * TILE_SIZE_PX)
+            if index.size:
+                medians, dispersions = levels(self.tiles(self.image[rows])[index], kept[index])
+                found.append((index + rows.start // TILE_SIZE_PX * columns, medians, dispersions))
+            let_go(self.image)
+        if not found:
+            return np.zeros(0, np.int64), np.zeros(0), np.zeros(0)
+        index, medians, dispersions = (np.concatenate(part) for part in zip(*found, strict=True))
+        return index, medians, dispersions
+
+    def mask(self, rows: slice) -> np.ndarray:
+        """The background pixels of a band."""
+        assert self.selected is not None
+        columns = self.selected.shape[1]
+        here = self.selected[rows.start // TILE_SIZE_PX:][:(rows.stop - rows.start) // TILE_SIZE_PX]
+        found = np.zeros((rows.stop - rows.start, self.image.shape[1]), dtype=bool)
+        found[:len(here) * TILE_SIZE_PX, :columns * TILE_SIZE_PX] = np.repeat(
+            np.repeat(here, TILE_SIZE_PX, axis=0), TILE_SIZE_PX, axis=1)
+        return found & ~self.excluded(rows)
+
+    def pixels(self) -> Iterator[np.ndarray]:
+        """The background pixels, band by band."""
+        for rows in self.bands:
+            yield self.image[rows][self.mask(rows)]
+            let_go(self.image)
+
+    def median(self) -> float:
+        """The median of the background pixels."""
+        if len(self.bands) == 1:
+            return pixel_median(next(self.pixels()))
+        if self.small:
+            counts = np.zeros(2 ** (8 * self.image.dtype.itemsize), np.int64)
+            for part in self.pixels():
+                counts += np.bincount(part, minlength=counts.size)
+            return _twice_median(counts) / 2
+        return _middle(lambda: (part.astype(np.float64) for part in self.pixels()))
+
+    def spread(self, centre: float) -> float:
+        """The median distance of the background pixels from ``centre``."""
+        if len(self.bands) == 1:
+            return float(np.median(np.abs(next(self.pixels()).astype(np.float64) - centre)))
+        return _middle(lambda: (np.abs(part.astype(np.float64) - centre) for part in self.pixels()))
+
+    def identity(self) -> tuple[str, int]:
+        """The SHA-256 of the background mask, as a whole one is hashed, and its number of pixels."""
+        digest, count = _array_digest(self.image.shape, "|u1"), 0
+        for rows in self.bands:
+            mask = self.mask(rows)
+            if np.any(mask & self.regions[rows].astype(bool)):
+                raise ValueError("automatic_background_provenance_inconsistent")
+            digest.update(mask)
+            count += int(mask.sum())
+        return digest.hexdigest(), count
+
+
+def search_background(image: np.ndarray, regions: Regions, *, near: np.ndarray | None = None,
+                      protocol: str = PROTOCOL_VERSION) -> tuple[_Search, dict]:
+    """The background candidate of a plane, to be read in bands, and its record. Without a candidate ``selected`` is None."""
     if protocol != PROTOCOL_VERSION:
         raise ValueError("automatic_background_protocol_unknown")
-    if (not isinstance(image, np.ndarray) or image.ndim != 2
-            or image.dtype not in (np.dtype("uint8"), np.dtype("uint16"))):
+    if not is_plane(image):
         raise ValueError("region_source_shape_or_dtype_invalid")
-    if not isinstance(regions, np.ndarray) or regions.shape != image.shape:
+    if not isinstance(regions, (np.ndarray, Occupied)) or regions.shape != image.shape:
         raise ValueError("region_background_exclusion_invalid")
     height, width = image.shape
-    quick = fast("measurement")
-    excluded = near if near is not None else (perinuclear if quick else _perinuclear_by_distance)(regions)
-    record: dict = {
+    search = _Search(image, regions, near)
+    record: dict[str, Any] = {
         "algorithm": ALGORITHM, "algorithm_version": protocol, "constants": dict(CONSTANTS),
         "bright_threshold": None, "excluded_pixel_count": 0, "eligible_tile_count": 0,
         "median_rejected_tile_count": 0, "dispersion_rejected_tile_count": 0, "retained_tile_count": 0,
         "quadrants": [], "retained_tile_median_min": None, "retained_tile_median_max": None,
         "reason": INSUFFICIENT_TILES,
     }
-    remaining = image[~excluded]
-    if remaining.size:
-        centre, mad = (_counted_level if quick else _level)(remaining)
-        threshold = centre + BRIGHT_K * MAD_SCALE * max(mad, BRIGHT_MAD_FLOOR)
-        record["bright_threshold"] = threshold
-        excluded = excluded | (image > threshold)
-    record["excluded_pixel_count"] = int(excluded.sum())
+    line = detector_line(image)
+    step = 1.0 if line is None else 1.0 / line["steps_per_unit"]
+    if step != 1.0:
+        record["value_step"] = step
+    level = search.level()
+    if level is not None:
+        search.threshold = level[0] + BRIGHT_K * MAD_SCALE * max(level[1], BRIGHT_MAD_FLOOR * step)
+        record["bright_threshold"] = search.threshold
+    record["excluded_pixel_count"] = sum(int(search.excluded(rows).sum()) for rows in search.bands)
     rows, columns = height // TILE_SIZE_PX, width // TILE_SIZE_PX
-    if not remaining.size or rows * columns == 0:
-        return None, record
-
-    def tiles(array: np.ndarray) -> np.ndarray:
-        cropped = array[:rows * TILE_SIZE_PX, :columns * TILE_SIZE_PX]
-        return (cropped.reshape(rows, TILE_SIZE_PX, columns, TILE_SIZE_PX)
-                .transpose(0, 2, 1, 3).reshape(rows * columns, TILE_SIZE_PX * TILE_SIZE_PX))
-
-    tile_kept = ~tiles(excluded)
-    tile_size = TILE_SIZE_PX * TILE_SIZE_PX
-    eligible = np.flatnonzero(MIN_UNEXCLUDED_DENOMINATOR * tile_kept.sum(axis=1)
-                              >= MIN_UNEXCLUDED_NUMERATOR * tile_size)
+    if level is None or rows * columns == 0:
+        return search, record
+    eligible, medians, dispersions = search.eligible()
     record["eligible_tile_count"] = int(eligible.size)
     if eligible.size < MIN_TILES:
-        return None, record
-    medians, dispersions = (_sorted_tile_levels if quick else _tile_levels)(tiles(image)[eligible], tile_kept[eligible])
+        return search, record
     centre = float(np.median(medians))
     median_rejected = np.abs(medians - centre) > TILE_MEDIAN_K * MAD_SCALE * _mad(medians, centre)
     spread = float(np.median(dispersions))
@@ -215,14 +419,26 @@ def automatic_background(image: np.ndarray, regions: np.ndarray, *, near: np.nda
         record.update(retained_tile_median_min=float(kept_medians.min()),
                       retained_tile_median_max=float(kept_medians.max()))
     if retained.size < MIN_TILES:
-        return None, record
+        return search, record
     if len(quadrants) < MIN_QUADRANTS:
         record["reason"] = INSUFFICIENT_COVERAGE
-        return None, record
+        return search, record
     selected = np.zeros(rows * columns, dtype=bool)
     selected[retained] = True
-    tile_mask = np.zeros(image.shape, dtype=bool)
-    tile_mask[:rows * TILE_SIZE_PX, :columns * TILE_SIZE_PX] = np.repeat(
-        np.repeat(selected.reshape(rows, columns), TILE_SIZE_PX, axis=0), TILE_SIZE_PX, axis=1)
+    search.selected = selected.reshape(rows, columns)
     record["reason"] = None
-    return tile_mask & ~excluded, record
+    return search, record
+
+
+def automatic_background(image: np.ndarray, regions: np.ndarray, *, near: np.ndarray | None = None,
+                         protocol: str = PROTOCOL_VERSION) -> tuple[np.ndarray | None, dict]:
+    """Return a boolean background candidate mask, or None with a reason.
+
+    ``regions`` is a label array or boolean mask in original image coordinates;
+    every nonzero pixel is excluded. ``near`` is ``perinuclear(regions)``, for a
+    caller that computes it once for all its channels. No input is modified.
+    """
+    search, record = search_background(image, regions, near=near, protocol=protocol)
+    if search.selected is None:
+        return None, record
+    return np.concatenate([search.mask(rows) for rows in search.bands]), record

@@ -111,7 +111,7 @@ def test_worker_sizes_the_detection_copy_per_field_records_it_and_reuses_masks(t
     config["recipe"] = auto_recipe().model_dump(mode="json")
     calls = []
 
-    def detector(image, parameters, destination, executable, scratch_root=None, *, detection_max_side=None):
+    def detector(image, parameters, destination, executable, scratch_root=None, *, detection_max_side=None, in_tiles=False):
         calls.append(detection_max_side)
         return detected_labels(), {}
     monkeypatch.setattr(regions, "detect_nuclei", detector)

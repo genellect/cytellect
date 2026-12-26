@@ -292,7 +292,11 @@ def test_cancel_keeps_adopted_results_and_never_starts_pending_steps(tmp_path):
 
 def test_dependency_candidates_pin_parent_masks_and_adopt_together(tmp_path, monkeypatch):
     import numpy as np
+    from cytellect_analysis.background_candidate import occupied_sha256
     from cytellect_analysis.compartment_engine import derive_compartment_masks
+    from cytellect_analysis.region_exports import replay_region_bundle
+    from cytellect_api.storage import read_json
+    from cytellect_worker.main import process_one
 
     client, app, settings, wid, fid, path, body = setup(tmp_path)
     assert (
@@ -338,6 +342,16 @@ def test_dependency_candidates_pin_parent_masks_and_adopt_together(tmp_path, mon
     assert accepted.status_code == 200, accepted.text
     selected = client.get(f"/v1/workspaces/{wid}/selection").json()["entries"][0]["target_revisions"]
     assert selected == {step["target"]: step["revision_id"] for step in saved["steps"]}
+    # The background of the nucleoli and the nucleoplasm is looked for outside the whole nuclei, and found again on replay.
+    revision = app.state.store.one(revisions, id=plasm["revision_id"])
+    table = read_json(app.state.store.safe_path(revision["result_dir"], "measurements.json"))["field_tables"][fid]
+    assert revision["config"]["measurement"] == {"version": "1.3.0", "mode": "raw_intensity"}
+    assert {entry["background"]["exclusion_mask_sha256"] for entry in table["channel_provenance"]} == {occupied_sha256(nuclei > 0)}
+    assert client.post(f"/v1/revisions/{plasm['revision_id']}/review", headers=HEADERS, json={}).status_code == 200
+    export = client.post(f"/v1/revisions/{plasm['revision_id']}/export?include_raw=true", headers=HEADERS).json()["job_id"]
+    process_one(app.state.store, settings)
+    bundle = app.state.store.safe_path(app.state.store.one(jobs, id=export)["result_dir"], "bundle")
+    assert replay_region_bundle(bundle, bundle / "raw", tmp_path / "replayed")["matched_saved_measurements"]
     # An unchanged request reuses corrected/adopted definitions instead of detecting again.
     again = client.post(
         path,
@@ -414,6 +428,36 @@ def test_compartments_follow_nuclei_measured_again_unless_a_nucleus_was_excluded
         assert detected == ["nuclei", "nucleoli", "nucleoli"] and reused[1:] == [None, None]
     else:
         assert detected == ["nuclei", "nucleoli"] and reused[1:] == [first[1]["id"], first[2]["id"]]
+
+
+def test_an_analysis_keeps_the_version_in_which_it_measures_raw_values(tmp_path):
+    """Policy 1.3.0 adds the level of the background. An analysis that began before it stays at 1.1.0, also for images that
+    are added later: the brightness of one figure is decided from tables of one kind."""
+    def revision_of(app, settings, made):
+        assert made.status_code == 202, made.text
+        finish_analysis(app, settings)
+        return app.state.store.one(revisions, id=made.json()["revision_id"])["config"]["measurement"]["version"]
+
+    recipe = {"region_set_id": "cells", "label": "Cells", "source": "manual"}
+    for first, then in (("1.1.0", "1.3.0"), ("1.3.0", "1.1.0")):
+        client, app, settings, wid, fid, path, body = setup(tmp_path / first)
+        direct = {"field_ids": [fid], "recipe": recipe, "backgrounds": {}}
+        assert revision_of(app, settings, client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json={
+            **direct, "measurement": {"version": first, "mode": "raw_intensity"}})) == first
+        assert revision_of(app, settings, client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json={
+            **direct, "measurement": {"version": then, "mode": "raw_intensity"}})) == first
+        saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
+        saved["spec"]["measurement"] = {"version": then, "mode": "raw_intensity"}
+        assert client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved).status_code == 200
+        run = client.post(path, headers=HEADERS, json={**body, "spec_version": 2}).json()
+        complete(app, settings)
+        step = client.get(f"{path}/{run['id']}").json()["steps"][0]
+        assert app.state.store.one(revisions, id=step["revision_id"])["config"]["measurement"]["version"] == first
+        # What the settings name afterwards refuses no candidate.
+        saved = client.get(f"/v1/workspaces/{wid}/analysis-spec").json()
+        saved["spec"]["measurement"] = {"version": first, "mode": "raw_intensity"}
+        assert client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json=saved).status_code == 200
+        assert client.post(f"{path}/{run['id']}/accept", headers=HEADERS).status_code == 200
 
 
 def test_measurement_policy_change_reuses_original_mask_revision(tmp_path):

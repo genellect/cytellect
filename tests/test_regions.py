@@ -139,7 +139,7 @@ def test_invalid_labels_are_rejected(bad_labels):
 
 @pytest.mark.parametrize("bad_image", [
     np.zeros((3, 3, 3), dtype=np.uint8), np.zeros((4, 3), dtype=np.uint8),
-    np.zeros((3, 3), dtype=np.float32), np.zeros((3, 3), dtype=np.int16),
+    np.zeros((3, 3), dtype=bool), np.zeros((3, 3), dtype=complex),
 ])
 def test_source_rgb_shape_and_dtype_are_not_reinterpreted(bad_image):
     _, labels, background = arrays()
@@ -182,7 +182,8 @@ def test_partial_unconfirmed_or_unrepresentable_calibration_is_rejected(kwargs):
 @pytest.mark.parametrize("kwargs", [
     {"acquisition_saturation_value": 4095}, {"acquisition_saturation_confirmed": True},
     {"acquisition_saturation_value": 0, "acquisition_saturation_confirmed": True},
-    {"acquisition_saturation_value": 12.5, "acquisition_saturation_confirmed": True},
+    {"acquisition_saturation_value": float("inf"), "acquisition_saturation_confirmed": True},
+    {"acquisition_saturation_value": True, "acquisition_saturation_confirmed": True},
 ])
 def test_acquisition_limit_requires_matching_explicit_confirmation(kwargs):
     with pytest.raises(ValidationError):

@@ -4,7 +4,12 @@ import math
 import numpy as np
 import pandas as pd
 import pytest
-from cytellect_analysis.unit_inference import aggregate_unit_observations, apply_holm, compare_unit_arrays
+from cytellect_analysis.unit_inference import (
+    aggregate_unit_observations,
+    apply_holm,
+    compare_unit_arrays,
+    holm,
+)
 
 
 def test_hierarchical_weights_expose_the_intermediate_sample_means():
@@ -57,3 +62,12 @@ def test_unsigned_paired_differences_keep_their_sign():
 def test_nonestimable_arrays_are_not_fixed_with_epsilon(a, b, paired):
     with pytest.raises(ValueError):
         compare_unit_arrays(a, b, paired=paired)
+
+
+def test_holm_gives_the_numbers_of_statsmodels_to_the_last_bit():
+    from statsmodels.stats.multitest import multipletests
+
+    random = np.random.default_rng(20261225)
+    for size in (1, 2, 3, 7, 40, 400):
+        for values in (random.uniform(size=size), random.uniform(size=size) ** 6, random.choice([0.0, 0.01, 0.04, 0.5, 1.0], size)):
+            assert np.array_equal(holm(values), multipletests(values, method="holm")[1])

@@ -1,0 +1,25 @@
+.note{display:flex;align-items:center;gap:8px;min-width:0;min-height:40px;margin:6px 0 10px;padding:0 4px 0 12px;background:#f3f6fb;border:1px solid #d5deea;border-radius:10px;font-size:14px;color:#4a5565}
+.note p{flex:1 1 auto;display:flex;align-items:center;gap:14px;min-width:0;white-space:nowrap}
+.note strong{flex:none;color:#1c2330;font-weight:600}
+.note p span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.note>button{flex:none;min-height:30px}
+.some{flex:none;font:inherit;border:0;background:none;padding:4px 2px;color:#174ea6;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.close{width:30px;border:0;border-radius:7px;background:none;color:#4a5565;font-size:19px;line-height:1;cursor:pointer}
+.close:hover{background:#e3e9f3;color:#1c2330}
+.uses{display:flex;flex-direction:column;gap:8px;margin-bottom:12px;min-width:0}
+.offers{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:14px;color:#4a5565}
+.columns small{display:block;font-size:12px;font-weight:500;color:#8a4b00}
+.columns{overflow-x:auto;background:#fff;border:1px solid #dfe3e9;border-radius:8px}
+.columns table{border-collapse:collapse;font-size:13px}
+.columns :is(th,td){padding:6px 10px;text-align:left;vertical-align:top;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-right:1px solid #eceff3;color:#5b6472}
+.columns :is(th,td)[data-used]{color:#1c2330;background:#f3f7fe}
+.columns th{font-weight:600;vertical-align:bottom}
+.columns th span{display:block;overflow:hidden;text-overflow:ellipsis}
+.columns td{border-top:1px solid #eceff3}
+.columns select{font:inherit;font-size:13px;font-weight:500;color:#1c2330;background:#fff;border:1px solid #cfd6df;border-radius:6px;min-height:30px;margin-top:5px;padding:0 6px;max-width:100%}
+.ungrouped{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 22px;margin:6px 0 12px;min-width:0}
+.here{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:8px;font-size:14px;color:#4a5565}
+.here>div{display:flex;flex-direction:column;gap:6px;max-width:460px}
+.here textarea{font:inherit;font-size:14px;border:1.5px dashed #8fb0ea;border-radius:8px;padding:10px 12px;resize:none;background:#fafcff;color:#1c2330}
+.here [role=alert]{color:#a01818}
+@media (max-width:640px){.note{flex-wrap:wrap;padding:8px 6px 8px 12px}.note p{flex-wrap:wrap;white-space:normal;gap:4px 14px}.note>button,.columns select{min-height:44px}.close{width:44px}}

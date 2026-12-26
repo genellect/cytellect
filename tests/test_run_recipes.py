@@ -1,5 +1,6 @@
 import pytest
 from cytellect_api.analysis_spec import AnalysisSpec
+from cytellect_api.config import Settings
 from cytellect_api.run_recipes import build_run_request
 
 ASSIGNMENTS = {"version": 1, "assignments": [{"channel_id": "dna", "stain": "DAPI", "role": "nuclear"},
@@ -19,7 +20,7 @@ def test_nuclear_and_compartment_defaults_preserve_source_binding():
     draft = spec()
     parent = nucleus(draft)
     recipe = parent["config"]["recipe"]
-    assert recipe["version"] == "1.7.0"
+    assert recipe["version"] == "1.9.0"
     assert recipe["defining_channel_id"] == "dna"
     assert recipe["detector"]["probability"] == 0.5
     child = build_run_request(draft, "nucleoli", "field", {"nuclei": parent}, ASSIGNMENTS)
@@ -84,15 +85,20 @@ def test_background_confirmation_is_scoped_to_each_field_images():
     assert request.measurement is None
 
 
-def test_new_runs_use_nuclear_scale_1_1_0_and_marker_2_1_0_saved_scales_are_kept():
-    """2026-11-21: nuclear-size/1.1.0 is the default and saved 1.0.0 nuclei keep it; marker 2.2.0 failed its
-    pre-registered acceptance criteria and is not the default (explicit 2.2.0 recipes still validate)."""
+def test_new_runs_use_nuclear_scale_1_3_0_and_marker_2_1_0_saved_scales_are_kept():
+    """2026-12-25: nuclear-size/1.3.0 is the default and saved nuclei keep the protocol they have; marker 2.2.0 failed
+    its pre-registered acceptance criteria and is not the default (explicit 2.2.0 recipes still validate)."""
     draft = spec(nucleolarDefinition={"source": "marker", "marker": "marker", "pixelUm": None, "relative": 0.7})
     fresh = nucleus(draft)
-    assert fresh["config"]["recipe"]["detection_scale"] == "nuclear-size/1.1.0"
-    old = {"id": "old", "config": {"recipe": {**fresh["config"]["recipe"], "detection_scale": "nuclear-size/1.0.0"}}}
-    rerun = build_run_request(draft, "nuclei", "field", {"nuclei": old}, ASSIGNMENTS)
-    assert rerun.recipe.detection_scale == "nuclear-size/1.0.0"
+    assert fresh["config"]["recipe"]["detection_scale"] == "nuclear-size/1.3.0"
+    assert fresh["config"]["recipe"]["nucleus_diameter_px"] is None
+    for earlier in ("nuclear-size/1.0.0", "nuclear-size/1.1.0"):
+        saved = {key: value for key, value in fresh["config"]["recipe"].items() if key != "nucleus_diameter_px"}
+        old = {"id": "old", "config": {"recipe": {**saved, "version": "1.7.0", "detection_scale": earlier}}}
+        rerun = build_run_request(draft, "nuclei", "field", {"nuclei": old}, ASSIGNMENTS)
+        assert rerun.recipe.model_dump(mode="json") == old["config"]["recipe"]
+    given = {"id": "given", "config": {"recipe": {**fresh["config"]["recipe"], "nucleus_diameter_px": 85.0}}}
+    assert build_run_request(draft, "nuclei", "field", {"nuclei": given}, ASSIGNMENTS).recipe.nucleus_diameter_px == 85
     child = build_run_request(draft, "nucleoli", "field", {"nuclei": fresh}, ASSIGNMENTS)
     assert child.recipe.detector.protocol_version == "2.1.0"
     assert not hasattr(child.recipe.detector, "minimum_contrast_snr")
@@ -100,3 +106,16 @@ def test_new_runs_use_nuclear_scale_1_1_0_and_marker_2_1_0_saved_scales_are_kept
                                  "nucleoli", "field", {"nuclei": fresh}, ASSIGNMENTS)
     assert explicit.recipe.detector.minimum_area_px == 9
 
+
+
+def test_a_setting_takes_the_earlier_way_of_sizing_nuclei_back_into_use(tmp_path, monkeypatch):
+    """Roll-back RB-5: new runs use nuclear-size/1.1.0 again, without another release."""
+    earlier = build_run_request(spec(), "nuclei", "field", {}, ASSIGNMENTS, "nuclear-size/1.1.0").recipe
+    assert (earlier.version, earlier.detection_scale) == ("1.7.0", "nuclear-size/1.1.0")
+    monkeypatch.setenv("CYTELLECT_DATA_DIR", str(tmp_path))
+    assert Settings.from_env().nuclear_scale is None
+    monkeypatch.setenv("CYTELLECT_NUCLEAR_SCALE", "nuclear-size/1.1.0")
+    assert Settings.from_env().nuclear_scale == "nuclear-size/1.1.0"
+    monkeypatch.setenv("CYTELLECT_NUCLEAR_SCALE", "nuclear-size/9.9.9")
+    with pytest.raises(ValueError, match="nuclear_scale_protocol_invalid"):
+        Settings.from_env()

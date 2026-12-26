@@ -6,7 +6,7 @@ import type {ReviewData, ReviewTarget} from "./review-preview";
 import type {ChannelDefinition} from "./grouping";
 const nuclear:ChannelDefinition={token:"c4",stain:"DAPI",role:"nuclear",evidence:"user"};
 function result(id:string,field="f1"):SavedResult{return {revision:id,field,rows:[],masks:{regions:[{id:17,points:[[1,1],[3,1],[3,3]]}],metadata:{mask_revision_id:id}},exclusions:[]};}
-function fixture(withResult=true,initialSpecification:import("./use-workspace-runtime").RuntimeSpecification={version:0,spec:null}){
+function fixture(withResult=true,initialSpecification:import("./use-workspace-runtime").RuntimeSpecification={version:0,spec:null},options:{followBeside?:boolean;rereads?:boolean}={}){
   const settings=defaultRuntimeSettings(),recipe=runtimeRecipe("nuclei",nuclear,settings,{},null);
   const input:ImportedField={id:"f1",workspace_id:"w",metadata:{},image_info:{shape:[10,10],channels:[{channel_id:"c4",label:"DAPI",stain:"DAPI"}]}};
   const revisions=new Map<string,Recipe>(),adopted=new Map<ReviewTarget,SavedResult>();
@@ -27,8 +27,8 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
   };
   let spec=initialSpecification;
   const writeSpecification=vi.fn(async(_id:string,value:import("./use-workspace-runtime").RuntimeSpecification)=>{spec={...value,version:spec.version+1};return spec;});
-  const runtime=createWorkspaceRuntime({adapter:adapter as unknown as ReturnType<typeof createApiAdapter>,loadPreview,releasePreview:vi.fn(),readSpecification:async()=>spec,writeSpecification});
-  return {runtime,adapter,adopted,recipe,revisions,assignments,loadPreview,writeSpecification};
+  const runtime=createWorkspaceRuntime({...options,adapter:adapter as unknown as ReturnType<typeof createApiAdapter>,loadPreview,releasePreview:vi.fn(),readSpecification:async()=>spec,writeSpecification});
+  return {runtime,adapter,adopted,recipe,revisions,assignments,loadPreview,writeSpecification,read:async()=>spec,elsewhere:(experiment:unknown)=>{spec={version:spec.version+1,spec:{...spec.spec!,experiment:experiment as never}};}};
 }
 /** The four BBBC007 files of #284 by name (a9 and f9620, C01 = DNA and C02 = actin). The bytes are synthetic: the
  * name decides the grouping, and each file has its own content (implementation plan §11). */
@@ -329,6 +329,86 @@ describe("functional workspace runtime",()=>{
       Object.assign(adapter,{listWorkspaceRuns:vi.fn(async()=>[run]),waitWorkspaceRun:vi.fn(async()=>run),readResult:vi.fn(async()=>result("server1"))});
       await runtime.load("w");expect(runtime.candidateResult("f1","nuclei")?.revision).toBe(expected);
     }
+  });
+  it("opens a workspace whose nuclei are still being detected at once where the screen asks for it, and goes on with the detection beside it",async()=>{
+    for(const followBeside of [true,false]){
+      const {runtime,adapter,recipe}=fixture(false,undefined,{followBeside});
+      const step={field_id:"f1",target:"nuclei" as const,state:"succeeded" as const,revision_id:"server1",job_id:"job",recipe,error:null};
+      const run:import("./api-adapter").WorkspaceRun={id:"going",workspace_id:"w",spec_version:0,target:"nuclei",state:"running",created:1,updated:1,steps:[{...step,state:"running",revision_id:null}]};
+      let finish:()=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;}),startWorkspaceRun=vi.fn();
+      Object.assign(adapter,{startWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[run]),waitWorkspaceRun:vi.fn(async()=>{await finished;return {...run,state:"succeeded" as const,steps:[step]};}),readResult:vi.fn(async()=>result("server1"))});
+      const loading=runtime.load("w");await vi.waitFor(()=>expect(adapter).toMatchObject({waitWorkspaceRun:expect.objectContaining({mock:expect.objectContaining({calls:[expect.anything()]})})}));
+      await new Promise(resolve=>setTimeout(resolve,10));
+      expect(runtime.getSnapshot()).toMatchObject({loading:!followBeside,busy:true});expect(runtime.detecting).toBe(followBeside);
+      // What the researcher changes meanwhile is saved beside it.
+      if(followBeside){await loading;await runtime.keepExperiment({version:"2.0.0"});expect(runtime.specification().version).toBe(1);}
+      finish();await loading;await vi.waitFor(()=>expect(runtime.getSnapshot().busy).toBe(false));
+      expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("server1");expect(startWorkspaceRun).not.toHaveBeenCalled();
+    }
+  });
+  describe("a workspace that is changed in another window, where the screen reads it again",()=>{
+    const START={version:9,spec:{channel_assignment_version:1,target:"nuclei",settings:defaultRuntimeSettings(),processing:null,measurement:null,experiment:{name:"base"} as never}} as const;
+    const refusing=(context:ReturnType<typeof fixture>)=>{const write=context.writeSpecification.getMockImplementation()!;
+      context.writeSpecification.mockImplementation(async(id,value)=>{const now=await context.read();if(value.version!==now.version)throw new ApiError("analysis_spec_changed",409);return write(id,value);});};
+    it("puts the experiment together with what was saved there, and writes it on top",async()=>{
+      const context=fixture(true,START,{rereads:true}),{runtime,elsewhere,read}=context;refusing(context);await runtime.load("w");
+      elsewhere({name:"theirs"});
+      const take=vi.fn((theirs:unknown)=>({name:`mine on ${(theirs as {name:string}).name}`})),kept=vi.fn();
+      await runtime.keepExperiment({take,kept});
+      expect(take.mock.calls.map(([theirs])=>theirs)).toEqual([{name:"base"},{name:"theirs"}]);expect((await read()).spec?.experiment).toEqual({name:"mine on theirs"});
+      expect(kept).toHaveBeenCalledExactlyOnceWith({name:"mine on theirs"},11);expect(runtime.getSnapshot()).toMatchObject({error:"",elsewhere:1});
+    });
+    it("goes on with an action after reading what was changed, and does not touch outlines that are others now",async()=>{
+      const {runtime,adapter,recipe,revisions,adopted}=fixture(true,START,{rereads:true});await runtime.load("w");
+      const restore=adapter.restore.getMockImplementation()!;
+      const change=(reason:string|null,revision:string)=>{revisions.set(revision,recipe);adopted.set("nuclei",result(revision));adapter.isSelectionCurrent.mockResolvedValueOnce(false);
+        adapter.restore.mockImplementation(async()=>{adapter.selection.mockImplementation(()=>({version:2,entries:[{id:"f1",field_id:"f1",revision_id:revision,exclusion_reason:reason}]}));return restore();});};
+      adapter.selection.mockImplementation(()=>({version:1,entries:[{id:"f1",field_id:"f1",revision_id:"corrected",exclusion_reason:null}]}));
+      change(null,"theirs");
+      await expect(runtime.editMask("f1","nuclei","corrected","add",[[1,1],[2,1],[2,2]])).rejects.toThrow("別の画面で変わっていた");expect(adapter.editMask).not.toHaveBeenCalled();
+      expect(runtime.currentResult("f1","nuclei")?.revision).toBe("theirs");expect(runtime.getSnapshot().elsewhere).toBe(1);
+      // An action about the image itself is done on what is there now.
+      change(null,"later");await runtime.excludeField("f1","out");expect(adapter.excludeField).toHaveBeenCalled();
+      // A step back does not take away what was corrected there.
+      const selectRevisions=vi.fn(async()=>undefined);Object.assign(adapter,{selectRevisions});
+      await expect(runtime.takeOutlines([{field:"f1",revision:"corrected",instead:"mine"}])).rejects.toThrow("戻していない");expect(selectRevisions).not.toHaveBeenCalled();
+      await runtime.takeOutlines([{field:"f1",revision:"corrected",instead:"later"}]);expect(selectRevisions).toHaveBeenCalledTimes(1);
+    });
+    it("looks again when the researcher comes back, and says nothing of images that came with an import of this window",async()=>{
+      const {runtime,adapter,elsewhere}=fixture(true,START,{rereads:true});await runtime.load("w");
+      await runtime.lookAgain();expect(runtime.getSnapshot().elsewhere).toBe(0);
+      adapter.isSelectionCurrent.mockResolvedValueOnce(false);await runtime.lookAgain();expect(runtime.getSnapshot().elsewhere).toBe(0);
+      elsewhere({name:"theirs"});await runtime.lookAgain();expect(runtime.getSnapshot().elsewhere).toBe(1);expect(runtime.experiment()).toEqual({name:"theirs"});
+    });
+  });
+  it("adopts what a run found also when images came or one failed meanwhile, image by image, where the screen follows changes",async()=>{
+    for(const [state,selection] of [["succeeded",2],["failed",1]] as const){
+      const {runtime,adapter,recipe,adopted}=fixture(false,undefined,{rereads:true});
+      const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state,created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
+      const acceptWorkspaceRun=vi.fn(),selectRevisions=vi.fn(async()=>{adopted.set("nuclei",result("candidate"));});
+      Object.assign(adapter,{selectRevisions,startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+      await runtime.load("w");await runtime.detectNuclei(["f1"]).catch(()=>undefined);adapter.selection.mockImplementation(()=>({version:selection,entries:[]}));
+      expect(runtime.adoption("nuclei")?.state).toBe(state==="failed"?"failed":"changed");
+      await runtime.acceptRun("nuclei");
+      expect(acceptWorkspaceRun).not.toHaveBeenCalled();expect(selectRevisions).toHaveBeenCalledExactlyOnceWith("w",[{field:"f1",revision:"candidate"}]);expect(runtime.adoption("nuclei")).toBeNull();
+    }
+  });
+  it("leaves several fields out in one step, read once",async()=>{
+    const {runtime,adapter,loadPreview}=fixture();const excludeFields=vi.fn(async()=>undefined);
+    Object.assign(adapter,{excludeFields});adapter.selection.mockImplementation(()=>({version:1,entries:["f1","f2","f3"].map(id=>({id:`entry-${id}`,field_id:id,revision_id:null,exclusion_reason:null}))}));
+    await runtime.load("w");loadPreview.mockClear();await runtime.excludeFields(["f1","f3"],"out");
+    expect(excludeFields).toHaveBeenCalledTimes(1);expect(excludeFields).toHaveBeenCalledWith("w",new Set(["entry-f1","entry-f3"]),"out");expect(loadPreview).toHaveBeenCalledTimes(1);
+    await expect(runtime.excludeFields(["f1","nobody"],"out")).rejects.toThrow();expect(excludeFields).toHaveBeenCalledTimes(1);
+  });
+  it("shows an adopted run's results without a gap, before the workspace is read again",async()=>{
+    const {runtime,adapter,recipe,loadPreview}=fixture(false);
+    const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+    await runtime.load("w");await runtime.detectNuclei(["f1"]);
+    const during:Array<string|undefined>=[],read=loadPreview.getMockImplementation()!;
+    loadPreview.mockImplementation(async()=>{during.push(runtime.currentResult("f1","nuclei")?.revision);return read();});
+    await runtime.acceptRun("nuclei");
+    expect(during).toEqual(["candidate"]);
   });
   it("ends the detection early when stains are saved while it runs, without an error (#337)",async()=>{
     const {runtime,adapter,recipe}=fixture(false);

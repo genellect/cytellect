@@ -25,8 +25,8 @@ from .db import (
 )
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import ensure_outcomes
-from .region_enqueue import enqueue_region
-from .workspace_selection import revision_target, selection_at, update_target_adoption
+from .region_enqueue import enqueue_region, raw_version_of
+from .workspace_selection import revision_target, same_selection, selection_at, update_target_adoption
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
 DONE = {"succeeded", "reused", "failed", "blocked"}
@@ -107,12 +107,14 @@ def same_detection_spec(current, snapshot):
     """Whether two saved specifications agree in content apart from what is read (READING_ONLY). Declaring or showing
     a measure leaves detection and measurement unchanged, so a run's candidates stay adoptable and reusable after it;
     a difference in any other item refuses them. Content decides, not the version number: a save that changes
-    nothing else keeps them too."""
+    nothing else keeps them too. Which version measures raw values follows from what the analysis holds
+    (region_enqueue.raw_version_of), so of the measurement only its kind counts."""
     if not current or not snapshot:
         return False
-    return {k: v for k, v in current.items() if k not in READING_ONLY} == {
-        k: v for k, v in snapshot.items() if k not in READING_ONLY
-    }
+
+    def content(spec):
+        return {k: v for k, v in spec.items() if k not in READING_ONLY} | {"measurement": (spec.get("measurement") or {}).get("mode")}
+    return content(current) == content(snapshot)
 
 
 def request_fingerprint(body):
@@ -197,6 +199,7 @@ def advance_workspace_runs(store, settings):
             .all()
         )
         queued: dict[str, int] = {}
+        raw_versions: dict[str, str | None] = {}
         for record in active:
             for value in record["steps"]:
                 if value["state"] == "queued":
@@ -282,16 +285,19 @@ def advance_workspace_runs(store, settings):
                     if step.get("purpose") == "preview" and pending_background:
                         specification = deepcopy(specification)
                         specification["settings"]["background"] = "raw"
-                        specification["measurement"] = {"version": "1.1.0", "mode": "raw_intensity"}
+                        specification["measurement"] = None  # that of raw values
                         specification["backgrounds"] = {}
                         specification["confirmed_channel_ids"] = []
                         step["background_pending"] = True
+                    raw_versions[wid] = raw_versions.get(wid) or raw_version_of(conn, wid)
                     request = build_run_request(
                         specification,
                         step["target"],
                         step["field_id"],
                         parents,
                         step_assignments(run["assignments_snapshot"], step),
+                        settings.nuclear_scale,
+                        raw_versions[wid],
                     )
                     existing = parents.get(step["target"])
                     def reusable_recipe(candidate):
@@ -597,7 +603,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             if assignments_at(conn, wid) != run["assignments_snapshot"]:
                 raise HTTPException(409, "channel_assignments_changed")
             current = selection_at(conn, wid)
-            if current != run["selection_snapshot"]:
+            if not same_selection(current, run["selection_snapshot"]):
                 raise HTTPException(409, "workspace_selection_changed")
             entries = deepcopy(current["entries"])
             for step in run["steps"]:
