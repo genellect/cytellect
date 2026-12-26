@@ -1846,13 +1846,19 @@ def test_an_analysis_goes_on_with_the_images_that_are_there_now(bench):
     view = chosen(bench, [(f"s{number:02}.tif", stack()[0]) for number in range(10)])
     run = started(bench)
     assert {step["state"] for step in steps(bench, run)} == {"queued", "pending"}
-    old = [row["id"] for row in rows(bench)]
+    old, asked = [row["id"] for row in rows(bench)], f"/v1/workspaces/{bench.wid}/runs/{run}"
+    known = bench.client.get(asked).json()["sequence"]
     bench.change({"field_id": old[0], "reading": {"heights": {"mode": "plane", "first": 1}}})
     view = read(bench, view)
     new = [row["id"] for row in rows(bench)]
     assert not set(old) & set(new)
     advance_workspace_runs(bench.store, bench.client.app.state.settings)
     assert [step["field_id"] for step in steps(bench, run)] == new and {step["state"] for step in steps(bench, run)} == {"queued", "pending"}
+    # A window that follows the run gets all steps, as at its first reading, and then again only what changes.
+    renewed = bench.client.get(asked, params={"since": known}).json()
+    assert [step["field_id"] for step in renewed["steps"]] == new and "sequence" not in renewed
+    known = bench.client.get(asked).json()["sequence"]
+    assert "sequence" in (later := bench.client.get(asked, params={"since": known}).json()) and {step["state"] for step in later["steps"]} <= {"queued"}
     with bench.store.read() as conn:  # nothing is computed for the images that are gone
         waiting = {row.revision_id for row in conn.execute(select(jobs).where(jobs.c.kind == "analysis", jobs.c.state == "queued"))}
         assert {name for row in conn.execute(select(revisions).where(revisions.c.id.in_(waiting))) for name in row.config["field_ids"]} <= set(new)

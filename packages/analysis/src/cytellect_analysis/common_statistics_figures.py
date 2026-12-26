@@ -33,6 +33,7 @@ from .figures import (
 )
 from .gfp_selection import recorded_gate_lines
 from .import_words import methods_lines
+from .json_files import write_text_json
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
@@ -367,9 +368,12 @@ RUN_VALUE_KINDS = frozenset({"box", "violin", "histogram", "paired", "distributi
 
 
 def render_common_statistics(result, output: Path, *, methods_template=None, figure_version=FIGURE_VERSION,
-                             images=None, formats=FIGURE_FORMATS):
+                             images=None, formats=FIGURE_FORMATS, validated=False):
     """``images``: original channel arrays and saved labels of the fields a publication figure may show
     (``{field_id: {"channels": {...}, "labels": ...}}``), loaded by the worker.
+
+    ``validated``: the caller has just made ``result`` with ``CommonStatisticsResult``; it is drawn as it is. Checking it once
+    more makes a second copy of every region, which a comparison of a thousand images has no memory for.
 
     ``formats``: the files drawn, SVG first. The statistics job of the workspace draws ``SCREEN_FORMATS`` (the SVG the
     screen shows), and the PDF and PNG are drawn from the same saved result when the figure is saved (a figure-render
@@ -382,8 +386,11 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
         raise ValueError("common_statistics_figure_formats_invalid")
     template = CommonStatisticsMethodsTemplate.model_validate(
         CURRENT_COMMON_METHODS_TEMPLATE if methods_template is None else methods_template)
-    canonical: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(
-        {k: v for k, v in result.items() if k != "figure"}).model_dump(mode="json")
+    canonical: dict[str, Any] = {k: v for k, v in result.items() if k != "figure"}
+    if validated:
+        canonical["spec"] = dict(canonical["spec"])  # The drawing may replace its plot; the caller's stays.
+    else:
+        canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     spec, rows = canonical["spec"], canonical["unit_summary"]
@@ -574,7 +581,7 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
                         default_form=forms["default"], compositions=[])
     source = {**canonical, **metadata, "unit_glyphs": glyphs, "graphical_summary": graphical_summary,
               "jitter_seed": 0, "source_hashes": {n: hashlib.sha256((output / n).read_bytes()).hexdigest() for n in csv_files}}
-    (output / "figure-data.json").write_text(json.dumps(source, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    write_text_json(output / "figure-data.json", source)
     return {**metadata, "figure_version": figure_version, "formats": list(formats), "svg_text": "editable",
             "source_files": [*(f"figure.{suffix}" for suffix in formats), *csv_files, "figure-data.json", "figure-caption.md", "methods.md"]}
 
@@ -760,7 +767,7 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
               "annotations": annotations, "layout": "deterministic beeswarm",
               "source_hashes": {n: hashlib.sha256((output / n).read_bytes()).hexdigest()
                                 for n in [*csv_files, *((fields or {}).get("files") or [])]}}
-    (output / "figure-data.json").write_text(json.dumps(source, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    write_text_json(output / "figure-data.json", source)
     return {**metadata, "figure_version": figure_version, "formats": list(formats), "svg_text": "editable",
             "source_files": [*(f"figure.{suffix}" for suffix in formats), *csv_files, "figure-data.json",
                              "figure-legend.md", "figure-caption.md", "methods.md",

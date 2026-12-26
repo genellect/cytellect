@@ -39,6 +39,7 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   job_time_limit: "解析が制限時間を超えました。",
   region_exclusion_requires_ids_and_reason: "除外する領域と理由を指定してください。",
   stored_file_damaged: "保存した画像か結果を読めませんでした。お問い合わせください。",
+  image_reader_changed: "この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。",
   bundle_incomplete: ANALYSIS_INTERRUPTED,
   bundle_file_damaged: ANALYSIS_INTERRUPTED,
   compression_failed: ANALYSIS_INTERRUPTED,

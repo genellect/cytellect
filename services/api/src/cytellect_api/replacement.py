@@ -32,7 +32,8 @@ from .db import (
     workspace_field_links,
     workspace_selections,
 )
-from .workspace_selection import same_selection, selection_at
+from .workspace_runs import same_for_fields
+from .workspace_selection import selection_at
 
 
 @dataclass
@@ -206,6 +207,7 @@ def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapp
         workspace_analysis_runs.c.workspace_id == wid, workspace_analysis_runs.c.state.in_(["queued", "running"]))
         .order_by(workspace_analysis_runs.c.created, workspace_analysis_runs.c.id)).mappings().all() if any(step["field_id"] in moves.heirs for step in run["steps"])]
     before = {"selection": selection_at(conn, wid), "assignments": assignments_at(conn, wid)} if under_way else {}
+    unchanged = {run["id"]: same_for_fields(run, before["selection"], before["assignments"]) is None for run in under_way}
 
     def save(table, **values) -> None:
         conn.execute(update(table).where(table.c.workspace_id == wid).values(**values))
@@ -261,7 +263,7 @@ def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapp
         changed = record["version"] + 1
         save(workspace_analysis_specs, version=changed, spec=spec)
     if under_way:
-        _go_on(conn, wid, moves, rows, under_way, before, settings, {record["version"]: changed} if record is not None else {})
+        _go_on(conn, wid, moves, rows, under_way, unchanged, settings, {record["version"]: changed} if record is not None else {})
 
 
 def _saved(conn, wid: str, table) -> Mapping[str, Any] | None:
@@ -321,13 +323,14 @@ def _linked(moves: Moves, entries: list[dict[str, Any]]) -> list[dict[str, Any]]
     return found
 
 
-def _go_on(conn, wid: str, moves: Moves, rows: Mapping[str, Any], under_way: Iterable[Mapping[str, Any]], before: Mapping[str, Any], settings,
+def _go_on(conn, wid: str, moves: Moves, rows: Mapping[str, Any], under_way: Iterable[Mapping[str, Any]], unchanged: Mapping[str, bool], settings,
            versions: Mapping[int, int | None]) -> None:
     """Analyses that are under way take the new image for the old one, from their first step on. They were started from documents
     that have changed with it, and hold copies of them. An image that is gone, or of which there are several now, has no step to go
-    on with: then the step says so."""
+    on with: then the step says so. ``unchanged``: the runs for whose images nothing else had changed since they were started."""
     for run in under_way:
         steps, there = list[dict[str, Any]](), {(step["field_id"], step["target"]) for step in run["steps"]}
+        change = 1 + max((step.get("change", 0) for step in run["steps"]), default=0)  # by which a window finds what is new (run_view)
         for step in deepcopy(run["steps"]):
             new = moves.heirs.get(step["field_id"])
             if new is None:
@@ -339,7 +342,7 @@ def _go_on(conn, wid: str, moves: Moves, rows: Mapping[str, Any], under_way: Ite
                     conn.execute(update(revisions).where(revisions.c.id == step["revision_id"]).values(state="cancelled"))
             if len(new) != 1:
                 if step["state"] in ("pending", "queued"):
-                    step.update(state="failed", error="analysis_run_image_gone")
+                    step.update(state="failed", error="analysis_run_image_gone", change=change)
                 steps.append(step)
             elif (new[0], step["target"]) not in there:
                 there.add((new[0], step["target"]))
@@ -347,12 +350,12 @@ def _go_on(conn, wid: str, moves: Moves, rows: Mapping[str, Any], under_way: Ite
                 kept = {name: value for name, value in step.items() if name not in ("started", "finished")}
                 proposed = {"nuclear_channel": channel} if channel in {one["channel_id"] for one in rows[new[0]]["image_info"]["channels"]} else {}
                 steps.append({**kept, **proposed, "field_id": new[0], "state": "pending", "background_pending": False, "revision_id": None, "job_id": None,
-                              "recipe": None, "error": None})
+                              "recipe": None, "error": None, "change": change})
+        if steps:
+            steps[0] = {**steps[0], "renewed": change}  # there are other steps now
         values: dict[str, Any] = {"steps": steps, "spec_snapshot": settings(run["spec_snapshot"])}
         if versions.get(run["spec_version"]):
             values["spec_version"] = versions[run["spec_version"]]
-        if run["assignments_snapshot"] == before["assignments"]:
-            values["assignments_snapshot"] = assignments_at(conn, wid)
-        if same_selection(run["selection_snapshot"], before["selection"]):
-            values["selection_snapshot"] = selection_at(conn, wid)
+        if unchanged[run["id"]]:
+            values |= {"assignments_snapshot": assignments_at(conn, wid), "selection_snapshot": selection_at(conn, wid)}
         conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == run["id"]).values(**values))

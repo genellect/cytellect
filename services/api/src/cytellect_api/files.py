@@ -8,9 +8,10 @@ is called inside a write transaction (docs/architecture.md, Database access).
 
 from __future__ import annotations
 
+import secrets
 import shutil
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -23,6 +24,21 @@ if TYPE_CHECKING:
 
 class StoredLinkError(FileNotFoundError):
     """A link, or a junction on Windows, on the way to a saved file. The product makes none, so none is followed."""
+
+
+class StoredFileDamaged(ValueError):
+    """What is kept is not the file that was recorded. Only the Web service, which fetches its files, compares them each time."""
+
+    def __init__(self, reason: str = "stored_file_damaged"):
+        super().__init__(reason)
+
+
+class ReaderChanged(ValueError):
+    """The file of an image is whole, and this version reads it otherwise than the one that registered it, or not at all
+    (stored_arrays.py). Only the Web service reads it again."""
+
+    def __init__(self) -> None:
+        super().__init__("image_reader_changed")
 
 
 class Draft:
@@ -53,9 +69,11 @@ class Files(Protocol):
     def field(self, wid: str, fid: str, name: str) -> Path: ...
     def field_has(self, wid: str, fid: str, name: str) -> bool: ...
     def table(self, wid: str, tid: str, name: str) -> Path: ...
+    def preview(self, wid: str, fid: str, names: Sequence[str], draw: Callable[[], Sequence[bytes]], memory: int) -> list[bytes]: ...
+    def taking(self, memory: int | None) -> AbstractContextManager[None]: ...
     def work(self, *parts: str) -> Path: ...
-    def free(self) -> int | None: ...
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
+    def free(self) -> int | None: ...
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> AbstractContextManager[Draft]: ...
     def publish_run(self, job: Mapping, output: Path) -> str: ...
@@ -155,14 +173,34 @@ class LocalFiles:
         """A file of an imported numerical table."""
         return self.get("workspaces", wid, "tables", tid, name)
 
-    def work(self, *parts: str) -> Path:
-        """A place for files that are not a result: attempts, scratch, the engine cache, the saved previews. It need not
-        exist."""
-        return self._store.safe_path(*parts)
+    def preview(self, wid: str, fid: str, names: Sequence[str], draw: Callable[[], Sequence[bytes]], memory: int) -> list[bytes]:
+        """What the files `names` of a preview hold, or what `draw` gives, which takes `memory` bytes. That is kept next to the field's
+        own planes (#317 A7): reopening a workspace with large images drew each plane again. It goes with the field."""
+        folder = self.work("workspaces", wid, "fields", fid, "previews")
+        paths = [folder / name for name in names]
+        if all(path.is_file() for path in paths):
+            return [path.read_bytes() for path in paths]
+        contents = list(draw())
+        folder.mkdir(exist_ok=True)
+        for path, content in zip(paths, contents, strict=True):
+            # Each request writes its own file: two requests for the same preview must not rename a file the other is
+            # still writing.
+            partial = path.with_name(f"{path.name}.{secrets.token_hex(8)}.partial")
+            try:
+                partial.write_bytes(content)
+                partial.replace(path)
+            finally:
+                partial.unlink(missing_ok=True)
+        return contents
 
-    def free(self) -> int | None:
-        """Bytes that can still be saved; None where nobody can say it."""
-        return shutil.disk_usage(self._store.root).free
+    def taking(self, memory: int | None) -> AbstractContextManager[None]:
+        """Around what a request calculates from a large file: how many bytes of memory that takes at most, or None where nobody can
+        say before. In the Web service, whoever does not fit into the container waits here. No file is asked for inside."""
+        return nullcontext()
+
+    def work(self, *parts: str) -> Path:
+        """A place for files that are not a result: attempts, scratch, the engine cache. It need not exist."""
+        return self._store.safe_path(*parts)
 
     def send(self, *parts: str, media_type: str, filename: str) -> Response:
         """A saved file as an answer to a request."""
@@ -170,6 +208,15 @@ class LocalFiles:
         from fastapi.responses import FileResponse
 
         return FileResponse(self.get(*parts), media_type=media_type, filename=filename)
+
+    def free(self) -> int | None:
+        """The bytes this place still takes. None where it has no end of its own (a cloud store) or cannot say: some shared
+        folders give a size of 0."""
+        try:
+            disk = shutil.disk_usage(self._store.root)
+        except OSError:
+            return None
+        return disk.free if disk.total else None
 
     @contextmanager
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,

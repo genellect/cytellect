@@ -192,7 +192,7 @@ API ownership, active-parent CAS, review and retention apply to generic routes.
 
 An import takes whatever files a researcher chooses and makes fields of them (owner's decision, 2026-12-25;
 [design](drafts/open-any-image/plan.md)). No file is judged before it is read, no type, colour, side or number has a
-limit here, and nothing is asked. The room on the disk is the only end: 512 MiB stay free. The routes above, one TIFF for
+limit here, and nothing is asked. The room on the disk is the only end: 2 GiB stay free, as for every image ([I07](requirements.md#limits-that-stay-i07)), and what is registered stays. The routes above, one TIFF for
 each colour and one OME-TIFF, stay as they are; the workspace screens still use them until they are changed to imports
 (R4 of the design).
 

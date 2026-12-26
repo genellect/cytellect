@@ -22,6 +22,7 @@ from typing import Any
 import psutil
 from cytellect_analysis.import_words import MAY_HAVE_GONE
 from cytellect_analysis.region_contracts import RegionFieldMetadata
+from cytellect_api.capacity import RESERVE_BYTES, disk_is_full, ended_by_full_disk
 from cytellect_api.db import (
     FIELD_ORDER,
     attempts,
@@ -36,14 +37,13 @@ from cytellect_api.db import (
     workspaces,
 )
 from cytellect_api.imports import (
-    RESERVE_BYTES,
     arrived_files,
     import_folder,
     moved,
     picture_key,
 )
 from cytellect_api.replacement import Back, Moves, carry_over, inherited, said_of
-from sqlalchemy import delete, select, update
+from sqlalchemy import bindparam, delete, select, update
 
 from .supervision import _stop_attempt_processes, interpreter_flags
 
@@ -539,11 +539,9 @@ class Pass:
             for name in back.keys() - moves.made_of.keys():
                 rows[name] = {**rows[name], "metadata": last_said([rows[fid]["metadata"] for fid in left.get(name, ())], rows[name]["metadata"])}
             said = {fid: one if old[fid]["import_id"] == iid else {**one, "left": gone[fid]["why"]} for fid, one in said_of(conn, wid, old).items()}
-            for fid, position in order_of(self._standing(conn, old, heirs, new), old, heirs, new).items():
-                if fid in new:
-                    rows[fid] = {**rows[fid], "position": position}
-                else:
-                    conn.execute(update(fields).where(fields.c.id == fid).values(position=position))
+            places = order_of(self._standing(conn, old, heirs, new), old, heirs, new)
+            rows |= {fid: {**rows[fid], "position": position} for fid, position in places.items() if fid in new}
+            written(conn, [{"field": fid, "position": position} for fid, position in places.items() if fid not in new])
             for some in in_pieces(new):
                 conn.execute(delete(replaced_fields).where(replaced_fields.c.id.in_(some)))
                 conn.execute(fields.insert(), [rows[fid] for fid in some])
@@ -555,10 +553,8 @@ class Pass:
                     conn.execute(delete(fields).where(fields.c.id.in_(some)))
             if old or back:
                 carry_over(conn, wid, moves, rows, back)
-            for fid, row in self._full(conn, changed).items():
-                conn.execute(update(fields).where(fields.c.id == fid).values(
-                    display_name=changed[fid]["name"], image_info=with_facts(row["image_info"], changed[fid]["facts"]),
-                    made_of={**row["made_of"], "other_size": changed[fid]["facts"]["other_size"] or []}))
+            written(conn, [{"field": fid, "display_name": changed[fid]["name"], "image_info": with_facts(row["image_info"], changed[fid]["facts"]),
+                            "made_of": {**row["made_of"], "other_size": changed[fid]["facts"]["other_size"] or []}} for fid, row in self._full(conn, changed).items()])
             for other, found in elsewhere.items():
                 conn.execute(update(imports).where(imports.c.id == other).values(found=found))
             now_ = conn.execute(select(imports.c.revised, imports.c.choices, imports.c.version).where(imports.c.id == iid)).one()
@@ -652,12 +648,19 @@ class Pass:
             return
         with self.store.read() as conn:
             named = {one for some in in_pieces(ids) for one in conn.execute(select(fields.c.id).where(fields.c.id.in_(some))).scalars()}
-            for used in conn.execute(select(revisions.c.config["field_ids"]).where(revisions.c.workspace_id == self.record["workspace_id"])).scalars():
-                named |= set(used or ())
+            # The whole documents: PostgreSQL does not look inside one whose texts hold a NUL character.
+            for config in conn.execute(select(revisions.c.config).where(revisions.c.workspace_id == self.record["workspace_id"])).scalars():
+                named |= set(config.get("field_ids") or ())
         for fid in ids - named:
             shutil.rmtree(self._folder(fid), ignore_errors=True)
             with contextlib.suppress(GivenBack):  # what was written stays
                 self._beats()
+
+
+def written(conn, changes: Sequence[Mapping[str, Any]]) -> None:
+    """The same columns of many images, each with its own values: one statement for all of them."""
+    if changes:
+        conn.execute(update(fields).where(fields.c.id == bindparam("field")).values({name: bindparam(name) for name in changes[0] if name != "field"}), [*changes])
 
 
 def order_of(there: Sequence[tuple[str, int | None]], gone: Collection[str], heirs: Mapping[str, Sequence[str]], new: Collection[str]) -> dict[str, int]:
@@ -743,7 +746,7 @@ def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], read
 
     def one(wide: bool = False, again: str = "") -> Pass:
         nonlocal reader
-        if (free := store.files.free()) is not None and free < RESERVE_BYTES:
+        if disk_is_full(store, RESERVE_BYTES):
             raise DiskFull
         reading, own, reader = Pass(store, settings, job, attempt, ends, carried), reader, None
         reading.run(own, wide, again)
@@ -787,8 +790,8 @@ def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, r
         error = "disk_full"
     except GivenBack:
         error = ""
-    except Exception:
-        pass  # its message may hold names of files
+    except Exception as problem:  # its message may hold names of files
+        error = "disk_full" if ended_by_full_disk(store, problem) else error
     finally:
         if reader is not None:
             reader.stop()
