@@ -327,6 +327,7 @@ class Objects:                                            # boto3 は作る時�
 - `tests/test_cloud_publish.py::test_stopping_at_each_point_shows_no_partial_result`（OS-04）：`declare` の前後、PUT の 1 件目と最後、`missing` の後、`finish` の直前と直後の 7 か所で例外を起こす。どこで止めても、画面の窓口に途中の結果が出ない。新しい試行で最後まで終わる。前の試行のオブジェクトは、掃除の候補として挙がる。
 - 同じファイルの `test_every_kind_of_job_gives_the_result_of_a_pc_from_what_the_storage_keeps`：登録、解析、輪郭の修正、比べる解析、統計、図、書き出し、論文用のまとめを、残すファイルだけを保管先に置いて続け、画面への答えとファイルが PC 版と 1 バイトも違わない（時刻と番号の入る所を除く）。
 - `tests/test_cloud_outputs.py`：表のとおりに残すこと、`result.json` の指すファイルが足りない時の失敗、2 回の `declare`、上限、期限切れ、画像の `publish()` が保管先に何も書かないこと、`delete_workspace` が `incoming/` の `key` も消すこと。`link` は、別の研究室には 404 を返す（W06-2 が先に入っていれば、`tests/route_access_cases.py` にも 1 行足す）。
+- `tests/test_file_access.py::test_a_fault_of_the_storage_is_not_told_as_something_else`：API のコードを読み、保存したファイルを読む所で、`STORAGE_FAULTS` を通す前にほかの失敗へまとめる所があれば失敗する。よい所は、理由とともに一覧に書く。
 
 **完了の条件** OS-04 に合格し、表にないファイルが保管先に 1 つもない。
 
