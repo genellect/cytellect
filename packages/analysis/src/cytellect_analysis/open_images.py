@@ -2785,7 +2785,10 @@ class _General(ImageFile):
             head = stream.read(98)
             if short and not head.startswith((b"OLYMPUSRAWFORMAT", b"ZISRAWFILE", COMPOUND, *TIFFS)) and head[96:] not in DELTAVISION:
                 raise CutOff("ends_before_the_place_that_it_names")
-        self._how = {"looped": not nikon or b"ImageMetadataLV!" in nikon}
+        self._how: dict[str, Any] = {"looped": not nikon or b"ImageMetadataLV!" in nikon}
+        for magic, (ending, kind) in BY_NAME.items():  # the name of the file may have lost its ending, or got another one
+            if head.startswith(magic) and path.suffix.lower() not in ending:
+                self._how["kind"] = kind
         if short:
             self._how["cut"] = True
         if head[:4] in TIFFS:  # it fills a strip or tile that is not there with zeros, and says nothing
@@ -2921,6 +2924,8 @@ class _General(ImageFile):
 
 
 NIKON, COMPOUND, HDF5 = b"\xda\xce\xbe\x0a", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"\x89HDF\r\n\x1a\n"
+# Formats that Bio-Formats knows by the name of a file alone: the endings, and its reader. Files of others begin like these of Imaris.
+BY_NAME = {NIKON: ((".nd2",), "ND2Reader"), HDF5: ((".ims", ".h5", ".ch5"), "ImarisHDFReader")}
 DELTAVISION = (b"\xa0\xc0", b"\xc0\xa0")  # behind the first 96 bytes
 
 

@@ -168,6 +168,15 @@ def nikon(path, frame, *others, packed=False):
 
 
 @needs_fiji
+@pytest.mark.parametrize("name", ["image", "image.dat", "image.tif", "image.czi", "2024.12.24"])
+def test_the_contents_say_what_a_file_is_whatever_its_name(general, tmp_path, name):
+    (tmp_path / name).write_bytes((FORMATS / "hippocampus.nd2").read_bytes())
+    with open_images(FORMATS / "hippocampus.nd2") as whole, open_images(tmp_path / name) as file:
+        assert file.format == whole.format == "Nikon ND2" and [replace(one, name="") for one in file.pictures] == [replace(one, name="") for one in whole.pictures]
+        assert all(np.array_equal(file.plane(file.pictures[0], c=c), whole.plane(whole.pictures[0], c=c)) for c in range(2))
+
+
+@needs_fiji
 def test_a_single_image_of_a_nikon_camera_for_colours(general, tmp_path, monkeypatch):
     """The general reader would look for loops through all of the pixels, for minutes, and show two colour pictures as stripes."""
     monkeypatch.setattr(reading, "ROOM", reading.Room(seconds=60))
