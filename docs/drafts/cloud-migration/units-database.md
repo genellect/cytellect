@@ -410,7 +410,7 @@
 
 **試験** 命令は `uv run pytest tests/test_cloud_app.py`。
 
-- `tests/test_cloud_app.py`（SQLite でも動く。`Settings(…, runtime="cloud")` を直接作る）：必須の名前を 1 つずつ抜くか、違う形にすると、`serve` と `cloud migrate` のどちらも、名前だけを出して終わる。外した 4 つの窓口が、`local` にはあり、`cloud` では 404 か 405 になる（名前を変えると失敗する）。`/v1/ready` の 5 つの答えと、DB が答えない時の時間。版と依頼の番号のヘッダーが、断る時と失敗の時の答えにも付く。`/v1/internal/` 以外では、送り元の確認が残る。`CYTELLECT_ENVIRONMENT` を読む場所の一覧。`migrate` と同じ準備をした DB に、2 つの環境の API が、それぞれ書き込める。DB が止まっていても、プロセスが起動する。`local` の窓口が契約の一覧と同じで、足したヘッダーが付かない。
+- `tests/test_cloud_app.py`（SQLite でも動く。`Settings(…, runtime="cloud")` を直接作る）：必須の名前を 1 つずつ抜くか、違う形にすると、`serve` と `cloud migrate` のどちらも、名前だけを出して終わる。外した 5 つの窓口が、`local` にはあり、`cloud` では 404 か 405 になる（名前を変えると失敗する）。`/v1/ready` の 5 つの答えと、DB が答えない時の時間。版と依頼の番号のヘッダーが、断る時と失敗の時の答えにも付く。`/v1/internal/` 以外では、送り元の確認が残る。`CYTELLECT_ENVIRONMENT` を読む場所の一覧。`migrate` と同じ準備をした DB に、2 つの環境の API が、それぞれ書き込める。DB が止まっていても、プロセスが起動する。`local` の窓口が契約の一覧と同じで、足したヘッダーが付かない。
 - `tests/test_postgres.py`（PostgreSQL だけ）：移行の前に起動した API の `/v1/ready` が、`migrate` の後に 200 になり、書き込める（2 つの環境）。記録と設定が違う `migrate` は、何も変えない。記録と違う決まりの API は、どちらの向きでも、書くことも掃除もできない。黙った接続を捨てて、つなぎ直す。
 
 **完了の条件** `cloud` の API が、移行の済んだ PostgreSQL で起動し、`/v1/ready` が 200 になる。`local` の起動の時間と応答が変わらない。
