@@ -22,6 +22,7 @@ from cytellect_api.db import (
     sessions,
     tables,
     uid,
+    usage_ledger,
     workspaces,
 )
 from cytellect_worker import main as worker
@@ -303,7 +304,8 @@ def test_refused_samples_and_tables_leave_nothing_and_are_checked_in_the_same_or
     assert saved() == before
 
 
-WORKSPACE_TABLES = [table for table in meta.tables.values() if "workspace_id" in table.c]
+# But for the ledger of the Web service, which a PC does not write: what a deleted analysis cost has still been spent.
+WORKSPACE_TABLES = [table for table in meta.tables.values() if "workspace_id" in table.c and table is not usage_ledger]
 
 
 def ended_workspace(store, *, title="合成の行とファイル", expires=1.0, deleted=False):
