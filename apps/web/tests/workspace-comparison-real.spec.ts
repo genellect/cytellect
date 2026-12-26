@@ -9,7 +9,8 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   test.skip(process.env.CYTELLECT_COMPARISON_REAL !== "1", "Explicit isolated synthetic comparison acceptance");
   test.setTimeout(1200000);
   const python = process.env.CYTELLECT_TEST_PYTHON!;
-  const output = process.env.CYTELLECT_REAL_OUTPUT!;
+  // Its own folder: the test with the public images keeps its evidence beside it.
+  const output = path.join(process.env.CYTELLECT_REAL_OUTPUT!, "comparison");
   const api = process.env.CYTELLECT_TEST_API_ORIGIN!;
   const origin = process.env.CYTELLECT_WEB_URL!;
   for (const value of [python, output, api, origin, process.env.CYTELLECT_TEST_DATA_DIR]) expect(value).toBeTruthy();
@@ -175,6 +176,10 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await page.getByRole("navigation", {name:"作業の切替"}).getByRole("button", {name:"統計", exact:true}).click();
   await expect(panel.locator('input[aria-label$=" condition"]').first()).toHaveValue("A");
   await expect(panel.locator('input[aria-label$=" experimental_unit"]').first()).toHaveValue("synthetic-unit-0");
-  await expect(panel.getByRole("button", {name:"計算", exact:true})).toBeDisabled();
+  // Opened again, the analysis shows the comparison that was seen last with its p value, and calculates nothing.
+  await expect(panel.getByText("Welch t-test", {exact:true}).first()).toBeVisible({timeout:120000});
+  await expect(panel.getByRole("button", {name:"別々に用意した", exact:true})).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.locator("[data-calculate]")).toHaveCount(0);
+  expect(statisticsPosts()).toHaveLength(beforeFigure);
   await writeFile(path.join(output, "receipt.json"), JSON.stringify({recovery_bootstrap: !!resume, scope: "seeded synthetic images with real Fiji/API/browser; independent-unit arithmetic and editable export acceptance; no biological validation", workspace, job: job.id, revision: job.revision_id, counts: result.counts, comparisons: result.comparisons, replay, sizes, input_bytes: (await readFile(files[0])).length}, null, 2));
 });
