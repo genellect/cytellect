@@ -78,6 +78,8 @@ class Row:
 
 
 class CloudFiles:
+    on_disk = False
+
     def __init__(self, store: Store, objects: Objects, cache_bytes: int):
         self._store, self._objects = store, objects
         self._local = LocalFiles(store)

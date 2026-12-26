@@ -147,7 +147,7 @@ def test_what_counts_as_a_full_disk(tmp_path, disk, monkeypatch):
     assert all(ended_by_full_disk(store, error) for error in unwritten)
     assert not ended_by_full_disk(store, database_error(sqlite3.SQLITE_BUSY))
     # On a machine of the Web service nobody can make room by deleting images.
-    monkeypatch.setattr(store, "_postgres", True)
+    monkeypatch.setattr(store.files, "on_disk", False)
     assert not ended_by_full_disk(store, OSError(errno.ENOSPC, "full"))
     # A place without an end of its own, such as a cloud store, is never full.
     disk.free = None

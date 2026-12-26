@@ -27,7 +27,7 @@ def ended_by_full_disk(store, error: BaseException) -> bool:
     a short write without the system's number, and SQLite one of its own files as an error of reading or writing (or that it
     cannot be made): then the disk is asked. In the Web service nobody can make room on the disk of a container: there it is a
     failure like any other."""
-    if store.shared:
+    if not store.files.on_disk:
         return False
     if isinstance(error, OperationalError):
         code = getattr(error.orig, "sqlite_errorcode", 0) & 0xFF

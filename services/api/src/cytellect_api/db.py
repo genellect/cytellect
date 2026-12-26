@@ -626,11 +626,6 @@ class Store:
         self.assert_retention_mode()
         return {**dict(record), "expires": None if self.workspace_retention_mode == "manual" else record["expires"]}
 
-    @property
-    def shared(self) -> bool:
-        """Whether this is the database of the Web service, which several machines share."""
-        return self._postgres
-
     def open_connection(self) -> Connection | None:
         """The connection of the transaction or read() open in this context, or None."""
         conn = _OPEN.get().get(id(self))

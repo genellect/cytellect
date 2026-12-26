@@ -72,6 +72,8 @@ class Draft:
 class Files(Protocol):
     """What a Store offers for its files, wherever they are kept."""
 
+    on_disk: bool  # Whether they lie on a disk of the researcher, where deleting something makes room.
+
     def get(self, *parts: str) -> Path: ...
     def has(self, *parts: str) -> bool: ...
     def record(self, *parts: str) -> dict[str, int | str]: ...
@@ -124,6 +126,8 @@ def delete_folder(folder: Path) -> bool:
 
 class LocalFiles:
     """The files below the data folder, where every version so far has saved them."""
+
+    on_disk = True
 
     def __init__(self, store: Store):
         self._store = store
