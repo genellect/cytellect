@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from cytellect_api.capacity import RESERVE_BYTES
 from cytellect_api.db import digest
+from cytellect_api.principal import PRINCIPAL, Principal
 from cytellect_api.upload_guard import (
     BODY_LIMIT,
     SIGNED_OUT_BODY_LIMIT,
@@ -48,7 +49,7 @@ def context(auth=True, extra=(), route="fields"):
 
 
 def settings():
-    return SimpleNamespace(cookie_name="session", demo=False, max_upload_bytes=None)
+    return SimpleNamespace(cookie_name="session", demo=False, max_upload_bytes=None, runtime="local")
 
 
 async def invoke(app, scope, chunks=()):
@@ -308,6 +309,21 @@ def test_the_api_counts_the_bodies_of_its_requests(tmp_path):
     client.cookies.clear()
     unknown = client.post("/v1/invitations/redeem", headers=HEADERS, json={"token": "a" * SIGNED_OUT_BODY_LIMIT})
     assert (unknown.status_code, unknown.json()) == (401, {"detail": "session_required"})
+
+
+def test_in_the_web_service_the_guard_reads_no_cookie():
+    """Although nobody handed it the function of create_app. The cookie of context() is that of a live session."""
+    async def accept(scope, receive, send):
+        await JSONResponse({"ok": True})(scope, receive, send)
+
+    configured = settings()
+    configured.runtime = "cloud"
+    messages, reads = asyncio.run(invoke(UploadGuardMiddleware(never_called, AuthStore(), configured), context()))
+    assert status(messages) == 401 and reads == 0
+    for owner, expected in (("owner", 200), ("someone-else", 404)):
+        scope = context(auth=False) | {PRINCIPAL: Principal(owner)}
+        messages, reads = asyncio.run(invoke(UploadGuardMiddleware(accept, AuthStore(), configured), scope))
+        assert status(messages) == expected and reads == 0
 
 
 def test_private_tmp_is_explicit_even_if_tempfile_was_previously_cached(tmp_path, monkeypatch):

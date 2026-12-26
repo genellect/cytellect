@@ -4,14 +4,28 @@ Scan all reachable Git commits and a snapshot of tracked working files. Never
 walk the working directory or open local .env.local files. A historical commit
 of such a file is still inspected by the history scan. Raw scanner JSON remains
 in process memory; only aggregate rule counts can leave this wrapper.
+
+`--directory` scans one folder of what is to be published instead, such as the
+screens of the Web service: every file, whatever its name is and whether Git
+tracks it or not, with the text that stands in programs and other binary files.
+Archives (tar, zip, gzip, bzip2, xz) are opened, and those inside them.
+
+`--image` scans the container images in an archive of `docker save` in the same
+way: all that their builds added to the base image, in every layer, with their
+settings and the steps of the build. What is public already is counted and not
+scanned: the files of the base image and of other projects' packages.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import bz2
+import gzip
 import hashlib
 import io
 import json
+import lzma
 import os
 import platform
 import re
@@ -24,8 +38,9 @@ import tempfile
 import urllib.request
 import zipfile
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 
 LOCK = Path(__file__).with_name("security-tools.lock.json")
 MAX_ARCHIVE = 64 * 1024 * 1024
@@ -195,10 +210,46 @@ def aggregate(result: subprocess.CompletedProcess) -> dict[str, Any]:
     return {"finding_count": len(findings), "rules": dict(sorted(rules.items()))}
 
 
+# Added to the built-in rules: the keys and addresses of the Web service by the forms that they have
+# (docs/drafts/cloud-migration/runbooks.md §4), and the addresses that name its accounts. A database address counts by its
+# password, a setting that holds a key by its name. Made-up values, names and code (`env.ADMIN_TOKEN`) do not count.
+WEB_SERVICE_RULES = r"""
+[[rules]]
+id = "database-address"
+description = "The address of a PostgreSQL database with its password"
+regex = '''postgres(?:ql)?(?:\+\w+)?://[^\s:/@'"`\\]*:([^\s/@'"`\\<>{}]{8,})@'''
+keywords = ["postgres"]
+[[rules.allowlists]]
+regexes = ['''^(?:a-)?password$''']
+
+[[rules]]
+id = "private-jwk"
+description = "The private half of a key as a JSON Web Key, such as that of the identity statements"
+regex = '''(?:["']d\\*["']|\bd)\s*:\s*\\*["']([\w-]{43,})\\*["']'''
+keywords = ["kty"]
+
+[[rules]]
+id = "web-service-key"
+description = "A setting of the Web service or of the relay that holds a key, with its value"
+regex = '''\b(?:CYTELLECT|MODAL|ADMIN|IDENTITY|RESEND|OPENAI|ANTHROPIC|CLOUDFLARE|CHECK)_(?:[A-Z0-9]+_)*(?:KEY(?:_ID)?|TOKEN(?:_ID|_SECRET)?|SECRET|SESSION(?:_[AB])?|DSN)["'\\]*(?:\s*[=:]|\s*,\s*["'\\]*value["'\\]*\s*:)\s*["'`\\]*([\w+/=.:@%-]{20,})'''
+entropy = 3
+keywords = ["cytellect_", "modal_", "admin_", "identity_", "resend_", "openai_", "anthropic_", "cloudflare_", "check_"]
+[[rules.allowlists]]
+regexes = ['''^[A-Za-z_]+$''', '''^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+$''']
+stopwords = ["0123456789", "test", "example"]
+
+[[rules]]
+id = "web-service-account"
+description = "An address that names an account, a project or a service of the Web service"
+regex = '''[a-z0-9-]+@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com|\d{6,}-compute@developer\.gserviceaccount\.com|[a-z0-9-]+-(?:[a-z0-9]{10}-[a-z]{2}\.a|\d{6,}\.[a-z]+-[a-z]+\d{1,2})\.run\.app|[0-9a-f]{32}(?:\.[a-z]+)?\.r2\.cloudflarestorage\.com'''
+keywords = ["gserviceaccount.com", ".run.app", "r2.cloudflarestorage.com"]
+"""
+
+
 def rules_configuration() -> str:
     # Built-in rules remain enabled. Reviewed public checksums need all of:
     # generic rule, exact public source path, and exact full checksum value.
-    entries = json.loads(LOCK.read_text(encoding="utf-8"))["reviewed_non_secrets"]
+    entries = json.loads(LOCK.read_text(encoding="utf-8"))["reviewed_public_checksums"]
     lines = ["[extend]", "useDefault = true", "", "[[rules]]", 'id = "generic-api-key"']
     for entry in entries:
         if (entry["rule_id"] != "generic-api-key" or not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"])
@@ -210,7 +261,19 @@ def rules_configuration() -> str:
         lines.extend(["", "[[rules.allowlists]]", 'condition = "AND"', 'regexTarget = "secret"',
                       "paths = ['''" + path_regex + "''']",
                       "regexes = ['''^" + entry["sha256"] + "$''']"])
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + WEB_SERVICE_RULES
+
+
+def scanner_options(scratch: Path) -> list[str]:
+    """The options of every scan, with its rules written to `scratch`."""
+    config = scratch / "rules.toml"
+    config.write_text(rules_configuration(), encoding="utf-8")
+    ignore = scratch / "empty-ignore"
+    ignore.write_text("", encoding="utf-8")
+    return ["--config", str(config), "--gitleaks-ignore-path", str(ignore),
+            "--ignore-gitleaks-allow", "--no-banner", "--no-color", "--redact=100",
+            "--log-level", "error", "--report-format", "json", "--report-path", "-",
+            "--exit-code", str(FINDINGS_EXIT), "--timeout", "600", "--max-decode-depth", "5"]
 
 
 def scan(repo: Path, cache_dir: Path) -> dict[str, Any]:
@@ -227,14 +290,7 @@ def scan(repo: Path, cache_dir: Path) -> dict[str, Any]:
     # Only tracked public source is staged, never untracked local research/runtime.
     with tempfile.TemporaryDirectory(prefix="cytellect-secret-scan-", dir=cache_dir) as directory:
         scratch = Path(directory)
-        config = scratch / "rules.toml"
-        config.write_text(rules_configuration(), encoding="utf-8")
-        ignore = scratch / "empty-ignore"
-        ignore.write_text("", encoding="utf-8")
-        common = ["--config", str(config), "--gitleaks-ignore-path", str(ignore),
-                  "--ignore-gitleaks-allow", "--no-banner", "--no-color", "--redact=100",
-                  "--log-level", "error", "--report-format", "json", "--report-path", "-",
-                  "--exit-code", str(FINDINGS_EXIT), "--timeout", "600", "--max-decode-depth", "5"]
+        common = scanner_options(scratch)
         # The complete history of the checked-out commit, never other branches: a pull request is
         # judged with the reviewed exceptions of its own tree, so another branch's unmerged commits
         # (scanned by that branch's own run) cannot fail it. Each branch reaches main only through a
@@ -256,16 +312,160 @@ def scan(repo: Path, cache_dir: Path) -> dict[str, Any]:
             "tracked": tracked, "finding_count": total}
 
 
+# What is published is scanned whole: the scanner, which also goes by names and first bytes, gets the text of every file under a
+# name that says nothing. The names that have a rule of their own keep their ending.
+NAMES_WITH_RULES = re.compile(r"(?i)(?:\.(?:php|tf|hcl|ya?ml|p12|pfx)|nuget\.config)$")
+COMPRESSED = ((rb"\x1f\x8b\x08", gzip.open), (rb"BZh[1-9]1AY&SY", bz2.open), (rb"\xfd7zXZ\x00", lzma.open))
+
+
+def unpacked(name: str, file: Any) -> Iterator[tuple[str, IO[bytes]]]:
+    """The file, or those inside where it is an archive or compressed, and so on inwards. A link in an archive holds nothing
+    itself: its file is another entry."""
+    head = file.read(512)
+    file.seek(0)
+    opened = next((opener for first_bytes, opener in COMPRESSED if re.match(first_bytes, head)), None)
+    if head[257:262] == b"ustar":
+        with tarfile.open(fileobj=file, mode="r:") as archive:
+            for member in archive:
+                if member.isfile():
+                    yield from unpacked(member.name, archive.extractfile(member))
+    elif head.startswith(b"PK\3\4"):
+        with zipfile.ZipFile(file) as archive:
+            for item in archive.infolist():
+                if not item.is_dir():
+                    with archive.open(item) as inside:
+                        yield from unpacked(item.filename, inside)
+    elif opened:
+        with opened(file) as inside:
+            yield from unpacked(name, inside)
+    else:
+        yield name, file
+
+
+def readable(data: bytes) -> bytes:
+    """The text of a file. Of a binary one these are the runs of characters in it, also where each takes two bytes (UTF-16). It
+    begins with an empty line, so that no first bytes tell the scanner what kind of file it was."""
+    if b"\0" in data:
+        wide = [run.replace(b"\0", b"") for run in re.findall(rb"(?:[\t\x20-\x7e]\0){8,}", data)]
+        data = b"\n".join(re.findall(rb"[\t\x20-\x7e]{8,}", data) + wide)
+    return b"\n" + data
+
+
+def published(folder: Path) -> Iterator[tuple[str, IO[bytes]]]:
+    """Every file of the folder, and every file in an archive there."""
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink() or path.is_junction():
+            raise ScanError("directory_link_not_supported")
+        if path.is_file():
+            with path.open("rb") as file:
+                yield from unpacked(path.name, file)
+
+
+def scan_files(files: Iterable[tuple[str, IO[bytes]]], cache_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The scanner's identity, and what it found in how many files."""
+    cache_dir = cache_dir.resolve()
+    cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    count = 0
+    with tempfile.TemporaryDirectory(prefix="cytellect-secret-scan-", dir=cache_dir) as directory:
+        scratch = Path(directory)
+        for name, file in files:
+            place = scratch / "published" / str(count)
+            place.mkdir(parents=True, mode=0o700)
+            ending = NAMES_WITH_RULES.search(name)
+            (place / f"file{ending[0] if ending else ''}").write_bytes(readable(file.read()))
+            count += 1
+        if not count:
+            raise ScanError("directory_without_files")
+        executable, identity = get_tool(cache_dir)
+        found = aggregate(run_capture([str(executable), "dir", str(scratch / "published"), *scanner_options(scratch)],
+                                      cwd=scratch, timeout=660))
+    return identity, {"files_scanned": count, **found}
+
+
+def scan_directory(folder: Path, cache_dir: Path) -> dict[str, Any]:
+    identity, found = scan_files(published(folder), cache_dir)
+    return {"schema_version": 1, "tool": identity, "status": "findings" if found["finding_count"] else "clean",
+            "directory": found, "finding_count": found["finding_count"]}
+
+
+# The images of the Web service (infra/Dockerfile.python): the first line of the stage `cloud-api`. What comes before it is the
+# base image.
+FIRST_STEP = "ARG SOURCE_DATE_EPOCH"
+COMPILED = re.compile(r"(.*/)__pycache__/([^/]+)\.cpython-\d+\.pyc")
+
+
+def layer_files(archive: tarfile.TarFile, layer: str) -> Iterator[tuple[str, IO[bytes]]]:
+    with tarfile.open(fileobj=archive.extractfile(layer)) as files:
+        for member in files:
+            file = files.extractfile(member) if member.isfile() else None
+            if file:
+                yield member.name, file
+
+
+def added(archive: tarfile.TarFile, counts: Counter[str]) -> Iterator[tuple[str, IO[bytes]]]:
+    """What the builds of the images in the archive added to their base image."""
+    settings, base, layers = set(), set(), {}
+    for image in json.loads(archive.extractfile("manifest.json").read()):
+        config = json.loads(archive.extractfile(image["Config"]).read())
+        steps = config["history"]
+        first = next((number for number, step in enumerate(steps) if step.get("created_by", "").startswith(FIRST_STEP)), None)
+        if first is None:
+            raise ScanError("image_base_unknown")
+        counts["images"] += 1
+        settings.add(image["Config"])
+        base.update(image["Layers"][:sum(not step.get("empty_layer") for step in steps[:first])])
+        layers.update(dict.fromkeys(image["Layers"]))
+        # The base image has settings, too, such as the number of the public key that Python is signed with.
+        public = {step.get("created_by") for step in steps[:first]}
+        config["config"]["Env"] = [entry for entry in config["config"]["Env"] if f"ENV {entry}" not in public]
+        yield "settings", io.BytesIO(json.dumps({**config, "history": steps[first:]}, indent=1).encode())
+    for member in archive.getmembers():
+        if member.isfile() and member.name not in {*settings, *layers}:
+            yield from unpacked(member.name, archive.extractfile(member))
+
+    digests, newest, known = {}, {}, set()
+    for layer in layers:
+        for name, file in layer_files(archive, layer):
+            data = file.read()
+            digests[layer, name] = newest[name] = digest = hashlib.sha256(data).hexdigest()
+            if layer in base:
+                known.add(digest)
+            elif name.endswith(".dist-info/RECORD") and "/cytellect-" not in name:  # What another project's package holds.
+                known.update(base64.urlsafe_b64decode(value + b"=").hex() for value in re.findall(rb",sha256=([\w-]{43}),", data))
+    for layer in layers:
+        for name, file in layer_files(archive, layer) if layer not in base else ():
+            compiled = COMPILED.fullmatch(name)
+            if digests[layer, name] in known or compiled and newest.get(f"{compiled[1]}{compiled[2]}.py") in known:
+                counts["public_files"] += 1
+            else:
+                yield from unpacked(name, file)
+
+
+def scan_images(images: Path, cache_dir: Path) -> dict[str, Any]:
+    counts: Counter[str] = Counter()
+    with tarfile.open(images) as archive:
+        identity, found = scan_files(added(archive, counts), cache_dir)
+    return {"schema_version": 1, "tool": identity, "status": "findings" if found["finding_count"] else "clean",
+            "images": {"count": counts["images"], "public_files": counts["public_files"], **found},
+            "finding_count": found["finding_count"]}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
+    instead = parser.add_mutually_exclusive_group()
+    instead.add_argument("--directory", type=Path, help="Scan this folder instead of the repository")
+    instead.add_argument("--image", type=Path, help="Scan the images in this archive of `docker save` instead of the repository")
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.output.resolve().is_relative_to(args.repo.resolve()):
             raise ScanError("receipt_must_be_outside_repository")
-        receipt = scan(args.repo, args.cache_dir)
+        if args.directory:
+            receipt = scan_directory(args.directory, args.cache_dir)
+        else:
+            receipt = scan_images(args.image, args.cache_dir) if args.image else scan(args.repo, args.cache_dir)
     except ScanError as error:
         receipt = {"schema_version": 1, "status": "error", "error_code": str(error)}
     except Exception:

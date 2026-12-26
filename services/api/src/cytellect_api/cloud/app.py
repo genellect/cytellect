@@ -15,6 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ..config import Settings
 from ..db import Store, retention_policy, schema_head, uid
 from . import postgres
+from .identity import IdentityLayer, load_keys
 
 # The number of the request that this code runs for, as the X-Request-Id of its answer names it. A line of the log takes it here.
 REQUEST_ID: ContextVar[str | None] = ContextVar("cytellect_request_id", default=None)
@@ -111,5 +112,6 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
             raise HTTPException(503, refused)
         return {"status": "ready", "version": settings.code_revision, "schema": schema}
 
+    api.add_middleware(IdentityLayer, keys=load_keys(settings.identity_keys), environment=settings.environment)
     # The layer that is added last is the outermost: all others come before it.
     api.add_middleware(Numbered, version=settings.code_revision)
