@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException
 
 from .analysis_spec import require_source_strata
 from .regions import is_region
+from .request_body import Checked
 from .results import result_file
 from .storage import read_json
 
@@ -19,7 +20,7 @@ def register_region_comparison_routes(api, store, owner, revision, queue, job_re
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/revisions/{rid}/region-comparisons", status_code=202)
-    def compare(rid: str, body: RegionComparisonRequest, who: Owner):
+    def compare(rid: str, body: Checked[RegionComparisonRequest], who: Owner):
         from cytellect_analysis.region_source import source_fingerprint
 
         rev = revision(rid, who)

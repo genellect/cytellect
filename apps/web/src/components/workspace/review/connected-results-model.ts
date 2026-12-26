@@ -2,7 +2,7 @@ import {comparisonRequest, comparisonSelection, FIELD_SUMMARY_METRICS, type Comp
 import {metricUsesChannel} from "../../../lib/workspace/metric-catalog";
 import {defaultFigureEdits} from "../../../lib/figure-controls";
 import type {AssociationRequest} from "../../../lib/common-statistics";
-import type {MeasurementRow} from "../../../lib/workspace/api-adapter";
+import {isSaturated} from "../../../lib/workspace/result-regions";
 import type {ChannelGateFilter} from "../../../lib/workspace/channel-gate";
 
 export type ResultOperation = "distribution" | "comparison" | "association";
@@ -15,6 +15,15 @@ export function restoredMetric(statistics:{metric?:string|null}):string|null{
 /** The numeric renderer names its explicitly declared formats figure.<format>. */
 export function numericFigureFiles(figure:{source_files?:string[];formats?:string[]}):string[]{
   return [...new Set([...(figure.source_files||[]),...(figure.formats||[]).filter(format=>["svg","pdf","png"].includes(format)).map(format=>`figure.${format}`)])];
+}
+/** The finished jobs that show each saved result: its figures drawn again and its own statistics job, newest first, and
+ * the results by their newest. A result redrawn many times is one of them, and its newest job that can be read shows it. */
+export function savedResultJobs<T extends {id:string;kind:string;state:string;created:number;source_job_id?:string|null}>(jobs:T[]):T[][]{
+  const results=new Map<string,T[]>();
+  for(const job of jobs.filter(value=>value.state==="succeeded"&&(value.kind==="statistics"||value.kind==="figure-render")).sort((a,b)=>b.created-a.created)){
+    const result=job.source_job_id??job.id;results.set(result,[...results.get(result)??[],job]);
+  }
+  return [...results.values()];
 }
 /** The figure's drawings on screen, one per page. The fields behind a comparison (fields.svg) are a check inside the
  * result, not a page (owner decisions 15, 19). */
@@ -82,14 +91,12 @@ export function associationAxes(metric: string, channel: string|null, xChannel: 
 /** The API refuses brightness when an analysed region holds saturated or storage-limit pixels in that
  * channel (region_comparison_saturated_signal). The groups whose adopted regions do; a comparison
  * analyses only the groups of its pairs, an association every group. */
-export function saturatedGroups(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null) {
+export function saturatedGroups(sources: Array<{field: string; result?: Parameters<typeof isSaturated>[0]}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null) {
   const groups = new Set<string>();
   if (!channel || !metricUsesChannel(metric)) return groups;
   for (const source of sources) {
     const group = fields[source.field]?.condition?.trim();
-    const excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
-    if (group && (source.result?.rows ?? []).some(row => row.channel_id === channel && !excluded.has(row.region_id)
-      && ((row.storage_limit_fraction ?? 0) > 0 || (row.acquisition_saturation_fraction ?? 0) > 0))) groups.add(group);
+    if (group && source.result && isSaturated(source.result, channel)) groups.add(group);
   }
   return groups;
 }

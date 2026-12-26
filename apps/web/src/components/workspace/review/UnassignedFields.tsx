@@ -2,6 +2,7 @@
 import {useState} from "react";
 import {applySuggestions, mergeSuggestions, planSuggestions, runChanges, suggestAssignments, type FieldPaths, type Suggestion} from "@/lib/workspace/assignment-suggestions";
 import {assignFields, type ExperimentDesign} from "@/lib/workspace/experiment-design";
+import {FieldImage} from "./FieldImage";
 import styles from "./experiment-setup.module.css";
 
 interface Props {
@@ -58,7 +59,7 @@ export function UnassignedFields({design, fields, locked, onSave, onOpenField, a
       <thead><tr><th scope="col"><span className={styles.hidden}>選択</span></th><th scope="col"><span className={styles.hidden}>縮小画像</span></th><th scope="col">視野</th><th scope="col">チャンネル</th><th scope="col">案（実験回 · 群）</th></tr></thead>
       <tbody>{fields.map(field => {const suggestion = byField.get(field.id);return <tr key={field.id}>
         <td><input type="checkbox" aria-label={`${field.label} を選択`} checked={chosen.has(field.id)} disabled={locked} onChange={() => toggle(field.id)}/></td>
-        <td>{field.preview ? <img src={field.preview} alt=""/> : <span aria-hidden="true"/>}</td>
+        <td><FieldImage id={field.id} src={field.preview}/></td>
         <th scope="row"><button type="button" className={styles.link} onClick={() => onOpenField(field.id)}>{field.label}</button></th>
         <td>{field.channels.join(" · ") || "—"}</td>
         <td>{suggestion ? <>{suggestion.source === "ai" && <small className={styles.suggestionSource}>AI</small>}{suggestion.runLabel} · {suggestion.groupLabel}</> : "案なし"}</td>

@@ -239,7 +239,7 @@ def test_what_fails_because_the_workspace_was_deleted_says_so(store, error):
 
 
 def test_the_space_that_is_left_is_that_of_the_data_folder(store, monkeypatch):
-    monkeypatch.setattr("cytellect_api.files.shutil.disk_usage", lambda folder: SimpleNamespace(free=12) if folder == store.root else None)
+    monkeypatch.setattr("cytellect_api.files.shutil.disk_usage", lambda folder: SimpleNamespace(total=100, free=12) if folder == store.root else None)
     assert store.files.free() == 12
 
 

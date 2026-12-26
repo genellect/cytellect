@@ -1,9 +1,12 @@
 """What later steps ask of a finished analysis, kept with its revision (`revisions.outcome`).
 
 A run's next step, a remeasurement and a reused outline ask which fields were measured, which outlines they have and why
-a field failed. The report (measurements.json) stays the record of the result; this copy lets a write transaction decide
-without opening it. A published result never changes, so the copy is written once, together with the success of its
-analysis (`Store.finish`). Exclusions are not copied: a report repeats its revision's `config["exclusions"]`.
+a field failed; the screen asks how many regions a field has, without reading each of them (`field_results.py`). The
+report (measurements.json) stays the record of the result; this copy lets a write transaction decide without opening it.
+A published result never changes, so the copy is written once, together with the success of its analysis
+(`Store.finish`). Exclusions are not copied: a report repeats its revision's `config["exclusions"]`. Neither are the names
+of the channels: a statement looks inside this document, which must hold no text of the researcher (docs/architecture.md,
+Database access).
 """
 import threading
 import time
@@ -13,11 +16,15 @@ from sqlalchemy import and_, or_, select, update
 from .db import revisions
 from .storage import read_json
 
-VERSION = 1
+VERSION = 2  # 2: with `fields`.
 # Waits before a report that another program holds for a moment (a virus scanner on Windows) is read again.
 READ_AGAIN_SECONDS = (0.2, 0.8)
 _UNREADABLE = revisions.c.outcome["unreadable"].as_boolean()
 _filling = threading.Lock()
+# The outcomes `outcome_with_fields` has read from reports, by revision: those of a thousand fields with three regions each.
+COUNTED_KEPT = 3000
+_counted: dict[str, dict] = {}
+_keeping = threading.Lock()
 
 
 def analysis_outcome(report) -> dict:
@@ -26,7 +33,24 @@ def analysis_outcome(report) -> dict:
     for failure in report.get("field_failures", []):
         failures.setdefault(failure.get("field_id"), failure.get("reason"))
     return {"version": VERSION, "measured": list(report.get("field_tables", {})),
-            "masks": report.get("field_masks", {}), "failures": failures}
+            "masks": report.get("field_masks", {}), "failures": failures, "fields": _field_summaries(report)}
+
+
+def _field_summaries(report) -> dict:
+    """Each measured field without its rows: how many regions it has, the channels measured, those with a saturated pixel
+    in a region that is not excluded, and what each channel was measured from."""
+    excluded = {(item.get("field_id"), item.get("region_id")) for item in report.get("exclusions", [])}
+    summaries = {}
+    for fid, table in report.get("field_tables", {}).items():
+        rows = table.get("rows", [])
+        saturated = {row["channel_id"] for row in rows if (fid, row["region_id"]) not in excluded and (
+            (row.get("storage_limit_fraction") or 0) > 0 or (row.get("acquisition_saturation_fraction") or 0) > 0)}
+        summaries[fid] = {"regions": len({row["region_id"] for row in rows}),
+                          "channels": list(dict.fromkeys(row["channel_id"] for row in rows)),
+                          "saturated": sorted(saturated),
+                          "provenance": [{**source, "channel": {"channel_id": source["channel"]["channel_id"]}}
+                                         for source in table.get("channel_provenance", [])]}
+    return summaries
 
 
 def attempt_outcome(job, output) -> dict | None:
@@ -48,6 +72,24 @@ def outcome_of(store, revision) -> dict | None:
     if store.writing() or (saved is not None and not saved.get("unreadable")):
         return saved
     return _read(store, revision["result_dir"])
+
+
+def outcome_with_fields(store, revision) -> dict:
+    """The outcome with the counts of its fields (`_field_summaries`). One of an earlier version has none: its report is read,
+    once as long as the API runs, since the screen asks after each change. Saved it is not: opening an analysis writes nothing
+    for it, as a full disk would refuse that. Not called inside a write transaction."""
+    saved = revision["outcome"]
+    if saved is not None and "fields" in saved and not saved.get("unreadable"):
+        return saved
+    counted = _counted.get(revision["id"])
+    if counted is None:
+        counted = _read(store, revision["result_dir"])
+        if not counted.get("unreadable"):
+            with _keeping:
+                while len(_counted) >= COUNTED_KEPT:
+                    del _counted[next(iter(_counted))]
+                _counted[revision["id"]] = counted
+    return counted
 
 
 def ensure_outcomes(store, workspace_ids, starting=()) -> None:
