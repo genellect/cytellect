@@ -15,7 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..config import Settings
 from ..db import Store, retention_policy, schema_head, uid
-from ..files import StoredFileDamaged
+from ..files import ReaderChanged, StoredFileDamaged
 from . import postgres
 from .files import connect_files
 from .objects import StorageError
@@ -113,6 +113,11 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
     async def damaged(_request, _error):
         """Nothing that was sent is wrong, as the answer to other values that do not fit would say."""
         return JSONResponse({"detail": "stored_file_damaged"}, status_code=500)
+
+    @api.exception_handler(ReaderChanged)
+    async def reader_changed(_request, _error):
+        """The image is whole. Another version of this service has to open it."""
+        return JSONResponse({"detail": "image_reader_changed"}, status_code=500)
 
     @api.get("/v1/ready", include_in_schema=False)
     async def ready():
