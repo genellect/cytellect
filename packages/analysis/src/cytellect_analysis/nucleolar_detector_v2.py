@@ -209,6 +209,7 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
     next_id = 1
     structure = np.ones((3, 3), bool)
     for parent, window in windows.items():
+        step_done()
         nucleus, detection = nuclei[window] == parent, signals[parent]
         interior: np.ndarray = ndi.binary_erosion(nucleus, structure, iterations=parameters.rim_exclusion_px) \
             if parameters.rim_exclusion_px else nucleus
@@ -253,7 +254,6 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
             next_id += 1
             kept += 1
         states[parent] = "candidate" if kept else "no_candidate"
-        step_done()
         thresholds[parent]["components_before_filters"] = count
         thresholds[parent]["candidates"] = kept
     info = {

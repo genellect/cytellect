@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
-from cytellect_analysis import cellpose_engine, ncl_signal_support, nucleolar_detector_v2
+from cytellect_analysis import cellpose_engine, ncl_objects, ncl_signal_support, nucleolar_detector_v2
 from cytellect_analysis.cellpose_engine import bind_nucleolar_candidates, exclude_nuclear_scale_candidates
 from cytellect_analysis.masks import region_boxes
 from cytellect_analysis.ncl_signal_support import refine_ncl_signal_support
@@ -131,6 +131,19 @@ def test_the_filters_read_the_windows_or_the_image_once(corner, reads, monkeypat
     whole, *new = sizes
     assert whole == image.size and len(new) == reads
     assert new == [image.size] if reads == 1 else sum(new) < image.size
+
+
+def test_every_nucleus_is_a_step(monkeypatch):
+    """By these signs a long job is known to go on."""
+    given = []
+    for module in (nucleolar_detector_v2, ncl_objects):
+        monkeypatch.setattr(module, "step_done", lambda: given.append(1))
+    image, nuclei = public_corner(*CROWDED)
+    dark = np.where(nuclei == nuclei.max(), 0, image)  # one that says nothing is a step, too
+    detect_nucleoli_v2(dark, dark, nuclei, NucleolarDetectorV21())
+    assert len(given) == len(region_boxes(nuclei)) == 29
+    ncl_objects.detect_ncl_objects(image, ncl_objects.NclObjectDetector(), nuclei=nuclei)
+    assert len(given) == 2 * 29
 
 
 @pytest.mark.parametrize(("corner", "nuclear_sized", "reasons"), [
