@@ -93,6 +93,8 @@ from .reading_contracts import (
 from .same_place import one_place, reduced
 
 NUCLEAR = {"dapi": "DAPI", "hoechst": "Hoechst", "draq5": "DRAQ5", "draq7": "DRAQ7"}
+# What the plan had to say in an image when it was made.
+MADE_BY = ("form", "colours", "heights", "times", "without", "how", "words", "together")
 RECORD = re.compile(r"\.(?:ome|xml)$|metadata\.txt$", re.I)  # files that hold no planes, but what the others show
 AMONG_PLACES = frozenset({"TIFF", "OME-TIFF", "Tagged Image File Format"})  # in whose sets a file may hold another place
 LOSSY = frozenset({"JPEG", "WEBP"})
@@ -135,6 +137,7 @@ class Report:
     record: dict[str, Any]
     pictures: list[tuple[Seen, Group | None]] = field(default_factory=list)
     failed: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # by the keys of pictures: ways to read them that gave nothing
+    made: dict[str, Together] = field(default_factory=dict)  # images that are there, for which the plan says something else now: as they were made
 
 
 @dataclass
@@ -167,6 +170,7 @@ class Reading:
     _waiting: set[str] = field(default_factory=set)  # sets that are read another time
     _late: dict[str, list[str]] = field(default_factory=dict)  # and the files of those that were not opened
     _decided: dict[tuple[str, ...], str] = field(default_factory=dict)  # by the words of names that can be read in two ways: how they are meant (FieldReading.how)
+    _named: dict[str, str] = field(default_factory=dict)  # all that lies in a folder, in one word (_around)
     ready: dict[Path, Held] = field(default_factory=dict)  # files that were opened before their turn
     patience: Patience = field(default_factory=Patience)
     _said: float = field(default_factory=time.monotonic)
@@ -280,8 +284,8 @@ class Reading:
     def _of_others(self, one: Together, marks: Iterable[str]) -> set[str]:
         """Which of these files belong to another set and stay there. A set takes over another one only when it holds all of it:
         so its files never go to and fro between two that name them."""
-        found, wanted = set[str](), {*marks}
-        for key in {self.owner[mark] for mark in wanted if self.owner.get(mark, one.key) != one.key}:
+        found, wanted, own = set[str](), {*marks}, self.owner.get(one.files[0].id, one.key)
+        for key in {self.owner[mark] for mark in wanted if self.owner.get(mark, own) != own}:
             found |= set() if self._files_of[key] <= wanted else self._files_of[key] & wanted
         return found
 
@@ -384,6 +388,8 @@ class Reading:
         except Exception as problem:
             record["none"] = [self._failure(problem, one.files[0], one.index)]
             record["absent"] = [beside_of(name) for name in getattr(problem, "absent", ())]
+        if record["none"] and not any(entry.get("ended") for entry in record["none"]):  # beside others that name it, the same file may be read
+            record["around"] = self._around(one)
         record["copies"] = self._copies(record["files"])
         return record
 
@@ -414,7 +420,10 @@ class Reading:
 
     def _around(self, one: Together) -> str:
         """Names all that lies in the folder of a set, and below it: some readers look there for more than a file names."""
-        return digest_of("\n".join(self._below.get(one.files[0].home, ())))
+        home = one.files[0].home
+        if home not in self._named:
+            self._named[home] = digest_of("\n".join(self._below.get(home, ())))
+        return self._named[home]
 
     @cached_property
     def _below(self) -> dict[str, list[str]]:
@@ -698,8 +707,12 @@ class Reading:
             first = bool(there) and seen.marks == there[0]
             own = report.one.of(seen.marks | nobody if first else seen.marks, first, seen.other_size)
             seen.how, seen.words, seen.together = own.how, own.words, own.kept()
-            if (image := self.images.of(seen)) is not None and image.asked != "change":
+            if (image := self.images.of(seen)) is not None and image.seen is not None and image.asked != "change":
                 seen.name = image.name  # what it is called does not change with what is chosen later
+                seen.other_size = [*dict.fromkeys([*image.seen.other_size, *seen.other_size])]  # that was found out by a plan, and holds without it
+                if image.seen.words != seen.words:  # and it stays what it was made of, whatever the plan says of its files by now
+                    seen = replace(seen, **{name: getattr(image.seen, name) for name in MADE_BY})
+                    report.made |= {seen.key: made} if (made := as_made(image.seen, self.all)) is not None else {}
             return seen
 
         report.pictures = [(heard(saved_), None) for saved_ in report.record.get("pictures", ())]
@@ -904,8 +917,8 @@ class Reading:
         self._now(seen.path, seen.key, file=seen.by)
         folder, before, info = self.out / f"{seen.key}-{way}", self.known.copy(), None
         try:
-            if seen.key not in files.sources:
-                fresh = self._look(report.one, files)
+            if seen.key not in files.sources or seen.key in report.made:
+                fresh = self._look(report.made.get(seen.key, report.one), files)
                 if seen.key not in files.sources:
                     return {"why": "failed", **next(iter(fresh["none"]), {}), **entry}
             source, settings = files.sources[seen.key], ReadingChoice.model_validate(choice)
@@ -1174,6 +1187,13 @@ def split(one: Together, why: str, free: Iterable[str], how: str | None = None) 
         kept.append(Together([one.files[index] for index in members], plan=PlannedField(files=plans) if several else None,
                              said=plans[0] if colour.stain and not several else None, how=how))
     return kept
+
+
+def as_made(seen: Seen, files: Mapping[str, File]) -> Together | None:
+    """The files of an image that is there, as they were read for it. None without the one that was opened then."""
+    if seen.by not in files:
+        return None
+    return Together.of_kept(seen.together, files) if seen.together else Together([files[seen.by]])
 
 
 def key_of(parts: Sequence[Part]) -> str:

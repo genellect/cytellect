@@ -557,7 +557,8 @@ class Pass:
                 carry_over(conn, wid, moves, rows, back)
             for fid, row in self._full(conn, changed).items():
                 conn.execute(update(fields).where(fields.c.id == fid).values(
-                    display_name=changed[fid]["name"], image_info=with_facts(row["image_info"], changed[fid]["facts"])))
+                    display_name=changed[fid]["name"], image_info=with_facts(row["image_info"], changed[fid]["facts"]),
+                    made_of={**row["made_of"], "other_size": changed[fid]["facts"]["other_size"] or []}))
             for other, found in elsewhere.items():
                 conn.execute(update(imports).where(imports.c.id == other).values(found=found))
             now_ = conn.execute(select(imports.c.revised, imports.c.choices, imports.c.version).where(imports.c.id == iid)).one()

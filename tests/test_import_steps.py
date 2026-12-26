@@ -1328,6 +1328,41 @@ def test_a_joined_picture_that_waits_in_another_import_waits_also_when_it_is_cho
     assert now.keys() == {"w_1", "w_2", "w_stitched"} and {name: now[name] for name in there} == there
 
 
+def test_an_image_stays_what_it_was_made_of_when_a_plan_names_it_with_a_file_that_does_not_fit(bench):
+    """Alone it is a stack of one colour, and was read as was chosen for those. With the plan it would be one of two colours, of which
+    one is missing: nobody has asked for that, neither now nor when it is read in another way."""
+    view = chosen(bench, [("a.tif", stack()[0]), ("b.tif", stack(side=26)[0])])
+    bench.change({"field_id": bench.fields()["a"]["id"], "scope": "form", "reading": {"heights": {"mode": "plane", "first": 1}}})
+    view, plan = read(bench, view), {"fields": [{"name": "both", "files": [{"path": "a.tif", "colour": "w0"}, {"path": "late.tif", "colour": "w1"}]}]}
+    before = state(bench)
+    view = added(bench, view, [("late.tif", stack(side=30)[0])], plan=plan)
+    now = state(bench)
+    assert now.keys() == {"a", "b", "late"} and {name: now[name] for name in before} == before
+    made = bench.fields()["a"]["image_info"]["reading"]
+    assert made["other_size"] == ["late.tif"]  # what was found out by the plan is said also when the import is started again
+    view = again(bench, view)
+    assert state(bench) == now and bench.fields()["a"]["image_info"]["reading"] == made
+    bench.change({"field_id": bench.fields()["a"]["id"], "scope": "form", "reading": None})
+    view = read(bench, view)
+    reading = bench.fields()["a"]["image_info"]["reading"]
+    assert (reading["form"], reading["heights"]["mode"], reading.get("not_read")) == (made["form"], "projection", None) and len(reading["colours"]) == 1
+    assert reading["other_size"] == ["late.tif"] and not view["without_picture"]
+
+
+def test_a_file_that_gave_nothing_alone_is_looked_at_again_when_others_of_its_folder_come(bench, tmp_path):
+    """Each file of the set names both. The first one is cut off: alone it gives nothing, beside the other one it says what belongs to it."""
+    ome_set(tmp_path, {"s_C0.ome.tif": (0, 0), "s_C1.ome.tif": (0, 1)}, 1, ["DAPI", "GFP"])
+    whole, other = ((tmp_path / f"s_C{number}.ome.tif").read_bytes() for number in range(2))
+    cut = whole[:len(whole) // 2]
+    view = chosen(bench, [("Day/s_C0.ome.tif", cut)])
+    assert not rows(bench) and len(view["without_picture"]) == 1
+    view = added(bench, view, [("Day/s_C1.ome.tif", other)])
+    step_by_step = {row["display_name"]: (row["image_info"]["reading"]["sources"], pixels(bench, row)) for row in rows(bench)}
+    bench.wid = bench.client.post("/v1/workspaces", headers=HEADERS, json={"title": "at once"}).json()["id"]
+    chosen(bench, [("Day/s_C0.ome.tif", cut), ("Day/s_C1.ome.tif", other)])
+    assert step_by_step and step_by_step == {row["display_name"]: (row["image_info"]["reading"]["sources"], pixels(bench, row)) for row in rows(bench)}
+
+
 @pytest.mark.parametrize("step", ["all are read in another way", "a tile gets another colour"])
 def test_a_joined_picture_waits_also_when_its_tiles_get_new_images(bench, step):
     """What takes the place of an image that was there is no newer than that."""
