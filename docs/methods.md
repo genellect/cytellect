@@ -77,7 +77,9 @@ hash that binds saved outlines to their image is that of the plane itself. The m
 **Brightnesses in the settings and records of a detector** are values of the image, always (`detector_units.py`): a threshold or
 a difference that a person enters, and the thresholds that a detector records. In the type of a setting stands whether it is a
 brightness (moved and scaled with the line) or a difference between two (scaled only); a test fails for a setting that does not
-say what it is. A threshold lies on the line with room above it, wherever the line would have ended. The detector of NCL objects
+say what it is. A threshold lies on the line with room above it, wherever the line would have ended. What lies above it, the image
+decides and not the rounding to steps: a pixel that equals the threshold is not above it in the copy either, as an empty margin of
+zeros at the threshold 0 (`levels` in the record of the copy). The detector of NCL objects
 (3.0.0) reads the values themselves and needs no copy. Its usual settings are counts of a camera: in an image of fractions
 whose whole range is smaller than the difference they ask for, a nucleus is `indeterminate`, not without nucleoli. The marker
 detectors 2.x take off a background with a ball that is as high as its radius, in steps of the copy as in counts of a 16-bit

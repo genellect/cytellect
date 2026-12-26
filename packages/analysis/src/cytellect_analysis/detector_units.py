@@ -40,7 +40,8 @@ def for_the_copy(settings: Settings, line: dict[str, Any] | None) -> Settings:
     """The settings of a detector in steps of the copy that it is given."""
     if line is None:
         return settings
-    steps = {name: on_the_line(value, line) if kind is LEVEL else value * line["steps_per_unit"]
+    placed = {level["value"]: level["step"] for level in line.get("levels", ())}
+    steps = {name: placed.get(value, on_the_line(value, line)) if kind is LEVEL else value * line["steps_per_unit"]
              for name, (value, kind) in brightnesses(settings).items()}
     return settings.model_copy(update={name: float(np.clip(value, 0, STEPS)) for name, value in steps.items()})
 
@@ -60,12 +61,15 @@ def of_the_image(record: Any, kinds: Mapping[str, Brightness], line: dict[str, A
     """What a detector recorded of its copy, with the brightnesses among it (``kinds``, by name) in values of the image."""
     if line is None or not isinstance(record, (dict, list)):
         return record
+    placed = {level["step"]: level["value"] for level in line.get("levels", ())}
     if isinstance(record, list):
         return [of_the_image(item, kinds, line) for item in record]
 
     def value(name: str, item: Any) -> Any:
         if name not in kinds or isinstance(item, bool) or not isinstance(item, (int, float)):
             return of_the_image(item, kinds, line)
-        return item / line["steps_per_unit"] + (line["value_of_step_0"] if kinds[name] is LEVEL else 0.0)
+        if kinds[name] is DIFFERENCE:
+            return item / line["steps_per_unit"]
+        return placed.get(item, item / line["steps_per_unit"] + line["value_of_step_0"])
 
     return {name: value(name, item) for name, item in record.items()}

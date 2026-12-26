@@ -252,6 +252,67 @@ def test_what_lies_above_a_threshold_is_found_however_little_it_covers(threshold
     np.testing.assert_array_equal(copy > steps, expected)
 
 
+def without_numbers(plane):
+    plane = plane.copy()
+    plane[::7, ::5] = np.nan
+    return plane
+
+
+def with_strays(plane):
+    plane = plane.copy()
+    plane[3, 3], plane[5, 7] = 1e9, -1e7
+    return plane
+
+
+FORMS = {
+    "the ground taken off": lambda p: (p * 0.37 - 1500.1).astype(np.float32), "divided by 255": lambda p: ((p // 256) / 255).astype(np.float32),
+    "of a few numbers": lambda p: (p // 9000 * 0.1).astype(np.float64), "logarithms": lambda p: np.log1p(p.astype(np.float32)),
+    "half precision": lambda p: (p / 65535).astype(np.float16), "beyond 16 bits": lambda p: p.astype(np.uint32) * 40 + 7,
+    "of 64 bits": lambda p: p.astype(np.uint64) * 2 ** 48 + 2 ** 63, "whole, some below 0": lambda p: p.astype(np.int32) // 2 - 900,
+    "whole": lambda p: p.astype(np.float32), "without numbers": lambda p: without_numbers((p * 0.37).astype(np.float32)),
+    "whole, without numbers": lambda p: without_numbers(p.astype(np.float32)), "strays": lambda p: with_strays((p * 0.37).astype(np.float32))}
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_the_image_decides_what_lies_above_a_threshold_and_not_the_rounding(form):
+    """Also for thresholds that many pixels are equal to, as an empty margin is to 0."""
+    plane = FORMS[form](image())
+    values = np.unique(plane[np.isfinite(plane)]).astype(np.float64)
+    chosen = [*values[[0, 1, 2, len(values) // 3, len(values) // 2, -3, -2, -1]], values[0] - 1, values[-1] + 1, -3.0, 0.0, 0.3]
+    order = np.argsort(plane[np.isfinite(plane)], kind="stable")
+    for threshold in map(float, chosen):
+        copy, line = detector_copy(plane, levels=[threshold])
+        settings = SignalDetectorSpec(threshold_method="manual", threshold=threshold)
+        steps = for_the_copy(settings, line).threshold
+        assert 0 <= steps <= 65535  # what a detector takes
+        truth = np.zeros(plane.shape, bool)
+        truth[np.isfinite(plane)] = plane[np.isfinite(plane)] > plane.dtype.type(threshold) if plane.dtype.kind == "f" else plane.ravel() > threshold
+        np.testing.assert_array_equal(copy > steps, truth, err_msg=str(threshold))
+        assert (np.diff(copy[np.isfinite(plane)][order].astype(int)) >= 0).all()  # and what was brighter is not darker now
+        assert of_the_image({"threshold": steps}, recorded(settings), line)["threshold"] == pytest.approx(threshold, rel=1e-9, abs=1e-9) or steps == 65535
+
+
+@pytest.mark.parametrize("smoothing", [0, 1.5])
+def test_an_empty_margin_is_not_brighter_than_0(smoothing, tmp_path, monkeypatch):
+    """The ground was taken off, and the image was turned or stitched afterwards: what lies outside of it holds 0."""
+    stand_in(monkeypatch)
+    for number, ground in enumerate((1500.1, 1500.4, 1500.6, 1500.9)):  # 0 lies at another place between two steps each time
+        plane = (image() * 0.37 - ground).astype(np.float32)
+        plane[:, -80:] = 0
+        store, settings, config = nuclear_fields(tmp_path / str(number))
+        with_planes(store, config, {"dna": plane})
+        config.update(measurement={"version": "1.1.0", "mode": "raw_intensity"}, backgrounds={}, recipe=RegionSignalRecipe(
+            region_set_id="signal", label="Signal", defining_channel_id="dna",
+            detector=SignalDetectorSpec(threshold_method="manual", threshold=0.0, smoothing_sigma_px=smoothing)).model_dump(mode="json"))
+        analysed(store, settings, config, "r1")
+        labels = np.load(store.safe_path("results", "r1", "f1", "labels.npy"))
+        assert labels[:, :-90].any() and not labels[:, -70:].any()
+        if not smoothing:
+            np.testing.assert_array_equal(labels > 0, plane > 0)
+        record = read_json(store.safe_path("results", "r1", "provenance.json"))["fields"]["f1"]["detector"]
+        assert record["engine"]["threshold"] == 0 == record["copies_seen_by_the_detector"]["dna"]["levels"][0]["value"]
+
+
 def test_otsu_of_a_small_bright_object_is_that_of_the_16_bit_image():
     for unit in (1, 1e-3):
         copy = detector_copy(spots(unit))[0].astype(np.float32)

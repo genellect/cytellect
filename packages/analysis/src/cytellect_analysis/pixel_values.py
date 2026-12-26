@@ -110,6 +110,15 @@ def reaches(values: np.ndarray, limit: int | float) -> np.ndarray:
     return reached
 
 
+def exceeds(values: np.ndarray, level: float) -> np.ndarray:
+    """Which of the values lie above a brightness, compared in their type: in 32 bits a pixel of 0.3 is a little more than 0.3, and is
+    it all the same."""
+    if values.dtype.kind == "f" and abs(level) > largest_value(values.dtype):
+        return np.full(values.shape, level < 0)
+    above: np.ndarray = values > level
+    return above
+
+
 def whole(plane: np.ndarray) -> bool:
     """Whether a plane holds only whole numbers."""
     if plane.dtype.kind in "iu":
@@ -128,7 +137,8 @@ def detector_line(plane: np.ndarray, levels: Iterable[float] = ()) -> dict[str, 
     Whole numbers within 16 bits stay what they are: the same image saved in 16 and in 32 bits is the same to a detector.
     Other values are put on a line from zero, or from the smallest one if any is below zero, to the largest: without
     negative values, the ratio of two of them stays that ratio. ``levels`` are brightnesses that the detector compares with: they
-    lie on the line with room above them, so that what is brighter in the image is so in the copy.
+    lie on the line with room above them, so that what is brighter in the image is so in the copy. Which pixels are brighter the
+    image decides, and not the rounding: such a level is put between two steps, and ``detector_copy`` puts the pixels on its two sides.
     """
     if plane.dtype in (np.uint8, np.uint16):
         return None
@@ -136,9 +146,12 @@ def detector_line(plane: np.ndarray, levels: Iterable[float] = ()) -> dict[str, 
     if ends is None:
         return {"rule": "no pixel holds a number", "value_of_step_0": 0.0, "steps_per_unit": 1.0}
     lowest, highest = ends
+    brightest = np.asarray(highest, plane.dtype if plane.dtype.kind == "f" else np.float64)
+    line: dict[str, Any]
     if highest - min(0.0, lowest) <= STEPS and whole(plane):
-        return {"rule": "whole numbers, unchanged" if lowest >= 0 else "whole numbers, moved to begin at 0",
+        line = {"rule": "whole numbers, unchanged" if lowest >= 0 else "whole numbers, moved to begin at 0",
                 "value_of_step_0": min(0.0, lowest), "steps_per_unit": 1.0}
+        return _with_levels(line, [level for level in levels if level < line["value_of_step_0"]], brightest)
     black, white = min(0.0, lowest), highest
     step = [math.ceil(length / SAMPLE) for length in plane.shape]
     some = numbers(np.asarray(plane[::step[0], ::step[1]])).astype(np.float64)
@@ -153,7 +166,18 @@ def detector_line(plane: np.ndarray, levels: Iterable[float] = ()) -> dict[str, 
             white = min(max(white, 2 * level - black), highest, black + FAR * (level - black))
     if not white > black:
         return {"rule": "one value", "value_of_step_0": black, "steps_per_unit": 1.0}
-    return {"rule": "linear", "value_of_step_0": black, "steps_per_unit": STEPS / (white - black)}
+    return _with_levels({"rule": "linear", "value_of_step_0": black, "steps_per_unit": STEPS / (white - black)}, levels, brightest)
+
+
+def _with_levels(line: dict[str, Any], levels: Iterable[float], brightest: np.ndarray) -> dict[str, Any]:
+    """The line with the place of each level on it: above the step of a pixel of the same brightness, by a little at least, because a
+    filter gives an even area back with rounded numbers. Where nothing in the image is brighter, it is the last step."""
+    placed = []
+    for level in levels:
+        place = float(on_the_line(level, line))
+        step = min(max(float(np.rint(place)), 0.0), STEPS - 1.0)
+        placed.append({"value": level, "step": max(min(place, step + 0.5), step + 1 / 64) if exceeds(brightest, level) else float(STEPS)})
+    return {**line, "levels": placed} if placed else line
 
 
 def on_the_line(values: np.ndarray | float, line: dict[str, Any]) -> np.ndarray:
@@ -181,7 +205,11 @@ def detector_copy(plane: np.ndarray, file: Path | None = None,
         missing += int(np.count_nonzero(~held))
         below += int(np.count_nonzero(held & (steps < 0)))
         above += int(np.count_nonzero(held & (steps > STEPS)))
-        copy[rows] = np.where(held, np.clip(steps, 0, STEPS), 0).astype(np.uint16)
+        steps = np.clip(steps, 0, STEPS)
+        for level in line.get("levels", ()):
+            if (step := level["step"]) < STEPS:
+                steps = np.where(exceeds(values, level["value"]), np.maximum(steps, np.floor(step) + 1), np.minimum(steps, np.floor(step)))
+        copy[rows] = np.where(held, steps, 0).astype(np.uint16)
         let_go(plane, copy)
     return copy, {**line, "source_dtype": plane.dtype.name, "copy_dtype": "uint16", "values_below_the_line": below,
                   "values_above_the_line": above, "pixels_without_a_number": missing}
