@@ -303,6 +303,22 @@ def _two_nuclei(background=100):
     return labels, image
 
 
+def test_a_nucleus_of_which_nobody_can_know_the_saturation_keeps_its_value():
+    """As in an image that was calculated. One with saturated pixels has none, and the table of the nuclei says which is which."""
+    report, snapshot, images, labels = public_report(dates=("2026-01-01",), conditions=("A",))
+    keys = {("cv_corrected", "dna"), ("positive_area_fraction", "dna")}
+    known = features_for(report, snapshot, images, labels, keys)
+    whole = [rid for rid, value in known["cv_corrected", "dna"]["f0"]["values"].items() if value["value"] is not None]
+    rows = {row["region_id"]: row for row in report["field_tables"]["f0"]["rows"]}
+    rows[whole[0]].update(storage_limit_fraction=None, storage_limit_missing_reason="storage_limit_unknown")
+    rows[whole[1]].update(storage_limit_fraction=0.01)
+    found = features_for(report, snapshot, images, labels, keys)
+    for key in keys:
+        unknown, saturated = (found[key]["f0"]["values"][rid] for rid in whole[:2])
+        assert (unknown["missing_reason"], saturated["missing_reason"], saturated["value"]) == (None, "saturated_pixels", None)
+    assert found["cv_corrected", "dna"]["f0"]["values"][whole[0]] == known["cv_corrected", "dna"]["f0"]["values"][whole[0]]
+
+
 def test_reasons_never_become_zero():
     labels, image = _two_nuclei()
     image[5:15, 5:15] = 140

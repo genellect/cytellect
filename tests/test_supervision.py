@@ -10,7 +10,7 @@ import pytest
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, attempts, jobs, revisions, uid, workspaces
 from cytellect_worker.child import lease_is_live
-from cytellect_worker.leftovers import forget_stopped_runs
+from cytellect_worker.leftovers import drop_planes, forget_stopped_runs
 from cytellect_worker.main import cleanup
 from cytellect_worker.supervision import SIGN, execute
 from sqlalchemy import update
@@ -271,6 +271,13 @@ def test_a_job_that_is_stopped_leaves_no_large_files(tmp_path, monkeypatch, kind
     assert execute(store, settings, of_kind(store, job, kind))
     assert store.one(jobs, id=job["id"])["error"] == "job_cancelled_or_lease_lost"
     assert remaining(attempt) == left and not (attempt / "scratch").exists()
+
+
+def test_the_labels_that_a_model_gave_stay_with_a_result(tmp_path):
+    """Of a large field the planes are removed that the detectors worked on, also when it was measured."""
+    written(tmp_path, *RUN)
+    drop_planes(tmp_path / "output")
+    assert remaining(tmp_path / "output") == {"f1/engine/1/engine-result.json", "f2/engine/cellpose-raw-labels.npy"}
 
 
 @pytest.mark.parametrize("published", [True, False])
