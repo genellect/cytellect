@@ -151,19 +151,6 @@ def test_migration_creates_empty_spec_table(tmp_path):
         assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == schema_head()
 
 
-def test_what_was_said_of_the_runs_is_kept_with_them(tmp_path):
-    """Opened again, an analysis does not ask it again; settings saved before it was said keep their shape."""
-    client, _, _, _, path = setup(tmp_path)
-    draft = {"channel_assignment_version": 0, "statistics": {"conditions": ["A", "B"], "comparisons": [["A", "B"]]}}
-    for version, said in enumerate([None, "separate", "unknown", None]):
-        statistics = {**draft["statistics"], **({"runs": said} if said else {})}
-        response = client.put(path, headers=HEADERS, json={"version": version, "spec": {**draft, "statistics": statistics}})
-        assert response.status_code == 200, response.text
-        assert client.get(path).json()["spec"]["statistics"].get("runs", "nothing") == (said or "nothing")
-    with pytest.raises(ValidationError):
-        AnalysisSpec.model_validate({"channel_assignment_version": 0, "statistics": {"runs": "not_stated"}})
-
-
 def test_a_figure_without_a_drawing_stays_without_one(tmp_path):
     """#347: a plot the client did not send is not answered with a default that reads as the researcher's choice."""
     client, _, _, _, path = setup(tmp_path)

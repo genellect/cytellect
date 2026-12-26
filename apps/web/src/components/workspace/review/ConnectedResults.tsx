@@ -364,7 +364,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       if(given.unit_definition!==undefined)setUnit(given.unit_definition??"");
       if(given.pairing_basis!==undefined)setPairing(given.pairing_basis??"");
       if(given.comparisons!==undefined&&!byDesign)setContrasts(given.comparisons??[]);
-      if(given.field_metadata!==undefined){setMetadata(given.field_metadata??{});setTypedRuns(given.runs??null);}
+      if(given.field_metadata!==undefined)setMetadata(given.field_metadata??{});
       const restored=restoredMetric(stat);if(restored)chooseMetric(restored,stat.channel_id??null);
       const sx=stat as typeof stat & {x_metric?:string|null;x_channel_id?:string|null};if(stat.method.y)chooseMetric(displayMetric(stat.method.y.metric),stat.method.y.channel??null);if(stat.method.x){setXMetric(displayMetric(stat.method.x.metric));setXChannel(stat.method.x.channel??null);}else if(sx.x_metric){setXMetric(sx.x_metric);setXChannel(sx.x_channel_id??null);}
     }
@@ -418,13 +418,9 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     const statistics=primaryInvalid?{...initialSpec?.statistics,method:{kind:"descriptive",test:null,omnibus:null,association:null,x:null,y:null},x_metric:null,x_channel_id:null}:initialSpec?.statistics;
     await onSaveDraft({statistics,additional_analyses:additional.filter(value=>!invalidMethod(value)),figure_proposals:(initialSpec?.figure_proposals??[]).filter(value=>indexes.has(value.analysis_index)&&!(primaryInvalid&&value.analysis_index===0)).map(value=>({...value,analysis_index:indexes.get(value.analysis_index)!}))});setProposedIndex(0);if(primaryInvalid)setOperation("distribution");setError("");
   }
-  // The answer about the runs is kept with the settings when it is given, also one that needs no calculation: it is not
-  // asked again when the analysis is opened again, and an earlier one does not come back.
-  const answered=useRef<RunPreparation|null>(null);
-  useEffect(()=>{if(!typedRuns||answered.current!==typedRuns)return;answered.current=null;void persist().catch(()=>undefined);},[typedRuns]);// eslint-disable-line react-hooks/exhaustive-deps
   async function persist(){if(unsupportedAxes)throw new Error("保存した相関案の横軸と縦軸には同じ測定領域を指定してください。解析案を作り直してください。");if(!onSaveDraft)return;const display={...plot(),kind:operation==="association"?"scatter" as const:operation==="comparison"&&figureKind==="distribution"&&!demo?comparisonKind():figureKind};
     const canonicalMetric=metric==="log2_nucleoplasm_over_nucleolus"?"ncl_log2_nucleoplasm_over_nucleoli":metric;
-    const value={statistics:{method:{kind:operation==="distribution"?"descriptive":operation,test:operation==="comparison"?(rank?(paired?"wilcoxon":"mann-whitney-u"):(paired?"paired-t":"welch-t")):null,omnibus:operation==="comparison"&&!paired&&conditions.length>=3?(rank?"kruskal-wallis":"welch-anova"):null,association:operation==="association"?(rank?"spearman":"pearson"):null,x:operation==="association"?{metric:xMetric,channel:xChannel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null,y:operation==="association"?{metric:canonicalMetric,channel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null},metric:canonicalMetric,channel_id:channel,design:paired?"paired":"independent",unit_definition:unit,pairing_basis:pairing,conditions,comparisons:contrasts,field_metadata:fields,...(typedRuns&&!experiment?{runs:typedRuns}:{}),x_metric:xMetric,x_channel_id:xChannel},figure:{metric:canonicalMetric,channel_id:channel,plot:display,...(compositionBy?{composition_by:compositionBy}:{})}};
+    const value={statistics:{method:{kind:operation==="distribution"?"descriptive":operation,test:operation==="comparison"?(rank?(paired?"wilcoxon":"mann-whitney-u"):(paired?"paired-t":"welch-t")):null,omnibus:operation==="comparison"&&!paired&&conditions.length>=3?(rank?"kruskal-wallis":"welch-anova"):null,association:operation==="association"?(rank?"spearman":"pearson"):null,x:operation==="association"?{metric:xMetric,channel:xChannel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null,y:operation==="association"?{metric:canonicalMetric,channel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null},metric:canonicalMetric,channel_id:channel,design:paired?"paired":"independent",unit_definition:unit,pairing_basis:pairing,conditions,comparisons:contrasts,field_metadata:fields,x_metric:xMetric,x_channel_id:xChannel},figure:{metric:canonicalMetric,channel_id:channel,plot:display,...(compositionBy?{composition_by:compositionBy}:{})}};
     const key=JSON.stringify(value);if(savedDraft.current===key)return;skipOwnSpec.current=true;try{await onSaveDraft(value);savedDraft.current=key;}catch(cause){skipOwnSpec.current=false;throw cause;}
   }
 
@@ -731,7 +727,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const savedChips=<div className={styles.recorded} role="group" aria-label="保存した比較">{tabNames.map(({tab,name})=><button key={tab.entry.job} aria-pressed={!pending&&saved?.job===tab.entry.job} onClick={()=>showRecorded(tab.entry)}>{tabName(tab,name)}{roleMark(roleOf(tab.entry))}</button>)}</div>;
   const runOf=(id:string)=>experiment?experiment.runs?.find(run=>run.id===experiment.fields?.[id]?.run_id)?.label??"":fields[id]?.pair||fields[id]?.experimental_unit||"";
   const runNames=[...new Set([...(experiment?.runs??[]).map(run=>run.label),...sources.map(source=>runOf(source.field))])].filter(label=>label&&sources.some(source=>runOf(source.field)===label));
-  function chooseRuns(value:RunPreparation){setError("");if(!experiment){answered.current=value;setTypedRuns(value);return;}void onRunPreparation?.(value).catch(cause=>setError(fail(cause)));}
+  function chooseRuns(value:RunPreparation){setError("");if(!experiment){setTypedRuns(value);return;}void onRunPreparation?.(value).catch(cause=>setError(fail(cause)));}
   /** What the result's files record: why no test was made, and what stands beside the values. */
   const acquisitionText=(entry:Saved)=>{const parts=[entry.result.acquisition,entry.result.x_source?.acquisition,entry.result.y_source?.acquisition];
     const read=parts.map(value=>resultAcquisition(value,ids=>fieldsText(ids,id=>fields[id]?.condition)));

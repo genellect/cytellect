@@ -177,10 +177,12 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await page.getByRole("navigation", {name:"作業の切替"}).getByRole("button", {name:"統計", exact:true}).click();
   await expect(panel.locator('input[aria-label$=" condition"]').first()).toHaveValue("A");
   await expect(panel.locator('input[aria-label$=" experimental_unit"]').first()).toHaveValue("synthetic-unit-0");
-  // Opened again, the analysis shows the comparison that was seen last with its p value, and calculates nothing.
-  await expect(panel.getByText("Welch t-test", {exact:true}).first()).toBeVisible({timeout:120000});
-  await expect(panel.getByRole("button", {name:"別々に用意した", exact:true})).toHaveAttribute("aria-pressed", "true");
+  // Opened again, the analysis shows its saved comparison, not a button to calculate it.
+  await expect(panel.getByRole("img", {name:"保存された解析結果のグラフ"})).toBeVisible({timeout:120000});
   await expect(panel.locator("[data-calculate]")).toHaveCount(0);
+  // The answer about the runs brings the saved test back. Nothing is calculated again.
+  await panel.getByRole("button", {name:"別々に用意した", exact:true}).click();
+  await expect(panel.getByText("Welch t-test", {exact:true}).first()).toBeVisible({timeout:120000});
   expect(statisticsPosts()).toHaveLength(beforeFigure);
   await writeFile(path.join(output, "receipt.json"), JSON.stringify({recovery_bootstrap: !!resume, scope: "seeded synthetic images with real Fiji/API/browser; independent-unit arithmetic and editable export acceptance; no biological validation", workspace, job: job.id, revision: job.revision_id, counts: result.counts, comparisons: result.comparisons, replay, sizes, input_bytes: (await readFile(files[0])).length}, null, 2));
 });

@@ -22,9 +22,9 @@ const comparison = (job: string, runs: "separate" | "not_stated") => ({
   comparisons: runs === "separate" ? [{group_a: "A", group_b: "B", method: "Welch t-test", p_value: .0123, adjusted_p: .0123, estimate: 1, ci_low: .5, ci_high: 1.5, effect: 1}] : [],
   figure: {source_files: ["figure.svg"], forms: []}, source_fields: FIELDS.map(field_id => ({field_id, region_set: {region_set_id: "nuclei", mask_revision_id: `r-${field_id}`}, metadata: metadata(PLACES[field_id])}))});
 
-let host: HTMLDivElement, root: Root, posts: string[], saves: Array<{statistics?: {runs?: string; field_metadata?: unknown}}>;
+let host: HTMLDivElement, root: Root, posts: string[];
 beforeEach(() => {
-  posts = [];saves = [];host = document.createElement("div");document.body.append(host);root = createRoot(host);
+  posts = [];host = document.createElement("div");document.body.append(host);root = createRoot(host);
   const results: Record<string, unknown> = {described: comparison("described", "not_stated"), tested: comparison("tested", "separate")};
   api.fetchBlob.mockImplementation(async () => new Blob(["<svg xmlns='http://www.w3.org/2000/svg'/>"], {type: "image/svg+xml"}));
   api.request.mockImplementation(async (path: string) => {
@@ -38,38 +38,28 @@ beforeEach(() => {
 afterEach(() => {act(() => root.unmount());host.remove();});
 
 const wait = (ms: number) => act(async () => {await new Promise(resolve => setTimeout(resolve, ms));});
-/** Opens the analysis on 統計 with its saved settings, and what was said of its runs last. */
-async function open(runs?: "separate" | "unknown") {
+/** Opens the analysis on 統計 with its saved settings. */
+async function open() {
   const items = FIELDS.map(id => ({fieldId: id, label: id.toUpperCase(), result: {regionSet: "nuclei", revision: `r-${id}`, field: id, rows: [{region_id: 1, channel_id: "c1", area_px: 10, mean: 5, median: 5, integrated: 50, storage_limit_fraction: 0}],
     masks: {regions: [], metadata: {mask_revision_id: `r-${id}`}}, exclusions: [], protocol: "3.0.0", measurement: {version: "1.1.0", mode: "raw_intensity"}}}));
   const initialSpec = {statistics: {method: {kind: "comparison", test: "welch-t", omnibus: null, association: null, x: null, y: null}, metric: "mean", channel_id: "c1", design: "independent", unit_definition: "", pairing_basis: "", conditions: ["A", "B"], comparisons: [["A", "B"]],
-    field_metadata: Object.fromEntries(FIELDS.map(id => [id, metadata(PLACES[id])])), ...(runs ? {runs} : {})}};
+    field_metadata: Object.fromEntries(FIELDS.map(id => [id, metadata(PLACES[id])]))}};
   await act(async () => {root.render(createElement(ConnectedResults, {adapter: {selectRevisions: async () => ({version: 1, entries: []}), comparisonSelection: async () => null}, workspace: "w", selection: {version: 1, entries: []}, target: "nuclei", metric: "mean", channel: "c1",
-    mode: "statistics", shown: true, onSource: () => undefined, onSaveDraft: async (draft: typeof saves[number]) => {saves.push(draft);}, items, initialSpec} as never));});
+    mode: "statistics", shown: true, onSource: () => undefined, onSaveDraft: async () => undefined, items, initialSpec} as never));});
   await wait(900);
 }
-const button = (name: string) => [...host.querySelectorAll("button")].find(value => value.textContent === name)!;
-const said = () => ["別々に用意した", "同じ細胞を分けた", "分からない"].filter(name => button(name).getAttribute("aria-pressed") === "true");
 /** The saved comparison is on screen (with its p value or without), and nothing waits for 「計算」. */
-const shown = () => ({figure: !!host.querySelector("[data-calculate]") ? "none" : "saved", p: host.textContent!.includes("Welch t-test")});
+const shown = () => ({figure: host.querySelector("[data-calculate]") ? "none" : "saved", p: host.textContent!.includes("Welch t-test")});
 
 describe("an analysis that is opened again", () => {
-  it("shows the comparison that was seen last, with its p value", async () => {
-    await open("separate");
-    expect(shown()).toEqual({figure: "saved", p: true});expect(said()).toEqual(["別々に用意した"]);expect(posts).toEqual([]);
-  });
-  it("shows the saved description of settings that hold no answer about the runs", async () => {
+  // The saved results arrive in the commit of the opening steps, and nothing changes after it that would look for them again.
+  it("shows its saved comparison, not a button to calculate it", async () => {
     await open();
-    expect(shown()).toEqual({figure: "saved", p: false});expect(said()).toEqual([]);expect(posts).toEqual([]);
-  });
-  it("does not bring back an answer that was changed, although a result was calculated with it", async () => {
-    await open("unknown");
-    expect(shown()).toEqual({figure: "saved", p: false});expect(said()).toEqual(["分からない"]);expect(posts).toEqual([]);
-  });
-  it("keeps an answer that needs no calculation, once", async () => {
-    await open("separate");expect(saves).toEqual([]);
-    await act(async () => button("分からない").click());await wait(900);
     expect(shown()).toEqual({figure: "saved", p: false});expect(posts).toEqual([]);
-    expect(saves.map(draft => draft.statistics?.runs)).toEqual(["unknown"]);expect(Object.keys(saves[0].statistics!.field_metadata as object)).toEqual(FIELDS);
+  });
+  it("shows the saved test as soon as the runs are said to be separate, and calculates nothing", async () => {
+    await open();
+    await act(async () => [...host.querySelectorAll("button")].find(value => value.textContent === "別々に用意した")!.click());await wait(900);
+    expect(shown()).toEqual({figure: "saved", p: true});expect(posts).toEqual([]);
   });
 });

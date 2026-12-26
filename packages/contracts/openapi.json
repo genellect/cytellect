@@ -20127,22 +20127,6 @@
             "title": "Pairing Basis",
             "default": ""
           },
-          "runs": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "separate",
-                  "shared",
-                  "unknown"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runs"
-          },
           "conditions": {
             "items": {
               "type": "string",
