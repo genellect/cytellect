@@ -367,7 +367,8 @@ describe("a key that cannot be used", () => {
     const { private_key: _, ...incomplete } = ACCOUNT;
     for (const key of ["{}", "", undefined, "not json", "null", "[]", JSON.stringify(incomplete)]) {
       const t = await entry({ env: { GOOGLE_SERVICE_ACCOUNT_KEY: key } });
-      for (const path of ["/v1", "/v1/ready", "/v1/session", "/v1/workspaces", "/v1/internal/maintenance/tick", "/v1/a%2fb"]) {
+      // `cloud_check.py page --closed` asks for the second and the third.
+      for (const path of ["/v1", "/v1/ready", "/v1/internal", "/v1/session", "/v1/workspaces", "/v1/internal/maintenance/tick", "/v1/a%2fb"]) {
         expect([path, await read(await t.as(A, path))]).toEqual([path, BUSY]);
         expect([path, await read(await t.ask(path))]).toEqual([path, BUSY]);
       }

@@ -159,7 +159,7 @@
 - `services/proposal-worker/wrangler.staging.json`（新規）：検証用の中継サービスの設定。値を入れて作る `wrangler.generated.json` は、Git が無視する。
 - `scripts/scan_secrets.py`：`--directory`（履歴の代わりに 1 つのフォルダーを調べる）と `--image`（`docker save` のファイルの中のイメージを調べる）。[手順書の鍵の表](runbooks.md#4-鍵の一覧と交換)の鍵と、アカウントの名前が入った住所を見つける規則も足す。
 - `.github/workflows/ci.yml`：イメージを試すジョブ `cloud-image` と、画面のフォルダーの走査（`web`）。
-- `tests/test_cloud_cli.py`、`tests/test_cloud_release.py`、`tests/test_cloud_check.py`、`tests/test_cloud_image.py`、`tests/test_image_notices.py`（新規）。`tests/test_scan_secrets.py`、`tests/test_cloud_boundary.py`、`tests/test_release_workflow.py`、`services/proposal-worker/scripts/deployment.test.mjs` に足す。
+- `tests/test_cloud_cli.py`、`tests/test_cloud_release.py`、`tests/test_cloud_check.py`、`tests/test_cloud_image.py`、`tests/test_image_notices.py`（新規）。`tests/test_scan_secrets.py`、`tests/test_cloud_boundary.py`、`tests/test_release_workflow.py`、`services/proposal-worker/scripts/deployment.test.mjs`、`services/app-worker/src/index.test.ts` に足す。
 
 **仕様**
 
@@ -212,7 +212,16 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 
 入口の設定。リポジトリにあるのは、検証環境の名前が入った `services/app-worker/wrangler.toml.example`（W03-1）だけ。`cloud_release.py front --environment <環境>` が、本番では 2 つの名前（入口と、つなぐ先の中継サービス）から `-staging` を外し、`wrangler.toml` に書く。名前が見つからない時と、本番の設定にほかの `staging` の名前が残る時は、`cloud_release_front_example_changed` で止める。画面の住所はどのファイルにも書かず、最初の 1 回だけ `--domain` で渡す。
 
-`cloud_check.py` が確かめること。`page --origin <住所> [--commit <40 桁>] [--worker-version <入口の版>] [--tries 3] [--closed]`：最初の画面、その中のスクリプト 1 つ、`/version.json`、`/v1/ready`。`--commit` がある時だけ `/version.json` と比べる。API の版とは比べない（公開と切り戻しの間は、違うのが正しい）。`--worker-version` は `--commit` と一緒に使う。Cloudflare は、公開の中にない版の番号を無視して、ほかの版で答えるため。`--closed` は、入口を閉じている間に使い、`/v1/ready` が 503 `busy_try_again` であることを確かめる。`closed --api <住所>`（TN-12）：API の住所を、トークンなし、でたらめなトークン、でたらめな身元の書類、定期処理の道、でたらめな票での台の窓口の 5 通りで直接呼び、401・403・404 のどれかだけが返る。どちらも 20 秒あけて `--tries` の回数（既定 3）まで試し、1 行の JSON（`ok`、`code`、`seconds`）を出す。住所は出さない。`User-Agent` は `Cytellect-check/1` にする（Python の既定の名前は、Cloudflare が 403 を返す）。
+`cloud_check.py` が確かめること。`page --origin <住所> [--commit <40 桁>] [--worker-version <入口の版>] [--tries 3] [--closed]`：最初の画面、その中のスクリプト 1 つ、`/version.json`、`/v1/ready`。`--commit` がある時だけ `/version.json` と比べる。API の版とは比べない（公開と切り戻しの間は、違うのが正しい）。`--worker-version` は `--commit` と一緒に使う。Cloudflare は、公開の中にない版の番号を無視して、ほかの版で答えるため。`--closed` は、入口を閉じている間に使い、`/v1/ready` と `/v1/internal` がどちらも 503 `busy_try_again` であることを確かめる。`/v1/ready` だけでは、開いた入口の API が答えない時と区別できない。`/v1/internal` は、開いた入口なら 404 になる。`closed --api <住所>`（TN-12）：API の住所を、トークンなし、でたらめなトークン、でたらめな身元の書類、定期処理の道、でたらめな票での台の窓口の 5 通りで直接呼び、どれも Cloud Run が断ることを確かめる。
+
+「閉じている」と数えるのは、閉じた扉の答えだけにする。
+
+| 扉 | 閉じている時の答え | 数えない答え |
+|---|---|---|
+| Cloud Run（`closed`） | トークンがなければ 403、正しくないトークンなら 401（[Google の説明](https://docs.cloud.google.com/run/docs/troubleshooting)） | 404（住所の間違い）。401 か 403 でも、`X-Cytellect-Version` が付いた答え（API が自分で断った。依頼は中まで届いている） |
+| 入口（`page --closed`） | ログインのほかの `/v1` は、どの道も 503 `busy_try_again` | `/v1/internal` の 404 `not_found`（入口は開いている） |
+
+20 秒あけて、`--tries` の回数（既定 3）まで試す。`page` は、1 回通れば終わる（起動に時間がかかる台を待つため）。閉じていることを確かめる 2 つは、すべての回でたずね、1 回でも扉を通れば、そこで失敗にする。答えのない回は、どちらにも数えない。出すのは 1 行の JSON（`ok`、`code`、`seconds`）で、住所は出さない。`User-Agent` は `Cytellect-check/1` にする（Python の既定の名前は、Cloudflare が 403 を返す）。`closed` は、Google のアカウントを持つ人を通す設定かどうかを区別しない。それは、呼んでよい相手の一覧で見る（[手順書](runbooks.md#1-検証環境を用意する)の「確かめ方」）。
 
 **手順**
 1. `start.py`、`check` と `tests/test_cloud_cli.py` を作り、`serve` を手元で動かす。
@@ -224,7 +233,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 **試験**（データは使わない）
 - `tests/test_cloud_cli.py`：壊れた JSON と、2 回ある名前で止まり、値を出さない。`cloud` の `serve` が応え、応答に `Server` のヘッダーがなく、本文の届かない依頼があっても、停止の合図で終わる。`check` が、API の起動が断る設定、2 つの DB の住所、足りない権限を見つけ、落ちた所の名前だけを出し、DB に何も残さない（住所と権限の試験は、PostgreSQL だけ）。`local` の時に `cytellect_api.cloud` を読み込まないことは、`tests/test_cloud_boundary.py` が確かめる。
 - `tests/test_cloud_release.py`：コードが求める設定のそれぞれに、置き場所が 1 つだけあり、ほかの設定は渡さない。3 ファイルの値とイメージの設定で、K7 の確認が通る（両方の環境）。入口の設定は、環境で 2 つの名前だけが違う。足りない値は名前だけを出す。3 ファイルの説明の全体を、決めた形と比べる。上の表の数字も、決めていない行（誰が API を呼べるか、CPU の払い方など）が増えていないことも、これで守る。ファイルに、プロジェクト、メール、`run.app` の住所、32 桁の番号がない。鍵は、手順書の表にある。
-- `tests/test_cloud_check.py`：手元の小さなサーバーで、版の違いと、開いた API を見つける。
+- `tests/test_cloud_check.py`：手元の小さなサーバーで、版の違い、どれか 1 つの道か、どれか 1 回だけ開いた API、開いた入口を見つける。
 - `tests/test_cloud_image.py`（Docker がある時だけ）：組み立てたイメージを、`api.json` の設定と大きさで、通信なし、読み取り専用で動かす。`/v1/health` が返り、停止の合図で終わる。解析のエンジン、開発の道具、書き換えられるファイルがない。一覧に、入っている部品がすべてある。CI の `cloud-image` が、PR と手動の実行で動かし、必須チェックの `python` がその結果を待つ。`main` への push では動かさない。PC 版は、`main` の `Verify` に失敗が 1 つもない時だけ配布されるので、PC 版にないイメージの失敗で止めないため。
 - CO-07 の検査：書き出した画面のフォルダー（CI の `web`。`scan_secrets.py --directory`）と、2 つのイメージ（`tests/test_cloud_image.py`。`--image`）で 0 件。イメージは、土台のイメージに組み立てで足した層のすべて（後の段で消したファイルも、層には残る）、設定、組み立ての手順を調べる。土台のファイルと、ほかの配布元のパッケージのファイル（`RECORD` の SHA-256 で確かめる）は、もう公開されているので、数だけを数える。イメージの環境変数に、[契約 §2](contracts.md#2-設定環境変数)の鍵の名前がない。
 - 公開するものは、名前と形によらず、すべて調べる：ファイルの中の文字を取り出し、名前を `file` に替えてから、走査の道具に渡す（道具は、名前と先頭の形も見るため）。圧縮したファイルと書庫は開く。鍵の表のそれぞれの鍵を見つけることは、`tests/test_scan_secrets.py` が、作り物の値で確かめる。表に鍵を足す時は、その形も、この試験に足す。

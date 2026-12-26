@@ -701,7 +701,7 @@ modal container list --env "$ENVIRONMENT" | grep -oE 'ta-[A-Za-z0-9]+' | sort -u
 **手順**
 
 A. ほかの研究室のデータが見える（疑いも含む）
-1. 0〜5 分：「見るだけ」ではなく、入口を閉じる。見ること自体が被害になるため。`services/app-worker` で `echo '{}' | pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY --name cytellect-app`（使えない値を入れる）。これが断られたら（置きかけの版がある時）、すぐ下の `remove-iam-policy-binding` に替える。画面は開くが、すべての `/v1/` が 503 になり、「停止」の通知も届く。Cloudflare に入れない時は、`gcloud run services remove-iam-policy-binding cytellect-api --region="$REGION" --member="serviceAccount:cytellect-front@$PROJECT.iam.gserviceaccount.com" --role=roles/run.invoker`（効くまで数分かかる）。
+1. 0〜5 分：「見るだけ」ではなく、入口を閉じる。見ること自体が被害になるため。`services/app-worker` で `echo '{}' | pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY --name cytellect-app`（使えない値を入れる）。これが断られたら（置きかけの版がある時）、すぐ下の `remove-iam-policy-binding` に替える。画面は開くが、すべての `/v1/` が 503 になり、「停止」の通知も届く。Cloudflare に入れない時は、`gcloud run services remove-iam-policy-binding cytellect-api --region="$REGION" --member="serviceAccount:cytellect-front@$PROJECT.iam.gserviceaccount.com" --role=roles/run.invoker`（効くまで数分かかる）。閉じたことは、`python3 scripts/cloud_check.py page --closed --origin "$APP_ORIGIN"` で確かめる（約 1 分）。`remove-iam-policy-binding` で閉じた時は、入口は開いたまま、API だけが断るので、これは `internal_404_not_found` になる。代わりに、`gcloud run services get-iam-policy cytellect-api --region="$REGION"` に `cytellect-front` がないことを見る。
 2. 5〜15 分：残す。`gcloud logging read '(jsonPayload.event="cross_lab_refused" OR jsonPayload.event="lab_mismatch" OR jsonPayload.event="request")' --freshness=7d --format=json > "$W/records.json"`。Cloudflare の画面で、入口の版の一覧も残す。
 3. 15〜30 分：範囲を調べる。どの版から、どの窓口で、どの研究室の、どの解析が、誰に見えたか。番号だけで書く。1 つ前の版で起きなければ「切り戻す」。
 4. オーナーが、該当する研究室へ知らせる。分かっていること、分かっていないこと、次に知らせる時刻を書く。

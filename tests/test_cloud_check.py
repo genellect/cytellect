@@ -127,13 +127,20 @@ def test_a_version_that_nobody_gets_yet_is_asked_by_its_number(server, check):
         f'cytellect-app-staging="{VERSION}", cytellect-app="{VERSION}"'} and len(server.asked) == 4
 
 
-def test_a_closed_entry_answers_that_it_is_busy(server, check):
-    server.answers = site(**{"/v1/ready": BUSY})
+# As services/app-worker/src/route.ts refuses what nobody may ask for while the entry is open, whether its API answers or not.
+OPEN_ENTRY = {"/v1/internal": (404, {"detail": "not_found"})}
+
+
+def test_a_closed_entry_has_one_answer_for_the_whole_api(server, check):
+    server.answers = site(**{"/v1/ready": BUSY, "/v1/internal": BUSY})
     assert check("page", "--closed") is None
-    server.answers = site()
-    assert check("page", "--closed") == "ready_200"
-    server.answers = site(**{"/v1/ready": (503, {"detail": "database_unreachable"})})
-    assert check("page", "--closed") == "ready_503_database_unreachable"
+    paths = [path for _, path, _ in server.asked]
+    assert [paths.count(path) for path in ("/", "/v1/ready", "/v1/internal")] == [3, 3, 3]
+    for ready, code in (((200, {"status": "ready"}), "ready_200"),
+                        ((503, {"detail": "database_unreachable"}), "ready_503_database_unreachable"),
+                        (BUSY, "internal_404_not_found")):  # An open entry whose API does not answer.
+        server.answers = site(**OPEN_ENTRY, **{"/v1/ready": ready})
+        assert check("page", "--closed") == code
 
 
 def test_a_container_that_starts_gets_time(server, check, monkeypatch):
@@ -148,39 +155,96 @@ def test_a_container_that_starts_gets_time(server, check, monkeypatch):
     assert [path for _, path, _ in server.asked].count("/v1/ready") == 2
 
 
-def refusing(status=403):
-    """Every way into the API, refused."""
-    return {path: (status, {"detail": "refused"}) for _, path, _ in cloud_check.WAYS.values()}
+# What Cloud Run answers whoever it does not let through (https://docs.cloud.google.com/run/docs/troubleshooting).
+FORBIDDEN = (403, "<html><title>403 Forbidden</title>Your client does not have permission to get URL from this server.</html>")
+OURS = {"X-Cytellect-Version": OTHER}
 
 
-@pytest.mark.parametrize("status", [401, 403, 404])
-def test_an_api_that_refuses_everyone_passes(server, check, status):
-    server.answers = refusing(status)
+def refusing():
+    """Every way into the API, refused as there: by 401 where a token comes that is not one."""
+    def answer(request):
+        given = request.headers.get("Authorization") or request.headers.get("X-Serverless-Authorization")
+        return (401, "<html>401 Unauthorized</html>") if given else FORBIDDEN
+    return {path: answer for _, path, _ in cloud_check.WAYS.values()}
+
+
+def test_an_api_that_cloud_run_keeps_closed_passes(server, check):
+    """In each of the tries, which ask in every way."""
+    server.answers = refusing()
     assert check("closed") is None
-    assert [(method, path) for method, path, _ in server.asked] == [
-        ("GET", "/v1/health"), ("GET", "/v1/health"), ("GET", "/v1/workspaces"), ("POST", "/v1/internal/maintenance/tick"),
-        ("POST", "/v1/internal/worker/start")]
+    ways = [("GET", "/v1/health"), ("GET", "/v1/health"), ("GET", "/v1/workspaces"), ("POST", "/v1/internal/maintenance/tick"),
+            ("POST", "/v1/internal/worker/start")]
+    assert [(method, path) for method, path, _ in server.asked] == ways * 3
+    assert check("closed", "--tries", "1") is None and len(server.asked) == 4 * len(ways)
+
+
+def one_way(name, answer):
+    """All ways are closed but this one, which gets that answer."""
+    method, path, headers = cloud_check.WAYS[name]
+
+    def by_way(request):
+        given = {key: request.headers.get(key) for key in ("Authorization", "X-Serverless-Authorization", "X-Cytellect-Identity")}
+        return answer if request.command == method and {key: value for key, value in given.items() if value} == headers else FORBIDDEN
+
+    return {**refusing(), path: by_way}
 
 
 @pytest.mark.parametrize("name", cloud_check.WAYS)
-@pytest.mark.parametrize("status", [200, 422, 500, 503])
-def test_an_api_that_is_open_in_one_way_is_found(server, check, name, status):
-    """Any other answer than a refusal means that the request got through."""
-    method, path, headers = cloud_check.WAYS[name]
+@pytest.mark.parametrize(("answer", "code"), [
+    ((200, {"status": "ok"}), "200"), ((422, {"detail": "invalid_request_parameters"}, OURS), "422_invalid_request_parameters"),
+    ((500, "error"), "500"), ((503, "a container that does not start"), "503"), ((404, "a wrong address"), "404"),
+    # The API refuses as well, once it is reached, and names its version.
+    ((401, {"detail": "session_required"}, OURS), "401_session_required"),
+    ((403, {"detail": "origin_or_csrf_invalid"}, OURS), "403_origin_or_csrf_invalid"),
+])
+def test_an_api_that_is_open_in_one_way_is_found(server, check, name, answer, code):
+    """Any other answer than Cloud Run's own refusal."""
+    server.answers = one_way(name, answer)
+    assert check("closed", "--tries", "1") == f"{name}_{code}"
 
-    def one_way(request):
-        given = {key: request.headers.get(key) for key in ("Authorization", "X-Serverless-Authorization", "X-Cytellect-Identity")}
-        this = request.command == method and {key: value for key, value in given.items() if value} == headers
-        return (status, {"status": "ok"}) if this else (403, "refused")
 
-    server.answers = {**refusing(), path: one_way}
-    assert check("closed", "--tries", "1") == f"{name}_{status}"
+def test_an_address_that_knows_nothing_does_not_pass(server, check):
+    """Cloud Run says so at a wrong address."""
+    assert check("closed") == "no_token_404"
+
+
+@pytest.mark.parametrize("number", [1, 2, 3])
+def test_a_door_that_is_open_once_is_open(server, check, number):
+    """One container or one place of the network can have other settings than the next. The try with this number gets through."""
+    def once(closed, *, of_each=1):
+        """The answer of a path that is asked `of_each` times in each try."""
+        answers = [closed] * 3 * of_each
+        answers[(number - 1) * of_each] = (200, {"status": "ok"})
+        return lambda _request: answers.pop(0)
+
+    server.answers = {**refusing(), "/v1/health": once(FORBIDDEN, of_each=2)}
+    assert check("closed") == "no_token_200"
+    server.answers = site(**{"/v1/ready": BUSY, "/v1/internal": once(BUSY)})
+    assert check("page", "--closed") == "internal_200"
+
+
+def test_a_try_without_an_answer_says_nothing_of_a_door(server, check, monkeypatch):
+    """The others decide, where there is one that was answered."""
+    original, silent = cloud_check.ask, []
+
+    def ask(address, path, **options):
+        if path == "/v1/health" and silent:
+            return silent.pop()
+        return original(address, path, **options)
+
+    monkeypatch.setattr(cloud_check, "ask", ask)
+    server.answers = refusing()
+    for tries, code in ((1, None), (2, None), (3, "no_token_unreachable")):
+        silent[:] = [None] * tries
+        assert check("closed") == code
+    server.answers, silent[:] = one_way("maintenance", (200, "done")), [None]
+    assert check("closed") == "maintenance_200"
 
 
 def test_an_address_where_nothing_answers_does_not_pass(check):
     """Port 9 of this computer answers nobody. A wrong address is not a closed door."""
     assert check("closed", "http://127.0.0.1:9") == "no_token_unreachable"
-    assert check("page", "http://127.0.0.1:9") == "screen_unreachable"
+    assert check("page", "http://127.0.0.1:9") == check("page", "http://127.0.0.1:9", "--closed") == "screen_unreachable"
 
 
 @pytest.mark.parametrize("arguments", [
