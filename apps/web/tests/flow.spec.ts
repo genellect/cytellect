@@ -86,6 +86,38 @@ test("a deleted nucleus is gone at once and comes back in the order of the steps
   expect(saved.unexpected).toEqual([]);
 });
 
+test("each step back takes back the last thing that was done, and the open image shows it",async({page,context})=>{
+  const saved=await service(context,page);await page.goto("/workspace?view=flow&id=w");
+  await page.getByRole("button",{name:/^DMSO、Rep1、Rep1\/DMSO\/01/}).click();
+  const opened=page.getByRole("region",{name:"開いた画像"}),nucleus=(at:number)=>opened.getByRole("button",{name:`領域 ${at}`,exact:true}),remove=opened.getByRole("button",{name:"選択領域を削除",exact:true}),back=page.getByRole("button",{name:"1 つ戻す"}),title=figure(page).getByRole("heading",{level:2});
+  await expect(opened.getByText(/核 2 個/)).toBeVisible();
+  const settled=()=>expect(opened.locator("[data-review-frame]")).toHaveAttribute("aria-busy","false");
+  await nucleus(1).click();await remove.click();await expect(opened.getByText(/核 1 個/)).toBeVisible();await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1-edited");await settled();
+  await nucleus(2).click();await remove.click();await expect(opened.getByText(/核 0 個/)).toBeVisible();await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1-edited-edited");
+  // What the figure shows is chosen as well as an outline is corrected: it is the last thing now.
+  await page.getByRole("button",{name:"核の中の Cy3 の明るさ"}).click();await page.getByRole("menuitemradio",{name:"核の数（1 枚あたり）"}).click();await expect(title).toHaveText("核の数（1 枚あたり）");
+  await back.click();await expect(title).toHaveText("核の中の Cy3 の明るさ");expect(saved.nuclei("f1")).toBe("r-f1-edited-edited");
+  await back.click();await expect(nucleus(2)).toBeVisible();await expect(nucleus(1)).toHaveCount(0);await expect(opened.getByText(/核 1 個/)).toBeVisible();
+  await back.click();await expect(nucleus(1)).toBeVisible();await expect(opened.getByText(/核 2 個/)).toBeVisible();expect(saved.nuclei("f1")).toBe("r-f1");
+  await expect(back).toBeDisabled();
+  expect(saved.unexpected).toEqual([]);
+});
+
+test("the nuclei of an open image are one stop, the arrow keys go through them, and Escape leaves",async({page,context})=>{
+  await service(context,page);await page.goto("/workspace?view=flow&id=w");
+  const picture=page.getByRole("button",{name:/^DMSO、Rep1、Rep1\/DMSO\/01/}),opened=page.getByRole("region",{name:"開いた画像"}),nucleus=(at:number)=>opened.getByRole("button",{name:`領域 ${at}`,exact:true});
+  await picture.focus();await page.keyboard.press("Enter");await expect(opened.locator("[data-review-frame]")).toHaveAttribute("aria-busy","false");
+  // From the picture to the first nucleus, on to the second with an arrow key, and past all of them with one press.
+  for(let step=0;step<12&&!await nucleus(1).evaluate(one=>one===document.activeElement);step++)await page.keyboard.press("Tab");
+  await expect(nucleus(1)).toBeFocused();await page.keyboard.press("ArrowRight");await expect(nucleus(2)).toBeFocused();await expect(nucleus(2)).toHaveAttribute("aria-pressed","true");
+  // Nothing covers the nucleus that is looked at.
+  await expect(opened.locator("[data-review-frame] svg text")).toHaveCount(0);
+  await page.keyboard.press("Tab");await expect(opened.locator("[data-region]:focus")).toHaveCount(0);await page.keyboard.press("Shift+Tab");await expect(nucleus(2)).toBeFocused();
+  // A drawing is given up first, then the image is left, and the focus is where it was opened.
+  await opened.getByRole("button",{name:"領域を描画"}).click();await page.keyboard.press("Escape");await expect(opened.getByRole("button",{name:"領域を描画"})).toBeFocused();
+  await page.keyboard.press("Escape");await expect(opened).toHaveCount(0);await expect(picture).toBeFocused();
+});
+
 test("an image whose nuclei are not found says so where it stands, and holds nothing up",async({page,context})=>{
   const saved=await service(context,page,false,"f2");
   await page.goto("/workspace?view=flow&id=w");
@@ -252,7 +284,7 @@ test("whatever files are chosen, their images come one by one and stand where th
   expect(saved.writes.filter(({path:own})=>own.endsWith("/analysis-spec")).map(({body})=>Object.keys((body as {spec:{experiment?:{fields?:object}}}).spec.experiment?.fields??{}).length).filter(count=>count>0&&count<12)).toEqual([]);
   // The analysis is called like the folder, and the ones before it are there to go back to.
   await expect(page.getByRole("banner").getByText("exp",{exact:true})).toBeVisible();expect(saved.titles).toEqual(["exp"]);
-  await page.getByRole("button",{name:"前の解析"}).click();await expect(page.getByRole("menuitemradio")).toHaveText([/^Rep of last week（/]);await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"解析の一覧"}).click();await expect(page.getByRole("group",{name:"解析の一覧"}).getByRole("link")).toHaveText([/^exp/,/^Rep of last week/]);await page.keyboard.press("Escape");
   // Nothing was refused, and what gave no picture says what helps.
   const report=page.getByRole("region",{name:"画像の読み取り"});
   await report.getByText("画像が出なかったファイル 1 個").click();
@@ -265,6 +297,71 @@ test("whatever files are chosen, their images come one by one and stand where th
   await opened.getByRole("button",{name:"群を変える"}).click();await page.getByRole("menuitemradio",{name:"ActD_5nM"}).click();await expect.poll(()=>cells(page,0)).toEqual([1,3,2]);
   await opened.getByRole("button",{name:"読み方を変える"}).click();await page.getByRole("menuitemradio",{name:"真ん中の 7 枚目だけを使う"}).click();
   await expect(opened.getByText("Z 14 枚のうち、7 枚目")).toBeVisible();await expect.poll(()=>cells(page,0)).toEqual([1,3,2]);
+  // Step by step back: the reading, then the group, although the image is another one for the service since.
+  await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(opened.getByText("Z 14 枚：明るさは合計、輪郭は最大値")).toBeVisible();await expect.poll(()=>cells(page,0)).toEqual([1,3,2]);
+  await page.getByRole("button",{name:"1 つ戻す"}).click();await expect.poll(()=>cells(page,0)).toEqual([2,2,2]);
+  expect(saved.unexpected).toEqual([]);
+});
+
+test("in the narrowest window, the middle of a picture opens it, and a list of choices holds nothing else",async({page,context})=>{
+  await page.setViewportSize({width:320,height:640});await service(context,page);await page.goto("/workspace?view=flow&id=w");
+  await page.getByRole("button",{name:/^DMSO、Rep1、Rep1\/DMSO\/01/}).click({timeout:5000});const opened=page.getByRole("region",{name:"開いた画像"});await expect(opened).toBeVisible();
+  await opened.getByRole("button",{name:"群を変える"}).click();const menu=page.getByRole("menu",{name:"群を変える"});await expect(menu.getByRole("menuitemradio")).toHaveCount(3);await expect(menu.getByRole("textbox")).toHaveCount(0);
+  // The line for a name of one's own follows the choices.
+  for(let step=0;step<3;step++)await page.keyboard.press("ArrowDown");await expect(page.getByRole("textbox",{name:"新しい群"})).toBeFocused();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBe(0);
+});
+
+test("an import that stopped asks once for its files, and is over when other files are chosen",async({page,context})=>{
+  const saved=await service(context,page,true);saved.interrupted(["old/DMSO_1.czi","old/DMSO_2.czi"]);await page.goto("/workspace?view=flow&id=w");
+  const line=page.getByText("前の読み取りが途中で止まっている");
+  await expect(line).toBeVisible();await expect(page.getByRole("button",{name:"フォルダーを選ぶ"})).toHaveCount(1);await expect(page.getByRole("button",{name:"ファイルを選ぶ"})).toHaveCount(1);
+  await page.locator("input[type=file]").nth(1).setInputFiles(written("other"));saved.release();
+  await expect.poll(()=>heads(page)).toEqual(["DMSO","10uM"]);await expect(line).toHaveCount(0);await page.reload();await expect.poll(()=>heads(page)).toEqual(["DMSO","10uM"]);await expect(line).toHaveCount(0);
+  expect(saved.unexpected).toEqual([]);
+});
+
+test("an import that stopped beside images can be ended",async({page,context})=>{
+  const saved=await service(context,page);saved.interrupted(["old/DMSO_1.czi","old/DMSO_2.czi"]);await page.goto("/workspace?view=flow&id=w");
+  await page.getByRole("button",{name:"残りは読まない"}).click();await expect(page.getByText("前の読み取りが途中で止まっている")).toHaveCount(0);await expect.poll(()=>cells(page,0)).toEqual([2,2,2]);
+  expect(saved.writes.map(({method,path:at})=>`${method} ${at}`)).toContain("DELETE /v1/workspaces/w/imports/i1");expect(saved.unexpected).toEqual([]);
+});
+
+test("an analysis is called otherwise and deleted where all of them are listed",async({page,context})=>{
+  const saved=await service(context,page);await page.goto("/workspace?view=flow&id=w");
+  const list=page.getByRole("button",{name:"解析の一覧"}),all=page.getByRole("group",{name:"解析の一覧"}),title=page.getByRole("banner").getByRole("heading"),name=page.getByRole("textbox",{name:"解析の名前"});
+  await expect(title).toHaveText("Transport records");await list.click();await expect(all.getByRole("link",{name:/^Transport records/})).toHaveAttribute("aria-current","page");
+  // With the keyboard: the name of the open one stands above it at once, and a step back brings the old one again.
+  await all.getByRole("button",{name:"Transport records の名前を変える"}).press("Enter");await name.fill("阻害剤、3 回");await page.keyboard.press("Enter");
+  await expect(title).toHaveText("阻害剤、3 回");await expect(all.getByRole("button",{name:"阻害剤、3 回 の名前を変える"})).toBeFocused();expect(saved.titles).toEqual(["阻害剤、3 回"]);
+  await page.keyboard.press("Escape");await expect(all).toHaveCount(0);await expect(list).toBeFocused();
+  await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(title).toHaveText("Transport records");
+  // Original images go with an analysis: it says so where it is pressed, and the way back is the nearest one.
+  await list.click();const removes=()=>saved.writes.filter(({method,path:at})=>method==="DELETE"&&/workspaces\/[^/]+$/.test(at)).map(({path:at})=>at.split("/").at(-1));
+  await all.getByRole("button",{name:"Rep of last week を消す"}).click();await expect(all.getByText("「Rep of last week」を消す。画像と輪郭も消え、元に戻せない")).toBeVisible();await expect(all.getByRole("button",{name:"やめる"})).toBeFocused();await page.keyboard.press("Escape");
+  await expect(all.getByRole("button",{name:"Rep of last week を消す"})).toBeFocused();expect(removes()).toEqual([]);
+  await page.keyboard.press("Enter");await all.getByRole("button",{name:"消す",exact:true}).click();await expect(all.getByRole("link")).toHaveText([/^Transport records/]);await expect(all.getByRole("link")).toBeFocused();expect(removes()).toEqual(["before"]);
+  // The one that is open: a new one begins.
+  await all.getByRole("button",{name:"Transport records を消す"}).click();await all.getByRole("button",{name:"消す",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"画像を入れると、図が出る"})).toBeVisible();expect(removes()).toEqual(["before","w"]);await expect(page).toHaveURL(/id=new$/);await expect(list).toHaveCount(0);
+  expect(saved.unexpected).toEqual([]);
+});
+
+test("where the nuclei are asked for, each picture is as bright as it is seen best",async({page,context})=>{
+  const saved=await service(context,page,true);
+  // The first image is ten times darker than the others: on the scale of all images nothing would be seen in it.
+  await context.route("**/region-fields/*/preview**",async route=>{
+    const url=new URL(route.request().url()),field=url.pathname.split("/").at(-2)!,channel=url.searchParams.get("channel_id")!,white=field==="f1"?1000:10000;
+    if(route.request().method()!=="GET")return route.fallback();
+    const plane={channel_id:channel,dtype:"uint16",value_basis:"native-grayscale",constant_plane:false,source_min:0,source_max:white,percentile_low_value:0,percentile_high_value:white,normalization_span:white,display_black_value:0,display_white_value:white};
+    const body=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAAAFklEQVR42mMoJwAYRhWMKhhVMFIVAAD9m9wQktROEwAAAABJRU5ErkJggg==","base64");
+    return route.fulfill({contentType:"image/png",body,headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Expose-Headers":"X-Cytellect-Preview-Display",
+      "X-Cytellect-Preview-Display":JSON.stringify({version:"1.0.0",field_id:field,requested_channel:channel,composite:false,gain:1,scope:"whole-plane",mode:"per-plane-percentile",low_percentile:0,high_percentile:100,planes:[plane]})}});});
+  await page.goto("/workspace?view=flow&id=new");await page.locator("input[type=file]").nth(1).setInputFiles(written("dark"));
+  const asked=page.getByRole("button",{name:"C1",exact:true}).locator("canvas"),here=page.locator("[data-image=f1] canvas"),others=page.locator("[data-image=f2] canvas"),grey=(at:typeof asked)=>at.evaluate((own:HTMLCanvasElement)=>Math.max(...own.getContext("2d")!.getImageData(own.width>>1,own.height>>1,1,1).data.slice(0,3)));
+  await expect(asked).toBeVisible();await expect.poll(()=>grey(others)).toBeGreaterThan(20);
+  // Among the others it is as dark as it is; where it is asked for, it is bright.
+  await expect.poll(async()=>await grey(here)*3<await grey(others)).toBe(true);await expect.poll(async()=>await grey(asked)>await grey(here)*3).toBe(true);
   expect(saved.unexpected).toEqual([]);
 });
 

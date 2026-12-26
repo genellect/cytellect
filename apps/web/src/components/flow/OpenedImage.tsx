@@ -53,6 +53,8 @@ export function OpenedImage({field, result, stains, place, positive, region, onR
   const revision = result?.revision ?? "";
   // A nucleus that is deleted is gone from the picture at once; the answer of the service follows.
   const [gone, setGone] = useState<{revision: string; regions: readonly number[]}>({revision, regions: []}), hidden = gone.revision === revision ? gone.regions : [];
+  // With the answer it is over: when these outlines are taken back later, nothing of them is hidden.
+  if (gone.revision !== revision) setGone({revision, regions: []});
   const contours = result?.masks.regions.filter(({id}) => !hidden.includes(id)) ?? [], ids = new Set(contours.map(({id}) => id)), count = result ? ids.size : null;
   const judged = positive && count ? [...ids].filter(id => positive.has(id)).length : null;
   const remove = async (own: number) => {
@@ -65,10 +67,10 @@ export function OpenedImage({field, result, stains, place, positive, region, onR
     const {top, bottom} = section.current!.getBoundingClientRect();
     if (top < 0 || bottom > window.innerHeight) section.current!.scrollIntoView({block: "start"});
   }, [field.id]);
-  return <section className={styles.opened} aria-label="開いた画像" ref={section}>
+  return <section className={styles.opened} aria-label="開いた画像" ref={section} onKeyDown={event => {if (event.key === "Escape" && !event.defaultPrevented) {event.preventDefault();onClose();}}}>
     <div className={styles.canvas}>
       {layers?.length ? <ReviewImageCanvas src={layers[0].src} layers={layers} width={field.width} height={field.height} contours={contours} selected={region ?? undefined} onSelect={onRegion} onDeselect={() => onRegion(null)}
-        label={field.label} editingKey={`${field.id} ${result?.revision ?? ""}`} editDisabled={!editable} onEdit={editable ? onEdit : undefined} onDelete={editable ? remove : undefined}
+        oneStop numbered={false} label={field.label} editingKey={`${field.id} ${result?.revision ?? ""}`} editDisabled={!editable} onEdit={editable ? onEdit : undefined} onDelete={editable ? remove : undefined}
         outlineTone="nuclear" classification={positive ? Object.fromEntries([...ids].map(id => [id, positive.has(id) ? "positive" : "negative"])) : undefined}/> : <p role="status">画像を読み込み中</p>}
     </div>
     <div className={styles.about}>

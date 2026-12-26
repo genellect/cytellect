@@ -84,7 +84,8 @@ export interface paths {
         delete: operations["delete_workspace_v1_workspaces__wid__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename Workspace */
+        patch: operations["rename_workspace_v1_workspaces__wid__patch"];
         trace?: never;
     };
     "/v1/workspaces/{wid}/touch": {
@@ -9157,6 +9158,11 @@ export interface components {
             } | null;
             intake?: components["schemas"]["WorkspaceIntake"] | null;
         };
+        /** WorkspaceTitle */
+        WorkspaceTitle: {
+            /** Title */
+            title: string;
+        };
         /** WorkspaceView */
         WorkspaceView: {
             /** Id */
@@ -9767,6 +9773,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_workspace_v1_workspaces__wid__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceTitle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceView"];
                 };
             };
             /** @description Validation Error */

@@ -91,7 +91,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   const workspace = () => {const id = new URL(page.url()).searchParams.get("id");if (id && id !== "new") made.add(id);return id === "new" ? null : id;};
 
   /** At rest: no request open, no job left, and no word of progress. */
-  const working = async () => waiting.size > 0 || (await page.getByRole("status").allInnerTexts()).some(text => /中$|中：|残り|^開いている/.test(text.trim()))
+  const working = async () => waiting.size > 0 || (await page.getByRole("status").allInnerTexts()).some(text => /中$|中：|残り|探している|^開いている/.test(text.trim()))
     || !!workspace() && (await read(`/v1/workspaces/${workspace()}/jobs`) ?? []).some(job => ["queued", "running"].includes(job.state));
   const settle = async () => {
     for (let calm = 0; calm < 4; calm = await working() ? 0 : calm + 1) {

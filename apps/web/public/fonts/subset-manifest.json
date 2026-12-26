@@ -1088,6 +1088,7 @@
     "apps/web/src/components/flow/FigurePanel.tsx",
     "apps/web/src/components/flow/FlowWorkspace.tsx",
     "apps/web/src/components/flow/Guard.tsx",
+    "apps/web/src/components/flow/HeldFigure.tsx",
     "apps/web/src/components/flow/ImageTools.tsx",
     "apps/web/src/components/flow/ImagesPanel.tsx",
     "apps/web/src/components/flow/Menu.tsx",
@@ -1278,6 +1279,7 @@
     "apps/web/src/lib/workspace/name-parts.ts",
     "apps/web/src/lib/workspace/name-patterns.fixture.ts",
     "apps/web/src/lib/workspace/name-reading.ts",
+    "apps/web/src/lib/workspace/next-region.ts",
     "apps/web/src/lib/workspace/nucleolar-definition.ts",
     "apps/web/src/lib/workspace/primary-outcome.ts",
     "apps/web/src/lib/workspace/proposal-mapping.ts",
@@ -1300,6 +1302,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "5c42ea3f4aba167477726e688bd25ba25312454407e674bccebe8c45a2efb2b7",
+  "sources_sha256": "f86a6e99b7f874c3fac19193b0c50e3d96b03d417cf4d78fac3ce485d092a14d",
   "output_sha256": "b4fbc77c4210895ceeed9c08b59a22ceeb27e743dd3278c90a18beb2eac7979e"
 }

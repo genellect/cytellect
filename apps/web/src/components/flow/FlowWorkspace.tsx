@@ -1,5 +1,5 @@
 "use client";
-import {useSearchParams} from "next/navigation";
+import {useRouter, useSearchParams} from "next/navigation";
 import {Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type DragEvent} from "react";
 import {droppedFiles} from "@/lib/workspace/dropped-files";
 import {brightness} from "@/lib/flow/brightness";
@@ -10,7 +10,7 @@ import {columnKey, gridOf, ofImages, setControl, nameStain, shiftLimit, tidy, ty
 import {allPairs, pairsOf, togglePair, withoutPairs} from "@/lib/flow/pairs";
 import {createKeeper} from "@/lib/flow/keeper";
 import {inOneTree, namesOf, readNames, type NamedImage} from "@/lib/flow/image-names";
-import {axisNote} from "@/lib/flow/image-reading";
+import {axisNote, choiceOf, type HowRead, type ReadingChoice} from "@/lib/flow/image-reading";
 import {placesLike, planWith} from "@/lib/flow/joined-images";
 import {withImages} from "@/lib/flow/later-images";
 import {undone} from "@/lib/flow/merge";
@@ -26,7 +26,7 @@ import {leftOut, type Line} from "@/lib/flow/words";
 import {automaticSetup, undecidedNuclei, type SetupField} from "@/lib/workspace/automatic-setup";
 import {planOf} from "@/lib/workspace/import-plan";
 import {underWay} from "@/lib/workspace/imports";
-import {loadReviewPreview, type ReviewData} from "@/lib/workspace/review-preview";
+import {loadReviewPreview, renameWorkspace, type ReviewData} from "@/lib/workspace/review-preview";
 import {useImports} from "@/lib/workspace/use-imports";
 import {NEW_WORKSPACE, useWorkspaceRuntime, type ExperimentKept} from "@/lib/workspace/use-workspace-runtime";
 import {ImportReport} from "@/components/workspace/imports/ImportReport";
@@ -49,6 +49,12 @@ const NUCLEAR = "#3f86ff", COLOURS = ["#4fd36a", "#ff4fb3", "#ffc23d", "#3fd9e6"
  * that was under way goes on beside them. */
 const WITHOUT_PICTURES = {followBeside: true, rereads: true, loadPreview: ((id, fields, options) => loadReviewPreview(id, fields, {...options, pictures: false})) as typeof loadReviewPreview};
 
+/** The image that stands now where `own` stood: read in another way it is another one for the service. */
+function successor(fields: ReadonlyArray<{field_id: string; replaces?: string[]}>, own: string): string {
+  for (let next = fields.find(({replaces}) => replaces?.includes(own)); next; next = fields.find(({replaces}) => replaces?.includes(own))) own = next.field_id;
+  return own;
+}
+
 /** The most measures that one answer holds (LiveComparisonRequest); of images with very many stains, the last have no small figure. */
 const ASKED = 16;
 /** The most pairs that one comparison holds (Contrasts, experiment_layout.py). */
@@ -65,6 +71,9 @@ function positiveNuclei(live: Live | null): ReadonlyMap<string, ReadonlySet<numb
   sets.set(live, found);
   return found;
 }
+
+/** Takes one thing back that the researcher did. False when nothing is left of it. */
+type Step = () => void | false | Promise<unknown>;
 
 /** The height of an element, followed when it changes; before it is known, that of a small screen. */
 function useHeight<T extends HTMLElement>() {
@@ -101,28 +110,32 @@ const useImages = (data: ReviewData | null, names: ReadonlyMap<string, readonly 
 /** Images on the left, the figure on the right (docs/drafts/researcher-flow/plan.md §3). It opens at /workspace?view=flow
  * until it can do what the present screens do. */
 export function FlowWorkspace() {
-  const id = useSearchParams().get("id") || undefined, r = useWorkspaceRuntime(id, WITHOUT_PICTURES);
+  const router = useRouter(), id = useSearchParams().get("id") || undefined, r = useWorkspaceRuntime(id, WITHOUT_PICTURES);
   // The experiment of the workspace that is open: what was saved, until the screen has it nothing is placed or saved anew.
   const [keeper] = useState(createKeeper), held = useSyncExternalStore(keeper.subscribe, keeper.getSnapshot, keeper.getSnapshot), known = !!r.workspaceId && held.workspace === r.workspaceId;
   const [movesSeen, setMovesSeen] = useState(0), [opened, setOpened] = useState<string | null>(null), [region, setRegion] = useState<number | null>(null), [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   // The slider of the positive nuclei while it moves, and until the figure has what it says.
   const [slid, setSlid] = useState<{channel: string; shift: number; moving: boolean} | null>(null);
   const [looked, setLooked] = useState<ReadonlySet<string> | null>(null);
-  const undo = useRef<Array<() => void | Promise<void>>>([]), [undos, setUndos] = useState(0);
+  const undo = useRef<Step[]>([]), [undos, setUndos] = useState(0);
   // Without a pointer that hovers there is no room for a tick on a small picture: while images are chosen, a tap chooses.
   const touch = useMedia("(hover:none)"), [picking, setPicking] = useState(false), choosing = touch && (picking || selected.size > 0), chosenBar = useRef<HTMLDivElement>(null), all = useMore<HTMLDivElement>();
+  // The analysis that was deleted while it was open: its address is not taken again.
+  const removed = useRef<string | undefined>(undefined);
+  const [recalled, setRecalled] = useState<{id: string; title: string} | null>(null);
   const [outOpen, setOutOpen] = useState(false), outList = useRef<HTMLDetailsElement>(null);
   const files = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null), [panel, height] = useHeight<HTMLElement>();
   const {data, adapter} = r;
   // The files that each image was read from, with their folders: they tell its group and run.
   const names = useMemo(() => new Map<string, readonly string[]>([...(data ? adapter.selection()?.entries ?? [] : []).flatMap(entry => entry.field_id && entry.intake ? [[entry.field_id, entry.intake.names] as const] : []),
     ...(data?.fields ?? []).flatMap(({id: own, paths, read}) => paths ? [[own, namesOf(paths, read?.how.position)] as const] : [])]), [adapter, data]);
-  const {fields, used, out, plain, called} = useImages(data, names);
+  const {fields, used, out, plain, called} = useImages(data, names), inUse = useRef(used);
+  useEffect(() => {inUse.current = used;});
   // The detection of further images goes on beside what the researcher does; everything else is waited for.
   const {act, acting} = useActions(!r.loading && (!r.busy || r.detecting)), soon = (task: () => Promise<unknown>) => void act(task).catch(() => {/* The runtime says what went wrong. */});
 
   useEffect(() => {
-    if ((id && id !== NEW_WORKSPACE) || !r.workspaceId || r.busy) return;
+    if ((id && id !== NEW_WORKSPACE) || !r.workspaceId || r.workspaceId === removed.current || r.busy) return;
     const url = new URL(window.location.href);
     url.searchParams.set("id", r.workspaceId);
     // Without the router's own state it takes the address over: else it would still open an empty analysis at the next chance.
@@ -143,9 +156,10 @@ export function FlowWorkspace() {
   }, []);
   const moves = r.elsewhere + held.moves;
 
-  const remember = (step: () => void | Promise<void>) => {undo.current.push(step);setUndos(undo.current.length);};
-  const forget = (step: () => void | Promise<void>) => {undo.current = undo.current.filter(own => own !== step);setUndos(undo.current.length);};
-  const back = () => {const step = undo.current.pop();setUndos(undo.current.length);void step?.();};
+  const remember = (step: Step) => {undo.current.push(step);setUndos(undo.current.length);};
+  const forget = (step: Step) => {undo.current = undo.current.filter(own => own !== step);setUndos(undo.current.length);};
+  // A press takes something back that can be seen: a step that has nothing left to take back is passed over.
+  const back = () => {let step = undo.current.pop();while (step && step() === false) step = undo.current.pop();setUndos(undo.current.length);};
   const undoKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z" && !(event.target as HTMLElement).closest?.("input, textarea, [contenteditable]")) {event.preventDefault();back();}
   });
@@ -183,12 +197,15 @@ export function FlowWorkspace() {
   /** Saves the experiment as it is then, on top of what the service holds then. */
   const save = () => {const own: ExperimentKept = {take: (theirs, version, images) => ofImages(keeper.take(theirs, version), images), kept: keeper.kept};return r.keepExperiment(own);};
   const keep = (next: Experiment) => {keeper.keep(next);void save();};
+  const nowOf = (own: string) => successor(imports.getSnapshot().views.flatMap(view => view.fields), own);
+  /** An experiment of a while ago, with the images as they are called now; the very same one where none has changed (use-table.ts). */
+  const asNow = (own: Experiment): Experiment => Object.keys(own.fields ?? {}).some(at => nowOf(at) !== at) ? {...own, fields: Object.fromEntries(Object.entries(own.fields!).map(([at, place]) => [nowOf(at), place]))} : own;
   /** A change by the researcher, which can be taken back. */
   const change = (next: Experiment) => {
     if (next === experiment) return;
     const before = experiment;
     // What came since, more images or a change elsewhere, stays when it is taken back.
-    remember(() => keep(undone(keeper.getSnapshot().experiment, before, next)));
+    remember(() => keep(undone(keeper.getSnapshot().experiment, asNow(before), asNow(next))));
     setMovesSeen(moves);keep(next);
   };
   // Not on top of something that the researcher has done since this was drawn: that holds the places already.
@@ -241,7 +258,7 @@ export function FlowWorkspace() {
   /** The nuclei are found in another colour; what was found and corrected in the one before stays with it. */
   const showNuclei = (channel: string) => {
     const before = stains.nuclear?.id, kept = used.flatMap(({id: own}) => {const result = r.currentResult(own, "nuclei");return result ? [{field: own, revision: result.revision}] : [];});
-    if (before) remember(() => soon(() => r.showNuclei(nuclearIn(used, before), kept)));
+    if (before) remember(() => soon(() => r.showNuclei(nuclearIn(inUse.current, before), kept.filter(({field: own}) => nowOf(own) === own))));
     setLooked(null);soon(() => r.showNuclei(nuclearIn(used, channel)));
   };
   // What could divide the images that are used, beyond what their names have told already.
@@ -261,7 +278,7 @@ export function FlowWorkspace() {
   const view = (own: string): ImageView => {const known = results.get(own);return {outlines: known?.masks.regions, positive: known ? positiveIn(own) : null, count: known ? new Set(known.masks.regions.map(({id: at}) => at)).size : null, state: known ? null : unmeasured.some(({id: at}) => at === own) ? "failed" : "wait"};};
   const targets = useMemo(() => selected.size ? [...selected] : opened ? [opened] : [], [selected, opened]);
   const leaveOut = (images: readonly string[], out: boolean) => soon(() => r.excludeFields(images, out ? "研究者が外した" : null).then(() => backTo(images[0])));
-  const leave = (images: readonly string[], out = true) => {remember(() => leaveOut(images, !out));leaveOut(images, out);};
+  const leave = (images: readonly string[], out = true) => {remember(() => leaveOut(images.map(nowOf), !out));leaveOut(images, out);};
   // The images that were left out, run by run: a run comes back in one step.
   const runOf = (own: string) => experiment.units?.find(({id: at}) => at === experiment.fields?.[own]?.unit_id)?.label ?? null, runsOut = [...new Set(out.map(({id: own}) => runOf(own)))].map(run => ({run, images: out.filter(({id: own}) => runOf(own) === run)}));
   const showOut = () => {setOutOpen(true);requestAnimationFrame(() => {const list = outList.current;list?.scrollIntoView({block: "nearest"});list?.querySelector("summary")?.focus({preventScroll: true});});};
@@ -270,7 +287,8 @@ export function FlowWorkspace() {
   const correct = async (own: string, task: (revision: string) => Promise<unknown>) => {
     // Taken back in the order in which it was asked for, whatever comes first of its answer and the next action.
     let before = "", after: string | undefined;
-    const step = () => {if (before) soon(() => r.takeOutlines([{field: own, revision: before, instead: after}]));};
+    // Read in another way since, the image has other outlines: nothing is left of this correction.
+    const step = () => {if (nowOf(own) !== own) return false;if (before) soon(() => r.takeOutlines([{field: own, revision: before, instead: after}]));};
     remember(step);
     try {await act(async () => {before = nuclei(own);await task(before);after = r.currentResult(own, "nuclei")?.revision;});} catch (error) {forget(step);throw error;}
   };
@@ -291,6 +309,16 @@ export function FlowWorkspace() {
       keep({...was, fields: Object.fromEntries([...others, ...back.flatMap(({field_id, path}) => held.has(path) ? [[field_id, held.get(path)!] as const] : [])])});
     });
     setSelected(new Set());void imports.arrange(from, planWith(plan, images, places));
+  };
+  /** The images of one form are read in another way. Each is another image for the service then: taken back, the one that stands there is read as before. */
+  const readAs = (own: string, how: HowRead, reading: ReadingChoice) => {
+    const read = (choice: ReadingChoice) => imports.read({field_id: nowOf(own), scope: "form", reading: choice});
+    remember(() => read(choiceOf(how)));void read(reading);
+  };
+  /** Pictures of an import that had been set aside are used, or no longer. */
+  const takeAside = (own: string, pictures: string[]) => {
+    const before = views.find(({id: at}) => at === own)?.aside.flatMap(({id: at, used: on}) => on ? [at] : []) ?? [];
+    remember(() => imports.use(own, before));void imports.use(own, pictures);
   };
   /** The ticks end. What had the focus is gone with them: it goes back to the images, for those who go on with the keyboard. */
   const finish = (own: string | undefined = undefined) => {setSelected(new Set());setPicking(false);backTo(own);};
@@ -323,22 +351,26 @@ export function FlowWorkspace() {
     else choose(own);
   };
   // The open image stays open when it is read in another way.
-  const successor = opened && !fields.some(({id: own}) => own === opened) ? views.flatMap(view => view.fields).find(({replaces}) => replaces?.includes(opened))?.field_id : undefined;
-  if (successor && fields.some(({id: own}) => own === successor)) setOpened(successor);
-  const report = <ImportReport state={imports} reasonOf={picture => whyCopied(picture, plain, called)} onComplete={(own, chosen) => void imports.complete(own, chosen)} onResume={own => void imports.resume(own)} onUse={(own, pictures) => void imports.use(own, pictures)}/>, done = toCome;
+  const standsNow = opened && !fields.some(({id: own}) => own === opened) ? successor(views.flatMap(view => view.fields), opened) : null;
+  if (standsNow && fields.some(({id: own}) => own === standsNow)) setOpened(standsNow);
+  // The name is the workspace's, not one of the experiment: it is kept here until the workspace is opened again.
+  const title = recalled && recalled.id === r.workspaceId ? recalled.title : data?.title, callIt = (own: string, next: string) => {if (own === r.workspaceId) setRecalled({id: own, title: next});};
+  const analyses = <Analyses current={r.workspaceId} onRemoved={() => {removed.current = r.workspaceId;router.push(`/workspace?view=flow&id=${NEW_WORKSPACE}`);}}
+    onRenamed={(own, next, before) => {remember(() => renameWorkspace(own, before).then(() => callIt(own, before), () => {}));callIt(own, next);}}/>;
+  const report = <ImportReport state={imports} reasonOf={picture => whyCopied(picture, plain, called)} onComplete={(own, chosen) => void imports.complete(own, chosen)} onResume={own => void imports.resume(own)} onUse={takeAside} onForget={own => void imports.forget(own)} chosenAbove={!fields.length}/>, done = toCome;
   // Images whose nuclear colour nobody knows wait for the researcher, not for the computer.
   const asks = undecided ? undecided.fields : 0, first = undecided && used.find(({id: own}) => own === undecided.fieldId);
   const status = r.loading ? "開いている" : coming ? underWay(imports) || "画像を読み取り中" : done > asks ? measured.length ? `核を探している：${measured.length} / ${used.length - asks - unmeasured.length} 枚` : "1 枚目の核を探している" : used.length && !done ? unmeasured.length ? `${measured.length} 枚を測定済み、${unmeasured.length} 枚は輪郭を検出できなかった` : `${used.length} 枚すべて測定済み` : "";
   return <div className={styles.screen} {...drop}>
-    <header className={styles.header}><a href="/">cytellect</a>{data?.title && <h1>{data.title}</h1>}
-      {fields.length > 0 && <nav><button type="button" className={styles.button} disabled={!undos} onClick={back}>1 つ戻す</button><Analyses current={r.workspaceId}/><a className={styles.button} href={`/workspace?view=flow&id=${NEW_WORKSPACE}`}>新しい解析</a><button type="button" className={styles.button} onClick={() => files.current?.click()}>画像を追加</button><button type="button" className={styles.button} onClick={() => folder.current?.click()}>フォルダーを追加</button></nav>}</header>
+    <header className={styles.header}><a href="/">cytellect</a>{title && <h1>{title}</h1>}
+      {fields.length > 0 && <nav><button type="button" className={styles.button} disabled={!undos} onClick={back}>1 つ戻す</button>{analyses}<a className={styles.button} href={`/workspace?view=flow&id=${NEW_WORKSPACE}`}>新しい解析</a><button type="button" className={styles.button} onClick={() => files.current?.click()}>画像を追加</button><button type="button" className={styles.button} onClick={() => folder.current?.click()}>フォルダーを追加</button></nav>}</header>
     {inputs}
     {r.error && <p className={styles.error} role="alert">{r.error}<button type="button" className={styles.button} onClick={() => r.dismissError()}>閉じる</button></p>}
     {known && moves > movesSeen && <p className={styles.moved} role="status">別の画面で変わったので、読み直した{held.note === "over" ? "。両方で変えた所は、この画面の変更にした" : held.note === "lost" ? "。この画面の変更の一部は、元の画像か群がなくなったので、入っていない" : ""}
       <button type="button" className={styles.button} onClick={() => setMovesSeen(moves)}>閉じる</button></p>}
     {!fields.length ? <main className={styles.start}><h1>画像を入れると、図が出る</h1>{r.loading ? <p role="status">読み込み中</p> : status ? <p role="status">{status}</p> : <>
       <div><button type="button" className={styles.main} onClick={() => folder.current?.click()}>フォルダーを選ぶ</button><button type="button" className={styles.button} onClick={() => files.current?.click()}>ファイルを選ぶ</button></div>
-      <p>顕微鏡のファイルのままでよい。群と実験回は、フォルダーとファイルの名前から読む。ここにドロップしてもよい。</p><Analyses current={r.workspaceId}/></>}{report}</main>
+      <p>顕微鏡のファイルのままでよい。群と実験回は、フォルダーとファイルの名前から読む。ここにドロップしてもよい。</p>{analyses}</>}{report}</main>
       : <main className={styles.columns}>
         <Guard name="画像" mark={fields}><section className={`${styles.panel} ${styles.images}`} aria-label="画像" ref={panel}>
           {/* What can be done with the images that are chosen stands in the place of the stains, so that no image moves under the hand. */}
@@ -351,7 +383,7 @@ export function FlowWorkspace() {
             <p role="status">{status}</p>
           </div>
           {undecided && first && !coming && <div className={styles.ask}><p>核が写っている画像を選ぶと、測り始める</p><div>{undecided.channels.map(({id: own, label}) => <button type="button" key={own} onClick={() => soon(() => r.applySetup({nuclear: [{fieldId: undecided.fieldId, channel: own}], design: null}))}>
-            <Thumbnail field={first.id} width={first.width} height={first.height} stains={[{id: own, color: "#ffffff"}]} size={168}/><span>{label}</span></button>)}</div></div>}
+            <Thumbnail field={first.id} width={first.width} height={first.height} stains={[{id: own, color: "#ffffff"}]} alone size={168}/><span>{label}</span></button>)}</div></div>}
           {known && <PastedTableLine pasted={pasted} images={mine.map(({id: own}) => own)} nameOf={own => fields.find(({id: at}) => at === own)?.label ?? ""} onSelect={own => setSelected(new Set(own))} names={namesToo && {...namesToo, take: () => change(namesToo.take())}}/>}
           {offer && <p className={styles.offer}><button type="button" className={styles.button} onClick={() => change(offer.take(experiment))}>{offer.text}</button></p>}
           {help.above}
@@ -367,11 +399,11 @@ export function FlowWorkspace() {
           {field && <OpenedImage field={field} result={result} stains={shownStains} place={placeOf(field.id)} positive={result ? positiveIn(field.id) : null} region={region} onRegion={setRegion} editable={adopted}
             at={at + 1} of={order.length} onStep={step => show(order[at + step] ?? field.id)} onClose={() => {show(null);backTo(field.id, true);}}
             onEdit={(operation, polygon, at, merged) => correct(field.id, revision => r.editMask(field.id, "nuclei", revision, operation, polygon, at, merged))}
-            onDelete={async at => {await correct(field.id, revision => r.correct(field.id, "nuclei", revision, "delete", at));setRegion(null);}}>
+            onDelete={at => {setRegion(null);return correct(field.id, revision => r.correct(field.id, "nuclei", revision, "delete", at));}}>
             {unmeasured.some(({id: own}) => own === field.id) && <div className={styles.unmeasured}><p>{UNMEASURED}{field.error ? `。${field.error.split(" — ").at(-1)}` : ""}</p>
               <button type="button" className={styles.button} onClick={() => soon(async () => {if (field.exclusionReason) await r.excludeField(field.id, null);await r.detectNuclei([field.id]);})}>もう一度検出する</button></div>}
             {!selected.size && <div className={styles.tools}>{tools}</div>}
-            {field.read && <ReadingMenu read={field.read} busy={coming} onRead={reading => void imports.read({field_id: field.id, scope: "form", reading})}/>}
+            {field.read && <ReadingMenu read={field.read} busy={coming} onRead={reading => readAs(field.id, field.read!.how, reading)}/>}
           </OpenedImage>}
         </section></Guard>
         <Guard name="図" mark={live.answer}><HeldFigure key={r.workspaceId ?? ""} answered={live.of === about} coming={!live.error && (!!request || done > asks)} nuclear={stains.nuclear} height={Math.max(250, height - 230)} measured={measured.length} onKeep={shown => act(async () => {
@@ -382,7 +414,7 @@ export function FlowWorkspace() {
           const images = measured.filter(({id: own}) => !otherwise.includes(own)).map(({id: own}) => ({field: own, revision: results.get(own)!.revision}));
           return keepFigure(r.workspaceId!, shown, shownWith, images, await adapter.selectRevisions(r.workspaceId!, images));
         })} shift={limit} onShift={(shift, moving) => {if (!counted) return;setSlid({channel: counted, shift, moving});if (!moving) change(shiftLimit(experiment, counted, shift));}} note={axisNote(measured)} pairs={pairs} measures={measures} offered={offered} answers={answers} groups={groups} runs={runs} missing={{loose: grid.columns.length ? grid.loose : [], runless: measured.map(({id: own}) => own).filter(own => !grid.loose.includes(own) && !experiment.fields?.[own]?.unit_id), unmeasured: unmeasured.map(({id: own}) => own), otherwise}} waiting={r.loading ? 0 : done - asks} asking={asks > 0 && !measured.length} pending={live.pending || !known} part={live.pending && live.part} out={out.length ? {text: leftOut(out.map(({id: own}) => own), used.map(({id: own}) => own), runOf, own => fields.find(({id: at}) => at === own)?.label ?? ""), onShow: showOut} : null} error={live.error} selected={opened}
-          imageName={own => fields.find(({id: at}) => at === own)?.label ?? ""} onImage={show} onMeasure={key => keep({...experiment, measure: key})} onAction={follow}/></Guard>
+          imageName={own => fields.find(({id: at}) => at === own)?.label ?? ""} onImage={show} onMeasure={key => change({...experiment, measure: key})} onAction={follow}/></Guard>
       </main>}
   </div>;
 }

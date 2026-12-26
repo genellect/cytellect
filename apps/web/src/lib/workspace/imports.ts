@@ -68,6 +68,14 @@ const ended = (view: ImportView) => view.state === "done" || view.state === "fai
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 /** Two files are one only when all of this agrees: uncompressed images of a camera all have the same size. */
 const same = (a: Announced | FileView, b: Announced) => a.path === b.path && a.bytes === b.bytes && a.modified === b.modified;
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+/** The chosen files under the paths that an import knows them by: a file that was chosen with its folder may be chosen alone the next time, or
+ * with the folder above. Where two are alike, nothing is guessed. */
+const asKnown = (kept: readonly FileView[], asked: readonly Announced[]) => asked.map(file => {
+  if (kept.some(one => same(one, file))) return file;
+  const alike = file.modified == null ? [] : kept.filter(one => nameOf(one.path) === nameOf(file.path) && one.bytes === file.bytes && one.modified === file.modified);
+  return alike.length === 1 ? {...file, path: alike[0].path} : file;
+});
 
 export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause}: ImportsOptions) {
   let state: ImportsState = {under: null, views: [], arrived: [], promised: [], unreadable: [], error: ""}, opened: string | null = null, stop = new AbortController();
@@ -180,7 +188,13 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       try {views = await send<ImportView[]>(base(id), {signal});} catch {return;}
       if (signal.aborted) return;
       publish({views});
-      await Promise.all(views.filter(view => view.state === "queued" || view.state === "reading").map(view => follow(id, view, signal).catch(() => {}).finally(() => step(view.id, null))));
+      await Promise.all(views.map(async view => {
+        if (view.state === "queued" || view.state === "reading") return follow(id, view, signal).catch(() => {}).finally(() => step(view.id, null));
+        // Stopped after its last file had arrived: there is nothing to choose again, and it is read.
+        if (view.state !== "receiving") return;
+        const files = await send<FileView[]>(`${base(id, view.id)}/files`, {signal}).catch(() => []);
+        if (!signal.aborted && files.length && files.every(({received, bytes}) => received >= bytes)) await run(id, view, []);
+      }));
     },
     /** Sends the files and has their pictures taken out. Files that an import still waits for go on where they stopped. */
     async add(list: ArrayLike<File>) {
@@ -192,12 +206,15 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       opened ??= own;
       const {signal} = stop, asked = announce(files);
       try {
-        const waiting = state.views.find(view => view.state === "receiving" && !running.has(view.id));
-        const kept = waiting ? await send<FileView[]>(`${base(own, waiting.id)}/files`, {signal}) : [];
-        if (waiting && kept.some(one => one.received < one.bytes && asked.some(file => same(one, file)))) {
-          const at = await send<FileView[]>(`${base(own, waiting.id)}/files`, {...json({files: asked}), signal});
-          await run(own, waiting, at.map((one, index) => ({at: one, file: files[index]})));
-          return;
+        for (const waiting of unfinished(state.views).filter(({id}) => !running.has(id))) {
+          const kept = await send<FileView[]>(`${base(own, waiting.id)}/files`, {signal}), known = asKnown(kept, asked);
+          if (kept.some(one => known.some(file => same(one, file)))) {
+            const at = await send<FileView[]>(`${base(own, waiting.id)}/files`, {...json({files: known}), signal});
+            await run(own, waiting, at.map((one, index) => ({at: one, file: files[index]})));
+            return;
+          }
+          // Other files are chosen for an analysis that has no image yet: it begins anew with them.
+          if (!state.views.some(({fields}) => fields.length)) await imports.forget(waiting.id);
         }
         const paths = asked.map(({path}) => path), arrangement = plan(paths), id = crypto.randomUUID();
         const view = await surely(() => send<ImportView>(base(own), {...json({client_import_id: id, files: asked, plan: arrangement}), signal}), signal);
@@ -213,7 +230,8 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       if (!files.length || !view || !opened) return;
       publish({error: "", unreadable: []});
       try {
-        const at = await send<FileView[]>(`${base(opened, id)}/files`, {...json({files: announce(files)}), signal: stop.signal});
+        const kept = await send<FileView[]>(`${base(opened, id)}/files`, {signal: stop.signal});
+        const at = await send<FileView[]>(`${base(opened, id)}/files`, {...json({files: asKnown(kept, announce(files))}), signal: stop.signal});
         await run(opened, view, at.map((one, index) => ({at: one, file: files[index]})));
       } catch (error) {if (!stop.signal.aborted) publish({error: error instanceof ApiError ? error.code : "import_failed"});}
     },
@@ -224,6 +242,14 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       publish({error: "", unreadable: []});
       const asked = announce(files), at = files.length ? await send<FileView[]>(`${base(opened, id)}/files`, {signal: stop.signal}).catch(() => []) : [];
       await run(opened, view, at.flatMap(one => {const index = asked.findIndex(file => same(one, file));return index < 0 ? [] : [{at: one, file: files[index]}];}));
+    },
+    /** Ends an import that stopped and is not to go on: one that gave no image is gone, of another one the images stay. */
+    async forget(id: string) {
+      const view = state.views.find(own => own.id === id);
+      if (!view || !opened || running.has(id)) return;
+      publish({error: "", unreadable: []});
+      if (!view.fields.length && await send(base(opened, id), {method: "DELETE", signal: stop.signal}).then(() => true, () => false)) publish({views: state.views.filter(one => one.id !== id)});
+      else await run(opened, view, []);
     },
     /** Uses pictures that were set aside, all that are named and no others. */
     async use(id: string, pictures: readonly string[]) {await imports.again(id, "/arrangement", {use: pictures});},

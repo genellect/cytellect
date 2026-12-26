@@ -14,6 +14,8 @@ export interface ThumbnailProps {
   contours?: ReadonlyArray<{id: number; points: readonly Point[]}>;
   /** The nuclei that are positive, where the figure counts these. */
   positive?: ReadonlySet<number> | null;
+  /** As bright as this image alone is seen best: where one looks at what it shows and compares nothing. */
+  alone?: boolean;
   /** The size on the screen. */
   size: number;
   /** ``wait``: its nuclei are not found yet. ``failed``: they could not be. */
@@ -22,8 +24,8 @@ export interface ThumbnailProps {
 
 interface Stained extends Omit<PictureLayer, "slope" | "offset"> {range: PlaneRange | null; scale: string}
 /** One image of many: its stains and the outlines of its nuclei, drawn when it comes into view. A stain is shown on one scale of
- * brightness in all images. */
-export const Thumbnail = memo(function Thumbnail({field, width, height, stains, contours, positive = null, size, state = null}: ThumbnailProps) {
+ * brightness in all images, but for one that stands ``alone``. */
+export const Thumbnail = memo(function Thumbnail({field, width, height, stains, contours, positive = null, alone = false, size, state = null}: ThumbnailProps) {
   const canvas = useRef<HTMLCanvasElement>(null), [near, setNear] = useState(false), [shown, setShown] = useState<readonly Stained[] | null>(null), [lost, setLost] = useState(false);
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {rootMargin: "300px"});
@@ -42,7 +44,7 @@ export const Thumbnail = memo(function Thumbnail({field, width, height, stains, 
     })).then(own => {if (current) {setShown(own);setLost(false);}}, () => {if (current) setLost(true);});
     return () => {current = false;for (const {release} of asked) release();};
   }, [near, field, key]);
-  const scales = useSyncExternalStore(brightness.subscribe, () => shown?.map(({scale}) => {const range = brightness.range(scale);return range ? `${range.black} ${range.white}` : "";}).join("\n") ?? "", () => "");
+  const scales = useSyncExternalStore(brightness.subscribe, () => shown?.map(({scale}) => {const range = (alone ? brightness.levels(scale, field) : null) ?? brightness.range(scale);return range ? `${range.black} ${range.white}` : "";}).join("\n") ?? "", () => "");
   const picture = useMemo(() => shown && mixture(shown.map((layer, index) => {
     const [black, white] = (scales.split("\n")[index] || "0 1").split(" ").map(Number);
     return {...layer, ...layer.range ? onScale(layer.range, {black, white}) : {slope: 1, offset: 0}};

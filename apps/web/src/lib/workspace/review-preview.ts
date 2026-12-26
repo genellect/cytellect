@@ -82,6 +82,8 @@ export async function savedWorkspaces(): Promise<Array<Workspace & {created: num
   const saved = await request<Array<Workspace & {created: number; deleted: boolean}>>("/v1/workspaces");
   return saved.filter(value => !value.deleted && workspaceNotExpired(value.expires)).sort((left, right) => right.created - left.created);
 }
+export const renameWorkspace = (id: string, title: string) => request<Workspace>(`/v1/workspaces/${encodeURIComponent(id)}`, {method: "PATCH", body: JSON.stringify({title})});
+export const removeWorkspace = (id: string) => request(`/v1/workspaces/${encodeURIComponent(id)}`, {method: "DELETE"});
 export const newestWorkspaceId = async (): Promise<string | undefined> => (await savedWorkspaces())[0]?.id;
 
 /** `reuse`: data already shown for this workspace; a field's channel preview found there is kept

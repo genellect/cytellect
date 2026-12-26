@@ -109,6 +109,32 @@ describe("images on their way", () => {
     await later.add([file("a.tif", "12345", 9)]);
     expect(own.imports.size).toBe(2);
   });
+  it("reads an import of an earlier visit whose files had all arrived, without asking for them", async () => {
+    const own = service(), options = {workspace: async () => "w", onFields: () => {}, send: own.send, wait: async () => {}};
+    own.lose(100);await createImports(options).add([file("a.tif")]);own.lose(0);own.imports.get("i1")!.files[0].got.push(1, 2, 3, 4, 5);
+    const later = createImports(options);await later.open("w");
+    expect(later.getSnapshot()).toMatchObject({under: null, error: "", views: [{state: "done", fields: [{path: "a.tif"}]}]});
+  });
+  it("goes on with the same files, chosen alone or with another folder", async () => {
+    const own = service(), options = {workspace: async () => "w", onFields: () => {}, send: own.send, wait: async () => {}};
+    const within = (path: string, modified: number) => {const made = file(path.split("/").at(-1)!, "12345", modified);Object.defineProperty(made, "webkitRelativePath", {value: path});return made;};
+    own.lose(100);await createImports(options).add([within("exp/DMSO/1.tif", 7), within("exp/ActD/2.tif", 8)]);own.lose(0);
+    const later = createImports(options);await later.open("w");await later.add([file("1.tif", "12345", 7), file("2.tif", "12345", 8)]);
+    expect(later.getSnapshot().views).toMatchObject([{state: "done", fields: [{path: "exp/DMSO/1.tif"}, {path: "exp/ActD/2.tif"}]}]);
+  });
+  it("begins anew when other files are chosen before there is an image", async () => {
+    const own = service(), options = {workspace: async () => "w", onFields: () => {}, send: own.send, wait: async () => {}};
+    own.lose(100);await createImports(options).add([file("a.tif")]);own.lose(0);
+    const later = createImports(options);await later.open("w");await later.add([file("other.tif", "123", 5)]);
+    expect(later.getSnapshot().views).toMatchObject([{state: "done", fields: [{path: "other.tif"}]}]);expect(later.getSnapshot().views).toHaveLength(1);
+  });
+  it("ends an import that stopped beside images: these stay, and nothing is asked for any more", async () => {
+    const own = set();await own.imports.add([file("a.tif")]);
+    own.lose(100);await own.imports.add([file("b.tif", "12345", 2)]);own.lose(0);
+    expect(own.state().views.map(({state}) => state)).toEqual(["done", "receiving"]);
+    await own.imports.forget("i2");
+    expect(own.state()).toMatchObject({error: "", views: [{state: "done", fields: [{path: "a.tif"}]}]});expect(own.state().views).toHaveLength(1);
+  });
   it("follows a reading that runs when the workspace is opened", async () => {
     const own = service(), options = {workspace: async () => "w", send: own.send, wait: async () => {}};
     own.lose(100);await createImports({...options, onFields: () => {}}).add([file("a.tif")]);own.lose(0);

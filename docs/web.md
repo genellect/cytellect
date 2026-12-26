@@ -336,8 +336,9 @@ every image that is ready; P values appear when all are.
 
 **What is saved, and when.** The groups, runs and names are the experiment design 2.0.0 of the analysis settings. What the
 names tell is saved once every image is there (`FlowWorkspace.tsx`, `arriving`): the names of a part of the images can tell
-another experiment. Each change is saved at once, one after the other (`use-actions.ts`), and can be taken back (`1 つ戻す`,
-Ctrl+Z).
+another experiment. Each change is saved at once, one after the other (`use-actions.ts`), and can be taken back: every press of
+`1 つ戻す` (or Ctrl+Z) takes back the last thing that the researcher did, an outline, a group or a name as well as the measure of the
+figure or the way an image is read.
 
 **Open in two windows.** What was saved elsewhere is read before every action, when a save finds it, and when the researcher comes back to
 the window (`rereads`, `use-workspace-runtime.ts`). The change made here is put on top of it (`keeper.ts`, `merge.ts`): the place of every
@@ -372,10 +373,23 @@ back takes back that step alone, whatever came since.
 **While nuclei are still detected**, the analysis can be opened again or left: the images and what is measured so far are there at
 once, and the detection goes on beside them (`followBeside`, `use-workspace-runtime.ts`).
 
+**While one waits**, the line above the images says what is being done: 「1 枚目の核を探している」, then 「核を探している：3 / 12 枚」. After another
+stain was chosen for the nuclei, the figure that is there stays with its own title until the first points of the new nuclei are there, and
+a line says so; title and points change in the same moment (`HeldFigure.tsx`, `of` in `use-live.ts`).
+
+**「解析の一覧」** holds all analyses, the open one included. Its pencil gives an analysis another name (`PATCH /v1/workspaces/{id}`, taken
+back like every other step), and its bin deletes it. Because the original images go with it, the row says so and asks once.
+
+**An import that stopped** goes on when the same files are chosen again, with the large buttons as well, and whether they are chosen alone
+or with their folder (`asKnown`, `imports.ts`). One whose files had all arrived is read without a question. Other files chosen before
+there is an image begin anew. Beside images, 「残りは読まない」 ends it.
+
 **On a phone, and with the keyboard.** Below 1101 px the figure stands under the images, and an image that is opened comes into
 view. Where nothing hovers there are no ticks on the pictures: a tap opens an image, and chooses it after 「画像を選ぶ」. The edge
 of the images fades where more groups are hidden (`use-more.ts`). Every control is at least 44 px, but for the nuclei in an image.
 When something that had the focus goes, the focus returns to the images.
+In an open image the nuclei are one stop for the Tab key: an arrow key goes to the nearest nucleus in its direction and chooses it
+(`next-region.ts`, `oneStop` of `ReviewImageCanvas`), Delete deletes it and goes on to the one beside it, and Escape leaves the image.
 
 An image whose nuclei could not be found keeps its place, with the reason and a way to try again. It is not in the figure,
 and one line says so; so does one for images that were detected with other settings than most, with a button that detects them

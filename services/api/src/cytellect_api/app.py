@@ -106,6 +106,11 @@ class WorkspaceInput(BaseModel):
         return self
 
 
+class WorkspaceTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=100)
+
+
 class RevisionInput(BaseModel):
     revision_id: str
 
@@ -360,6 +365,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.get("/v1/workspaces/{wid}", response_model=WorkspaceView)
     def get_workspace(wid: str, who: Owner):
         return store.workspace_view(workspace(wid, who))
+
+    @api.patch("/v1/workspaces/{wid}", response_model=WorkspaceView)
+    def rename_workspace(wid: str, body: WorkspaceTitle, who: Owner):
+        workspace(wid, who)
+        with store.transaction() as c:
+            touch(c, wid)
+            c.execute(update(workspaces).where(workspaces.c.id == wid).values(title=body.title))
+        return store.workspace_view(store.one(workspaces, id=wid))
 
     @api.delete("/v1/workspaces/{wid}")
     def delete_workspace(wid: str, who: Owner):

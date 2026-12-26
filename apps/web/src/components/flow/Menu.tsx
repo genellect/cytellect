@@ -28,8 +28,8 @@ export function Menu({label, choices, onName, named = "新しい名前", disable
   return <span className={`${styles.menu} ${className ?? ""}`} ref={box} onKeyDown={open ? keys : undefined} onBlur={event => {if (open && event.relatedTarget && !box.current?.contains(event.relatedTarget as Node)) close(false);}}>
     <button type="button" ref={button} className={more ? styles.more : styles.button} disabled={disabled} aria-label={more ? label : undefined} title={more ? label : undefined} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => open ? close() : setOpen(true)}>
       {more ? <span aria-hidden="true">⋯</span> : <>{label}<span className={styles.arrow} aria-hidden="true"/></>}</button>
-    {open && <span className={styles.list} data-end={end || undefined} id={id} role="menu">
-      {choices.map(choice => <button type="button" key={choice.key} role="menuitemradio" aria-checked={!!choice.chosen} onClick={() => {close();choice.onChoose();}}>{choice.label}</button>)}
+    {open && <span className={styles.list} data-end={end || undefined}>
+      <span className={styles.choices} id={id} role="menu" aria-label={label}>{choices.map(choice => <button type="button" key={choice.key} role="menuitemradio" aria-checked={!!choice.chosen} onClick={() => {close();choice.onChoose();}}>{choice.label}</button>)}</span>
       {onName && <form onSubmit={event => {event.preventDefault();const name = text.trim();if (!name) return;close();onName(name);}}>
         <input value={text} maxLength={80} placeholder={named} aria-label={named} onChange={event => setText(event.target.value)}/><button type="submit" disabled={!text.trim()}>決める</button>
       </form>}
@@ -43,7 +43,7 @@ const breakable = (name: string) => name.split(/(?<=[_\-/;:+]|[.,](?!\d))/).map(
 
 /** A name that is written anew where it stands. ``shown``: the part of it that is read there, when the rest stands above.
  * ``open``: it is being written from the start, and ``onDone`` follows. */
-export function EditableName({name, shown = name, label, onRename, className, open = false, onDone}: {name: string; shown?: string; label: string; onRename: (text: string) => void; className?: string; open?: boolean; onDone?: () => void}) {
+export function EditableName({name, shown = name, label, onRename, className, open = false, onDone, most = 80}: {name: string; shown?: string; label: string; onRename: (text: string) => void; className?: string; open?: boolean; onDone?: () => void; most?: number}) {
   const [text, setText] = useState<string | null>(open ? name : null), given = useRef(false);
   const finish = (save: boolean) => {
     if (given.current) return;
@@ -54,6 +54,6 @@ export function EditableName({name, shown = name, label, onRename, className, op
     if (save && next && next !== name) onRename(next);
   };
   if (text === null) return <button type="button" className={`${styles.name} ${className ?? ""}`} title="名前を変える" aria-label={`${label}：${name}。名前を変える`} onClick={() => {given.current = false;setText(name);}}>{breakable(shown)}</button>;
-  return <input className={`${styles.nameInput} ${className ?? ""}`} value={text} maxLength={80} aria-label={`${label}の名前`} autoFocus onFocus={event => event.target.select()} onChange={event => setText(event.target.value)}
+  return <input className={`${styles.nameInput} ${className ?? ""}`} value={text} maxLength={most} aria-label={`${label}の名前`} autoFocus onFocus={event => event.target.select()} onChange={event => setText(event.target.value)}
     onBlur={() => finish(true)} onKeyDown={event => {if (event.key === "Enter") {event.preventDefault();finish(true);} else if (event.key === "Escape") {event.stopPropagation();finish(false);}}}/>;
 }

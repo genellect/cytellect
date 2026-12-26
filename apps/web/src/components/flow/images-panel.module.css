@@ -31,6 +31,8 @@
 .tick{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;cursor:pointer;vertical-align:middle;opacity:0}
 .tick input{width:18px;height:18px;margin:0;accent-color:#1f5fd0;cursor:pointer}
 .image .tick{position:absolute;left:2px;top:2px}
+/* The middle of a small picture opens it. */
+.image[data-small] .tick{left:-2px;top:-2px}
 .grid tbody th .tick{margin-left:5px}
 .tick[data-on],.tick:focus-within,.image:hover .tick,.grid th:hover .tick,.stack:hover .unit .tick,.loose h2 .tick{opacity:1}
 .picture{display:block;position:relative;background:#000}

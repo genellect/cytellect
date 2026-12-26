@@ -110,7 +110,7 @@ export function ImagesPanel({experiment, fields, view, stains, sources, height, 
   };
   const picture = (id: string, name: string) => {
     const field = byId.get(id)!, own = view(id), ticked = selected.has(id);
-    return <span key={id} className={styles.image} data-image={id} data-ticked={ticked || undefined} draggable onDragStart={event => {event.dataTransfer.effectAllowed = "move";event.dataTransfer.setData(IMAGES, JSON.stringify(ticked ? [...selected] : [id]));}}>
+    return <span key={id} className={styles.image} data-image={id} data-small={size < 64 || undefined} data-ticked={ticked || undefined} draggable onDragStart={event => {event.dataTransfer.effectAllowed = "move";event.dataTransfer.setData(IMAGES, JSON.stringify(ticked ? [...selected] : [id]));}}>
       <button type="button" className={styles.open} data-picture="" tabIndex={-1} aria-describedby={help} aria-pressed={choosing ? ticked : opened === id} data-opened={opened === id || undefined} aria-label={`${name}、${field.label}${own.count === null ? "" : `、核 ${own.count} 個`}${ticked ? "、選択中" : ""}`} title={field.label}
         onFocus={event => stop(event.currentTarget)} onKeyDown={event => keys(event, id)}
         onClick={event => choosing || event.shiftKey || event.metaKey || event.ctrlKey ? tickOne(id, event.shiftKey) : onOpen(id)}>

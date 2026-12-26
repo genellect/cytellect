@@ -10,6 +10,10 @@ interface Props {
   onComplete: (id: string, files: FileList) => void;
   /** Goes on with an import that stopped, or reads it once more. */
   onResume: (id: string) => void;
+  /** Ends an import that stopped, without the rest of its files. */
+  onForget?: (id: string) => void;
+  /** The screen itself has the buttons that choose files, and they go on with an import that stopped. */
+  chosenAbove?: boolean;
   /** The pictures of an import that are used although they were set aside: all of them. */
   onUse: (id: string, pictures: string[]) => void;
   /** Why a picture was set aside, where the screen can say it better than the service. */
@@ -26,7 +30,7 @@ function Choose({folder = false, onChoose, children}: {folder?: boolean; onChoos
 }
 
 /** What did not become an image and why, beside the images that did: it holds nothing up (docs/drafts/open-any-image/plan.md). */
-export function ImportReport({state, onComplete, onResume, onUse, reasonOf}: Props) {
+export function ImportReport({state, onComplete, onResume, onUse, reasonOf, onForget, chosenAbove = false}: Props) {
   const {views, unreadable, error, under} = state;
   const waiting = under ? [] : unfinished(views), stopped = views.filter(({problem}) => problem);
   // Files that are none, such as notes in the folder, are named only when nothing else came of the choice.
@@ -36,8 +40,9 @@ export function ImportReport({state, onComplete, onResume, onUse, reasonOf}: Pro
   return <section className={styles.report} aria-label="画像の読み取り">
     {error && !waiting.length && <p role="alert">{errorCodeMessage(error)}</p>}
     {waiting.map(view => <div key={view.id} role="status" className={styles.stopped}><p>{error ? errorCodeMessage(error) : "前の読み取りが途中で止まっている。同じファイルをもう一度選ぶと、続きから読む。"}</p>
-      <span>{error && <button type="button" onClick={() => onResume(view.id)}>続きから読む</button>}
-        <Choose folder onChoose={files => onComplete(view.id, files)}>フォルダーを選ぶ</Choose><Choose onChoose={files => onComplete(view.id, files)}>ファイルを選ぶ</Choose></span></div>)}
+      {(error || !chosenAbove) && <span>{error && <button type="button" onClick={() => onResume(view.id)}>続きから読む</button>}
+        {!chosenAbove && <><Choose folder onChoose={files => onComplete(view.id, files)}>フォルダーを選ぶ</Choose><Choose onChoose={files => onComplete(view.id, files)}>ファイルを選ぶ</Choose>
+          {onForget && <button type="button" onClick={() => onForget(view.id)}>残りは読まない</button>}</>}</span>}</div>)}
     {stopped.map(({id, problem}) => <div key={id} role="alert" className={styles.stopped}><p>{problem!.reason}。{problem!.next}</p><span><button type="button" onClick={() => onResume(id)}>もう一度読む</button></span></div>)}
     {count > 0 && <details><summary>画像が出なかったファイル {count} 個</summary><ul>
       {unreadable.length > 0 && <li><p>ブラウザーが開けなかったファイル。移動したか、クラウドにだけある</p><p>パソコンに保存してから、もう一度選ぶ。</p><small>{names(unreadable)}</small></li>}
