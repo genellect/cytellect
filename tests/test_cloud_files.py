@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import statements
 import tifffile
 from cytellect_api import regions, stored_arrays
 from cytellect_api.app import create_app
@@ -550,12 +551,21 @@ def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
     assert web.files.free() is None  # Nobody can say how much an object storage still takes.
 
 
+def entered(folder, storage, **settings):
+    """The service on what was moved there, which is the laboratory's now, and someone of the laboratory."""
+    app = create_app(Settings(folder, app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40,
+                              identity_keys=statements.KEYS, **settings, **storage.settings))
+    with app.state.store.transaction() as conn:
+        conn.execute(update(workspaces).values(owner=f"lab:{statements.LAB}"))
+    return app, TestClient(app, base_url="https://app.example",
+                           headers={**HEADERS, statements.HEADER: statements.statement(environment="staging")})
+
+
 def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path, monkeypatch):
     """The same pictures as on a PC. What is wrong with the storage is not said to be wrong with the request."""
     moved(pc.store, tmp_path / "service", storage).engine.dispose()
-    app = create_app(Settings(tmp_path / "service", app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40, **storage.settings))
+    app, client = entered(tmp_path / "service", storage)
     assert isinstance(app.state.store.files, CloudFiles)
-    client = TestClient(app, base_url="https://app.example", cookies={app.state.settings.cookie_name: pc.client.cookies["cytellect_dev"]})
 
     def picture(who, image, colour):
         return who.get(f"/v1/region-fields/{pc.images[image]}/preview", params={"channel_id": colour})
@@ -594,9 +604,7 @@ def test_a_workspace_is_opened_within_the_limits_and_shows_the_pictures_of_a_pc(
     most, at_once = 5_000_000, 11_000_000
     moved(app.state.store, tmp_path / "service", storage).engine.dispose()
     monkeypatch.setattr(cache, "AT_ONCE", at_once)
-    service = create_app(Settings(tmp_path / "service", app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40,
-                                  file_cache_bytes=most, **storage.settings))
-    reader = TestClient(service, base_url="https://app.example", cookies={service.state.settings.cookie_name: client.cookies["cytellect_dev"]})
+    service, reader = entered(tmp_path / "service", storage, file_cache_bytes=most)
     files, asked = service.state.store.files, [(image, colour) for image in images for colour in ("c1", "c2")]
     draw = regions.render_preview_with_display
 

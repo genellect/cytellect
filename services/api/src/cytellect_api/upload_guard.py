@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import re
-import time
 
+from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .db import digest, fields, sessions, workspaces
+from .db import fields, workspaces
+from .principal import make_principal
 
 # Matched as the router matches its paths, so that every path that reaches an upload passes here first.
 UPLOAD_ROUTE = re.compile(r"^/v1/workspaces/([^/]+)/(fields|region-fields|region-fields/ome|tables)$")
@@ -25,12 +26,15 @@ class UploadGuardMiddleware:
     outer guard therefore authenticates and checks ownership before even the
     first receive(). Starlette closes open spools on the raised multipart error.
     """
-    def __init__(self, app, store, settings, *, concurrency=2,
+    def __init__(self, app, store, settings, *, principal=None, refused=lambda wid: None, concurrency=2,
                  field_body_limit=257 * 1024**2, table_body_limit=8 * 1024**2 + 65536,
                  idle_timeout_seconds=30):
         self.app = app
         self.store = store
         self.settings = settings
+        # The function of create_app that says who asks, and what it calls when the workspace has another owner.
+        self.principal = principal or make_principal(store, settings)
+        self.refused = refused
         self.concurrency = concurrency
         self.field_limit = field_body_limit
         self.table_limit = table_body_limit
@@ -51,11 +55,10 @@ class UploadGuardMiddleware:
                                headers={"Cache-Control": "no-store"})(scope, receive, send)
 
         request = Request(scope)
-        token = request.cookies.get(self.settings.cookie_name)
-        session = self.store.one(sessions, digest=digest(token)) if token else None
-        now = time.time()
-        if not session or session["revoked"] or session["expires"] <= now:
-            await reject(401, "session_required")
+        try:
+            who = self.principal(request)
+        except HTTPException as error:
+            await reject(error.status_code, error.detail)
             return
         if route is None:
             # An inspection stores nothing, so no workspace quota applies to it; the per-file limit does.
@@ -66,7 +69,9 @@ class UploadGuardMiddleware:
         else:
             wid, kind = route.groups()
             workspace = self.store.one(workspaces, id=wid)
-            if not self.store.workspace_is_live(workspace, now) or workspace["owner"] != session["owner"]:
+            if not self.store.workspace_is_live(workspace) or workspace["owner"] != who.owner:
+                if workspace and workspace["owner"] != who.owner:
+                    self.refused(wid)
                 await reject(404, "workspace_not_found")
                 return
             if self.settings.demo:

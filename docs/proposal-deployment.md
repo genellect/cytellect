@@ -199,8 +199,9 @@ pnpm cf secret put IDENTITY_SIGNING_KEY --config wrangler.enabled.json < FOLDER/
 ```
 
 `identity-private.json` is the secret's value, readable by its owner only; delete it once it is
-stored. `identity-public.json` holds the public half, with which the hosted API is to check the
-statements. The script never replaces an existing file and prints no key.
+stored. `identity-public.json` holds the public half, with which the hosted API checks the
+statements: it is the value of the API's setting `CYTELLECT_IDENTITY_KEYS`. The script never
+replaces an existing file and prints no key.
 
 <a id="owner-sign-in-through-cloudflare-access"></a>**Owner sign-in through Cloudflare Access.**
 The owner signs in to the admin page with Google through Cloudflare Access (Zero Trust,

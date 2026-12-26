@@ -22,13 +22,14 @@ from pathlib import Path
 import httpx
 import postgres_store
 import pytest
+import statements
 from alembic.script import ScriptDirectory
 from cytellect_api import cli, config
 from cytellect_api.app import create_app
 from cytellect_api.cloud import app as cloud_app
 from cytellect_api.cloud.cli import OtherRetention, prepare_database
 from cytellect_api.config import Settings
-from cytellect_api.db import Store, digest, migrations, schema_head, sessions
+from cytellect_api.db import Store, migrations, schema_head, sessions
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -54,7 +55,7 @@ def configured(environment, folder):
             "CYTELLECT_DATA_DIR": str(folder / "data"), "CYTELLECT_WORKSPACE_RETENTION_MODE": RETENTION[environment],
             "CYTELLECT_OBJECT_ENDPOINT": "https://storage.example", "CYTELLECT_OBJECT_BUCKET": "bucket-1",
             "CYTELLECT_OBJECT_ACCESS_KEY_ID": "an-id", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY": "a-password",
-            "CYTELLECT_CODE_REVISION": COMMIT, "CYTELLECT_TICKET_KEY": TICKETS,
+            "CYTELLECT_CODE_REVISION": COMMIT, "CYTELLECT_IDENTITY_KEYS": statements.KEYS, "CYTELLECT_TICKET_KEY": TICKETS,
             **({"CYTELLECT_RETENTION_SECONDS": "2592000"} if environment == "staging" else {})}
 
 
@@ -108,14 +109,13 @@ def service(folder, **settings):
     """The API of the Web service, on the database of the tests."""
     return create_app(Settings(folder, **{
         "app_origin": ORIGIN, "workspace_retention_mode": "manual", "runtime": "cloud", "environment": "production",
-        "code_revision": COMMIT, **settings}))
+        "code_revision": COMMIT, "identity_keys": statements.KEYS, **settings}))
 
 
-def signed_in(app):
-    """Someone with a session. The route that begins one is not in the Web service."""
-    with app.state.store.transaction() as conn:
-        conn.execute(sessions.insert().values(digest=digest("a-session"), owner="someone", expires=time.time() + 3600, revoked=False))
-    return TestClient(app, base_url=ORIGIN, headers=HEADERS, cookies={app.state.settings.cookie_name: "a-session"})
+def signed_in(app, **about):
+    """Someone whom the entry names to this API."""
+    statement = statements.statement(environment=app.state.settings.environment, **about)
+    return TestClient(app, base_url=ORIGIN, headers={**HEADERS, statements.HEADER: statement})
 
 
 def operations(app):
@@ -154,6 +154,7 @@ def test_the_service_starts_with_all_its_settings(run, tmp_path, monkeypatch, en
         chosen = Settings.from_env()
         assert (chosen.dispatch_mode, chosen.cpu_containers, chosen.gpu_containers) == (mode, int(cpu), int(gpu or 4))
     assert not {"an-id", "a-password"} & set(re.findall(r"[a-z-]+", repr(settings))) and TICKETS not in repr(settings)
+    assert settings.identity_keys == statements.KEYS
     assert settings.retention_policy == {"staging": {"retention_mode": "ttl", "retention_hours": 720},
                                          "production": {"retention_mode": "manual", "retention_hours": None}}[environment]
 
@@ -202,6 +203,8 @@ def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(run, tmp_p
     *(("staging", "CYTELLECT_DISPATCH_MODE", value) for value in ("on", "Push", "push ")),
     *(("staging", "CYTELLECT_CPU_CONTAINERS", value) for value in ("0", "-1", "9.5", "09", "nine", "1000")),
     *(("staging", "CYTELLECT_GPU_CONTAINERS", value) for value in ("-1", "4 ", "many")),
+    # test_cloud_identity.py has the other key sets that are refused.
+    *(("production", "CYTELLECT_IDENTITY_KEYS", value) for value in ("a-secret", "{}", '{"keys": []}')),
     *(("production", name, value) for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER") for value in ("true", "True")),
 ])
 def test_a_setting_of_another_form_stops_the_start_and_its_value_is_not_shown(
@@ -264,6 +267,8 @@ def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeyp
 READS_THE_ENVIRONMENT = {
     "services/api/src/cytellect_api/config.py": "checks the settings that the service needs",
     "services/api/src/cytellect_api/cloud/dispatch.py": "a ticket of one environment opens nothing in the other",
+    "services/api/src/cytellect_api/cloud/app.py": "tells the layer that reads the statements",
+    "services/api/src/cytellect_api/cloud/identity.py": "a statement for one environment opens nothing in the other",
 }
 
 
@@ -308,7 +313,7 @@ def test_the_service_has_the_routes_of_the_pc_version_but_four(tmp_path):
     for (method, path), status in removed.items():
         request = {"files": {"dapi": ("dapi.tif", b"", "image/tiff")}} if path.endswith("fields") else {"json": {"token": "x" * 40}}
         assert client.request(method, path.replace("{wid}", wid), **request).status_code == status, path
-    # The others of the same paths stay, and so does the session that was not ended.
+    # The others of the same paths stay.
     assert client.get(f"/v1/workspaces/{wid}/fields").json() == [] and client.get("/v1/session").status_code == 200
 
 
@@ -528,9 +533,9 @@ def test_the_service_starts_as_a_process_while_its_database_is_stopped(tmp_path,
     process = subprocess.Popen([sys.executable, "-m", "cytellect_api.cli", "serve", "--port", str(port)], env=environment,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
 
-    def get(path):
+    def get(path, **headers):
         try:
-            answer = urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=30)
+            answer = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers), timeout=30)
         except urllib.error.HTTPError as refused:
             answer = refused
         with answer:
@@ -545,6 +550,10 @@ def test_the_service_starts_as_a_process_while_its_database_is_stopped(tmp_path,
                 assert process.poll() is None, process.communicate()[0]
                 time.sleep(0.1)
         assert get("/v1/ready") == (503, {"detail": "database_unreachable"}, COMMIT)
+        # Who asks is known without the database.
+        for environment, answer in (("staging", (503, "busy_try_again")), ("production", (401, "session_required"))):
+            named = {statements.HEADER: statements.statement(environment=environment)}
+            assert get("/v1/workspaces", **named) == (answer[0], {"detail": answer[1]}, COMMIT)
     finally:
         process.terminate()
         shown = process.communicate(timeout=30)[0]

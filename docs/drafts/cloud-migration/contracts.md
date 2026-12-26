@@ -91,7 +91,7 @@
 | `LAB_PROPOSAL_USD_MONTH`、`LAB_HOURLY_REQUESTS` | 中継サービス | 研究室ごとの AI の月の枠（値は別紙）と、1 時間の回数（空なら 240） |
 | `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | 段階 4 から（W17、W29） |
 
-金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
+金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、`CYTELLECT_IDENTITY_KEYS` は W06-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
 
 ## 3. DB
 
@@ -373,7 +373,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 - ヘッダー `X-Cytellect-Identity`。JWS の短い形（`EdDSA`、Ed25519）。
 - 中身：`iss` = `cytellect-relay`、`aud` = `cytellect-api:<環境>`、`sub` = 利用者の番号、`lab` = 研究室の番号、`role` = `owner` / `admin` / `member`、`iat`、`exp`（`iat` + 300 秒）。利用を終えた研究室だけは、`access` = `read` を足す（W07-3）。項目がなければ制限しない。名前とメールアドレスは入れない。
-- API（`api/cloud/identity.py`）は、`alg` が `EdDSA` であること、`kid` が `CYTELLECT_IDENTITY_KEYS` にあること、署名、`iss`、`aud`、期限（ずれは 30 秒まで）を確かめる。1 つでも違えば 401 `session_required`。署名は既存の依存 `cryptography` で確かめる。
+- API（`api/cloud/identity.py`）は、`alg` が `EdDSA` であること、`kid` が `CYTELLECT_IDENTITY_KEYS` にあること、署名、`iss`、`aud`、期限（ずれは 30 秒まで）を確かめる。1 つでも違えば 401 `session_required`。どれが違ったかは示さず、Cookie も見ない。署名は既存の依存 `cryptography` で確かめる。
+- 中継サービスが書いた書類の見本が `fixtures/identity-statement.json` にあり、中継サービス、入口、API の試験が同じものを使う。形を変える時は、新しい形も読める API を先に公開し、その後で中継サービスを替える。
 - 鍵の交換：新しい公開鍵を `CYTELLECT_IDENTITY_KEYS` に足す → 中継サービスの署名を新しい鍵に替える → 10 分後に古い公開鍵を消す。
 
 ### 7.4 API の中の持ち主

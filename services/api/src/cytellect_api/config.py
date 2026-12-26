@@ -120,6 +120,17 @@ def is_ticket_key(value: str) -> bool:
     return True
 
 
+def is_key_set(value: str) -> bool:
+    """The public keys that the relay's statements of who asks are checked with."""
+    from .cloud.identity import load_keys
+
+    try:
+        load_keys(value)
+    except ValueError:
+        return False
+    return True
+
+
 # What the Web service (CYTELLECT_RUNTIME=cloud) does not start without, and whether a value fits the environment it runs in.
 # The change that first uses a setting adds its line (docs/drafts/cloud-migration/contracts.md §2).
 CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
@@ -135,6 +146,7 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     # In production an analysis stays until someone deletes it, in staging until 30 days after its last use (contracts.md §1.1).
     "CYTELLECT_WORKSPACE_RETENTION_MODE": lambda value, environment: value == ("manual" if environment == "production" else "ttl"),
     "CYTELLECT_CODE_REVISION": lambda value, _: re.fullmatch(r"[0-9a-f]{40}", value) is not None,
+    "CYTELLECT_IDENTITY_KEYS": lambda value, _: is_key_set(value),
     "CYTELLECT_TICKET_KEY": lambda value, _: is_ticket_key(value),
 }
 # The same of the settings that have a value (Settings) where nobody gives one: a misspelt one would leave every job waiting.
@@ -228,6 +240,8 @@ class Settings:
     cpu_containers: int = 9
     gpu_containers: int = 4
     ticket_key: str = field(default="", repr=False)
+    # Of the Web service: the public keys, as a JSON Web Key Set, that say whether a statement of who asks is the relay's.
+    identity_keys: str = ""
 
     def __post_init__(self):
         if self.runtime not in {"local", "cloud"}:
@@ -294,6 +308,7 @@ class Settings:
             cpu_containers=int(os.environ.get("CYTELLECT_CPU_CONTAINERS") or 9),
             gpu_containers=int(os.environ.get("CYTELLECT_GPU_CONTAINERS") or 4),
             ticket_key=os.environ.get("CYTELLECT_TICKET_KEY", ""),
+            identity_keys=os.environ.get("CYTELLECT_IDENTITY_KEYS", ""),
         )
 
 

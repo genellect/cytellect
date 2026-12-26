@@ -21,6 +21,7 @@ from ..files import ReaderChanged, StoredFileDamaged
 from . import postgres
 from .dispatch import AGAIN_SECONDS, dispatch
 from .files import connect_files
+from .identity import IdentityLayer, load_keys
 from .objects import StorageError
 
 # The number of the request that this code runs for, as the X-Request-Id of its answer names it. A line of the log takes it here.
@@ -169,5 +170,6 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
     # What starts the containers (cloud/dispatch.py, Spawner). Nothing does yet: until K12-3 of the plan the jobs wait.
     api.state.spawner = None
     api.add_middleware(HandsOver, api=api, settings=settings, store=store)
+    api.add_middleware(IdentityLayer, keys=load_keys(settings.identity_keys), environment=settings.environment)
     # The layer that is added last is the outermost: all others come before it.
     api.add_middleware(Numbered, version=settings.code_revision)

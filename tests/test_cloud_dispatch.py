@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+import statements
 from cytellect_api import workspace_runs
 from cytellect_api.cloud import app as cloud_app
 from cytellect_api.cloud import dispatch as dispatching
@@ -524,7 +525,7 @@ def test_the_reason_why_an_image_is_left_out_is_kept_as_it_was_sent_and_all_jobs
     assert saved.status_code == 200, saved.text
     app = service(tmp_path, ticket_key=KEY, environment="staging", workspace_retention_mode="ttl")
     app.state.spawner = Provider()
-    do(app.state.store, lambda conn: conn.execute(update(workspaces).values(owner="someone", expires=time.time() + 3600)))
+    do(app.state.store, lambda conn: conn.execute(update(workspaces).values(owner=f"lab:{statements.LAB}", lab_id=statements.LAB, expires=time.time() + 3600)))
     asked = signed_in(app).post(f"/v1/workspaces/{wid}/region-cohorts", json={**body, "workspace_selection": saved.json()})
     goes_on_like_all_others(app, asked, ["cpu"])
     kept = app.state.store.one(revisions, id=asked.json()["revision_id"])["config"]["workspace_selection"]["entries"]
