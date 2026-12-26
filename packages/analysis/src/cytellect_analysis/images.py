@@ -332,7 +332,11 @@ def _gray(plane: np.ndarray, low: float, high: float, gain: float) -> tuple[np.n
     first, last = (int(plane.min()), int(plane.max())) if plane.dtype.kind in "ui" else (0, 2**16)
     whole = last - first < 2**16
     if whole:
-        places = plane.astype(np.int64) - first if plane.dtype.kind == "i" else plane - plane.dtype.type(first)
+        if plane.dtype.kind == "i":
+            places = plane.astype(np.int64)
+            places -= first  # In place: not every computer reuses the memory of the array before.
+        else:
+            places = plane - plane.dtype.type(first)
         counts = np.bincount(places.ravel())
         lo, hi = (_between(counts, first, percent) for percent in (low, high))
         values = np.arange(first, last + 1, dtype=float)

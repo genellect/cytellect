@@ -27,7 +27,7 @@ from fake_s3 import FakeS3
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from test_api_worker import HEADERS, authenticated
-from test_cloud_cache import highest
+from test_cloud_cache import highest, until
 from test_csv import content
 from test_intake_inspect import DAPI, GFP, ome_from_public
 from test_region_api import tiff_bytes
@@ -362,7 +362,7 @@ def test_whoever_waited_for_another_request_finds_the_new_place_as_well(pc, web,
     files, fid = web.files, pc.images["ome"]
     kept = web.one(fields, id=fid)["storage"]
     first, second = kept["ome.tif"]["key"], kept["ome.tif"]["key"].replace("ome.tif", "ch5.tif")
-    asked, waiting = threading.Event(), threading.Event()
+    asked = threading.Event()
 
     def packed(method, name):
         if name == first and first in storage.objects:
@@ -370,19 +370,9 @@ def test_whoever_waited_for_another_request_finds_the_new_place_as_well(pc, web,
             with web.transaction() as conn:
                 conn.execute(update(fields).where(fields.c.id == fid).values(storage={"ome.tif": {**kept["ome.tif"], "key": second}}))
             asked.set()
-            assert waiting.wait(30)
-            time.sleep(0.2)  # The second one has read the row, and waits now for the file that is under way.
+            until(lambda: len(files._cache._waiting) == 1)  # The second one has read the row, and waits for the file that is under way.
 
     storage.hold = packed
-    row = files._image
-
-    def read(*names):
-        found = row(*names)
-        if found.files["ome.tif"]["key"] == second:
-            waiting.set()
-        return found
-
-    files._image = read
     with ThreadPoolExecutor(2) as threads:
         before = threads.submit(files.field, pc.wid, fid, "channel-c1.npy")
         assert asked.wait(30)
@@ -520,7 +510,9 @@ def test_eight_files_come_at_the_same_time(pc, web, storage):
         found = list(threads.map(lambda one: files.field(pc.wid, *one).read_bytes(), names))
     assert found == [on_the_pc(pc, "fields", fid, name) for fid, name in names]
 
-    storage.hold = lambda method, key: time.sleep(0.3)
+    held = iter(range(2))
+    # The two that ask the storage first get no answer before the six others wait for them.
+    storage.hold = lambda method, key: None if next(held, None) is None else until(lambda: len(files._cache._waiting) == 6)
     for path in (web.root / "cache").rglob("ch0.tif"):
         path.unlink()
     storage.objects.pop(web.one(fields, id=names[0][0])["storage"]["ch0.tif"]["key"])
@@ -604,16 +596,18 @@ def test_a_workspace_is_opened_within_the_limits_and_shows_the_pictures_of_a_pc(
                                   file_cache_bytes=most, **storage.settings))
     reader = TestClient(service, base_url="https://app.example", cookies={service.state.settings.cookie_name: client.cookies["cytellect_dev"]})
     files, asked = service.state.store.files, [(image, colour) for image in images for colour in ("c1", "c2")]
+    draw = regions.render_preview_with_display
 
     def picture(one):
         return reader.get(f"/v1/region-fields/{one[0]}/preview", params={"channel_id": one[1]})
 
-    with highest(files._cache, tmp_path / "service/cache") as taken, ThreadPoolExecutor(len(asked)) as threads:
+    with highest(files._cache, tmp_path / "service/cache") as taken, ThreadPoolExecutor(len(asked)) as threads, monkeypatch.context() as patch:
+        patch.setattr(regions, "render_preview_with_display", lambda *planes, **options: taken.look() or draw(*planes, **options))
         answers = list(threads.map(picture, asked))
     for one, answer in zip(asked, answers, strict=True):
         assert (answer.status_code, answer.content) == (200, client.get(f"/v1/region-fields/{one[0]}/preview", params={"channel_id": one[1]}).content)
     # All originals and arrays together are 20 MB.
-    assert 2_000_000 < taken[0] <= most and 5_000_000 < taken[1] <= at_once
+    assert 2_000_000 < taken.files <= most and 5_000_000 < taken.memory <= at_once
     assert files._cache._size <= most and files._cache._memory == files._cache._coming == 0
 
 
