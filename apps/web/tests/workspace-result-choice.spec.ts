@@ -35,7 +35,6 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
     described.push({metric: selection?.metric, channel: selection?.channel_id ?? null});
   });
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
-  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
@@ -108,7 +107,7 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
   await expect(saved.locator("option:checked")).toContainText("平均輝度");
   expect(described.length).toBe(requests);
   // The automatic change of the analysis and its one-line reason needs a design the public field cannot make here
-  // (saturated pairs, an association of unconfirmed runs); it is checked on the public demo (showcase-result-choice.spec.ts).
+  // (an association of unconfirmed runs); it is checked on the public demo (showcase-result-choice.spec.ts).
 });
 
 /** The shown result: its figure has loaded and no condition card stands in its place. */

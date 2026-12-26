@@ -157,7 +157,10 @@ export function measureLabel(metric: string, regionSet: string | null | undefine
   const label = metricLabel(metric);
   const region = PER_REGION.has(metric) && regionSet ? REGION_NAMES[regionSet as ReviewTarget] : undefined;
   const named = !!stain && (nucleusPositivity(metric) || metricUsesChannel(metric));
-  // A label that already ends in a parenthesis (「積算輝度（背景補正）」) takes the stain inside it.
-  const text = named && label.endsWith("）") ? `${label.slice(0, -1)}、${stain}）` : named ? `${label}（${stain}）` : label;
-  return `${region ? `${region}の` : ""}${text}`;
+  return `${region ? `${region}の` : ""}${named ? nameWith(label, stain) : label}`;
 }
+/** A name with something more about it. One that ends in a parenthesis (「積算輝度（背景補正）」) takes it inside. */
+const nameWith = (name: string, more: string) => name.endsWith("）") ? `${name.slice(0, -1)}、${more}）` : `${name}（${more}）`;
+/** The name of a measure or a table of brightness, with what of the reading of the images changes the values:
+ * 「核の平均輝度（NPM1、Z 14 枚の合計）」. */
+export const withReading = (name: string, note: string | null | undefined): string => note ? nameWith(name, note) : name;

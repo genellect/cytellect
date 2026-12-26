@@ -82,7 +82,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  if(!API_CONFIGURED && !showcase) throw new ApiError("server_not_configured",503);
  assertLocalHost();
  const headers = new Headers(options.headers);
- if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+ if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
  const send = () => fetch(API + path, {...options, headers, credentials: "include", cache: "no-store"});
  const result = showcase ? await showcaseTransport()!.fetch(path, {...options, headers}) : LOCAL_MODE ? await localExchange(send, path, (options.method || "GET").toUpperCase()) : await sent(send);
@@ -308,6 +308,16 @@ export const messages:Record<string,string> = {
  region_parent_definition_changed:"採用中の領域定義が変わりました。最新の版で条件を確認してください。",
  region_parent_fields_must_be_retained:"修正済みの全視野を対象に含めてください。",
  workflow_kind_mismatch:"この作業とは異なる解析形式です。新しい作業へ登録してください。",
+ // What stops the sending of files; why a file gave no image comes from the service, in words (import_words.py).
+ disk_full:"保存する場所の空きが足りません。空きを作ると、続けられます。",
+ import_failed:"ファイルの取り込みが途中で止まりました。",
+ internal_error:"サービスの中でエラーが起きました。もう一度お試しください。",
+ // Another tab changed what this one still shows.
+ field_not_found:"この画像は、別の画面で変わりました。ページを開き直してください。",
+ import_not_found:"この取り込みは、別の画面で消されました。ページを開き直してください。",
+ import_arrangement_changed:"ほかの画面で、同じ取り込みが変えられています。少し待って、もう一度選んでください。",
+ import_file_has_fields:"このファイルから画像ができたため、取り込みから外せません。",
+ import_aside_not_found:"選んだ画像が、いまの読み取りの結果にありません。一覧から選び直してください。",
  batch_must_include_reused_fields:"修正済みの視野を含めて全視野解析を実行してください。",
  stale_region_mask:"領域の版が更新されています。最新の領域を確認してから修正してください。",
  batch_reuse_requires_unchanged_recipe:"代表視野の条件が変更されています。変更を反映した解析版を確認してから一括解析してください。",
@@ -381,6 +391,10 @@ export const messages:Record<string,string> = {
  analysis_run_nucleolar_parent_required:"採用した核小体マスクを確認してください。",
  analysis_run_nuclear_stain_unconfirmed:"核染色を決める前の検出結果のため、この輪郭は使えません。「染色対応」で核染色を選ぶと、検出し直します。",
  analysis_run_nuclear_proposal_invalid:"核染色が決まっていません。「染色対応」で核染色を選んでください。",
+ job_memory_limit:"この画像の解析に、メモリーが足りませんでした。ほかのアプリを閉じて、もう一度実行してください。",
+ job_time_limit:"解析が時間内に終わりませんでした。もう一度実行してください。",
+ region_rows_exceed_memory:"領域と色が多く、この視野の表がメモリーに入らないため、測っていません。輪郭は残っています。この視野を外すと、残りの視野で進めます。測るには、画像を分けて入れ直してください。",
+ analysis_run_image_gone:"この画像は、解析の途中で外れました。ほかの画像は、もう一度検出すると続けられます。",
  analysis_run_settings_invalid:"検出条件の値と範囲を確認してください。",
  analysis_run_cell_channel_required:"細胞を検出する画像を選択してください。",
  analysis_run_cell_channel_unknown:"細胞検出に選択した画像と染色対応を確認してください。",
@@ -430,7 +444,7 @@ export const messages:Record<string,string> = {
  confirm_background_for_every_field:"すべての視野で背景ROIを描いて確認してください。",
  demo_accepts_synthetic_only:"この環境では実画像の解析を実行できません。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",
- // Also of tables and analyses; the image list has a reason and a next step of its own for these two.
+ // Also of tables and analyses; the reasons of images (intake-reasons.ts) have texts of their own for these two.
  workspace_limit:"作業の容量または視野数の上限を超えています。",
  invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
  workspace_selection_changed:"別のタブで採用状態が更新されました。再読み込みして比較対象を確認してください。",
@@ -446,8 +460,8 @@ export const messages:Record<string,string> = {
  fiji_not_configured:LOCAL_MODE?"検出に使う Fiji が見つかりません。インストーラーをもう一度開いてください。研究データは保たれます。":"Fiji解析環境が見つかりません。解析環境のセットアップを確認してください。",
 };
 const providerHttpMessage = (code:string) => /^proposal_provider_http_[45]\d{2}$/.test(code) ? `AI のモデル提供元が HTTP ${code.slice(-3)} を返しました。管理者がサービス設定と接続状態を確認してください。` : undefined;
-/** The text of a known code. `date`: when a limit lifts, which only the Web service's texts name. Why an image cannot be
- * used, and what to do next, is in one table with what the list of chosen images shows. */
+/** The text of a known code. `date`: when a limit lifts, which only the Web service's texts name. Why an image was not taken
+ * by a route for one TIFF, and what to do next, is in a table of its own. */
 const knownMessage = (code:string, date?:string) => cloudMessage(code, date) || messages[code] || refusalMessage(code) || providerHttpMessage(code);
 export const errorCodeMessage = (code:string):string => knownMessage(code) || code;
 /** Japanese date of a reset or request, in the PC's time zone unless one is given (tests). */

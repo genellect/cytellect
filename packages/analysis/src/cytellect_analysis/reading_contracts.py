@@ -5,9 +5,10 @@ screens, the figures and the methods say about it comes from import_words.py. Pl
 """
 from __future__ import annotations
 
-from typing import Annotated, Literal
+import re
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, FiniteFloat, model_validator
+from pydantic import BeforeValidator, Field, FiniteFloat, model_validator
 
 from .regions import Id, Label, RegionModel
 
@@ -15,8 +16,20 @@ VERSION: Literal["field-reading/1.0.0"] = "field-reading/1.0.0"
 Count = Annotated[int, Field(ge=1)]
 Number = Annotated[int, Field(ge=0)]
 Text = Annotated[str, Field(min_length=1, max_length=300)]
+UNKEPT = re.compile("[\x00\ud800-\udfff]")  # signs that no database keeps: a file may hold them, and its name may, too
+
+
+def plain(said: Any) -> Any:
+    """What a document says, in signs that every database keeps."""
+    if isinstance(said, str):
+        return UNKEPT.sub("\ufffd", said)
+    if isinstance(said, dict):
+        return {plain(name): plain(value) for name, value in said.items()}
+    return [*map(plain, said)] if isinstance(said, (list, tuple)) else said
+
+
 # A file as the researcher chose it, with the folders above it. One inside of a ZIP is "images.zip/day 1/a.tif".
-ChosenPath = Annotated[str, Field(min_length=1, max_length=4096)]
+ChosenPath = Annotated[str, BeforeValidator(plain), Field(min_length=1, max_length=4096)]
 
 
 def _absent(value) -> bool:

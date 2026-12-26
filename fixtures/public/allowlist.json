@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "2f36376aa657622eafc675de5f5c9d83e976802eb99651b5780b301d4d4b311b",
+    "sha256": "79ae6f35ac0525963161e41ebf4d90b160aa9327d9420312291c6fa60201a87e",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "ac2d5daaf9e55932a4185769fd7646d0c91bcecc8b18220e8e05b16d26d10396",
+    "sha256": "0ce8a67a1818731dacccd2e4949065a21f0c36ab38b7615928a47ca4411c13f2",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1798,11 +1798,6 @@
   "apps/web/public/samples/bbbc007-a9-actin.webp": {
     "sha256": "6f7acbcaed618b7de10edcd2a652645ff1b04b79a5e512130f7a46cd55460ca5",
     "source": "https://bbbc.broadinstitute.org/BBBC007 ; BBBC007v1 A9 (A9/A9 p10f.tif), actin image: a display-scaled 264 px picture of one region for the workspace's start screen; processing and attribution in adjacent NOTICE.json",
-    "license": "CC0-1.0"
-  },
-  "apps/web/public/samples/bbbc007-a9-mask.webp": {
-    "sha256": "4698297c1735c96cfa339286730a9a06bb90b61f2909cf0806455a7fa95691ed",
-    "source": "https://bbbc.broadinstitute.org/BBBC007 ; BBBC007v1 A9 (A9/A9 p10d.tif), hand-drawn nuclear outlines, filled: a 264 px picture of one region for the workspace's start screen; processing and attribution in adjacent NOTICE.json",
     "license": "CC0-1.0"
   },
   "docs/images/award-gold.webp": {

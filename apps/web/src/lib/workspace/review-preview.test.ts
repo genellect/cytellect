@@ -71,6 +71,12 @@ describe("stage-one read-only review loader", () => {
     const data = await loadReviewPreview("latest");
     expect(data.fields[0].channels[0]).toMatchObject({id: "dapi", stain: "DAPI", stainSource: "filename"});
   });
+  it("calls a channel without a stain as its file calls it once its role is saved, and does not show a stain taken away again", async () => {
+    fixtures["/v1/workspaces/latest/region-fields"] = [{...registered, image_info: {...registered.image_info,
+      channels: [{channel_id: "c1", label: "AF647", stain: null, identity_source: "unresolved"}, {channel_id: "c2", label: "DAPI", stain: "DAPI", identity_source: "ome_metadata"}]}}];
+    fixtures["/v1/workspaces/latest/channel-assignments"] = {version: 2, assignments: [{channel_id: "c1", stain: null, role: "measure"}, {channel_id: "c2", stain: null, role: "measure"}]};
+    expect((await loadReviewPreview("latest")).fields[0].channels.map(({label}) => label)).toEqual(["AF647", "c2"]);
+  });
   it("retains the field with explicit failures and applies only persisted channel assignments", async () => {
     fixtures["/v1/workspaces/latest/channel-assignments"] = {version: 2, assignments: [{channel_id: "c4", stain: "GFP", role: "measure"}]};
     (fixtures["/v1/revisions/n1/region-result?field_id=f1"] as {masks: unknown}).masks = null;

@@ -13,10 +13,10 @@ import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortS
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
 import {comparisonPollDelay} from "@/lib/workspace/api-adapter";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
-import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
+import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity,withReading} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
-import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
+import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,regionsAtLimit,resultAtLimit,atLimitLine,type Saturation,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AutomaticBackground} from "./AutomaticBackground";
@@ -25,7 +25,7 @@ import {automaticBackgrounds,type BackgroundSource} from "./automatic-background
 import {METRIC_HINTS} from "../../../lib/showcase/terms";
 import {DiscussionPanel} from "./DiscussionPanel";
 import {showcaseNotices,type RecordedStatistic,type ShowcaseDataset} from "@/lib/showcase";
-import {SATURATED_REASON,automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,withheldCodes,type ResultCondition,type SavedResultLike} from "./result-choice";
+import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,withheldCodes,type ResultCondition,type SavedResultLike} from "./result-choice";
 import {declarations as statisticsDeclarations,remainingWork,requestedRuns,type RemainingWork} from "./statistics-readiness";
 import {RunChoice,runsName} from "./RunChoice";
 import {fieldsText,resultAcquisition,runDatesText,withheldText,type ResultAcquisition} from "@/lib/workspace/acquisition";
@@ -90,6 +90,9 @@ export interface ConnectedResultsProps {
   onStatistics?:()=>void;
   /** The recorded stain name of a channel (「5-EU」), for the name of a measure. */
   stainName?:(channelId:string)=>string;
+  /** What of the reading of images changes their brightness (「Z 14 枚の合計」), for the name of a measure of it: of these
+   * images, or of all that are analysed. Null also for images that are not there any more. */
+  reading?:(fieldIds?:readonly string[])=>string|null;
   /** What the nucleoli of the next measurement are detected from (「Hoechst の暗い部分」), said before they are measured. */
   nucleolarBasis?:string;
   /** In the demo, the statistics its tour recorded for the scene; null elsewhere (every choice can be calculated). */
@@ -102,7 +105,7 @@ interface SavedSource {field_id:string;region_set?:{region_set_id:string};metada
 interface SavedChannel {channel_id:string;label?:string;stain?:string|null}
 interface SavedRegion {region_set_id?:string;label?:string}
 interface SavedSelection {metric?:string;channel_id?:string|null;source?:string;region_set_id?:string}
-interface ResultPayload {acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;images_missing?:boolean;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
+interface ResultPayload {acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{saturation?:Saturation[];channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;images_missing?:boolean;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
 type MissingSummary=components["schemas"]["CompartmentMissingSummary"];
 /** A form the saved result supports (common-statistics figure 2.0.0), as the analysis package lists it (FQ-02). */
 interface FigureForm {id:string;kind:RenderPlot["kind"];observations?:Observations}
@@ -167,7 +170,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -287,16 +290,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const pairs=conditions.flatMap((a,index)=>conditions.slice(index+1).map(b=>declared&&new Set([a,b,declared.control,declared.treatment]).size===2?declared.contrasts[0]:[a,b]));
   const channels=[...new Set(sources.flatMap(source=>source.result.rows.map(row=>row.channel_id)))];
   // Only choices the calculation accepts are offered: an association needs two different region measurements.
-  // Groups with saturated brightness are not analysed. With a GFP filter the analysed nuclei are not
-  // known here, so the API decides.
-  const saturatedIn=(value:string,stain:string|null)=>gfp||channelGate?new Set<string>():saturatedGroups(sources,fields,value,stain);
-  const saturatedSet=saturatedIn(metric,channel),saturatedKey=[...saturatedSet].sort().join("\n");
-  const unsaturatedPair=(pair:string[])=>pair.every(value=>!saturatedSet.has(value));
-  const saturated=saturatedSet.size>0&&!pairs.some(unsaturatedPair);
-  // The horizontal axis needs a stain for brightness; one without saturated pixels is offered first.
-  const xStain=channels.find(value=>value===xChannel&&!saturatedIn("mean",value).size)??channels.find(value=>!saturatedIn("mean",value).size)??null;
+  // The horizontal axis needs a stain for brightness.
+  const xStain=channels.find(value=>value===xChannel)??channels[0]??null;
   const xAxes=associationAxes(metric,channel,xStain).filter(value=>value.startsWith("area_")||!!xStain);
-  const canAssociate=associationSupported({regionSet,metric,channel,gfp,channelGate})&&!saturatedSet.size&&xAxes.length>0;
+  const canAssociate=associationSupported({regionSet,metric,channel,gfp,channelGate})&&xAxes.length>0;
   // How the runs were prepared (E-05): only separate runs are tested; any other answer, or none, is described.
   const runs=requestedRuns({demo,experiment,typedRuns}),chosenRuns=runs==="not_stated"?null:runs??null;
   // The recorded demo keeps the wording of its recording.
@@ -309,13 +306,6 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const comparable=conditions.length>=2&&(demo||Object.entries(fields).every(([id,value])=>(channelGate?.control_field_ids??[]).includes(id)||!!value.condition?.trim()&&!!value.experimental_unit?.trim()));
   const measureKey=JSON.stringify([regionSet,metric,channel]);
   const [switched,setSwitched]=useState<{reason:string;key:string}|null>(null);
-  useEffect(()=>{
-    // An analysis can change twice (相関 → 分布 → 群間比較): the view goes to the last one and says the first reason.
-    let next=operation,reason="";
-    for(let step=0;step<3;step++){const change=automaticOperation({operation:next,comparable,canAssociate:canAssociate&&!unconfirmed,saturated,saturatedAny:saturatedSet.size>0,descriptive:descriptiveSupported(metric)});
-      if(!change)break;next=change.operation;reason||=change.reason;}
-    if(next===operation)return;setOperation(next);setSwitched(reason?{reason,key:measureKey}:null);},[operation,comparable,canAssociate,unconfirmed,saturated,metric]);// eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(()=>{if(saturatedKey&&contrasts.some(pair=>!unsaturatedPair(pair)))setContrasts(previous=>previous.filter(unsaturatedPair));},[saturatedKey,contrasts]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{if(xAxes.length&&!xAxes.includes(xMetric))setXMetric(xAxes[0]);},[xAxes.join(),xMetric]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{if(xStain!==xChannel)setXChannel(xStain);},[xStain,xChannel]);
   // Fields included in the comparison without an adopted measurement of this region (画像's work, not done yet).
@@ -642,6 +632,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const currentInputs=currentSources.map((source,index)=>({...source,excluded:excludedRegions(sources[index].result.exclusions,source.field),assignment:fieldAssignment(fields[sources[index].field]),pixelSize:pixelSizeOf(source.field)}));
   const outdatedOpening=!!saved?.historical&&openedLatest.current===saved.job&&(changedSources(resultSourceFields(saved.result),currentInputs)||changedInputs(saved.operation,saved.result,currentInputs,contrasts));
   const pending=resultMode&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod,testWithheld(saved.result)))||(!!shownCondition&&conditionKey(shownCondition)!==choiceKey));
+  // Regions whose brightness was cut off are counted beside the choice (F9): those that the shown result analysed, as the service says;
+  // before there is one, those of the measured fields. With a filter of the nuclei it is not known here which they will be.
+  const analysedAtLimit=!pending&&saved?resultAtLimit(saved.result.selection?.saturation):[];
+  const limitLine=atLimitLine(analysedAtLimit.length?analysedAtLimit:gfp||channelGate?[]:regionsAtLimit(sources,fields,metric,channel),regionNames[regionSet]??"領域");
   // The comparison on screen, as an answer about the figure must name it (#347); none while another choice is pending.
   const compared=!demo&&saved?.operation==="comparison"&&!stale&&!outdatedOpening&&!condition.filter&&!condition.stratum&&shownCondition&&conditionKey(shownCondition)===choiceKey?requestedMetric(metric,regionSet as ReviewTarget,channel):null;
   const comparedKey=JSON.stringify(compared),reportCompared=useEffectEvent((value:RequestedMetric|null)=>onCompared?.(value));
@@ -649,7 +643,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const answers=(entry:Saved)=>entry.historical?sameMethod(entry.operation,entry.result.spec,chosenMethod,testWithheld(entry.result)):(entry.identity===identity&&entry.requestIdentity===requestIdentity&&!(design.inference===false&&tested(entry))&&!described(entry));
   const available=savedFor(history.filter(answers),condition,currentInputs,contrasts);
   const stainOf=(id:string|null)=>id?stainName(id):null;
-  const choiceLabel=measureLabel(metric,regionSet,stainOf(condition.channel));
+  /** The name of a measure; one of brightness also says how the images were read. */
+  const named=(name:string,id:string,fieldIds?:readonly string[])=>metricUsesChannel(id)?withReading(name,reading?.(fieldIds)):name;
+  const choiceLabel=named(measureLabel(metric,regionSet,stainOf(condition.channel)),metric);
+  const savedLabel=(result:ResultPayload,id:string,name=resultMetricLabel(result,id,stainName))=>named(name,id,resultSources(result).map(source=>source.field_id));
   // In the demo, only what the tour recorded can be shown; elsewhere anything can be calculated.
   // The saved figures グラフ offers are the ones the side panel can show (SR-04): a design of two or more groups has no
   // distribution (decision 15), and a figure of another nucleus filter is chosen with that filter.
@@ -659,6 +656,15 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     &&(nucleusPositivity(value.metric)?item.positivity===value.channel:!metricUsesChannel(value.metric)||item.channel===value.channel)
     &&recordedGateMatches(item.gate,value.filter)&&(value.operation!=="association"||(!!item.x&&item.x.metric===value.x?.metric&&item.x.channel===value.x?.channel)));
   const recordedOperation=(value:ResultOperation)=>recordedChoice({...condition,operation:value});
+  // The demo recorded no comparison of a stain with regions at the highest brightness, while those were refused: until it is recorded anew,
+  // it shows what it has.
+  const describedOnly=demo&&!recordedOperation("comparison")&&recordedOperation("distribution");
+  useEffect(()=>{
+    // An analysis can change twice (相関 → 分布 → 群間比較): the view goes to the last one and says the first reason.
+    let next=operation,reason="";
+    for(let step=0;step<3;step++){const change=describedOnly&&next==="comparison"?{operation:"distribution" as const,reason:""}:automaticOperation({operation:next,comparable:comparable&&!describedOnly,canAssociate:canAssociate&&!unconfirmed,descriptive:descriptiveSupported(metric)});
+      if(!change)break;next=change.operation;reason||=change.reason;}
+    if(next===operation)return;setOperation(next);setSwitched(reason?{reason,key:measureKey}:null);},[operation,comparable,canAssociate,unconfirmed,describedOnly,metric]);// eslint-disable-line react-hooks/exhaustive-deps
   // The current condition, read when a calculation ends: a result calculated for an earlier choice is kept, not shown.
   const choiceNow=useRef(choiceKey);
   useLayoutEffect(()=>{choiceNow.current=choiceKey;});
@@ -754,7 +760,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
           :"計算には層の選択が必要です。選んだ層の 2 群を比較し、層の統合・層間の比較はしません。"}{strata.length>1?` 宣言した層：${strata.length}。層ごとに検定し、層の数に対する多重性の補正はしません。`:""}</p>
         {!!unstratified&&<p role="alert">層が決まっていない視野：{unstratified} 件。計算には、「実験」での層の割り当てか、理由を付けた除外が必要です。</p>}
       </div>}
-      <p className={styles.current}>{mode==="figure"&&saved?(saved.historical?resultMetricLabel(saved.result,shownMetric,stainName):measureLabel(shownMetric,shownTarget,stainOf(shownChannel))):choiceLabel}{roleMark(shownRole)}</p>
+      <p className={styles.current}>{mode==="figure"&&saved?savedLabel(saved.result,shownMetric,saved.historical?undefined:measureLabel(shownMetric,shownTarget,stainOf(shownChannel))):choiceLabel}{roleMark(shownRole)}</p>
       {positivityMissing&&<p role="status">陽性核数・陽性率には核の分類が必要です。「画像」で色分けを「陽性・陰性」にし、染色を選んで分類してください。</p>}
       {channelGate&&<div><p>{currentGate?`${channelGateName(currentGate.result)}の分類記録：確認済み。` :"集計対象・実験情報の変更後は、分類記録の確認が必要です。"}</p>
         <button type="button" disabled={disabled||!!busy||!sources.length||!!missing||!ledgerReady} onClick={()=>void classifyForResults()}>現在の実験情報で再分類</button>
@@ -767,9 +773,9 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {invalidSaved&&<button disabled={!!busy||disabled} onClick={()=>void repairUnsupported().catch(cause=>setError(fail(cause)))}>未対応の相関案を解除</button>}
         {unsupportedAxes&&<p role="alert">保存した相関案の横軸と縦軸の測定領域が一致していません。同じ領域を指定して解析案を作り直してください。</p>}
         {proposals.length>1&&<label>AIの解析案<select value={proposedIndex} disabled={!!busy} onChange={event=>selectProposal(Number(event.target.value))}>{proposals.map((value,index)=><option key={index} value={index}>{index+1} · {value.kind==="association"?"相関":value.kind==="comparison"?"群間比較":"分布"}</option>)}</select></label>}
-        <label>解析<select value={operation} disabled={!!busy} onChange={event=>{compareWanted.current=false;setSwitched(null);setOperation(event.target.value as ResultOperation);}}>{(!comparable||saturated)&&<option value="distribution" disabled={!descriptiveSupported(metric)||!recordedOperation("distribution")}>{descriptiveSupported(metric)?"分布":"分布（この指標は群間比較のみ）"}</option>}<option value="comparison" disabled={saturated||!recordedOperation("comparison")}>{saturated?"群間比較（飽和画素を含む）":"群間比較"}</option><option value="association" disabled={!canAssociate||unconfirmed||!recordedOperation("association")}>{unconfirmed?"相関（独立性：未確認）":canAssociate?"相関":saturatedSet.size?"相関（飽和画素を含む）":"相関（面積・輝度のみ）"}</option></select></label>
+        <label>解析<select value={operation} disabled={!!busy} onChange={event=>{compareWanted.current=false;setSwitched(null);setOperation(event.target.value as ResultOperation);}}>{(!comparable||describedOnly)&&<option value="distribution" disabled={!descriptiveSupported(metric)||!recordedOperation("distribution")}>{descriptiveSupported(metric)?"分布":"分布（この指標は群間比較のみ）"}</option>}<option value="comparison" disabled={!recordedOperation("comparison")}>群間比較</option><option value="association" disabled={!canAssociate||unconfirmed||!recordedOperation("association")}>{unconfirmed?"相関（独立性：未確認）":canAssociate?"相関":"相関（面積・輝度のみ）"}</option></select></label>
         {/* Also when it opened this way (nothing was switched then), the reason is said (#326). */}
-        {(switched?.key===measureKey||operation==="distribution"&&comparable&&saturated)&&<p className={styles.switched} role="status">{switched?.key===measureKey?switched.reason:SATURATED_REASON}</p>}
+        {switched?.key===measureKey&&<p className={styles.switched} role="status">{switched.reason}</p>}{limitLine&&<p className={styles.switched}>{limitLine}</p>}
         {operation!=="distribution"&&<>
           <div className={styles.row}>{demo&&operation==="comparison"&&(unconfirmed||exploratory)?<div className={styles.methodNone}><label>方法<select value="none" disabled><option value="none">記述統計</option></select></label><details><summary>検定の条件</summary><p>{exploratory?"検定には、陰性対照に基づくしきい値が必要です。":"検定には、実験回の独立性の確認が必要です。"}</p></details></div>
             :(demo||testable)&&<label>方法<select value={rank?"rank":"parametric"} onChange={event=>setRank(event.target.value==="rank")}><option value="parametric">{operation==="association"?"Pearson":"t 検定 / Welch ANOVA"}</option><option value="rank">{operation==="association"?"Spearman":"順位に基づく検定"}</option></select></label>}{operation==="comparison"&&<label>対応<select value={paired?"paired":"independent"} disabled={demo} onChange={event=>setPaired(event.target.value==="paired")}><option value="independent">対応なし</option><option value="paired">対応あり</option></select></label>}</div>
@@ -778,7 +784,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
           {declared?<p className={styles.designLine}><span>実験回 {experiment?.runs?.length??0}</span><span>{paired?"対応あり":"対応なし"}</span>{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験 ↗</button>}</p>:<>
           <label>実験単位（任意）<input value={unit} maxLength={200} placeholder="例：別の日に調製した培養" onChange={event=>setUnit(event.target.value)}/></label>
           {paired&&operation==="comparison"&&<label>対応の根拠（任意）<input value={pairing} maxLength={200} placeholder="例：同じ実験回の対照と処理" onChange={event=>setPairing(event.target.value)}/></label>}</>}
-          {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo||!unsaturatedPair(pair)} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}${demo||experiment?.control_group_id?"（処理 − 対照）":""}`:pair.join(" / ")}{unsaturatedPair(pair)?"":"（飽和画素を含む）"}</label>):<p>{experiment&&unmeasured.length>0?"測定のあとに選べます。":"実験情報に群名を入力してください。"}</p>}</fieldset>}
+          {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}${demo||experiment?.control_group_id?"（処理 − 対照）":""}`:pair.join(" / ")}</label>):<p>{experiment&&unmeasured.length>0?"測定のあとに選べます。":"実験情報に群名を入力してください。"}</p>}</fieldset>}
           {/* The one question left (E-05): only the researcher knows it, and only the p value depends on it. */}
           {noTest?<p role="status" className={styles.figureHint} data-no-test="">{noTest}</p>:!demo&&!exploratory&&(conditions.length>0)&&<RunChoice name={runsName(runNames)} value={chosenRuns} disabled={!!busy||disabled} onChange={chooseRuns}
             dates={runDatesText(runNames.map(label=>({label,dates:sources.filter(source=>runOf(source.field)===label).map(source=>source.metadata.acquisition_date||byField.get(source.field)?.acquiredOn)})))}
@@ -847,7 +853,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {mode==="statistics"?<div className={styles.resultGrid} data-figure-first={!demo||undefined} data-wide={saved.plot.width_inches>2*saved.plot.height_inches||undefined} data-columns={(!!saved.result.estimates||saved.operation==="distribution"&&!!experiment)&&svgFiles.length>0?2:1}>
           <div>
             {recorded.length>1&&savedChips}
-            {mode==="statistics"&&saved.result.estimates&&<ResultSummaryCard estimates={saved.result.estimates} comparison={(saved.result.comparisons?.[0]??{}) as SavedComparison} metricLabel={resultMetricLabel(saved.result,saved.result.estimates.metric,stainName)} unit={unitLabel(saved.result.unit)} warnings={saved.result.warnings||[]} onEditExperiment={onEditExperiment} untested={untestedReason(saved)} acquisition={acquisitionText(saved)}
+            {mode==="statistics"&&saved.result.estimates&&<ResultSummaryCard estimates={saved.result.estimates} comparison={(saved.result.comparisons?.[0]??{}) as SavedComparison} metricLabel={savedLabel(saved.result,saved.result.estimates.metric)} unit={unitLabel(saved.result.unit)} warnings={saved.result.warnings||[]} onEditExperiment={onEditExperiment} untested={untestedReason(saved)} acquisition={acquisitionText(saved)}
           reported={showcaseDataset?.reported??null} missingImages={shownMissingImages}
           counts={breakdown(Array.isArray(saved.result.counts)?saved.result.counts as CountRow[]:[],saved.result.source_field_ledger??[],saved.result.spec?.selection?.source==="field-summary"?null:saved.target==="nuclei"||saved.target==="nucleoplasm"?"核":saved.target==="nucleoli"?"核小体":"領域",
             saved.result.compartment_missing?{rows:saved.result.compartment_missing.rows,perNucleus:saved.result.spec?.selection?.source==="compartment-summary"}:null)}
@@ -855,8 +861,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
             {saved.result.estimates&&backgroundNote}
             {/* The discussion is a separate, AI-made (or demo example) frame under the computed result (AC-01). */}
             {/* The discussion belongs to the shown result, also a saved one (AC-06, AC-08). */}{mode==="statistics"&&saved.result.estimates&&<DiscussionPanel key={saved.job} adapter={adapter} job={saved.job} demo={demo} workspace={workspace} goal={goal}
-              summary={shownSummary(saved.result.estimates,(saved.result.comparisons?.[0]??{}) as SavedComparison,resultMetricLabel(saved.result,saved.result.estimates.metric,stainName),unitLabel(saved.result.unit),saved.result.warnings||[],saved.result.compartment_missing??null,untestedReason(saved))}/>}
-            {mode==="statistics"&&saved.operation==="distribution"&&experiment&&<RunMedians onEditExperiment={demo?onEditExperiment:undefined} asked={demo} design={experiment} fraction={savedFraction} summary={saved.result.field_summary??[]} metricLabel={resultMetricLabel(saved.result,saved.result.metric||"",stainName)} unit={unitLabel(saved.result.unit)} reported={showcaseDataset?.reported??null} missing={saved.result.compartment_missing??null}/>}
+              summary={shownSummary(saved.result.estimates,(saved.result.comparisons?.[0]??{}) as SavedComparison,savedLabel(saved.result,saved.result.estimates.metric),unitLabel(saved.result.unit),saved.result.warnings||[],saved.result.compartment_missing??null,untestedReason(saved))}/>}
+            {mode==="statistics"&&saved.operation==="distribution"&&experiment&&<RunMedians onEditExperiment={demo?onEditExperiment:undefined} asked={demo} design={experiment} fraction={savedFraction} summary={saved.result.field_summary??[]} metricLabel={savedLabel(saved.result,saved.result.metric||"")} unit={unitLabel(saved.result.unit)} reported={showcaseDataset?.reported??null} missing={saved.result.compartment_missing??null}/>}
             {!saved.result.estimates&&<AcquisitionFacts value={acquisitionText(saved)}/>}
             {!saved.result.estimates&&backgroundNote}
             {/* Without a summary card the denominators still stand beside the result (Q-05). */}

@@ -139,25 +139,33 @@ fields = Table(
     Column("display_name", String),
     # The place among the workspace's images, in the order they were registered (next_position).
     Column("position", Integer),
-    # The import that made it (imports.py), how it was read and the name of its picture there, and what that is made of: the files
-    # that hold it, with its number in each of them (importing.py).
+    # The import that made it (imports.py), how it was read and the name of its picture there, the form of its files, the first of
+    # them, and what the picture is: the files that hold it, and all that a later reading needs to know of it (import_seen.py).
     Column("import_id", String, index=True),
     Column("import_key", String),
+    Column("import_form", String),
+    Column("import_path", String),
     Column("made_of", JSON),
     Index("uq_fields_workspace_client_upload_id", "workspace_id", "client_upload_id", unique=True),
 )
 # Fields that others took the place of when their files were read in another way. In a table of their own, so that no list
-# of a workspace's fields can count a picture twice; results that were saved with them still find them (Store.field).
+# of a workspace's fields can count a picture twice; results that were saved with them still find them (Store.field). A field that
+# is wanted again comes back from here, with what was said of it when it left (replacement.said_of).
 replaced_fields = Table(
     "replaced_fields",
     meta,
-    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns),
+    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns if column.name != "storage"),
     Column("replaced_by", String),
-    Index("ix_replaced_fields_import_id", "import_id"),
+    Column("replaced_at", Float),
+    Column("said", JSON),
+    # Of the Web service: which objects are its files.
+    Column("storage", JSON(none_as_null=True)),
+    Index("ix_replaced_fields_workspace_id", "workspace_id"),
 )
 # The files that a researcher chose together, and what was read from them. A job of kind "import" does the reading; its
 # `revision_id` is the import. `revised` counts what was asked for (the first reading, more files, another way to read): a
-# reading that ends finds there whether more was asked meanwhile.
+# reading that ends finds there whether more was asked meanwhile. `listed` counts the changes of the list of files, `version`
+# those of the plan and of the pictures that are used: whoever changes one of these says which one it has seen.
 imports = Table(
     "imports",
     meta,
@@ -171,10 +179,14 @@ imports = Table(
     Column("choices", JSON, nullable=False),
     Column("receiving", Boolean, default=True, nullable=False),
     Column("revised", Integer, default=0, nullable=False),
+    Column("listed", Integer, default=0, nullable=False),
+    Column("version", Integer, default=0, nullable=False),
     Column("progress", JSON, nullable=False),
     Column("found", JSON, nullable=False),
     # What was seen in each set of its files, so that they are not opened again to decide about them.
     Column("seen", JSON, nullable=False),
+    # Of the Web service: which object is which of the files, by its place in the list above.
+    Column("storage", JSON(none_as_null=True)),
     Index("uq_imports_client_id", "workspace_id", "client_import_id", unique=True),
 )
 revisions = Table(

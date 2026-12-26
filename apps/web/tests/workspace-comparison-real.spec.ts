@@ -23,7 +23,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
       "store=Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl'));wid=sys.argv[1];w=store.one(workspaces,id=wid)",
       "assert w and not w['deleted']; fs=store.rows(fields,workspace_id=wid);assert len(fs)==4",
       "hashes=lambda files: sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in files)",
-      "assert hashes(store.safe_path('workspaces',wid,'fields').glob('*/*.tif'))==hashes(Path(sys.argv[2]).glob('*.tif'))",
+      "assert sorted(source['sha256'] for f in fs for source in f['image_info']['reading']['sources'])==hashes(Path(sys.argv[2]).glob('*.tif'))",
       "token=secrets.token_urlsafe(32)", "with store.transaction() as conn: conn.execute(sessions.insert().values(digest=digest(token),owner=w['owner'],expires=time.time()+1800,revoked=False))", "print(token)"
     ].join("\n"), resume, path.join(output, "inputs")], {encoding: "utf8", env: process.env, stdio: ["ignore", "pipe", "ignore"]}).trim();
     await page.context().addCookies([{name: "cytellect_dev", value: session, url: api, httpOnly: true, sameSite: "Strict"}]);
@@ -34,8 +34,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   if (!resume) {
     await expect(page.getByTestId("file-input")).toBeEnabled();
     await page.getByTestId("file-input").setInputFiles(files);
-    // Unpaired groups with typed independent units: registered without a form, groups are entered in statistics.
-    await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+    // Unpaired groups with typed independent units: added without a form, groups are entered in statistics.
     await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/未測定|核の画像を選択/})).toHaveCount(4, {timeout:120000});
     await page.getByRole("region", {name:"核の画像"}).getByRole("button", {name:"c1", exact:true}).click();
     // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).

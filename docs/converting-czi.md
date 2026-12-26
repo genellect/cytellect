@@ -2,6 +2,8 @@
 
 Zeiss の CZI を、Fiji の Bio-Formats で画素値を変えずに TIFF / OME-TIFF へ変換し、Cytellect に登録する手順。
 
+**標準の作業画面では、変換は要らない。** CZI のまま選べる。この手順は、詳細画面（`/legacy`）で使う時と、CZI のままでは画像が出なかった時のためにある。
+
 | 項目 | 内容 |
 |---|---|
 | 対象 | CZI で撮影した画像を Cytellect で解析する研究者 |

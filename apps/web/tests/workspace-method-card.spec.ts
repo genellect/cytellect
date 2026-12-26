@@ -28,7 +28,6 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   page.on("request",request=>{const p=new URL(request.url()).pathname;if(request.method()!=="POST")return;if(p.endsWith("/selection")||p.endsWith("/accept"))selectionWrites.push(p);if(p.endsWith("/runs"))runRequests.push(request.postDataJSON());if(p.endsWith("/proposal-drafts"))paidCalls++;});
   const created=page.waitForResponse(response=>new URL(response.url()).pathname==="/v1/workspaces"&&response.request().method()==="POST");
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer,index)=>({name:`a9_c${index+1}.tif`,mimeType:"image/tiff",buffer})));
-  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
@@ -64,7 +63,7 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   const image=page.getByRole("group",{name:/DNA/}).first();
   const modes=page.getByRole("navigation",{name:"作業の切替"});
   await expect(image).toBeVisible();
-  expect(await image.locator("[data-region]").count()).toBeGreaterThan(0);
+  await expect.poll(()=>image.locator("[data-region]").count()).toBeGreaterThan(0);
   const before=selectionWrites.length;
   await modes.getByRole("button",{name:"統計",exact:true}).click();
   await expect(page.getByRole("region",{name:"測定結果の統計解析"})).toBeVisible();

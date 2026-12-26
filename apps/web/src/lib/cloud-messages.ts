@@ -34,6 +34,7 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   upload_incomplete: "届いていない画像があります。もう一度送ってください。",
   upload_completed: "この画像は登録済みです。",
   upload_body_limit: "送る内容が大きいため、受け付けられません。",
+  disk_full: "いまはファイルを受け付けられません。少し待つと、続けられます。",
 
   worker_interrupted: "解析が途中で止まりました。もう一度実行してください。",
   job_time_limit: "解析が制限時間を超えました。",

@@ -19,7 +19,7 @@ async function load(mode: "cloud" | "local" | "web") {
   vi.stubEnv("NEXT_PUBLIC_CYTELLECT_WEB_MODE", mode);
   return {api: await import("./api"), own: await import("./cloud-messages"), ai: await import("@/components/workspace/AiSettings"),
     progress: await import("./workspace/run-progress"), edits: await import("./workspace/region-edit-refusal"),
-    reasons: await import("./workspace/assistant-reasons"), intake: await import("./workspace/intake-record")};
+    reasons: await import("./workspace/assistant-reasons"), intake: await import("./workspace/intake-reasons")};
 }
 type Edition = Awaited<ReturnType<typeof load>>;
 let cloud: Edition, local: Edition, web: Edition;
@@ -45,7 +45,7 @@ const DETAILS = [{}, {resets_at: "2027-01-01T00:00:00.000Z"}, {resets_at: "not a
 /** Whatever an edition's screens make of a code. */
 function texts({api, edits, reasons, intake}: Edition, code: string) {
   return [api.errorCodeMessage(code), ...DETAILS.flatMap(details => [api.errorMessage(new api.ApiError(code, 400, [], details)), api.aiLimitMessage(code, details) ?? ""]),
-    new edits.FieldFailure(code).message, edits.editRefusal(code), reasons.reasonView(code).text, intake.intakeReason(code), intake.intakeReason(code, false)];
+    new edits.FieldFailure(code).message, edits.editRefusal(code), reasons.reasonView(code).text, intake.refusalReason(code)];
 }
 
 describe("the Web service's texts for a failure", () => {

@@ -7,7 +7,7 @@ import styles from "./connected-workspace.module.css";
 export function NuclearPicker({field,count,total,disabled,onChoose,onNone}:{field:ReviewField;/** The fields with the same channels. */count:number;total:number;disabled:boolean;onChoose:(channel:string)=>void;onNone:()=>void}){
   return <section className={styles.nuclearPicker} aria-label="核の画像">
     <h2>核が写っている画像を選ぶ</h2>
-    {count<total&&<p>{field.label} と同じ染色の {count} 視野</p>}
+    {count<total&&<p>{count===1?field.label:`${field.label} と同じ染色の ${count} 視野`}</p>}
     <div>{field.channels.map(channel=><button key={channel.id} type="button" disabled={disabled} onClick={()=>onChoose(channel.id)}>
       {field.previews[channel.id]?<img src={field.previews[channel.id]} alt=""/>:<span className={styles.pickerWaiting}>読み込み中…</span>}<strong>{channel.stain||channel.label||channel.id}</strong></button>)}</div>
     <button type="button" className={styles.pickerNone} disabled={disabled} onClick={onNone}>核の画像はない</button>
