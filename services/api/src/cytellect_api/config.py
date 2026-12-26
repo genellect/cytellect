@@ -1,6 +1,7 @@
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -87,6 +88,75 @@ def worker_concurrency(value: str, memory_mb: int) -> int:
     return count
 
 
+def is_origin(value: str) -> bool:
+    """The address of a site as a browser writes it in Origin: in small letters, and without the port 443, which https has anyway."""
+    found = re.fullmatch(r"https://(?:[a-z0-9-]+\.)*[a-z0-9-]+(?::([1-9][0-9]{0,4}))?", value)
+    return found is not None and (found[1] is None or (found[1] != "443" and int(found[1]) <= 65535))
+
+
+def is_cloud_database(address: str, environment: str) -> bool:
+    """An address of PostgreSQL by which no connection goes without encryption (`sslmode`). In production the server proves its
+    name as well, to the certificate authorities of the image."""
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    try:
+        url = make_url(address)
+    except (ArgumentError, ValueError):
+        return False
+    mode, authorities = url.query.get("sslmode"), url.query.get("sslrootcert")
+    if environment == "production" and (mode, authorities) != ("verify-full", "/etc/ssl/certs/ca-certificates.crt"):
+        return False
+    return url.drivername == "postgresql+psycopg" and mode in ("require", "verify-ca", "verify-full")
+
+
+# What the Web service (CYTELLECT_RUNTIME=cloud) does not start without, and whether a value fits the environment it runs in.
+# The change that first uses a setting adds its line (docs/drafts/cloud-migration/contracts.md §2).
+CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
+    "CYTELLECT_ENVIRONMENT": lambda value, _: value in ("staging", "production"),
+    "CYTELLECT_APP_ORIGIN": lambda value, _: is_origin(value.rstrip("/")),
+    "CYTELLECT_DATABASE_URL": is_cloud_database,
+    "CYTELLECT_DATA_DIR": lambda value, _: not _inside_checkout(Path(value).resolve()),
+    # In production an analysis stays until someone deletes it, in staging until 30 days after its last use (contracts.md §1.1).
+    "CYTELLECT_WORKSPACE_RETENTION_MODE": lambda value, environment: value == ("manual" if environment == "production" else "ttl"),
+    "CYTELLECT_CODE_REVISION": lambda value, _: re.fullmatch(r"[0-9a-f]{40}", value) is not None,
+}
+
+
+def require_settings(required: dict[str, Callable[[str, str], bool]]) -> None:
+    """Refuses to go on without one of these settings, or with one that does not fit. The error names the setting and not its
+    value, which can be an address or a key."""
+    environment = os.environ.get("CYTELLECT_ENVIRONMENT", "")
+    for name, fits in required.items():
+        value = os.environ.get(name, "")
+        if not value:
+            raise ValueError(f"cloud_setting_missing: {name}")
+        if not fits(value, environment):
+            raise ValueError(f"cloud_setting_invalid: {name}")
+
+
+def check_cloud_settings() -> None:
+    """Requires all that the Web service needs, in the environment that it runs in."""
+    required = CLOUD_REQUIRED
+    if os.environ.get("CYTELLECT_ENVIRONMENT") == "staging":
+        required = {**required, "CYTELLECT_RETENTION_SECONDS": lambda value, _: value == str(30 * 86400)}
+    require_settings(required)
+    for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER"):  # Of the versions that run on one computer.
+        if os.environ.get(name, "").lower() == "true":
+            raise ValueError(f"cloud_setting_invalid: {name}")
+
+
+def runtime_from_env() -> str:
+    """`cloud`, with all that the Web service needs, or `local`. The API and `cytellect cloud …` both ask here. Only the Web
+    service names an environment: where the runtime beside it is missing or misspelt, nothing starts."""
+    runtime = os.environ.get("CYTELLECT_RUNTIME", "")
+    if runtime == "cloud":
+        check_cloud_settings()
+    elif runtime not in ("", "local") or os.environ.get("CYTELLECT_ENVIRONMENT"):
+        raise ValueError(f"cloud_setting_{'invalid' if runtime else 'missing'}: CYTELLECT_RUNTIME")
+    return runtime or "local"
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
@@ -115,13 +185,22 @@ class Settings:
     workspace_retention_mode: str = "ttl"
     # The address of a PostgreSQL database, with its password; without one the Store uses SQLite in data_dir.
     database_url: str = field(default="", repr=False)
+    # `cloud` in the Web service, `local` everywhere else (docs/drafts/cloud-migration/contracts.md §1).
+    runtime: str = "local"
+    # Of the Web service: `staging` or `production`. Few may ask (tests/test_cloud_app.py): both answer alike.
+    environment: str = ""
+    # The Git commit of this code, 40 characters, where whoever built it has named it.
+    code_revision: str = ""
 
     def __post_init__(self):
+        if self.runtime not in {"local", "cloud"}:
+            raise ValueError("cloud_setting_invalid: CYTELLECT_RUNTIME")
         if self.workspace_retention_mode not in {"ttl", "manual"}:
             raise ValueError("workspace_retention_mode_invalid")
         # Manual retention is for a researcher's own PC (Windows launcher or Docker
-        # Desktop on loopback). A hosted service keeps continuous TTL deletion.
-        if (self.workspace_retention_mode == "manual"
+        # Desktop on loopback). A laboratory's own server keeps continuous TTL deletion;
+        # in the Web service the environment decides (CLOUD_REQUIRED).
+        if (self.runtime == "local" and self.workspace_retention_mode == "manual"
                 and urlsplit(self.app_origin).hostname not in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("workspace_retention_manual_requires_loopback")
 
@@ -137,6 +216,7 @@ class Settings:
 
     @classmethod
     def from_env(cls):
+        runtime = runtime_from_env()
         configured = os.environ.get("CYTELLECT_DATA_DIR")
         if not configured:
             raise ValueError("CYTELLECT_DATA_DIR must explicitly name a private runtime volume")
@@ -164,6 +244,9 @@ class Settings:
             discussion_prompt_version=os.environ.get("CYTELLECT_DISCUSSION_PROMPT_VERSION", DISCUSSION_PROMPT_VERSION),
             desktop_owner=os.environ.get("CYTELLECT_DESKTOP_OWNER", "false").lower() == "true",
             database_url=os.environ.get("CYTELLECT_DATABASE_URL", ""),
+            runtime=runtime,
+            environment=os.environ.get("CYTELLECT_ENVIRONMENT", ""),
+            code_revision=os.environ.get("CYTELLECT_CODE_REVISION", ""),
         )
 
 

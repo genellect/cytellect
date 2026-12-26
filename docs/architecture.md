@@ -56,9 +56,20 @@ The tables, the migrations and the code above are the same for both. The PC and 
 | `store.read()` | A transaction | A read-only transaction at REPEATABLE READ |
 | Time of leases | This computer's | The database's, since several machines share it |
 | Migrations | When a `Store` opens | `cytellect cloud migrate`, once per release. A `Store` asks the database nothing when it opens, so the API starts while the database is stopped |
-| Retention policy | In the database and in a marker file beside it | In the database |
+| Retention policy | In the database and in a marker file beside it | In the database, where the migration records that of the environment. Where another one is recorded, the migration fails and changes nothing, and a write is answered 503 `service_read_only`; what is saved can still be read |
 
 `Store.on_lock_wait` is told how long each write transaction waited for the lock. The tests run on both databases ([CONTRIBUTING](../CONTRIBUTING.md#postgresql-で試験する)).
+
+## The API of the Web service
+
+The Web service, which is in preparation, runs the same `create_app` with `CYTELLECT_RUNTIME=cloud`; the default is `local`. Only then does `create_app` import [`cloud/app.py`](../services/api/src/cytellect_api/cloud/app.py), whose `install()` makes the changes below. Measurements, statistics and figures do not know the runtime.
+
+- **Settings.** `cytellect serve` and `cytellect cloud …` go through the same check, `runtime_from_env()` ([`config.py`](../services/api/src/cytellect_api/config.py)). Without a setting that is needed, or with one that does not fit, they end with exit code 2 and one line, `cloud_setting_missing` or `cloud_setting_invalid` and the name of the setting, never its value. `CLOUD_REQUIRED` has the names and the form of each. The PC and Docker versions name no environment: where `CYTELLECT_ENVIRONMENT` is set and the runtime is not `cloud`, nothing starts. The address of the database asks for an encrypted connection; in production the server has to prove its name.
+- **Environment.** `CYTELLECT_ENVIRONMENT` is `staging` or `production`. The two may differ only in what the [contract](drafts/cloud-migration/contracts.md#11-検証環境と本番の違い) (Japanese) lists, so `tests/test_cloud_app.py` lists the places that read it.
+- **Routes.** `REMOVED_ROUTES` are those that the Web service does without: the redemption of an invitation, the end of a session, and the two that add images to the earlier workflow. The API does not start when one of them is not found, since it would stay under another name.
+- **`GET /v1/ready`** says, without a sign-in, whether this version can work with its database now: 200 with the versions of the code and of the schema, or 503 with `database_unreachable`, `schema_outdated`, `retention_policy_missing` or `database_read_only`. It writes nothing to find that out, and answers within 5 seconds when the database does not. A newer schema is ready, so that an earlier version can be put back. `/v1/health` does not ask the database: containers outlive one that stops for a moment.
+- **Every answer** names the request (`X-Request-Id`, as the entry sent it or a new number) and the Git commit of the code (`X-Cytellect-Version`). `REQUEST_ID` holds the number for the log.
+- **Below `/v1/internal/`** the origin is not checked. A ticket or an ID token says who asks there, and no route reads a cookie.
 
 ## Replacement boundaries
 

@@ -22,6 +22,7 @@
  "tests/test_check_public_tree.py": 0.1,
  "tests/test_ci_changes.py": 0.0,
  "tests/test_cloud_account.py": 31.7,
+ "tests/test_cloud_app.py": 9.0,
  "tests/test_cloud_boundary.py": 4.0,
  "tests/test_cloud_measure.py": 16.0,
  "tests/test_common_statistics.py": 14.2,
