@@ -660,7 +660,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **目的** 画像 1 視野を登録する処理を、PC 版の窓口と、保管先から受け取る窓口（W13-3）で共有する。
 
-**いまの動き** 同じ手順が 2 つある。`api/regions.py:167-313` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py:146-232` の `upload_ome`（1 つの OME-TIFF）。どちらも、受信、ハッシュ値、公開画像の確認、同じ依頼の確認、読み取り、上限の確認、DB への登録を、窓口の関数の中で行う。
+**いまの動き** 同じ手順が 2 つある。`api/regions.py` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py` の `upload_ome`（1 つの OME-TIFF）。どちらも、`draft` を開き（K4-3）、受信、ハッシュ値、同じ依頼の確認、読み取り、上限の確認、DB への登録を、同じファイルの `save_region_field` と `save_ome` で行う。
 
 **変えるもの** `api/registration.py`（新規）、`api/regions.py`、`api/region_ome.py`（受信だけを残す）、`tests/test_region_upload_idempotency.py`（差し替える先の名前を `registration.read_region_channel` と `registration.sha256` に変える）、`tests/test_registration.py`（新規）。
 
