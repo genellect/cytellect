@@ -78,6 +78,8 @@ export const RATE = {
   codeEmail: ["code-email", 6, HOUR],
   codeSendDay: ["code-send-day", 10, DAY],
   verifyIp: ["verify-ip", 30, HOUR],
+  /** Sign-ins with Google. A whole institute can stand behind one address. */
+  googleIp: ["google-ip", 120, HOUR],
   requestIp: ["request-ip", 240, HOUR],
   deviceIp: ["device-ip", 10, HOUR],
   adminIp: ["admin-ip", 10, HOUR],

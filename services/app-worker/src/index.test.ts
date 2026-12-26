@@ -5,14 +5,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import example from "../../../fixtures/identity-statement.json";
 import type { Env as RelayEnv } from "../../proposal-worker/src/index";
-import { sqliteDatabase } from "../../proposal-worker/src/test-support";
+import { fakeGoogle, sqliteDatabase, type GoogleAccount } from "../../proposal-worker/src/test-support";
 import { WebSessions } from "../../proposal-worker/src/web-entrypoint";
 import { BODY_LIMIT, route, type SignIn } from "./route";
 
 // The runtime provides this module; it does not exist in Node.
 vi.mock("cloudflare:workers", () => ({ WorkerEntrypoint: class { constructor(readonly ctx: unknown, readonly env: unknown) {} } }));
 
-type Relay = Pick<WebSessions, "code" | "verify" | "me" | "logout" | "identity">;
+type Relay = Pick<WebSessions, "googleStart" | "googleFinish" | "me" | "logout" | "identity">;
 interface Sent extends Pick<RequestInit, "cache" | "redirect"> { url: string; method: string; headers: Headers; body: string | null }
 
 const APP = "https://app.example.org", API = "https://api.example.org", GOOGLE = "https://oauth2.googleapis.com/token";
@@ -22,6 +22,11 @@ const A = "a".repeat(43), B = "B-_9".repeat(10) + "xyz";
 const NAME = "__Host-cytellect-session";
 const written = (value: string) => `${NAME}=${value}; Max-Age=34560000; Path=/; Secure; HttpOnly; SameSite=Strict`;
 const REMOVED = `${NAME}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict`;
+/** A sign-in under way, and the cookie that keeps it. */
+const AT_GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?state=s", ATTEMPT = { state: "s".repeat(43), nonce: "n".repeat(43), verifier: "v".repeat(43) };
+const attempt = (value: string, seconds = 600) => `__Host-cytellect-google=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Lax`;
+const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const underWay = (next = "/") => `${ATTEMPT.state}.${ATTEMPT.nonce}.${ATTEMPT.verifier}.${base64(next)}`, FORGOTTEN = attempt("", 0);
 const BUSY = { status: 503, body: { detail: "busy_try_again" } };
 
 const pair = await crypto.subtle.generateKey(
@@ -62,8 +67,8 @@ async function entry({ api = () => Response.json({ ok: true }), google = (n) => 
     return api(sent.at(-1)!);
   });
   const answers = {
-    code: vi.fn<Relay["code"]>(relay.code ?? (async () => ({ status: 200, body: { state: "code_sent" } }))),
-    verify: vi.fn<Relay["verify"]>(relay.verify ?? (async () => ({ status: 200, body: { state: "allowed" }, session: A }))),
+    googleStart: vi.fn<Relay["googleStart"]>(relay.googleStart ?? (async () => ({ address: AT_GOOGLE, attempt: ATTEMPT }))),
+    googleFinish: vi.fn<Relay["googleFinish"]>(relay.googleFinish ?? (async () => ({ session: A }))),
     me: vi.fn<Relay["me"]>(relay.me ?? (async () => ({ status: 200, body: { state: "allowed" } }))),
     logout: vi.fn<Relay["logout"]>(relay.logout ?? (async () => ({ status: 204, body: {} }))),
     identity: vi.fn<Relay["identity"]>(relay.identity ?? (async (value) => ({ statement: `statement of ${value}`, expires_at: in5Minutes() }))),
@@ -75,6 +80,9 @@ async function entry({ api = () => Response.json({ ok: true }), google = (n) => 
     RELAY: answers, API_ORIGIN: API, GOOGLE_SERVICE_ACCOUNT_KEY: JSON.stringify(ACCOUNT), ...env,
   };
   const ctx = { waitUntil: (work: Promise<unknown>) => { kept.push(work); } };
+  /** The browser comes back from Google. In `query`, S stands for the attempt's own state. */
+  const back = (query = "?state=S&code=c", value: string | null = underWay(), session?: string) => ask(`/v1/auth/web/google/callback${query.replace("state=S", `state=${ATTEMPT.state}`)}`, {
+    headers: { "cf-connecting-ip": "198.51.100.7", cookie: [...(value === null ? [] : [`__Host-cytellect-google=${value}`]), ...(session ? [`${NAME}=${session}`] : [])].join("; ") } });
   const ask = (path: string, init: RequestInit = {}) =>
     worker.fetch(new Request(`${APP}${path}`, init), bindings as Parameters<typeof worker.fetch>[1], ctx);
   /** A request with a person's cookie, as the screens send it. */
@@ -85,7 +93,7 @@ async function entry({ api = () => Response.json({ ok: true }), google = (n) => 
     method: "POST", body: JSON.stringify(body),
     headers: { origin: APP, "x-cytellect-request": "1", "content-type": "application/json", ...(value ? { cookie: `${NAME}=${value}` } : {}), ...headers },
   });
-  return { sent, exchanges, kept, relay: answers, ask, as, post };
+  return { sent, exchanges, kept, relay: answers, ask, as, post, back };
 }
 async function read(response: Response) {
   const text = await response.text();
@@ -457,8 +465,8 @@ describe("a key that cannot be used", () => {
       expect(await read(await t.post("/v1/internal/worker/start", {}, undefined, { authorization: "Bearer v1.a.b" }))).toEqual(BUSY);
       expect([t.sent, t.exchanges, t.relay.identity.mock.calls]).toEqual([[], [], []]);
 
-      expect((await t.post("/v1/auth/web/code", { email: "a@example.org" })).status).toBe(200);
-      expect((await t.post("/v1/auth/web/verify", { email: "a@example.org", code: "123456" })).headers.get("set-cookie")).toBe(written(A));
+      expect((await t.ask("/v1/auth/web/google/start")).headers.get("location")).toBe(AT_GOOGLE);
+      expect((await t.back()).headers.getSetCookie()).toContain(written(A));
       expect((await t.as(A, "/v1/auth/web/me")).status).toBe(200);
       expect((await t.post("/v1/auth/web/logout", {}, A)).status).toBe(204);
       expect(await (await t.ask("/workspace/?id=1")).text()).toBe("file /workspace/");
@@ -468,27 +476,9 @@ describe("a key that cannot be used", () => {
 
 describe("the sign-in", () => {
   it("writes and removes the cookie by the relay's answer, and leaves it alone otherwise", async () => {
-    type Row = [SignIn, { status: number; body: Record<string, unknown>; session?: string } | "no answer", string | null];
-    const pending = { state: "pending_approval", email: "a@example.org" };
+    type Row = ["me" | "logout", { status: number; body: Record<string, unknown> } | "no answer", string | null];
     const refusal = (status: number, detail: string, extra = {}) => ({ status, body: { detail, ...extra } });
     const rows: Row[] = [
-      ["code", { status: 200, body: { state: "code_sent", email: "a@example.org", retry_after_seconds: 60 } }, null],
-      ["code", { status: 200, body: pending }, null],
-      ["code", { status: 200, body: { state: "revoked" } }, null],
-      ["code", refusal(422, "account_email_invalid"), null],
-      ["code", refusal(429, "account_rate_limited", { retry_after_seconds: 60 }), null],
-      ["code", refusal(502, "account_mail_failed"), null],
-      ["code", refusal(503, "account_cloud_unavailable"), null],
-      ["code", "no answer", null],
-      ["verify", { status: 200, body: { state: "allowed" }, session: B }, written(B)],
-      ["verify", { status: 200, body: pending }, null],
-      ["verify", { status: 200, body: { state: "revoked" } }, null],
-      ["verify", refusal(400, "account_code_invalid", { attempts_left: 4 }), null],
-      ["verify", refusal(400, "account_code_expired"), null],
-      ["verify", refusal(400, "account_code_attempts_exhausted"), null],
-      ["verify", refusal(429, "account_rate_limited", { retry_after_seconds: 60 }), null],
-      ["verify", refusal(503, "account_cloud_unavailable"), null],
-      ["verify", "no answer", null],
       // It could arrive after the answer to a sign-in in another tab: it must not bring the previous session back.
       ["me", { status: 200, body: { state: "allowed" } }, null],
       ["me", refusal(401, "session_required"), null],
@@ -509,28 +499,75 @@ describe("the sign-in", () => {
     }
   });
 
+  it("sends the browser to Google, which keeps the attempt and the way back for ten minutes", async () => {
+    const t = await entry();
+    for (const [asked, next] of [["", "/"], ["?next=%2Fworkspace%2F%3Fid%3D1%26a%3D%E6%A0%B8", "/workspace/?id=1&a=核"],
+      ...["https://evil.example", "//evil.example", "/\\evil.example", "/\t/evil.example", "/a b", "/login/", `/${"a".repeat(1000)}`].map((other) => [`?next=${encodeURIComponent(other)}`, "/"])]) {
+      const answer = await t.ask(`/v1/auth/web/google/start${asked}`);
+      expect([asked, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([asked, 302, AT_GOOGLE, [attempt(underWay(next))]]);
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+    }
+    for (const googleStart of [async () => ({ failed: "account_cloud_unavailable" }), async () => { throw new Error("d1"); }]) {
+      const closed = await (await entry({ relay: { googleStart } })).ask("/v1/auth/web/google/start?next=%2Faccount%2F");
+      expect([closed.status, closed.headers.get("location")]).toEqual([302, "/login/?next=%2Faccount%2F#failed=account_cloud_unavailable"]);
+    }
+  });
+
+  it("signs in the browser that began, with a page that leads on", async () => {
+    const t = await entry(), answer = await t.back("?state=S&code=4%2Fcode", underWay("/workspace/?a=\"><script>&b='"));
+    expect(t.relay.googleFinish.mock.calls).toEqual([[{ code: "4/code", nonce: ATTEMPT.nonce, verifier: ATTEMPT.verifier }, { ip: "198.51.100.7" }]]);
+    expect([answer.status, answer.headers.getSetCookie()]).toEqual([200, [written(A), FORGOTTEN]]);
+    const page = await answer.text();
+    // The way back is text of the page, never a part of it.
+    expect(page).toContain('content="0;url=/workspace/?a=&#34;&#62;&#60;script&#62;&#38;b=&#39;"');
+    expect(page).not.toContain("<script");
+    expect([page.includes(A), page.includes("4/code"), answer.headers.get("referrer-policy"), answer.headers.get("cache-control")]).toEqual([false, false, "no-referrer", "no-store"]);
+    expect(answer.headers.get("content-security-policy")).toContain("default-src 'none'");
+  });
+
+  it("signs nobody in for an address that this browser did not ask for", async () => {
+    const t = await entry(), EXPIRED = "/login/?next=%2Faccount%2F#failed=sign_in_expired", OTHER = "o".repeat(43);
+    for (const query of ["", "?code=c", `?state=${OTHER}&code=c`, "?state=&code=c"]) {
+      const answer = await t.back(query, underWay("/account/"));
+      expect([query, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([query, 302, EXPIRED, [FORGOTTEN]]);
+    }
+    // Without the cookie, or with half of one.
+    for (const value of [null, "", ATTEMPT.state, `${ATTEMPT.state}.${ATTEMPT.nonce}`]) {
+      expect([value, (await t.back("?state=S&code=c", value)).headers.get("location")]).toEqual([value, "/login/?next=%2F#failed=sign_in_expired"]);
+    }
+    expect(t.relay.googleFinish).not.toHaveBeenCalled();
+  });
+
+  it("returns to the sign-in with the reason behind a #, and leaves the session as it was", async () => {
+    const reasons: [string, Relay["googleFinish"] | null, string][] = [
+      ["?state=S&error=access_denied", null, "failed=sign_in_cancelled"], ["?state=S&error=server_error", null, "failed=sign_in_failed"], ["?state=S", null, "failed=sign_in_failed"],
+      [`?state=S&code=${"c".repeat(2049)}`, null, "failed=sign_in_failed"],
+      ["?state=S&code=c", async () => ({ unknown: "a+b@example.org" }), "unknown=a%2Bb%40example.org"], ["?state=S&code=c", async () => ({ unknown: "" }), "unknown="],
+      ["?state=S&code=c", async () => ({ failed: "account_rate_limited" }), "failed=account_rate_limited"],
+      ["?state=S&code=c", async () => { throw new Error("d1"); }, "failed=account_cloud_unavailable"],
+    ];
+    for (const [query, googleFinish, reason] of reasons) {
+      const t = await entry({ relay: googleFinish ? { googleFinish } : {} }), answer = await t.back(query, underWay("/a?b"), B);
+      expect([query, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([query, 302, `/login/?next=%2Fa%3Fb#${reason}`, [FORGOTTEN]]);
+      expect([t.relay.googleFinish.mock.calls.length, t.relay.logout.mock.calls]).toEqual([googleFinish ? 1 : 0, []]);
+    }
+  });
+
   it("ends the session the browser had when someone signs in there again", async () => {
-    const verify = vi.fn<Relay["verify"]>(async () => ({ status: 200, body: { state: "allowed" }, session: B }));
-    const signIn = { email: "b@example.org", code: "123456" }, path = "/v1/auth/web/verify";
-    const t = await entry({ relay: { verify } });
+    const t = await entry({ relay: { googleFinish: async () => ({ session: B }) } });
     await t.as(A, "/v1/session");
-    const again = await t.post(path, signIn, A);
-    expect(again.headers.get("set-cookie")).toBe(written(B));
+    expect((await t.back(undefined, undefined, A)).headers.getSetCookie()).toContain(written(B));
     await Promise.all(t.kept);
     expect(t.relay.logout.mock.calls).toEqual([[A]]);
     await t.as(A, "/v1/session");
     expect(t.relay.identity.mock.calls).toEqual([[A], [A]]);
-    // Nothing to end for a new browser, and a wrong code ends nothing.
-    await t.post(path, signIn);
-    verify.mockResolvedValueOnce({ status: 400, body: { detail: "account_code_invalid", attempts_left: 4 } });
-    await t.post(path, signIn, A);
+    await t.back();
     expect(t.relay.logout).toHaveBeenCalledTimes(1);
     // The code is used up and the new session is there: the answer waits for nothing that may fail or take long.
     for (const trouble of [Promise.reject(new Error("d1")), new Promise<never>(() => undefined)]) {
       trouble.catch(() => undefined);
       t.relay.logout.mockReturnValueOnce(trouble);
-      const answer = await t.post(path, signIn, A);
-      expect([answer.status, answer.headers.get("set-cookie")]).toEqual([200, written(B)]);
+      expect((await t.back(undefined, undefined, A)).headers.getSetCookie()).toContain(written(B));
     }
   });
 
@@ -550,33 +587,11 @@ describe("the sign-in", () => {
       ...["null", "https://evil.example", `${APP}.evil.example`, "http://app.example.org"].map((origin) => ({ origin, "x-cytellect-request": "1" })),
     ];
     const refused = { status: 403, body: { detail: "origin_or_csrf_invalid" } };
-    for (const headers of foreign) for (const name of ["code", "verify", "logout"]) {
-      const answer = await t.as(A, `/v1/auth/web/${name}`, { method: "POST", body: "{}", headers });
-      expect([name, headers, await read(answer), answer.headers.get("set-cookie")]).toEqual([name, headers, refused, null]);
+    for (const headers of foreign) {
+      const answer = await t.as(A, "/v1/auth/web/logout", { method: "POST", body: "{}", headers });
+      expect([headers, await read(answer), answer.headers.get("set-cookie")]).toEqual([headers, refused, null]);
     }
-    expect([t.relay.code.mock.calls, t.relay.verify.mock.calls, t.relay.logout.mock.calls]).toEqual([[], [], []]);
-  });
-
-  it("hands the relay the fields and the client's address, from a body of at most 4,096 bytes", async () => {
-    const t = await entry();
-    const addresses = { "cf-connecting-ip": "198.51.100.7", "x-forwarded-for": "192.0.2.1", "x-real-ip": "192.0.2.1" };
-    await t.post("/v1/auth/web/code", { email: ["a"], lab: "研究室 A", ip: "9", session: B }, undefined, addresses);
-    await t.post("/v1/auth/web/verify", { email: "a@example.org", code: 123456, extra: true });
-    expect(t.relay.code.mock.calls).toEqual([[{ email: ["a"], lab: "研究室 A" }, { ip: "198.51.100.7" }]]);
-    expect(t.relay.verify.mock.calls).toEqual([[{ email: "a@example.org", code: 123456 }, { ip: "" }]]);
-
-    const own = { origin: APP, "x-cytellect-request": "1" };
-    const send = (body: BodyInit) => t.ask("/v1/auth/web/code", { method: "POST", body, headers: own, duplex: "half" } as RequestInit);
-    /** `{"email":"é…"}` of that many bytes, two for each é. */
-    const filled = (length: number) => JSON.stringify({ email: "é".repeat((length - 12) / 2) });
-    expect((await send(filled(4096))).status).toBe(200);
-    // A stream has no Content-Length.
-    const endless = new ReadableStream({ pull(controller) { controller.enqueue(new Uint8Array(1000).fill(32)); } });
-    for (const body of [filled(4098), endless]) expect(await read(await send(body))).toEqual({ status: 413, body: { detail: "upload_body_limit" } });
-    for (const body of ["", "{", "null", "[]", "\"a\"", new Uint8Array([255, 254])]) {
-      expect(await read(await send(body))).toEqual({ status: 422, body: { detail: "invalid_request_parameters" } });
-    }
-    expect(t.relay.code).toHaveBeenCalledTimes(2);
+    expect(t.relay.logout).not.toHaveBeenCalled();
   });
 
   it("ends what the entry remembers of a session at logout, also what it is asking for at that moment", async () => {
@@ -669,12 +684,12 @@ describe("route", () => {
       "/", "/workspace/", "/_next/static/chunks/a.js", "/version.json", "/v1x", "/v10/session", "/V1/session", "//v1/session", "/%761/session", "/v1%2fsession",
     ];
     for (const path of files) expect([path, route("GET", path, none)]).toEqual([path, { to: "files" }]);
-    for (const [name, method] of [["code", "POST"], ["verify", "POST"], ["logout", "POST"], ["me", "GET"]]) {
+    for (const [name, method] of [["google/start", "GET"], ["google/callback", "GET"], ["logout", "POST"], ["me", "GET"]]) {
       for (const other of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
         expect([name, other, route(other, `/v1/auth/web/${name}`, none)]).toEqual([name, other, other === method ? { to: "sign-in", name } : NOT_ALLOWED]);
       }
     }
-    for (const path of ["/v1/auth", "/v1/auth/web", "/v1/auth/code", "/v1/auth/status", "/v1/auth/web/identity", "/v1/auth/web/me.json", "/v1/auth/web/constructor"]) {
+    for (const path of ["/v1/auth", "/v1/auth/web", "/v1/auth/web/code", "/v1/auth/web/verify", "/v1/auth/web/google", "/v1/auth/code", "/v1/auth/status", "/v1/auth/web/identity", "/v1/auth/web/me.json", "/v1/auth/web/constructor"]) {
       expect([path, route("GET", path, none)]).toEqual([path, NOT_FOUND]);
     }
     expect(route("GET", "/v1/ready", none)).toEqual({ to: "ready" });
@@ -732,7 +747,7 @@ describe("route", () => {
     expect(BODY_LIMIT).toBe(33_554_432);
     const length = (value: string) => new Headers({ "content-length": value, authorization: "Bearer v1.a.b" });
     const TOO_LARGE = { to: "refuse", status: 413, detail: "upload_body_limit" };
-    for (const path of ["/v1/workspaces", "/v1/internal/worker/start", "/v1/auth/web/code"]) {
+    for (const path of ["/v1/workspaces", "/v1/internal/worker/start", "/v1/auth/web/logout"]) {
       expect(route("POST", path, length(String(BODY_LIMIT)))).not.toMatchObject({ to: "refuse" });
       for (const value of [String(BODY_LIMIT + 1), "1e99", "many"]) expect([path, value, route("POST", path, length(value))]).toEqual([path, value, TOO_LARGE]);
     }
@@ -740,45 +755,41 @@ describe("route", () => {
 });
 
 describe("with the relay's own entrypoint", () => {
-  it("a code opens the API with a statement signed by the relay, until the logout", async () => {
+  it("a Google account opens the API with a statement signed by the relay, until the logout", async () => {
     vi.useRealTimers();
-    const LAB = "11111111-1111-4111-8111-111111111111";
-    const OWNER = "owner@example.org", USER = "researcher@example.org", STRANGER = "new.person@example.org", CODE = /\d{6}/;
+    const LAB = "11111111-1111-4111-8111-111111111111", USER = "researcher@gmail.com", STRANGER = "new.person@gmail.com";
     const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
     const { kty, crv, x, d } = await crypto.subtle.exportKey("jwk", keys.privateKey);
-    const db = await sqliteDatabase();
+    const db = await sqliteDatabase(), google = await fakeGoogle();
     const run = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values).run();
     await run("INSERT INTO users (email, state, created_at) VALUES (?, 'pending', 1)", USER);
     await run("INSERT INTO labs (id, name, created_at) VALUES (?, '研究室 A', 1)", LAB);
     await run("INSERT INTO lab_members (lab_id, user_id, role, joined_at) SELECT ?, id, 'admin', 1 FROM users WHERE email = ?", LAB, USER);
     const settings: RelayEnv = {
-      DB: db, OWNER_EMAIL: OWNER, ADMIN_SIGNING_KEY: "s".repeat(48), RESEND_API_KEY: "re_test", MAIL_FROM: "Cytellect <noreply@mail.example.org>",
+      DB: db, OWNER_EMAIL: "owner@example.org", ADMIN_SIGNING_KEY: "s".repeat(48), ...google.env,
       WEB_ENVIRONMENT: "staging", IDENTITY_SIGNING_KEY: JSON.stringify({ kty, crv, kid: "test-1", x, d }),
     };
-    const relay = new WebSessions({ waitUntil() {} }, settings), mails: { to: string[]; text: string }[] = [];
-    const names = ["code", "verify", "me", "logout", "identity"] as const;
+    const relay = new WebSessions({ waitUntil() {} }, settings);
+    const names = ["googleStart", "googleFinish", "me", "logout", "identity"] as const;
     const t = await entry({ relay: Object.fromEntries(names.map((name) => [name, relay[name].bind(relay)])) });
     const network = globalThis.fetch;
-    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      if (url !== "https://api.resend.com/emails") return network(url, init);
-      mails.push(JSON.parse(init.body as string)); return new Response("{}");
-    });
-    /** The answer to the browser, and what it does to the cookie. */
-    const send = async (name: "code" | "verify" | "logout", body: unknown, value?: string) => {
-      const answer = await t.post(`/v1/auth/web/${name}`, body, value, { "cf-connecting-ip": "198.51.100.7" });
-      return { ...await read(answer), cookie: answer.headers.get("set-cookie") };
+    // The entry asks the same address for the token of Cloud Run.
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) =>
+      url.endsWith("/certs") || (url === GOOGLE && String(init.body).includes("authorization_code")) ? google.fetch(url, init) : network(url, init));
+    /** Through the button to Google and back, in one browser. */
+    const signIn = async (account: GoogleAccount) => {
+      const start = await t.ask("/v1/auth/web/google/start?next=%2Fworkspace%2F"), address = start.headers.get("location")!;
+      const query = new URLSearchParams({ state: new URL(address).searchParams.get("state")!, code: google.choose(address, account), scope: "openid email" });
+      return t.ask(`/v1/auth/web/google/callback?${query}`, { headers: { cookie: start.headers.get("set-cookie")!.split(";")[0] } });
     };
 
-    // A code goes to members only, and none of these answers brings a cookie.
-    expect(await send("code", { email: STRANGER, lab: "研究室 B" })).toEqual({ status: 200, body: { state: "pending_approval", email: STRANGER }, cookie: null });
-    expect(await send("code", { email: USER })).toEqual({ status: 200, body: { state: "code_sent", email: USER, retry_after_seconds: 60 }, cookie: null });
-    expect(mails.map((mail) => mail.to)).toEqual([[OWNER], [USER]]);
-    const [code] = CODE.exec(mails[1].text)!, wrong = code === "123456" ? "654321" : "123456";
-    expect(await send("verify", { email: USER, code: wrong })).toEqual({ status: 400, body: { detail: "account_code_invalid", attempts_left: 4 }, cookie: null });
+    const refused = await signIn({ sub: "2", email: STRANGER });
+    expect([refused.headers.get("location"), refused.headers.getSetCookie()]).toEqual([`/login/?next=%2Fworkspace%2F#unknown=${encodeURIComponent(STRANGER)}`, [FORGOTTEN]]);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM users").bind().first<{ n: number }>())!.n).toBe(1);
 
-    const verified = await send("verify", { email: USER, code }), [value] = /[\w-]{43}/.exec(verified.cookie!)!;
+    const answer = await signIn({ sub: "1", email: USER }), [written1] = answer.headers.getSetCookie(), [value] = /[\w-]{43}/.exec(written1)!;
+    expect([answer.status, written1, (await answer.text()).includes('content="0;url=/workspace/"')]).toEqual([200, written(value), true]);
     const person = { state: "allowed", user: expect.stringMatching(/^[0-9a-f-]{36}$/), email: USER, role: "admin", lab: { id: LAB, name: "研究室 A" }, environment: "staging" };
-    expect(verified).toEqual({ status: 200, body: person, cookie: written(value) });
     const me = await t.as(value, "/v1/auth/web/me");
     expect([await read(me), me.headers.get("set-cookie")]).toEqual([{ status: 200, body: person }, null]);
 
@@ -787,16 +798,14 @@ describe("with the relay's own entrypoint", () => {
     const signed = new TextEncoder().encode(`${head}.${payload}`);
     expect(await crypto.subtle.verify("Ed25519", keys.publicKey, bytes(signature), signed)).toBe(true);
     expect(claims(payload)).toMatchObject({ iss: "cytellect-relay", aud: "cytellect-api:staging", lab: LAB, role: "admin" });
+    // The name of the person and laboratory that the screens send is that of the statement.
+    const { user } = (await (await t.as(value, "/v1/auth/web/me")).json()) as { user: string };
+    for (const [name, status] of [[`${user}.${LAB}`, 200], [`${user}.other`, 409]] as const) {
+      expect((await t.as(value, "/v1/workspaces", { headers: { "x-cytellect-account": name } })).status).toBe(status);
+    }
 
-    expect(await send("logout", {}, value)).toEqual({ status: 204, body: null, cookie: REMOVED });
+    const logout = await t.post("/v1/auth/web/logout", {}, value);
+    expect([logout.status, logout.headers.get("set-cookie")]).toEqual([204, REMOVED]);
     for (const path of ["/v1/workspaces", "/v1/auth/web/me"]) expect([path, (await t.as(value, path)).status]).toEqual([path, 401]);
-    expect(t.sent).toHaveLength(1);
-
-    // The code was right, but the person has left the lab since it was sent: 200 without a session, so the cookie stays as it was.
-    await run("DELETE FROM web_login_codes"); await send("code", { email: USER });
-    await run("UPDATE lab_members SET removed_at = 2");
-    const late = await send("verify", { email: USER, code: CODE.exec(mails.at(-1)!.text)![0] }, value);
-    expect(late).toMatchObject({ status: 200, body: { email: USER }, cookie: null });
-    expect(late.body).not.toMatchObject({ state: "allowed" });
   });
 });

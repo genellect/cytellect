@@ -7,19 +7,20 @@
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { D1AuthStore } from "./auth-store";
+import { googleFinish, googleStart, type GoogleContext } from "./google-login";
 import type { Env } from "./index";
 import { configuredMailer } from "./mail";
-import { webCode, webIdentity, webLogout, webMe, webVerify, type WebClient, type WebContext } from "./web-sessions";
+import { webIdentity, webLogout, webMe, type WebClient } from "./web-sessions";
 
 export class WebSessions extends WorkerEntrypoint<Env> {
-  /** Sends a sign-in code to a member of a lab; anyone else asks for access, with the name of their lab. */
-  code(input: { email?: unknown; lab?: unknown }, client: WebClient) {
-    return webCode(this.#context(), input, client);
+  /** Where the browser goes to sign in with Google, and what it keeps until it is back. */
+  googleStart() {
+    return googleStart(this.#context());
   }
 
-  /** Exchanges a code for a session. */
-  verify(input: { email?: unknown; code?: unknown }, client: WebClient) {
-    return webVerify(this.#context(), input, client);
+  /** Exchanges what Google sent back for a session, for a person who is registered. */
+  googleFinish(input: { code: string; nonce: string; verifier: string }, client: WebClient) {
+    return googleFinish(this.#context(), input, client);
   }
 
   /** Who the session belongs to; 401 once the person or the lab has lost access. */
@@ -36,12 +37,13 @@ export class WebSessions extends WorkerEntrypoint<Env> {
     return webIdentity(this.#context(), session);
   }
 
-  #context(): WebContext {
+  #context(): GoogleContext {
     return {
       env: this.env, auth: new D1AuthStore(this.env.DB), mailer: configuredMailer(this.env), now: Date.now(),
       environment: this.env.WEB_ENVIRONMENT, signingKey: this.env.IDENTITY_SIGNING_KEY,
       // Part of the shared context; only the GPU gateway uses them.
       clock: Date.now, gpuFetcher: (input, init) => fetch(input, init),
+      googleFetcher: (input, init) => fetch(input, init),
     };
   }
 }
