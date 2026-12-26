@@ -22,6 +22,7 @@ from cytellect_analysis.descriptive_contracts import (
 )
 from cytellect_analysis.descriptive_output import render_descriptive_output
 from cytellect_analysis.gfp_selection import recorded_gate_lines, same_revision_nuclear_source
+from cytellect_analysis.older_results import as_before
 from cytellect_analysis.region_comparison_contracts import RegionComparisonRequest
 from cytellect_analysis.region_exports import _recompute_statistics
 from cytellect_analysis.regions import (
@@ -195,6 +196,34 @@ def test_a_threshold_of_other_numbers_is_said_and_not_tested(monkeypatch, fracti
     read = analyze_region_comparison(report, config, RegionComparisonRequestV2.model_validate(body))
     assert ("acquisition_value_types_differ" in read["acquisition"]["test_withheld"]) == differ == ("acquisition_value_types_differ" in read["warnings"])
     assert not differ or read["comparisons"] == [] and units(read) == units(result)
+
+
+DESCRIPTION = {"mode": "descriptive", "selection": {"source": "region", "region_set_id": "nuclei", "channel_id": "ncl", "metric": "mean"}}
+
+
+def other_numbers(monkeypatch, fields, change):
+    """The images of these fields as another program saved them."""
+    def measured(planes, labels, masks, spec, real=measure_regions):
+        return real({cid: change(plane) for cid, plane in planes.items()} if spec.field_id in fields else planes, labels, masks, spec)
+
+    monkeypatch.setitem(globals(), "measure_regions", measured)
+
+
+@pytest.mark.parametrize("change,says", [
+    (lambda plane: np.where(plane == 700, 65535, plane).astype(np.uint16), "selected_regions_have_saturated_pixels"),
+])
+def test_a_description_that_was_saved_before_is_calculated_as_it_was(monkeypatch, change, says):
+    """An export compares it with the calculation of today, which says more: the workspace of an older version has to stay exportable."""
+    other_numbers(monkeypatch, ("b1", "b2", "b3"), change)
+    report, config = nuclear_fixture()
+    spec = parse_descriptive_request(DESCRIPTION)
+    now = {**describe_regions(report, config["field_snapshot"], spec), "revision_id": report["revision_id"]}
+    with as_before():
+        before = {**describe_regions(report, config["field_snapshot"], spec), "revision_id": report["revision_id"]}
+    assert [code for code in now["warnings"] if code not in before["warnings"]] == [says]
+    assert _recompute_statistics(report, config, before) == before and _recompute_statistics(report, config, now) == now
+    changed = {**before, "plot_data": [{**row, "value": 1.0} for row in before["plot_data"]]}
+    assert _recompute_statistics(report, config, changed) != changed
 
 
 def test_negative_selection_keeps_only_nuclei_within_the_control_range():

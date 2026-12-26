@@ -27,6 +27,7 @@ import numpy as np
 from .field_bands import band_rows, let_go
 from .import_words import summed
 from .measurement import limit_fraction
+from .older_results import said_now
 from .pixel_values import extremes, is_plane, largest_value, numbers, reaches, whole
 from .regions import ChannelSpecType, SaturationRecord
 
@@ -204,6 +205,8 @@ def unknown_among(rows: Iterable[Mapping[str, Any]], key: str) -> dict[str, int]
 def by_condition(selected: Iterable[Mapping[str, Any]], tables: Mapping[str, Mapping[str, Any]], channel_id: str) -> list[dict[str, Any]]:
     """How many of the regions of a result have saturated pixels in this colour, for each condition. Empty when none has. A nucleus
     without nucleoplasm is in no table and has none."""
+    if not said_now():
+        return []
     said = {(fid, row["region_id"]): saturated(row) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channel_id}
     counts: dict[Any, dict[str, Any]] = {}
     for one in selected:

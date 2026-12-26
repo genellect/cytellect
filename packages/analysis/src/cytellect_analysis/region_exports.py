@@ -30,6 +30,7 @@ from .nuclear_detection import (
 from .nuclear_detection import PROTOCOL as SIZED_PROTOCOL
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
+from .older_results import as_before
 from .plan_adoption import planning_methods, validate_revision_plan
 from .region_contracts import (
     AdoptedNuclearRecipe,
@@ -523,6 +524,21 @@ def _descriptive_shapes(result, dependencies, config):
 
 
 def _recompute_statistics(report, config, result, dependencies=None, provenance=None, features=None):
+    """A saved result, calculated again: by the rules of today, or by those of its time if it was saved before (older_results.py)."""
+    calculated = _calculate_statistics(report, config, result, dependencies, provenance, features)
+    if not _matches(result, calculated):
+        with as_before():
+            older = _calculate_statistics(report, config, result, dependencies, provenance, features)
+        if _matches(result, older):
+            return older
+    return calculated
+
+
+def _matches(saved, calculated) -> bool:
+    return all(saved.get(key) == value for key, value in calculated.items())
+
+
+def _calculate_statistics(report, config, result, dependencies, provenance, features):
     from .descriptive import describe_regions
     from .descriptive_contracts import parse_descriptive_request
     from .region_export_dependencies import inputs
@@ -642,7 +658,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
     descriptions = []
     for result in statistics_results:
         calculated = _recompute_statistics(report, config, result, dependencies, provenance, features)
-        if any(result.get(key) != value for key, value in calculated.items()):
+        if not _matches(result, calculated):
             raise ValueError("region_export_statistics_source_mismatch")
         descriptions.append(calculated)
     destination.mkdir(parents=True, exist_ok=True)
@@ -886,7 +902,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
         replayed = _recompute_statistics(reproduced, config, result, dependencies, provenance, compute_features(
             selections_of(result.get("spec")), reproduced, config["field_snapshot"], replay_labels.__getitem__,
             lambda fid, channel: replay_channels[fid][channel]))
-        matches = all(result.get(key) == value for key, value in replayed.items())
+        matches = _matches(result, replayed)
         if result["analysis_kind"] == "region-comparison":
             has_comparisons = True
             comparisons_match &= matches
