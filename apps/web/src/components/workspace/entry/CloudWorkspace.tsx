@@ -52,8 +52,8 @@ export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; on
     forgetNewIntake();
     window.history.replaceState(window.history.state, "", "/workspace/");
   }, [title]);
-  if (inAnalysis) return Screen ? <Screen first={files.length ? {files, title: title || undefined} : undefined}/>
-    : <Waiting error={failed ? errorMessage(null) : ""} problem={problem} onRetry={retry}/>;
+  if (inAnalysis) return Screen ? <Screen first={files.length || problem ? {files, title: title || undefined, problem} : undefined}/>
+    : <Waiting error={failed ? errorMessage(null) : ""} held={files.length} problem={problem} onRetry={retry}/>;
   if (starting) return <StartScreen dropped={dropped} onFiles={onFiles}/>;
   if (analyses) return <AnalysisList analyses={analyses} problem={problem}/>;
   return <Waiting error={error} problem={problem} onRetry={retry}/>;

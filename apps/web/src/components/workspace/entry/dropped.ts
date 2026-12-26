@@ -1,7 +1,7 @@
 "use client";
 /** Images dropped anywhere on a page of the Web service, whatever it shows at that moment: no browser opens them in its place. */
 import {useEffect, useState} from "react";
-import {droppedFiles} from "@/lib/workspace/dropped-files";
+import {droppedFiles, FOLDER_UNREADABLE, NO_IMAGES} from "@/lib/workspace/dropped-files";
 
 /** `files`: all that were dropped or chosen on this page so far, in order. `over`: something is held over the page now. */
 export interface Dropped {files: File[]; over: boolean; problem: string}
@@ -12,7 +12,7 @@ const holdsFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("F
  * that takes it. What a part of the page takes itself (`preventDefault`) is not kept here. */
 export function useDropped(): [Dropped, (files: File[]) => void] {
   const [dropped, setDropped] = useState(NOTHING);
-  const take = (files: File[]) => setDropped(before => files.length ? {...before, files: [...before.files, ...files], problem: ""} : {...before, problem: "画像が見つかりません。"});
+  const take = (files: File[]) => setDropped(before => files.length ? {...before, files: [...before.files, ...files], problem: ""} : {...before, problem: NO_IMAGES});
   useEffect(() => {
     const over = (value: boolean) => setDropped(before => before.over === value ? before : {...before, over: value});
     const onOver = (event: DragEvent) => {
@@ -25,7 +25,7 @@ export function useDropped(): [Dropped, (files: File[]) => void] {
       if (event.defaultPrevented || !holdsFiles(event)) return;
       event.preventDefault();
       setDropped(before => ({...before, problem: ""}));
-      void droppedFiles(event.dataTransfer!).then(take, () => setDropped(before => ({...before, problem: "フォルダーを読み込めません。もう一度入れてください。"})));
+      void droppedFiles(event.dataTransfer!).then(take, () => setDropped(before => ({...before, problem: FOLDER_UNREADABLE})));
     };
     // A page that 「戻る」 brings back may have another person in front of it.
     const back = (event: PageTransitionEvent) => {if (event.persisted) setDropped(NOTHING);};

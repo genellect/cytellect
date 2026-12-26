@@ -768,8 +768,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const latest=await adapter.currentRun(workspace(),specification.version);
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
     activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
-    const reader=resultReader();
-    try{const run=!["queued","running"].includes(latest.state)?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
+    const reader=resultReader(),underWay=["queued","running"].includes(latest.state);
+    // The workspace is open: a run can take many minutes, and images are chosen and the run is stopped meanwhile.
+    if(underWay&&state.loading)publish({loading:false});
+    try{const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
     finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
   /** The header's name of a field: the part that differs, so the line stays readable (#326 U09, U16). */
@@ -1137,7 +1139,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       try{const design=await openingDesign(id),pair=openingPair(design),opening=pair.length>1?pair:undefined;await refresh(id,true,opening?undefined:1,opening,design);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
       try{
         if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});saveDeferredRequest();}},
-    reload(){return exclusive("保存結果を再読み込み中",reloadSaved);},
+    /** Reads the saved state again; if the first reading failed, that one. */
+    reload(){return state.data?exclusive("保存結果を再読み込み中",reloadSaved):runtime.load(opened);},
     /** The local service answers again (#284 W9): re-read the rows and fields. A row whose upload reached the API shows as
      * registered (the API joins it by the row's ID), a row still "pending" keeps its names, and recorded targets are placed.
      * Nothing is sent again here; sending a row again uses the same row ID, so the API returns the same field. */
@@ -1373,6 +1376,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     stageOf(field:string):string|undefined{return state.stages[field];},
     /** The fields on screen: a run reads their results first (#317 A2), and their images and regions are read now. */
     showFields(ids:readonly string[]){for(const id of ids)if(!displayed.has(id))unread.delete(`${id}\u0000screen`);displayed=new Set(ids);keepSeen(ids);readShown();},
+    /** Reads again what the fields and cards on screen lack because it did not come: the session was over meanwhile. */
+    readMissed(){unread.clear();readShown();readCards();},
     /** The cards in view in a list of fields: their images are read now. */
     showCards(ids:readonly string[]){for(const id of ids)if(!cards.has(id))unread.delete(`${id}\u0000card`);cards=new Set(ids);keepSeen(ids.filter(id=>!displayed.has(id)));readCards();},
     /** Shows 準備中 on fields whose preview or measurement is about to be requested (#284 W8). */
