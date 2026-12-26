@@ -241,7 +241,8 @@ These rules hold in every step after the files were chosen. The code has one pla
 8. **Nothing in an import ends the worker or an analysis.** A step of an analysis that waits for an image that was replaced
    goes on with the one in its place, or says that there is none.
 9. **The routes above stay as they are.** What an import doubts, such as the pixel size of exactly 1 µm that Bio-Formats
-   gives for an image without one, is doubted in the import alone.
+   gives for an image without one, when it reads the file and when it has written the OME record in it, is doubted in the
+   import alone.
 
 ### From files to fields
 

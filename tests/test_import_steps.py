@@ -1549,6 +1549,18 @@ def test_a_recorded_pixel_size_of_one_micrometre_is_one(tmp_path):
         assert recorded_pixel_size(tmp_path / name)["pixel_size_x_um"] == 1.0
 
 
+def test_an_import_doubts_a_size_of_one_micrometre_in_an_ome_record(bench):
+    """Bio-Formats writes 1 for an image without a size, for its steps in Z, too. What ImageJ says in its own words is taken."""
+    def ome(size, step):
+        tifffile.imwrite(into := io.BytesIO(), RNG.integers(0, 4000, (3, 20, 24)).astype(np.uint16), ome=True, metadata={
+            "axes": "ZYX", **{f"PhysicalSize{axis}": value for axis, value in (("X", size), ("Y", size), ("Z", step))}, **{f"PhysicalSize{axis}Unit": "um" for axis in "XYZ"}})
+        return into.getvalue()
+    tifffile.imwrite(own := io.BytesIO(), RNG.integers(0, 4000, (20, 24)).astype(np.uint16), imagej=True, resolution=(1, 1), metadata={"unit": "um"})
+    chosen(bench, [("unset.ome.tif", ome(1.0, 1.0)), ("only steps.ome.tif", ome(1.0, .5)), ("set.ome.tif", ome(.25, 1.0)), ("own words.tif", own.getvalue())])
+    found = {row["display_name"]: ((row["image_info"]["calibration"] or {}).get("pixel_size_x_um"), (row["image_info"]["reading"].get("heights") or {}).get("step_um")) for row in rows(bench)}
+    assert found == {"unset": (None, None), "only steps": (None, .5), "set": (.25, 1.0), "own words": (1.0, None)}
+
+
 # --- what stays behind ---
 
 def test_heights_that_were_only_tried_leave_no_copy(bench):

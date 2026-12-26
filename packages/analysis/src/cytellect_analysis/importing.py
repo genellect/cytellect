@@ -286,8 +286,11 @@ class Reading:
         folder = within or (self.scratch if file.place.is_relative_to(self.scratch) else self.within)
         manager, opened = self.patience(partial(opened_now, file.place, folder))
         try:
-            if not opened.library:  # Bio-Formats says 1 µm of an image without a size
-                opened.pictures = [replace(one, pixel_size_um=None) if one.pixel_size_um == (1, 1) else one for one in opened.pictures]
+            if not opened.library or opened.format == "OME-TIFF":
+                # Bio-Formats says 1 µm of an image without a size: when it reads one, and in the record that it writes, as the exporter
+                # of Fiji does. A step of 1 in Z or time beside it was not set either.
+                opened.pictures = [replace(one, pixel_size_um=None, z_step_um=one.z_step_um if one.z_step_um != 1 else None,
+                                           time_step_s=one.time_step_s if one.time_step_s != 1 else None) if one.pixel_size_um == (1, 1) else one for one in opened.pictures]
             yield opened
         finally:
             manager.__exit__(None, None, None)
