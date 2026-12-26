@@ -187,7 +187,7 @@
 | `cytellect cloud check` | この作業 | 新しいイメージが、その環境の設定で動くかを確かめる。順番は、必須の値、DB の版と保存の決まりと書き込み（取引の中で 1 行足して取り消す）、保管先（`incoming/` に 1 つ書き、読み、消す）、解析の台の関数があるか。解析は動かさない。すべて通れば `{"settings": "ok", "database": "ok"}` の形で出す。落ちたら、そこで止め、`cloud_check_failed: database: schema_outdated` のように所と理由だけを出し、終了コード 1 で終わる。保管先は K5-1、台（名前は `workers`）は K12-3 が、`CHECKS` に 1 つずつ足す。`--skip-workers` は、台の確認だけを飛ばす（台は API より後に置くので、初めて置く時と、関数を足す版では、まだないため） |
 | `nightly`、`flag`、`ledger`、`limits`、`replay-deletions`、`restore-…`、`verify` | K16-2、K20-1、K6-2、W07-1、K16-1、K19-2 | [手順書](runbooks.md#0-読み方)の表 |
 
-秘密の値は、1 つの環境変数 `CYTELLECT_SECRETS` に JSON で入れて渡す（`{"CYTELLECT_DATABASE_URL": "…"}`）。ジョブだけが使う値は `CYTELLECT_JOB_SECRETS`。`prepare()` が、中の名前を環境変数へ移し、元の 2 つを消す。別に設定した値があれば、そちらを使う。JSON として読めないもの、名前が `CYTELLECT_` か `MODAL_` で始まらないもの、文字列でない値は、`cloud_secrets_invalid: CYTELLECT_SECRETS` で起動を止める（終了コード 2）。中の名前も値も出さない。1 つにまとめる理由は 2 つある。鍵の番号と鍵のように、組で替える値が食い違わない。保管する版の数が、無料の範囲（6 版）に収まる。
+秘密の値は、1 つの環境変数 `CYTELLECT_SECRETS` に JSON で入れて渡す（`{"CYTELLECT_DATABASE_URL": "…"}`）。ジョブだけが使う値は `CYTELLECT_JOB_SECRETS`。`prepare()` が、中の名前を環境変数へ移し、元の 2 つを消す。別に設定した値があれば、そちらを使う。JSON として読めないもの、名前が `CYTELLECT_` か `MODAL_` で始まらないもの、文字列でない値は、`cloud_secrets_invalid: CYTELLECT_SECRETS` で起動を止める（終了コード 2）。中の名前も値も出さない。同じ名前が 2 回あれば（1 つの中でも、2 つにまたがっても）、どちらの値か決められないので、`cloud_secrets_name_twice: <名前>` で止める。値は出さない。1 つにまとめる理由は 2 つある。鍵の番号と鍵のように、組で替える値が食い違わない。保管する版の数が、無料の範囲（6 版）に収まる。
 
 必須の設定を足す作業は、K7 の一覧 `CLOUD_REQUIRED` と同じ PR で、値の置き場所も足す。公開してよい値は `infra/cloud/run/*.json`、秘密の値は `cloud_release.py` の一覧 `SECRETS` と、[手順書の鍵の表](runbooks.md#4-鍵の一覧と交換)。どちらにもない名前、2 か所にある名前、コードが使わない名前があれば、試験（`tests/test_cloud_release.py`）が落ちる。W06-1 が必須にする `CYTELLECT_IDENTITY_KEYS` は、ここで先に `cytellect-api` に置いてある。
 

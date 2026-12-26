@@ -55,7 +55,7 @@ def test_the_keys_arrive_together_and_become_settings(command, tmp_path):
         "CYTELLECT_JOB_SECRETS": json.dumps({"MODAL_TOKEN_ID": "a-token"})}
     code, shown, reason, started = command(given, "serve")
     assert (code, shown, reason) == (None, "", "")
-    # A value that is set by itself stays, and the two that held the keys are gone: no child process or error report gets them.
+    # A value that is set by itself stays. The two texts are gone: each key is one setting, under its own name.
     assert [environment for _, environment in started] == [{**values, "MODAL_TOKEN_ID": "a-token"}]
 
 
@@ -68,7 +68,8 @@ def test_every_command_needs_all_the_settings(command, tmp_path):
 
 @pytest.mark.parametrize("variable", start.SECRETS)
 @pytest.mark.parametrize("text", [
-    "a-password", '"a-password"', '["a-password"]', '{"CYTELLECT_PROPOSAL_TOKEN": "a-password"', '{"a-password"}',
+    "a-password", '"a-password"', '["a-password"]', '[["CYTELLECT_PROPOSAL_TOKEN", "a-password"]]', '{"CYTELLECT_PROPOSAL_TOKEN": "a-password"',
+    '{"a-password"}', pytest.param("[" * 30_000, id="deeper than Python reads"),  # Windows takes no longer variable.
     *(json.dumps({name: "a-password"}) for name in (
         "PROPOSAL_TOKEN", "PATH", "CYTELLECT_", "cytellect_proposal_token", "CYTELLECT_PROPOSAL_TOKEN\n", "LD_CYTELLECT_X", "")),
     *(json.dumps({"CYTELLECT_PROPOSAL_TOKEN": value}) for value in (5, None, True, ["a-password"], {"a": "a-password"}, "a-password\0")),
@@ -82,6 +83,18 @@ def test_secrets_of_another_form_stop_every_command_and_are_not_shown(command, t
         start.read_secrets()
     # No earlier error, whose text could hold the value, is shown with it.
     assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+
+@pytest.mark.parametrize(("first", "second"), [
+    ('{"CYTELLECT_TICKET_KEY": "one-key", "MODAL_TOKEN_ID": "a-token", "CYTELLECT_TICKET_KEY": "other-key"}', "{}"),
+    ("{}", '{"CYTELLECT_TICKET_KEY": "one-key", "CYTELLECT_TICKET_KEY": "one-key"}'),
+    ('{"CYTELLECT_TICKET_KEY": "one-key"}', '{"MODAL_TOKEN_ID": "a-token", "CYTELLECT_TICKET_KEY": "other-key"}'),
+])
+def test_a_key_that_is_given_twice_stops_every_command_and_is_named(command, tmp_path, first, second):
+    """Whoever changed it cannot see which one is used."""
+    values = {**configured("staging", tmp_path), "CYTELLECT_SECRETS": first, "CYTELLECT_JOB_SECRETS": second}
+    for arguments in COMMANDS:
+        assert command(values, *arguments) == (2, "", "cloud_secrets_name_twice: CYTELLECT_TICKET_KEY\n", [])
 
 
 # `cytellect serve`
