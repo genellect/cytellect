@@ -6703,15 +6703,16 @@ export interface components {
         };
         /**
          * RawIntensityPolicy
-         * @description Raw values, the same in both versions. 1.3.0 also records the level of the background of every colour
-         *     (background_level.py), which is subtracted from none of them: a comparison decides that for all its images.
+         * @description Raw values, the same in all versions. 1.3.0 also records the level of the background of every colour
+         *     (background_level.py), which is subtracted from none of them: a comparison decides that for all its images. 1.4.0 adds to
+         *     every nucleus the brightness of the ring around it (stain_ring.py).
          */
         RawIntensityPolicy: {
             /**
              * Version
              * @enum {string}
              */
-            version: "1.1.0" | "1.3.0";
+            version: "1.1.0" | "1.3.0" | "1.4.0";
             /**
              * Mode
              * @constant
@@ -7667,6 +7668,10 @@ export interface components {
              * @constant
              */
             correction_missing_reason: "background_not_established";
+            /** Ring Px */
+            ring_px?: number | null;
+            /** Ring Mean */
+            ring_mean?: number | null;
         };
         /** RegionMeasurementRowV4 */
         RegionMeasurementRowV4: {
@@ -7716,6 +7721,10 @@ export interface components {
             missing_pixels?: number | null;
             /** Correction Missing Reason */
             correction_missing_reason: ("automatic_background_insufficient_tiles" | "automatic_background_insufficient_coverage") | "no_pixel_with_a_number" | null;
+            /** Ring Px */
+            ring_px?: number | null;
+            /** Ring Mean */
+            ring_mean?: number | null;
         };
         /** RegionMeasurementTable */
         RegionMeasurementTable: {
@@ -7829,6 +7838,7 @@ export interface components {
             channel_provenance: components["schemas"]["ChannelProvenanceV3"][];
             /** Rows */
             rows: components["schemas"]["RegionMeasurementRowV3"][];
+            ring?: components["schemas"]["RingProvenance"] | null;
         };
         /** RegionMeasurementTableV4 */
         RegionMeasurementTableV4: {
@@ -7867,6 +7877,7 @@ export interface components {
             channel_provenance: components["schemas"]["ChannelProvenanceV4"][];
             /** Rows */
             rows: components["schemas"]["RegionMeasurementRowV4"][];
+            ring?: components["schemas"]["RingProvenance"] | null;
         };
         /** RegionMetadataEdit */
         RegionMetadataEdit: {
@@ -8332,6 +8343,31 @@ export interface components {
             reviewed: boolean;
             /** Created */
             created: number;
+        };
+        /**
+         * RingProvenance
+         * @description What the rings of one field were: the lengths that were asked for, and the size of a pixel that they were measured with.
+         */
+        RingProvenance: {
+            /**
+             * Version
+             * @default stain-ring/1.0.0
+             * @constant
+             */
+            version: "stain-ring/1.0.0";
+            /** Gap Um */
+            gap_um: number;
+            /** Reach Um */
+            reach_um: number;
+            /** Pixel Size Y Um */
+            pixel_size_y_um: number;
+            /** Pixel Size X Um */
+            pixel_size_x_um: number;
+            /**
+             * Pixel Size From
+             * @enum {string}
+             */
+            pixel_size_from: "calibration" | "nuclei";
         };
         /**
          * RunEstimate

@@ -345,7 +345,7 @@ def test_dependency_candidates_pin_parent_masks_and_adopt_together(tmp_path, mon
     # The background of the nucleoli and the nucleoplasm is looked for outside the whole nuclei, and found again on replay.
     revision = app.state.store.one(revisions, id=plasm["revision_id"])
     table = read_json(app.state.store.safe_path(revision["result_dir"], "measurements.json"))["field_tables"][fid]
-    assert revision["config"]["measurement"] == {"version": "1.3.0", "mode": "raw_intensity"}
+    assert revision["config"]["measurement"] == {"version": "1.4.0", "mode": "raw_intensity"}
     assert {entry["background"]["exclusion_mask_sha256"] for entry in table["channel_provenance"]} == {occupied_sha256(nuclei > 0)}
     assert client.post(f"/v1/revisions/{plasm['revision_id']}/review", headers=HEADERS, json={}).status_code == 200
     export = client.post(f"/v1/revisions/{plasm['revision_id']}/export?include_raw=true", headers=HEADERS).json()["job_id"]
@@ -439,7 +439,7 @@ def test_an_analysis_keeps_the_version_in_which_it_measures_raw_values(tmp_path)
         return app.state.store.one(revisions, id=made.json()["revision_id"])["config"]["measurement"]["version"]
 
     recipe = {"region_set_id": "cells", "label": "Cells", "source": "manual"}
-    for first, then in (("1.1.0", "1.3.0"), ("1.3.0", "1.1.0")):
+    for first, then in (("1.1.0", "1.4.0"), ("1.3.0", "1.4.0"), ("1.4.0", "1.3.0")):
         client, app, settings, wid, fid, path, body = setup(tmp_path / first)
         direct = {"field_ids": [fid], "recipe": recipe, "backgrounds": {}}
         assert revision_of(app, settings, client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json={

@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import tifffile
 
-from . import background_level
+from . import background_level, stain_ring
 from .background_candidate import Occupied, occupied_sha256
 from .exports import environment
 from .exports_csv import write_csv
@@ -48,7 +48,7 @@ from .region_contracts import (
     validate_region_report_policy,
 )
 from .region_measurement_v2 import measure_regions_versioned
-from .region_policy import finds_background
+from .region_policy import finds_background, has_rings
 from .regions import _array_hash
 from .roi import write_rois
 
@@ -311,13 +311,17 @@ def region_methods(config, report, provenance):
               "Physical area requires confirmed X and Y pixel sizes; otherwise only pixel area is available. "
               "Storage-limit and confirmed acquisition-saturation fractions are distinct; unknown limits remain missing."), ""]
     if raw_only:
-        lines[4] = f"Methods template {'1.5.0' if finds_background(request.measurement) else '1.3.0'}; region measurement protocol 3.0.0."
+        lines[4] = f"Methods template {'1.6.0' if has_rings(request.measurement, request.recipe.region_set_id) else '1.5.0' if finds_background(request.measurement) else '1.3.0'}; region measurement protocol 3.0.0."
         lines = [line for line in lines if not line.startswith("For each channel, a user-confirmed ROI")]
         lines.append("Raw mean, midpoint median and pixel sum use unchanged source pixels. "
                      + ("The level of the background was found for every field and channel and recorded "
                         f"({background_level.ALGORITHM} {background_level.PROTOCOL_VERSION}); it is not subtracted from these values, and corrected values remain null (background_not_established)."
                         if finds_background(request.measurement) else
                         "No background has been established; corrected values remain null (background_not_established)."))
+        if has_rings(request.measurement, request.recipe.region_set_id):
+            lines.append(f"Around every nucleus the mean of a ring was measured ({stain_ring.VERSION}): the pixels in no nucleus, more than {stain_ring.GAP_UM:g} and at most "
+                         f"{stain_ring.REACH_UM:g} µm from its outline (at least one pixel) and nearer to it than to every other nucleus. Without a recorded pixel size the middle nucleus of the "
+                         f"image was taken to be {stain_ring.NUCLEUS_UM:g} µm wide. A nucleus without any such pixel has no ring.")
     if request.measurement is not None and request.measurement.mode == "automatic_background":
         lines[4] = "Methods template 1.4.0; region measurement protocol 4.0.0."
         lines = [line for line in lines if not line.startswith("For each channel, a user-confirmed ROI")]

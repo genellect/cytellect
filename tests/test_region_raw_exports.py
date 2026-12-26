@@ -24,12 +24,14 @@ from test_region_worker import _record, setup_fields
 
 POLICY = {"version": "1.1.0", "mode": "raw_intensity"}
 WITH_LEVEL = {"version": "1.3.0", "mode": "raw_intensity"}
+WITH_RING = {"version": "1.4.0", "mode": "raw_intensity"}
 OFFSETS = (0, 2, 7, 3)
 
 
-def raw_sources(tmp_path, policy=POLICY):
+def raw_sources(tmp_path, policy=POLICY, region_set="reviewed"):
     store, settings, original = setup_fields(tmp_path, count=4)
     config = {**copy.deepcopy(original), "measurement": policy.copy(), "backgrounds": {}}
+    config["recipe"]["region_set_id"] = region_set
     originals = {}
     for index, offset in enumerate(OFFSETS):
         fid = f"f{index + 1}"
@@ -55,7 +57,7 @@ def raw_sources(tmp_path, policy=POLICY):
 
 
 def raw_statistics(config, report):
-    selection = {"source": "region", "region_set_id": "reviewed", "channel_id": "actin", "metric": "mean"}
+    selection = {"source": "region", "region_set_id": config["recipe"]["region_set_id"], "channel_id": "actin", "metric": "mean"}
     described = describe_regions(report, config["field_snapshot"], DescriptiveRequest.model_validate({
         "mode": "descriptive", "selection": selection}))
     described["revision_id"] = report["revision_id"]
@@ -88,9 +90,10 @@ def test_raw_descriptive_and_comparison_methods_do_not_claim_background_correcti
     store.engine.dispose()
 
 
-@pytest.mark.parametrize("policy", [POLICY, WITH_LEVEL])
+@pytest.mark.parametrize("policy", [POLICY, WITH_LEVEL, WITH_RING])
 def test_raw_bundle_replays_measurements_comparison_and_editable_figures_exactly(tmp_path, policy):
-    store, config, report = raw_sources(tmp_path, policy)
+    store, config, report = raw_sources(tmp_path, policy, "nuclei" if policy == WITH_RING else "reviewed")
+    assert all(("ring_px" in row) == (policy == WITH_RING) for table in report["field_tables"].values() for row in table["rows"])
     assert report["protocol_version"] == "3.0.0" and report["measurement"] == policy
     for index, offset in enumerate(OFFSETS):
         rows = report["field_tables"][f"f{index + 1}"]["rows"]
@@ -110,8 +113,9 @@ def test_raw_bundle_replays_measurements_comparison_and_editable_figures_exactly
     assert [float(row["mean"]) for row in rows] == [value + offset for offset in OFFSETS for value in (6, 20)]
     assert all(row["mean_corrected"] == "" and row["correction_missing_reason"] == "background_not_established" for row in rows)
     text = (bundle / "methods.md").read_text(encoding="utf-8")
-    assert f"Methods template {'1.3.0' if policy == POLICY else '1.5.0'}; region measurement protocol 3.0.0" in text
-    assert ("cytellect-background-level 2.0.0); it is not subtracted" in text) == (policy == WITH_LEVEL)
+    assert f"Methods template { {'1.1.0': '1.3.0', '1.3.0': '1.5.0', '1.4.0': '1.6.0'}[policy['version']] }; region measurement protocol 3.0.0" in text
+    assert ("cytellect-background-level 2.0.0); it is not subtracted" in text) == (policy != POLICY)
+    assert ("the mean of a ring was measured (stain-ring/1.0.0)" in text) == (policy == WITH_RING)
     assert_no_background_claim(text)
     verified = replay_region_bundle(bundle, bundle / "raw", replay)
     assert verified["matched_saved_measurements"] and verified["matched_saved_descriptions"] and verified["matched_saved_comparisons"]

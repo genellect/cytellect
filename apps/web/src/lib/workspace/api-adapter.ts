@@ -74,7 +74,7 @@ export interface MeasuredChannelProvenance {
 /** Raw values (3.0.0) or raw values plus an automatic, unconfirmed background candidate (4.0.0). */
 /** Mask corrections the workspace offers; delete goes through the exclusion/delete path. */
 export type MaskOperation = "add" | "replace" | "split" | "merge";
-export type MeasurementPolicy = {version: "1.1.0" | "1.3.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
+export type MeasurementPolicy = {version: "1.1.0" | "1.3.0" | "1.4.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
 /** Raw values with the level of the background beside them. The API measures an analysis that already holds raw values in the version of these. */
 export const rawMeasurement: MeasurementPolicy = {version: "1.3.0", mode: "raw_intensity"};
 export const automaticBackground: MeasurementPolicy = {version: "1.2.0", mode: "automatic_background"};

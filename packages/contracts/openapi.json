@@ -18593,7 +18593,8 @@
             "type": "string",
             "enum": [
               "1.1.0",
-              "1.3.0"
+              "1.3.0",
+              "1.4.0"
             ],
             "title": "Version"
           },
@@ -18610,7 +18611,7 @@
           "mode"
         ],
         "title": "RawIntensityPolicy",
-        "description": "Raw values, the same in both versions. 1.3.0 also records the level of the background of every colour\n(background_level.py), which is subtracted from none of them: a comparison decides that for all its images."
+        "description": "Raw values, the same in all versions. 1.3.0 also records the level of the background of every colour\n(background_level.py), which is subtracted from none of them: a comparison decides that for all its images. 1.4.0 adds to\nevery nucleus the brightness of the ring around it (stain_ring.py)."
       },
       "ReadingChange": {
         "properties": {
@@ -21502,6 +21503,29 @@
             "const": "background_not_established",
             "title": "Correction Missing Reason",
             "default": "background_not_established"
+          },
+          "ring_px": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ring Px"
+          },
+          "ring_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ring Mean"
           }
         },
         "additionalProperties": false,
@@ -21748,6 +21772,29 @@
               }
             ],
             "title": "Correction Missing Reason"
+          },
+          "ring_px": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ring Px"
+          },
+          "ring_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ring Mean"
           }
         },
         "additionalProperties": false,
@@ -22065,6 +22112,16 @@
             },
             "type": "array",
             "title": "Rows"
+          },
+          "ring": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RingProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -22170,6 +22227,16 @@
             },
             "type": "array",
             "title": "Rows"
+          },
+          "ring": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RingProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -23649,6 +23716,55 @@
           "created"
         ],
         "title": "RevisionView"
+      },
+      "RingProvenance": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "stain-ring/1.0.0",
+            "title": "Version",
+            "default": "stain-ring/1.0.0"
+          },
+          "gap_um": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Gap Um"
+          },
+          "reach_um": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Reach Um"
+          },
+          "pixel_size_y_um": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Pixel Size Y Um"
+          },
+          "pixel_size_x_um": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Pixel Size X Um"
+          },
+          "pixel_size_from": {
+            "type": "string",
+            "enum": [
+              "calibration",
+              "nuclei"
+            ],
+            "title": "Pixel Size From"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "gap_um",
+          "reach_um",
+          "pixel_size_y_um",
+          "pixel_size_x_um",
+          "pixel_size_from"
+        ],
+        "title": "RingProvenance",
+        "description": "What the rings of one field were: the lengths that were asked for, and the size of a pixel that they were measured with."
       },
       "RunEstimate": {
         "properties": {

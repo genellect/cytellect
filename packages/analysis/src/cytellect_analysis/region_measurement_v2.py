@@ -21,6 +21,7 @@ from .region_policy import (
     MeasurementPolicy,
     RawIntensityPolicy,
     finds_background,
+    has_rings,
 )
 from .region_policy import RegionMeasurementPolicy as RegionMeasurementPolicy
 from .regions import (
@@ -40,6 +41,7 @@ from .regions import (
     measure_regions,
     plane_hash,
 )
+from .stain_ring import Ring, RingProvenance, measure_rings, ring_size
 
 Digest64 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 PositiveInt = Annotated[int, Field(ge=1)]
@@ -252,6 +254,16 @@ class RegionMeasurementRowV3(RegionMeasurementRowV2):
     storage_limit_missing_reason: None = None  # type: ignore[assignment]
     acquisition_saturation_fraction: Annotated[FiniteFloat, Field(ge=0, le=1)] | None  # type: ignore[assignment]
     acquisition_saturation_missing_reason: Literal["acquisition_limit_unknown"] | None  # type: ignore[assignment]
+    # The ring around a nucleus (stain_ring.py), since policy 1.4.0: how many of its pixels hold a number, and their mean, which
+    # is absent where there is none. A row without rings keeps its bytes.
+    ring_px: Count | None = Field(default=None, exclude_if=_absent)
+    ring_mean: FiniteFloat | None = Field(default=None, exclude_if=_absent)
+
+    @model_validator(mode="after")
+    def consistent_ring(self):
+        if (self.ring_mean is not None) != bool(self.ring_px):
+            raise ValueError("region_ring_inconsistent")
+        return self
 
     @model_validator(mode="after")
     def consistent_raw_values(self):
@@ -274,6 +286,14 @@ class RegionMeasurementTableV3(RegionMeasurementTableV2):
     protocol_version: Literal["3.0.0"] = "3.0.0"  # type: ignore[assignment]
     channel_provenance: Annotated[tuple[ChannelProvenanceV3, ...], Field(min_length=1)]  # type: ignore[assignment]
     rows: tuple[RegionMeasurementRowV3, ...]  # type: ignore[assignment]
+    ring: RingProvenance | None = Field(default=None, exclude_if=_absent)
+
+    @model_validator(mode="after")
+    def rings_as_the_policy_says(self):
+        rings = has_rings(self.measurement, self.region_set.region_set_id)
+        if (self.ring is not None) != rings or any((row.ring_px is not None) != rings for row in self.rows):
+            raise ValueError("region_measurement_protocol_mismatch")
+        return self
 
     @model_validator(mode="after")
     def background_as_the_policy_says(self):
@@ -289,7 +309,7 @@ class RegionMeasurementTableV3(RegionMeasurementTableV2):
                 for cid, kind in types.items()}
         for row in self.rows:
             low, high = ends[row.channel_id]
-            if any(value is not None and not low <= value <= high for value in (row.mean, row.median)):
+            if any(value is not None and not low <= value <= high for value in (row.mean, row.median, row.ring_mean)):
                 raise ValueError("region_raw_intensity_inconsistent")
         return self
 
@@ -511,7 +531,7 @@ def _area_rows(labels: np.ndarray, specification: RegionMeasurementSpecV2) -> It
 
 
 def _raw_rows(channels: dict[str, np.ndarray], labels: np.ndarray, specification: RegionMeasurementSpecV2,
-              boxes: dict[int, tuple[slice, slice]]) -> Iterator[RegionMeasurementRowV3]:
+              boxes: dict[int, tuple[slice, slice]], rings: Mapping[int, Ring] | None = None) -> Iterator[RegionMeasurementRowV3]:
     """Each region is read inside its bounding box: the same pixels in the same order, so the same values."""
     limits = {channel.channel_id: channel.acquisition_saturation_value for channel in specification.channels}
     for number, row in enumerate(_area_rows(labels, specification)):
@@ -520,13 +540,14 @@ def _raw_rows(channels: dict[str, np.ndarray], labels: np.ndarray, specification
         pixels = np.asarray(plane[box])[mask]
         missing = row.area_px - len(numbers(pixels))
         values = region_values(plane[box], mask, 0)
+        ring = {} if rings is None else {"ring_px": rings[row.region_id].pixels[row.channel_id], "ring_mean": rings[row.region_id].mean[row.channel_id]}
         yield RegionMeasurementRowV3(**{**row.model_dump(),
             **{key: values[key] for key in ("mean", "median", "integrated")}, "missing_pixels": missing or None,
             "intensity_missing_reason": NO_NUMBERS if missing == row.area_px else None,
             "storage_limit_fraction": limit_fraction(pixels, largest_value(plane.dtype)),
             "storage_limit_missing_reason": None,
             "acquisition_saturation_fraction": None if limit is None else limit_fraction(pixels, limit),
-            "acquisition_saturation_missing_reason": "acquisition_limit_unknown" if limit is None else None})
+            "acquisition_saturation_missing_reason": "acquisition_limit_unknown" if limit is None else None, **ring})
         if number % ROWS_AT_ONCE == 0:
             let_go(labels, *channels.values())
 
@@ -548,10 +569,14 @@ def measure_regions_versioned(channels: dict[str, np.ndarray], labels: np.ndarra
         validate_area_backgrounds(specification.measurement, background_masks)
         head = _head(channels, labels, specification)
         found = _background_levels(channels, labels, background_exclusion) if finds_background(specification.measurement) else {}
-        rows = tuple(_raw_rows(channels, labels, specification, region_boxes(labels)))
+        boxes, size, rings = region_boxes(labels), None, None
+        if has_rings(specification.measurement, specification.region_set.region_set_id):
+            size = ring_size(labels, specification.calibration)
+            rings = measure_rings(channels, labels, boxes, size)
+        rows = tuple(_raw_rows(channels, labels, specification, boxes, rings))
         provenance = tuple(ChannelProvenanceV3(**{**p.model_dump(), "background": found.get(p.channel.channel_id, RawBackgroundProvenance())})
                            for p in head["channel_provenance"])
-        return RegionMeasurementTableV3(**{**head, "channel_provenance": provenance}, measurement=specification.measurement,
+        return RegionMeasurementTableV3(**{**head, "channel_provenance": provenance}, measurement=specification.measurement, ring=size,
                                         status="measured" if rows else "no_regions", rows=rows)
     if isinstance(specification, RegionMeasurementSpecV2):
         validate_area_backgrounds(specification.measurement, background_masks)
