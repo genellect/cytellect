@@ -82,7 +82,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  if(!API_CONFIGURED && !showcase) throw new ApiError("server_not_configured",503);
  assertLocalHost();
  const headers = new Headers(options.headers);
- if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+ if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
  const send = () => fetch(API + path, {...options, headers, credentials: "include", cache: "no-store"});
  const result = showcase ? await showcaseTransport()!.fetch(path, {...options, headers}) : LOCAL_MODE ? await localExchange(send, path, (options.method || "GET").toUpperCase()) : await sent(send);
@@ -121,6 +121,7 @@ export const messages:Record<string,string> = {
  // Declared strata (experiment design 1.1.0): what to check or recalculate next.
  cohort_stratum_required:"層別の実験では層の選択が必要です。「統計」で比較する層を選んでください。",
  cohort_stratum_without_design:"保存した実験デザインに層がありません。「実験」で層の設定を確認してください。",
+ cohort_experiment_changed:"別の画面で、群か実験回が変わりました。画面を更新してから、もう一度保存してください。",
  cohort_stratum_design_changed:"層または視野の割り当てが変更されました。画面を更新し、層を選び直して計算してください。",
  cohort_stratum_mixed:"選んだ層とは別の層の視野が含まれています。「実験」で各視野の層を確認してください。",
  cohort_stratum_incomplete:"選んだ層の視野がそろっていません。未測定の視野を測定するか、理由を付けて除外してから計算してください。",

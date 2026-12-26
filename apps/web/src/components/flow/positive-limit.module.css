@@ -1,0 +1,15 @@
+.limit{border-top:1px solid #e6e9ee;margin-top:12px;padding-top:12px;color:#4a5565;font-size:14px}
+.limit h3{font-size:14px;font-weight:600;color:#1c2330}
+.rows{max-height:260px;overflow-y:auto;max-width:640px}
+.rows svg{display:block}
+.name,.share{font-size:12.5px;fill:#1c2330}
+.share{font-weight:600}
+.tick{font-size:11.5px;fill:#4a5565}
+.negative{fill:#c3cad5}
+.base{stroke:#cfd6df}
+.line{stroke:#1c2330;stroke-width:1.75}
+.slider{display:grid;grid-template-columns:auto minmax(120px,1fr) auto;gap:12px;align-items:center;max-width:640px;font-size:13px}
+.slider input{width:100%;height:32px;margin:0;accent-color:#1f5fd0;cursor:pointer}
+.state{display:flex;align-items:center;gap:12px;font-size:13px}
+.state button{font:inherit;background:#fff;border:1px solid #cfd6df;border-radius:8px;padding:0 12px;min-height:30px;color:#1c2330;cursor:pointer}
+.state button:hover{background:#f3f6fb;border-color:#aeb9c8}

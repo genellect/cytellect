@@ -5,6 +5,7 @@
 | Numerical unit tests | Precisely defined synthetic pixels/masks | Equations, area/intensity arithmetic, invalid states, weighting, correction and replay |
 | Image integration | Published real microscopy, source/axes/stains recorded | TIFF/engine/editor behavior on actual cells; detector comparison where annotation exists |
 | [Varied real images](varied-images.md) (Japanese) | 85 public images of different targets, instruments, files and picture qualities | Whether researchers' images get through at all, and what is lost or wrong on the way, failures included |
+| [Whole experiments](flow-yardsticks.md) (Japanese) | 20 experiments with the names, folders, groups and repeats researchers have, made from public images | Whether a figure is reached, with how many operations, and which errors a figure shows without saying so |
 | [Baseline of a release](#baseline-of-a-release) | Registered public images and what one release measured on them | A change to the code left outlines, measured values and statistics as they were |
 | Public interface | Redistribution-cleared real images with attribution | Browser display, selection, layout and accurate explanation of supported channels |
 | Private scientific validation | User-provided raw images outside repo/Cloud | Suitability for the actual experiment, manual/Fiji agreement and legacy reconciliation |
@@ -112,10 +113,117 @@ The images of `large` are downloaded from Zenodo once; the others are in the rep
 | Measured again from the saved nuclei | The five CI sets: no value differed. With NumPy's newer processor instructions turned off, 15 of 114,564 values change, by at most 2.5 × 10⁻¹⁵, and no outline |
 | Not recorded | An installed Windows edition; GPU detection (`cellpose`) |
 
+## Detection in tiles
+
+StarDist was run on the same detection copy (chosen by nuclear-size/1.2.0) once as a whole and once in tiles, on nuclear
+planes of public images ([list](../fixtures/public/variety/catalog.json)): cultures (Z02, A02, I05, I06), a section of a
+cleared mouse embryo (I17), and one field each of a CZI and a LIF file. 2026-12-25, real Fiji. "Same" is the same pixels.
+
+| Image, copy (px) | One run | Tiles of 512 px: found, same, lowest IoU | Tiles of 1,152 px: found, same, lowest IoU |
+|---|---|---|---|
+| I17, 1617 × 1667 | 1,670 | 1,670, 1,660, 0.993 | 1,670, 1,664, 0.995 |
+| Z02, 1539 × 1539 | 139 | 141, 130, 0.938 | 141, 134, 0.938 |
+| CZI, 1471 × 1834 | 258 | 258, 258, 1.000 | 258, 257, 0.982 |
+| LIF, 837 × 2048 | 1,814 | 1,814, 1,809, 0.938 | 1,814, 1,812, 0.978 |
+| I05, 1st plane, 1473 × 1746 | 332 | 332, 317, 0.919 | 332, 317, 0.919 |
+| I05, 3rd plane, 1440 × 1707 | 337 | 337, 336, 0.999 | 337, 336, 0.999 |
+| I05, 4th plane, 1157 × 1372 | 461 | — | 459, 419, 0.557 |
+| A02, 1307 × 1307 | 187 | 187, 183, 0.943 | one run is enough |
+| I06, 1st plane, 1323 × 1323 | 142 | 142, 142, 1.000 | one run is enough |
+
+- Tiles of 512 px (94 tiles, eight images): 4,879 nuclei in one run, 4,881 in tiles; 4,835 the same pixel for pixel, 4,858 with
+  an IoU of 0.99 or more, all but the two additional ones 0.9 or more.
+- Tiles of 1,152 px, as the product makes them: 5,011 and 5,011 nuclei on the seven images; 4,939 the same, 4,961 with
+  an IoU of 0.99 or more, 4,998 with 0.9 or more. Three nuclei of the 4th plane of I05 have no counterpart above 0.5.
+- The area of all nuclei together differs by at most 0.3 %. No nucleus was cut in two or counted twice.
+- Pictures beyond 4,096 px have no result of one run to compare with: one run cannot hold them.
+
+**A field of 10,000 × 10,000 px with four channels** went through the real worker and its supervisor, on a computer with four
+cores that many other programs used at the time (load 20 to 30): a window of a mouse section of S-BIAD1184, 8 bits,
+automatic background. 2026-12-25.
+
+- With the scale of nuclear-size/1.2.0 (a copy of 8,022 px, 49 tiles): 60,407 nuclei in 32.5 minutes, 30 of them for the
+  detection. At most 3.0 GB of memory, within the worker's limit of 4 GB: Fiji up to 2.5 GB during the detection, Python 3.0 GB
+  while 241,628 rows were measured and written, after Fiji had ended.
+- The measurement needs less memory since: 1.5 GB when the saved outlines were measured again, with the same values in every row.
+- Not run to its end: the default, nuclear-size/1.3.0. Its nuclei are about 14.5 px wide, so that the copy becomes 13,755 px and
+  144 tiles; 80 to 100 minutes are estimated on the same busy computer.
+- For the screen (one request each, on the same computer): the picture 7.7 s, then 0.0 s from its cache; the outlines 95 s; the
+  table 27 s, 145 MB. The outlines are made faster since: 0.6 instead of 5.4 s of processor time on a part of this field with
+  5,761 nuclei. The whole field was not timed again.
+
+**Images of 8 and 16 bits are measured and exported as before.** For nine registered fields (three of 8 bits, six of 16) the worker
+made 117 analyses from the saved nuclei, with the code before this change and with that of f3f88fa90: the four measurement
+protocols, an edit, four nucleolar detectors and the nucleoplasm of each, and the export and replay of all. All 2,205 files were
+the same byte for byte, previews and outlines included (of the ROI archives, which hold the time of writing, every entry).
+
+Nuclei were also detected again with Fiji in 45 fields of the [baseline](#baseline-of-a-release) (`bbbc013`, `bbbc039`,
+`nuclear-scale`, `actd`, `plk1`) under nuclear-size/1.3.0. Against a recording of 1.2.0 of the same day and machine, all 81 outline
+images and every measured value were the same, but for the areas of `bbbc039` in µm², which that recording does not have (their
+pixel size is read from the files since). Against the published baseline (1.1.0), 79 of 81 were; the other two are the fields
+that 1.2.0 had changed. Not recorded: `cisplatin`, `oxaliplatin`, `large`.
+
+**Images of other kinds, from the choice of their files to the replay.** The files were chosen, sent and read by the import, one
+field was detected with real Fiji under nuclear-size/1.3.0, measured with the automatic background, measured again from its
+outlines, exported and replayed. 2026-12-25.
+
+| Image | Values measured | Regions |
+|---|---|---|
+| S-BIAD1495, 24 files with two colours and 5 planes along Z; the first field, 384 × 512 px | sums, `uint32`; outlines from the largest values, `uint16` | 21 |
+| R01, one RGB picture, 520 × 696 px | three colours, `uint8` | 88 |
+| B06, five files, one for each colour, 520 × 696 px | five colours, `uint16` | 74 |
+| Z10, three colours and 28 planes after deconvolution, 172 × 157 px | sums, `float32` | 3 |
+| I15, super-resolution (SIM), three colours, 256 × 256 px | `float32` | 43 |
+| X2, a mosaic exported as RGB, 4,742 × 4,749 px, detected in 25 tiles | one colour, `uint8` | 17,253 |
+
+No field failed, every integrated value was the sum of the measured plane inside the outline, the second measurement gave the same
+means, and every replay matched. This shows that such images go all the way. It does not show that the outlines are right: Z10
+and I15 have no nuclear stain, and that of X2 is not recorded. The import read the names of the five files of B06 with
+a plan, as the screen sends it.
+
+**An experiment from its files to the figure.** 60 CZI files were chosen, sent and read by the import, all nuclei were detected
+with real Fiji (nuclear recipe 1.9.0), measured with raw intensity 1.3.0 and compared by 3.0.0, by the route of the screen and by
+the statistics job; both gave the same numbers. The exported ZIP, calculated again from its images, gave the same measurements and
+the same results, with every nucleus judged anew. 2026-12-25. The files hold pieces of 512 × 512 px of S-BIAD1013 (MCF7 cells, EdU
+and Hoechst): three plates stand for three experiments, and four of its treatments for four groups. In the second experiment the
+EdU values were doubled and cut at 65,535, and the file says twice the exposure. 9,017 nuclei.
+
+| Group (treatment in the study) | EdU-positive, % | The authors, % | Mean EdU, thousands | The authors, thousands |
+|---|---|---|---|---|
+| DMSO (PBS) | 83, 86, 85 | 73, 73, 72 | 14.8, 13.3, 13.6 | 14.5, 13.9, 14.6 |
+| 0.1uM (TGF-β2) | 80, 84, 82 | 65, 68, 66 | 15.1, 14.2, 14.6 | 14.0, 14.1, 13.5 |
+| 1uM (TGF-β1) | 75, 74, 75 | 58, 59, 59 | 12.7, 11.3, 12.7 | 12.1, 12.0, 11.8 |
+| 10uM (CDK4/6 inhibitor) | 2.3, 2.2, 4.3 | 3.6, 2.7, 3.4 | 0.30, 0.25, 0.53 | 0.45, 0.30, 0.38 |
+
+The authors' numbers are those of the whole wells (`Primary_analysis.xlsx` of the study), here of the two wells that a group was
+cut from.
+
+- **Exposure.** Taken as recorded, the second experiment lies at twice the others, and the 12% less at 1uM have P = 0.91.
+  Divided back, as the comparison does, P = 0.006 (Holm).
+- **Positive nuclei.** The three limits are 1,142, 1,054 and 1,085. Twice or half as much moves no share by more than 3 points.
+  In the first three groups the shares are 10 to 17 points above those of the authors, whose table compares a nucleus with a
+  ring around it. Of 113 nuclei drawn at random from these groups, Claude, an AI and no expert, saw 77.0% positive, without their
+  value, group or experiment; the limits call 78.8% of the same nuclei positive. The two that differ are dark nuclei in the light
+  of bright neighbours.
+- **Background.** It is 0 to 4 in the EdU images of this study, so it changes nothing here. In 18 images of Zenodo 6643470 (5-EU
+  with and without actinomycin D, three experiments, 159 nuclei) it is 715 to 1,327, about 40% of what is measured in a nucleus:
+  the change is -5.7% as recorded and -10.2% above the background. Neither is a difference (P = 0.61 and 0.50).
+- **Settings.** 27 ND2 files of Zenodo 7950222 (Nikon A1, three groups, three experiments; only their records were read): in two
+  of the three experiments the groups were taken with other detector voltages (40 to 58), laser powers (2 or 3%) and pinholes (20
+  to 59 µm). The decision about the brightness lists all three as settings that differ, and divides by no exposure. As the general
+  reader gives them, these files all have a gain of 0 and an exposure of 1 to 3 s.
+- **Time.** While only the limit moves, an answer took 0.15 to 0.2 s, once 0.32 s; the first one, with 60 results to read, 2.9 to
+  4.4 s, about 1 s of it on the processor. The computer was busy with other work.
+
+Small nuclei in enlarged copies: [size of the nuclei to detect](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野)
+(Japanese). Not checked with the model itself: Cellpose in tiles. The runner's own normalization was checked to use the levels
+of the whole field in every tile, and the joining of tiles with a stand-in for the model.
+
 ## Recorded external and independent checks
 
 - [BBBC039](public-validation.md): fixed published nuclear test subset; retain field-level errors and training-overlap limitations.
 - [Published NCL image](public-nucleolar-validation.md): real 16-bit image and explicit channel metadata discrepancy; no nucleolar ground-truth accuracy claim.
+- [Size of the nuclei to detect](public-nuclear-size-validation.md) (Japanese): nuclear-size/1.2.0 on images of sources it was not developed on (cultures, sections of more than 20 mouse tissues, embryos, large scans, fields without nuclei), with the split fixed before any result, results by kind and the failures that remain; nuclear-size/1.3.0 on those of these images whose nuclei had been too small for a copy that is never enlarged.
 - [Nucleolar shape and signal metrics](public-nucleolar-shape-validation.md) (Japanese): Schmidt et al. DS6b and DS1 with a tuning/evaluation split and rules fixed before reading values; resolution error, measurable rates and missingness per condition; no hand-drawn ground truth.
 - [BBBC013 GFP](public-gfp-validation.md): 817 ImageJ/Python object comparisons on published 8-bit exports; native FRM intensities remain unvalidated.
 - [Statistical audit](archive/scientific-audit-2026-10-02.md): closed-form t references, explicit CRV1 matrix calculation, selection/missingness/pairing checks.

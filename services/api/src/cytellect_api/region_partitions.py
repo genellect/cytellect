@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import numpy as np
+from cytellect_analysis.field_bands import label_areas
 from cytellect_analysis.images import sha256
 from cytellect_analysis.masks import polygon_mask, validate_labels
+from cytellect_analysis.pixel_values import is_plane, numbers
 from cytellect_analysis.region_contracts import (
     RegionImageInfo,
     RegionStoredFile,
@@ -18,7 +20,7 @@ from cytellect_analysis.region_contracts import (
 from cytellect_analysis.region_metadata import image_pixel_identity
 from cytellect_analysis.region_partition import region_partition
 from cytellect_analysis.region_partition_table import RegionPartitionTable, partition_table_csv
-from cytellect_analysis.regions import _array_hash
+from cytellect_analysis.regions import _array_hash, plane_hash
 from fastapi import Depends, HTTPException, Query, Response
 
 from .files import StoredLinkError
@@ -26,9 +28,6 @@ from .results import require_result
 from .workspace_runs import adopted_for
 from .workspace_selection import selection_at
 
-MAX_JSON = 32 * 1024 * 1024
-MAX_ARRAY = 4096 * 4096 * 4 + 65536
-MAX_ORIGINAL = 2 * 1024 ** 3
 IdQuery = Annotated[str, Query(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
@@ -44,8 +43,8 @@ def _source_file(find, *parts: str) -> Path:
         raise ValueError("partition_source_path_invalid") from None
 
 
-def _verified_file(path: Path, record: RegionStoredFile, maximum: int) -> Path:
-    if record.bytes > maximum or path.stat().st_size != record.bytes:
+def _verified_file(path: Path, record: RegionStoredFile) -> Path:
+    if path.stat().st_size != record.bytes:
         raise ValueError("partition_source_file_size_mismatch")
     if sha256(path) != record.sha256:
         raise ValueError("partition_source_file_hash_mismatch")
@@ -53,12 +52,7 @@ def _verified_file(path: Path, record: RegionStoredFile, maximum: int) -> Path:
 
 
 def _json_file(path: Path):
-    if path.stat().st_size > MAX_JSON:
-        raise ValueError("partition_source_json_too_large")
-    with path.open("rb") as stream:
-        content = stream.read(MAX_JSON + 1)
-    if len(content) > MAX_JSON:
-        raise ValueError("partition_source_json_too_large")
+    content = path.read_bytes()
     return json.loads(content), hashlib.sha256(content).hexdigest()
 
 
@@ -79,7 +73,7 @@ def _load_source(store, rev, fid):
     table, mask = report.field_tables.get(fid), report.field_masks.get(fid)
     if table is None or mask is None:
         raise ValueError("partition_source_field_not_measured")
-    path = _verified_file(_source_file(store.files.get, rev["result_dir"], fid, "labels.npy"), mask.file, MAX_ARRAY)
+    path = _verified_file(_source_file(store.files.get, rev["result_dir"], fid, "labels.npy"), mask.file)
     labels = np.load(path, allow_pickle=False, mmap_mode="r")
     if (not isinstance(labels, np.ndarray) or labels.dtype != np.uint32 or list(labels.shape) != info.shape
             or _array_hash(labels, "<u4") != mask.mask_sha256 or table.calibration != info.calibration):
@@ -94,9 +88,7 @@ def _load_source(store, rev, fid):
     if declared != [channel.model_dump(mode="json") for channel in info.channels]:
         raise ValueError("partition_source_channel_mismatch")
     exclusions = [item.model_dump(mode="json") for item in report.exclusions if item.field_id == fid]
-    present = {int(value) for value in np.unique(labels) if value}
-    ids, counts = np.unique(labels[labels > 0], return_counts=True)
-    areas = {int(label): int(count) for label, count in zip(ids, counts, strict=True)}
+    areas = label_areas(labels)
     channels = {channel.channel_id for channel in info.channels}
     seen = set()
     for row in table.rows:
@@ -109,7 +101,7 @@ def _load_source(store, rev, fid):
         seen.add(key)
     if seen != {(region, channel) for region in areas for channel in channels}:
         raise ValueError("partition_source_rows_mismatch")
-    if any(item["region_id"] is not None and item["region_id"] not in present for item in exclusions):
+    if any(item["region_id"] is not None and item["region_id"] not in areas for item in exclusions):
         raise ValueError("partition_source_exclusion_invalid")
     source = {
         "revision_id": rev["id"], "region_set_id": mask.region_set_id, "label": report.recipe.label,
@@ -124,7 +116,7 @@ def _load_source(store, rev, fid):
 def _source_membership(source, nuclei, nuclear):
     recipe = source["rev"]["config"]["recipe"]
     kind = recipe.get("source")
-    parents = {int(value) for value in np.unique(nuclei) if value}
+    parents = set(label_areas(nuclei))
     states = dict.fromkeys(parents, "adopted")
     if kind == "fiji_nuclear_compartment":
         binding = source["provenance"].get("nuclear_source", {})
@@ -196,17 +188,16 @@ def _pixels_and_background(store, nuclear, fid, cid):
         raise ValueError("partition_channel_unknown")
     wid = nuclear["rev"]["workspace_id"]
     record = info.channel_arrays[cid]
-    path = _verified_file(_source_file(store.files.field, wid, fid, f"channel-{cid}.npy"), record, MAX_ARRAY)
+    path = _verified_file(_source_file(store.files.field, wid, fid, f"channel-{cid}.npy"), record)
     pixels = np.load(path, allow_pickle=False, mmap_mode="r")
-    if (not isinstance(pixels, np.ndarray) or list(pixels.shape) != info.shape
-            or pixels.dtype not in (np.uint8, np.uint16) or str(pixels.dtype) != entry.dtype):
+    if not is_plane(pixels) or list(pixels.shape) != info.shape or str(pixels.dtype) != entry.dtype:
         raise ValueError("partition_pixel_source_invalid")
-    pixel_hash = _array_hash(pixels, "|u1" if pixels.dtype == np.uint8 else "<u2")
+    pixel_hash = plane_hash(pixels)
     if pixel_hash != entry.pixel_sha256:
         raise ValueError("partition_pixel_source_mismatch")
     original_files = {key: value for key, value in info.inputs.items() if key != "labels"}
     for slot, original in original_files.items():
-        _verified_file(_source_file(store.files.field, wid, fid, f"{slot}.tif"), original, MAX_ORIGINAL)
+        _verified_file(_source_file(store.files.field, wid, fid, f"{slot}.tif"), original)
     pixel_source = {"channel": entry.channel, "dtype": entry.dtype, "pixel_sha256": pixel_hash,
                     "array_file": record, "original_files": original_files}
     rid = nuclear["rev"]["id"]
@@ -220,13 +211,11 @@ def _pixels_and_background(store, nuclear, fid, cid):
         raise ValueError("partition_background_provenance_mismatch")
     mask = polygon_mask(pixels.shape, roi["polygon"])
     stored = _source_file(store.files.get, nuclear["rev"]["result_dir"], fid, f"background-{cid}.npy")
-    if stored.stat().st_size > MAX_ARRAY:
-        raise ValueError("partition_background_provenance_mismatch")
     saved = np.load(stored, allow_pickle=False, mmap_mode="r")
     if (not isinstance(saved, np.ndarray) or saved.dtype != np.bool_ or saved.shape != mask.shape
             or not np.array_equal(saved, mask) or np.any(mask & (nuclear["labels"] > 0))):
         raise ValueError("partition_background_provenance_mismatch")
-    median = float(np.median(pixels[mask]))
+    median = float(np.median(numbers(pixels[mask])))
     mask_hash = _array_hash(mask, "|u1")
     if (not math.isfinite(median) or entry.background_revision_id != rid
             or mask_hash != entry.background_mask_sha256 or int(mask.sum()) != entry.background_pixel_count

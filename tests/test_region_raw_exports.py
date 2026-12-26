@@ -23,12 +23,13 @@ from test_region_export import bundle_inputs
 from test_region_worker import _record, setup_fields
 
 POLICY = {"version": "1.1.0", "mode": "raw_intensity"}
+WITH_LEVEL = {"version": "1.3.0", "mode": "raw_intensity"}
 OFFSETS = (0, 2, 7, 3)
 
 
-def raw_sources(tmp_path):
+def raw_sources(tmp_path, policy=POLICY):
     store, settings, original = setup_fields(tmp_path, count=4)
-    config = {**copy.deepcopy(original), "measurement": POLICY.copy(), "backgrounds": {}}
+    config = {**copy.deepcopy(original), "measurement": policy.copy(), "backgrounds": {}}
     originals = {}
     for index, offset in enumerate(OFFSETS):
         fid = f"f{index + 1}"
@@ -87,9 +88,10 @@ def test_raw_descriptive_and_comparison_methods_do_not_claim_background_correcti
     store.engine.dispose()
 
 
-def test_raw_bundle_replays_measurements_comparison_and_editable_figures_exactly(tmp_path):
-    store, config, report = raw_sources(tmp_path)
-    assert report["protocol_version"] == "3.0.0" and report["measurement"] == POLICY
+@pytest.mark.parametrize("policy", [POLICY, WITH_LEVEL])
+def test_raw_bundle_replays_measurements_comparison_and_editable_figures_exactly(tmp_path, policy):
+    store, config, report = raw_sources(tmp_path, policy)
+    assert report["protocol_version"] == "3.0.0" and report["measurement"] == policy
     for index, offset in enumerate(OFFSETS):
         rows = report["field_tables"][f"f{index + 1}"]["rows"]
         assert [(row["mean"], row["median"], row["integrated"]) for row in rows] == [
@@ -108,7 +110,8 @@ def test_raw_bundle_replays_measurements_comparison_and_editable_figures_exactly
     assert [float(row["mean"]) for row in rows] == [value + offset for offset in OFFSETS for value in (6, 20)]
     assert all(row["mean_corrected"] == "" and row["correction_missing_reason"] == "background_not_established" for row in rows)
     text = (bundle / "methods.md").read_text(encoding="utf-8")
-    assert "Methods template 1.3.0; region measurement protocol 3.0.0" in text
+    assert f"Methods template {'1.3.0' if policy == POLICY else '1.5.0'}; region measurement protocol 3.0.0" in text
+    assert ("cytellect-background-level 2.0.0); it is not subtracted" in text) == (policy == WITH_LEVEL)
     assert_no_background_claim(text)
     verified = replay_region_bundle(bundle, bundle / "raw", replay)
     assert verified["matched_saved_measurements"] and verified["matched_saved_descriptions"] and verified["matched_saved_comparisons"]
@@ -121,7 +124,7 @@ def test_raw_bundle_replays_measurements_comparison_and_editable_figures_exactly
             assert_no_background_claim((folder / "methods.md").read_text(encoding="utf-8"))
             figure_data = read_json(folder / "figure-data.json")
             assert figure_data["spec"]["selection"]["metric"] == "mean"
-            assert all(field["measurement_protocol"] == "3.0.0" and field["measurement"] == POLICY
+            assert all(field["measurement_protocol"] == "3.0.0" and field["measurement"] == policy
                        for field in figure_data["source_fields"])
         assert (bundle / "statistics" / str(index) / "methods.md").read_bytes() == (replay / "statistics" / str(index) / "methods.md").read_bytes()
     manifest = read_json(bundle / "manifest.json")

@@ -18,8 +18,11 @@ def clean(value):
 
 
 def write_json(path: Path, value):
+    """The text of ``json.dumps``, written as it is made: in one piece, the tables of a large field would take several times
+    their size in memory."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(clean(value), ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    with path.open("w", encoding="utf-8") as stream:
+        stream.writelines(json.JSONEncoder(ensure_ascii=False, indent=2, allow_nan=False).iterencode(clean(value)))
 
 
 def read_json(path: Path):

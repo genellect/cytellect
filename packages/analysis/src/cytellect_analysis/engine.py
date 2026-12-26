@@ -13,6 +13,7 @@ import threading
 import time
 import uuid
 import zipfile
+from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
@@ -28,21 +29,27 @@ from .engine_diagnostics import (
     pinned_java_environment,
     run_native_check,
 )
-from .masks import validate_labels
+from .field_bands import band_rows, label_areas, let_go
+from .masks import validate_label_array, validate_labels
 from .measurement import normalize_nucleolar_states
+from .nuclear_parts import Part, detect_by_parts, needs_parts
 from .options import fast
 from .region_contracts import NuclearDetectorSpec
-from .regions import _array_hash
+from .regions import _array_digest, _array_hash
 from .temporary_storage import ScratchCapacityExceeded, _lock
 
-# Admission bounds for the fixed -Xmx2g bridge, not a guarantee for every image.
-# The pinned CSBDeep implementation retains predicted tiles; more tiles alone
-# do not bound total memory. Nuclear-only protocol 1.1 records bounded detector
-# preprocessing; original quantitative pixels and canonical coordinates survive.
+# What one run of the fixed -Xmx2g bridge holds, not a guarantee for every image. The pinned CSBDeep implementation
+# retains predicted tiles; more of its own tiles alone do not bound total memory. Nuclear-only protocol 1.1 records bounded
+# detector preprocessing; original quantitative pixels and canonical coordinates survive.
 AUTOMATIC_DETECTION_PROFILE = "standard-2g"
 MAX_AUTOMATIC_DETECTION_SIDE = 2048
 MAX_AUTOMATIC_DETECTION_PIXELS = 2_700_000
-MAX_NUCLEAR_INPUT_SIDE = 4096
+# A field up to this side is detected in one run, on a copy that fits into it, unless its nuclei need more (in_tiles). A
+# larger one is always detected in tiles (field_tiles.py), at the scale that its nuclei need.
+ONE_RUN_FIELD_SIDE = 4096
+# A job may take an hour. Four processor cores need half of it for the tiles of so many pixels; a copy that would be larger
+# is made this large, and the record says so.
+MAX_COPY_PIXELS = 400_000_000
 
 # A prepared engine (CYTELLECT_FAST_PATHS=engine-start) keeps what every start otherwise makes again: the compiled
 # bridge, and TensorFlow's library, which the JVM otherwise unpacks from its pinned JAR into the scratch of each start.
@@ -53,6 +60,7 @@ TENSORFLOW_LIBRARY = (("windows-x86_64/tensorflow_jni.dll",) if os.name == "nt" 
                       ("linux-x86_64/libtensorflow_jni.so", "linux-x86_64/libtensorflow_framework.so.1"))
 # Windows starts no process whose command line is longer than 32,767 characters.
 MAX_CLASSPATH_CHARACTERS = 30_000
+LARGE_LABELS = "labels-of-tiles.npy"  # in the folder of a detection in tiles; the worker keeps its own copy
 
 
 class EngineUnavailable(RuntimeError):
@@ -60,21 +68,34 @@ class EngineUnavailable(RuntimeError):
     diagnostic: dict[str, object] | None = None
 
 
-def nuclear_detection_shape(shape: tuple[int, int], *, detection_max_side: int | None = None) -> tuple[int, int]:
-    """Bound only detector work; this is never a measurement-image transform."""
+def nuclear_detection_shape(shape: tuple[int, int], *, detection_max_side: int | None = None,
+                            in_tiles: bool = False) -> tuple[int, int]:
+    """The shape of the copy that the detector sees; this is never a measurement-image transform.
+
+    For one run it is bounded by what the engine holds, and never larger than the image. In tiles, as a field beyond
+    ``ONE_RUN_FIELD_SIDE`` always is, the copy gets the side that is asked for, also where this enlarges the image.
+    """
     if len(shape) != 2 or min(shape) < 1:
         raise ValueError("fiji_input_dimensions")
-    if max(shape) > MAX_NUCLEAR_INPUT_SIDE:
-        raise ValueError("fiji_input_format")
-    if detection_max_side is not None and (
-        type(detection_max_side) is not int or not 64 <= detection_max_side <= MAX_AUTOMATIC_DETECTION_SIDE
-    ):
+    if detection_max_side is not None and (type(detection_max_side) is not int or detection_max_side < 64):
         raise ValueError("fiji_detection_max_side_invalid")
+    if in_tiles or max(shape) > ONE_RUN_FIELD_SIDE:
+        factor = min((detection_max_side or max(shape)) / max(shape), math.sqrt(MAX_COPY_PIXELS / (shape[0] * shape[1])))
+        return max(1, round(shape[0] * factor)), max(1, round(shape[1] * factor))
     factor = min(1.0, MAX_AUTOMATIC_DETECTION_SIDE / max(shape),
                  math.sqrt(MAX_AUTOMATIC_DETECTION_PIXELS / (shape[0] * shape[1])))
     if detection_max_side is not None:
         factor = min(factor, detection_max_side / max(shape))
     return max(1, math.floor(shape[0] * factor)), max(1, math.floor(shape[1] * factor))
+
+
+def needs_tiles(shape: tuple[int, int], side: int | None) -> bool:
+    """Whether a copy with this long side is larger than the finest one that a single run takes."""
+    return side is not None and side > max(nuclear_detection_shape(shape))
+
+
+def _fits_one_run(shape: tuple[int, int]) -> bool:
+    return max(shape) <= MAX_AUTOMATIC_DETECTION_SIDE and shape[0] * shape[1] <= MAX_AUTOMATIC_DETECTION_PIXELS
 
 
 def _nuclear_labels_to_original(labels: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
@@ -599,6 +620,13 @@ def close_bridge_session() -> None:
     _verified_runtimes.clear()
 
 
+def stop_kept_engine() -> None:
+    """End the JVM that this process keeps for its next request, for work that needs its two gigabytes. The next
+    detection starts it again."""
+    if _session is not None:
+        _session.close()
+
+
 def warm_up(executable: str, scratch_root: Path) -> bool:
     """Start this process's bridge session ahead of a run: the JVM, its ImageJ context and the StarDist model (#317,
     requirement SP-10). Returns whether the engine answered.
@@ -641,46 +669,60 @@ def _engine_identity(assets: Path, java: Path, lock: dict, *, automatic: bool) -
 
 def detect_nuclei(image: np.ndarray, parameters: NuclearDetectorSpec, output_dir: Path,
                   executable: str, scratch_root: Path | None = None, *,
-                  detection_max_side: int | None = None) -> tuple[np.ndarray, dict]:
+                  detection_max_side: int | None = None, in_tiles: bool = False) -> tuple[np.ndarray, dict]:
     """Detect nuclei with bounded preprocessing; measure only the original plane.
 
     Channel identity and explicit nuclear-stain confirmation belong to the
     versioned region recipe. This fixed adapter never changes measurement pixels.
-    An explicit maximum is detection-only and never enlarges a small image.
-    Omission preserves the existing capacity-only behavior and its provenance.
+    An explicit maximum is detection-only. Without ``in_tiles`` it never enlarges a small image, and its omission
+    preserves the existing capacity-only behavior and its provenance. With ``in_tiles``, and for every field beyond
+    ``ONE_RUN_FIELD_SIDE``, the detector sees the copy at the side asked for: what one run cannot hold in overlapping
+    tiles. The labels of such a large field are a file in ``output_dir``, read through memory.
     """
     parameters = NuclearDetectorSpec.model_validate(parameters)
     if not isinstance(image, np.ndarray) or image.ndim != 2 or min(image.shape) < 1:
         raise ValueError("fiji_input_dimensions")
     if image.dtype not in (np.uint8, np.uint16):
         raise ValueError("fiji_input_format")
-    detection_shape = nuclear_detection_shape(image.shape, detection_max_side=detection_max_side)
+    detection_shape = nuclear_detection_shape(image.shape, detection_max_side=detection_max_side, in_tiles=in_tiles)
     scaled = detection_shape != image.shape
+    large = max(image.shape) > ONE_RUN_FIELD_SIDE
+    enlarged = max(detection_shape) > max(image.shape)
     runtime, java, lock = runtime_info(executable)
     output = output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    sample = "|u1" if image.dtype.itemsize == 1 else "<u2"
+    transform = {
+        "scale_x": detection_shape[1] / image.shape[1],
+        "scale_y": detection_shape[0] / image.shape[0],
+        "original_shape_yx": list(image.shape), "detection_shape_yx": list(detection_shape),
+        "mapping": "pixel-center", "image_interpolation": "bilinear", "anti_aliasing": True,
+        "image_rounding": "numpy-rint-to-source-dtype", "label_interpolation": "nearest",
+        "canonical_coordinates": "original-image",
+    } if scaled else {
+        "scale_x": 1, "scale_y": 1,
+        "original_shape_yx": list(image.shape), "detection_shape_yx": list(detection_shape),
+        "mapping": "pixel-center", "image_interpolation": "none", "anti_aliasing": False,
+        "image_rounding": "none", "label_interpolation": "identity",
+        "canonical_coordinates": "original-image",
+    }
+    received = {"input_shape_yx": list(image.shape), "input_dtype": image.dtype.name, "input_sha256": _array_hash(image, sample)}
+    if large or not _fits_one_run(detection_shape):
+        labels, info = _detect_in_tiles(image, detection_shape, parameters, output, runtime, java, scratch_root)
+        info.update(_engine_identity(_assets(), java, lock, automatic=True))
+        info.update({"nuclear_detector_protocol_version": "1.3.0", **received, "coordinate_transform": transform,
+                     **({"requested_detection_max_side_px": detection_max_side} if detection_max_side is not None else {}),
+                     "detection_resize_policy": "explicit-max-side-in-tiles", "detection_resize_applied": scaled,
+                     "canonical_labels_sha256": _array_hash(labels, "<u4")})
+        (output / "engine-result.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+        return labels, info
     detection_image = image
     if scaled:
         detection_image = np.rint(resize(image, detection_shape, order=1, mode="reflect", clip=True,
                                         preserve_range=True, anti_aliasing=True)).astype(image.dtype)
-    tifffile.imwrite(output / "nuclear.tif", detection_image, photometric="minisblack")
-    request = {"directory": str(output), "mode": "nuclear-only",
-               "detector": parameters.model_dump(mode="json"), "reuse_nuclei": False}
-    (output / "request.json").write_text(json.dumps(request), encoding="utf-8")
-    assets = _execute_bridge(output, runtime, java, scratch_root)
-    array = tifffile.imread(output / "nuclei.tif")
-    if (array.shape != detection_shape or not np.isfinite(array).all() or np.any(array < 0)
-            or np.any(array != np.floor(array)) or np.any(array >= 2**24)):
-        raise EngineUnavailable("fiji_invalid_output_labels")
-    labels = array.astype(np.uint32)
-    info = json.loads((output / "engine-result.json").read_text(encoding="utf-8"))
-    if (info.get("operation") != "nuclear-only" or info.get("model") != parameters.model
-            or info.get("parameters") != parameters.model_dump(mode="json")):
-        raise EngineUnavailable("fiji_invalid_output_provenance")
+    labels, info, assets = _run_nuclear(detection_image, parameters, output, runtime, java, scratch_root)
     info.update(_engine_identity(assets, java, lock, automatic=True))
-    info.update({"nuclear_detector_protocol_version": "1.0.0", "input_shape_yx": list(image.shape),
-                 "input_dtype": image.dtype.name,
-                 "input_sha256": _array_hash(image, "|u1" if image.dtype.itemsize == 1 else "<u2")})
+    info.update({"nuclear_detector_protocol_version": "1.0.0", **received})
     if scaled:
         tifffile.imwrite(output / "nuclei-detection.tif", labels, photometric="minisblack")
         labels = _nuclear_labels_to_original(labels, image.shape)
@@ -688,38 +730,114 @@ def detect_nuclei(image: np.ndarray, parameters: NuclearDetectorSpec, output_dir
         # TIFF use original coordinates. Only this private diagnostic retains the
         # coarse labels; measurements never consume detection_image.
         tifffile.imwrite(output / "nuclei.tif", labels.astype(np.float32), photometric="minisblack")
-        info.update({
-            "nuclear_detector_protocol_version": "1.1.0",
-            "coordinate_transform": {
-                "scale_x": detection_shape[1] / image.shape[1],
-                "scale_y": detection_shape[0] / image.shape[0],
-                "original_shape_yx": list(image.shape), "detection_shape_yx": list(detection_shape),
-                "mapping": "pixel-center", "image_interpolation": "bilinear", "anti_aliasing": True,
-                "image_rounding": "numpy-rint-to-source-dtype", "label_interpolation": "nearest",
-                "canonical_coordinates": "original-image",
-            },
-            "detection_input_sha256": _array_hash(detection_image, "|u1" if image.dtype.itemsize == 1 else "<u2"),
-            "canonical_labels_sha256": _array_hash(labels, "<u4"),
-        })
+    hashes = {"detection_input_sha256": _array_hash(detection_image, sample), "canonical_labels_sha256": _array_hash(labels, "<u4")}
+    if scaled:
+        info.update({"nuclear_detector_protocol_version": "1.1.0", "coordinate_transform": transform, **hashes})
     if detection_max_side is not None:
         info.update({
-            "nuclear_detector_protocol_version": "1.2.0",
+            "nuclear_detector_protocol_version": "1.3.0" if enlarged else "1.2.0",
             "requested_detection_max_side_px": detection_max_side,
-            "detection_resize_policy": "explicit-max-side-with-capacity-bound",
-            "detection_resize_applied": scaled,
-            "detection_input_sha256": _array_hash(detection_image, "|u1" if image.dtype.itemsize == 1 else "<u2"),
-            "canonical_labels_sha256": _array_hash(labels, "<u4"),
+            "detection_resize_policy": "explicit-max-side-in-tiles" if enlarged else "explicit-max-side-with-capacity-bound",
+            "detection_resize_applied": scaled, **hashes,
         })
         if not scaled:
-            info["coordinate_transform"] = {
-                "scale_x": 1, "scale_y": 1,
-                "original_shape_yx": list(image.shape), "detection_shape_yx": list(detection_shape),
-                "mapping": "pixel-center", "image_interpolation": "none", "anti_aliasing": False,
-                "image_rounding": "none", "label_interpolation": "identity",
-                "canonical_coordinates": "original-image",
-            }
+            info["coordinate_transform"] = transform
     (output / "engine-result.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     return labels, info
+
+
+def _run_nuclear(plane: np.ndarray, parameters: NuclearDetectorSpec, output: Path, runtime: Path, java: Path,
+                 scratch_root: Path | None, *, normalized: bool = False) -> tuple[np.ndarray, dict, Path]:
+    """One run of the detector: the labels of the plane it was given, and what it says about itself."""
+    tifffile.imwrite(output / "nuclear.tif", plane, photometric="minisblack")
+    request = {"directory": str(output), "mode": "nuclear-only",
+               "detector": parameters.model_dump(mode="json"), "reuse_nuclei": False}
+    if normalized:
+        request["normalized"] = True
+    (output / "request.json").write_text(json.dumps(request), encoding="utf-8")
+    assets = _execute_bridge(output, runtime, java, scratch_root)
+    array = tifffile.imread(output / "nuclei.tif")
+    if (array.shape != plane.shape or not np.isfinite(array).all() or np.any(array < 0)
+            or np.any(array != np.floor(array)) or np.any(array >= 2**24)):
+        raise EngineUnavailable("fiji_invalid_output_labels")
+    info = json.loads((output / "engine-result.json").read_text(encoding="utf-8"))
+    if (info.get("operation") != "nuclear-only" or info.get("model") != parameters.model
+            or info.get("parameters") != parameters.model_dump(mode="json")):
+        raise EngineUnavailable("fiji_invalid_output_provenance")
+    return array.astype(np.uint32), info, assets
+
+
+@contextmanager
+def _running_engine(scratch_root: Path) -> Iterator[None]:
+    """One JVM for all tiles of a field, also where the process keeps none for its other requests."""
+    if _session is not None or current_policy() is not None:
+        yield
+        return
+    enable_bridge_session(scratch_root)
+    try:
+        yield
+    finally:
+        close_bridge_session()
+
+
+def _detect_in_tiles(image: np.ndarray, shape: tuple[int, int], parameters: NuclearDetectorSpec, output: Path,
+                     runtime: Path, java: Path, scratch_root: Path | None) -> tuple[np.ndarray, dict]:
+    """Labels in original coordinates, detected on a copy of any size. Every tile is normalized by the percentiles of the
+    whole copy, as one run would do it: a tile without nuclei stays as dark as it is."""
+    from .field_tiles import (
+        CORE_PX,
+        MARGIN_PX,
+        JoinedNuclei,
+        Tile,
+        copy_window,
+        detector_levels,
+        normalized,
+        restored,
+        tiles,
+    )
+
+    counts, digest = np.zeros(2 ** (8 * image.dtype.itemsize), np.int64), _array_digest(shape, "|u1" if image.dtype.itemsize == 1 else "<u2")
+    for rows in band_rows(shape, 2 ** 22):
+        seen = copy_window(image, shape, (rows, slice(0, shape[1])))
+        counts += np.bincount(seen.ravel(), minlength=counts.size)
+        digest.update(np.ascontiguousarray(seen, dtype=seen.dtype.newbyteorder("<")))
+    low, high = detector_levels(counts, (parameters.percentile_low, parameters.percentile_high))
+    whole = (slice(0, shape[0]), slice(0, shape[1]))
+    parts = [Tile(whole, whole)] if _fits_one_run(shape) else tiles(shape, core=CORE_PX, margin=MARGIN_PX)
+    copied = np.lib.format.open_memmap(output / "nuclei-copy.npy", mode="w+", dtype=np.uint32, shape=shape)
+    joined, info = JoinedNuclei(copied, parameters.nms), dict[str, object]()
+    with _running_engine(scratch_root if scratch_root is not None else output.parent):
+        for part in parts:
+            plane = normalized(copy_window(image, shape, part.window), low, high)
+            found, info, _ = _run_nuclear(plane, parameters, output, runtime, java, scratch_root, normalized=True)
+            joined.add(part, found)
+            let_go(image, copied)
+        if max(image.shape) > ONE_RUN_FIELD_SIDE:
+            stop_kept_engine()
+    joined.finish()
+    numbers = np.zeros(joined.last + 1, np.uint32)
+    numbers[sorted(joined.areas)] = np.arange(1, len(joined.areas) + 1)
+    path = output / LARGE_LABELS
+    target = np.lib.format.open_memmap(path, mode="w+", dtype=np.uint32, shape=image.shape)
+    restored(copied, image.shape, target, numbers)
+    target.flush()
+    del copied, joined.labels, target  # closed: Windows deletes no file that is open
+    for name in ("nuclei-copy.npy", "nuclear.tif", "nuclei.tif"):
+        (output / name).unlink()
+    labels: np.ndarray = np.load(path, mmap_mode="r", allow_pickle=False)
+    info.update({
+        "detection_tiles": {"count": len(parts), "core_px": CORE_PX, "margin_px": MARGIN_PX,
+                            "normalization_low": low, "normalization_high": high,
+                            "seen_by_two_tiles_kept_once": joined.dropped, "pieces_put_together": joined.joined,
+                            "on_a_border_taken_from_the_neighbour": joined.beside},
+        "detection_input_sha256": digest.hexdigest(),
+    })
+    if max(image.shape) > ONE_RUN_FIELD_SIDE:
+        return labels, info
+    small = np.array(labels)
+    del labels
+    path.unlink()
+    return small, info
 
 
 def detect(
@@ -763,21 +881,50 @@ def detect(
     input_roles = ("dapi",) if recipe.id == "gfp-nuclear-2d" else ("dapi", "ncl")
     if len(shape) != 2 or any(channels[key].shape != shape for key in input_roles):
         raise ValueError("fiji_input_dimensions")
-    if max(shape) > 4096 or any(channels[key].dtype not in (np.uint8, np.uint16) for key in input_roles):
+    if any(channels[key].dtype not in (np.uint8, np.uint16) for key in input_roles):
         raise ValueError("fiji_input_format")
-    if nuclei is None and (
-        max(shape) > MAX_AUTOMATIC_DETECTION_SIDE
-        or shape[0] * shape[1] > MAX_AUTOMATIC_DETECTION_PIXELS
-    ):
-        raise EngineUnavailable("fiji_detection_capacity_exceeded")
+    output = output_dir.resolve()
+    if nuclei is None and not _fits_one_run(shape):
+        # The nuclei first, in tiles at the resolution of the image; then what is inside them.
+        nuclei, nuclear = detect_nuclei(channels["dapi"], NuclearDetectorSpec(
+            probability=recipe.probability, nms=recipe.nms, percentile_low=recipe.percentile_low,
+            percentile_high=recipe.percentile_high), output / "nuclei-first", executable, scratch_root, in_tiles=True)
+        nuclei, nucleoli, info = detect(channels, recipe, output_dir, executable, nuclei=nuclei, scratch_root=scratch_root)
+        info.update({"nuclei_reused": False, "nuclear_detection": nuclear})
+        (output / "engine-result.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+        return nuclei, nucleoli, info
+    if nuclei is not None:
+        try:
+            validate_label_array(nuclei)
+        except ValueError:
+            raise ValueError("fiji_invalid_input_labels") from None
+        if nuclei.shape != shape:
+            raise ValueError("fiji_invalid_input_labels")
+        if needs_parts(nuclei, max(label_areas(nuclei), default=0)):
+            def inside(part: Part, folder: Path) -> tuple[np.ndarray, dict]:
+                planes = {role: np.array(channels[role][part.window]) for role in input_roles}
+                return _detect_once(planes, recipe, folder, executable, part.nuclei, scratch_root)[1:]
+
+            output.mkdir(parents=True, exist_ok=True)
+            with _running_engine(scratch_root if scratch_root is not None else output.parent):
+                nucleoli, info = detect_by_parts(nuclei, inside, output)
+            info["nuclei_reused"] = True
+            (output / "engine-result.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+            return nuclei, nucleoli, info
+    return _detect_once(channels, recipe, output_dir, executable, nuclei, scratch_root)
+
+
+def _detect_once(channels: dict[str, np.ndarray], recipe: Recipe, output_dir: Path, executable: str,
+                 nuclei: np.ndarray | None, scratch_root: Path | None) -> tuple[np.ndarray, np.ndarray, dict]:
+    """One run of the detector for nuclei and nucleoli."""
+    shape = channels["dapi"].shape
+    input_roles = ("dapi",) if recipe.id == "gfp-nuclear-2d" else ("dapi", "ncl")
     runtime, java, lock = runtime_info(executable)
     output = output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     for name in input_roles:
         tifffile.imwrite(output / f"{name}.tif", channels[name], photometric="minisblack")
     if nuclei is not None:
-        if nuclei.shape != shape or np.any(nuclei < 0) or np.any(nuclei != np.floor(nuclei)) or np.max(nuclei) >= 2**24:
-            raise ValueError("fiji_invalid_input_labels")
         tifffile.imwrite(output / "nuclei-input.tif", nuclei.astype(np.float32), photometric="minisblack")
     request = {"directory": str(output), "recipe": recipe.model_dump(), "reuse_nuclei": nuclei is not None, "has_ncl": "ncl" in input_roles}
     (output / "request.json").write_text(json.dumps(request), encoding="utf-8")

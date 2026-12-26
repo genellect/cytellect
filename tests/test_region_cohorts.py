@@ -47,7 +47,7 @@ def finish_analysis(app, settings):
     return read_json(output / "measurements.json")
 
 
-def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw"):
+def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recipes=({}, {})):
     client, app, settings = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", json={"title": "cohort"}, headers=HEADERS).json()["id"]
     sources, originals, metadata = [], {}, {}
@@ -64,7 +64,8 @@ def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw"):
             assert upload.status_code == 201, upload.text
             fid = upload.json()["id"]
             request = {"field_ids": [fid], "recipe": {"version": "1.2.0", "region_set_id": "nuclei", "label": "Nuclei",
-                "source": "stardist_nuclear", "defining_channel_id": "ch1", "nuclear_role_source": "recorded_stain"}}
+                "source": "stardist_nuclear", "defining_channel_id": "ch1", "nuclear_role_source": "recorded_stain",
+                **recipes[index]}}
         else:
             fid = make_field(client, wid).json()["id"]
             request = region_request(fid)
@@ -145,6 +146,19 @@ def test_cohort_cannot_omit_fields_or_use_stale_metadata_or_cross_ownership(tmp_
     stranger.post("/v1/invitations/redeem", json={"token": app.state.store.invite()}, headers=HEADERS)
     assert stranger.post(path, json=body, headers=HEADERS).status_code == 404
     assert len(app.state.store.rows(jobs, workspace_id=wid)) == 2
+
+
+@pytest.mark.parametrize("own_word", [0, -1])
+def test_the_researchers_word_for_one_image_is_not_said_to_stand_in_all_files(tmp_path, monkeypatch, own_word):
+    client, app, _, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch)
+    with app.state.store.transaction() as conn:
+        for index, source in enumerate(sorted(body["sources"], key=lambda one: one["field_id"])):  # as the endpoint reads them
+            config = copy.deepcopy(conn.execute(revisions.select().where(revisions.c.id == source["revision_id"])).mappings().one()["config"])
+            config["recipe"]["nuclear_role_source"] = "user_selected_role" if index == own_word % len(body["sources"]) else "recorded_stain"
+            conn.execute(update(revisions).where(revisions.c.id == source["revision_id"]).values(config=config))
+    made = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
+    assert made.status_code == 202, made.text
+    assert app.state.store.one(revisions, id=made.json()["revision_id"])["config"]["recipe"]["nuclear_role_source"] == "user_selected_role"
 
 
 def test_cohort_refuses_mismatched_source_recipes(tmp_path):

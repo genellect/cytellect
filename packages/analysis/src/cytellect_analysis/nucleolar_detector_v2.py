@@ -77,7 +77,7 @@ class NucleolarDetectorV20(RegionModel):
     marker_fraction: FiniteFloat = Field(default=0.4, gt=0, lt=1)
     background_radius_px: int = Field(default=10, ge=1, le=200)
     minimum_area_px: int = Field(default=4, ge=1, le=100000)
-    maximum_area_px: int | None = Field(default=None, ge=1, le=16777216)
+    maximum_area_px: int | None = Field(default=None, ge=1)
     minimum_solidity: FiniteFloat = Field(default=0.6, ge=0, le=1)
 
     @model_validator(mode="after")

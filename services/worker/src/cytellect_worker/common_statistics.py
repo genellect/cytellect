@@ -7,11 +7,12 @@ from cytellect_analysis.common_statistics_contracts import (
     CommonStatisticsResult,
     RegionAssociationRequest,
     RegionComparisonRequestV2,
+    RegionComparisonRequestV3,
 )
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_api.db import revisions
 from cytellect_api.storage import read_json, write_json
-from cytellect_api.workspace_selection import selection_at
+from cytellect_api.workspace_selection import same_selection, selection_at
 from pydantic import TypeAdapter
 
 
@@ -37,7 +38,7 @@ def run_common_statistics(store, job, output):
         raise ValueError("review_required")
     if rev["config"].get("workspace_selection"):
         with store.read() as conn:
-            if selection_at(conn, job["workspace_id"]) != rev["config"]["workspace_selection"]:
+            if not same_selection(selection_at(conn, job["workspace_id"]), rev["config"]["workspace_selection"]):
                 raise ValueError("workspace_selection_changed")
     from cytellect_analysis.experiment_strata import check_source_strata
     from cytellect_api.analysis_spec import saved_experiment
@@ -64,8 +65,8 @@ def run_common_statistics(store, job, output):
             or accepted["reviewed_at"] != config["review_record"].get("confirmed_at")
             or accepted["source_fingerprint"] != source_fingerprint(report, config)):
         raise ValueError("region_comparison_source_review_mismatch")
-    request: RegionComparisonRequestV2 | RegionAssociationRequest = TypeAdapter(CommonStatisticsRequest).validate_python(payload)
-    if isinstance(request, RegionComparisonRequestV2) and (
+    request: RegionComparisonRequestV2 | RegionComparisonRequestV3 | RegionAssociationRequest = TypeAdapter(CommonStatisticsRequest).validate_python(payload)
+    if not isinstance(request, RegionAssociationRequest) and (
             request.selection.source == "compartment-summary" or gate_of(request.selection) is not None):
         from .compartment_sources import load_compartment_summaries, load_nucleolar_shapes
         from .gfp_sources import load_gate_nuclear_source

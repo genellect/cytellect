@@ -100,9 +100,9 @@ def test_native_merge_omits_unacquired_plane_but_preserves_rgb_formula():
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
-def test_nonfinite_pixels_or_settings_fail_closed(value):
+def test_settings_that_are_no_numbers_fail_closed(value):
     with pytest.raises(ValueError, match="invalid_display_pixels"):
-        render_preview_with_display({"x": np.array([[value]])}, "x")
+        render_preview_with_display({"x": np.array([[value]], complex)}, "x")
     with pytest.raises(ValueError, match="invalid_display_settings"):
         render_preview_with_display({"x": np.zeros((1, 1))}, "x", gain=value)
 
@@ -182,6 +182,75 @@ def test_native_header_actual_plane_dtypes_and_openapi(tmp_path):
         assert contract["headers"][PREVIEW_DISPLAY_HEADER]["content"]["application/json"]["schema"]["$ref"].endswith("PreviewDisplayMetadata")
 
 
+# --- planes of other types, and beyond 4,096 px ---
+
+def picture(png):
+    return np.asarray(Image.open(io.BytesIO(png)))
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-4, 1e6])
+def test_fractions_are_drawn_by_their_own_range(scale):
+    """The picture of a camera image and of the same image divided by a number are the same."""
+    counts = np.random.default_rng(1).integers(100, 4000, (60, 80), np.uint16)
+    before, _ = render_preview_with_display({"c": counts}, "c", 1, 99, composite=False)
+    png, shown = render_preview_with_display({"c": (counts * scale).astype(np.float64)}, "c", 1, 99, composite=False)
+    assert np.abs(picture(png).astype(int) - picture(before)).max() <= 1
+    plane = shown.planes[0]
+    assert plane.dtype == "float64" and plane.normalization_span == pytest.approx(
+        (np.percentile(counts, 99) - np.percentile(counts, 1)) * scale)
+    assert "pixels_per_picture_pixel" not in plane.model_dump()
+
+
+def test_negative_values_and_pixels_without_a_number_have_a_picture():
+    plane = np.linspace(-3, 5, 48, dtype=np.float32).reshape(6, 8)
+    plane[2, 3], plane[0, 1] = np.nan, np.inf
+    png, shown = render_preview_with_display({"c": plane}, "c", composite=False)
+    drawn = picture(png)
+    assert drawn[2, 3] == drawn[0, 1] == drawn[0, 0] == 0 and drawn[-1, -1] == 255
+    assert (shown.planes[0].source_min, shown.planes[0].source_max) == (-3, 5)
+    empty, shown = render_preview_with_display({"c": np.full((4, 5), np.nan)}, "c", composite=False)
+    assert not picture(empty).any() and shown.planes[0].constant_plane
+
+
+def test_a_large_plane_is_drawn_smaller_and_band_by_band(monkeypatch):
+    from cytellect_analysis import field_bands
+
+    plane = np.random.default_rng(2).integers(0, 60_000, (5, 9001), np.uint16)
+    png, shown = render_preview_with_display({"c": plane}, "c", 0, 100, composite=False)
+    drawn = picture(png)
+    assert drawn.shape == (2, 3001) and shown.planes[0].pixels_per_picture_pixel == 3
+    low, high = plane.min(), plane.max()
+    gray = ((plane.astype(float) - low) / (high - low) * 255).astype(np.uint8)
+    assert drawn[0, 7] == round(gray[:3, 21:24].mean()) and drawn[1, 3000] == round(gray[3:, 9000:].mean())
+    monkeypatch.setattr(field_bands, "BAND_PIXELS", 9001 * 3)
+    assert render_preview_with_display({"c": plane}, "c", 0, 100, composite=False)[0] == png
+    png, shown = render_preview_with_display({"c": plane}, "c", 0, 100, composite=False, side=1024)
+    assert picture(png).shape == (1, 1001) and shown.planes[0].pixels_per_picture_pixel == 9
+
+
+@pytest.mark.parametrize("dtype", [np.uint16, np.float32, np.int32])
+def test_a_small_picture_of_any_type_shows_the_same(dtype):
+    plane = np.random.default_rng(3).integers(0, 60_000, (70, 90)).astype(dtype)
+    full, whole = render_preview_with_display({"c": plane}, "c", 1, 99, composite=False)
+    small, shown = render_preview_with_display({"c": plane}, "c", 1, 99, composite=False, side=30)
+    assert shown == whole and picture(small).shape == (24, 30)
+    assert picture(small)[1, 2] == round(float(picture(full)[3:6, 6:9].mean()))
+
+
+def test_outlines_of_a_large_field_have_fewer_corners_and_stay_in_place(tmp_path):
+    from cytellect_analysis.masks import contours
+    from cytellect_api.regions import outlines_of
+
+    labels = np.zeros((40, 9000), np.uint32)
+    y, x = np.indices(labels.shape)
+    labels[(y - 20) ** 2 + (x - 700) ** 2 < 15 ** 2] = 4
+    np.save(tmp_path / "labels.npy", labels)
+    exact, shown = contours(labels)[0], outlines_of(tmp_path / "labels.npy")[0]
+    assert shown["id"] == 4 and len(shown["points"]) < len(exact["points"]) / 3
+    corners = {tuple(point) for point in exact["points"]}
+    assert all(tuple(point) in corners for point in shown["points"])
+    np.save(tmp_path / "labels.npy", labels[:, :4096])
+    assert outlines_of(tmp_path / "labels.npy")[0] == exact
 def test_a_small_picture_has_the_brightness_of_the_whole_image(tmp_path):
     client, *_ = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "small"}).json()["id"]

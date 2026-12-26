@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .field_bands import in_bands
 from .masks import region_boxes
 from .options import fast
 
@@ -12,9 +13,10 @@ Window = tuple[slice, slice]
 def region_windows(labels: np.ndarray) -> dict[int, Window]:
     """The window of every nonzero label, in label order.
 
-    Both paths give a window with bounds for the same labels, so one loop serves both and only the time differs.
+    Both paths give a window with bounds for the same labels, so one loop serves both and only the time differs. A field
+    too large to be read in one piece always goes by boxes.
     """
-    if fast("measurement"):
+    if fast("measurement") or in_bands(labels.shape):
         return region_boxes(labels)
     whole = (slice(0, labels.shape[0]), slice(0, labels.shape[1]))
     return {int(label): whole for label in np.unique(labels[labels > 0])}

@@ -193,6 +193,32 @@ def omnibus_common_units(groups, method):
                     "correction_family": None, "multiplicity": "one declared omnibus test; separate from planned contrast family"})
 
 
+def friedman_common_blocks(groups):
+    """Friedman's test over experiments that hold every group: the ranks are those within each experiment."""
+    arrays = [_array(values) for values in groups]
+    if len(arrays) < 3:
+        raise ValueError("common_statistics_three_groups_required")
+    if len({len(a) for a in arrays}) != 1:
+        raise ValueError("incomplete_pairs")
+    if all(np.all(row == row[0]) for row in np.array(arrays).T):
+        raise ValueError("common_statistics_constant_units")
+    count = len(arrays[0])
+    if count >= 10:
+        test = stats.friedmanchisquare(*arrays)
+        settings = _settings(p_value_method="asymptotic chi-square", alternative="omnibus", degrees_of_freedom=len(arrays) - 1)
+    else:
+        def statistic(*values, axis):
+            ranks = stats.rankdata(np.stack(np.broadcast_arrays(*values)), axis=0)
+            sums = ranks.sum(axis=-1)
+            return ((sums - sums.mean(axis=0)) ** 2).sum(axis=0)
+        test, settings = _permutation(tuple(arrays), statistic, math.factorial(len(arrays)) ** count, kind="samples", alternative="greater")
+        test = SimpleNamespace(statistic=float(stats.friedmanchisquare(*arrays).statistic), pvalue=test.pvalue)
+    settings.update(tie_policy="average ranks within each experiment")
+    return _finite({"method": "Friedman", "statistic": float(test.statistic), "p_value": float(test.pvalue),
+                    "group_sizes": [count] * len(arrays), "method_settings": settings, "correction_family": None,
+                    "multiplicity": "one test over all groups; separate from the chosen contrasts"})
+
+
 def correlate_common_units(x, y, method):
     x, y = _array(x, 3), _array(y, 3)
     if len(x) != len(y):

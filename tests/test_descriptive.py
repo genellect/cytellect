@@ -4,6 +4,7 @@ from typing import get_args
 
 import numpy as np
 import pytest
+from cytellect_analysis import descriptive
 from cytellect_analysis.contracts import StatisticsRequest
 from cytellect_analysis.descriptive import describe_legacy, describe_numeric, describe_regions
 from cytellect_analysis.descriptive_contracts import DescriptiveRequest, LegacyMetric
@@ -262,3 +263,22 @@ def test_native_and_display_rgb_intensities_cannot_be_pooled_but_areas_can():
     with pytest.raises(ValueError, match="descriptive_channel_identity_mismatch"):
         describe_regions(report, snapshots, request(metric="mean"))
     assert describe_regions(report, snapshots, request(metric="area_px"))["counts"]["input_fields"] == 2
+
+
+def test_a_report_that_is_read_for_several_measures_gives_what_each_measure_gives_alone(monkeypatch):
+    first, places = region_fixture()
+    second, others = region_fixture(field_id="f2", second_channel=True)
+    report = {**first, "field_tables": {**first["field_tables"], **second["field_tables"]}}
+    snapshot = {**places, **others}
+    selections = [{"source": "region", "region_set_id": "regions", "metric": metric, "channel_id": channel}
+                  for metric, channel in (("area_px", None), ("mean_corrected", "actin"), ("mean_corrected", "dna"))]
+    alone = [descriptive.prepare_region_observations(report, snapshot, selection) for selection in selections]
+    read, tables = descriptive.region_table_from_json, []
+    monkeypatch.setattr(descriptive, "region_table_from_json", lambda value: tables.append(value) or read(value))
+    several = descriptive.ReportOfSeveral(report)
+    together = [descriptive.prepare_region_observations(several, snapshot, selection) for selection in selections]
+    assert together == alone and len(tables) == 2
+    # What is wrong with one measure is said of it, and the others can still be read.
+    with pytest.raises(ValueError, match="descriptive_channel_identity_mismatch"):
+        descriptive.prepare_region_observations(several, snapshot, {**selections[1], "channel_id": "c9"})
+    assert descriptive.prepare_region_observations(several, snapshot, selections[0]) == alone[0]

@@ -1,0 +1,251 @@
+"""The worker on images of any type, number of colours, size and label numbers. Numbers made to check arithmetic."""
+import copy
+import shutil
+
+import numpy as np
+import pytest
+import tifffile
+from cytellect_analysis import engine, field_bands, nuclear_parts
+from cytellect_analysis.compartment_engine import detect_compartments
+from cytellect_analysis.masks import apply_compartment_edit, apply_label_edit
+from cytellect_analysis.ncl_objects import NclObjectDetector
+from cytellect_analysis.nuclear_parts import detect_by_parts, needs_parts
+from cytellect_analysis.nuclear_parts import nuclear_parts as parts_of
+from cytellect_analysis.nucleolar_detector_v2 import NucleolarDetectorV22
+from cytellect_analysis.region_contracts import RegionSignalRecipe
+from cytellect_analysis.region_exports import region_methods, replay_region_bundle
+from cytellect_analysis.regions import plane_hash
+from cytellect_analysis.signal_engine import SignalDetectorSpec
+from cytellect_api.db import fields, revisions
+from cytellect_api.storage import read_json
+from cytellect_worker import regions
+from sqlalchemy import update
+from test_importing import Import
+from test_region_nuclear_worker import detected_labels, nuclear_fields
+from test_region_worker import _record, execute
+
+
+def analysed(store, settings, config, rid):
+    """``execute`` for every measurement policy."""
+    with store.transaction() as conn:
+        conn.execute(revisions.insert().values(id=rid, workspace_id="w", config=config, state="running", reviewed=False,
+                                               created=1.0, parent_id=config.get("reuse_revision")))
+    regions.run_region_analysis(store, settings, {"revision_id": rid, "workspace_id": "w"}, store.safe_path("results", rid))
+    with store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == rid).values(state="succeeded", result_dir=f"results/{rid}"))
+    return read_json(store.safe_path("results", rid, "measurements.json"))
+
+
+def with_planes(store, config, planes):
+    """The first field with these planes in place of its own: a nuclear stain and any number of others."""
+    folder = store.safe_path("workspaces", "w", "fields", "f1")
+    info = config["field_snapshot"]["f1"]["image_info"]
+    first = info["channels"][0]
+    info["channels"] = [{**first, "channel_id": cid, "label": cid, "stain": "Hoechst" if cid == "dna" else None} for cid in planes]
+    for cid, plane in planes.items():
+        np.save(folder / f"channel-{cid}.npy", plane, allow_pickle=False)
+    (folder / "ome.tif").write_bytes(b"the file that the planes were read from")
+    info["inputs"] = {"ome": _record(folder / "ome.tif")}
+    info["channel_arrays"] = {cid: _record(folder / f"channel-{cid}.npy") for cid in planes}
+    info["shape"] = list(next(iter(planes.values())).shape)
+    config["backgrounds"] = {"f1": {cid: copy.deepcopy(config["backgrounds"]["f1"]["actin"]) for cid in planes}}
+    with store.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.id == "f1").values(image_info=info))
+
+
+def test_a_float_image_of_many_colours_is_measured_as_it_is_and_detected_on_a_copy(tmp_path, monkeypatch):
+    store, settings, config = nuclear_fields(tmp_path)
+    dna = np.linspace(-0.5, 1.5, 64, dtype=np.float32).reshape(8, 8)
+    dna[2, 2] = np.nan
+    planes = {"dna": dna, **{f"c{number}": np.full((8, 8), number - 4, np.int32) for number in range(1, 9)}}
+    with_planes(store, config, planes)
+    seen = []
+
+    def detector(image, parameters, destination, executable, scratch_root=None):
+        seen.append(np.array(image))
+        return detected_labels(), {"model": parameters.model, "parameters": parameters.model_dump(mode="json")}
+
+    monkeypatch.setattr(regions, "detect_nuclei", detector)
+    report = execute(store, settings, config)
+    assert report["field_failures"] == []
+    assert seen[0].dtype == np.uint16 and seen[0].max() == 65535 and seen[0][0, 0] == 0 and seen[0][2, 2] == 0
+    provenance = read_json(store.safe_path("results", "r1", "provenance.json"))
+    detected = provenance["fields"]["f1"]["detector"]
+    assert detected["input_sha256"] == plane_hash(dna)
+    line = detected["copies_seen_by_the_detector"]["dna"]
+    assert line["source_dtype"] == "float32" and line["pixels_without_a_number"] == 1
+    assert line["value_of_step_0"] == -0.5 and line["steps_per_unit"] == pytest.approx(65535 / 2)
+    rows = {(row["region_id"], row["channel_id"]): row for row in report["field_tables"]["f1"]["rows"]}
+    inside = [float(value) for value in dna[2:4, 2:4].ravel()[1:]]
+    first = rows[7, "dna"]
+    assert first["missing_pixels"] == 1 and first["mean"] == pytest.approx(sum(inside) / 3, rel=1e-15)
+    assert len(rows) == 18 and rows[19, "c1"]["mean"] == -3 and rows[19, "c8"]["integrated"] == 16
+    methods = region_methods(config, report, provenance)
+    assert "8/16-bit integers and float32, int32" in methods and "1 pixels that hold no number" in methods
+    assert "the detector saw channel dna (float32) as a 16-bit copy" in methods
+    # Saved nuclei are bound to the plane itself, so that a later revision takes them as they are.
+    repeated = execute(store, settings, {**config, "reuse_revision": "r1"}, "r2")
+    assert repeated["field_failures"] == [] and len(seen) == 1
+
+
+def test_a_threshold_is_given_in_values_of_the_image(tmp_path, monkeypatch):
+    store, settings, config = nuclear_fields(tmp_path)
+    plane = np.linspace(-1, 3, 64).reshape(8, 8)
+    with_planes(store, config, {"dna": plane, "actin": plane.astype(np.float32)})
+    config["recipe"] = RegionSignalRecipe(region_set_id="signal", label="Signal", defining_channel_id="dna", detector=SignalDetectorSpec(
+        threshold_method="manual", threshold=1.0)).model_dump(mode="json")
+
+    def threshold(image, parameters, destination, executable, scratch_root=None):
+        return (image > parameters.threshold).astype(np.uint32), {"status": "candidate"}
+
+    monkeypatch.setattr(regions, "detect_positive_regions", threshold)
+    config["backgrounds"]["f1"] = {cid: {"polygon": [[0, 0], [8, 0], [8, 1], [0, 1]], "confirmed": True} for cid in ("dna", "actin")}
+    report = execute(store, settings, config)
+    assert report["field_failures"] == [] and report["recipe"]["detector"]["threshold"] == 1.0
+    labels = np.load(store.safe_path("results", "r1", "f1", "labels.npy"))
+    np.testing.assert_array_equal(labels > 0, plane > 1.0)
+
+
+def test_a_field_of_many_bands_gives_the_files_of_the_field_in_one_piece(tmp_path, monkeypatch):
+    """With small bands every plane of the run lies on disk; what is saved does not change by a byte."""
+    saved = []
+    for rid, pixels in (("whole", None), ("bands", 24)):
+        store, settings, config = nuclear_fields(tmp_path / rid)
+        if pixels:
+            monkeypatch.setattr(field_bands, "BAND_PIXELS", pixels)
+
+        def detector(image, parameters, destination, executable, scratch_root=None):
+            destination.mkdir(parents=True)
+            np.save(destination / engine.LARGE_LABELS, detected_labels())
+            return np.load(destination / engine.LARGE_LABELS, mmap_mode="r"), {}
+
+        monkeypatch.setattr(regions, "detect_nuclei", detector)
+        report = execute(store, settings, config)
+        assert report["field_failures"] == []
+        root = store.safe_path("results", "r1")
+        saved.append({path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()
+                      and path.name not in ("provenance.json", engine.LARGE_LABELS)})
+        assert (root / "f1/engine" / engine.LARGE_LABELS).exists() == (pixels is None)
+        assert not store.safe_path("results", "scratch", "f1").exists()
+    assert saved[0] == saved[1]
+
+
+def nucleus_grid(shape, first=1, step=1):
+    """Rectangles in rows and columns, numbered from ``first`` in steps of ``step``."""
+    y, x = np.indices(shape)
+    inside = (y % 40 >= 8) & (y % 40 < 32) & (x % 50 >= 10) & (x % 50 < 40)
+    number = y // 40 * (shape[1] // 50 + 1) + x // 50
+    return np.where(inside, first + number * step, 0).astype(np.uint32)
+
+
+@pytest.mark.parametrize("first,step", [(1, 1), (2 ** 24 - 3, 1), (70_000, 90_000_001)])
+def test_parts_hold_whole_nuclei_and_give_back_their_numbers(tmp_path, monkeypatch, first, step):
+    nuclei = nucleus_grid((400, 500), first, step)
+    assert needs_parts(nuclei, int(nuclei.max())) == (nuclei.max() >= 2 ** 24)
+    monkeypatch.setattr(nuclear_parts, "ONE_PART_SIDE", 300)
+    monkeypatch.setattr(nuclear_parts, "PART_PX", 150)
+    monkeypatch.setattr(nuclear_parts, "AROUND_PX", 5)
+    numbers = []
+    for part in parts_of(nuclei):
+        numbers += part.ids
+        window = nuclei[part.window]
+        np.testing.assert_array_equal(part.nuclei > 0, np.isin(window, part.ids))
+        assert [int(np.unique(window[part.nuclei == place + 1])[0]) for place in range(len(part.ids))] == part.ids
+    assert sorted(numbers) == [int(value) for value in np.unique(nuclei) if value]
+
+    def detect(part, folder):
+        found = np.where((np.indices(part.nuclei.shape).sum(axis=0) % 7 == 0), part.nuclei, 0)
+        ids = [int(value) for value in np.unique(found) if value]
+        return found, {"engine": "same", "noise": float(len(part.ids)), "nucleolar_states": dict.fromkeys(range(1, len(part.ids) + 1), "candidate"),
+                       "nucleolar_thresholds": {str(value): {"threshold": value} for value in ids}, "parent_ids": {value: value for value in ids},
+                       "objects": {value: {"parent_id": value} for value in ids}, "review_candidates": [{"parent_ids": [1]}]}
+
+    nucleoli, info = detect_by_parts(nuclei, detect, tmp_path)
+    assert info["engine"] == "same" and "noise" not in info and all("noise" in part for part in info["parts"])
+    assert set(info["nucleolar_states"]) == set(numbers) and set(info["nucleolar_thresholds"]) == set(map(str, numbers))
+    children = {int(child): int(np.unique(nuclei[nucleoli == child])[0]) for child in np.unique(nucleoli) if child}
+    assert info["parent_ids"] == children and {child: item["parent_id"] for child, item in info["objects"].items()} == children
+    assert len(info["review_candidates"]) == len(info["parts"]) and info["review_candidates"][0]["parent_ids"][0] in numbers
+
+
+@pytest.mark.parametrize("detector", [NclObjectDetector(core_contrast=5, core_coarse_contrast=2, minimum_peak_difference=5, minimum_peak_ratio=1),
+                                      NucleolarDetectorV22(rim_exclusion_px=1, minimum_contrast_snr=0.01)])
+def test_nucleoli_of_a_field_in_parts_are_those_of_the_whole_field(tmp_path, monkeypatch, detector):
+    """Random numbers smoothed a little: whatever is found, it is found in parts, too, and under any number of the nuclei."""
+    from scipy import ndimage as ndi
+
+    marker = ndi.gaussian_filter(np.random.default_rng(5).normal(0, 1, (400, 500)), 4)
+    marker = np.rint(300 + 2000 * np.maximum(marker, 0) / marker.max()).astype(np.uint16)
+    channels = {"dapi": marker, "ncl": marker}
+    nuclei = nucleus_grid(marker.shape)
+    whole, first = detect_compartments(channels, nuclei, detector, tmp_path / "whole", "")
+    assert len(np.unique(whole["nucleoli"])) > 10
+    monkeypatch.setattr(nuclear_parts, "ONE_PART_SIDE", 300)
+    monkeypatch.setattr(nuclear_parts, "PART_PX", 200)
+    monkeypatch.setattr(nuclear_parts, "AROUND_PX", 64)
+    large = np.where(nuclei, nuclei.astype(np.int64) + 2 ** 31, 0).astype(np.uint32)
+    parted, second = detect_compartments(channels, large, detector, tmp_path / "parts", "")
+    np.testing.assert_array_equal(parted["nucleoli"] > 0, whole["nucleoli"] > 0)
+    np.testing.assert_array_equal(parted["nucleoplasm"], np.where(whole["nucleoplasm"], whole["nucleoplasm"].astype(np.int64) + 2 ** 31, 0))
+    assert second["nucleolar_states"] == {parent + 2 ** 31: state for parent, state in first["nucleolar_states"].items()}
+    assert len(second["parts"]) > 2 and second["nuclear_count"] == first["nuclear_count"]
+
+
+def test_edits_of_a_large_field_are_written_to_disk(tmp_path, monkeypatch):
+    nuclei = nucleus_grid((120, 150))
+    nucleoli = np.zeros_like(nuclei)
+    nucleoli[12:16, 14:18], nucleoli[20:24, 24:30] = 3, 9
+    square = [[15, 26], [20, 26], [20, 30], [15, 30]]
+    calls = [("add", [], square), ("delete", [3], []), ("merge", [3, 9], []), ("replace", [3], square), ("split", [9], [[24, 20], [27, 20], [27, 24], [24, 24]])]
+    small = [apply_compartment_edit(nucleoli, nuclei, "nucleoli", *call) for call in calls]
+    monkeypatch.setattr(field_bands, "BAND_PIXELS", 150 * 7)
+    for number, (call, expected) in enumerate(zip(calls, small, strict=True)):
+        edited = apply_compartment_edit(nucleoli, nuclei, "nucleoli", *call, file=tmp_path / f"{number}.npy")
+        assert isinstance(edited, np.memmap)
+        np.testing.assert_array_equal(edited, expected)
+    with pytest.raises(ValueError, match="overlap_requires_explicit_merge"):
+        apply_label_edit(nuclei, "add", [], square)
+    with pytest.raises(ValueError, match="split_requires_partial_region"):
+        apply_label_edit(nuclei, "split", [1], [[0, 0], [150, 0], [150, 120], [0, 120]])
+
+
+def test_an_imported_image_of_any_type_is_exported_and_replayed(tmp_path, monkeypatch):
+    """Six colours of 32-bit floats, some of them negative and one no number, read from a file by the import."""
+    store, settings, config = nuclear_fields(tmp_path)
+    random = np.random.default_rng(4)
+    planes = np.concatenate([random.normal(0, 1, (1, 300, 200)), random.integers(-9, 9, (5, 300, 200))]).astype(np.float32)
+    planes[0, 7, 7] = np.nan
+    (tmp_path / "chosen").mkdir()
+    tifffile.imwrite(tmp_path / "chosen/film.tif", planes, imagej=True, metadata={"axes": "CYX"})
+    read = Import(tmp_path / "chosen")
+    field, = read.fields.values()
+    folder = store.safe_path("workspaces", "w", "fields", "f1")
+    for path in (read.folder / "out" / field["folder"]).iterdir():
+        shutil.copyfile(path, folder / path.name)
+    config["field_snapshot"]["f1"]["image_info"] = field["image_info"]
+    config["recipe"] = {"id": "region-2d", "version": "1.0.0", "source": "manual", "region_set_id": "cells", "label": "Cells",
+                        "defining_channel_id": None}
+    config = {**config, "measurement": {"version": "1.2.0", "mode": "automatic_background"}, "backgrounds": {}}
+    first = analysed(store, settings, config, "drawn")
+    assert first["field_failures"] == []
+    config["reuse_revision"] = "drawn"
+    config["region_edit"] = {"field_id": "f1", "region_set_id": "cells", "operation": "add", "ids": [],
+                             "polygon": [[5, 5], [90, 5], [90, 60], [5, 60]]}
+    report = analysed(store, settings, config, "r1")
+    assert report["field_failures"] == [] and len(report["field_tables"]["f1"]["rows"]) == 6
+    output = store.safe_path("export-attempt")
+    regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, output)
+    assert [path.name for path in (output / "bundle/raw/f1").iterdir()] == ["ome.tif"]
+    assert {row["missing_pixels"] for row in report["field_tables"]["f1"]["rows"] if "missing_pixels" in row} == {1}
+    result = replay_region_bundle(output / "bundle", output / "bundle/raw", tmp_path / "replay")
+    assert result["matched_saved_measurements"] and result["measured_fields_replayed"] == ["f1"]
+    monkeypatch.setattr(field_bands, "BAND_PIXELS", 200 * 41)  # as a large field is written: band by band
+    in_bands = store.safe_path("export-in-bands")
+    regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, in_bands)
+    np.testing.assert_array_equal(tifffile.imread(in_bands / "bundle/masks/f1/labels.tif"),
+                                  tifffile.imread(output / "bundle/masks/f1/labels.tif"))
+    assert (in_bands / "bundle/regions.csv").read_bytes() == (output / "bundle/regions.csv").read_bytes()
+    changed = shutil.copytree(output / "bundle/raw", tmp_path / "originals")
+    tifffile.imwrite(changed / "f1/ome.tif", planes + 1)
+    with pytest.raises(ValueError, match="region_replay_input_mismatch"):
+        replay_region_bundle(output / "bundle", changed, tmp_path / "again")

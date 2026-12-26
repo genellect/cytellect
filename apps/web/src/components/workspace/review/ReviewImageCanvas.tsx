@@ -47,8 +47,9 @@ export interface ReviewImageCanvasProps {
   margin?: number;
   backgroundPolygon?: Point[];
   backgroundEdit?: {requestId:string;onSave:(polygon:Point[])=>Promise<void>;onCancel:()=>void};
-  /** Display-only colour merge of grayscale channel previews (screen blend); `src` stays the measured channel. */
-  layers?: Array<{src: string; color: string}>;
+  /** Display-only colour merge of grayscale channel previews (screen blend); `src` stays the measured channel. `slope` and
+   * `offset` show a preview on another scale of brightness than its own (0 to 1). */
+  layers?: Array<{src: string; color: string; slope?: number; offset?: number}>;
   /** Outline colour over colour layers: apart from the nuclear stain ("nuclear") or from the marker ("marker"). */
   outlineTone?: "nuclear" | "marker";
   /** Outlines of an enclosing structure (e.g. nuclei around nucleoli). They are never selected themselves. */
@@ -83,9 +84,9 @@ export interface ReviewImageCanvasProps {
 export type RegionClassification = "positive" | "negative" | "unclassified" | "control" | "excluded" | "unknown";
 
 /** feColorMatrix that maps a grayscale preview onto one display colour (#rrggbb). */
-function tint(color: string) {
-  const [r, g, b] = [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255);
-  return `${r} 0 0 0 0  ${g} 0 0 0 0  ${b} 0 0 0 0  0 0 0 1 0`;
+function tint({color, slope = 1, offset = 0}: {color: string; slope?: number; offset?: number}) {
+  const rows = [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255).map(part => `${part * slope} 0 0 0 ${part * offset}`);
+  return `${rows.join("  ")}  0 0 0 1 0`;
 }
 
 type Camera = {scale: number; x: number; y: number};
@@ -446,7 +447,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       <svg className={styles.image} role="group" aria-roledescription="画像" aria-label={label} width="100%" height="100%">
         <g transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}>
           {layers?.length ? <>
-            <defs>{layers.map((layer, index) => <filter key={layer.src} id={`tint-${index}-${layer.color.slice(1)}`} colorInterpolationFilters="sRGB"><feColorMatrix type="matrix" values={tint(layer.color)}/></filter>)}</defs>
+            <defs>{layers.map((layer, index) => <filter key={layer.src} id={`tint-${index}-${layer.color.slice(1)}`} colorInterpolationFilters="sRGB"><feColorMatrix type="matrix" values={tint(layer)}/></filter>)}</defs>
             <rect width={width} height={height} fill="#000"/>
             {layers.map((layer, index) => <image key={layer.src} href={layer.src} width={width} height={height} preserveAspectRatio="xMidYMid meet" filter={`url(#tint-${index}-${layer.color.slice(1)})`} style={{mixBlendMode: "screen"}}
               onLoad={() => {setLoadedLayers(previous => new Set(previous).add(layer.src)); if (layer.src === src) {setLoaded({source: src, frame}); setFailedSource(null);}}}

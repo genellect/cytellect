@@ -49,6 +49,57 @@ References:
 - [SuperPlots](https://pubmed.ncbi.nlm.nih.gov/32346721/)
 - [CellProfiler examples](https://cellprofiler.org/examples)
 
+## Values of any type, any number of channels, any size (2026-12-25)
+
+Every measurement protocol takes a plane as its file has it: 8 to 64-bit integers with or without a sign, and 16, 32 or
+64-bit floating-point numbers. A field can have any number of channels and any side. What a plane of 8 or 16 bits without
+a sign, up to 4,096 px a side, gives has not changed.
+
+**Measured values.** All arithmetic is in 64-bit floats. Sums of 32 and 64-bit integers are added as integers and rounded
+once, so that no count is lost; negative values stay negative. A pixel that holds no number (NaN, infinite) is left out of
+every value. The region's row and the channel's provenance count such pixels (`missing_pixels`, absent where there are
+none); the area still counts them, and an integral is mean × the pixels with a number. A region without any number has no
+intensity, with the reason `no_pixel_with_a_number`. `storage_maximum` is the largest number of the type, and the
+acquisition limit may be any positive number. The automatic background (protocol 4.0.0) uses the values as they are; its
+floor of one storage unit is, for fractions and for numbers beyond 16 bits, one step of the 16-bit copy described next, and is
+recorded (`value_step`).
+
+**What a detector sees.** StarDist, ImageJ, Cellpose and the nucleolar detectors take 8 or 16 bits. A plane of another type
+is copied for them, once per field and channel, on one straight line (`pixel_values.py`): whole numbers that fit into 16
+bits stay what they are (moved to begin at 0 if some are negative); other values go from 0, or from the smallest one if any
+is negative, to the largest one, in 65,535 steps. Where a few stray values would press everything else into a few steps
+(more than 100 times the range from the 0.01st to the 99.99th percentile), the line ends at those percentiles and values
+beyond it are cut to its ends. A pixel without a number is 0. The line, and how many pixels were cut or had no number, are in
+the provenance of the detection (`copies_seen_by_the_detector`) and in the exported Methods. A manual threshold is given in
+the values of the image and carried onto the line. The hash that binds saved outlines to their image is that of the plane
+itself. The measurement never uses the copy. Of a stack along Z an import measures the sum of the planes, and the detectors see
+their largest values ([design](drafts/open-any-image/plan.md)): copy, threshold and hash are then those of that plane.
+
+**Large fields.** Planes and outlines are read from their files in bands of rows and inside the bounding box of a region, so
+that memory follows the band and the region, not the field; the results are those of the field in one piece. Detection in
+tiles is described [below](#detection-in-tiles-nuclear-detector-protocol-130-2026-12-25). Nucleoli are looked for in parts of a
+field that hold whole nuclei, so that nothing is joined; the detectors that estimate the noise of a field (nucleolar 2.2.0,
+Cellpose 4.2 and 4.3) then estimate it per part, and the record of each part says so. ImageJ's positive regions get one
+threshold for the whole field and are put together where they touch across tiles. Cells (Cellpose) are detected in
+overlapping tiles that all carry the 1st and 99th percentile of the whole field. Label numbers up to 2³² − 1 are kept: where
+a detector stores labels as 32-bit floats, which cannot tell numbers from 2²⁴ on apart, it works on compact numbers and the
+saved ones are put back.
+
+**Comparison.** Images of one comparison that hold different types of numbers can lie on different scales (an 8-bit export
+beside 16-bit originals). They are described with their means and runs, and the test is withheld
+(`acquisition_value_types_differ`), as for different exposures.
+
+**Limits that stay, and what happens at them.**
+
+| Limit | Value | Reason | What happens |
+|---|---|---|---|
+| Pixels of the copy in which nuclei are detected | 4 × 10⁸ | The work grows with it: about 6 processor seconds per 10⁶ pixels | A larger copy is made this large; the record holds both sizes |
+| Enlargement for small nuclei | 3 times | Nine times the work; four times found hardly more | Smaller nuclei are looked at in the copy enlarged three times |
+| Time of a job | 1 hour for up to 5 × 10⁷ pixels of its fields, more in proportion | Ends a job that hangs | `job_time_limit`, as before |
+| Outlines as an ImageJ ROI set | 10⁶ runs of pixels per field | ImageJ keeps every run as an object | A note takes the place of the file; `labels.tif` holds the same regions |
+| Side of a picture on the screen | 4,096 px | What a screen shows at once and every browser draws | A larger plane is shown smaller by a whole number (`pixels_per_picture_pixel`), its outlines with fewer corners |
+| Channels that the assistant is told about | 6 | The deployed service reads no more | Those with a chosen role, then those with a known stain |
+
 ## Automatic workspace: raw measurement protocol 3.0.0
 
 The initial workspace can measure nuclear area and raw channel intensity before a
@@ -58,8 +109,16 @@ bundle `/3`, measurement Methods `1.3.0`. Corrected values are null with
 `background_not_established`. Existing corrected protocol 1 and area-only protocol
 2 retain their definitions.
 
+Policy `1.3.0/raw_intensity` (2026-12-25, Methods `1.5.0`) gives the same values and records beside them, for every channel,
+the [level of the background](#background-level-200-2026-12-25) or the reason why there is none. It is subtracted from no
+value of the table: whether a background is subtracted is decided for all images of a figure together
+([how brightness is decided](#how-brightness-is-decided-100-2026-12-25)). Every measured region and,
+for compartments and cells, every nucleus of the source revision is left out of the background. New analyses use 1.3.0. An
+analysis that holds raw values keeps their version for the images that are added to it (`region_enqueue.raw_version_of`), so
+that one figure never mixes them. Tables of 1.1.0 stay as they are and replay to the same bytes.
+
 For each original-coordinate label and channel, mean and median use all original
-8/16-bit pixels; integrated intensity is their sum. Storage-limit and recorded
+pixels that hold a number; integrated intensity is their sum. Storage-limit and recorded
 acquisition-limit fractions remain distinct. Calibration is never inferred.
 Recipe `region-2d/1.2.0` records whether the nuclear role came from recorded stain
 information or a user's role selection. Filename evidence is not an acquisition
@@ -88,7 +147,8 @@ Per field and channel, on original pixels only:
    recipes also every source nucleus, including excluded nuclei), dilated by a
    Euclidean 8 px perinuclear margin; plus bright pixels strictly above
    `median + 3 × 1.4826 × max(MAD, 1)` of the remaining pixels of that channel.
-   The one-unit MAD floor keeps quantized low-signal backgrounds usable. Otsu is
+   The one-unit MAD floor keeps quantized low-signal backgrounds usable (for
+   fractional values one step of their 16-bit copy). Otsu is
    not used because it also splits unimodal noise.
 2. Tiles: 32 × 32 px from the origin; partial edge tiles are dropped. A tile is
    eligible with ≥ 90 % unexcluded pixels.
@@ -125,10 +185,101 @@ protocol 4.0.0 sources from their saved provenance, as listed in
 the automatic candidate median as the correction basis. None of these steps
 recalculates or alters the measured values.
 
+## Background level 2.0.0 (2026-12-25)
+
+`cytellect-background-level` 2.0.0 (`background_level.py`) is what the
+[raw measurement](#automatic-workspace-raw-measurement-protocol-300) of new analyses records for every colour. The automatic
+background candidate above and its protocol 4.0.0 stay as they are. It is written for whole numbers and fractions, single
+planes and added stacks, and reads a large field in bands. Per field and colour, on original values:
+
+1. A pixel is free when it holds a number and lies more than 8 px (Euclidean) from every measured region and every nucleus.
+2. Blocks of 16 × 16 px from the origin; what is left over at the far edges is not used. A block is looked at when at least
+   half of its pixels are free, and its level is the median of these.
+3. The background is the 5% quantile (linear interpolation) of the levels.
+4. Blocks whose free pixels all hold one value are left aside while there are others: the black border of a stitched or
+   turned image is no background.
+
+Without a block there is no level but a reason (`background_level_no_free_block`), and never a background of zero.
+
+**Why.** Protocol 1.0.0 needs four clean tiles in three quarters of the image. It finds none where cells lie close together,
+where the image is small, where the cells lie on one side, and on clean images whose dark pixels all hold the same value; and
+between dense cells it can take the cytoplasm for background, so that its level rises with the number of cells. Both were
+compared with the brightness of squares without any cell, marked by eye on public images before a method was run on them. The
+error is given in percent of the brightest nuclei of the colour. The rule was chosen on 23 fields of S-BIAD1013, idr0019,
+S-BIAD1349, Zenodo 6643470 and 14228726 and then run once on 20 fields of six other studies (S-BIAD1494, S-BIAD1495,
+S-BIAD1294, Zenodo 8325281, 19055391, 11237850), whole and cut into pieces:
+
+| Studies not used for the choice | 1.0.0 finds a level | nine of ten within, worst | 2.0.0 finds a level | nine of ten within, worst |
+|---|---|---|---|---|
+| Pieces of 128 px (85) | 25% | 23%, +38% | 100% | 7%, +23% |
+| Pieces of 256 px (61) | 74% | 17%, +28% | 100% | 6%, −8% |
+| Pieces of 400 px (37) | 86% | 14%, +22% | 100% | 7%, −8% |
+| Whole images (20) | 90% | 8%, +13% | 100% | 6%, −8% |
+
+In 26 dense confocal images of another study (Zenodo 7950222), 1.0.0 finds a level in 8 to 11 of them, depending on the
+colour, and 2.0.0 in all.
+
+**Limits.** The level is that of the darkest part: on average 1 to 2% of the brightest nuclei too low, and up to 11% where the
+illumination is uneven (Zenodo 7950222). Where cells cover a small image altogether it is that of the thinnest cytoplasm (up
+to +43% in pieces of 128 px of the studies it was chosen on). In tissue without any gap nothing tells the background from
+the tissue, and the level says nothing about it. Pixels are not corrected for uneven illumination.
+
+
+## Planes of an imported field (field-reading/1.0.0)
+
+An [import](generic-regions.md#imports) takes from the chosen files one measured plane for each colour and, where it is
+another one, the plane on which outlines are detected (2026-12-25). Values are those of the file: nothing is scaled, clipped
+or filled in. `image_info.reading` records what was taken.
+
+**Along Z.** For the planes I_z of a colour, the measured plane is their sum S = Σ I_z, pixel by pixel, and the outline
+plane is their largest value at each pixel. The step between the planes is recorded and does not enter the value. A
+background is subtracted from S. Where it is one value b_z in each plane, this is the same as subtracting it from each
+plane, because Σ (I_z − b_z) = S − Σ b_z; estimated from the pixels of S, it can differ from the sum of the single
+estimates by their noise. The type of S follows from the type of the planes and their number and never from the values, so
+that all sums of an experiment have one:
+
+| Planes | Sum |
+|---|---|
+| 8 bits | 16 bits up to 257 planes (256 with a sign), else 32 |
+| 16 bits | 32 bits |
+| 32-bit whole numbers | 64-bit floats, exact up to 2⁵³ |
+| Floats | The type of the planes, added in 64 bits |
+
+The sum was chosen because it changes least with how far a stack goes beyond the nucleus. In one public stack of HeLa cells
+with 14 planes, three planes at each end were left out: the mean projection of the same nuclei changed by a factor of 1.54 to
+1.65, the background-corrected sum by 8 to 14 %. Two sums can be compared where both stacks hold the whole nucleus and have
+the same step; a [comparison 3.0.0](#how-brightness-is-decided-100-2026-12-25) multiplies them by the step. S also holds the light from above and below the nucleus: for a ratio of two compartments, or where two stains
+overlap, one plane should be chosen. Then that plane is measured, and outlines are detected on it.
+
+**Planes without a record of what they are.** Up to four are taken as colours. Of more, the one in the middle (number n/2,
+counted from 0) is measured, and none are put together: nobody knows that they are heights.
+
+**In time.** The first time point is measured, or the one that was chosen. Its number, and its time from the first one where
+the file records it, are saved.
+
+**Red, green and blue.** Of a picture in these three, at most 4 million evenly spaced pixels are looked at. A pixel counts as
+shown when its largest value is above 12/255 of the range (255, or the largest value of a picture with more bits).
+
+- *Equal*: in at least 99 % of the shown pixels the three differ by at most 2/255 of the range. One colour is measured.
+- *Bright ground*: the median of the smallest of the three is above 0.2 of the range, as with DAB, H&E or a photograph. Three
+  colours; the field is marked, because there a larger value means less stain, and only number and area mean something.
+- *One hue*: with the smallest of the three taken off, at least 97 % of the colour points in one direction (cosine 0.9 or
+  more to the mean). The plane that holds most of it is measured.
+- Everything else is three colours.
+
+Values of a TIFF, PNG or JPEG of this kind are those after the picture was adjusted for the eye. The axis of a figure, the
+Methods and the table of an export (`intensity_source=display_code_rgb`; `sum_of_z_planes` for a sum) say so.
+
+**Numbers of regions.** A picture of whole numbers is set aside as a drawing of outlines when at least 90 % of horizontal
+neighbours are equal, it holds two numbers or more besides 0 and fewer than one for 16 pixels, and each number is one piece
+(at most 5 % more pieces than numbers).
+
+**The same cells twice.** Fields of one file whose stage positions are closer than a quarter of the narrower field, and at
+least 1 µm, name each other (`same_place`). They stay fields: whether they are repeats is for the researcher to say.
 
 ## Generic display-RGB input transform 1.0.0
 
-Generic region inputs may explicitly select `input_mode=display-rgb`. Each uint8 RGB/RGBA TIFF becomes one measurement plane by `max(R,G,B)`; alpha is ignored. The original resolution and original files are retained. Unlike the historical NCL compatibility recipe, this input transform does not resize, clip corrected values, or apply a legacy epsilon. This is a display-code measurement, not recovery of acquired raw fluorescence: an acquisition LUT, gamma or clipping cannot be inverted. The input mode is retained in immutable field snapshots and replay, Methods records the transform, and measurement CSV identifies `intensity_source=display_code_max_rgb`. Native remains the default and continues to reject RGB. Generic inputs and measurement contracts accept up to four explicitly mapped planes; no plane or duplicate is silently discarded. The nuclear detector still requires an adopted or confirmed defining role, and does not infer stain identity from RGB colour.
+Generic region inputs may explicitly select `input_mode=display-rgb`. Each uint8 RGB/RGBA TIFF becomes one measurement plane by `max(R,G,B)`; alpha is ignored. The original resolution and original files are retained. Unlike the historical NCL compatibility recipe, this input transform does not resize, clip corrected values, or apply a legacy epsilon. This is a display-code measurement, not recovery of acquired raw fluorescence: an acquisition LUT, gamma or clipping cannot be inverted. The input mode is retained in immutable field snapshots and replay, Methods records the transform, and measurement CSV identifies `intensity_source=display_code_max_rgb`. Native remains the default and continues to reject RGB. Measurement contracts accept any number of explicitly mapped planes, the former upload routes up to four; no plane or duplicate is silently discarded. The nuclear detector still requires an adopted or confirmed defining role, and does not infer stain identity from RGB colour.
 
 Display-RGB input transform 1.0.0 and native acquired grayscale intensities are different measurement sources. Generic descriptive/comparison preparation rejects pooling these sources for intensity outcomes, even when channel labels and stains match. Area outcomes may combine them because canonical mask areas retain their pixel/calibration definitions. Statistical Methods explicitly identify display-RGB values as max(R,G,B) display codes; they are not acquired raw fluorescence. This admission guard does not change the underlying measured numbers.
 
@@ -139,15 +290,15 @@ Compartment recipe 1.4.0 pins an immutable successful nuclear revision from the 
 ## Explicit nuclear detection scale
 
 Generic nuclear recipe 1.5.0 records an explicitly selected `detection_max_side_px`
-(integer 64–2048). Only the detector copy is reduced: no upsampling is performed,
+(integer, 64 or more). Only the detector copy is reduced: no upsampling is performed,
 the existing capacity bound still applies, and measurement pixels remain at their
 original resolution. Detector protocol 1.2.0 records requested and actual shapes,
 the pixel-centre transform and canonical restored-label hashes. Labels are restored
 with nearest-neighbour pixel-centre mapping before original-pixel measurement.
 Changing scale requires a new detector run and invalidates dependent compartments;
 it cannot reuse masks produced with another scale. Omitting scale in a 1.2.0 request retains the
-older capacity-based behavior; the workspace now omits it only through recipe
-1.7.0 below, which sizes the detection copy from the estimated nucleus diameter.
+older capacity-based behavior; without an explicit scale the workspace uses recipe
+1.9.0 below, which sizes the detection copy from the nuclei themselves.
 
 Scale is an experimental setting, not an accuracy guarantee or a universal default.
 The StarDist [FAQ](https://stardist.net/faq/#do-i-need-to-rescale-my-images-how-do-i-know-which-pixel-resolution-is-required)
@@ -156,8 +307,8 @@ Inspect boundaries on representative fields before applying a scale to a batch.
 
 ## Automatic nuclear detection scale (recipe 1.7.0, nuclear-size/1.0.0, 2026-10-07)
 
-Since 2026-11-21 new runs use nuclear-size/1.1.0 ([below](#automatic-nuclear-detection-scale-nuclear-size110-2026-11-21)); saved 1.0.0 records replay as described here.
-Without an explicit size, the workspace now requests nuclear recipe 1.7.0. Per
+Since 2026-12-25 new runs use [nuclear-size/1.2.0](#nuclei-at-the-size-at-which-they-explain-the-image-recipe-190-nuclear-size120-2026-12-25) or [1.3.0](#small-nuclei-and-large-fields-recipe-190-nuclear-size130-2026-12-25); saved 1.0.0 records replay as described here.
+Without an explicit size, the workspace requested nuclear recipe 1.7.0. Per
 field, the typical nucleus diameter is estimated from the defining (nuclear)
 channel's measurement plane:
 
@@ -190,7 +341,8 @@ capacity-only path does not.
 
 ## Automatic nuclear detection scale (nuclear-size/1.1.0, 2026-11-21)
 
-New workspace runs record `detection_scale: nuclear-size/1.1.0` in recipe 1.7.0. The estimate is that of
+From 2026-11-21 to 2026-12-24 new workspace runs recorded `detection_scale: nuclear-size/1.1.0` in recipe 1.7.0, and
+saved records replay with it. The estimate is that of
 1.0.0 with one added step: after the Gaussian smoothing, the large-scale background of the grid is
 subtracted (grey opening with a square whose side is a quarter of the grid's long side, rounded up to an odd
 number of grid pixels, `nearest` edges) before the Otsu threshold. The opening side is recorded with the
@@ -212,6 +364,115 @@ of one such field (`fixtures/public/nuclear-scale/`) and still requires the BBBC
 recipes replay with the 1.0.0 estimate, and re-running saved automatically scaled nuclei keeps their protocol
 (API and browser); masks are reused only under the same scale protocol. The public demo runtime asks for the
 protocols its recordings were made with until the demo is recorded again.
+
+## Nuclei at the size at which they explain the image (recipe 1.9.0, nuclear-size/1.2.0, 2026-12-25)
+
+1.0.0 and 1.1.0 trusted one estimate. Where nuclei touch (tissue, embryos, confluent cultures) that estimate is the size
+of the clump, and in an empty field that of the noise: a mouse embryo of about 1,700 nuclei, and an empty field, came
+back as one nucleus. New workspace runs use recipe 1.9.0 (`packages/analysis/src/cytellect_analysis/nuclear_detection.py`).
+The detector, its parameters and the restoration of the labels are those of recipe 1.7.0.
+
+**Estimate.** On a grid of at most 1,024 px (means of whole blocks, Gaussian sigma 1 grid px) the foreground is what lies
+above the Otsu threshold after the background subtraction of 1.1.0 and is brighter than the mean of its surroundings
+(a window of a tenth of the long side); holes are filled. A watershed on the smoothed distance map cuts it at its necks.
+The typical diameter is that of the part size that covers half of the foreground (parts of 9 grid px or more). When the
+estimate of 1.1.0 lies within a factor of 1.6 of it, the estimate of 1.1.0 is used, so that a field that 1.1.0 sized well
+gets the same detection copy, and the same nuclei, as before. Between 1.6 and 3 either can be right (nuclei that touch, or
+the texture within a nucleus): the detector looks at both sizes, and the better result goes on. Beyond 3 the estimate of
+1.1.0 is that of a clump or of the field, and is not used. The copy is sized as in 1.0.0: 40 px per nucleus, never
+enlarged.
+
+**Check.** The *explained share* says how much of the image's structure the nuclei found account for. The model of the
+image gives every nucleus its own mean and the rest the mean of its surroundings (Gaussian, sigma twice the typical
+diameter found, at most an eighth of the long side); the share is 1 − (squared differences from the model) ÷ (squared
+differences from the same background without nuclei), on the grid of the estimate. 1 is everything, 0 no more than an
+empty field. A detection is kept when its share is at least 0.5, the typical nucleus is not wider than a quarter of the
+long side, and it is not smaller than 0.6 of the diameter that was looked for.
+
+**Looking again.** Otherwise the detector runs again in the same engine, never more than three times in all:
+
+- too little is explained, or a typical nucleus spans a quarter of the field: on the finest copy and, when the better of
+  the two still explains less than half, on a copy with a third of its side (of the smallest one, when that size was tried
+  already);
+- smaller nuclei than expected: on a copy with a third of the side, where the texture of a nucleus disappears.
+
+Copies within a factor of 1.35 of each other count as the same size. The detection that explains the image best is kept.
+Among those that explain at least 95 % as much as the best one, those with at most 1.5 times the fewest nuclei remain
+(whole nuclei, not their pieces), and of these the copy on which a nucleus is nearest to 40 px. A detection whose typical
+nucleus is wider than a quarter of the field is left out when smaller nuclei explain at least 80 % as much. When no
+detection explains more than 2 %, the one with the fewest nuclei is kept: a field without nuclei has 0 nuclei, which is
+a result like any other.
+
+**Given diameter.** `nucleus_diameter_px` in the recipe (original pixels, 2–4,096) takes the place of the estimate and of
+the check: the copy follows it, a detection with nuclei smaller than 0.6 of it is followed by one on the coarser copy, and
+the detection nearest to the given diameter is kept. The API accepts it for a run; the screen does not offer it.
+Since 1.3.0 there is no upper limit to it.
+
+**Record.** `detection_scale` in the provenance of a field holds both estimates (or that the diameter was given), the
+diameter used, and for every detection its size, the number of nuclei, their typical diameter and the explained share, and
+which one was kept. The exported Methods text states the diameter used and the number of detections for each field. The
+share is not shown and asks nothing of the researcher.
+
+**Earlier records.** 1.0.0 and 1.1.0 replay unchanged, and running saved nuclei again keeps their protocol and a given
+diameter (API and browser). Masks are reused only under the protocol they were made with. How the size of a detection
+copy was chosen belongs to the field: fields of 1.0.0, 1.1.0, 1.2.0 and 1.3.0, with or without a given diameter, can be compared
+with each other when the detector's settings agree, and the Methods text names the protocol of every field.
+`CYTELLECT_NUCLEAR_SCALE=nuclear-size/1.1.0` in the environment of the server takes the earlier protocol back into use for
+new runs.
+
+Limits: where nuclei less than about 8 px wide lie close together, more than half of them can be missed (the copy is never
+enlarged; 1.3.0 enlarges it); StarDist normalizes a whole field at once and misses dim nuclei beside bright ones at every size; in super-resolution
+images of a single nucleus it finds only parts at every size; and images that are not a nuclear stain (a colour merge, H&E)
+give no meaningful nuclei. The methods that were compared, the images and the results by kind:
+[validation](public-nuclear-size-validation.md).
+
+## Small nuclei and large fields (recipe 1.9.0, nuclear-size/1.3.0, 2026-12-25)
+
+1.3.0 is the default of the API and of the runs that the server plans; a run that the screen builds itself names 1.2.0 until
+the screens for [any image](drafts/open-any-image/plan.md) come. It is 1.2.0 without the bounds that one run of the detector
+had set: the copy was never larger than the image, nor than 2,048 px a side and 2.7 million pixels. Saved 1.2.0 records
+replay as described above.
+
+**Small nuclei.** After the detections that the estimate asks for, 1.3.0 looks at one enlarged copy when the nuclei found are
+narrower than 15 px in the finest copy of one run, or when that detection explains less than half of the image and the
+estimate says that the nuclei are that small. In the enlarged copy they are 20 px wide, the least at which StarDist finds
+nuclei well; it is enlarged three times at most. When the nuclei found are small only because larger ones lie in pieces
+(smaller than 0.6 of the estimate), the coarser copy of 1.2.0 comes first. The detections are then compared by the same rules
+as before, and the enlarged one is kept only if it explains the image better, or as well with nuclei nearer to 40 px. A given
+diameter leads to the enlarged copy directly. For an image whose nuclei are 15 px wide or more in that finest copy, 1.3.0 makes the
+detections of 1.2.0 and gives its result.
+
+**Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
+taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
+with less than half of the first one's contrast is left out). Each is searched like a field of its own. The window whose
+nuclei have the middle size gives the scale, and the whole field is detected once at it. The record holds the windows
+with all their detections. Earlier protocols have no result for such a field: they estimate the size on the whole field and
+detect it in tiles, too.
+
+The three values (15 px, 20 px, three times) were set on development images only: crops of 37 images of S-BSST265 and
+CellBinDB (10x), some binned so that their nuclei are small. How often nuclei are found, and what remains:
+[validation](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野).
+
+## Detection in tiles (nuclear detector protocol 1.3.0, 2026-12-25)
+
+A copy larger than one run holds is detected in tiles (`field_tiles.py`). Copies that fit into one run, and are not enlarged,
+are detected as before and keep their protocol number.
+
+1. The copy is that of protocol 1.2.0 (anti-aliased bilinear resizing, rounded to the type of the source), made where a tile
+   needs it. It is divided into cores of at most 1,152 px that begin at multiples of 64 px; the detector sees each core with
+   128 px of its surroundings. The detector's own division of a large input overlaps by 64 px, and its blocks begin at
+   multiples of 64 px: a nucleus of up to 128 px whose centre lies in the core is seen whole, with at least as much around it.
+2. The brightness is normalized once for the whole copy: the two percentiles of the detector's settings are counted over all
+   its pixels, and every tile uses the same two values. A tile without nuclei stays as dark as it is.
+3. A nucleus belongs to the tile whose core holds its centre. If two tiles saw one nucleus a little differently, so that both
+   or neither claims it, it is kept once: of two that share more than the detector's NMS threshold of the smaller one, the larger
+   stays, and one that no core claimed is taken from the neighbour that saw it. Pieces of an object that two tiles
+   cut are put together. No nucleus is cut in two or counted twice.
+4. Labels return to the original pixels by the nearest pixel centre, as before, numbered 1, 2, 3 … through the field.
+
+The record names the number of tiles, both levels, and how many nuclei two tiles had seen, were taken from a neighbour or
+were put together. Compared with one run on the same copy of ten real planes: [validation](validation.md#detection-in-tiles).
+
 
 ## GFP-positive nuclei from negative controls (gfp-gate/2.0.0, 2026-10-06)
 
@@ -578,15 +839,21 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 
 | Contract | Version | Status | Compatibility |
 |---|---|---|---|
+| Analysis spec `experiment` ([experiment design](#experiment-design-200-2026-12-25)) | 2.0.0 | Accepted by `PUT /v1/workspaces/{wid}/analysis-spec` and by the live comparison; cohorts without `metadata` read it. Up to 100 groups, a further difference, animals, images without a place | 1.0.0 and 1.1.0 documents and their bytes unchanged; not yet written by the workspace |
 | Analysis spec `experiment` (experiment design, declared strata) | 1.1.0 | Accepted by `PUT /v1/workspaces/{wid}/analysis-spec`; cohorts, descriptions and comparisons read one declared stratum | 1.0.0 documents and their bytes unchanged; results gain `stratum` only for stratified cohorts |
 | Analysis spec `experiment` (experiment design) | 1.0.0 | Accepted by `PUT /v1/workspaces/{wid}/analysis-spec` | Optional key; specs saved without it read back with `experiment: null` |
 | Field-summary selection (`source: "field-summary"`) | 1.0.0 | Comparisons and per-field descriptions: `nucleus_count`, `nucleus_density_per_mm2` (`field_summary_source.py`). Positivity metrics refused (`field_summary_positivity_not_connected`) | New source; existing sources unchanged |
 | Compartment-summary selection | 1.1.0 | Comparisons and per-field descriptions (`compartment_observations.py`; eccentricity from the adopted masks, `nucleolar_shape.py`) | 1.0.0 requests (with or without `version`) and results unchanged |
 | Nucleus table | `nucleus-table/1.1.0` | Read-only `GET /v1/revisions/{rid}/nucleus-table` and its CSV/JSON ZIP, shown beside the nuclei on screen (candidates or adopted) | 1.1.0 also gives the values of nucleoli not adopted yet, named as candidates; the values of adopted nucleoli, saved measurements, masks and results are unchanged |
 | Common-statistics comparison; association | 2.1.0; 1.2.0 | `acquisition_review.basis: "file-records"`, `design.runs`; no confirmations ([Acquisition records](#acquisition-records-100)) | 2.0.0, 1.0.0 and 1.1.0 requests and results unchanged and still accepted |
-| Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
+| Common-statistics comparison | 3.0.0 | One value for each experiment or animal, the test from their shape ([Group comparison 3.0.0](#group-comparison-300-2026-12-25)); accepted by the endpoint, not yet used by the workspace | 1.0.0 and 2.x requests and results unchanged and still accepted |
+| Live comparison | `POST /v1/workspaces/{wid}/live-comparison` | Comparison 3.0.0 of an [experiment 2.0.0](#experiment-design-200-2026-12-25) as the screen has it, over the results it is given, answered in the same request; the same numbers as a saved comparison, without its ledgers. No result is stored. While only the limit between positive and negative nuclei moves, nothing is read again (15,000 nuclei: 0.1 s). Compared are the images that were detected with the same settings and measured in the same way as most, their colours said to show the same; the others are named (`measured_otherwise`), as are those without values (`without_result`). Measures that need the outlines (nuclear shape, nuclei chosen by a gate) and everything inside the nuclei (nucleoli, nucleoplasm) are left to the statistics job (`live_comparison_unsupported` stands in the place of their answer; the others are answered) | New route |
+| Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots. `digital_gain`, `light_power`, `pinhole_um` and `scanned` are left out where they are not known, as in every record before 2026-12-25 |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
+| Raw measurement with the [background level](#background-level-200-2026-12-25) | Policy 1.3.0 (`raw_intensity`), protocol 3.0.0; `cytellect-background-level` 2.0.0 | New analyses: the values of policy 1.1.0 with the level of every colour beside them (`background_level.py`) | Policy 1.1.0 unchanged and still accepted; an analysis that began with it keeps it. Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
+| [How brightness is decided](#how-brightness-is-decided-100-2026-12-25) | `brightness/1.0.0` | Every brightness of a comparison 3.0.0, and the brightness by which it judges nuclei (`experiment_comparison_brightness.py`) | Comparisons 1.0.0 and 2.x and descriptions show the values that were measured |
+| [Positive nuclei](#positive-nuclei-100-2026-12-25) | `positive-nuclei/1.0.0` | A `positivity` of `positive_fraction` and `positive_count` (`gate_protocol`, `channel_id`, `shift`) in a comparison 3.0.0 and its live answer (`experiment_comparison_positive.py`) | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
 
 ### Descriptive observation-source extension
@@ -642,12 +909,40 @@ reported effect is treatment − control.
 
 ### Acquisition records 1.0.0
 
-`acquisition-record/1.0.0` (genellect/cytellect#337, 2026-12-22) reads what a microscope wrote into an OME file: per
-channel the exposure, gain, binning and detector, per field the objective's numerical aperture and magnification, and
-the acquisition date as written, without a time-zone conversion. A value the file does not hold stays missing; nothing is
+`acquisition-record/1.0.0` (genellect/cytellect#337, 2026-12-22) reads what a microscope wrote into its file, and the
+acquisition date as written, without a time-zone conversion. A value the file does not hold stays missing; nothing is
 filled in, and a date never decides whether runs are separate (E-05). Fields registered before it are read from their
 stored files once. The record and the pixel size are not part of an image's identity: masks, measurements and hashes
 stay as they are.
+
+| Recorded | What it is |
+|---|---|
+| `exposure_ms` | The exposure of a camera. A scanned image has none: some files write the time of the whole image there |
+| `gain` | The gain of a camera (the multiplier of an EMCCD), or the voltage of a photomultiplier, which sets its gain |
+| `digital_gain` | What the microscope multiplied the values by after the detector |
+| `binning`, `detector` | The pixels of the camera that became one ("2x2"), and the name of the camera or detector |
+| `light_power` | The power of the laser or lamp that lit the channel, as the file gives it, mostly in percent |
+| `pinhole_um` | The diameter of the pinhole |
+| `scanned` | `true`: a laser went over the sample point by point. `false`: a camera took the image at once |
+| `objective_na`, `objective_magnification` | Of the whole field |
+
+The rows from `digital_gain` on, but for `binning` and `detector`, are read since 2026-12-25, and since then also from the
+files of the makers and not only from OME: CZI, LIF, OIB, OIF, OIR, LSM and ND2 (`open_images.py`). Earlier records lack them
+and keep their bytes.
+
+- **Several lasers at once.** The channel was lit by the longest line below the light that its detector lets in (the start of
+  its window, or the emission that the file names). Where neither is recorded, the power stays missing.
+- **Which detector made which channel.** Leica and Nikon list the detectors that were on. They belong to the channels in their
+  order, when there are as many; otherwise their gain and laser stay missing.
+- **Nikon (ND2).** The settings come from the text that the microscope writes about each colour; the names that are used in it
+  are the same in every language of the program. The general reader (Bio-Formats) gives other numbers. Of five published files
+  of scanning microscopes, two had a gain of -1, 0 or 1 and three an exposure of 1 to 4.2 s, the time of the whole image; one
+  of a SIM microscope had 3.1 s where the text says 100 ms.
+- **Not read:** the speed, averaging and accumulation of a scan, and the offset of a detector.
+
+The values were compared with those of Bio-Formats in the 33 published files (CZI, LIF, LSM, OIR) in which both give some, 344
+in all. They agree but for four files. There the record of the file has the value given here, and Bio-Formats has that of
+another colour.
 
 A comparison request 2.1.0 (association 1.2.0) names this reading (`acquisition_review: {"basis": "file-records"}`) and
 how the runs were prepared (`design.runs`: `separate`, `shared`, `unknown`, `not_stated`), and carries no confirmation.
@@ -655,7 +950,7 @@ The fields it uses are compared:
 
 | State | Meaning | Result |
 |---|---|---|
-| `same` | Every field records the settings, exposure included, and they agree within 1% (cameras write 999.992 ms for 1 s) | As requested |
+| `same` | Every field records the exposure, or of a scanned image the gain or the power of the laser, and nothing that is recorded differs. Numbers within 1% are the same (cameras write 999.992 ms for 1 s), for the gain of a scanned image within 0.1%: it is a voltage, and the signal grows with about its seventh power | As requested |
 | `different` | A recorded setting differs | Intensity: the test is withheld and the item, its values and fields are named |
 | `partial`, `absent` | Some or all fields lack a record | As requested, with the missing record named |
 
@@ -775,6 +1070,39 @@ classifications, cohorts and results, so changing either makes them stale instea
 reusing them; a channel gate's digest recomputed over another stratum's fields does not
 match. Unstratified designs and earlier results are unchanged.
 
+### Experiment design 2.0.0 (2026-12-25)
+
+What the folders and names of the images say, corrected by the researcher (owner decision 2026-12-25,
+[design](drafts/researcher-flow/plan.md) §4.1). Code: `experiment_layout.py`. Designs of 1.0.0 and 1.1.0 keep their model,
+their bytes and their comparisons; the workspace does not write 2.0.0 yet.
+
+A design holds up to 100 groups in the order of the figure, the control if there is one, one further difference with its
+levels (a cell line, a genotype, a time), the runs or the animals (`unit` says which of them n counts), and the place of
+every image: its group, its level and its run or animal, each of them empty where nothing says it. Every name keeps where it was
+read (`read_from`: a folder, a part of the name, a pasted table). Labels are at most 80 characters. Nothing is attested, and an
+incomplete design is saved like any other.
+
+What a comparison 3.0.0 makes of it (`field_metadata`, `comparison_of`), the same for the screen, a cohort and a saved result:
+
+- **condition** = the group; with a further difference, the level and the group (`HeLa · Drug`). An image without its group, or
+  without its level where others have one, is not compared. Levels are never averaged over. What no image has yet does not count:
+  a further difference without any level is left out, levels alone are the groups, and while neither is known all images are one
+  group (`All images`) in which the runs or animals are counted all the same.
+- **experimental unit** = the run or the animal. Animals that have the same name in different groups are different animals and
+  carry the name of the group as well (the first of several, with the number of the others: `1 · WT +1`), and that of the level
+  where they are numbered anew in every level too (`1 · HeLa · Drug`). A name that would exceed 190 characters with its level
+  gets a number instead.
+- **pair**: a run always matches its groups. An animal does only when it holds several of them (two sides, before and after).
+- **contrasts**, unless the researcher chooses them: every group against the control; with a further difference, within each
+  level. Two groups without a control are compared with each other in their order. Those that the researcher chose are saved with
+  the design (`contrasts`, pairs [a, b] of the difference a − b); a pair is passed over while one of its groups has no image.
+
+Names are compared in Unicode form NFC: a folder of a Mac and one of Windows that look alike are one group.
+
+`POST /v1/workspaces/{wid}/region-cohorts` without `metadata` takes the groups and experiments of the saved design 2.0.0, so
+a browser never derives them. The request names the design that the figure was shown with (`experiment_sha256`, from the answer
+of the live comparison); another one, saved meanwhile in another window, is refused with `cohort_experiment_changed`.
+
 ### Field-summary selection 1.0.0
 
 One observation per field, computed from the adopted, non-excluded regions of the
@@ -818,7 +1146,9 @@ selected nuclear region set (`field_summary.field_summary_values`):
   intensity. A per-date threshold does not remove this confound.
 - A threshold that no designated negative control fixed (manual, Otsu; legacy
   `gfp-gate/3.0.0`) is exploratory and can be moved after the values are seen. With
-  such a gate the positive count and fraction are described only: a comparison
+  such a gate the positive count and fraction are described only in comparisons 1.x
+  and 2.x ([3.0.0](#group-comparison-300-2026-12-25) tests them and says how the
+  threshold was set): a comparison
   must use `test: "none"` (unit values and differences, no test, p-value or
   interval); any test is refused
   (`field_positivity_exploratory_threshold_descriptive_only`). Tests require the
@@ -1060,6 +1390,330 @@ declared test's; estimates never select or replace a test.
 The saved estimates are exported with the common-statistics figure as
 `estimates.csv` (difference and ratio with basis or reason), `estimates-groups.csv`
 and `estimates-runs.csv`, and stated in its Methods.
+
+### Group comparison 3.0.0 (2026-12-25)
+
+Request and result 3.0.0 of the common-statistics comparison (owner decision 2026-12-25,
+[design](drafts/researcher-flow/plan.md) §4.2). The request says what is compared; nothing is attested and no test is
+chosen. Results of 1.0.0 and 2.x keep their definitions and values. Code: `experiment_comparison.py` (what is compared with
+what, and the arithmetic), `experiment_comparison_images.py` (how the images were taken),
+`experiment_comparison_brightness.py` and `experiment_comparison_positive.py` (the values of a stain),
+`experiment_comparison_result.py` (from saved measurements), `experiment_comparison_text.py` (words).
+
+**The unit** is the independent experiment or the animal of the [experiment](#experiment-design-200-2026-12-25) (`condition`,
+`experimental_unit`; `pair` names an experiment or animal that holds several groups, and all images of one group in it are one
+unit, also when only some of them name it and the unit has a name of its own). The same name in two groups without `pair` is two
+units. Images that nothing divides are one experiment. An image is not used and is counted (`images_without_unit`) when its
+experiment is not named in a group that has named ones, or when it is one of several that its unit is said to be from.
+
+**The value of a unit** is that of all its cells together: the mean of all cells for a size, a shape or a brightness; all
+positive nuclei divided by all nuclei that could be judged; all nuclei divided by the whole area imaged, or by the number
+of images (an image without any nucleus counts as one with none). Versions 2.x took the median of each field, then the mean
+of the fields. A cell cut by the edge of the image is left out of sizes, shapes, integrated brightness, and nucleolar number
+and area (its other values are used); the number is kept in `counts[].cut_observations`. Saturated cells stay and are counted
+(`selection.saturated_observations`). A unit without any value is named (`units_without_value`).
+
+**What is compared with what** is decided once, in `compare_units`, as one record for every two groups and for all of them
+together: over which values, within the units or as independent, or why not at all. The tests, n, the differences, the
+percentages, the sentences and what the figure says about the images are read from it.
+
+1. Two groups of which all images were taken alike ("How the images were taken" below) are compared within the units or as
+   independent, and their own values decide it. A value says something within units when its unit holds another group too, also a
+   third one that joins the two (A shares some units with the control, and B others). They are compared within units when units
+   join them, when this sets aside at most one value in five of the two, and when it leaves three values to each (two, where one
+   of them has no more than two). Otherwise all their values are compared as independent. No other group takes a comparison
+   within units away, nor does a second cell line with units of its own.
+2. Where images of the groups were not all taken alike, a comparison stays within the units that hold all of its groups, from
+   three such units on and however many values this sets aside: side by side, values of other units could differ by the way in
+   which they were taken. Only where fewer units hold the groups are they compared as independent, and named. Two units that hold
+   them count where this is not possible with three units in each group, so that a P value from two never changes one from three.
+3. Groups that were mostly taken differently are not compared, not through a third group that was taken like both of them
+   either, and then there is no test of all groups.
+4. The spread is that of the groups compared and of all others with two values or more that were taken exactly like them: in all
+   images (1), or in every unit that is compared (2). Of two others that were taken differently from each other neither takes
+   part. Within units a set of groups that shares no unit with the two counts as well: with two cell lines, each with units of
+   its own, the model falls into two parts, and the residual is that of both. As independent only groups count that are
+   independent of each other. Two groups that are compared within units are not, their values move together: the control of one
+   line is tested against that of the other with the spread of these two alone, without the drugs. A request for the groups of
+   the spread alone gives the same P value, before the adjustment for the number of differences.
+5. A P value needs three units in both groups, or two when the researcher asks for it (`p_from: 2`; `p_value.from_two` says
+   that this would add one). Asking changes no mean, no estimate and no P value that was there; only the adjustment for the
+   number of differences counts the added ones. The test of all groups holds those with three units (where fewer than three
+   groups have as many, those with two): within units when every two of them are compared so, as independent when no two of them
+   are. Where some are and others are not, as with two cell lines that have units of their own, there is none: whether the
+   control of one line equals the drug of the other is a question that nobody asked and that no unit can answer.
+6. The line of a group (`means`) is always the plain mean of the values drawn full, and n is their number. These are the values
+   that its comparisons rest on; in a group without a comparison all, but those whose unit holds no other group. A difference is
+   that of the values that it compares: `mean_b` is the mean of the second group, `mean_a` that of the first (where the two are
+   not in the same units, what the model gives the first in those of the second), the estimate is `mean_a` − `mean_b`, and
+   `percent_change` is in percent of `mean_b`. Where another
+   difference of a group rests on other units, or a unit lacks a group, this is not the distance of the two lines. The legend and
+   Methods then say that the difference is that within the units. Where the two lines of a tested difference stand the other way
+   round, they say this and why, and its P value or stars never stand on the bracket without the signed difference.
+
+**The test** follows from the number of groups that count for the spread and from whether the units hold several of them, never
+from the values:
+
+| Groups | Units hold | Test | Differences |
+|---|---|---|---|
+| 2 | one group | Welch t | Welch t interval |
+| 2 | both groups | paired t | mean of the differences within the units |
+| 3 or more | one group | one-way analysis of variance | t tests with its residual |
+| 3 or more | several groups | analysis of variance with the units as blocks (randomised block design; least squares for value = group + unit) | t tests with its residual |
+
+- The differences that the request names, or every group against its control, or the two groups there are, are tested; with
+  three or more groups also all of them together (F over the residual of every group that counts for the spread,
+  `method_settings.residual_groups`). P values of several differences are Holm-adjusted; intervals are those of each difference
+  alone.
+- Values that the comparison does not use are drawn pale, named with the reason (`units_not_compared`; `compared` in
+  `unit_summary`), and are neither in n nor in the mean. `tested` marks the values behind a P value.
+- `percent_change` is given for amounts when every value compared is above zero and `mean_b` is larger than the standard
+  deviation of its group. A proportion changes in percentage points, and a difference of logarithms is said as a ratio. The text
+  names the units that a percentage is of, where the figure shows another mean of that group. A brightness from which no
+  background was subtracted holds the background in both means; the axis, the legend and Methods say which one it is. `changes`
+  holds the wanted differences also where nothing is tested.
+- A group with too few units is always named (`groups_not_tested`, `units_needed`, `one_unit`), before the lines about the
+  settings and also where these withhold the P values. A difference without a P value has its reason in
+  `method_settings.withheld` (taken differently) or `untested` (too few units hold both, or the values or their changes are all
+  the same, also when decimals such as 0.1 are rounded). It never takes the P values of others with it. When nothing can be
+  tested the figure is drawn and `p_value.reason` says why.
+- The researcher can ask for a spread of its own for every group (`separate-variance`: Welch tests and Welch's analysis of
+  variance; paired tests over all units that hold both groups) or for ranks (Mann–Whitney and Kruskal–Wallis; Wilcoxon, and
+  Friedman over the units that hold all groups).
+- The analyses of variance are calculated with correctly rounded sums and without a library of linear algebra: the same saved
+  measurements give the same estimate, standard error and statistic, to the last bit, on every processor. Everything that is
+  saved is in the order of the request.
+
+Why one value in five: both ways keep to five false positives in a hundred (4.9 to 5.2% at most), and which one finds more
+depends on how much the days differ. `scripts/simulate_group_tests.py` (two groups, 20,000 studies for each line, a
+difference of 2.5 times the spread within a day; the part of the studies that finds it within units / as independent):
+
+| Units that hold both / one group | Set aside | Days differ 0.7 times as much as within a day | 1.5 times | 3 times |
+|---|---|---|---|---|
+| 3 / 1 | 14% | 40% / 51% | 40% / 27% | 40% / 8% |
+| 4 / 2 | 20% | 66% / 81% | 66% / 48% | 66% / 12% |
+| 3 / 2 | 25% | 40% / 65% | 40% / 34% | 40% / 9% |
+| 4 / 4 | 33% | 65% / 90% | 65% / 60% | 65% / 18% |
+| 3 / 4 | 40% | 40% / 81% | 40% / 47% | 40% / 14% |
+
+Two cell lines, each with three units of its own that hold the control and the drug (the third table of the script): a
+difference of 3 SD in one line is found in 61 of 100 studies, however much the days differ, and in 30 when each line stands alone;
+all values as independent find it in 63, 28 and 5 of 100 (days that differ 0.7, 1.5 and 3 times as much as within a day). One
+that is not there is found in 4.5 of 100. Between the controls of the two lines a difference that is not there is found in 3.4 to
+3.7 of 100; with the spread of all groups it would be up to 7.4 with one drug and 8.9 with three, and a one-way test of all groups
+finds one in up to 8.4 (the fourth table).
+
+**A brightness** is measured as it is and compared as [the next section](#how-brightness-is-decided-100-2026-12-25) decides for
+all compared images together: above the background of every image, or of none; divided by the exposure where only that differs;
+along Z as light per micrometre. The request names the measure (`mean`, `median`, `integrated`) and never the background
+(`*_corrected` is refused: `comparison_brightness_named_by_its_measure`). The background of an image is what its table
+records: the median of the place that the researcher outlined (protocol 1.0.0), the
+[level](#background-level-200-2026-12-25) (policy 1.3.0) or the automatic candidate (4.0.0). `brightness` of the result holds
+the decision with the background and the factor of every image, and `observation_ledger` the measured value (`measured`) beside
+the compared one (`value`); a value of an image that is not compared has none. The unit is `a.u.`, `a.u. × pixel` for a sum over
+a region, and `× µm` behind it for stacks above their background.
+
+**Positive nuclei** (`positive_fraction`, `positive_count` with `positivity: positive-nuclei/1.0.0`) are judged by the mean
+brightness inside the nucleus, as it is compared, with one limit for all groups of an experiment
+([rule](#positive-nuclei-100-2026-12-25)). `positive` of the result holds the limits, before and after the slider, and the
+histograms, `nucleus_ledger` (`positive-nuclei.csv`) every nucleus with its brightness. Nuclei that are excluded or have no
+value are not judged.
+
+**How the images were taken.** What the files record is compared for every two groups: for a brightness and for nuclei that
+are judged by it, the settings that the decision about the brightness leaves (`settings_left`: an exposure that was made up for
+is none of them); for the gates and the ratio of two compartments every recorded setting; the size of a pixel for everything
+counted, measured in pixels or read from the outline of a nucleolus; the area that an image shows for a count per image (within
+5%). Exactly the images behind their difference are judged: within units those of each unit that holds both groups, as
+independent those of all units. Two groups are alike as far as the shares taken in each way overlap; every unit counts the same,
+and in it every image. The shares are fractions, so half is half for every number of images.
+
+| The groups were taken | Result |
+|---|---|
+| alike in every unit, whatever differs from unit to unit | compared, within the units that hold both |
+| differently in some units (`settings_differ_in_units`, `pixel_sizes_differ_in_part`) or in part (`settings_differ_in_part`, `pixel_sizes_differ_in_part`), at least half alike | compared, and named; values taken with other settings can be left out (below) |
+| mostly differently: less than half alike in every unit that holds both, or over all independent units (`settings_differ`, `pixel_sizes_differ`) | not compared: no P value, no part in the spread or the test of the others |
+| in files with different numbers of bits (brightness, and the gates; `storage_differs`) | not compared, and here all images of both groups count: the numbers of an 8-bit and a 16-bit file mean different things, and one mean cannot hold both. Of a stack the type of its planes counts. For nuclei that are judged by their brightness it is one of the settings, because every experiment has its own limit |
+| on entirely different days (brightness only, `days_differ`) | compared, and named: the days are often those of different experiments, which the units already are |
+| without any record, beside groups that have one (`not_recorded`) | compared, and named |
+
+`acquisition.differences` names the groups (`conditions`) that differ from the largest set of groups that were taken alike (the
+set of the control, where there is one), these others, and the units in which they do; also the two groups of every difference
+that was asked for, and two further groups that were mostly taken differently. Each entry holds for every one of its groups
+against every one of the others. A note is all entries of a kind together; the legend and Methods say every entry.
+
+**Values that were taken with other settings** are marked (`other_settings` in `unit_summary`; drawn hollow) and never left out
+by themselves. In an experiment that holds several groups these are the values of both groups that differ there; among animals
+that hold one group each, those with an image that was taken in another way than most (every animal counts the same).
+`without_other_settings` holds the wanted differences without them, calculated anew. Where two groups were mostly taken
+differently, nothing is marked: they are not compared at all.
+
+**About the images themselves** two lines are added. `exported_pictures` counts pictures that were made for looking at (red,
+green and blue in a format of pictures, any JPEG): their brightness may have been changed when they were written.
+`exposure_differs` names the experiments with another exposure than most; for positive nuclei it is not said, because every
+experiment has its own limit. The order of the lines is n, `one_population`, bits, settings and pixel sizes, exported
+pictures, exposure, days.
+
+**Known limits.** Settings that no file records cannot be judged: groups with other settings are then compared like all others,
+and only groups without a record beside groups that have one are named. Where the settings differ between units, the spread is that
+of the units that hold both groups: a second cell line with units of its own does not add to it. Three differences of three
+groups that rest on different units (A − B, B − C, A − C) need not add up; each states its own n.
+
+**The threshold of a positive nucleus** can be set by the researcher, by the distribution of the images or by a control
+without the primary antibody. Versions 2.x test a positive number or proportion only with the last one. Version 3.0.0 tests
+all of them ([design](drafts/researcher-flow/plan.md) §4: one threshold for all groups of an experiment), and the legend and
+Methods say how the threshold was set.
+
+**The figure** is always the publication figure and is always drawn, at every width that is offered: a unit that lacks a group, a
+group without any value and units that hold nothing in common keep their places. The names of the groups are broken over lines,
+then written smaller (not below 5 pt), then slanted, then upright, and the names of the experiments beside the panel are broken;
+the figure becomes as high as they need. No name is shortened. In a figure of a fixed width the brackets keep the P values, or
+nothing where these do not fit, and the legend has the rest; it becomes wider than asked only for more groups than it has room
+for (a plate of wells). More than 12 experiments or animals are joined by lines and not told apart by colours. More than three
+differences are in the legend and the table, without brackets.
+The value axis ends at the numbers around the values, and begins at 0 when an amount lies only a little below it (up to 2% of
+the largest value): that is what a subtracted background leaves of nothing. The axis and the intervals of a share go from 0%
+to 100%; where an interval reaches beyond, the legend says that it is drawn only so far, and the tables hold all of it.
+
+**Why the spread is common to all groups.** With three experiments, a spread estimated for each pair alone finds few of the
+differences that are there. `scripts/simulate_group_tests.py` (20,000 studies for each line; a difference is found when its
+Holm-adjusted P value is below 0.05):
+
+| Four groups, n = 3 | Finds a difference of 3 SD | Finds one that is not there | The same, one treated group spread 3 times as wide |
+|---|---|---|---|
+| Independent units, common spread (default) | 73% | 4.0% | 7.6% |
+| Independent units, Welch t for each pair | 35% | 2.5% | 3.2% |
+| Units hold all groups, blocks (default) | 66% | 3.8% | 6.8% |
+| Units hold all groups, paired t for each pair | 21% | 4.7% | 4.6% |
+
+The common spread has a price: when one group is spread much wider than the others, a difference that is not there is found
+in 6 to 9 of 100 studies instead of 5. `separate-variance` avoids this.
+
+### How brightness is decided 1.0.0 (2026-12-25)
+
+`brightness/1.0.0` (`brightness.py`; [design](drafts/researcher-flow/plan.md) §4) decides for one colour, from the background
+found in every compared image and from the settings that the files record, how the measured values become comparable. It
+reads no pixel. The compared brightness of a region is `(measured − background) × factor`, for a sum over a region
+`(sum − pixels × background) × factor`.
+
+- **All images above their background, or none.** An image without a level of its own gets the middle one of the images of the
+  same experiment that were taken with the same settings. When one is still missing, all values stay as recorded
+  (`basis: "as_recorded"`), because a mixture would compare a corrected with an uncorrected image.
+- **Exposure.** When the exposures of a camera differ, what lies above the background is multiplied by the usual exposure
+  divided by that of the image. The usual one is that of most images. It is never done without a background, for exported
+  pictures, or when an exposure is not known; then the exposure is a setting that differs. A file that lacks its exposure
+  gets that of its experiment when all others there agree.
+- **A scanning microscope has no exposure** (`scanned`). It writes the time of the whole image, and the light of a pixel does
+  not grow with it. In Zenodo 7950222 (Nikon A1, ND2) the files of one experiment say 3 s for one group, whose colours were
+  scanned one after the other, and 1 s for the others; the nuclear stain is equally bright in both (median 0.8 to 1.1
+  thousand and 0.4 to 1.1 thousand above the background). Dividing would make a threefold difference that is not there.
+- **Stacks.** With a background the brightness is the sum of the planes times their distance, so it does not depend on how
+  finely the depth was cut; without one it is the mean of the planes. Stacks that show a depth differing by more than 25%, and
+  a stack beside a single plane, count as taken in another way.
+- **Settings that nothing makes up for** (gain, digital gain, binning, detector, light power, pinhole, objective, scanned or
+  not, number format, exported or not; [what they are](#acquisition-records-100)) are listed (`settings_left`); `comparable`
+  says that there are none. What a file does not record is not known to differ. What they mean for two groups is decided in
+  [group comparison 3.0.0](#group-comparison-300-2026-12-25).
+
+A background taken from the other images of the experiment was tried by leaving out each image in turn: nine of ten lie
+within about 4% of the brightest nuclei of their own level in S-BIAD1013 (three colours), S-BIAD1493 and Zenodo 14228726. In
+Zenodo 7950222, whose detector voltage and pinhole differ within the experiments, it is 19% for one colour.
+
+### Positive nuclei 1.0.0 (2026-12-25)
+
+`positive-nuclei/1.0.0` (`positive_nuclei.py`; [design](drafts/researcher-flow/plan.md) §4) finds the limit between negative
+and positive nuclei from their brightness ([above](#how-brightness-is-decided-100-2026-12-25)), for
+every experiment from all of its nuclei, those of all groups together. A nucleus is positive when it is brighter than the
+limit; equality is negative. The gates of earlier versions keep their meaning.
+
+**The scale** is `asinh(x / c)`, logarithmic above `c` and linear around zero, with `c` the absolute brightness of the darkest
+hundredth of the nuclei, at least a hundredth of the distance from there to the brightest hundredth.
+
+**Two populations.** The nuclei are smoothed on this scale with a normal curve of width `1.06 × 0.5 × n^(−1/5)`: nuclei of one
+kind differ by about a half. Between two tops, the stretch is the part around the lowest point where the density stays below
+the lowest value plus a tenth of the way up to the smaller of the highest tops on both sides. It divides the nuclei when
+
+- its lowest density is at most half of that smaller top, and
+- the smaller population is not the end of the larger one: with `s` the mean distance of the larger one's nuclei from its top
+  towards the stretch (at least 1 when it lies above), `L` the length of the stretch and `m` nuclei in it, the binomial
+  probability that at least `k` of `k + m` nuclei lie beyond it, each with the chance `exp(−L / s)`, is at most 1 in 10,000.
+
+The limit is the middle of the widest such stretch. Fewer than 10 nuclei show no populations.
+
+**One population.** In this order:
+
+1. When other experiments divide, their limit (the median): as it is when a brightness means the same in all of them
+   (`comparable`), else as far above the negative nuclei as there, in units of how far these reach.
+2. When none divides but all nuclei together do, that limit; only if the median nucleus of every experiment lies on the same
+   side of it, else the two populations are the days.
+3. The upper end of the negative nuclei: with `t` the brightness at the top of the density (smoothed twice as wide), and the
+   spread `1.4826 × median(t − x)` over the nuclei below it, on an asinh scale that turns at `t`, the end is 2.326 spreads
+   above `t`; at most the brightest nucleus. If the bright side spread like the dark one, 99 in 100 would lie below. The
+   nuclei above `t`, among which the positive ones are, play no part.
+
+Where a brightness means the same in all experiments, a limit from the first or second case that lies below the third gives
+way to it, unless the middle of the nuclei lies above that limit: then they are the positive ones. **A control without the first antibody** gives a least limit,
+the upper end of its nuclei as in 3; nuclei that all lie above it are positive. **Animals that hold one group each** have one
+limit from all nuclei together when a brightness means the same in all.
+
+**One number for all** (`shift`) moves every limit to `zero + (limit − zero) × 2^shift`, where `zero` is the background, or
+the darkest hundredth of the nuclei when there is none. The same number means the same whatever the staining or the exposure of
+a day was, and every limit can be reached. The result holds the version, the shift, the limit before and after it with where it
+is from, and for every experiment a histogram on one common axis; saved limits classify again without any calculation.
+
+**How it was chosen.** On EdU, pRb and p21 of S-BIAD1013 (37 wells drawn at random, five plates, 22,851 nuclei) and c-Fos of
+Zenodo 14228726 (three experiments, 3,942 nuclei). How populations are found was fixed before the other studies were opened and
+kept afterwards; the shift, the conditions for a common limit and the bound at the brightest nucleus were changed after them,
+none of them by trying values. Truth is what Claude, an AI and no expert, saw in 1,119 single nuclei without their value,
+experiment or group; 120 of them (EdU, plate 849) had been drawn without an outline on the marker and were not used. Clear and
+weak nuclei count as positive, unsure ones and debris are left out, and every nucleus counts for as many as it was drawn from.
+Called wrongly:
+
+| | This rule | Otsu | Otsu, logarithm | Two normal curves, logarithm | Triangle | Mode + 3 spreads |
+|---|---|---|---|---|---|---|
+| EdU, plate 863 | 4% | 20% | 4% | 4% | 4% | 16% |
+| pRb, plates 849 and 863 | 8%, 8% | 18%, 15% | 8%, 8% | 12%, 11% | 8%, 7% | 5%, 11% |
+| pRb, plate 368 (many weak nuclei) | 21% | 25% | 12% | 4% | 13% | 8% |
+| c-Fos (one population with a tail) | 28% | 26% | 23% | no limit | 26% | 20% |
+| *Studies opened afterwards:* EBOV NP, organoids (Zenodo 17586960) | 2% | 5% | 45% | 2% | 0% | 62% |
+| γH2AX, 8 bits (Zenodo 7673199) | 0% | 27% | 4% | 3% | 18% | 0% |
+| Pax6, nearly all positive (S-BIAD1493) | **92%** | 49% | 22% | 27% | 29% | 65% |
+
+No rule is best everywhere. This one was chosen for what it does when the share of positive nuclei changes. Real negative and
+positive nuclei put together to known shares, 3,000 at a time (part called positive):
+
+| True share | 0% | 1% | 5% | 20% | 60% | 80% | 95% | 98% | 100% |
+|---|---|---|---|---|---|---|---|---|---|
+| EdU, this rule | 1.5 | 1.6 | 5.4 | 20.5 | 60.3 | 80.2 | 95.0 | 98.0 | **0.2** |
+| pRb, this rule | 9.6 | 1.0 | 5.0 | 20.0 | 60.0 | 80.0 | 95.0 | 98.0 | **0.4** |
+| pRb, Otsu | 25 | 0.9 | 4.5 | 18 | 54 | 68 | 53 | 48 | 44 |
+| pRb, Otsu, logarithm | 47 | 39 | 5.1 | 20 | 60 | 80 | 95 | 69 | 66 |
+| pRb, triangle | 35 | 1.0 | 5.0 | 20 | 60 | 80 | 81 | 8 | 9 |
+
+Between 2% and 95% its limit moves by a factor of about two within the wide gap, that of Otsu into the positive nuclei. Where
+there is one population the other rules call anything between 0% and 98% positive; this one 0 to 15%, and it says so. Of
+2,600 random pieces of runs with one population, 15 to 1,000 nuclei large, two were divided. Of runs with two, it finds them
+in 58% with 30 nuclei, 84% with 60, 95% with 100 and always with 300; where three runs of 30 do not divide one by one, all
+their nuclei together do in most cases. 100,000 nuclei take 0.02 s.
+
+**What it does not do.**
+
+- **Nearly all nuclei positive in every experiment** (Pax6; 100% in the table): the only population is taken for the negative
+  one and none is called positive. Nothing in the values tells the two apart, and the result says that the nuclei do not
+  divide. A control or the shift sets it right.
+- Weakly stained nuclei between two populations are mostly called negative (pRb, plate 368). Of a tail that overlaps the
+  negative nuclei it takes the clear part: of the c-Fos nuclei that were seen as clearly positive two in three, none of those
+  without a signal.
+- Markers of the membrane or the cytoplasm are not told apart inside the nucleus. For E-cadherin (Zenodo 7950222, 26 images,
+  other settings within two of its three experiments) no rule follows the counts of the authors (correlation −0.4 to 0).
+- One common limit of animals leans on those with the most nuclei: 2,003 with all nuclei of Zenodo 17586960, 1,125 with 400
+  of each.
+
+`fixtures/public/positive-nuclei/nuclei.json` holds a random part of the values and all judged nuclei; `tests/test_positive_nuclei.py`
+calculates the formulas again and keeps the successes and the failures. Dividing where few cells lie between two populations,
+and a spread from one side of the mode, are what automatic gates of flow cytometry do
+([OpenCyto](https://doi.org/10.1371/journal.pcbi.1003806), [flowDensity](https://doi.org/10.1093/bioinformatics/btu677)); a scale
+that is linear around zero is theirs, too ([logicle](https://doi.org/10.1002/cyto.a.20258)). Markers such as Ki67 are graded
+([Miller 2018](https://doi.org/10.1016/j.celrep.2018.06.110)): a limit is a decision, and the histogram shows it.
 
 ### Unresolved-nucleoli policy 1.0.0 (2026-10-26)
 

@@ -81,7 +81,7 @@ class RevisionView(BaseModel):
 class JobView(BaseModel):
     id: str
     revision_id: str
-    kind: Literal["analysis", "statistics", "table-statistics", "export", "figure-render", "publication-package"]
+    kind: Literal["analysis", "statistics", "table-statistics", "export", "figure-render", "publication-package", "import"]
     state: Literal["queued", "running", "succeeded", "failed", "cancelled"]
     created: float
     error: str | None

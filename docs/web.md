@@ -127,6 +127,12 @@ and opens the comparison. An answer that names one nuclear stain says so (「核
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
 this (requirement L01).
 
+The service also takes any files as they are and finds the images in them ([imports](generic-regions.md#imports)). The
+screens described here do not use it yet: they judge each file and register it as below, until unit R4 of the
+[design](drafts/open-any-image/plan.md) changes them. For an imported field the list of fields says in words how it was
+read (`reading_lines`) and what of that belongs on the axis of a figure (`axis_note`), and
+`GET /v1/region-fields/{id}/preview?plane=outline` shows the plane on which its outlines are detected.
+
 An empty workspace opens on adding images ([#284](https://github.com/genellect/cytellect/issues/284) W5): a panel on
 the workspace's own light surface (never an empty dark image stage, which reads as an image that failed to load)
 offers 画像を選択, フォルダーを選択 and a drop, the accepted formats in one line, and three pictures of one registered
@@ -206,6 +212,216 @@ refuses it as `region_comparison_saturated_signal`): pairs with such a group are
 comparison, and an association, which analyses every group, is withheld, each with its reason.
 With a GFP nucleus filter the analysed nuclei are known only to the API, which then decides.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
+
+### Which files are one field
+
+A field may lie in several files: one for each colour, plane or time. `planOf` (`import-plan.ts`) reads from the names of the
+chosen files which of them belong together, and the plan goes to the server with them
+([plan](drafts/open-any-image/plan.md), section 2.1). It decides nothing about whether a file is used: every file is sent and
+opened, one that the plan does not name is read by itself, and the server takes a planned field apart when its files hold more
+than one colour or have another size.
+
+Names written alike are laid over each other (`name-parts.ts`). The part that changes while the rest stays the same is the
+colour when it reads as one (`name-reading.ts`): a dye, a filter, a fluorescent protein or a kind of light, a number after a
+channel's marker (`ch01`, `c1`, `w2`), or a word that stands in a dye's place (`A01_DAPI`, `A01_EdU`). Numbers after `z`, `t`,
+`plane`, `time` or `ZStep` are heights and times (`name-axes.ts`). Conditions, wells and positions never join files, nor does a
+number alone (`WT_1`, `WT_2`).
+
+A field in two parts is seen at once. Two samples in one field are seen by nobody. So the files stay apart wherever these rules
+do not decide:
+
+- **A name says its colour once.** A sample may be called like a stain: GFP cells, an NCL knock-out, control 1 as `C1`. Where
+  two parts of a name could each be the colour, the files stay apart, whatever the parts are written with, unless one of
+  them is plainly the channel (`ch00`, `A01_s1_w1`): it is the colour, and the other stays in the name of the field. A dye
+  says more than what samples are called after too, which is a protein, a structure, a plain colour, a letter with a number;
+  and where some files have a dye or `brightfield`, any other text in its place may be a colour (`S6` beside `DAPI`). What is
+  the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is no image of GFP. Two stains of the title
+  (`DAPI-GFP_A01_GFP`) name no image.
+- **A letter and a number (`C1`, `w1`) may be a control or a well.** They are channels only when the others of the selection make
+  it plain: counted from the first, at the end of the name or as Fiji writes them in front of it, with the same partners in
+  every field.
+- **A number belongs to the word it counts** (`slide 1 GFP`, `exp 5`), and a folder is a colour only with its whole name
+  (`GFP`, `1_DAPI`). `HeLa GFP`, `WT_DAPI`, `DAPI 2` and `GFP+` are samples, and `300nm`, `350nm`, `400nm` are sizes.
+- **A height or a time is read from its form** (`z001`, `T0001_XY01`, `t01z01`, `Z[00001]`), or where the other names leave no
+  doubt: `z0` to `z4`, `time_1` to `time_3`, `t1` behind the count of a site. `T1` and `T2` may be tumours, `t0` and `t24` dishes
+  fixed at different hours, `Z1` to `Z3` zones of a tissue, `T0003` a tomogram. An amount (`24h`, `z5um`) counts nothing. A
+  picture without a height is no plane of those that have one: a projection may lie beside its planes.
+- **A picture lays the others over each other** when its name says so in the place of the colour (`merge`, `Overlay`, `RGB`), or
+  lists the colours that are there (`c1-3`, `DAPI-GFP`), beside two or more of them. The server sets it aside. Channel 4 of a
+  Keyence microscope is a channel like the others.
+- **Two files that say the same colour, height and time** are not joined, nor is anything with either of them: which one is
+  right stays open.
+
+A few programs write what no comparison can tell; their forms are written out in `import-plan.ts` (Harmony, Columbus, CellVoyager,
+Micro-Manager 1.4). A colour is given as the name writes it, and as a stain only when that text names one: a filter (Cy5) says
+nothing about what was stained.
+
+### Groups, runs and the control
+
+The groups, the independent runs or animals and the control are read from the folders and names of the fields chosen
+together (`experiment-reading.ts`, called `readExperiment`; no screen and no saved design uses it yet). A field is one entry
+with the paths of all its files. What the plan reads in them as a colour, a height or a time is taken out as it cuts it
+(`restOf` in `import-plan.ts`) and is neither a group nor a run. A plus or a minus on one side of a word stays with it
+(`-Dox`, `RFP+`), also at an end of the name. What is left is cut into what it says alone
+(`experiment-marks.ts`: a run, an animal, a date, a dose or a time, the count of an image, a word), and the names are laid
+over each other folder by folder (`experiment-columns.ts`). What can mean only one thing is used:
+
+- Words, doses and times that differ are groups, called as they are written, the control first and amounts by their size.
+  Those that vary beside the groups (cell lines, genotypes, days) are a further difference and are never put together
+  with the first.
+- A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」), a day on which several groups were taken, or a numbered
+  folder that holds the same groups as the next. An animal is what the names call one (`mouse12`, `donor2`, 「3 匹目」); it
+  holds several groups only where they are written inside it, and the same number in two groups is two animals.
+- A number at the end of a name counts images. So does a folder whose name is only a position with a number, as
+  microscopes make them (`XY01`, `Position001`, `Series003`, `Scene-01`, `Point0001`, `Image_0001`, 「視野1」), wherever it
+  stands and however many there are.
+- Right and left, before and after are groups only where nothing else gives groups, and then two groups of one body. What
+  a person calls the body by is the animal: a number in a circle in front of both sides (「①右」, 「①左」), or a folder for
+  each (`1/left`, `1/right`). Any other mark that has both for nearly every value, as many images of the one as of the
+  other, is only offered as the animal, because a number beside a side may count its pictures (`4KI1B1L` to `4KI1B4L` and
+  `4KI1B1R` to `4KI1B6R` in zenodo.3985099), and one beside before and after the places in a dish. A number at the end is
+  offered only where both sides have the same ones and no other number is there.
+- Upper and lower case, a blank, a hyphen and an underscore make no other word (`ZnO PEEK`, `ZnO-PEEK`). A misspelt word
+  stays a group of its own. One character of a script without capitals is a whole word (「薬1」, 「右1」, 「3日」); a letter
+  alone is an initial that can mean anything (`D1`, `P3`).
+- A word that is written on to a number is read by itself where it takes turns with others behind the same numbers and
+  these count (`1WT`, `1KO`, `2WT`, `2KO`), and always when it is a side (「1右」, 「①左」, `1R` beside `1L`). A number that
+  is a part of the word or its amount stays with it (`12HD`, `4minCtrl`, `5PTX`). A word for a person or an animal that
+  takes turns with another word in front of the same numbers is a group (「正常1」, 「患者1」).
+
+Whatever differs among fields that are put together and was not used is returned as unread, with what every field has
+there, so that a mean does not hide it: marks that can mean several things (`#1`, `P3`, `C1`, `n2`, four digits, a number
+between words, a minus sign that may be a hyphen), wells, slides and sections, sides, a second lens, runs or days that only
+some names have, and the colour of pictures that the plan leaves alone, as no field tells it. Only the number at the end of a
+name and a position go without saying. At most one reading of the marks is offered, with what it would do; it is never used
+by itself. Pictures that the plan leaves apart although their names differ in a colour (`w1GFP`, `A647`) are kept apart as a
+further difference, and are not the groups where anything else is.
+
+A field has no group when its name has nothing in common with the others, or when it shows another picture again, which
+would count one image twice: a `mask`, `crop`, `zoom` or `merge`, a picture saved in a second format (`ant.tif` beside
+`ant.nd2`), and the one of all colours beside the colours (`4x.tif` beside `4x_ch00.tif`, as microscopes save them; the plan
+leaves both alone). Of the same field the file that holds the most stays: that of the microscope, then colours in files of
+their own, then one picture of all; a photograph last. None of this changes how the others are read, and neither does the
+order of the files. More groups than an experiment can hold (100, and 50 levels of the further difference) are not read at
+all.
+
+The reading can be wrong, so what a researcher sets by hand has to go before it. It was compared twice with answers that
+were written by hand from the names and descriptions of public studies, each time once, after the rules were fixed and on
+studies that nobody had looked at before. "Seen" is a difference that the screen shows: one group is split, or groups are
+together and the mark that tells them apart is among the unread.
+
+| Selections that were read right / left unread / wrong but seen / wrong and not said | Groups | Runs and animals | Control |
+|---|---|---|---|
+| First evaluation, 75 of 54 studies | 36 / 9 / 28 / 2 | 64 / 5 / 5 / 1 | 63 / 11 / 1 / 0 |
+| Second evaluation, 67 of 30 other studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 / 0 |
+| All 142 with the code of today, on the fields of the plan | 72 / 25 / 43 / 2 | 132 / 9 / 1 / 0 | 122 / 19 / 1 / 0 |
+
+The corrections helped the names on which they were made and not the new ones: the rules of the first evaluation read 36
+of the 67 right, the corrected ones 34. What a new study brings are other ways of writing. Examples of every kind stand in
+`experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word: where every
+image has a number of its own that is said (`Td066_0D`, `Td071_3D`), the mark beside it is not (0D and 3D, a side, a
+slide), and a number that is a dose in some names and a slice in others (`MMF 1 1`, `MMF 1`) is said as one and the same.
+
+## The flow view (2026-12-25)
+
+`/workspace?view=flow` goes from the images to the figure on one screen ([design](drafts/researcher-flow/plan.md)): the images
+on the left by group and run, the figure on the right. It uses the runtime, the API and the calculations of the other
+screens. Nothing links to it until it can do what they do. Code: `components/flow` and `lib/flow`.
+
+**What happens by itself.** Choosing files makes the workspace, called like the chosen folder. Every file is sent and read
+([imports](generic-regions.md)), and the images stand where their names put them from the first one on. The stain that
+shows the nuclei is read from its name; where no name says it, the screen shows one image in each colour and the researcher
+picks one. The nuclei of every image are then detected, their outlines are used as they are, and the figure follows with
+every image that is ready; P values appear when all are.
+
+**What is saved, and when.** The groups, runs and names are the experiment design 2.0.0 of the analysis settings. What the
+names tell is saved once every image is there (`FlowWorkspace.tsx`, `arriving`): the names of a part of the images can tell
+another experiment. Each change is saved at once, one after the other (`use-actions.ts`), and can be taken back (`1 つ戻す`,
+Ctrl+Z).
+
+| What is on the screen | Where it comes from |
+|---|---|
+| Groups, a further difference, runs or animals, the control | `readExperiment` ([Groups, runs and the control](#groups-runs-and-the-control)), of all names together; in a file with several pictures the picture's own name counts like a file in a folder (`image-names.ts`) |
+| The images that are chosen, and what can be done with them | In the place of the stains, so that no image moves when the first one is ticked. The pictures are one stop for the Tab key; the arrow keys go from one to the next (`next-picture.ts`), Space chooses, Enter opens |
+| One button such as 「0512、0519、0602 を、3 回の実験にする」 | The one thing that marks which can mean several things most probably mean. It is never done by itself |
+| 「Excel の表を貼って分ける」, and the row that says what a table was understood to say | [Pasting a table](#pasting-a-table) |
+| The picture of the plate, 「ウェルで選ぶ」 | Where the names of images hold wells and some of them have no group (`wells.ts`, `Plate.tsx`). It selects images and does nothing else: the groups are given with what stands above the images for every selection. Sweeping over wells, a click on a letter or a number, and the corner for the whole plate; with Ctrl or Shift beside what is chosen already. The plate is one stop for the Tab key: arrow keys, Home and End move, Space chooses, Shift with an arrow key goes on. A filled ring is a well whose images have a group. Plates of 6 to 1536 wells; several plates lie on top of each other until one of them is picked |
+| Which files are one image | `planOf` ([Which files are one field](#which-files-are-one-field)) |
+| Small pictures with their outlines | Reduced pictures, loaded when they come into view, four at a time (`pictures.ts`), every stain on [one scale of brightness](display.md#shared-display-range-120-all-images-side-by-side-2026-12-25) in all images |
+| The order of the groups, and 「対照」 | As their names tell it: the control first, doses, times and degrees by their amount (`group-order.ts`). A group that is named or renamed by hand stands where its name belongs as well, unless the researcher put the groups in an order of their own (`settle.ts`). Where there is little room, the doses of a drug stand below its name, which is written once (`families.ts`) |
+| The figure, its numbers and the lines beside it | `POST …/live-comparison`, which saves nothing. The API decides what is compared with what; `words.ts` holds the sentences. At most two lines are shown, the others behind 「ほか n 件」. The measure of the figure is asked for first, those of the small figures with a second question (`use-live.ts`) |
+| 「比べる組を選ぶ」, from three groups on | Two groups pressed one after the other in the figure are compared, and pressed once more no longer (`pairs.ts`). It begins with the pairs that the figure shows; 「対照との比較に戻す」 takes the choice away. The pairs are saved with the experiment (`contrasts`). The API corrects the p values for as many pairs as there are |
+| 「あと 1 回で p 値が出る」 and 「いま出す」 | Two runs give no p value by themselves; asked for, it is given, and stays with the experiment (`p_from`) |
+| 「背景を引いた値」, 「記録のままの値」 beside the title | How the API compared the brightness of all images alike |
+| The measure to begin with | The brightness of the first stain; for a stain that one counts in the nucleus (Ki67, EdU, c-Fos …) the share of positive nuclei (`measures.ts`, `isCounted`). The others are chosen at the title of the figure, or among the small figures below it |
+| 「陽性の境目」 | The limit of the [positive nuclei](methods.md#positive-nuclei-100-2026-12-25-no-analysis-uses-it-yet) of every run over the histogram of its nuclei, all from the API. One slider moves all limits together (`PositiveLimit.tsx`). While it moves, the figure and the outlines follow, one question after the other (`useFollowing`); let go, its place is saved with the experiment (`shifts`) and can be taken back. On the images a positive nucleus is outlined in yellow and filled, the others are thin and pale. Around nuclei that are small on a picture every line is thinner, so that the image can be seen (`lineOf`) |
+| A hollow point, 「外すと +8%」 and 「外す」 | A run whose groups were taken with other settings: the API names it and says what the difference would be without it. Nothing is left out by itself |
+| 「図を保存」 | The comparison is calculated as every kept one is (cohort, review, common statistics) and its files are downloaded, with the values that the screen shows |
+
+An image whose nuclei could not be found keeps its place, with the reason and a way to try again. It is not in the figure,
+and one line says so; so does one for images that were detected with other settings than most, with a button that detects them
+again. An image that the researcher takes out is listed below the others and comes back with one click. A kept figure names the
+design that it was shown with, so another window cannot change it on the way. A fault in one of the two panels stays in it
+(`Guard.tsx`): the other can still be used, and the panel shows the next answer.
+
+### Pasting a table
+
+For images whose names do not say what they are. The researcher copies cells in Excel and presses Ctrl+V anywhere on the
+screen but in a field, or uses the button beside the images without a group. The images are divided at once. One row says
+what was understood (「表から分けた：27 枚すべて。群 3、実験回 3（群で共通）」), 「1 つ戻す」 takes it back, and the row goes with the next
+change. A table that comes while images are still read divides them when all are here and what their names say is saved.
+
+| Step | What is done |
+|---|---|
+| Cells (`cells.ts`) | Tabs as every program for tables copies them, or the commas or semicolons of a CSV file, with cells in quotes. Which cells were merged is read from the page that Excel puts beside the text; without it, empty cells get the text above them only where every text stands above empty cells of its own |
+| The form (`table.ts`, `table-forms.ts`, `table-plate.ts`) | A list, with or without a header, titles above it or not; a list on its side; blocks side by side, or below each other with a title above each; several animals in one cell (`m1, m2`, `1-4`); a column for every group; a plate with its letters and numbers, also several of them for the drug and the dose, turned, or without letters and numbers where it has the size of the plate |
+| Which row is which image (`table-key.ts`) | What is certain goes first: the whole name of the file, then a part of it or a well in any spelling, then a number that stands at one place in all names, or a day. A less certain way counts only where it finds half as many images again, and a number alone has to find 60%. Up to four columns together. Where two numbers of the names fit as well, nothing is divided: two buttons show what each would mean for one image |
+| What a column is (`table-words.ts`) | The words above it, in English and Japanese, and the form of its cells. Units go from the header to the names of the groups (`Dose (nM)`, 10 is 「10 nM」) |
+| Groups and a further difference | Columns that go together are one difference (a drug and its dose), those that are crossed are two. A treatment comes before a genotype, a time last |
+| What n counts | Animals and people before runs. Numbers that begin anew (1, 2, 3 under one day, cage or group and again under the next) are other animals; those that have a name (m101), stand in rows below each other, or are two tissues or sides of one body or the cells of a donor are the same. No run is made of a replicate on one plate, of the day on which the pictures were taken, or of a day on which only one group was done |
+
+**Whatever was put together is said by its values** (`table-mixed.ts`). A mean hides what it unites, and a wrong division without a word is
+the worst fault. So every difference among the images of one group that the table or the names know either divides them or is told in
+the second row, with one press that divides by it:
+
+| The row says | When |
+|---|---|
+| 「1 つの群にまとめた：DMSO・Wort・BrefA で分ける」 | A column, or a word, a day or a number of the names, differs within a group. Six values are written out, of more the first three and how many there are |
+| 「同じ番号は同じ個体：HSF2BP・BRME1 で別の個体にする」 | Nothing but its number says that two images show one animal (or one run), and the numbers are counted from 1 under both values |
+| 「群で共通」, 「名前の日付」 behind the number of animals or runs | The same ones stand in several groups; the table does not say them, and the names do |
+| 「1 枚の中で違う：…」 | The table says several things of single images, so that it can divide none of them |
+| 「表にない画像」, 「群が空の画像」, 「行が食い違う画像」 | With a click that chooses them |
+
+A difference goes without a word for five reasons alone, and `silentOf` is the only place that gives one: the column names the image, the
+animal or the run, says a place (a well, a section), or was measured. Numbers of the names that only count (1, 2, 3) are those of the
+pictures. `invariant.test.ts` tests the rule and not the code that follows it: it compares the cells and the names themselves with what
+the screen says, for 33 headings with 13 kinds of values each, for folders and names, and for the public tables below, whose silent columns
+were looked at and written down by hand with their reasons (`silent` in `tables.json`). 「列の使い方」 shows what every column was taken for,
+and changes it in one step.
+
+What a table says goes before what the names had said; images that it does not name stay where they are. Its groups are put in
+order like all others (`by-table.ts`, `settle.ts`), and are kept with `read_from.place` `"table"`. Images that are added later are
+not placed by the earlier table.
+
+**How well it reads** was tried on tables that laboratories have published beside their images (names and tables only). The studies to
+look at once were drawn before anything was read, and their right answers were written down and committed before the reader saw them
+([table-studies.json](../fixtures/public/flow/table-studies.json), with the studies that were opened and not used, and why).
+
+| Studies | Right | Partly, and the screen says what is missing | Wrong, and to be seen | **Wrong without a word** |
+|---|---|---|---|---|
+| 43 that it was made with | 28 | 15 | 0 | 0 |
+| First look: 100 opened, 34 usable | 12 | 12 | 3 | **7** |
+| Second look, after the repair: 51 opened, 35 usable | 19 | 12 | 0 | **4** |
+| Third look, by somebody who had not written the reader: 57 usable | 17 | 25 | 8 | **7** |
+
+The causes of the errors were repaired after each look. After the third the rule above took the place of single repairs. That none of these
+tables is read with a silent error now says nothing about a table that nobody has seen: at the last honest measurement it was about one in eight. The commonest reason for 「partly」 is a stain,
+a tissue or an antibody that differs within the groups, which is told and not used; then n that the table does not say. One table is still
+read wrongly to everybody's eyes: S-BIAD1207 writes the numbers of samples where the name of the group belongs. `tables.test.ts` keeps 21
+of these tables, cut down to a few images of each group, so that a change of the words or rules does not alter them unnoticed.
+
+**Checked** by `tests/flow.spec.ts` and `tests/flow-table.spec.ts` against an imitated service, by the unit tests beside the code, and on public images with
+`scripts/flow_yardsticks.py run --view flow` ([yardsticks](flow-yardsticks.md)).
 
 ## Data boundary
 

@@ -1,0 +1,42 @@
+.panel{min-width:min-content}
+.grid{border-collapse:separate;border-spacing:0 10px;margin:0}
+.grid th{font-weight:600;text-align:left;vertical-align:middle}
+.grid thead th{padding:0 16px 2px 2px;font-size:16px;line-height:1.35;vertical-align:bottom}
+.grid thead{position:sticky;top:0;z-index:2;background:#fff}
+.grid thead th[scope=colgroup]{font-size:14px;color:#4a5565;border-bottom:1px solid #cfd6df}
+.grid tbody th,.grid [data-corner]{position:sticky;left:0;background:#fff;box-shadow:-18px 0 0 #fff;z-index:1}
+.grid tbody th{padding:4px 12px 0 0;font-size:14px;min-width:72px;max-width:112px;vertical-align:top}
+.grid td{padding:0 16px 0 0;vertical-align:top}
+.panel [data-over]{background:#e8f0fd;box-shadow:0 0 0 4px #e8f0fd,0 0 0 5px #1f5fd0;border-radius:6px}
+.grid[data-many] td,.grid[data-many] thead th{padding-right:8px}
+.grid[data-many] .group{font-size:13px;padding-left:0;padding-right:0;letter-spacing:-.1px}
+.grid th:hover .heading{position:relative;z-index:1}.grid th:hover .heading>*{background-color:#fff}
+.heading{display:flex;align-items:center;gap:6px;height:26px;width:0;min-width:100%;white-space:nowrap}
+.cell{display:flex;flex-wrap:wrap;gap:6px}
+.unit{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600}
+.stack{margin-bottom:12px}
+.stack .unit{margin-bottom:4px}
+.unknown{color:#5b6472;font-weight:500}
+.group{font-size:16px;font-weight:650;min-height:24px}
+.heading .control{font-size:12.5px;font-weight:500;border-radius:6px;padding:3px 8px;white-space:nowrap;color:#174ea6;background:#e8f0fd}
+.more{opacity:0}
+.grid th:hover .more,.more:focus-within{opacity:1}
+.image{position:relative;display:inline-block;line-height:0}
+.open{padding:0;border:0;background:#000;border-radius:7px;overflow:hidden;cursor:pointer;display:block;outline-offset:2px}
+.open:hover{box-shadow:0 0 0 2px #b9c8e2}
+.open[aria-pressed=true]{box-shadow:0 0 0 3px #1f5fd0}
+.image[data-ticked] .open{box-shadow:0 0 0 3px #e29b00}
+.tick{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;cursor:pointer;vertical-align:middle;opacity:0}
+.tick input{width:18px;height:18px;margin:0;accent-color:#1f5fd0;cursor:pointer}
+.image .tick{position:absolute;left:2px;top:2px}
+.grid tbody th .tick{margin-left:5px}
+.tick[data-on],.tick:focus-within,.image:hover .tick,.grid th:hover .tick,.stack:hover .unit .tick,.loose h3 .tick{opacity:1}
+.picture{display:block;position:relative;background:#000}
+.picture canvas{display:block;width:100%;height:100%}
+.picture[data-state=wait]::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.16) 50%,transparent 70%) 0 0/250% 100%;animation:pass 1.6s linear infinite}
+.picture[data-state=failed]::after{content:"!";position:absolute;right:5px;bottom:5px;width:20px;height:20px;border-radius:50%;background:#b3261e;color:#fff;font:700 14px/20px sans-serif;text-align:center}
+@keyframes pass{from{background-position:140% 0}to{background-position:-40% 0}}
+.loose{border-top:1px solid #e6e9ee;margin-top:10px;padding-top:10px}
+.loose h3{font-size:14px;margin:0 0 8px;color:#4a5565}
+@media (prefers-reduced-motion:reduce){.picture[data-state=wait]::after{animation:none;background:rgba(255,255,255,.08)}}
+@media (hover:none){.image .tick,.more{opacity:1}.grid thead .tick{display:none}.heading{height:auto;flex-wrap:wrap}}

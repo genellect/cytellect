@@ -5,6 +5,7 @@ from typing import Annotated
 
 from cytellect_analysis.channel_gate_contracts import ChannelGateRequest, ChannelGateResult
 from cytellect_analysis.channel_selection import apply_channel_gate, channel_filter
+from cytellect_analysis.descriptive_contracts import positive_nuclei_of
 from cytellect_analysis.gfp_selection import binding_kind
 from cytellect_analysis.images import sha256
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
@@ -19,6 +20,8 @@ def require_gate_source(rev, selection):
     from .regions import require_gfp_gate_source
 
     gate = channel_filter(selection)
+    if positive_nuclei_of(selection) is not None:
+        return  # The comparison finds the limits itself, from the nuclei of its own source.
     if gate is None:
         positivity = getattr(selection, "positivity", None)
         require_gfp_gate_source(rev, SimpleNamespace(gfp_gate=positivity) if positivity is not None else selection)

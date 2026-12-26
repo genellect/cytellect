@@ -8,6 +8,7 @@ from .common_statistics_contracts import (
     RegionAssociationRequest,
     RegionAssociationResult,
     RegionComparisonRequestV2,
+    RegionComparisonRequestV3,
     RegionComparisonResultV2,
 )
 from .common_unit_inference import (
@@ -20,8 +21,8 @@ from .comparison_estimates import comparison_estimates
 from .compartment_observations import LOG2, acquisition_reviews, compartment_comparison_source
 from .compartment_observations import SAFE_ERROR_CODES as COMPARTMENT_ERRORS
 from .compartment_review import compartment_missing_summary, confirmed_policy
-from .descriptive_contracts import CompartmentMissingSummary, RegionSelection
-from .field_summary_source import exploratory_positivity, prepare_field_summary_observations
+from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, positive_nuclei_of
+from .field_summary_source import exploratory_positivity, nuclear_source, prepare_field_summary_observations
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
 from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings
 from .nuclear_features import reads_no_stain
@@ -51,13 +52,14 @@ SAFE_ERROR_CODES = COMPARISON_ERRORS | COMPARTMENT_ERRORS | GFP_GATE_ERRORS | CH
 })
 
 
-def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
+def _observed(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
+    """The observations of a selection, its sources and the record of its gate, before anything is left out or summarised."""
     compartment = request.selection.source == "compartment-summary"
     per_field = request.selection.source == "field-summary"
     gate_record = None
     if compartment:
         snapshot, observations, sources, unit, failed = compartment_comparison_source(
-            report, config, request.selection, summaries, shapes)
+            report, config, request.selection, summaries, shapes, without_pixel_size=request.version == "3.0.0")
     elif per_field:
         area = RegionSelection(source="region", region_set_id=request.selection.region_set_id, channel_id=None,
                                metric="area_px")
@@ -69,6 +71,12 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
     if not per_field and gate_of(request.selection) is not None:
         observations, gate_record = gate_source_observations(
             report, config.get("recipe"), snapshot, request.selection, observations, failed, summaries, nuclear)
+    return snapshot, observations, sources, unit, failed, gate_record
+
+
+def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
+    compartment, per_field = (request.selection.source == source for source in ("compartment-summary", "field-summary"))
+    snapshot, observations, sources, unit, failed, gate_record = _observed(report, config, request, summaries, nuclear, shapes, features)
     ledger, unit_ledger, pairs, selected, observation_ledger, missing, counts = _design_ledger(
         snapshot, observations, report, request,
         control_fields=None if gate_record is None else gate_record["control_field_ids"],
@@ -130,12 +138,30 @@ def _counts(prepared, conditions, paired=False):
     return counts
 
 
+def comparison_source(report, config, request: RegionComparisonRequestV3, summaries=None, nuclear=None, shapes=None, features=None):
+    """What a comparison 3.0.0 reads of a saved analysis (``experiment_comparison_result.Source``): most of its work, which
+    another test or another limit between positive and negative nuclei does not need again."""
+    from .experiment_comparison_result import read_source
+
+    if (judged := positive_nuclei_of(request.selection)) is None:
+        return read_source(report, config, request, _observed(report, config, request, summaries, nuclear, shapes, features))
+    # Which nuclei are positive follows from the brightness of all of them.
+    nuclear_source(report)
+    nuclei = RegionSelection(source="region", region_set_id=request.selection.region_set_id, channel_id=judged.channel_id, metric="mean")
+    return read_source(report, config, request, (*_source(report, config, SimpleNamespace(selection=nuclei)), None))
+
+
 def analyze_region_comparison(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
     """``summaries`` (field -> compartment-summary.json) is required only for a
     compartment-summary selection; region selections ignore it. ``shapes`` (field ->
     nucleus -> nucleolar shape) is required only for nucleolar eccentricity. ``nuclear`` is the
     bound adopted nuclear source for a GFP nucleus filter on a nucleoplasm revision
     (a nuclear revision is its own source)."""
+    if (request.get("version") if isinstance(request, dict) else request.version) == "3.0.0":
+        from .experiment_comparison_result import compare_source
+
+        request = RegionComparisonRequestV3.model_validate(request)
+        return compare_source(comparison_source(report, config, request, summaries, nuclear, shapes, features), request)
     request = RegionComparisonRequestV2.model_validate(request)
     if request.test != "none" and exploratory_positivity(request.selection):
         # A threshold not fixed by a negative control can be moved after seeing the values:

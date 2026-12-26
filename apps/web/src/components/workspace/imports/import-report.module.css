@@ -1,0 +1,13 @@
+.report{font-size:14px;color:#4a5565;display:flex;flex-direction:column;gap:8px;line-height:1.6}
+.report p{margin:0}
+.report summary{cursor:pointer;width:fit-content;border-radius:4px}
+.report ul{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
+.report li{border-left:3px solid #cfd6df;padding:0 0 0 12px}
+.report li p:first-child{color:#1c2330}
+.report small{display:block;overflow-wrap:anywhere}
+.report li>span,.stopped>span{display:inline-flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.stopped{background:#f3f6fb;border:1px solid #d5deea;border-radius:8px;padding:10px 12px;color:#1c2330}
+.report button{font:inherit;background:#fff;color:#1c2330;border:1px solid #cfd6df;border-radius:8px;padding:0 12px;min-height:32px;cursor:pointer}
+.report button:hover{background:#f3f6fb;border-color:#aeb9c8}
+.report :focus-visible{outline:2px solid #1f5fd0;outline-offset:2px}
+@media (max-width:640px){.report button{min-height:44px}}
