@@ -210,7 +210,7 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
 - 変更 `api/cloud/app.py` の `install`（K7）：`connect_files(store, settings)`（`api/cloud/files.py`）を呼び、`store.files` を `CloudFiles` に替える。保管先につながらない時は 503 `busy_try_again`、記録と違うファイルには 500 `stored_file_damaged`、元画像は記録のとおりなのに同じ配列を作れない時は 500 `image_reader_changed` を返す。
 - 変更 `api/config.py`：[契約 §2.1](contracts.md#21-api解析の台夜間の処理) の `CYTELLECT_OBJECT_*` と `CYTELLECT_FILE_CACHE_BYTES`。住所、バケット、2 つの鍵は必須（`CLOUD_REQUIRED`）。
 - `cytellect cloud check`（W20-1）には、保管先の確認 `check_storage(settings)`（`api/cloud/objects.py`。`incoming/` に 1 つ書き、読み、消す）を渡す。命令は W20-1 が作る。
-- 新規の移行 `0018_field_storage` と `api/db.py`：`fields.storage`、`numerical_tables.storage`、`job_attempts.outputs`、`job_attempts.worker`（どれも JSON、値がなくてもよい）。取り込みの表がある DB では、`replaced_fields.storage` と `imports.storage` も。
+- 新規の移行 `0018_field_storage`（取り込みの表があれば、その 2 つにも `storage` を足す。もうあれば足さない）と `api/db.py`：`fields.storage`、`numerical_tables.storage`、`job_attempts.outputs`、`job_attempts.worker`（どれも JSON、値がなくてもよい）。取り込みの表がある DB では、`replaced_fields.storage` と `imports.storage` も。
 - 変更 `api/files.py`：`free() -> int | None`（書ける残り。取り込みが、受け取る前に空きを確かめる）、`preview`（描いた縮小画像を、画像の横に控える。`api/regions.py` から移した）、`taking`（PC 版では何もしない）と、`StoredFileDamaged`、`ReaderChanged`。
 - 変更 `api/regions.py`：縮小画像は `preview` で、結果の輪郭は `taking` の中で作る。
 - 変更 `api/app.py` の `list_tables`：いまの 5 つの列（`id`、`workspace_id`、`metadata`、`row_count`、`created`）だけを返す。画像の側は、K2-2 の `field_snapshot(row)` と画面に返す列の一覧が、足した列を外す。

@@ -17,6 +17,7 @@ import pytest
 import tifffile
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from cytellect_analysis.proposal_contracts import PROPOSAL_PROMPT_VERSION
 from cytellect_analysis.region_contracts import RegionAnalysisRequest
 from cytellect_api.app import create_app
@@ -29,6 +30,7 @@ from cytellect_api.db import (
     fields,
     jobs,
     meta,
+    migrations,
     next_position,
     revisions,
     schema_head,
@@ -142,6 +144,34 @@ def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
     """The tables, their columns with types, and the indexes."""
     with Store(tmp_path).read() as conn:
         assert compare_metadata(MigrationContext.configure(conn, opts={"compare_type": True}), meta) == []
+
+
+# The migrations as they came into `main`, and from there to the computers of researchers. Only the end of this list changes. A
+# database whose number is behind another one is never asked for that one again: its tables would be missing for good.
+RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018"]
+
+
+def test_a_new_migration_comes_after_all_that_were_released():
+    chain = [script.revision for script in ScriptDirectory.from_config(migrations()).walk_revisions()][::-1]
+    assert chain == RELEASED, "a new migration follows the last one of this list, and is added to its end"
+
+
+@pytest.mark.sqlite_only
+@pytest.mark.parametrize("own", [[], ["storage JSON"]], ids=["without", "with"])
+def test_the_tables_of_the_imports_get_the_places_of_their_files_once(tmp_path, own):
+    """They come from another migration, before 0018 or after it. Before it, they may have the column already."""
+    path = older_database(tmp_path, "0016")
+    with contextlib.closing(sqlite3.connect(path)) as older:
+        for table in ("imports", "replaced_fields"):
+            older.execute(f"CREATE TABLE {table} ({', '.join(['id VARCHAR', *own, 'files JSON'])})")
+            older.execute(f"INSERT INTO {table} (id, files) VALUES ('one', '[1]')")
+        older.commit()
+    Store(tmp_path)
+    with contextlib.closing(sqlite3.connect(path)) as updated:
+        for table in ("imports", "replaced_fields"):
+            assert updated.execute(f"SELECT id, files, storage FROM {table}").fetchall() == [("one", "[1]", None)]
+            assert sorted(column[1:3] for column in updated.execute(f"PRAGMA table_info({table})")) == [
+                ("files", "JSON"), ("id", "VARCHAR"), ("storage", "JSON")]
 
 
 def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tmp_path):
