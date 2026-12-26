@@ -173,12 +173,22 @@ def _pale(result: dict[str, Any]) -> list[str]:
     """The experiments that are drawn and that no comparison rests on, and why."""
     from .publication_figure import natural_order
 
-    own: dict[str, list[str]] = defaultdict(list)
+    one, several, _ = words(result)
+    held, against = defaultdict[Any, set[str]](set), defaultdict[str, set[str]](set)
+    for row in result["unit_summary"]:
+        held[row["pair"]].add(row["condition"])
+    # Ranks of all groups are taken only where an experiment holds all of them.
+    whole = (result["omnibus"] or {}).get("conditions", () if result["changes"] else result["spec"]["conditions"]) if result["spec"]["method"] == "rank" else ()
+    for groups in [whole, *((row["group_a"], row["group_b"]) for row in result["changes"] if row["change"])]:
+        for group in groups:
+            against[group].update({*groups} - {group})
+    reasons = {False: f"no group that they are compared with has a value in the same {one}", True: f"the test of all groups uses the {several} that hold all of them"}
+    own = {beside: defaultdict[str, list[str]](list) for beside in reasons}
     for row in result["unit_summary"]:
         if not row["compared"]:
-            own[row["condition"]].append(row["experimental_unit"])
-    told = "; ".join(f"{_listed(natural_order(own[group]))} ({group})" for group in result["spec"]["conditions"] if group in own)
-    return [f"Drawn pale and not compared, because no group that they are compared with has a value in the same {words(result)[0]}: {told}"] if own else []
+            own[bool(row["pair"] and held[row["pair"]] & against[row["condition"]])][row["condition"]].append(row["experimental_unit"])
+    return [f"Drawn pale and not compared, because {reason}: " + "; ".join(f"{_listed(natural_order(units))} ({group})" for group in result["spec"]["conditions"]
+                                                                          if (units := own[beside].get(group))) for beside, reason in reasons.items() if own[beside]]
 
 
 # ---- The tests ----
@@ -195,9 +205,9 @@ def _tests(result: dict[str, Any]) -> list[str]:
     for row in rows or [{**result["omnibus"], "test": result["spec"]["omnibus"], "group_a": "", "group_b": ""}]:
         settings = row["method_settings"]
         spread = {*settings.get("residual_groups", ())} if "anova" in row["test"] else set()
-        whose = "all groups" if spread == everybody else _listed(settings["residual_groups"]) if len(spreads) < 2 else "the groups within a factor of ten of both"
+        whose = "all groups" if spread == everybody else _listed(settings.get("residual_groups", [""])) if len(spreads) < 2 else "the groups within a factor of ten of both"
         told[TESTS[row["test"]].format(units=words(result)[1]) + (f" with the common spread of {whose}," if spread else "")
-             + ("" if row["test"] == "mann-whitney-u" else f" on {SCALES[settings['scale']]}")].append(_pair(row))
+             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") else f" on {SCALES[settings['scale']]}")].append(_pair(row))
     return [*told] if len(told) == 1 else [f"{name} ({_listed(own)})" for name, own in told.items()]
 
 

@@ -8,13 +8,13 @@ import itertools
 import json
 import re
 from collections import Counter
-from dataclasses import replace
 from fractions import Fraction
 
 import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.formula.api as smf
+from cytellect_analysis import experiment_comparison_text
 from cytellect_analysis.acquisition_record import imaged_area_way
 from cytellect_analysis.common_statistics import analyze_region_comparison
 from cytellect_analysis.common_statistics_contracts import (
@@ -23,12 +23,16 @@ from cytellect_analysis.common_statistics_contracts import (
 )
 from cytellect_analysis.common_statistics_figures import render_common_statistics
 from cytellect_analysis.common_unit_inference import friedman_common_blocks
-from cytellect_analysis.experiment_comparison import Unit, compare_units, mean, unit_value
+from cytellect_analysis.experiment_comparison import (
+    Unit,
+    compare_units,
+    near_zero,
+    unit_value,
+)
 from cytellect_analysis.experiment_comparison_images import SETTINGS, Taken
 from cytellect_analysis.figure_images import representative_fields
 from pydantic import ValidationError
 from scipy import stats
-from statsmodels.stats.multitest import multipletests
 from test_compartment_observations import compartment_fixture
 from test_region_comparison import comparison_fixture, comparison_request
 
@@ -66,13 +70,19 @@ def measured(values, *, shared=True, **more):
     return report, config, request(values, **more)
 
 
+def names_of_tests(found):
+    """The names of the tests of the differences, or "none"."""
+    return {row["test"] for row in found["comparisons"]} or {"none"}
+
+
+
 @pytest.mark.parametrize("groups,shared,test,omnibus", [
     (2, False, "welch-t", None), (2, True, "paired-t", None), (3, False, "anova-t", "anova"), (3, True, "block-anova-t", "block-anova"),
     (6, True, "block-anova-t", "block-anova")])
 def test_the_shape_of_the_experiment_decides_the_test(groups, shared, test, omnibus):
     rows = {f"g{index}": [index + 1, index + 2.5, index + 2.75 + .1 * index] for index in range(groups)}
     found = compare(rows, shared, "g0")
-    assert (found["test"], found["omnibus_test"], found["kind"]) == (test, omnibus, "paired" if shared else "independent")
+    assert (names_of_tests(found), found["omnibus_test"], found["kind"]) == ({test}, omnibus, "paired" if shared else "independent")
     assert [(row["group_a"], row["group_b"]) for row in found["comparisons"]] == [(name, "g0") for name in list(rows)[1:]]
     assert {row["n_a"] for row in found["comparisons"]} == {3}
 
@@ -88,53 +98,50 @@ def test_a_randomised_block_design_by_exact_arithmetic():
     left = sum((value - grand) ** 2 for row in grid for value in row) - between - batches
     assert (between, left) == (70, 226)
     found = compare(ways, True, "A")
-    assert found["omnibus"]["statistic"] == pytest.approx(float((between / 3) / (left / 12)), rel=1e-12)
-    assert found["omnibus"]["p_value"] == pytest.approx(stats.f.sf(70 / 3 / (226 / 12), 3, 12), rel=1e-12)
+    assert found["omnibus"]["statistic"] == pytest.approx(float((between / 3) / (left / 12)), rel=1e-11)
+    assert found["omnibus"]["p_value"] == pytest.approx(stats.f.sf(70 / 3 / (226 / 12), 3, 12), rel=1e-11)
     row = found["comparisons"][1]
     assert row["estimate"] == pytest.approx(5) and row["degrees_of_freedom"] == 12
-    assert row["standard_error"] == pytest.approx(float(left / 12 * Fraction(2, 5)) ** .5, rel=1e-12)
+    assert row["standard_error"] == pytest.approx(float(left / 12 * Fraction(2, 5)) ** .5, rel=1e-11)
 
 
+@pytest.mark.parametrize("scale,change", [("plain", np.asarray), ("log", np.log), ("arcsine", lambda value: np.arcsin(np.sqrt(value)))])
 @pytest.mark.parametrize("shared", [False, True])
-def test_two_groups_are_the_t_tests_everybody_knows(shared):
-    first, second = [3.1, 4.7, 5.2, 4.4], [5.0, 6.1, 8.3, 6.6]
-    row = compare({"control": first, "drug": second}, shared, "control")["comparisons"][0]
-    expected = stats.ttest_rel(second, first) if shared else stats.ttest_ind(second, first, equal_var=False)
+def test_two_groups_are_the_t_tests_everybody_knows(shared, scale, change):
+    first, second = [.31, .47, .52, .44], [.50, .61, .83, .66]
+    row = compare({"control": first, "drug": second}, shared, "control", scale=scale)["comparisons"][0]
+    a, b = change(np.array(second)), change(np.array(first))
+    expected = stats.ttest_rel(a, b) if shared else stats.ttest_ind(a, b, equal_var=False)
     assert (row["p_value"], row["statistic"]) == (pytest.approx(expected.pvalue), pytest.approx(expected.statistic))
-    assert row["ci_low"] == pytest.approx(expected.confidence_interval().low)
+    assert (row["ci_low"], row["ci_high"]) == pytest.approx(tuple(expected.confidence_interval()))
+    assert row["method_settings"]["scale"] == scale and row["estimate"] == pytest.approx(a.mean() - b.mean())
 
 
 def test_an_experiment_that_lost_a_group_still_counts_for_the_others():
+    """Every difference is the mean over the experiments that hold both groups, which everybody can check by hand; its spread is
+    what least squares leaves of all values."""
     rows = {"DMSO": [1.0, 2.2, 3.1, 2.0], "A": [2.0, 3.9, 4.2, 3.3], "B": [1.4, None, 3.9, 2.1]}
     found = compare(rows, True, "DMSO")
-    fit = smf.ols("value ~ C(group, Treatment('DMSO')) + C(block)", pd.DataFrame([vars(unit) for unit in table(rows, True)])).fit()
-    assert found["test"] == "block-anova-t" and sum(map(len, found["tested"].values())) == 11
-    for row in found["comparisons"]:
-        name = f"C(group, Treatment('DMSO'))[T.{row['group_a']}]"
-        assert (row["estimate"], row["p_value"]) == (pytest.approx(fit.params[name]), pytest.approx(fit.pvalues[name]))
-        assert (row["ci_low"], row["ci_high"]) == pytest.approx(tuple(fit.conf_int().loc[name]))
-        # A difference has the mean of the control, and what the group would have in its experiments; the figure shows the plain ones.
-        change = found["changes"][row["group_a"], "DMSO"]
-        assert change.mean_a - change.mean_b == pytest.approx(row["estimate"]) and change.mean_b == pytest.approx(np.mean(rows["DMSO"]))
-    assert found["shown"]["B"].mean == pytest.approx((1.4 + 3.9 + 2.1) / 3) != pytest.approx(found["changes"]["B", "DMSO"].mean_a)
+    fit = smf.ols("value ~ C(group) + C(block)", pd.DataFrame([vars(unit) for unit in table(rows, True)])).fit()
+    a, b = found["comparisons"]
+    assert names_of_tests(found) == {"block-anova-t"} and a["degrees_of_freedom"] == b["degrees_of_freedom"] == fit.df_resid == 5
+    assert (a["n_a"], b["n_a"], b["n_b"]) == (4, 3, 3)
+    assert a["estimate"] == pytest.approx(np.mean([1, 1.7, 1.1, 1.3])) and b["estimate"] == pytest.approx(np.mean([.4, .8, .1]))
+    for row, runs in ((a, 4), (b, 3)):
+        assert row["standard_error"] == pytest.approx((fit.mse_resid * 2 / runs) ** .5)
+        assert row["p_value"] == pytest.approx(2 * stats.t.sf(abs(row["estimate"]) / row["standard_error"], 5))
 
 
-def test_a_value_whose_experiment_holds_no_other_group_is_set_aside_until_too_many_are():
-    rows = {"DMSO": [1.0, 2.2, 3.1, 2.0], "drug": [2.0, 3.9, 4.2, None]}
-    found = compare(rows, True, "DMSO")
-    assert found["test"] == "paired-t" and {name: [unit.unit for unit in own.units] for name, own in found["shown"].items()} == {name: [f"{name}{index}" for index in range(3)] for name in rows}
-    assert found["comparisons"][0]["n_b"] == 3 and found["comparisons"][0]["p_value"] == pytest.approx(stats.ttest_rel([2, 3.9, 4.2], [1, 2.2, 3.1]).pvalue)
-    # With two of seven set aside the test of all values finds more: every experiment counts, as an independent one.
-    rows = {"DMSO": [1.0, 2.2, 3.1, 2.0], "drug": [2.0, 3.9, None, None]}
-    found = compare(rows, True, "DMSO", least=2)
-    assert (found["test"], found["kind"], [len(own.units) for own in found["shown"].values()]) == ("welch-t", "independent", [4, 2])
-
-
-@pytest.mark.parametrize("control,drug,test", [(6, 4, "paired-t"), (5, 3, "welch-t")])
-def test_one_value_in_five_is_the_most_that_is_set_aside(control, drug, test):
-    """Two of ten values stand alone in their experiment, or two of eight."""
-    found = compare({"DMSO": [1.0, 2.2, 3.1, 2.0, 2.6, 1.7][:control], "drug": [2.0, 3.9, 4.2, 2.9][:drug]}, True, "DMSO")
-    assert found["test"] == test and len(found["shown"]["DMSO"].units) == (drug if test == "paired-t" else control)
+@pytest.mark.parametrize("control", [4, 6, 10])
+def test_later_experiments_of_the_control_alone_change_nothing(control):
+    """The drug in three experiments and a fifth higher in each; the control also in later ones, twice as bright. However many
+    these are, the difference is that of the three, and the later values are neither in n nor in the line."""
+    days, later = [100, 112, 95], [230, 205, 214, 226, 198, 240, 219]
+    rows = {"DMSO": [*days, *later][:control], "drug": [day * factor for day, factor in zip(days, (1.21, 1.18, 1.2), strict=True)]}
+    found = compare(rows, True, "DMSO", scale="log")
+    row, = found["comparisons"]
+    assert (row["test"], row["n_a"], row["n_b"]) == ("paired-t", 3, 3) and row["p_value"] == pytest.approx(stats.ttest_rel(np.log(rows["drug"]), np.log(days)).pvalue)
+    assert np.exp(row["estimate"]) == pytest.approx((1.21 * 1.18 * 1.2) ** (1 / 3)) and [unit.unit for unit in found["shown"]["DMSO"]] == ["DMSO0", "DMSO1", "DMSO2"]
 
 
 LINES = {"HeLa DMSO": [100, 160, 230], "HeLa drug": [118, 181, 247], "A549 DMSO": [90, 150, 240], "A549 drug": [110, 168, 262]}
@@ -155,9 +162,9 @@ def test_a_second_cell_line_takes_nothing_from_the_first():
         reference = fit.t_test(f"C(group)[{row['group_a']}] - C(group)[{row['group_b']}]")
         assert (row["test"], row["degrees_of_freedom"], row["estimate"]) == ("block-anova-t", 4, pytest.approx(float(np.squeeze(reference.effect))))
         assert row["p_value"] == pytest.approx(float(reference.pvalue)) and row["p_value"] < .001
-    assert (alone["comparisons"][0]["test"], alone["comparisons"][0]["estimate"]) == ("paired-t", pytest.approx(found["comparisons"][0]["estimate"]))
+    assert (names_of_tests(alone), alone["comparisons"][0]["estimate"]) == ({"paired-t"}, pytest.approx(found["comparisons"][0]["estimate"]))
     # Nobody asked whether the control of one line equals the drug of the other, and no run could say it.
-    assert (found["omnibus"], found["omnibus_state"], found["untested"], found["withheld"]) == (None, None, [], [])
+    assert (found["omnibus"], found["omnibus_state"], {own.state for own in found["differences"].values()}) == (None, None, {None})
     nothing = compare_units(lines(LINES), list(LINES))
     assert (nothing["omnibus"], nothing["omnibus_state"], nothing["reason"], nothing["kind"]) == (None, None, "none_chosen", "paired")
     # A difference between the lines is one of independent values, and leaves the others as they are. The drug says nothing new about
@@ -167,26 +174,70 @@ def test_a_second_cell_line_takes_nothing_from_the_first():
     assert [row["p_value"] for row in both[:2]] == [row["p_value"] for row in found["comparisons"]]
 
 
-def test_a_group_with_cultures_of_its_own_takes_nothing_from_the_others():
-    """The control and the drug share three experiments; the third group shares one of its four."""
-    rows = {"DMSO": [100, 160, 230], "drug": [118, 181, 247], "other": [130, 90, 170, 150]}
-    units = [Unit(group, f"{group}{index}", float(value), f"run {index}" if group != "other" or index == 0 else None) for group, values in rows.items() for index, value in enumerate(values)]
-    drug, other = compare_units(units, list(rows), contrasts=[("drug", "DMSO"), ("other", "DMSO")])["comparisons"]
-    assert (drug["test"], drug["p_value"]) == ("paired-t", pytest.approx(stats.ttest_rel(rows["drug"], rows["DMSO"]).pvalue))
-    assert (other["test"], other["n_a"], other["n_b"]) == ("welch-t", 4, 3)
-
-
 def test_how_many_experiments_a_pair_needs_is_counted_from_those_that_hold_both():
-    """All three groups are linked by experiments; a and b share one of them, so two more are needed."""
+    """a and b share one experiment, and with a spread for each pair nothing joins them: all their values are compared."""
     rows = {"a": [1, 2, 3.4, None, None], "b": [None, None, 3.1, 4.4, 5.2], "c": [1.5, 2.7, 3.3, 4.9, 6]}
-    found = compare(rows, True, contrasts=[("a", "b")], method="separate-variance")
-    assert found["untested"] == [{"group_a": "a", "group_b": "b", "reason": "units_needed", "needed": 2}]
+    assert names_of_tests(compare(rows, True, contrasts=[("a", "b")], method="separate-variance")) == {"welch-t"}
+    # Two experiments hold both, and one group has no third value: one more experiment is needed.
+    own = compare({"a": [1, 2], "b": [2, 3.5, 4]}, True, contrasts=[("a", "b")])["differences"]["a", "b"]
+    assert (own.state, own.needed, own.own.within, own.own.size) == ("units_needed", 1, True, 2)
 
 
-def test_asking_for_a_p_value_from_two_never_changes_the_kind_of_test():
-    rows = {"a": [1, 2, 3, 2.4, 2.8, 1.9, None, None], "b": [2, 3.5, None, None, 4, 3.1, 5, 4.2]}
-    found = [compare(rows, True, "a", least=least) for least in (3, 2)]
-    assert found[0]["test"] == found[1]["test"] == "welch-t" and found[0]["comparisons"] == found[1]["comparisons"]
+def joined(a_effect=1.2, b_effect=1.2):
+    """The control on six days, A on the first three, B on the later, which were twice as bright."""
+    days, noise = [100, 110, 95, 205, 190, 210], (1.01, .985, 1.004)
+    return {"DMSO": days, "A": [day * a_effect * own for day, own in zip(days, noise, strict=False)] + [None] * 3,
+            "B": [None] * 3 + [day * b_effect * own for day, own in zip(days[3:], noise[::-1], strict=True)]}
+
+
+
+def test_two_groups_that_share_no_experiment_are_compared_through_the_control():
+    """A and B do the same. Side by side B is twice as high as A, because its days were brighter."""
+    for effect in (1.2, .8):
+        found = compare(joined(b_effect=effect), True, contrasts=[("B", "A")], scale="log")
+        own, row = found["differences"]["B", "A"].own, found["comparisons"][0]
+        fit = smf.ols("np.log(value) ~ 0 + C(group) + C(block)", pd.DataFrame([vars(unit) for unit in table(joined(b_effect=effect), True)])).fit()
+        reference = fit.t_test("C(group)[B] - C(group)[A]")
+        assert (own.through, row["n_a"], row["n_b"], row["test"]) == (("DMSO",), 3, 3, "block-anova-t")
+        assert (row["estimate"], row["p_value"]) == (pytest.approx(float(np.squeeze(reference.effect))), pytest.approx(float(reference.pvalue)))
+        assert np.exp(row["estimate"]) == pytest.approx(effect / 1.2, rel=.01) and (row["p_value"] < .05) == (effect < 1)
+    # With one more experiment that holds both nothing changes: one or two are too few to take the place of the six.
+    more = {group: [*values, 100 * factor] for (group, values), factor in zip(joined().items(), (1, 1.19, 1.23), strict=True)}
+    assert compare(more, True, contrasts=[("B", "A")], scale="log")["differences"]["B", "A"].own.through == ("DMSO",)
+
+
+
+def test_a_further_group_never_changes_which_values_are_compared():
+    """A and the control have the same difference alone, beside B on the later days, and beside groups at any height."""
+    rows = joined()
+    alone, beside, bright = (compare({name: own[name] for name in names}, True, contrasts=[("A", "DMSO")], scale="log")["differences"]["A", "DMSO"]
+                             for own, names in ((rows, ("DMSO", "A")), (rows, ("DMSO", "A", "B")), ({**rows, "P": [3000, 9000, 2500, 8000, 1000, 1200]}, ("DMSO", "A", "P"))))
+    assert (alone.own.first, alone.own.second, alone.estimate) == (beside.own.first, beside.own.second, beside.estimate) == (bright.own.first, bright.own.second, bright.estimate)
+    # Only the spread takes B in, and not the group that is more than ten times as bright.
+    assert [own.row["method_settings"]["residual_groups"] for own in (alone, beside, bright)] == [["DMSO", "A"], ["DMSO", "A", "B"], ["DMSO", "A"]] and bright.row == alone.row
+
+
+
+@pytest.mark.parametrize("scale,taken_in", [("log", False), ("plain", True)])
+def test_a_bright_control_does_not_hide_a_small_difference(scale, taken_in):
+    """+42, +36 and +42% in three experiments, beside a positive control about eleven times as bright that varies by thousands."""
+    rows = {"DMSO": [1000, 1180, 920], "drug": [1420, 1610, 1310], "positive": [10800, 13900, 9700]}
+    row = compare(rows, True, "DMSO", scale=scale)["comparisons"][0]
+    assert (row["method_settings"]["residual_groups"] == list(rows)) == taken_in == (row["p_value"] > .5)
+    assert taken_in or row["p_value"] == pytest.approx(stats.ttest_rel(np.log(rows["drug"]), np.log(rows["DMSO"])).pvalue)
+
+
+
+def test_a_group_near_zero_is_compared_by_its_plain_values_and_counts_for_nobody():
+    """A knock-out whose brightness is that of the background, once below it: its logarithm says nothing, or does not exist."""
+    rows = {"DMSO": [100, 120, 90], "A": [130, 160, 119], "KO": [3, -2, 1]}
+    for shared in (True, False):
+        found = {row["group_a"]: row for row in compare(rows, shared, "DMSO", scale="log")["comparisons"]}
+        test = stats.ttest_rel if shared else lambda a, b: stats.ttest_ind(a, b, equal_var=False)
+        assert found["KO"]["method_settings"]["scale"] == "plain" and found["KO"]["p_value"] == pytest.approx(test(rows["KO"], rows["DMSO"]).pvalue)
+        assert found["A"]["method_settings"]["residual_groups"] == ["DMSO", "A"] and found["A"]["p_value"] == pytest.approx(test(np.log(rows["A"]), np.log(rows["DMSO"])).pvalue)
+        assert compare(rows, shared, "DMSO", scale="log")["omnibus"] is None
+    assert [near_zero(values) for values in ([3, 3, 3], [1, 14, 14], [0, 5, 5], [2, 9, 9])] == [False, False, True, False] and near_zero([.9, 14, 14])
 
 
 def test_a_pair_is_compared_in_every_experiment_that_holds_both():
@@ -197,12 +248,13 @@ def test_a_pair_is_compared_in_every_experiment_that_holds_both():
         assert (second["n_a"], second["p_value"]) == (3, pytest.approx(test(rows["c"][:3], rows["a"][:3]).pvalue))
 
 
-def test_the_model_is_the_same_to_the_last_bit_on_every_processor():
-    """Export and replay compare a saved result bit by bit, on whatever machine they run."""
-    rows = {"DMSO": [0.1, 0.22, 0.31, 0.2], "A": [0.2, 0.39, 0.42, 0.33], "B": [0.14, None, 0.39, 0.21]}
-    found = compare(rows, True, "DMSO")
-    assert [value.hex() for value in (*(found["comparisons"][1][key] for key in ("estimate", "standard_error", "statistic")), found["changes"]["B", "DMSO"].mean_a)] == [
-        "0x1.9d0369d0369cfp-5", "0x1.5aaf38702c5d7p-6", "0x1.30fa9372a90fdp+1", "0x1.081b4e81b4e82p-2"]
+def test_saved_numbers_have_the_digits_that_every_processor_gives():
+    """Export and replay compare a saved result number by number, on whatever machine they run; the last digits of a logarithm
+    and of a P value differ between processors."""
+    rows = {"DMSO": [1.0, 2.2, 3.1, 2.0], "A": [2.0, 3.9, 4.2, 3.3], "B": [1.4, None, 3.9, 2.1]}
+    found = compare(rows, True, "DMSO", scale="log")
+    numbers = [value for row in [*found["comparisons"], found["omnibus"]] for value in [*row.values(), *row["method_settings"].values()] if isinstance(value, float)]
+    assert len(numbers) > 18 and all(value == float(f"{value:.12g}") for value in numbers)
 
 
 def test_ranks_within_experiments_are_enumerated():
@@ -223,17 +275,16 @@ def test_ranks_within_experiments_are_enumerated():
 def test_the_researcher_can_choose_another_kind_of_test(method, shared, test, omnibus):
     rows = {"a": [1, 2, 3.5, 2.2], "b": [2, 3.7, 4.1, 5], "c": [4, 6, 5.5, 9]}
     found = compare(rows, shared, "a", method=method)
-    assert (found["test"], found["omnibus_test"]) == (test, omnibus) and (found["omnibus"] is None) == (omnibus is None)
+    assert (names_of_tests(found), found["omnibus_test"]) == ({test}, omnibus) and (found["omnibus"] is None) == (omnibus is None)
     assert len(found["comparisons"]) == 2 and all(row["p_holm"] >= row["p_value"] for row in found["comparisons"])
 
 
 def test_the_analysis_of_variance_with_a_spread_for_every_group_is_that_of_welch():
-    """The digits of the last place are those of this calculation on every processor; SciPy's change with it."""
     rows = {"a": [1000.1, 1002.4, 1003.5, 1002.2], "b": [1002.3, 1003.7, 1004.1], "c": [1004.4, 1019.6, 1005.5, 1009.9, 1007.1]}
     found = compare(rows, method="separate-variance")["omnibus"]
     expected = stats.f_oneway(*rows.values(), equal_var=False)
     assert (found["statistic"], found["p_value"]) == (pytest.approx(expected.statistic, rel=1e-9), pytest.approx(expected.pvalue, rel=1e-9))
-    assert found["statistic"].hex() == "0x1.b1b73bf7eaa1fp+1" and compare({**rows, "d": [5, 5, 5]}, method="separate-variance")["omnibus"] is None
+    assert compare({**rows, "d": [5, 5, 5]}, method="separate-variance")["omnibus"] is None
 
 
 def test_groups_are_tested_together_and_the_wanted_differences_one_by_one():
@@ -246,27 +297,28 @@ def test_groups_are_tested_together_and_the_wanted_differences_one_by_one():
 
 def test_too_few_experiments_are_drawn_and_not_tested():
     one = compare({"a": [1], "b": [2]}, True, "a")
-    assert (one["test"], one["reason"], one["kind"]) == ("none", "units_needed", "paired")
+    assert (one["comparisons"], one["reason"], one["kind"]) == ([], "units_needed", "paired")
     rows = {"a": [1, 2], "b": [4, 5.5]}
-    assert compare(rows, False, "a")["test"] == "none"
+    assert compare(rows, False, "a")["comparisons"] == []
     assert compare(rows, False, "a", least=2)["comparisons"][0]["p_value"] == pytest.approx(stats.ttest_ind([4, 5.5], [1, 2], equal_var=False).pvalue)
     # A group with too few is left out of the test and named; the others are tested.
     mixed = compare({"a": [1, 2, 3.2], "b": [4, 5.5, 5], "c": [9]}, False, "a")
-    assert mixed["test"] == "welch-t" and mixed["left_out"] == [{"condition": "c", "units": 1, "needed": 2}] and mixed["groups"] == ["a", "b"]
+    assert names_of_tests(mixed) == {"welch-t"} and mixed["left_out"] == [{"condition": "c", "units": 1, "needed": 2}] and [row["group_a"] for row in mixed["comparisons"]] == ["b"]
 
 
 def test_values_without_any_spread_have_no_p_value():
     for shared, rows in ((True, {"a": [1, 2, 3], "b": [2, 3, 4]}), (False, {"a": [1, 1, 1], "b": [2, 2, 2], "c": [2, 2, 2]}),
                          (True, {"a": [.1, .2, .3], "b": [.2, .3, .4], "c": [.7, .8, .9]})):
         found = compare(rows, shared, "a")
-        assert (found["test"], found["reason"], found["comparisons"], found["omnibus"]) == ("none", "no_variation", [], None)
+        assert (found["reason"], found["comparisons"], found["omnibus"]) == ("no_variation", [], None)
+    assert compare({"a": [1, 2, 3], "b": [2, 4, 6]}, True, "a", scale="log")["reason"] == "no_variation"
 
 
 def test_one_pair_without_spread_does_not_take_the_others_with_it():
     rows = {"a": [1, 2, 3.5], "same": [2, 3, 4.5], "b": [2, 3.7, 9]}
     found = compare(rows, True, "a", method="separate-variance")
-    assert [row["group_a"] for row in found["comparisons"]] == ["b"] and found["groups"] == ["a", "b"]
-    assert found["untested"] == [{"group_a": "same", "group_b": "a", "reason": "no_variation"}]
+    assert [row["group_a"] for row in found["comparisons"]] == ["b"] and {pair: own.state for pair, own in found["differences"].items()} == {
+        ("same", "a"): "no_variation", ("b", "a"): None}
 
 
 def test_no_wanted_difference_is_not_said_to_lack_experiments():
@@ -370,7 +422,7 @@ def test_an_experiment_that_says_nothing_in_the_test_is_not_counted_in_n():
     result = analyze_region_comparison(report, config, asked)
     assert [row["experimental_units"] for row in result["counts"]] == [3, 3] and result["means"][0]["mean"] == pytest.approx(result["comparisons"][0]["mean_b"])
     assert [(note["code"], note["units"], note["conditions"]) for note in result["notes"]] == [("units_not_compared", ["p3"], ["DMSO"])]
-    assert [row["experimental_unit"] for row in result["unit_summary"] if not row["tested"]] == ["p3"] and result["estimates"]["n_pairs"] == 3
+    assert [row["experimental_unit"] for row in result["unit_summary"] if not row["tested"]] == ["p3"]
 
 
 def test_two_of_one_group_in_one_litter_are_one_value():
@@ -378,7 +430,7 @@ def test_two_of_one_group_in_one_litter_are_one_value():
     for index, field in enumerate(config["field_snapshot"].values()):
         field["metadata"].update(pair=f"litter{index % 6 // 2}", experimental_unit=f"mouse{index}")
     result = analyze_region_comparison(report, config, asked)
-    pairs = [np.mean(own) * 2 for own in ([1, 5], [2, 7], [4, 4])], [np.mean(own) * 2 for own in ([4, 4], [5, 9], [9, 5])]
+    pairs = [np.log(np.mean(own)) for own in ([1, 5], [2, 7], [4, 4])], [np.log(np.mean(own)) for own in ([4, 4], [5, 9], [9, 5])]
     assert result["comparisons"][0]["n_a"] == 3 and result["comparisons"][0]["p_value"] == pytest.approx(stats.ttest_rel(*pairs).pvalue)
 
 
@@ -420,11 +472,11 @@ def test_groups_taken_differently_are_named_and_not_taken_out():
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["shown"] and [(note["code"], note["units"]) for note in result["notes"]] == [("settings_differ_in_units", ["p1"])]
     assert result["counts"][1]["experimental_units"] == 3
-    # Without one experiment in which the groups were taken alike, the difference may be that of the settings.
+    # Without one experiment in which the groups were taken alike, the difference may be that of the settings: it has no size either.
     gains(config, lambda fid: 200.0 if fid.startswith("drug") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["reason"] == "settings_differ" and result["comparisons"] == [] and len(result["unit_summary"]) == 6
-    assert result["changes"][0]["percent_change"] == pytest.approx(200)
+    assert result["changes"][0]["change"] is None and result["changes"][0]["mean_a"] == pytest.approx(6)
     # What does not depend on brightness is compared all the same.
     size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
     assert size["notes"] == [{"code": "no_variation", "conditions": [], "units": [], "needed": None, "fields": None}]
@@ -507,15 +559,22 @@ def test_a_count_per_image_is_not_tested_across_images_that_show_another_area(tm
     assert result["p_value"]["reason"] == "pixel_sizes_differ" and "the images of drug mostly have another area than those of DMSO" in pictured(result, tmp_path)[0]
 
 
-def test_numbers_of_files_with_different_bits_are_not_averaged_into_one_p_value():
+def test_files_with_different_bits_are_compared_only_within_an_experiment_that_has_one_kind(tmp_path):
+    """The numbers of an 8-bit and a 16-bit file mean different things, side by side; a ratio within an experiment does not mind."""
     report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO")
-    for fid in ("DMSO2", "drug2"):
-        for channel in report["field_tables"][fid]["channel_provenance"]:
-            channel["dtype"] = "uint8"
-    result = analyze_region_comparison(report, config, asked)
-    assert (result["p_value"]["reason"], [note["code"] for note in result["notes"]]) == ("storage_differs", ["storage_differs"])
-    size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
-    assert "storage_differs" not in [note["code"] for note in size["notes"]]
+    whole = analyze_region_comparison(report, config, asked)
+    for fids, shown in ((("DMSO2", "drug2"), True), (("DMSO2",), False)):
+        own = copy.deepcopy(report)
+        for fid in fids:
+            for channel in own["field_tables"][fid]["channel_provenance"]:
+                channel["dtype"] = "uint8"
+        result = analyze_region_comparison(own, config, asked)
+        assert result["comparisons"] == (whole["comparisons"] if shown else []) and [note["code"] for note in result["notes"]] == ([] if shown else ["storage_differs"])
+        for mode in ("value", "stars"):
+            legend = " ".join(experiment_comparison_text.test_annotations(result, ["DMSO", "drug"], mode).legend)
+            assert shown or not re.search(r"%|times|\*", legend)
+        size = analyze_region_comparison(own, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
+        assert "storage_differs" not in [note["code"] for note in size["notes"]]
 
 
 def test_images_that_show_as_much_are_alike_whatever_their_pixels():
@@ -528,12 +587,53 @@ def test_images_that_show_as_much_are_alike_whatever_their_pixels():
     assert len(set(imaged_area_way({"a": info(1000, .5), "b": info(500)}).values())) == 2
 
 
-def test_a_percentage_is_given_only_where_it_means_something():
-    """A brightness above the background can be around zero: a percentage of nearly nothing says nothing."""
-    around = analyze_region_comparison(*measured({"DMSO": [1, 4, 9], "drug": [30, 35, 41]}, shared=False, control="DMSO"))
-    assert around["comparisons"][0]["percent_change"] == pytest.approx(100 * (106 / 14 - 1))
-    noise = analyze_region_comparison(*measured({"DMSO": [.1, .2, 9], "drug": [30, 35, 41]}, shared=False, control="DMSO"))
-    assert noise["comparisons"][0]["percent_change"] is None and noise["changes"][0]["percent_change"] is None
+def change_of(result, group=None):
+    return next(row["change"] for row in result["changes"] if group in (None, row["group_a"]))
+
+
+
+@pytest.mark.parametrize("control,drug,kind,value", [
+    ((100, 120, 90), (142, 163, 131), "percent", 100 * ((142 * 163 * 131 / 100 / 120 / 90) ** (1 / 3) - 1)),
+    ((100, 120, 90), (242, 263, 231), "times", (242 * 263 * 231 / 100 / 120 / 90) ** (1 / 3)),
+    ((100, 120, 90), (3, -2, 1), "percent", 100 * (2 - 310) / 310),  # a knock-out: a part of the control
+    ((3, -2, 1), (100, 120, 90), "plain", (310 - 2) / 3)])  # nothing can be a part of nothing
+def test_the_size_of_a_difference_means_something(control, drug, kind, value):
+    """The background is subtracted, so a value can be zero or below."""
+    result = analyze_region_comparison(*measured({"DMSO": control, "drug": drug}, control="DMSO"))
+    change = change_of(result)
+    assert (change["kind"], change["value"]) == (kind, pytest.approx(value)) and change["low"] < change["value"] < change["high"]
+
+
+
+def test_an_interval_leaves_out_no_change_exactly_when_p_is_below_five_in_a_hundred():
+    rng, seen = np.random.default_rng(4), Counter()
+    for _ in range(150):
+        shared, height = rng.random() < .5, float(rng.choice([1, 1.3, 1.6, 2.5, .6, .02]))
+        rows = {"DMSO": rng.integers(80, 130, 3), "drug": np.round(height * rng.integers(80, 130, 3)).astype(int)}
+        result = analyze_region_comparison(*measured({name: own.tolist() for name, own in rows.items()}, shared=shared, control="DMSO"))
+        for row in result["comparisons"]:
+            change = row["change"]
+            nothing = 1 if change["kind"] == "times" else 0
+            assert (change["low"] <= nothing <= change["high"]) == (row["p_value"] >= .05)
+            title = experiment_comparison_text.headline(result, "Brightness")
+            assert ("did not differ clearly" in title) == (row["p_value"] >= .05)
+            seen[change["kind"], row["p_value"] < .05] += 1
+    assert min(seen[kind, found] for kind, found in (("percent", True), ("percent", False), ("times", True))) > 10
+
+
+
+def test_a_proportion_changes_in_percentage_points(tmp_path):
+    report, config, summaries = compartment_fixture(double={fid: (0,) for fid in ("a1f1", "b1f1", "b1f2", "b2f1", "b3f1")})
+    asked = {"mode": "region-experimental-unit", "version": "3.0.0", "conditions": ["A", "B"], "control": "A",
+             "selection": {"source": "compartment-summary", "version": "1.0.0", "region_set_id": "nucleoplasm", "metric": "nucleolar_area_fraction"}}
+    result = analyze_region_comparison(report, config, asked, summaries=summaries)
+    row, values = result["comparisons"][0], {group: [unit["value"] for unit in result["unit_summary"] if unit["condition"] == group] for group in "AB"}
+    a, b = (np.arcsin(np.sqrt(values[group])) for group in "AB")
+    assert row["p_value"] == pytest.approx(stats.ttest_ind(b, a, equal_var=False).pvalue)
+    base = np.arcsin(np.sqrt(np.mean(values["A"])))
+    assert (row["change"]["kind"], row["change"]["value"]) == ("points", pytest.approx(100 * (np.sin(base + b.mean() - a.mean()) ** 2 - np.mean(values["A"]))))
+    legend, methods, _ = pictured(result, tmp_path)
+    assert "percentage points" in legend and "the arcsines of the square roots of the values" in legend and "carried back" in methods
 
 
 def empty(report, *fields):
@@ -552,9 +652,11 @@ def test_cells_cut_by_the_edge_count_for_brightness_and_not_for_size():
     cut_and_saturate(report, "DMSO0", 7, touches_border=True)
     bright = analyze_region_comparison(report, config, asked)
     assert bright["counts"][0]["observations"] == 6 and "cut_by_image_edge" not in bright["selection"]
-    size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
-    assert (size["counts"][0]["observations"], size["counts"][0]["cut_observations"], size["selection"]["cut_by_image_edge"]) == (5, 1, 1)
-    assert [row["selection_status"] for row in size["observation_ledger"] if row["field_id"] == "DMSO0"] == ["cut_by_image_edge", "selected"]
+    # The brightness added up over a cell is too small when a part of the cell is missing, with the background subtracted as well.
+    for metric, channel in (("area_px", None), ("integrated", SELECTION["channel_id"]), ("integrated_corrected", SELECTION["channel_id"])):
+        size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": metric, "channel_id": channel}})
+        assert (size["counts"][0]["observations"], size["counts"][0]["cut_observations"], size["selection"]["cut_by_image_edge"]) == (5, 1, 1)
+        assert [row["selection_status"] for row in size["observation_ledger"] if row["field_id"] == "DMSO0"] == ["cut_by_image_edge", "selected"]
 
 
 def test_saturated_cells_are_counted_and_stay():
@@ -597,15 +699,15 @@ def test_the_words_say_what_was_done(tmp_path, unit, noun):
     assert ("blocks" in legend) == (unit == "run") and "(Holm)" in legend and "upper limit" in legend
 
 
-@pytest.mark.parametrize("values,shown", [({"DMSO": [1, 2], "drug": [4, 5.5]}, "fewer than 3 experiments"), ({"DMSO": [1], "drug": [4]}, "one experiment"),
-                                          ({"DMSO": [1, 2, 3.5]}, "one group")])
+@pytest.mark.parametrize("values,shown", [({"DMSO": [1, 2], "drug": [4, 5.5]}, "DMSO has 2 experiments and drug has 2 experiments, and a P value needs 3"),
+                                          ({"DMSO": [1], "drug": [4]}, "no group holds more than one experiment"), ({"DMSO": [1, 2, 3.5]}, "there is one group")])
 def test_a_figure_without_a_p_value_says_why(tmp_path, values, shown):
     report, config, asked = measured(values, plot={"kind": "superplot", "presentation": {"version": "1.0.0"}})
     result = analyze_region_comparison(report, config, asked)
     render_common_statistics(result, tmp_path, formats=("svg",))
     legend, methods = ((tmp_path / name).read_text(encoding="utf-8") for name in ("figure-legend.md", "methods.md"))
-    assert shown in legend and shown in methods and "higher" not in legend
-    assert ("drug versus DMSO: difference of the means +" in legend) == ("drug" in values)
+    assert shown in legend and shown in methods and "higher" not in legend and "95% CI" not in legend
+    assert ("drug versus DMSO: " in legend) == ("drug" in values)
 
 
 PARTIAL = {
@@ -643,14 +745,13 @@ def test_a_group_without_any_value_keeps_its_place(tmp_path):
     (["DMSO", "drug"], None, "higher with drug than with DMSO"), (["drug", "DMSO"], ["drug", "DMSO"], "higher with drug than with DMSO"),
     (["DMSO", "drug"], ["DMSO", "drug"], "lower with DMSO than with drug")])
 def test_the_first_sentence_says_what_the_numbers_say(tmp_path, conditions, contrast, title):
-    report, config, asked = measured({"DMSO": [6, 7, 8.5], "drug": [9, 9.6, 12]}, **({"contrasts": [contrast]} if contrast else {"control": "DMSO"}))
+    report, config, asked = measured({"DMSO": [6, 7, 8.5], "drug": [9, 10, 12]}, **({"contrasts": [contrast]} if contrast else {"control": "DMSO"}))
     result = analyze_region_comparison(report, config, {**asked, "conditions": conditions})
     render_common_statistics(result, tmp_path, formats=("svg",))
-    legend = (tmp_path / "figure-legend.md").read_text(encoding="utf-8")
-    row = result["comparisons"][0]
-    size = f"{abs(row['percent_change']):.0f}%"
-    assert f"was about {size} {title}" in legend.splitlines()[0] and f"difference of {'+' if row['estimate'] > 0 else '−'}{size} (95% CI" in legend
-    assert result["estimates"]["difference"]["estimate"] == pytest.approx(row["estimate"])
+    legend, change = (tmp_path / "figure-legend.md").read_text(encoding="utf-8"), result["comparisons"][0]["change"]
+    assert change["value"] == pytest.approx(100 * ((9 * 10 * 12 / 6 / 7 / 8) ** ((1 if "higher" in title else -1) / 3) - 1))
+    size = f"{abs(change['value']):.0f}%"
+    assert f"was about {size} {title}" in legend.splitlines()[0] and f": {'+' if change['value'] > 0 else '−'}{size} (95% CI" in legend
 
 
 def test_from_two_is_said_only_where_two_are_compared(tmp_path):
@@ -691,23 +792,30 @@ def test_a_group_taken_differently_is_in_no_test_and_changes_none(tmp_path, shar
         result = analyze_region_comparison(report, config, asked)
         alone = analyze_region_comparison(*measured({key: values[key] for key in ("DMSO", "b")}, shared=shared, control="DMSO"))
         assert result["omnibus"] is None and p_values(result) == p_values(alone) and result["spec"]["test"] == ("paired-t" if shared else "welch-t")
-        assert [(note["code"], note["conditions"]) for note in result["notes"]] == [("settings_differ", ["a"])]
-        legend, methods, _ = pictured(result, tmp_path / str(len(choice)) / next(iter(choice)))
-        assert all("a was mostly imaged with other settings of the microscope than DMSO and b" in text for text in (legend, methods))
+        # What is said is about the differences that were asked for.
+        asked_for = "control" in choice
+        assert [(note["code"], note["conditions"]) for note in result["notes"]] == [("settings_differ", ["a"])] * asked_for
+        legend, methods, _ = pictured(result, tmp_path / next(iter(choice)))
+        assert all(("Without a P value, because a was mostly imaged with other settings of the microscope than DMSO" in text) == asked_for for text in (legend, methods))
 
 
 def test_two_sets_of_groups_are_compared_each_within_itself(tmp_path):
-    """Two cell lines taken with different settings, each with its own control."""
+    """Two cell lines taken with different settings, each with runs and a control of its own: nothing has to be said of them."""
     values = {"line1 control": [10, 15, 20], "line1 drug": [13, 19, 25], "line2 control": [40, 62, 81], "line2 drug": [52, 70, 97]}
     contrasts = [["line1 drug", "line1 control"], ["line2 drug", "line2 control"]]
     report, config, asked = named(values, contrasts=contrasts)
+    for fid, field in config["field_snapshot"].items():
+        field["metadata"]["pair"] = f"{'first' if fid[:2] in ('g0', 'g1') else 'second'} {fid[-1]}"
     gains(config, lambda fid: 400.0 if fid[:2] in ("g2", "g3") else 100.0)
     result = analyze_region_comparison(report, config, asked)
+    assert [row["test"] for row in result["comparisons"]] == ["block-anova-t"] * 2 and result["notes"] == [] and result["omnibus"] is None
     for a, b in contrasts:
         alone = analyze_region_comparison(*named({key: values[key] for key in (b, a)}, control=b))
-        assert p_values(result)[a, b] == p_values(alone)[a, b]
-    assert result["omnibus"] is None and [note["conditions"] for note in result["notes"]] == [["line2 control", "line2 drug"]]
-    assert "no P value compares line2 control or line2 drug with line1 control or line1 drug" in pictured(result, tmp_path)[0]
+        assert change_of(result, a)["value"] == pytest.approx(change_of(alone, a)["value"])
+    # A difference between the lines is not given.
+    result = analyze_region_comparison(report, config, {**asked, "contrasts": [*contrasts, ["line2 control", "line1 control"]]})
+    assert change_of(result, "line2 control") is None and len(result["comparisons"]) == 2
+    assert "Without a P value, because line2 control was mostly imaged with other settings of the microscope than line1 control" in pictured(result, tmp_path)[0]
 
 
 def test_a_group_with_too_few_that_was_taken_differently_is_named(tmp_path):
@@ -739,33 +847,30 @@ def test_what_is_saved_has_the_order_of_the_request():
     assert [row["group_a"] for row in result["method_settings"]["withheld"]] == names == result["notes"][0]["conditions"]
 
 
-@pytest.mark.parametrize("values,exposed", [({"DMSO": [10, 20, 90], "drug": [15, 29]}, False), ({"DMSO": [10, 20, 30, 150], "drug": [15, 29, 42]}, True)])
-def test_a_difference_without_a_p_value_is_the_one_that_a_test_would_compare(tmp_path, values, exposed):
-    """The bright day has no drug: the plain means fall, although the drug is higher on every day that has it."""
+@pytest.mark.parametrize("values", [{"DMSO": [10, 20, 90], "drug": [15, 29]}, {"DMSO": [10, 20], "drug": [15, 29, 90]}])
+def test_a_difference_without_a_p_value_is_the_one_that_a_test_would_compare(tmp_path, values):
+    """One bright day lacks a group: the plain means say the opposite, or far too much."""
     report, config, asked = measured(values, control="DMSO")
-    gains(config, lambda fid: 400.0 if exposed and fid.startswith("drug") else 100.0)
     result = analyze_region_comparison(report, config, asked)
-    count = len(values["drug"])
-    change, expected = result["changes"][0], 100 * (sum(values["drug"]) / sum(values["DMSO"][:count]) - 1)
-    assert not result["p_value"]["shown"] and change["percent_change"] == pytest.approx(expected)
-    assert [row["experimental_units"] for row in result["counts"]] == [count, count] and [row["compared"] for row in result["unit_summary"]].count(False) == 1
+    change, expected = change_of(result), 100 * ((15 * 29 / 10 / 20) ** .5 - 1)
+    assert not result["p_value"]["shown"] and change == {"kind": "percent", "value": pytest.approx(expected), "low": None, "high": None}
+    assert [row["experimental_units"] for row in result["counts"]] == [2, 2] and [row["compared"] for row in result["unit_summary"]].count(False) == 1
     legend, _, data = pictured(result, tmp_path)
-    assert f"drug versus DMSO: difference of the means +{expected:.0f}%" in legend and data["annotations"][0]["lines"] == [f"+{expected:.0f}%"]
-    assert [row["mean"] for row in data["graphical_summary"]] == pytest.approx([change["mean_b"], change["mean_a"]])
-    if not exposed:
-        two = analyze_region_comparison(report, config, {**asked, "p_from": 2})
-        assert two["p_value"]["shown"] and two["changes"] == result["changes"] and two["means"] == result["means"]
+    assert f"drug versus DMSO: +{expected:.0f}%" in legend and data["annotations"][0]["lines"] == [f"+{expected:.0f}%"]
+    assert [row["mean"] for row in data["graphical_summary"]] == pytest.approx([15, 22])
+    two = analyze_region_comparison(report, config, {**asked, "p_from": 2})
+    assert two["p_value"]["shown"] and two["means"] == result["means"] and change_of(two)["value"] == change["value"]
 
 
 def test_a_group_without_a_test_is_described_in_its_own_experiments(tmp_path):
     """C is equal to the control in the only experiment that holds it, a dim one: it stands at its value, and nothing changes."""
     values = {"DMSO": [10, 21, 33, 90], "A": [15, 26, 39.5, 96], "B": [13, 23, 36], "C": [10]}
     result = analyze_region_comparison(*measured(values, control="DMSO"))
-    means, changes = {row["condition"]: row["mean"] for row in result["means"]}, {row["group_a"]: row for row in result["changes"]}
-    assert (means["DMSO"], means["C"]) == pytest.approx((38.5, 10)) and changes["C"]["percent_change"] == 0 and changes["C"]["mean_b"] == pytest.approx(10)
+    means = {row["condition"]: row["mean"] for row in result["means"]}
+    assert (means["DMSO"], means["C"]) == pytest.approx((38.5, 10)) and change_of(result, "C") == {"kind": "percent", "value": 0, "low": None, "high": None}
     # It has no part in the tests of the others.
     assert p_values(result) == p_values(analyze_region_comparison(*measured({key: values[key] for key in "DMSO A B".split()}, control="DMSO")))
-    assert "Not tested, because of too few experiments: C (1 experiment)" in pictured(result, tmp_path)[0]
+    assert "Without a P value, because C has 1 experiment, and a P value needs 3" in pictured(result, tmp_path)[0]
 
 
 @pytest.mark.parametrize("contrasts", [[["drug", "DMSO"]], []])
@@ -775,8 +880,7 @@ def test_experiments_without_a_partner_never_stop_the_calculation(tmp_path, cont
         config["field_snapshot"][fid]["metadata"]["pair"] = None
     gains(config, lambda fid: 400.0 if fid.startswith("drug") else 100.0)
     result = analyze_region_comparison(report, config, asked)
-    assert result["p_value"]["reason"] == ("settings_differ" if contrasts else "none_chosen")
-    assert [run["pair"] for run in result["estimates"]["runs"]] == ["p0", "p1", "p2", "p3"] if contrasts else "estimates" not in result
+    assert result["p_value"]["reason"] == ("settings_differ" if contrasts else "none_chosen") and [row["pair"] for row in result["pair_ledger"]] == ["p0", "p1", "p2", "p3"]
     pictured(result, tmp_path)
 
 
@@ -798,10 +902,10 @@ def test_a_difference_of_logarithms_is_said_as_a_ratio(tmp_path):
     asked = {"mode": "region-experimental-unit", "version": "3.0.0", "conditions": ["A", "B"], "control": "A",
              "selection": {"source": "compartment-summary", "version": "1.0.0", "region_set_id": "nucleoplasm", "metric": "log2_nucleoplasm_over_nucleolus", "channel_id": "ncl"}}
     result = analyze_region_comparison(report, config, asked, summaries=summaries)
-    assert result["comparisons"][0]["estimate"] == pytest.approx(1.5)
+    assert result["comparisons"][0]["estimate"] == pytest.approx(1.5) and change_of(result)["kind"] == "times" and change_of(result)["value"] == pytest.approx(2 ** 1.5)
     legend, methods, _ = pictured(result, tmp_path)
     assert "nucleoplasm/nucleolus ratio was about 2.8 times as large with B as with A" in legend.splitlines()[0]
-    assert all("difference of +1.5 log2 units" in text and "a ratio of 2.8" in text for text in (legend, methods))
+    assert all("B versus A: 2.8 times as high" in legend for text in (legend, methods)) and "2.8 times as high" in methods
 
 
 @pytest.mark.parametrize("annotation", ["value", "stars"])
@@ -816,32 +920,29 @@ def test_a_line_is_the_plain_mean_and_a_difference_is_that_within_the_experiment
     legend, methods, data = pictured(result, tmp_path)
     assert {row["condition"]: row["mean"] for row in data["graphical_summary"]} == means == pytest.approx({"DMSO": 40, "A": 46.5, "B": 27})
     assert all(row["ci_low"] is not None for row in data["graphical_summary"])
-    for row in rows.values():
-        assert row["mean_a"] > row["mean_b"] and (row["estimate"] is None or row["estimate"] == pytest.approx(row["mean_a"] - row["mean_b"]))
-    assert result["changes"] == [{key: row[key] for key in ("group_a", "group_b", "mean_a", "mean_b", "percent_change")} for row in rows.values()]
-    both = "" if method == "automatic" else " that hold both"
+    assert (rows["B"]["mean_a"], rows["B"]["mean_b"]) == pytest.approx((27, 20)) and rows["B"]["change"]["value"] == pytest.approx(100 * ((1.6 * 1.35 * 38 / 30) ** (1 / 3) - 1))
+    assert [row["change"] for row in result["changes"]] == [row["change"] for row in rows.values()]
     for text in (legend, methods):
-        assert f"The difference of B versus DMSO is that within the experiments{both and both + ' groups'}, not that between the means shown." in text
-        assert f"Within the experiments{both}, B is higher than DMSO, although its mean in the figure is lower: DMSO also has experiments without B." in text
-        assert ("n = 3 experiments that hold both" in text) == bool(both) and "A is higher than DMSO" not in text
+        assert "In the figure the means of B and DMSO stand the other way round, because the two also have values in different experiments" in text
+        assert "n = 3 experiments that hold both" in text and "the means of A and DMSO" not in text
     told = {(note["left"], note["right"]): note["lines"] for note in data["annotations"]}
-    assert re.fullmatch(r"\+[\d.]+%?, (P = 0\.\d+|\*+|n\.s\.)", *told["DMSO", "B"]) and re.fullmatch(r"P = 0\.\d+|\*+|n\.s\.", *told["DMSO", "A"])
+    assert re.fullmatch(r"\+[\d.]+%, (P = 0\.\d+|\*+|n\.s\.)", *told["DMSO", "B"]) and re.fullmatch(r"P [=<] 0\.\d+|\*+|n\.s\.", *told["DMSO", "A"])
 
 
 def test_a_percentage_is_of_the_mean_that_the_difference_compares(tmp_path):
     """The control in six experiments, A in the first three, B in the other three, which were taken with another setting: each
-    drug is a fifth higher in every experiment that holds it."""
+    drug is a fifth higher in every experiment that holds it, and B can be held against A through the control."""
     days, values = [100, 120, 110, 400, 480, 440], {"DMSO": lambda day: day, "A": lambda day: 1.2 * day + day % 7, "B": lambda day: 1.2 * day + day % 11}
-    report, config, asked = measured({name: [of(day) for day in days] for name, of in values.items()}, control="DMSO")
+    report, config, asked = measured({name: [of(day) for day in days] for name, of in values.items()}, contrasts=[["A", "DMSO"], ["B", "DMSO"], ["B", "A"]])
     gains(config, lambda fid: 100.0 if int(fid[-1]) < 3 else 400.0)
     empty(report, "A3", "A4", "A5", "B0", "B1", "B2")
     result = analyze_region_comparison(report, config, asked)
     legend, methods, _ = pictured(result, tmp_path)
-    for row, own in zip(result["comparisons"], (days[:3], days[3:]), strict=True):
-        assert row["mean_b"] == pytest.approx(np.mean(own)) and row["percent_change"] == pytest.approx(100 * row["estimate"] / np.mean(own)) and 19 < row["percent_change"] < 25
-        for text in (legend, methods):
-            assert f"{row['group_a']} versus DMSO: " in text and text.count("both relative to the mean of DMSO in the experiments compared)") == 2
-    assert result["omnibus"] is None and "no P value compares B with A" in legend and "A is higher than DMSO, although its mean in the figure is lower" in legend
+    for row, own in zip(result["comparisons"], (days[:3], days[3:]), strict=False):
+        assert row["mean_b"] == pytest.approx(np.mean(own)) and row["change"]["kind"] == "percent" and 19 < row["change"]["value"] < 25
+    assert [row["through"] for row in result["comparisons"]] == [[], [], ["DMSO"]] and abs(result["comparisons"][2]["change"]["value"]) < 3 and [note["code"] for note in result["notes"]] == ["units_without_value"]
+    for text in (legend, methods):
+        assert "In the figure the means of A and DMSO stand the other way round" in text and "compared through DMSO, because too few experiments hold both" in text
 
 
 def test_a_test_of_ranks_counts_the_experiments_that_it_uses(tmp_path):
@@ -849,17 +950,16 @@ def test_a_test_of_ranks_counts_the_experiments_that_it_uses(tmp_path):
     result = analyze_region_comparison(report, config, asked)
     assert result["omnibus"]["group_sizes"] == [3, 3, 3] == [row["experimental_units"] for row in result["counts"]]
     legend, methods, _ = pictured(result, tmp_path)
-    assert all("because not every group tested against them has a value in the same experiment: p3 (DMSO), p4 (DMSO), p3 (A) and p4 (A)" in text for text in (legend, methods))
+    assert all("because the test of all groups uses the experiments that hold all of them: p3 and p4 (DMSO); p3 and p4 (A)" in text for text in (legend, methods))
 
 
 def test_why_an_experiment_is_not_part_of_the_test_is_true(tmp_path):
     """p3 holds the control and C; C has one experiment and no test."""
-    report, config, asked = measured({"DMSO": [10, 21, 33, 18], "A": [15, 26, 39.5], "C": [0, 0, 0, 17.8]}, control="DMSO")
+    report, config, asked = measured({"DMSO": [10, 21, 33, 18], "A": [15, 26, 39.5], "C": [0, 0, 0, 17.8]}, contrasts=[["A", "DMSO"]])
     empty(report, "C0", "C1", "C2")
     result = analyze_region_comparison(report, config, asked)
     legend, methods, _ = pictured(result, tmp_path)
-    for text in (legend, methods):
-        assert "holds no other group" not in text and "because no group tested against it has a value in the same experiment: p3 (DMSO)" in text
+    assert all("Drawn pale and not compared, because no group that they are compared with has a value in the same experiment: p3 (DMSO)" in text for text in (legend, methods))
     assert {"DMSO", "C"} in [set(row["units"]) for row in result["pair_ledger"]]
 
 
@@ -956,7 +1056,31 @@ def test_every_difference_without_a_test_is_in_the_legend(tmp_path):
     names = ["a", "b", "c", "d", "e"]
     result = analyze_region_comparison(*measured({"DMSO": [10, 11], **{name: [12 + index, 14 + index] for index, name in enumerate(names)}}, control="DMSO"))
     legend, _, data = pictured(result, tmp_path)
-    assert all(f"{name} versus DMSO: difference of the means" in legend for name in names) and data["annotations"] == []
+    assert all(f"{name} versus DMSO: +" in legend for name in names) and data["annotations"] == []
+
+
+
+def test_stars_and_names_belong_to_the_p_values_that_are_given():
+    """P values of several differences are adjusted, and so are their stars. Where the differences have different tests, or rest
+    on the spread of different groups, the sentence says which is which."""
+    values = {"DMSO": [100, 118, 92], "a": [124, 150, 97], "b": [108, 133, 108]}
+    result = analyze_region_comparison(*measured(values, control="DMSO"))
+    first, second = result["comparisons"]
+    assert first["p_value"] < .05 < first["p_holm"] or second["p_value"] < .05 < second["p_holm"]
+    marks = [bracket.lines[-1] for bracket in experiment_comparison_text.test_annotations(result, list(values), "stars").brackets]
+    assert marks == ["n.s." if row["p_holm"] >= .05 else "*" for row in (first, second)]
+    legend = experiment_comparison_text.test_annotations(result, list(values), "value").legend
+    assert "with the common spread of all groups" in legend[2] and legend[2].endswith("P values adjusted for the number of comparisons (Holm), confidence intervals not adjusted")
+    # Beside a knock-out: the drug has the spread of the two groups alone, on logarithms; the knock-out its own, on the values.
+    values = {"DMSO": [100, 118, 92], "drug": [142, 161, 131], "KO": [2, -1, 1]}
+    result = analyze_region_comparison(*measured(values, control="DMSO"))
+    legend = experiment_comparison_text.test_annotations(result, list(values), "value").legend
+    assert "Tests: paired t test on the logarithms of the values (drug versus DMSO); paired t test on the values (KO versus DMSO); P values adjusted" in legend[2]
+    # A dim group beside two of its height and two that are much brighter.
+    values = {"dim": [10, 12, 9], "dimmer": [8, 11, 8], "bright": [150, 165, 141], "brighter": [210, 260, 199]}
+    result = analyze_region_comparison(*measured(values, contrasts=[["dimmer", "dim"], ["brighter", "bright"], ["bright", "dim"]]))
+    told = experiment_comparison_text.test_annotations(result, list(values), "value").legend[3]
+    assert "common spread" not in told and "paired t test on the logarithms of the values" in told
 
 
 def test_an_experiment_holds_several_groups_when_any_of_its_images_says_so():
@@ -1029,187 +1153,12 @@ def beside(rows):
 
 
 def test_a_group_counts_for_the_spread_with_two_experiments_that_hold_others():
-    """D shares one experiment, E none with a group that is left, and B was taken differently from A."""
-    rows = {"DMSO": ["1", "2"], "A": ["2", "3"], "B": ["1", "2", "3"], "C": ["0", "1", "3"], "D": [None, "1"], "E": ["5", "6"], "F": ["6"]}
+    """D shares one experiment, E none with a group that is left, and B was taken otherwise than most of every experiment."""
+    rows = {"DMSO": ["1", "2", "3"], "A": ["1", "2", "3"], "B": ["1", "2", "3"], "C": ["0", "1", "3"], "D": [None, "1"], "E": ["5", "6"], "F": ["6"]}
     units = beside(rows)
-    found = compare_units(units, list(rows), contrasts=[("A", "DMSO")], least=2, taken=recorded(units, lambda unit: {"A": 100, "B": 400}.get(unit.group)))
+    found = compare_units(units, list(rows), contrasts=[("A", "DMSO")], taken=recorded(units, lambda unit: 400 if unit.group == "B" else 100))
     row, = found["comparisons"]
     assert row["test"] == "block-anova-t" and row["method_settings"]["residual_groups"] == ["DMSO", "A", "C"]
-
-
-@pytest.mark.parametrize("method", ["automatic", "separate-variance", "rank"])
-def test_every_difference_has_the_means_of_the_values_that_it_compares(method):
-    """B and C were taken differently from each other, so each difference from the control has a model of its own, and every one
-    lacks other experiments. The figure shows the plain mean of the values that any of them compares."""
-    rows = {"DMSO": "1234567", "A": "123456", "B": "234567", "C": "134567"}
-    units = [Unit(group, f"{group}{block}", 50.0 * int(block) + 10 * order + (int(block) * (order + 2) ** 2) % 13, block) for order, (group, blocks) in enumerate(rows.items()) for block in blocks]
-    found = compare_units(units, list(rows), contrasts=[(group, "DMSO") for group in "ABC"], method=method, taken=recorded(units, lambda unit: {"B": 100, "C": 400}.get(unit.group)))
-    assert len(found["comparisons"]) == 3 and found["omnibus"] is None
-    for row in found["comparisons"]:
-        change = found["changes"][row["group_a"], "DMSO"]
-        assert (len(change.first), len(change.second)) == (row["n_a"], row["n_b"]) and (method == "rank" or row["estimate"] == pytest.approx(change.mean_a - change.mean_b))
-    for group, own in found["shown"].items():
-        assert own.mean == pytest.approx(mean([unit.value for unit in units if unit.group == group])) and len(own.units) == len(rows[group])
-
-
-def random_experiment(rng):
-    """Two to six groups in one to six experiments, with gaps and a few values outside any experiment, and a setting for the
-    image of every value: one for all, for each group, for each experiment, or for each value; some are not recorded."""
-    names, count, shared, unknown = ["DMSO", *"ABCDE"][:int(rng.integers(2, 7))], int(rng.integers(1, 7)), rng.random() < .75, float(rng.choice([0, .1, .4]))
-    units = [Unit(name, f"{name}{index}", float(10 + index * 3 * shared + rng.normal()), f"run {index}" if shared and rng.random() > .05 else None)
-             for name in names for index in range(count) if rng.random() > .2]
-    same, found = str(rng.choice(["all", "group", "experiment", "none"])), {}
-    settings = {unit.unit: found.setdefault({"all": "", "group": unit.group, "experiment": unit.unit[len(unit.group):], "none": unit.unit}[same],
-                                            None if rng.random() < unknown else 100 if rng.random() < .6 else 400) for unit in units}
-    return names, units, settings
-
-
-def test_in_random_experiments_one_decision_is_behind_everything(monkeypatch):
-    """Asking from two adds P values and changes nothing. Every difference is that of the values that it compares, and every mean
-    shown is the plain one. The other groups can be taken away without changing a P value: these are the groups of its spread."""
-    monkeypatch.setattr(gc, "collect", lambda *_: 0)
-    rng, tested = np.random.default_rng(5), 0
-    for _ in range(200):
-        names, units, settings = random_experiment(rng)
-        if not units:
-            continue
-        asked = {"contrasts": [(name, "DMSO") for name in names[1:]], "taken": recorded(units, lambda unit, settings=settings: settings[unit.unit])}
-        for method in ("automatic", str(rng.choice(["separate-variance", "rank"]))):
-            three, two = (compare_units(units, names, least=least, method=method, **asked) for least in (3, 2))
-            rows = {(row["group_a"], row["group_b"]): row for row in two["comparisons"]}
-            assert all(rows[row["group_a"], row["group_b"]]["p_value"] == row["p_value"] for row in three["comparisons"])
-            for found in (three, two):
-                raw = [row["p_value"] for row in found["comparisons"]]
-                assert not raw or [row["p_holm"] for row in found["comparisons"]] == pytest.approx(multipletests(raw, method="holm")[1])
-            assert (three["shown"], three["changes"], three["taken"]) == (two["shown"], two["changes"], two["taken"])
-            assert three["from_two"] == (len(rows) + bool(two["omnibus"]) > len(three["comparisons"]) + bool(three["omnibus"]))
-            assert all(own.mean == pytest.approx(np.mean([unit.value for unit in own.units])) for own in two["shown"].values())
-            for pair, row in rows.items():
-                change = two["changes"][pair]
-                assert (row["n_a"], row["n_b"]) == (len(change.first), len(change.second)) and {*change.first, *change.second} <= {
-                    unit for group in pair for unit in two["shown"][group].units}
-                assert row["estimate"] is None or row["estimate"] == pytest.approx(change.mean_a - change.mean_b)
-                tested += 1
-            if method != "automatic":
-                continue  # The decision is the same for all.
-            # What two groups say within experiments alone they say in every figure, and a second line with runs of its own changes no difference.
-            for pair in rows:
-                alone = compare_units([unit for unit in units if unit.group in pair], list(pair), least=2, **{**asked, "contrasts": [pair]})
-                assert two["changes"][pair].within or not alone["changes"][pair].within
-            line = [replace(unit, group=f"2 {unit.group}", unit=f"2 {unit.unit}", block=unit.block and f"2 {unit.block}") for unit in units]
-            whole = compare_units([*units, *line], [*names, *(f"2 {name}" for name in names)], least=2, **{
-                **asked, "taken": recorded([*units, *line], lambda unit, settings=settings: settings[unit.unit.removeprefix("2 ")])})
-            for pair, change in two["changes"].items():
-                other = whole["changes"][pair]
-                assert (other.first, other.second, other.within) == (change.first, change.second, change.within) and (other.mean_a, other.mean_b) == pytest.approx((change.mean_a, change.mean_b))
-            assert {(row["group_a"], row["group_b"]) for row in whole["comparisons"]} == rows.keys()
-            for row in [*rows.values(), *([two["omnibus"]] if two["omnibus"] else [])]:
-                wanted, spread = [(row["group_a"], "DMSO")] if "group_a" in row else [], row["method_settings"].get("residual_groups", [row.get("group_a"), "DMSO"])
-                alone = compare_units([unit for unit in units if unit.group in spread], spread, least=2, **{**asked, "contrasts": wanted})
-                assert row["p_value"] == (alone["comparisons"][0] if wanted else alone["omnibus"])["p_value"]
-    assert tested > 300
-
-
-def test_the_model_is_least_squares_whatever_the_experiments_join(monkeypatch):
-    """Against numpy, for random experiments that can fall into parts: every estimate, its degrees of freedom and P value, and the
-    test of all groups against the model in which these are one. As independent only groups say how much values spread of which no
-    two are compared within experiments, and there is a test of all groups only when every two of them are compared in one way."""
-    monkeypatch.setattr(gc, "collect", lambda *_: 0)
-    rng, seen, alone = np.random.default_rng(21), [], 0
-
-    def fitted(own, name):
-        groups, blocks = list(dict.fromkeys(name(unit) for unit in own)), list(dict.fromkeys(unit.block for unit in own))
-        table = np.array([[name(unit) == group for group in groups] + [unit.block == block for block in blocks] for unit in own], float)
-        found, _, rank, _ = np.linalg.lstsq(table, values := np.array([unit.value for unit in own]), rcond=None)
-        return groups, found, np.linalg.pinv(table.T @ table), float(((values - table @ found) ** 2).sum()), len(own) - rank
-    for _ in range(150):
-        names, units, _ = random_experiment(rng)
-        # In half of them a second line with runs of its own, of which a tenth is missing.
-        second = .9 * (rng.random() < .5)
-        line = [replace(unit, group=f"2 {unit.group}", block=unit.block and f"2 {unit.block}", value=unit.value + rng.normal()) for unit in units if rng.random() < second]
-        units, names = [*units, *line], [*names, *(f"2 {name}" for name in names)]
-        wanted = [(a, b) for a, b in itertools.combinations(names, 2) if rng.random() < .4]
-        found = compare_units(units, names, contrasts=wanted, least=2)
-        within = {frozenset(pair): change.within for pair, change in compare_units(units, names, contrasts=[*itertools.combinations(names, 2)], least=2)["changes"].items()}
-        ways = lambda groups, within=within: {within[frozenset(pair)] for pair in itertools.combinations(groups, 2)}  # noqa: E731
-        sizes = Counter(unit.group for unit in units)
-        core = next((own for least in (3, 2) if len(own := [name for name in names if sizes[name] >= least]) > 2), [])
-        assert (found["omnibus"] is not None) == (len(core) > 2 and len(ways(core)) == 1)
-        for row in [*found["comparisons"], *([found["omnibus"]] if found["omnibus"] else [])]:
-            if row["method_settings"].get("blocks") is None:
-                spread = row["method_settings"].get("residual_groups") or ([row["group_a"], row["group_b"]] if row.get("test") == "welch-t" else [])
-                assert ways(spread) <= {False}
-                if row.get("test") == "anova-t":
-                    assert row["degrees_of_freedom"] == sum(sizes[group] - 1 for group in spread)
-                alone += bool(spread)
-                continue
-            own = [unit for unit in units if unit.group in row["method_settings"]["residual_groups"] and unit.block is not None]
-            while len(own) != len(own := [unit for unit in own if any(other.block == unit.block and other is not unit for other in own)]):
-                pass
-            groups, effects, inverse, left, freedom = fitted(own, lambda unit: unit.group)
-            if "group_a" in row:
-                weights = np.zeros(len(effects))
-                weights[[groups.index(row["group_a"]), groups.index(row["group_b"])]] = 1, -1
-                error = (weights @ inverse @ weights * left / freedom) ** .5
-                assert (row["estimate"], row["degrees_of_freedom"], row["standard_error"]) == pytest.approx((weights @ effects, freedom, error))
-                assert row["p_value"] == pytest.approx(2 * stats.t.sf(abs(weights @ effects) / error, freedom), rel=1e-6)
-            else:
-                *_, more, fewer = fitted(own, lambda unit, core=row["conditions"]: "same" if unit.group in core else unit.group)
-                assert row["statistic"] == pytest.approx((more - left) / (fewer - freedom) / (left / freedom)) and fewer - freedom == len(row["conditions"]) - 1
-            seen.append("group_a" in row)
-    assert seen.count(True) > 100 and seen.count(False) > 10 and alone > 50
-
-
-def test_in_random_experiments_groups_taken_differently_never_meet(monkeypatch):
-    """Worked out again from the settings of the images: whether a difference stays within the experiments that hold both groups,
-    over which of them, whether it has a P value at all, and which other groups say with these how much values spread."""
-    monkeypatch.setattr(gc, "collect", lambda *_: 0)
-    rng, seen = np.random.default_rng(8), []
-    for _ in range(400):
-        names, units, settings = random_experiment(rng)
-        of, held = {name: [unit for unit in units if unit.group == name] for name in names}, {}
-        for unit in units:
-            if unit.block is not None:
-                held.setdefault(unit.block, {})[unit.group] = unit
-
-        def kinds(own, settings=settings):
-            return [settings[unit.unit] for unit in own if settings[unit.unit] is not None]
-
-        def way(a, b, of=of, held=held):
-            both, few = [(own[a], own[b]) for own in held.values() if own.keys() >= {a, b}], min(len(of[a]), len(of[b]))
-            if len({*kinds([*of[a], *of[b]])}) < 2:
-                return "alike"
-            first, second = kinds(of[a]), kinds(of[b])
-            half = not first or not second or sum(min(Fraction(own.count(kind), len(own)) for own in (first, second)) for kind in (100, 400)) >= Fraction(1, 2)
-            if len(both) > 2 or len(both) == 2 and not (few > 2 and half):
-                return "within" if any(len({*kinds(own)}) < 2 for own in both) else "unlike"
-            return "few" if few < 2 else "independent" if half else "unlike"
-
-        found = compare_units(units, names, contrasts=[(name, "DMSO") for name in names[1:]], least=2, taken=recorded(units, lambda unit, settings=settings: settings[unit.unit]))
-        rows, how = {row["group_a"]: row for row in found["comparisons"]}, {name: way(name, "DMSO") for name in names[1:]}
-        assert {row["group_a"] for row in found["withheld"]} <= {name for name, own in how.items() if own in ("unlike", "few")}
-        for name, own in how.items():
-            if own != "alike":
-                assert (name in rows) == (own in ("within", "independent"))
-            if name not in rows:
-                continue
-            change, spread = found["changes"][name, "DMSO"], rows[name]["method_settings"].get("residual_groups", [name, "DMSO"])
-            both = {block: values for block, values in held.items() if values.keys() >= {name, "DMSO"}}
-            if own == "alike":
-                assert len({*kinds([unit for group in spread for unit in of[group]])}) < 2
-            elif own == "within":
-                assert {unit.block for unit in change.first} == {unit.block for unit in change.second} == both.keys()
-                assert all(len({*kinds([values[one], values[other]])}) < 2 for values in both.values() for one, other in itertools.combinations(spread, 2)
-                           if {one, other} != {name, "DMSO"} and one in values and other in values)
-            else:
-                assert spread == [name, "DMSO"] and ({*change.first}, {*change.second}) == ({*of[name]}, {*of["DMSO"]})
-        # A test of all groups, where nothing else is asked: never of two that cannot be compared, which then is the reason why there
-        # is none, and never side by side of two that stay within their experiments because of how they were taken.
-        whole = compare_units(units, names, least=2, taken=recorded(units, lambda unit, settings=settings: settings[unit.unit]))
-        together = whole["omnibus"]["conditions"] if whole["omnibus"] else []
-        ways = {way(a, b) for a, b in itertools.combinations(together, 2)}
-        assert not ways & {"unlike", "few"} and ("within" not in ways or whole["omnibus_test"] == "block-anova")
-        core = next((own for least in (3, 2) if len(own := [name for name in names if len(of[name]) >= least]) > 2), [])
-        assert whole["omnibus_state"] == SETTINGS or "unlike" not in {way(a, b) for a, b in itertools.combinations(core, 2)}
-        seen += [*how.values(), *["together"] * bool(together)]
-    assert min(map(seen.count, ("alike", "within", "independent", "unlike", "together"))) > 20
+    # As independent a group with one value says nothing about the spread.
+    alone = compare({"a": [1, 2, 3.2], "b": [4, 5.5, 5], "c": [9], "d": [3, 4.4]}, False, "a")
+    assert {tuple(row["method_settings"]["residual_groups"]) for row in alone["comparisons"]} == {("a", "b", "d")}

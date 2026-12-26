@@ -321,7 +321,7 @@ def _t_test(figure: _Figure, own: Compared) -> dict[str, Any] | None:
     return {"test": test, "estimate": kept(estimate), "ci_low": kept(estimate - half), "ci_high": kept(estimate + half), "standard_error": kept(error),
             "statistic": kept(estimate / error), "degrees_of_freedom": kept(freedom), "p_value": kept(float(2 * stats.t.sf(abs(estimate / error), freedom))),
             "alternative": "two-sided", "confidence_level": .95,
-            "method": {"welch-t": "Welch t-test", "paired-t": "Paired t-test", "anova-t": "one-way ANOVA, contrast with the common residual",
+            "method": {"welch-t": "Welch t-test", "paired-t": "paired t-test", "anova-t": "one-way ANOVA, contrast with the common residual",
                        "block-anova-t": "randomised-block ANOVA, contrast with the common residual"}[test],
             "method_settings": _settings(p_value_method="Student t reference distribution", scale=own.scale, residual_groups=spread,
                                          blocks="experiments" if own.within else None)}

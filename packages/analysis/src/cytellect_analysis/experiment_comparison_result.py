@@ -250,7 +250,7 @@ def _change(own: Difference, metric: str) -> dict[str, Any] | None:
     elif metric_scale(metric) != "log2" and not near_zero(second):
         # A group near zero beside one that is not: a part of the other group.
         kind, values = "percent", [100 * value / base for value in values]
-    return dict(zip(("value", "low", "high"), map(kept, values), strict=False), kind=kind)
+    return {"kind": kind, "low": None, "high": None, **dict(zip(("value", "low", "high"), map(kept, values), strict=False))}
 
 
 def analyze_experiment_comparison(report, config, request, observed):
