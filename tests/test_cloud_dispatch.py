@@ -457,6 +457,21 @@ def test_a_run_goes_on_from_one_job_to_the_next_until_its_end(running):
     assert len(containers.asked) == len({claims["job"] for _, claims in containers.asked}) == 6
 
 
+def test_a_run_whose_results_are_there_already_ends_without_a_job(running, monkeypatch):
+    """Such a run queues nothing that would call for its next steps, and one pass decides only a part of them."""
+    app, client, begin = running
+    containers = app.state.spawner = Containers(app.state.store, app.state.settings, seconds=0.01)
+    wid, first = begin(IMAGES[:5])
+    containers.wait()
+    done = len(containers.asked)
+    monkeypatch.setattr("cytellect_api.workspace_runs.RUN_STEPS_PER_PASS", 2)
+    fields = [step["field_id"] for step in client.get(f"/v1/workspaces/{wid}/runs/{first}").json()["steps"]]
+    begun = client.post(f"/v1/workspaces/{wid}/runs", json={"request_id": "again", "spec_version": 1, "target": "cell", "field_ids": fields})
+    seen = client.get(f"/v1/workspaces/{wid}/runs/{begun.json()['id']}").json()
+    assert (seen["state"], [found["state"] for found in seen["steps"]]) == ("succeeded", ["reused"] * 5)
+    assert len(containers.asked) == done
+
+
 def test_a_job_that_is_asked_for_again_has_the_place_of_the_first(running):
     """A step of a run, whose outlines a GPU finds. It begins there again, and goes before what a later run has asked for."""
     app, client, _ = running

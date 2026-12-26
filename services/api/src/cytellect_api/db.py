@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from itertools import batched
 from pathlib import Path, PurePath, PureWindowsPath
 from types import MappingProxyType
+from weakref import WeakSet
 
 from sqlalchemy import (
     JSON,
@@ -460,6 +461,26 @@ _OPEN: ContextVar[Mapping[int, Connection]] = ContextVar("cytellect_open_connect
 _WRITING: ContextVar[frozenset[int]] = ContextVar("cytellect_writing_stores", default=frozenset())
 
 
+class _SqliteConnection(sqlite3.Connection):
+    """Can end what is still being read. SQLite shows a connection the database as it was for as long as one of its reads is
+    not finished, also after a rollback. A loop over a result that is left early (`return`, `break`, `any()`, an error)
+    leaves such a read behind until Python happens to clean it up."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cursors: WeakSet[sqlite3.Cursor] = WeakSet()
+
+    def cursor(self, *args, **kwargs):
+        cursor = super().cursor(*args, **kwargs)
+        self._cursors.add(cursor)
+        return cursor
+
+    def end_reads(self):
+        for cursor in list(self._cursors):
+            cursor.close()
+        self._cursors.clear()
+
+
 @contextlib.contextmanager
 def _opened(store: "Store", conn: Connection, *, writing: bool) -> Iterator[None]:
     """Registers the open connection of `store` for the block."""
@@ -594,8 +615,14 @@ class Store:
         self.assert_retention_mode()
         self.engine = create_engine(
             "sqlite:///" + (self.root / "cytellect.sqlite").as_posix(),
-            connect_args={"check_same_thread": False, "timeout": 30},
+            connect_args={"check_same_thread": False, "timeout": 30, "factory": _SqliteConnection},
         )
+
+        @event.listens_for(self.engine, "checkin")
+        def end_reads(dbapi, _):
+            # Whoever takes the connection next has to see what was saved meanwhile. None: it was given up.
+            if dbapi is not None:
+                dbapi.end_reads()
 
         @event.listens_for(self.engine, "connect")
         def pragma(dbapi, _):
