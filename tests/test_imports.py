@@ -1,18 +1,23 @@
 """Imports: the files that a researcher chose arrive whole, whatever they are, and are kept as they were."""
+import contextlib
 import hashlib
 import json
+import ntpath
+import random
+import sys
 import threading
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import get_args
 
 import pytest
-from cytellect_analysis.import_files import LONGEST, places
+from cytellect_analysis.import_files import DEVICES, LONGEST, folder_of, places
 from cytellect_analysis.import_words import aside_reason, axis_note, no_picture_words, reading_lines
 from cytellect_api import imports as module
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
-from cytellect_api.db import imports, jobs
+from cytellect_api.db import Store, imports, jobs
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from test_api_worker import HEADERS
 
 FORMATS = Path(__file__).resolve().parents[1] / "fixtures/public/formats"
@@ -134,6 +139,8 @@ def test_an_import_is_reached_by_its_owner_only(lab, tmp_path):
         assert send(other, workspace, iid, 0, b"x").json() == {"detail": expected}
         assert other.get(f"/v1/workspaces/{workspace}/imports/{iid}").json() == {"detail": expected}
         assert other.post(f"/v1/workspaces/{workspace}/imports/{iid}/start", headers=HEADERS).json() == {"detail": expected}
+        assert other.delete(f"/v1/workspaces/{workspace}/imports/{iid}/files/0", headers=HEADERS).json() == {"detail": expected}
+        assert other.put(f"/v1/workspaces/{workspace}/imports/{iid}/arrangement", headers=HEADERS, json={"version": 0}).json() == {"detail": expected}
     assert client.put(f"/v1/workspaces/{wid}/imports/{iid}/files/0", content=b"x").json() == {"detail": "origin_or_csrf_invalid"}
 
 
@@ -207,23 +214,70 @@ def test_the_room_on_the_disk_is_the_only_end(lab, monkeypatch):
     assert announce(client, wid, [("a.tif", bytes(100))]).status_code == 202
 
 
-def test_names_from_outside_never_leave_the_folder_and_never_meet():
-    chosen = ["../../etc/passwd", "C:\\x\\..\\a.tif", "a.tif", "A.TIF", "a", "a/b.tif", "con.tif", "x/nul", "a:b?.tif", "..", "/", "dir ./b .tif ",
-              "名前/データ.lif", "e\u0301.tif", "\u00e9.tif", "x" * 300 + ".tif", "x" * 299 + "y.tif", "a.tif"]
-    found = places(chosen)
-    assert len({place.casefold() for place in found}) == len(chosen)
-    for place in found:
-        parts = place.split("/")
-        assert parts == [part for part in parts if part not in ("", ".", "..")] and len(place) <= LONGEST
-        assert not any(set(part) & set('<>:"|?*\\') or part != part.rstrip(". ") or part.split(".")[0].lower() in ("con", "nul") for part in parts)
-    assert found[2] == "a.tif" and found[12] == "~2/名前/データ.lif"  # after A.TIF, which not every disk keeps apart from a.tif
-    # What is there keeps its place, and a set keeps the names that its files know each other by, however long its folders are.
-    assert places(["a.tif"], [("a.tif", "a.tif")]) == ["~2/a.tif"]
-    assert places(["a.tif", "b.tif"], [("a.tif", "a.tif"), ("a.tif", "~2/a.tif")]) == ["~3/a.tif", "~3/b.tif"]
-    assert places(["b.tif"], [("a.tif", "a.tif"), ("a.tif", "~2/a.tif")]) == ["~2/b.tif"]
-    deep = "/".join(["experiment " + "x" * 60] * 3)
-    first, second = places([f"{deep}/Image1.oif", f"{deep}/Image1.oif.files/s_C001.tif"])
-    assert second == f"{first}.files/s_C001.tif" and len(second) <= LONGEST
+# --- names ---
+
+# What a path may hold: names that lead elsewhere, by the rules of any system, and those that not every disk takes or keeps apart.
+PIECES = ["..", ".", "", "...", ".. ", "C:", "c:\\", "\\\\server\\share", "/", "\\", "con", "NUL.tif", "aux.", "com1", "a:b", "a.tif:stream", "~2", "~deadbeef", "a", "A",
+          "a.", "a ", "a.tif", "x" * 300, "x" * 299 + "y", "\u202e", "e\u0301", "\u00e9", "核", "核" * 90, "%2e%2e", "．．", "x.oif", "x.oif.files", "_x_", "x.vsi", "s.ets",
+          "\x00", "\n", "?", "*", "<", "|"]
+
+
+def lies_below(place: str) -> bool:
+    """Whether a place lies below the folder that it belongs to, wherever that is, and can be written as it is: by the rules of Windows,
+    where a letter with a colon names a disk, a backslash parts two names, and dots and spaces at the end of a name are dropped."""
+    home, parts = PureWindowsPath("D:/data/files"), place.split("/")
+    there = PureWindowsPath(ntpath.normpath(home.joinpath(*parts)))
+    return there.is_relative_to(home) and there.parts[len(home.parts):] == tuple(parts) and len(place) <= LONGEST and all(
+        part == part.rstrip(". ") and not set(part) & set('<>:"|?*\\') and all(ord(letter) > 31 for letter in part)
+        and part.split(".")[0].rstrip().lower() not in DEVICES for part in parts)
+
+
+def test_every_place_is_made_of_names_alone_and_none_is_given_twice():
+    """Whatever is chosen, in up to three steps, and whatever a file says that it looks for."""
+    names = random.Random(20261226)
+
+    def path(most):
+        return names.choice(("", "/", "\\", "C:\\", "//", "../")) + names.choice("/\\").join(names.choice(PIECES) for _ in range(names.randint(1, most)))
+
+    for _ in range(2000):
+        there = list[tuple[str, str]]()
+        for _ in range(names.randint(1, 3)):
+            chosen = [path(6) for _ in range(names.randint(1, 8))]
+            missed = [(names.choice(["", *(place.rpartition("/")[0] for _, place in there)]), path(4)) for _ in range(names.randint(0, 3))]
+            there += zip(chosen, places(chosen, there, missed), strict=True)
+        found = [place.casefold() for _, place in there]  # not every disk keeps A.TIF apart from a.tif
+        folders = {place.rpartition("/")[0] for place in found}
+        assert all(map(lies_below, (place for _, place in there))), there
+        assert len(set(found)) == len(found) and not {*found} & {folder[:end] for folder in folders for end in range(1, len(folder) + 1) if folder[end:end + 1] in ("", "/")}
+
+
+def test_an_image_keeps_the_folder_that_belongs_to_it():
+    """Whatever both are called, however long the folders above them are, whether they are chosen at once or one after the other, and also
+    when the folder is chosen by itself."""
+    names = random.Random(20261226)
+    words = ("Exp", "Day 1", "2025-12-24 NPM1 knockdown siRNA no2 replicate 3", "DAPI GFP 60x oil z-stack 0.3um step", "日ごとの画像", "w" * 60)
+    for turn in range(6000):
+        main = names.choice(("x", "spleen 2", "a.b", "名前" * names.randint(1, 30), "n" * names.randint(1, 140))) + names.choice((".oif", ".vsi", ".OIF", ".mrxs"))
+        above = "/".join(names.choice(words) for _ in range(names.randint(0, 8)))[:250].rstrip("/ .")
+        own = folder_of(PurePosixPath(main)).name
+        parts = [f"{own}/s_C00{number}Z001.tif" for number in (1, 2)] if ".oif" in main.lower() else [f"{own}/stack1/frame_t_0.ets"]
+        whole = [f"{above}/{name}".lstrip("/") for name in (main, *parts)]
+        ways = [(whole, []), (whole[::-1], []), (whole[:1], whole[1:]), (whole[1:], whole[:1])]
+        first, second = (*ways, (whole[:1], parts), (parts, whole[:1]))[turn % (3 if main.endswith(".mrxs") else 6)]  # "x" alone may be any folder
+        found = dict(zip(first, places(first), strict=True))
+        found |= zip(second, places(second, [*found.items()]), strict=True)
+        inside = f"{folder_of(PurePosixPath(found[whole[0]])).as_posix()}/".lower()
+        assert all(place.lower().startswith(inside) for path, place in found.items() if path != whole[0]) and max(map(len, found.values())) <= LONGEST, found
+
+
+def test_a_file_that_another_one_looks_for_is_placed_where_it_looks():
+    """Chosen later, without the folder that it was in."""
+    there = [("Day 1/f_C0.ome.tif", "Day 1/f_C0.ome.tif"), ("Day 2/f_C0.ome.tif", "Day 2/f_C0.ome.tif")]
+    assert places(["f_C1.ome.tif", "a.tif"], there, [("Day 1", "f_C1.ome.tif")]) == ["Day 1/f_C1.ome.tif", "a.tif"]
+    # Below it, and the files of a folder that is missed.
+    assert places(["well 1/b.tif", "Images/c.tif"], there, [("Day 1", "data/well 1/b.tif"), ("Day 2", "Images")]) == ["Day 1/data/well 1/b.tif", "Day 2/Images/c.tif"]
+    # Nobody knows which of two is meant.
+    assert places(["f_C1.ome.tif"], there, [("Day 1", "f_C1.ome.tif"), ("Day 2", "f_C1.ome.tif")]) == ["f_C1.ome.tif"]
 
 
 def test_folders_of_one_name_keep_their_sets_apart():
@@ -231,6 +285,117 @@ def test_folders_of_one_name_keep_their_sets_apart():
     day = ["DMSO/Image1.oif", "DMSO/Image1.oif.files/s_C001.tif"]
     found = places([*day, *day, "DMSO/Image1.oif.files/s_C002.tif", "DMSO/Image2.oif"])
     assert found == [*day, *(f"~2/{path}" for path in day), "~2/DMSO/Image1.oif.files/s_C002.tif", "~2/DMSO/Image2.oif"]
+    # What is there keeps its place.
+    assert places(["a.tif"], [("a.tif", "a.tif")]) == ["~2/a.tif"] and places(["b.tif"], [("a.tif", "a.tif"), ("a.tif", "~2/a.tif")]) == ["~2/b.tif"]
+    assert places(["a.tif", "b.tif"], [("a.tif", "a.tif"), ("a.tif", "~2/a.tif")]) == ["~3/a.tif", "~3/b.tif"]
+
+
+class Steps:
+    """Counts the lines of our own code that are run: how much work something is, on a computer of any speed."""
+    TOOL = 4
+
+    def __enter__(self):
+        self.count = 0
+        events = sys.monitoring.events
+        sys.monitoring.use_tool_id(self.TOOL, "steps")
+        sys.monitoring.register_callback(self.TOOL, events.LINE, self._line)
+        sys.monitoring.set_events(self.TOOL, events.LINE)
+        return self
+
+    def _line(self, code, _line):
+        if "cytellect_" not in code.co_filename:
+            return sys.monitoring.DISABLE
+        self.count += 1
+
+    def __exit__(self, *_):
+        sys.monitoring.set_events(self.TOOL, 0)
+        sys.monitoring.register_callback(self.TOOL, sys.monitoring.events.LINE, None)
+        sys.monitoring.free_tool_id(self.TOOL)
+        sys.monitoring.restart_events()
+
+
+@contextlib.contextmanager
+def locked_steps(monkeypatch):
+    """How many steps each write transaction takes: the whole service waits for it."""
+    found, transaction = list[int](), Store.transaction
+
+    @contextlib.contextmanager
+    def counted(self):
+        with transaction(self) as conn:
+            before = steps.count
+            yield conn
+            found.append(steps.count - before)
+
+    with Steps() as steps, monkeypatch.context() as patched:
+        patched.setattr(Store, "transaction", counted)
+        yield found
+
+
+@pytest.mark.parametrize("kind", ["of one name", "of many names", "that become one name"])
+def test_the_work_for_names_grows_with_their_number_alone(kind):
+    def chosen(count):
+        if kind == "of one name":
+            return ["a.tif"] * count
+        if kind == "of many names":
+            return [f"day {number % 40}/well {number % 7}/{number}.tif" for number in range(count)]
+        return ["a" + "".join("<>:?*"[number // 5 ** place % 5] for place in range(7)) for number in range(count)]
+
+    found = []
+    for count in (5000, 20_000):
+        with Steps() as steps:
+            assert len(set(places(chosen(count)))) == count
+        found.append(steps.count)
+    assert found[1] < 4.4 * found[0] and found[1] < 100 * 20_000
+
+
+@pytest.mark.parametrize("name", ["a.tif", "day {0}/{1}.tif"])
+def test_no_one_waits_while_many_names_are_placed(lab, monkeypatch, name):
+    client, _, wid = lab
+    iid = announce(client, wid, [("first.tif", b"II*\0")]).json()["id"]
+    body = {"files": [{"path": name.format(number % 50, number), "bytes": 0} for number in range(20_000)]}
+    with locked_steps(monkeypatch) as found:
+        answer = client.post(f"/v1/workspaces/{wid}/imports/{iid}/files", headers=HEADERS, json=body)
+    assert answer.status_code == 202 and len({one["number"] for one in answer.json()}) == 20_000 and found and max(found) < 300
+
+
+# --- one file ---
+
+def test_a_file_that_gave_nothing_is_taken_once_more_when_it_is_chosen_again(lab):
+    """The researcher copies it from the microscope again: its name, size and time are the same."""
+    client, store, wid = lab
+    body = {"files": [{"path": f"{name}.tif", "bytes": 4, "modified": 5} for name in "ab"]}
+    iid = client.post(f"/v1/workspaces/{wid}/imports", headers=HEADERS, json={"client_import_id": CLIENT_ID, **body}).json()["id"]
+    path, folder = f"/v1/workspaces/{wid}/imports/{iid}/files", store.root / "workspaces" / wid / "imports" / iid[:8] / "files"
+    assert [send(client, wid, iid, number, b"old!").json()["received"] for number in (0, 1)] == [4, 4]
+    assert [one["received"] for one in client.post(path, headers=HEADERS, json=body).json()] == [4, 4]  # nothing is known of them yet
+    with store.transaction() as conn:  # as the reading says it
+        conn.execute(update(imports).where(imports.c.id == iid).values(found={"without": [
+            {"why": "held", "path": "a.tif", "marks": ["a.tif"], "numbers": [0], "kept": False, "set": "s"}]}, receiving=False))
+    again = client.post(path, headers=HEADERS, json=body).json()
+    assert [(one["number"], one["received"]) for one in again] == [(0, 0), (1, 4)] and client.get(f"/v1/workspaces/{wid}/imports/{iid}").json()["state"] == "receiving"
+    # Until the new copy is there whole, the old one lies at its place; and asking twice begins nothing twice.
+    assert send(client, wid, iid, 0, b"ne").json()["received"] == 2 and (folder / "a.tif").read_bytes() == b"old!"
+    assert client.post(path, headers=HEADERS, json=body).json()[0]["received"] == 2 and client.get(path).json()[0]["received"] == 2
+    assert send(client, wid, iid, 0, b"w!", offset=2).json()["received"] == 4 and (folder / "a.tif").read_bytes() == b"new!"
+    assert client.get("/v1/workspaces").json()[0]["bytes"] == 8
+
+
+def test_a_file_can_be_taken_out_of_an_import(lab):
+    client, store, wid = lab
+    iid = announce(client, wid, [("a.tif", b"II*\0"), ("huge.czi", bytes(900)), ("b.tif", b"II*\0")]).json()["id"]
+    path = f"/v1/workspaces/{wid}/imports/{iid}/files"
+    assert send(client, wid, iid, 1, bytes(500)).json()["received"] == 500  # not even whole
+    view = client.delete(f"{path}/1", headers=HEADERS).json()
+    assert view["progress"] == {"files": 2, "bytes": 8, "read": 0, "fields": 0, "now": None} and client.get("/v1/workspaces").json()[0]["bytes"] == 8
+    assert [one["number"] for one in client.get(path).json()] == [0, 2]  # the others keep their numbers
+    assert not [one for one in (store.root / "workspaces" / wid / "imports" / iid[:8]).rglob("*") if one.is_file()]
+    for answer in (client.delete(f"{path}/1", headers=HEADERS), client.delete(f"{path}/3", headers=HEADERS), send(client, wid, iid, 1, b"x", offset=500)):
+        assert (answer.status_code, answer.json()) == (404, {"detail": "import_file_not_found"})
+    # Its place is free again: the right file of that name is found where the wrong one was.
+    more, = client.post(path, headers=HEADERS, json={"files": [{"path": "huge.czi", "bytes": 3}]}).json()
+    assert (more["number"], more["received"]) == (3, 0) and send(client, wid, iid, 3, b"new").json()["received"] == 3
+    assert store.one(imports, id=iid)["files"][3]["place"] == "huge.czi"
+    assert (store.root / "workspaces" / wid / "imports" / iid[:8] / "files/huge.czi").read_bytes() == b"new"
 
 
 def test_every_answer_has_words():
@@ -238,8 +403,12 @@ def test_every_answer_has_words():
         assert aside_reason(why, "a.tif", 2) and aside_reason(why)
     assert set(module.REASONS) == set(get_args(module.Nothing))
     for why in module.REASONS:
-        reason, _ = no_picture_words(why, names=["a.oif"], needs=["a.oif.files"], form=".mrxs", size=8)
-        assert reason
+        reason, helps = no_picture_words(why, names=["a.oif"], needs=["a.oif.files"], form=".mrxs", size=8, count=5, pixels=[10_000, 1024], needed=19 * 1024**3, free=4 * 1024**3)
+        assert reason and "None" not in f"{reason}{helps or ''}"
+        # "Read it again" is said only where that can help.
+        assert ("もう一度読む" in (helps or "")) == (why in {"held", "failed", "memory", "time", "disk_full"})
+    assert no_picture_words("too_many_colours", count=5)[0].startswith("5 色") and "10,000 × 1,024" in no_picture_words("too_large", pixels=[10_000, 1024])[0]
+    assert "必要 19 GB、空き 4.0 GB" in no_picture_words("disk_full", needed=19 * 1024**3, free=4 * 1024**3)[0]
     reading = {"heights": {"count": 14, "mode": "projection", "first": 0, "last": 13, "step_um": 0.5}, "times": {"count": 3, "used": 0}, "colours": []}
     assert reading_lines(reading) == ["Z 14 枚（間隔 0.5 µm）：明るさは合計、輪郭は最大値", "時刻 3 のうち、1 番目（0 分）"]
     assert axis_note(reading) == "Z 14 枚の合計、0 分"
