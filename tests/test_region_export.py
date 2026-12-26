@@ -89,12 +89,13 @@ def test_an_imported_field_is_replayed_and_the_methods_say_how_it_was_read(tmp_p
     assert row["integrated"] == film[1, 1, 4:6, 4:6].sum()
     output = tmp_path / "export"
     build_region_bundle(output, **bundle_inputs(store, config, report), include_raw=True)
-    result = replay_region_bundle(output / "bundle", output / "bundle" / "raw", tmp_path / "replay")
+    bundle = unpacked(output)
+    result = replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")
     assert result["matched_saved_measurements"] and result["measured_fields_replayed"] == ["f1"]
     assert f"Field f1: read with tifffile {tifffile.__version__} (TIFF); time point 2 of 3 (90 s) was used." in (output / "methods.md").read_text(encoding="utf-8")
-    with (output / "bundle/regions.csv").open(encoding="utf-8-sig", newline="") as table:
+    with (bundle / "regions.csv").open(encoding="utf-8-sig", newline="") as table:
         assert {row["intensity_source"] for row in csv.DictReader(table)} == {"acquired_grayscale"}
-    source, = json.loads((output / "bundle/revision.json").read_text(encoding="utf-8"))["config"]["field_snapshot"]["f1"]["image_info"]["reading"]["sources"]
+    source, = json.loads((bundle / "revision.json").read_text(encoding="utf-8"))["config"]["field_snapshot"]["f1"]["image_info"]["reading"]["sources"]
     assert source["path"] == "film.tif" and len(source["sha256"]) == 64
 
 
