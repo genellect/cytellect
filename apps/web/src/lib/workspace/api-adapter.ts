@@ -253,7 +253,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       const jobs = await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`);
       const job = jobs.find(item => item.id === id);
       if (job) onState?.(job.state);
-      if (!job) throw new Error("処理が見つかりません。作業の保存期限を確認してください。");
+      if (!job) throw new Error(`処理が見つかりません。${CLOUD_MODE ? "画面を再読み込みしてください。" : "作業の保存期限を確認してください。"}`);
       if (job.state === "succeeded") return job;
       if (job.state === "failed" || job.state === "cancelled") throw new TerminalJobError(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");
       await client.wait();

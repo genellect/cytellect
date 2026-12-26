@@ -4,6 +4,7 @@ import {useEffect, useState, type FormEvent, type ReactNode} from "react";
 import Link from "next/link";
 import {API_CONFIGURED, CLOUD_MODE, LOCAL_MODE, ApiError, errorMessage, post, request} from "@/lib/api";
 import {accountApi, FIRST_RUN_KEY} from "@/lib/cloud-account";
+import {SignedIn, useSignedIn} from "@/lib/web-account";
 import type {Session} from "@/lib/types";
 import {CloudAccountProvider, FirstRun} from "./CloudAccount";
 import styles from "./analysis-workspace.module.css";
@@ -20,8 +21,31 @@ function dismissFirstRun() {
   try {window.localStorage.setItem(FIRST_RUN_KEY, "1");} catch {}
 }
 
+/** What stands in the workspace's place until it opens. */
+function Gate({children}: {children: ReactNode}) {
+  return <main className={styles.shell}>
+    <header className={styles.header}><HomeLink href="/" className={styles.brand}>cytellect</HomeLink><h1 className={styles.title}>画像解析</h1></header>
+    <section className={styles.empty}>{children}</section>
+  </main>;
+}
+const Checking = () => <p role="status">接続を確認中…</p>;
+const Failed = ({error, onRetry}: {error: string; onRetry: () => void}) =>
+  <><p role="alert">{error}</p><button className={styles.primary} onClick={onRetry}>再接続</button></>;
+
 /** A session gates private operations; the public example never enters this gate. */
 export default function WorkspaceAccess({children}: {children: ReactNode}) {
+  return CLOUD_MODE ? <AccountAccess>{children}</AccountAccess> : <SessionAccess>{children}</SessionAccess>;
+}
+
+/** The Web service: the account that is signed in opens the workspace of its laboratory. */
+function AccountAccess({children}: {children: ReactNode}) {
+  const {account, error, retry} = useSignedIn();
+  if (account) return <SignedIn.Provider value={account}>{children}</SignedIn.Provider>;
+  return <Gate>{error ? <Failed error={error} onRetry={retry}/> : <Checking/>}</Gate>;
+}
+
+/** The PC, Docker and laboratory editions: a session of their own API. */
+function SessionAccess({children}: {children: ReactNode}) {
   const [state, setState] = useState<"checking" | "login" | "ready" | "error">("checking");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,10 +103,8 @@ export default function WorkspaceAccess({children}: {children: ReactNode}) {
   if (!API_CONFIGURED) return children;
   if (state === "ready") return LOCAL_MODE ? <CloudAccountProvider intro={intro}>{children}</CloudAccountProvider> : children;
   const waitingFirstRun = LOCAL_MODE && state === "login" && firstRun === null;
-  return <main className={styles.shell}>
-    <header className={styles.header}><HomeLink href="/" className={styles.brand}>cytellect</HomeLink><h1 className={styles.title}>画像解析</h1></header>
-    <section className={styles.empty}>
-      {state === "checking" || waitingFirstRun ? <p role="status">接続を確認中…</p> : state === "error" ? <><p role="alert">{error}</p><button className={styles.primary} onClick={() => {setState("checking"); setAttempt(value => value + 1);}}>再接続</button></>
+  return <Gate>
+      {state === "checking" || waitingFirstRun ? <Checking/> : state === "error" ? <Failed error={error} onRetry={() => {setState("checking"); setAttempt(value => value + 1);}}/>
         : LOCAL_MODE && firstRun ? <FirstRun busy={busy} error={error} onChoose={choice => void begin(choice)}/>
         : <form onSubmit={event => void connect(event)}>
         <h2>{LOCAL_MODE ? "ワークスペース" : "ワークスペースに接続"}</h2>
@@ -91,6 +113,5 @@ export default function WorkspaceAccess({children}: {children: ReactNode}) {
         <button className={styles.primary} disabled={busy}>{busy ? "接続中" : LOCAL_MODE ? "解析を開始" : "ワークスペースに接続"}</button>
         {error && <p role="alert">{error}</p>}
       </form>}
-    </section>
-  </main>;
+  </Gate>;
 }

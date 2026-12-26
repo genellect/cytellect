@@ -25,6 +25,10 @@
 .recordedSettings{margin:0 0 14px;display:grid;gap:6px}.recordedSettings>div{display:flex;gap:12px;font-size:14px;line-height:1.5}.recordedSettings dt{color:#66717f}.recordedSettings dd{margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
 .pairResult{display:flex;gap:16px;align-items:center;padding:10px 14px;border-top:1px solid var(--line);background:#f5f9ff}.pairResult p{margin:0 0 6px;font-size:15px;font-weight:600;color:#1d2b45;line-height:1.5}.pairResult img{height:150px;max-width:45%;object-fit:contain;background:white}@media(max-width:1050px){.pairResult{flex-direction:column;align-items:flex-start}.pairResult img{max-width:100%}}
 .workspace .settingsButton{display:inline-flex;align-items:center;gap:4px;height:34px;padding:4px 8px;border:0;background:none;flex-shrink:0;font-size:14px;white-space:nowrap}.settingsButton[aria-pressed=true]{background:#e8f0fc!important;color:#1757b6}@media(max-width:1100px){.settingsButton span{display:none}}
+/* The Web service: the account beside the settings, and the mark of the environment where new versions are tried. */
+.workspace a.settingsButton{border-radius:5px;text-decoration:none}.workspace a.settingsButton:hover{background:#edf2fa}
+.staging{flex-shrink:0;padding:2px 8px;border:1px solid #d7a54a;border-radius:5px;background:#fff8ea;color:#6b4708;font-size:12px;font-weight:600;white-space:nowrap}.header .brand:has(+.staging){min-width:0}
+@media(max-width:620px){.workspace a.settingsButton{margin-left:auto}}
 @media(max-width:1180px){.wideOnly{display:none}}
 .header .brand{flex-shrink:0;white-space:nowrap}
 

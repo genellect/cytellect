@@ -2,17 +2,20 @@
 /** The discussion of one saved comparison (requirements AC-01–AC-08): apart from the computed result, marked as
  * AI-made (or, in the public demo, as an example), never a source of values. Made only when the researcher asks. */
 import {useEffect, useRef, useState, useSyncExternalStore} from "react";
-import {ApiError, errorMessage} from "@/lib/api";
+import {ApiError, CLOUD_MODE, errorMessage} from "@/lib/api";
 import type {ApiAdapter, DiscussionView} from "@/lib/workspace/api-adapter";
 import {modelName} from "@/lib/workspace/ai-model";
 import {DISCUSSION_SCOPE, discussionScopeSeen, markDiscussionScopeSeen, rememberPurpose, subscribeAiSettings, writtenPurpose} from "@/lib/workspace/ai-settings";
 import {AiAvailabilityHint,useAi} from "../AiSettings";
 import {useCloudAccount} from "../CloudAccount";
 import {afterAiRequest} from "@/lib/cloud-account";
+import {ContactLink} from "./ContactLink";
 import {Elapsed} from "./Elapsed";
 import {GeneratedContentReportLink} from "./GeneratedContentReportLink";
 import styles from "./discussion.module.css";
 
+/** The PC edition's service may bill a second request; in the Web service it can count toward the month's allowance. */
+const AGAIN = CLOUD_MODE ? "再生成すると、今月の枠を使う場合があります。" : "";
 const HEADINGS = [["implications", "解釈"], ["alternatives", "限界・代替説明"], ["next_steps", "追加検証"]] as const;
 
 function day(seconds: number) {
@@ -61,8 +64,8 @@ export function DiscussionPanel({adapter, job, demo, workspace = "", goal = "", 
       if(ticket!==generation.current)return;
       const rejected = error instanceof ApiError && error.status === 502 && ["request_failed","discussion_rejected"].includes(error.code);
       const again = error instanceof ApiError && error.code === "proposal_explicit_retry_required";
-      setFailure({text: rejected ? "AI の出力を読み取れませんでした。再生成すると再度課金される場合があります。" :
-        again ? "前回の依頼が未完了です。再生成には課金される場合があります。" : errorMessage(error), retry: rejected || again});
+      setFailure({text: rejected ? `AI の出力を読み取れませんでした。${AGAIN || "再生成すると再度課金される場合があります。"}` :
+        again ? `前回の依頼が未完了です。${AGAIN || "再生成には課金される場合があります。"}` : errorMessage(error), retry: rejected || again});
     } finally {if(ticket===generation.current)setBusy(false);}
   };
   if (!view) return <>
@@ -80,7 +83,7 @@ export function DiscussionPanel({adapter, job, demo, workspace = "", goal = "", 
           once, and one click away afterwards. */}
       {scopeSeen ? <details><summary>送信内容</summary><p>{DISCUSSION_SCOPE}</p></details> : <p>{DISCUSSION_SCOPE}</p>}
     </div>
-    {failure && <p role="status" className={styles.failure}>{failure.text}{failure.retry && <button type="button" disabled={busy||!access.available} onClick={() => void make(true)}>再生成</button>}</p>}
+    {failure && <p role="status" className={styles.failure}>{failure.text}<ContactLink text={failure.text}/>{failure.retry && <button type="button" disabled={busy||!access.available} onClick={() => void make(true)}>再生成</button>}</p>}
   </section></>;
   return <SavedDiscussion view={view}/>;
 }
