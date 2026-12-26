@@ -8,6 +8,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# As in ci.yml: git gives up a fetch from GitHub that stands still, and actions/checkout tries again (docs/ci.md).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 500000
+  GIT_HTTP_LOW_SPEED_TIME: 60
 concurrency:
   group: codeql-${{ github.ref }}
   cancel-in-progress: true
