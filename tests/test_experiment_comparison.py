@@ -20,6 +20,7 @@ from cytellect_analysis.acquisition_record import imaged_area_way
 from cytellect_analysis.common_statistics import analyze_region_comparison
 from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonRequestV3,
+    RegionComparisonResultV3,
     parse_common_statistics_request,
 )
 from cytellect_analysis.common_statistics_figures import render_common_statistics
@@ -31,7 +32,9 @@ from cytellect_analysis.experiment_comparison import (
     unit_value,
 )
 from cytellect_analysis.experiment_comparison_images import PIXELS, SETTINGS, STORAGE, Taken
+from cytellect_analysis.experiment_comparison_result import with_record
 from cytellect_analysis.figure_images import representative_fields
+from cytellect_analysis.nuclear_scale import TARGET_DIAMETER_PX
 from pydantic import ValidationError
 from scipy import stats
 from test_compartment_observations import compartment_fixture
@@ -1163,6 +1166,47 @@ def test_a_group_counts_for_the_spread_with_two_experiments_that_hold_others():
     # As independent a group with one value says nothing about the spread.
     alone = compare({"a": [1, 2, 3.2], "b": [4, 5.5, 5], "c": [9], "d": [3, 4.4]}, False, "a")
     assert {tuple(row["method_settings"]["residual_groups"]) for row in alone["comparisons"]} == {("a", "b", "d")}
+
+
+# ---- What the saved analysis knows about how the values came about ----
+
+def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
+    """p2 is left out in both groups. Of p1 one image of the control is not in the set of results, and one image of an experiment
+    that no other image belongs to. Two images were corrected, one of them left out. Images of other groups are nobody's concern."""
+    report, config, asked = measured({"DMSO": [10, 16, 23, 13], "drug": [13, 20, 28, 17]}, control="DMSO")
+    fields = config["field_snapshot"]
+    report["exclusions"] = config["exclusions"] = [{"field_id": fid, "region_id": None, "reason": "out of focus"} for fid in ("DMSO2", "drug2")]
+    config["left_out"] = [{"field_id": f"gone{index}", "condition": group, "experimental_unit": unit, "pair": pair}
+                          for index, (group, unit, pair) in enumerate((("DMSO", "DMSO1", "p1"), ("drug", "p9", None), ("another", "p1", "p1")))]
+    # The comparison reads outlines drawn by hand, as the fixture has them; only the record is told that StarDist made them.
+    detected = {**config["recipe"], "source": "stardist_nuclear", "defining_channel_id": "dna", "detector": {"model": "Versatile (fluorescent nuclei)"}, "detection_scale": {"version": "1.0.0"}}
+    calculated = analyze_region_comparison(report, config, asked)
+    report["field_masks"] = {fid: {"mask_revision_id": "r2" if fid in ("drug0", "drug2") else "r1"} for fid in fields}
+    start = {"operation": "initialize", "revision_id": "r1", "source": "stardist_nuclear"}
+    change = {"operation": "edit", "revision_id": "r2"}
+    engine = {"artifacts": [{"path": "plugins/CSBDeep.jar", "sha256": "0"}, {"path": "jars/StarDist_-0.3.0-scijava.jar", "sha256": "0"}]}
+    provenance = {"revision_id": report["revision_id"], "fields": {fid: {"detector": {"engine": engine}, "history": [start, *(
+        [{**change, "edit": {"field_id": fid, "region_set_id": "regions", "operation": "delete", "ids": [3], "polygon": [], "expected_mask_revision_id": "r1"}}]
+        if fid in ("drug0", "drug2") else [])]} for fid in fields}}
+    result = with_record(calculated, report, {**config, "recipe": detected}, provenance)
+    assert result["record"] == {
+        "left_out": [{"unit": "p1", "images": 1, "kept": 2}, {"unit": "p2", "images": 2, "kept": 0}, {"unit": "p9", "images": 1, "kept": 0}],
+        "corrected": 1, "images": 6, "detector": {"model": "Versatile (fluorescent nuclei)", "versions": ["0.3.0-scijava"], "stain": "Hoechst", "diameter_px": TARGET_DIAMETER_PX}}
+    RegionComparisonResultV3.model_validate(result)
+    sentence = ("Two experiments (p2, 2 images; p9, 1 image) were left out by the researcher; one image of p1 was left out by the researcher; "
+                "outlines were corrected by hand in 1 of 6 images")
+    render_common_statistics(result, tmp_path, formats=("svg",))
+    legend, methods = ((tmp_path / name).read_text(encoding="utf-8") for name in ("figure-caption.md", "methods.md"))
+    assert sentence in legend and methods.count(sentence) == 1
+    assert (f"Nuclei were outlined with StarDist (version 0.3.0-scijava for Fiji, model “Versatile (fluorescent nuclei)”) in the Hoechst channel, on copies reduced so that a nucleus is about "
+            f"{TARGET_DIAMETER_PX} pixels wide; all values were measured in the original pixels.") in methods
+    # Without anything left out or corrected Methods say so, and the legend is silent. Outlines from another source name no detector.
+    report["exclusions"], config["exclusions"], config["left_out"] = [], [], []
+    for fid, own in provenance["fields"].items():
+        own["history"], report["field_masks"][fid] = [start], {"mask_revision_id": "r1"}
+    result = with_record(analyze_region_comparison(report, config, asked), report, config, provenance)
+    assert result["record"] == {"left_out": [], "corrected": 0, "images": 8, "detector": None}
+    assert experiment_comparison_text.by_hand(result) == [] and "No image was left out by the researcher, and no outline was corrected by hand." in experiment_comparison_text.methods(result, [])
 
 
 # ---- Random experiments against the rules, worked out a second time (comparison_rules.py) ----
