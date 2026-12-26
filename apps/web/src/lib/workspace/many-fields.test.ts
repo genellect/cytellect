@@ -180,7 +180,7 @@ describe("a workspace of 300 fields (I07)", () => {
   // `during`: how often the size is changed while the values are being read; `fails`: what cannot be read the first time.
   for (const [during, fails] of [[0, ""], [1, ""], [2, ""], [1, "the image"], [1, "the values"]] as const)
     it(`shows the areas of the last pixel size, which was changed ${during} times while they were read${fails && `, once without ${fails}`}`, async () => {
-      server();const answer = api.request.getMockImplementation()!;let size = 1;const held: Array<() => void> = [];
+      const adopted = fails === "the values";server({adopted});const answer = api.request.getMockImplementation()!;let size = 1;const held: Array<() => void> = [];
       let saved: unknown = {version: 1, spec: null};
       api.request.mockImplementation(async (path: string, options?: RequestInit) => {
         if (path.endsWith("/analysis-spec")) {if (options?.method === "PUT") saved = {version: 2, spec: (JSON.parse(String(options.body)) as {spec: unknown}).spec};return structuredClone(saved);}
@@ -189,8 +189,8 @@ describe("a workspace of 300 fields (I07)", () => {
         if (path.includes("/region-result?field_id=f010")) {value.report!.field_tables.f010.rows[0].area_um2 = 3 * size * size;if (held.length < during) {await new Promise<void>(resolve => held.push(resolve));if (fails === "the values") throw new Error("private details");}}
         return value;
       });
-      const runtime = await open(), area = () => runtime.candidateResult("f010", "nuclei")!.rows[0]?.area_um2;
-      await runtime.detectNuclei(ids);await settled();if (fails === "the image") api.preview.mockRejectedValueOnce(new Error("private details"));runtime.showFields(["f010"]);
+      const runtime = await open(), area = () => (adopted ? runtime.currentResult("f010", "nuclei") : runtime.candidateResult("f010", "nuclei"))!.rows[0]?.area_um2;
+      if (!adopted) await runtime.detectNuclei(ids);await settled();if (fails === "the image") api.preview.mockRejectedValueOnce(new Error("private details"));runtime.showFields(["f010"]);
       if (!during) {await settled();expect(area()).toBe(3);await runtime.setPixelSize(["f010"], 2, 2);}
       for (let reading = 0; reading < during; reading++) {
         await vi.waitFor(() => expect(held).toHaveLength(reading + 1));

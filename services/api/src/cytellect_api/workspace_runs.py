@@ -535,7 +535,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
         workspace(wid, who)
         with store.read() as conn:
             current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
-            runs = workspace_analysis_runs.c
+            runs, adopted = workspace_analysis_runs.c, None
             newer: set[str] = set()
             for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot)
                                     .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
@@ -543,10 +543,14 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                     continue
                 found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
                 fields_of_run = {step["field_id"] for step in found["steps"]}
-                # The newer run of an image may have been adopted. An older one of it counts only where it still could be.
-                selection = selection_at(conn, wid) if newer & fields_of_run else None
+                older = bool(newer & fields_of_run)
                 newer |= fields_of_run
-                if same_for_fields(found, selection, assignments) is None:
+                # Of an image that a newer run has, an older one counts only while its results can still be adopted.
+                if older:
+                    if found["state"] in ("failed", "cancelled"):
+                        continue
+                    adopted = adopted or selection_at(conn, wid)
+                if same_for_fields(found, adopted if older else None, assignments) is None:
                     view = run_view(found, conn)
                     # An adopted run's results are the fields' own (`adopted-results`).
                     return view if view["state"] == "adopted" else with_results(view, conn)
