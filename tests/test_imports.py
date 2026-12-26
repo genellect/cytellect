@@ -259,15 +259,19 @@ def test_an_image_keeps_the_folder_that_belongs_to_it():
     for turn in range(6000):
         main = names.choice(("x", "spleen 2", "a.b", "名前" * names.randint(1, 30), "n" * names.randint(1, 140))) + names.choice((".oif", ".vsi", ".OIF", ".mrxs"))
         above = "/".join(names.choice(words) for _ in range(names.randint(0, 8)))[:250].rstrip("/ .")
-        own = folder_of(PurePosixPath(main)).name
-        parts = [f"{own}/s_C00{number}Z001.tif" for number in (1, 2)] if ".oif" in main.lower() else [f"{own}/stack1/frame_t_0.ets"]
+        own, kind = folder_of(PurePosixPath(main)).name, PurePosixPath(main).suffix.lower()
+        parts = [f"{own}/{name}" for name in {".oif": ("s_C001Z001.tif", "s_C002Z001.tif"), ".vsi": ("stack1/frame_t_0.ets",), ".mrxs": ("Slidedat.ini", "Data0000.dat")}[kind]]
         whole = [f"{above}/{name}".lstrip("/") for name in (main, *parts)]
         ways = [(whole, []), (whole[::-1], []), (whole[:1], whole[1:]), (whole[1:], whole[:1])]
-        first, second = (*ways, (whole[:1], parts), (parts, whole[:1]))[turn % (3 if main.endswith(".mrxs") else 6)]  # "x" alone may be any folder
-        found = dict(zip(first, places(first), strict=True))
+        first, second = (*ways, (whole[:1], parts), (parts, whole[:1]), (whole[:2], whole[2:]))[turn % 7]
+        # Other files that lie there already, in the folders above it.
+        folders = above.split("/")
+        others = ["/".join(filter(None, (*folders[:names.randint(0, len(folders))], names.choice(words), f"{number}{'o' * names.randint(0, 70)}.tif")))
+                  for number in range(names.randint(0, 3))]
+        found = dict(zip([*others, *first], places([*others, *first]), strict=True))
         found |= zip(second, places(second, [*found.items()]), strict=True)
         inside = f"{folder_of(PurePosixPath(found[whole[0]])).as_posix()}/".lower()
-        assert all(place.lower().startswith(inside) for path, place in found.items() if path != whole[0]) and max(map(len, found.values())) <= LONGEST, found
+        assert all(place.lower().startswith(inside) for path, place in found.items() if path not in (whole[0], *others)) and max(map(len, found.values())) <= LONGEST, found
 
 
 def test_a_file_that_another_one_looks_for_is_placed_where_it_looks():
@@ -345,7 +349,7 @@ def test_the_work_for_names_grows_with_their_number_alone(kind):
         with Steps() as steps:
             assert len(set(places(chosen(count)))) == count
         found.append(steps.count)
-    assert found[1] < 4.4 * found[0] and found[1] < 100 * 20_000
+    assert found[1] < 4.4 * found[0] and found[1] < 150 * 20_000
 
 
 @pytest.mark.parametrize("name", ["a.tif", "day {0}/{1}.tif"])

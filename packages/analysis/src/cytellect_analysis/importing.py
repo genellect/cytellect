@@ -227,7 +227,7 @@ class Reading:
                 one.how = one.how or record.get("how")
                 if record.get("alone"):
                     files.leave()
-                    self.say({"set": one.key, "record": record, "aside": [], "without": [], "read": 0})
+                    self.say({"set": one.key, "record": record, "aside": [], "without": [], "waits": False, "read": 0})
                     return split(one, record["alone"], free)
                 report = self.reports[one.key] = Report(one, record)
                 self._hear(report)

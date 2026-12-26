@@ -18,10 +18,13 @@ DEVICES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$", *(f"{port}
 LONGEST = 130
 HOME = 40  # letters of a folder, so that what is added to it later, or belongs to a file in it, has room behind it
 DEEPEST = 24  # folders above a file
+INSIDE = 36  # letters that a file has in the folder of an image: "stack10001/frame_t_0.ets"
 # Letters of a name without its ending, and of one that comes twice in a path: that of a folder, or of a file with a folder of its own.
 NAME, TWICE, ENDING = 100, 55, 12
 # The folder that belongs to a file, whether the file names it or not.
 FOLDERS = {".oif": "{name}.files", ".vsi": "_{stem}_", ".mrxs": "{stem}"}
+# The folder of a slide is called like the slide: only what lies in it tells it from others.
+IN_A_SLIDE = re.compile(r"slidedat\.ini|index\.dat|data\d+\.dat", re.I)
 
 type Folder = tuple[str, ...]
 
@@ -87,6 +90,7 @@ class _Trees:
         self.homes = dict[tuple[int, Folder], str]()  # where a folder lies in a tree
         self.mains = dict[str, dict[tuple[int, Folder], None]]()  # images with a folder of their own, by the name of that
         self.alone = dict[str, dict[tuple[int, Folder], None]]()  # such folders that came without the one above them
+        self.slides = {pieces[:-1] for pieces in paths if IN_A_SLIDE.fullmatch(pieces[-1])}
         self.meant = dict[str, tuple[int, Folder] | None]()  # to which image such a folder of the new files belongs
         self.named = {own.name.casefold() for pieces in paths if (own := folder_of(PurePosixPath(pieces[-1])))}  # folders of the new images
         for path, place in before:
@@ -96,14 +100,26 @@ class _Trees:
             self._lies(tree, pieces[:-1], home)
             self._take(place)
             self._known(tree, pieces)
-        # Folders that hold one of the new files, and how long the longest path below each folder is.
+        # Folders that hold one of the new files, and how long the longest path below each folder is, with what may still be added to
+        # the folder of an image.
         self.holding, self.longest = {pieces[:-1] for pieces in paths}, dict[Folder, int]()
         for pieces in paths:
-            length = 0
-            for count in range(len(pieces) - 1, -1, -1):
-                length += len(pieces[count]) + 1
-                if self.longest.get(pieces[:count], 0) < length:
-                    self.longest[pieces[:count]] = length
+            self._reaches(pieces, 0)
+            if own := folder_of(PurePosixPath(pieces[-1])):
+                self._reaches((*pieces[:-1], own.name), INSIDE)
+            elif (count := self._of_an_image(pieces[:-1])) is not None:
+                self._reaches(pieces[:count + 1], INSIDE)
+
+    def _reaches(self, pieces: Folder, length: int) -> None:
+        for count in range(len(pieces) - 1, -1, -1):
+            length += len(pieces[count]) + 1
+            if self.longest.get(pieces[:count], 0) < length:
+                self.longest[pieces[:count]] = length
+
+    def _of_an_image(self, folder: Folder) -> int | None:
+        """Which one of these folders is the first that belongs to an image."""
+        return next((count for count, name in enumerate(folder) if _is_of_an_image(name) or folder[:count + 1] in self.slides
+                     or name.casefold() in self.named or name.casefold() in self.mains), None)
 
     def _lies(self, tree: int, folder: Folder, home: str) -> None:
         """Note where a folder lies, and with it those above it. A file that lies beside another one says nothing of its folder."""
@@ -116,7 +132,7 @@ class _Trees:
         folder, name = pieces[:-1], pieces[-1]
         if own := folder_of(PurePosixPath(name)):
             self.mains.setdefault(own.name.casefold(), {})[tree, folder] = None
-        if folder and _is_of_an_image(folder[0]):
+        if folder and (_is_of_an_image(folder[0]) or len(folder) == 1 and IN_A_SLIDE.fullmatch(name)):
             self.alone.setdefault(folder[0].casefold(), {})[tree, ()] = None
 
     def _take(self, place: str) -> None:
@@ -151,7 +167,7 @@ class _Trees:
                     self.homes[tree, folder] = home
                     return home
                 break
-        above = next((count for count, name in enumerate(folder) if _is_of_an_image(name) or name.casefold() in self.named or name.casefold() in self.mains), len(folder))
+        above = len(folder) if (found := self._of_an_image(folder)) is None else found
         for count in (*range(above + 1), len(folder)):
             home = "/".join((*((f"~{digest_of('/'.join(folder[:count]), 8)}",) if count else ()), *folder[count:]))
             if (len(home) <= HOME or count == above) and len(home) + behind <= room:
@@ -163,7 +179,10 @@ class _Trees:
         """Give a file its place in a tree, by its own names. None when something else lies there."""
         prefix = f"~{tree}/" if tree > 1 else ""
         room = LONGEST - len(prefix)
-        home = self._home(tree, pieces[:-1], room)
+        own = folder_of(PurePosixPath(pieces[-1]))
+        there = self.homes.get((tree, (*pieces[:-1], own.name)), "") if own else ""
+        # An image goes beside the folder that belongs to it, when that is there.
+        home = there.rpartition("/")[0] if own and there.rpartition("/")[2] == own.name else self._home(tree, pieces[:-1], room)
         if home and len(home) + 1 + len(pieces[-1]) > room:  # added to a folder that lies deep
             home = f"~{digest_of('/'.join(pieces[:-1]), 8)}"
         return self.at(f"{prefix}{home}/{pieces[-1]}" if home else f"{prefix}{pieces[-1]}", tree, pieces)

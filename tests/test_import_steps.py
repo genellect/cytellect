@@ -54,6 +54,8 @@ def bench(lab, monkeypatch):  # noqa: F811
     monkeypatch.setattr(importing.readers, "_general", None)
     monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     monkeypatch.setattr(worker, "Reader", Here)
+    for name in ("PROGRESS_SECONDS", "FOUND_SECONDS", "SEEN_SECONDS"):  # all is saved after each word of the reading
+        monkeypatch.setattr(worker, name, 0.0)
     client, store, wid = lab
     quiet = TestClient(client.app, raise_server_exceptions=False)  # what fails answers 500, as for the screen
     quiet.cookies.update(client.cookies)

@@ -322,6 +322,7 @@ def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked:
             return []
         folder = scratch / f"zip-{digest_of(archive.id)}"
         for entry, name, place, closed in zip(entries, names, places(names), locked, strict=True):
+            alive()
             file = File(f"{archive.path}/{name}", folder.joinpath(*place.split("/")), entry.file_size, f"{archive.id}/{place}", number=archive.number,
                         packed=True, copy=archive.copy)
             if closed or (why := skipped(file)):

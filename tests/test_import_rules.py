@@ -613,6 +613,8 @@ def bench(lab, monkeypatch):  # noqa: F811
     monkeypatch.setattr(importing.Reading, "room", lambda self, needed: needed < ROOM and room(self, needed))
     monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     monkeypatch.setattr(worker, "Reader", Here)
+    for name in ("PROGRESS_SECONDS", "FOUND_SECONDS", "SEEN_SECONDS"):  # all is saved after each word of the reading
+        monkeypatch.setattr(worker, name, 0.0)
     return Lab(*lab)
 
 
