@@ -164,7 +164,8 @@ def check(tmp_path, monkeypatch, capsys):
     with monkeypatch.context() as environment:
         for name, value in configured("production", tmp_path).items():
             environment.setenv(name, value)
-        production = replace(Settings.from_env(), data_dir=tmp_path, database_url="")  # Whatever a later version needs is in there too.
+        # Whatever a later version needs is in there too. The files are on this computer, like the database.
+        production = replace(Settings.from_env(), data_dir=tmp_path, database_url="", object_endpoint="")
 
     def run(*arguments, direct_url=direct, **settings):
         chosen = replace(production, **settings)
