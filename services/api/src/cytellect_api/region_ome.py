@@ -164,7 +164,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 "inputs": inputs, "channel_arrays": arrays, "labels_array": None,
                 "calibration": file_calibration(pixel_size), "calibration_proposal": pixel_size, "input_mode": "native",
                 "acquisition": ome_record(path, [channel.channel_id for channel in spec.channels])})
-            draft.publish()
+            storage = draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 prior = existing(conn)
@@ -178,7 +178,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(fields.insert().values(id=fid, workspace_id=wid, metadata=spec.metadata.model_dump(mode="json"),
                     image_info=info.model_dump(mode="json"), synthetic=False, client_upload_id=client_upload_id,
-                    upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid)))
+                    upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid), storage=storage))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=record["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             draft.keep()

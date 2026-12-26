@@ -84,13 +84,13 @@ class Files(Protocol):
     def work(self, *parts: str) -> Path: ...
     def free(self) -> int | None: ...
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
+    def expired(self, result_dir: str) -> bool: ...
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> AbstractContextManager[Draft]: ...
     def publish_run(self, job: Mapping, output: Path) -> str: ...
     def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int: ...
 
 
-def _exists(folder: Path) -> bool:
 def unanswered(error: BaseException | None) -> bool:
     """Whether nobody knows if a row was saved: the database ended the connection before it answered COMMIT. The error that says so
     may have been replaced since, as when a request is ended while it closes its files."""
@@ -101,6 +101,7 @@ def unanswered(error: BaseException | None) -> bool:
     return error is not None
 
 
+def _exists(folder: Path) -> bool:
     """Not Path.exists: since Python 3.14 it is False for a drive that does not answer, too."""
     try:
         folder.stat()
@@ -232,6 +233,10 @@ class LocalFiles:
         from fastapi.responses import FileResponse
 
         return FileResponse(self.get(*parts), media_type=media_type, filename=filename)
+
+    def expired(self, result_dir: str) -> bool:
+        """Whether the files of a result were kept only for a time that is over, as those of an export in the Web service."""
+        return False
 
     @contextmanager
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,

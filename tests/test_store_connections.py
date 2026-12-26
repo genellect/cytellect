@@ -276,6 +276,7 @@ FORBIDDEN = {
     "Store.files.taking": lambda root, store: store.files.taking(None),
     "Store.files.work": lambda root, store: store.files.work("runs"),
     "Store.files.draft": lambda root, store: store.files.draft("w", "fields", "f"),
+    "Store.files.expired": lambda root, store: store.files.expired("runs/a/output"),
     "Store.files.publish_run": lambda root, store: store.files.publish_run({}, root / "kept"),
     "Store.files.delete_workspace": lambda root, store: store.files.delete_workspace("w", ()),
     "Draft.publish": lambda root, store: Draft(root / "kept").publish(),
@@ -320,12 +321,19 @@ def test_allowed(store, tmp_path):
         with Store(tmp_path / "another").transaction():
             pass
     shutil.rmtree(store.root / "kept")
+
+
+@pytest.mark.parametrize("name", ["figure.svg", "figure.tif"])
+def test_a_result(store, name):
+    (store.root / "kept" / "result.json").write_text("{}")
+    (store.root / "kept" / "file").rename(store.root / "kept" / name)
+    assert store.files.publish_run({"kind": "statistics"}, store.root / "kept") == "kept"
 '''
 
 
 def test_each_forbidden_act_fails_the_test_that_caused_it(tmp_path):
     """The watch of conftest.py, on tests that break the rule on purpose: each act is reported with its place although the
-    endpoint has caught the exception, and what is allowed is not."""
+    endpoint has caught the exception, and what is allowed is not. So is a result with a file that the Web service would refuse."""
     (tmp_path / "test_acts.py").write_text(ACTS, encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "tests"), os.environ.get("PYTHONPATH", "")]),
            "PYTHONDONTWRITEBYTECODE": "1"}
@@ -340,6 +348,7 @@ def test_each_forbidden_act_fails_the_test_that_caused_it(tmp_path):
                                           "os.rename into it": "os.rename"}.get(act, act)
                 for act in re.findall(r'^    "([^"]+)": lambda', ACTS, re.M)}
     expected["test_a_second_connection_during_a_read"] = "a second connection"
+    assert re.search(r"A result that the Web service refuses .*: statistics ValueError output_not_allowed figure\.tif\b", reported.pop("test_a_result[figure.tif]", ""))
     assert set(reported) == set(expected), run.stdout
     for name, act in expected.items():
         assert re.search(rf"In an open transaction .*\b{re.escape(act)} at test_acts\.py:\d+", reported[name]), reported[name]

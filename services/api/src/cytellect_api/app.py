@@ -1020,7 +1020,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             # Written before the write transaction opens; a refusal inside it removes them again.
             (draft.folder / "input.csv").write_bytes(content)
             write_json(draft.folder / "table.json", parsed)
-            draft.publish()
+            storage = draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 current = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
@@ -1033,6 +1033,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                         metadata=parsed["metadata"],
                         row_count=len(parsed["rows"]),
                         created=time.time(),
+                        storage=storage,
                     )
                 )
                 conn.execute(

@@ -26,9 +26,10 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
-from .objects import StorageError
+from ..files import StorageError, delete_folder
 
 AT_ONCE = 256 * 1024**2  # bytes of memory
+SAME_TIME = 315_619_200.0  # of the last change of every file: 2 January 1980, before which no file in a ZIP can be
 WAIT = 120.0  # seconds in which nobody has had his turn and nobody has ended: then those who wait are told that the service is busy
 
 
@@ -138,13 +139,23 @@ class Cache:
             with self.memory(memory):
                 made = list(make())
             contents = dict(zip(paths, made, strict=True))
-            sizes = {path: len(content) for path, content in contents.items()}
-            with self._changed:
-                room = self._take_room([sizes], frozenset(paths), beyond=False)
-            if room:
-                self._write([sizes], lambda _, targets: [target.write_bytes(contents[path]) for path, target in targets.items()])
+            self._if_there_is_room({path: len(content) for path, content in contents.items()},
+                                   lambda path, target: target.write_bytes(contents[path]))
         del needed
         return made
+
+    def take(self, files: Mapping[Path, Path]) -> None:
+        """Files that this container has written, by the places that they get here. Those that find no room now are fetched when somebody
+        asks for them."""
+        self._if_there_is_room({path: own.stat().st_size for path, own in files.items()}, lambda path, target: files[path].replace(target))
+
+    def forget(self, folder: Path) -> None:
+        """Delete what is in a folder of this one, also what somebody still needs: whose it was does not exist any more."""
+        with self._changed:
+            for path in [path for path in self._there if path.is_relative_to(folder)]:
+                self._size -= self._there.pop(path)
+            delete_folder(folder)
+            self._move()
 
     @contextlib.contextmanager
     def memory(self, taken: int) -> Iterator[None]:
@@ -187,6 +198,13 @@ class Cache:
             self._wait(self._for_room, paths, fits)
         self._write(absent, write)
 
+    def _if_there_is_room(self, sizes: dict[Path, int], write: Callable[[Path, Path], object]) -> None:
+        """Write files for which nobody waits."""
+        with self._changed:
+            room = self._take_room([sizes], frozenset(sizes), beyond=False)
+        if room:
+            self._write([sizes], lambda _, targets: [write(path, target) for path, target in targets.items()])
+
     def _write(self, files: Sequence[dict[Path, int]], write: Callable[[int, Mapping[Path, Path]], object]) -> None:
         """Write files, whose room has been taken, one group after the other. Those of a group are there all at once or not at all."""
         targets: dict[Path, Path] = {}
@@ -203,7 +221,7 @@ class Cache:
                 write(number, targets)
                 with self._changed:
                     for path, target in targets.items():
-                        os.utime(target, (0, 0))  # The same whenever it comes: a preview is found by the time of its image.
+                        os.utime(target, (SAME_TIME, SAME_TIME))  # The same whenever it comes: a preview is found by that of its image.
                         target.replace(path)
                         self._coming -= sizes[path]
                         self._add(path, sizes.pop(path))

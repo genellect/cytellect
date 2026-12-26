@@ -546,14 +546,12 @@ def test_the_settings_say_where_the_files_are(tmp_path, storage):
 
 
 def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
-    """The rest of the window follows with K5-2: a folder of the container ends with it. The files that a researcher chose for an
-    import are not given a place in the cache, which deletes those that were not used for the longest time."""
+    """A folder of the container ends with it. The files that a researcher chose for an import are not given a place in the cache,
+    which deletes those that were not used for the longest time."""
     before = sorted(tmp_path.rglob("*"))
-    for ask in (lambda: web.files.draft("w", "fields", "f"), lambda: web.files.publish_run({}, tmp_path), lambda: web.files.delete_workspace("w", ()),
-                lambda: web.files.send("x", media_type="text/csv", filename="x"), lambda: web.files.work("workspaces", "w", "imports", "i", "files"),
-                lambda: web.files.work("workspaces", "w", "fields", "f", "previews"), lambda: web.files.work("workspaces")):
+    for place in (("workspaces", "w", "imports", "i", "files"), ("workspaces", "w", "fields", "f", "previews"), ("workspaces",)):
         with pytest.raises(NotImplementedError):
-            ask()
+            web.files.work(*place)
     assert sorted(tmp_path.rglob("*")) == before
     assert web.files.free() is None  # Nobody can say how much an object storage still takes.
 
@@ -646,7 +644,8 @@ def test_the_helper_has_moved_every_table(pc, web):
             assert {name for name in mine if mine[name] != other[name]} <= {"storage", "outputs", "lab_id"}
     kept = [entry for row in web.rows(fields) for entry in row["storage"].values()]
     assert len(kept) == 2 + 2 + 1 + 4 and all(entry["codec"] == "cyz" and entry["stored_bytes"] < entry["bytes"] for entry in kept)
-    assert run_key(web.one(workspaces, id=pc.wid)["lab_id"], pc.wid, pc.attempt, 0) in storage_names(web)
+    # The first file of the result is a ZIP, which is kept as it is.
+    assert {run_key(web.one(workspaces, id=pc.wid)["lab_id"], pc.wid, pc.attempt, number, packed=number > 0) for number in (0, 1)} <= {*storage_names(web)}
     assert not [path for path in Path(web.root).rglob("*") if path.is_file() and not path.name.startswith("cytellect.sqlite")]
 
 

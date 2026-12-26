@@ -3,23 +3,38 @@
 A file is asked for by the names that it has on a PC. The database says which object it is (`storage`, `outputs`). It is fetched when
 it is asked for, compared with the size and the SHA-256 that are recorded, and stays below the data folder, in `cache/`, until others
 need its room (cache.py). What several ask for at the same time is fetched once.
+
+What is written is packed (compression.py) and sent, and its row says so only when the storage has all of it: that of an image or a
+table is added after draft.publish(), and that of a finished job names its result after publish_run() (outputs.py).
 """
 
 import contextlib
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import partial
+from itertools import batched, chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import Column, Table, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import Settings
-from ..db import Store, attempts, fields, tables, workspaces
-from ..files import Draft, LocalFiles, StoredFileDamaged
+from ..db import Store, attempts, fields, jobs, meta, tables, uid, workspaces
+from ..files import (
+    Draft,
+    LocalFiles,
+    StorageError,
+    StoredFileDamaged,
+    delete_folder,
+    unanswered,
+)
 from ..stored_arrays import (
+    READER,
     arrays_of,
     original_of,
     rebuild_arrays,
@@ -27,14 +42,30 @@ from ..stored_arrays import (
     recorded_array,
 )
 from .cache import AT_ONCE, Cache, Work, give_memory_back
-from .compression import restore, unpacking
-from .objects import UUID, AnswerBroken, Objects, belongs
+from .compression import pack, restore, unpacked, unpacking
+from .objects import (
+    LINK_SECONDS,
+    UUID,
+    AnswerBroken,
+    ObjectExists,
+    Objects,
+    belongs,
+    incoming_key,
+    run_place,
+    table_key,
+    workspace_prefix,
+)
+from .outputs import declare, is_expired, is_zip, missing, object_headers, packed_files
 
 if TYPE_CHECKING:
     from fastapi import Response
 
 RESULT = re.compile(rf"labs/(?P<lab>{UUID.pattern})/(?P<workspace>{UUID.pattern})/runs/(?P<attempt>{UUID.pattern})")
 IMAGES = (fields,)  # The tables that hold images.
+# The tables whose rows name the objects of a workspace, those included that lie where the browser sent them (incoming/).
+STORED = tuple(table for table in meta.sorted_tables if "storage" in table.c)
+SENT_AT_ONCE = 8  # files
+LARGEST_ANSWER = 30 * 1024**2  # bytes with which an answer may say how long it is: Cloud Run ends one that says more than 32 MiB
 
 
 @dataclass(frozen=True)
@@ -62,14 +93,10 @@ class CloudFiles:
 
     def has(self, *parts: str) -> bool:
         """Whether the result has such a file. The storage is not asked."""
-        read, place = self._result(parts)
-        place(*parts[1:])
-        return self._entry(read(), "/".join(parts[1:])) is not None
+        return self._entry(*self._saved(parts)) is not None
 
     def record(self, *parts: str) -> dict[str, int | str]:
-        read, place = self._result(parts)
-        place(*parts[1:])
-        entry = self._recorded(read(), "/".join(parts[1:]))
+        entry = self._recorded(*self._saved(parts))
         return {"bytes": entry["bytes"], "sha256": entry["sha256"]}
 
     def folder(self, result_dir: str, names: Iterable[str]) -> Path:
@@ -113,22 +140,158 @@ class CloudFiles:
         """The storage has no end that it would tell. What a laboratory may keep is counted in the database."""
         return None
 
-    # What is written follows with K5-2. Until then nothing is left in a folder that ends with its container.
-
     def send(self, *parts: str, media_type: str, filename: str) -> "Response":
-        raise NotImplementedError("cloud_files_send")
+        """A saved file as an answer to a request. Not a ZIP, which may hold the originals of an experiment: a browser takes it from the
+        storage (link), and not through the memory of this container."""
+        from fastapi import HTTPException
+        from fastapi.responses import FileResponse
 
+        if is_zip(parts[-1]):
+            raise HTTPException(404, "artifact_not_found")
+        path = self.get(*parts)
+        found = path.stat()
+        answer = FileResponse(path, media_type=media_type, filename=filename, stat_result=found)
+        if found.st_size > LARGEST_ANSWER:
+            del answer.headers["content-length"]
+        return answer
+
+    def link(self, *parts: str) -> dict[str, Any]:
+        """An address from which a browser takes a saved file as it is kept, and when it ends (seconds since 1970)."""
+        entry, ends = self._recorded(*self._saved(parts)), int(time.time()) + LINK_SECONDS
+        return {"url": self._objects.url("GET", entry["key"]), "expires": ends}
+
+    def expired(self, result_dir: str) -> bool:
+        found = self._attempt(result_dir)
+        with self._store.read() as conn:
+            made = conn.execute(select(jobs.c.kind, attempts.c.created).join(jobs, jobs.c.id == attempts.c.job_id).where(
+                attempts.c.id == found["attempt"], attempts.c.workspace_id == found["workspace"])).one_or_none()
+            return made is not None and is_expired(made.kind, made.created, self._store.now(conn))
+
+    # --- what is written ---
+
+    @contextlib.contextmanager
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
-              received: Mapping[str, str] | None = None) -> AbstractContextManager[Draft]:
-        raise NotImplementedError("cloud_files_draft")
+              received: Mapping[str, str] | None = None) -> Iterator[Draft]:
+        """A folder of this container for the files of a new image or table. publish() sends them; after keep() they are in the cache.
+        `received` says in which objects the originals of an image have come already (incoming/): they stay there until a container
+        packs them, and nothing is sent. However the block ends, nothing is deleted from the storage. What no row names is swept up
+        later, and the files of a row that may be saved are there."""
+        from fastapi import HTTPException
+
+        self._outside_a_transaction()
+        place = self._local._folder("cache", "workspaces", wid, kind, item)
+        with self._scratch() as folder:
+            try:
+                yield _Draft(folder, partial(self._publish, wid, kind, item, received), partial(self._take, place))
+            except Exception as error:
+                if not unanswered(error) and self._deleted(wid):
+                    raise HTTPException(404, "workspace_not_found") from None
+                raise
 
     def publish_run(self, job: Mapping, output: Path) -> str:
-        raise NotImplementedError("cloud_files_publish_run")
+        """Send the finished `output` of a job's attempt (its `lease`), and return the place to record (`result_dir`). Nobody sees
+        anything of it before that is recorded. `output` stays with whoever made it."""
+        self._outside_a_transaction()
+        with self._scratch() as folder:
+            ready = packed_files(job["kind"], job.get("stage"), output, folder)
+            with self._store.transaction() as conn:
+                outputs = declare(conn, self._store, job, job["lease"], [{"path": name, **record} for name, (_, record) in ready.items()])
+            self._send({name: path for name, (path, _) in ready.items()}, outputs)
+        return run_place(self._laboratory(job["workspace_id"]), job["workspace_id"], job["lease"])
 
     def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int:
-        raise NotImplementedError("cloud_files_delete_workspace")
+        """Delete all objects of a workspace, and return how many there were: before its rows, which say what lies under incoming/.
+        ValueError("objects_left") where the storage keeps some: then it is to be asked again. There is no `legacy` place here."""
+        self._outside_a_transaction()
+        here = [self._local._folder("cache", *names) for names in (("workspaces", wid), *(("runs", run) for run in runs))]
+        lab = self._laboratory(wid)
+        prefix, deleted, left = workspace_prefix(lab, wid), 0, 0
+        rows: list[Mapping[str, Mapping[str, Any]]] = []
+        with self._store.read() as conn:
+            for table in STORED:
+                rows += conn.execute(select(table.c.storage).where(
+                    table.c.workspace_id == wid, table.c.storage.is_not(None)).order_by(table.c.id)).scalars()
+        named = {entry["key"] for row in rows for entry in row.values()}
+        if not all(belongs(key, lab, wid) for key in named):
+            self._refuse(Row(wid, lab, {}))
+        sent = sorted(key for key in named if not key.startswith(prefix))
+        for some in batched(chain((key for key, _, _ in self._objects.list(prefix)), sent), 1000):
+            kept = len(self._objects.delete(some))
+            deleted, left = deleted + len(some) - kept, left + kept
+        for folder in here:
+            self._cache.forget(folder)
+        for run in runs:
+            delete_folder(self._local._folder("runs", run))
+        if left:
+            raise ValueError("objects_left")
+        return deleted
+
+    def _publish(self, wid: str, kind: str, item: str, received: Mapping[str, str] | None, folder: Path) -> dict[str, Any]:
+        """Send the files of a draft, and return what its row holds of them (`storage`)."""
+        self._outside_a_transaction()
+        lab, names = self._laboratory(wid), sorted(path.name for path in folder.iterdir())
+        if kind == "tables":
+            with self._scratch() as packed:
+                storage = {name: {"key": table_key(lab, wid, item, name), **pack(folder / name, packed / name)} for name in names}
+                self._send({name: packed / name for name in names}, storage)
+            return storage
+        # The arrays beside the originals are made again when they are asked for, by the reader that has made them now (stored_arrays.py).
+        originals = [name for name in names if name.endswith(".tif")]
+        if received is not None and (sorted(received) != originals or not all(belongs(key, lab, wid) for key in received.values())):
+            raise ValueError("received_files_mismatch")
+        keys = received or {name: incoming_key(lab, item, name) for name in originals}
+        storage = {name: {"key": keys[name], "reader": READER, **unpacked(folder / name)} for name in originals}
+        if received is None:
+            self._send({name: folder / name for name in originals}, storage)
+        return storage
+
+    def _send(self, files: Mapping[str, Path], storage: Mapping[str, Mapping[str, Any]]) -> None:
+        """Send files to the objects that `storage` says, and see that all of them have come."""
+        def put(name: str) -> None:
+            headers = object_headers(name)
+            with contextlib.suppress(ObjectExists):  # It has come before, and the answer was lost. Its size is compared below.
+                self._objects.put(storage[name]["key"], files[name], content_type=headers["content-type"],
+                                  disposition=headers.get("content-disposition"))
+
+        with ThreadPoolExecutor(SENT_AT_ONCE) as threads:
+            try:
+                for one in as_completed([threads.submit(put, name) for name in files]):
+                    one.result()
+            finally:
+                threads.shutdown(wait=False, cancel_futures=True)  # After a fault nothing more is begun.
+        if missing(self._objects, storage):
+            raise StorageError("output_missing")
+
+    def _take(self, place: Path, folder: Path) -> None:
+        """The files of a draft go into the cache: the screen asks for the image next. Its row is saved by now, so that a file which
+        cannot be moved is no fault of the request."""
+        with contextlib.suppress(OSError):
+            self._cache.take({place / path.name: path for path in folder.iterdir()})
+
+    @contextlib.contextmanager
+    def _scratch(self) -> Iterator[Path]:
+        """A folder of this container that is gone after the block."""
+        folder = self._local.work("tmp", f"files-{uid()}")
+        folder.mkdir(parents=True)
+        try:
+            yield folder
+        finally:
+            delete_folder(folder)
 
     # --- what the database says ---
+
+    def _laboratory(self, wid: str) -> str:
+        """Whose the workspace is. Without one, or without a row, no name of an object can be made (objects.py)."""
+        row = self._store.one(workspaces, id=wid)
+        return "" if row is None else row["lab_id"] or ""
+
+    def _deleted(self, wid: str) -> bool:
+        """Whether the workspace is known to be gone."""
+        from fastapi import HTTPException
+
+        with contextlib.suppress(HTTPException, SQLAlchemyError):
+            return not self._store.workspace_is_live(self._store.one(workspaces, id=wid))
+        return False
 
     def _outside_a_transaction(self) -> None:
         if self._store.writing():
@@ -139,11 +302,17 @@ class CloudFiles:
         self._outside_a_transaction()
         return self._local._path("cache", *parts)
 
-    def _result(self, parts: Sequence[str]) -> tuple[Callable[[], Row | None], Callable[..., Path]]:
-        """How the row of a result is read, and where its files lie in the cache."""
-        found = RESULT.fullmatch(parts[0]) if parts else None
+    def _attempt(self, result_dir: str) -> re.Match[str]:
+        """The numbers in the place of a result."""
+        self._outside_a_transaction()
+        found = RESULT.fullmatch(result_dir)
         if found is None:
             raise ValueError("invalid_storage_path")
+        return found
+
+    def _result(self, parts: Sequence[str]) -> tuple[Callable[[], Row | None], Callable[..., Path]]:
+        """How the row of a result is read, and where its files lie in the cache."""
+        found = self._attempt(parts[0] if parts else "")
 
         def read() -> Row | None:
             row = self._row(attempts, attempts.c.outputs, found["attempt"], found["workspace"])
@@ -152,6 +321,12 @@ class CloudFiles:
             return row
 
         return read, partial(self._place, "runs", found["attempt"], "output")
+
+    def _saved(self, parts: Sequence[str]) -> tuple[Row | None, str]:
+        """The row of a result, and the name of a file in it, which leads nowhere else."""
+        read, place = self._result(parts)
+        place(*parts[1:])
+        return read(), "/".join(parts[1:])
 
     def _image(self, wid: str, fid: str) -> Row | None:
         return next(filter(None, (self._row(table, table.c.storage, fid, wid, table.c.image_info) for table in IMAGES)), None)
@@ -224,6 +399,21 @@ class CloudFiles:
             except (StoredFileDamaged, AnswerBroken):
                 if last:
                     raise
+
+
+class _Draft(Draft):
+    """`send` gives what the row holds of the files in the folder, and `take` has them once the row is saved."""
+
+    def __init__(self, folder: Path, send: Callable[[Path], dict[str, Any]], take: Callable[[Path], None]):
+        super().__init__(folder)
+        self._send, self._take = send, take
+
+    def publish(self) -> dict[str, Any]:
+        return self._send(self.folder)
+
+    def keep(self) -> None:
+        super().keep()
+        self._take(self.folder)
 
 
 def connect_files(store: Store, settings: Settings) -> None:
