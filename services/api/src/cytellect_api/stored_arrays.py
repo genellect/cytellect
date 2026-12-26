@@ -2,8 +2,8 @@
 (docs/drafts/cloud-migration/contracts.md, section 5.1). A PC keeps them all.
 
 An image that was registered from TIFF files has arrays with the values of these files (`channel-<id>.npy`, `labels.npy`). The Web
-service keeps the files, and makes an array again when it is asked for: with the functions that read the image when it was
-registered, and only as the file whose hash was recorded then.
+service keeps the files, and makes an array again when it is asked for: with the reader that read the image when it was registered
+(READERS), and only as the file whose hash was recorded then.
 
 The planes of an import were taken out of files of any form (docs/generic-regions.md, "Imports"). They are kept, and none is made
 again. Another version of a reader may read a file otherwise, and the planes on which the outlines of a stack are detected are in
@@ -12,13 +12,13 @@ them all, and there is no highest number of colours or of pixels.
 """
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from .files import StoredFileDamaged
+from .files import ReaderChanged
 from .region_inputs import RegionReadError, read_label_tiff, read_region_channel
 from .region_ome import read_region_ome_channels
 
@@ -61,27 +61,39 @@ def recorded_array(info: Mapping[str, Any], name: str) -> dict[str, Any]:
     return dict(info["labels_array"] if name == LABELS else info["channel_arrays"][_colour(name)])
 
 
-def rebuild_array(info: Mapping[str, Any], name: str, original: Path, target: Path) -> None:
-    """Write `target`, an array of an image, from its original. StoredFileDamaged when that does not give the file that was
-    recorded, and then, as after any other error, there is no `target`."""
+def _read(info: Mapping[str, Any], name: str, original: Path) -> np.ndarray:
+    if name == LABELS:
+        return read_label_tiff(original, info["shape"])
+    if "ome" in info["inputs"]:
+        return read_region_ome_channels(original)[0][_place(info, _colour(name))]
+    return read_region_channel(original, info.get("input_mode", "native"))
+
+
+# The readers that have read the images of the Web service, by the number that is recorded with their originals (`reader`,
+# contracts.md, section 5.1). What a number stands for never changes, or those images could not be opened any more. A reader that
+# gives other values for any file, or that refuses one that the last one here has read, gets the next number, and the last one stays.
+READERS: dict[int | None, Callable[[Mapping[str, Any], str, Path], np.ndarray]] = {1: _read}
+READER = 1  # of an image that is registered now
+
+
+def rebuild_array(info: Mapping[str, Any], name: str, original: Path, target: Path, reader: int | None) -> None:
+    """Write `target`, an array of an image, from its original, whose hash was compared when it was fetched. ReaderChanged when that
+    does not give the file that was recorded, and then, as after any other error, there is no `target`."""
+    if reader not in READERS:
+        raise ReaderChanged
     try:
-        if name == LABELS:
-            plane = read_label_tiff(original, info["shape"])
-        elif "ome" in info["inputs"]:
-            plane = read_region_ome_channels(original)[0][_place(info, _colour(name))]
-        else:
-            plane = read_region_channel(original, info.get("input_mode", "native"))
+        plane = READERS[reader](info, name, original)
     except (RegionReadError, ValueError) as refused:
         if isinstance(refused.__context__, (OSError, MemoryError)):  # These say nothing about the file.
             raise refused.__context__ from None
-        raise StoredFileDamaged from None
+        raise ReaderChanged from None
     try:
         with target.open("wb") as file:  # By its path, np.save would add an ending to the name.
             np.save(file, plane, allow_pickle=False)
         with target.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
         if {"sha256": digest, "bytes": target.stat().st_size} != recorded_array(info, name):
-            raise StoredFileDamaged
+            raise ReaderChanged
     except BaseException:
         target.unlink(missing_ok=True)
         raise

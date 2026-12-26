@@ -103,8 +103,8 @@ class CloudFiles:
                 return path
         # The original is fetched before the array takes its room. Else the array would hold what its original waits for.
         with self._needed(self._place("workspaces", wid, "fields", fid, original)):
-            source = self.field(wid, fid, original)
-            return self._kept(path, recorded_array(row.info, name)["bytes"], partial(rebuild_array, row.info, name, source))
+            source, reader = self.field(wid, fid, original), row.files[original].get("reader")
+            return self._kept(path, recorded_array(row.info, name)["bytes"], partial(rebuild_array, row.info, name, source, reader=reader))
 
     def field_has(self, wid: str, fid: str, name: str) -> bool:
         self._place("workspaces", wid, "fields", fid, name)

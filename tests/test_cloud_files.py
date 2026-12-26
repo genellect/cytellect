@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from cytellect_api import stored_arrays
 from cytellect_api.app import create_app
 from cytellect_api.cloud import files as window
 from cytellect_api.cloud.files import CloudFiles, connect_files
@@ -646,7 +647,7 @@ def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
     assert web.files.free() is None  # Nobody can say how much an object storage still takes.
 
 
-def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path):
+def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path, monkeypatch):
     """The same pictures as on a PC. What is wrong with the storage is not said to be wrong with the request."""
     moved(pc.store, tmp_path / "service", storage).engine.dispose()
     app = create_app(Settings(tmp_path / "service", app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40, **storage.settings))
@@ -669,6 +670,10 @@ def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path)
     storage.objects[key].data = storage.objects[key].data[:-1]
     damaged = picture(client, "with outlines", "dna")
     assert (damaged.status_code, damaged.json()) == (500, {"detail": "stored_file_damaged"})
+    # A version that cannot read an image any more as the one before it did does not say that the image is damaged.
+    monkeypatch.setattr(stored_arrays, "READERS", {2: stored_arrays.READERS[1]})
+    changed = picture(client, "two files", "dna")
+    assert (changed.status_code, changed.json()) == (500, {"detail": "image_reader_changed"})
 
 
 def test_the_helper_has_moved_every_table(pc, web):

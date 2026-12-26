@@ -630,6 +630,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | `upload_body_limit` | 送る内容が大きいため、受け付けられません。 |
 | 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：サービス全体の今月の枠」、`paused`「待機中：点検」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」 |
 | `stored_file_damaged` | 保存した画像か結果を読めませんでした。お問い合わせください。 |
+| `image_reader_changed`（K5-1） | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `cellpose_runtime_missing`、`cellpose_model_missing`、`_identity_mismatch`、`_integrity_failed`、`cellpose_gpu_unavailable`、`cellpose_remote_url_invalid`、`_rejected`、`_version_mismatch`、`_revoked`、`_quota_exceeded`、`_auth_required`、`fiji_not_configured`、`fiji_temporary_path_invalid`、`_too_long` | 検出を実行できませんでした。続く場合は、お問い合わせください。 |
 | `japanese_font_not_installed`、`sans_serif_font_not_installed` | 図を作成できませんでした。続く場合は、お問い合わせください。 |
 | `figure_font_glyphs_unavailable` | 選択した書体では図中の一部の文字を表示できません。図の言語とラベルを確認してください。 |
