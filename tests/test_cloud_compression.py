@@ -88,6 +88,13 @@ def test_a_file_of_any_length_comes_back_however_its_pieces_arrive(kept, back, l
         assert back(stored, record, size) == content
 
 
+def test_a_block_that_cannot_be_made_smaller_comes_back(kept, back):
+    """As those of a large JPEG: what is kept of it is longer than the block."""
+    noise = np.random.default_rng(1).bytes(BLOCK + 1000)
+    record, stored = kept(noise)
+    assert len(stored) > len(noise) and back(stored, record) == noise
+
+
 def test_the_bytes_of_a_value_are_packed_together(kept, tmp_path):
     """No rule by names has to know which files hold pixels, and of how many bytes: a TIFF can hold any of them."""
     plane = tifffile.imread(SIXTEEN)
