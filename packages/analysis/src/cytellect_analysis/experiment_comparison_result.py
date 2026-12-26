@@ -457,9 +457,10 @@ def _lines(found, p_value, request, units, compared, images, unit_ledger) -> lis
         lacking = {group: more for group, more in lacking.items() if group not in few}
     if lacking and reason != "one_group":
         lines.append({"code": "groups_not_tested", "conditions": list(lacking)})
+    flat = [row["group_a"] for row in found["untested"] if row["reason"] == "no_variation"]
     if reason == "no_variation":
-        lines.append({"code": "no_variation"})
-    elif flat := [row["group_a"] for row in found["untested"] if row["reason"] == "no_variation"]:
+        lines.append({"code": "no_variation", "conditions": [] if flat else found["flat"]})
+    elif flat:
         lines.append({"code": "no_variation", "conditions": flat})
     if aside := [unit for unit in units if (unit.group, unit.unit) not in compared]:
         lines.append({"code": "units_not_compared", "units": sorted({unit.unit for unit in aside}),

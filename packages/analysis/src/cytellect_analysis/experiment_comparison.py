@@ -409,11 +409,15 @@ def _pair(first: Sequence[Unit], second: Sequence[Unit], test: str) -> dict[str,
         return None
 
 
+def _flat(values: Sequence[float]) -> bool:
+    return max(values) - min(values) <= ROUNDING * max(map(abs, values))
+
+
 def _welch_anova(groups: Sequence[Sequence[float]]) -> dict[str, Any] | None:
     """Welch's analysis of variance (1951): all groups together, each with a spread of its own. None where one has none.
     Calculated here because the last digits of SciPy's depend on the processor."""
     centre, count = mean([value for own in groups for value in own]), len(groups)
-    if any(max(own) - min(own) <= ROUNDING * max(map(abs, own)) for own in groups):
+    if any(map(_flat, groups)):
         return None
     middles = [mean([value - centre for value in own]) for own in groups]
     weights = [len(own) * (len(own) - 1) / math.fsum((value - centre - middle) ** 2 for value in own) for own, middle in zip(groups, middles, strict=True)]
@@ -438,6 +442,7 @@ class _Tests:
         self.rows: list[dict[str, Any]] = []
         self.states: dict[tuple[str, str], str] = {}
         self.whole: dict[str, Any] | None = None
+        self.flat: list[str] = []  # the groups without any spread, where these alone leave no test of all groups
         self.whole_test: str | None = None
         self.whole_state: str | None = None
         # How the groups were compared: for every wanted difference, and for all of them together where they can be.
@@ -455,7 +460,7 @@ class _Tests:
         """The model of a comparison whose spread is that of three groups or more."""
         if self.method != "automatic" or own.why is not None or len(own.spread) < 3:
             return None
-        key = own.within, own.units  # the same values can be compared in both ways
+        key = own.within, own.units
         if key not in self._models:
             self._models[key] = AdditiveModel(own.units, own.spread, blocks=own.within)
         return self._models[key]
@@ -534,6 +539,8 @@ class _Tests:
                 if str(error) not in NO_SPREAD:
                     raise
         self.whole_state = self._enough(size, found is not None)
+        if test == "welch-anova" and self.whole_state == NO_VARIATION:
+            self.flat = [group for group, of in zip(core, numbers, strict=True) if _flat(of)]
         for group in core if size > 1 else ():
             self.counted[group].update(values[group])
             if self.whole_state is None:
@@ -551,7 +558,7 @@ def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Se
 
     ``comparisons`` and ``omnibus`` of the answer are the P values. A wanted difference without one is in ``withheld`` when
     its groups were mostly taken differently, in ``untested`` when they share too few experiments or their values are all
-    the same; ``left_out`` are the groups with too few values. ``changes`` holds every wanted difference over the values that
+    the same; ``flat``: the groups whose equal values alone leave no test of all; ``left_out``: those with too few values. ``changes`` holds every wanted difference over the values that
     it compares, ``shown`` the values of every group that count, ``joined`` the groups whose experiments join them in the
     figure, ``tested`` the values behind the P values, ``taken`` what is said about how the images were taken, ``from_two``
     whether two values would give more P values. All of it is in the order of the groups and the units."""
@@ -585,7 +592,7 @@ def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Se
     tested, compared_with = {group: [unit for unit in units if unit in tests.tested[group]] for group in groups if group in tests.tested}, {b for _, b in wanted}
     return {
         "kind": "paired" if joined else "independent", "test": tests.rows[0]["test"] if tests.rows else "none", "omnibus_test": tests.whole_test,
-        "comparisons": tests.rows, "omnibus": tests.whole, "omnibus_state": tests.whole_state, "reason": reason, "from_two": tests.from_two,
+        "comparisons": tests.rows, "omnibus": tests.whole, "omnibus_state": tests.whole_state, "flat": tests.flat, "reason": reason, "from_two": tests.from_two,
         "withheld": [{"group_a": a, "group_b": b, "reason": why} for (a, b), why in tests.states.items() if why not in (TOO_FEW, NO_VARIATION)],
         "untested": [{"group_a": a, "group_b": b, "reason": why, **({"needed": more} if (more := tests.needed[a, b]) else {})}
                      for (a, b), why in tests.states.items() if why == NO_VARIATION or why == TOO_FEW and min(counts[a], counts[b]) >= least],
