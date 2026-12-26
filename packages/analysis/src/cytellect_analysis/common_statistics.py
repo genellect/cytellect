@@ -73,6 +73,7 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
     ledger, unit_ledger, pairs, selected, observation_ledger, missing, counts = _design_ledger(
         snapshot, observations, report, request,
         control_fields=None if gate_record is None else gate_record["control_field_ids"],
+        gate_types_differ=bool((gate_record or {}).get("value_types_differ")),
         gate_kind="channel" if gate_record is not None and gate_record_key(gate_record) == "channel_gate" else "gfp")
     acquisition = None
     warnings: list[str] = []

@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from . import nuclear_features
+from .acquisition_record import types_differ, value_types
 from .descriptive_contracts import (
     DescriptiveResult,
     LegacySelection,
@@ -16,7 +17,13 @@ from .descriptive_contracts import (
     RegionSelection,
     parse_descriptive_request,
 )
-from .gfp_selection import finish_gated_description, gate_of, gate_record_keys, gate_source_observations
+from .gfp_selection import (
+    finish_gated_description,
+    gate_of,
+    gate_record_key,
+    gate_record_keys,
+    gate_source_observations,
+)
 from .region_contracts import DISPLAY_NAME
 from .region_measurement_v2 import require_region_metric
 from .region_policy import MEASUREMENT_POLICY, measurement_protocol
@@ -401,18 +408,24 @@ def describe_regions(report, field_snapshot, request, nuclear=None, features=Non
     observations, fields, unit, excluded = prepare_region_observations(report, field_snapshot, request.selection,
                                                                        features)
     if gate_of(request.selection) is None:
-        return _with_saturation(_finish(observations, fields, request, "region-2d", "regions", unit, excluded), report)
+        return _with_the_images(_finish(observations, fields, request, "region-2d", "regions", unit, excluded), report)
     observations, record = gate_source_observations(report, report.get("recipe"), field_snapshot, request.selection,
                                                     observations, excluded, nuclear=nuclear)
+    if record.get("value_types_differ") and not any(row["gate_selected"] and not row["excluded"] for row in observations):
+        raise ValueError(f"{gate_record_key(record)}_value_types_differ")
     result = _finish(observations, fields, request, "region-2d", "regions", unit, excluded, gate_record_keys(record))
-    return _with_saturation(finish_gated_description(result, record), report)
+    return _with_the_images(finish_gated_description(result, record), report)
 
 
-def _with_saturation(result, report):
-    """Say how many of the shown regions have saturated pixels, where any has or nobody can know."""
+def _with_the_images(result, report):
+    """Say whether the images of the shown regions hold different types of numbers, and how many of the regions have saturated pixels,
+    where any has or nobody can know."""
     if nuclear_features.reads_no_stain(result["metric"]):
         return result
-    counts = by_condition(result["plot_data"], report["field_tables"], result["spec"]["selection"]["channel_id"])
+    channel = result["spec"]["selection"]["channel_id"]
+    if types_differ(value_types(result["source_fields"], {row["field_id"] for row in result["plot_data"]}, channel)):
+        result["warnings"].append("acquisition_value_types_differ")
+    counts = by_condition(result["plot_data"], report["field_tables"], channel)
     if counts:
         result["selection"]["saturation"] = counts
         result["warnings"].extend(warnings_of(counts))

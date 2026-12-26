@@ -100,9 +100,9 @@ saved ones are put back.
 
 **Comparison.** Images of one comparison that hold different types of numbers can lie on different scales (an 8-bit export
 beside 16-bit originals). They are described with their means and runs, and the test is withheld
-(`acquisition_value_types_differ`), as for different exposures. So it is when one threshold decided in images of different
-types which nuclei are positive, as when the control fields hold 16 bits and the others fractions; a description says it
-(`gfp_gate_value_types_differ`, `channel_gate_value_types_differ`).
+(`acquisition_value_types_differ`), as for different exposures; a description of such images says the same. So it is when one
+threshold decided in images of different types which nuclei are positive, as when the control fields hold 16 bits and the others
+fractions (`gfp_gate_value_types_differ`, `channel_gate_value_types_differ`); where no nucleus is left for that, this is the reason.
 
 ### Saturated pixels (saturation/1.0.0)
 
@@ -150,7 +150,9 @@ below the cut hold more than a third as many pixels themselves, so that it does 
 regions was taken for one.
 
 **Limit.** An image that was calculated and saved again in 8 or 16 bits (deconvolved, divided by a flat field, stitched with
-blending, a sum that stays below 65,536) shows no limit any more, and says 0 %.
+blending, a sum that stays below 65,536) shows no limit any more, and says 0 %. A maximum filter does the opposite: it repeats the
+brightest pixel in those around it, which looks like a limit. With a radius of 2 pixels this was so in 58 of 93 public planes that
+have none; in most of them 21 pixels were taken for saturated ones.
 
 ### Limits that stay, and what happens at them
 

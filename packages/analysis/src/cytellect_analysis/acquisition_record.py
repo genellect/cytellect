@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, FiniteFloat
 
+from .older_results import said_now
 from .regions import Id, RegionModel
 
 VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
@@ -185,6 +186,18 @@ def acquisition_dates(snapshot: Mapping[str, Mapping[str, Any]]) -> dict[str, st
     """Each field's acquisition date: the one the researcher entered, else the one its file records."""
     return {fid: (field.get("metadata") or {}).get("acquisition_date") or record_of(field.get("image_info") or {}).get("acquired_on")
             for fid, field in snapshot.items()}
+
+
+def types_differ(types: Iterable[str]) -> bool:
+    """Whether images hold different types of numbers, such as 8 and 16 bits, or one of them fractions: their values can lie on
+    different scales."""
+    return said_now() and len(set(types)) > 1
+
+
+def value_types(fields: Iterable[Mapping[str, Any]], used: Collection[str], channel_id: str) -> set[str]:
+    """The types of the images of this channel in the measured fields that are used."""
+    return {provenance["dtype"] for field in fields if field["field_id"] in used
+            for provenance in field["channel_provenance"] if provenance["channel"]["channel_id"] == channel_id}
 
 
 def dates_disjoint(a: Iterable[str | None], b: Iterable[str | None]) -> bool:

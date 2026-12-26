@@ -23,7 +23,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any
 
-from .acquisition_record import acquisition_dates
+from .acquisition_record import acquisition_dates, types_differ
 from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter
 from .gfp_gate import (
     MINIMUM_CONTROL_NUCLEI,
@@ -44,7 +44,7 @@ SAFE_ERROR_CODES = frozenset({
     "gfp_gate_nuclear_source_unbound", "gfp_gate_nuclear_source_invalid", "gfp_gate_nuclear_identity_mismatch",
     "gfp_gate_channel_unknown", "gfp_gate_unknown_control_field", "gfp_gate_control_field_excluded",
     "gfp_gate_acquisition_date_required", "gfp_gate_intensity_not_measured",
-    "gfp_gate_condition_only_control_fields", "gfp_gate_unit_without_selected_nuclei",
+    "gfp_gate_condition_only_control_fields", "gfp_gate_unit_without_selected_nuclei", "gfp_gate_value_types_differ",
     "gfp_gate_unsupported_request", "gfp_gate_duplicate_control_field", "gfp_gate_preview_unsupported",
     "region_export_gfp_gate_unsupported",
 })
@@ -190,7 +190,7 @@ def mixed_value_types(nuclear, channel_id, groups):
     for fid, group in groups.items():
         types[group].update(item["dtype"] for item in nuclear["fields"][fid]["table"]["channel_provenance"]
                             if item["channel"]["channel_id"] == channel_id)
-    return {"value_types_differ": True} if any(len(found) > 1 for found in types.values()) else {}
+    return {"value_types_differ": True} if any(map(types_differ, types.values())) else {}
 
 
 def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), field_exclusions=(),

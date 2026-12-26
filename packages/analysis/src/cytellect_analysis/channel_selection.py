@@ -28,7 +28,7 @@ SAFE_ERROR_CODES = frozenset({f"channel_gate_{suffix}" for suffix in (
     "channel_identity_mismatch", "unknown_control_field", "control_field_excluded", "intensity_not_measured",
     "threshold_invalid", "control_percentile_invalid", "control_fields_invalid", "duplicate_control_field",
     "duplicate_field", "conflicting_filters", "unsupported_request", "preview_unsupported",
-    "condition_only_control_fields", "unit_without_selected_nuclei", "requires_nuclear_revision",
+    "condition_only_control_fields", "unit_without_selected_nuclei", "value_types_differ", "requires_nuclear_revision",
     "source_invalid", "acquisition_date_required", "too_few_nuclei", "uniform_distribution",
     "record_mismatch", "record_required",
 )})

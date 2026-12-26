@@ -9,7 +9,11 @@ import json
 
 import numpy as np
 import pytest
-from cytellect_analysis.common_statistics import analyze_region_association, analyze_region_comparison
+from cytellect_analysis.common_statistics import (
+    SAFE_ERROR_CODES,
+    analyze_region_association,
+    analyze_region_comparison,
+)
 from cytellect_analysis.common_statistics_contracts import RegionAssociationRequest, RegionComparisonRequestV2
 from cytellect_analysis.common_statistics_figures import render_common_statistics
 from cytellect_analysis.compartment_observations import describe_compartment_summary
@@ -209,8 +213,30 @@ def other_numbers(monkeypatch, fields, change):
     monkeypatch.setitem(globals(), "measure_regions", measured)
 
 
+def test_where_the_types_leave_no_nucleus_they_are_the_reason(monkeypatch):
+    """Images divided by 65,535 against controls of 16 bits: none of their nuclei can be above the threshold, whatever they hold."""
+    other_numbers(monkeypatch, MEASURED, lambda plane: (plane / 65535).astype(np.float32))
+    report, config = nuclear_fixture()
+    gated = {**DESCRIPTION, "selection": {**DESCRIPTION["selection"], "gfp_gate": gate()}}
+    for calculate in (lambda: analyze_region_comparison(report, config, request(filter_=gate())),
+                      lambda: describe_regions(report, config["field_snapshot"], parse_descriptive_request(gated))):
+        with pytest.raises(ValueError, match="^gfp_gate_value_types_differ$") as refused:
+            calculate()
+        assert str(refused.value) in SAFE_ERROR_CODES
+
+
+@pytest.mark.parametrize("left_out", [False, True])
+def test_a_description_says_that_its_images_hold_different_types_of_numbers(monkeypatch, left_out):
+    """Those of the fields that it shows."""
+    other_numbers(monkeypatch, ("b3",), lambda plane: (plane // 4).astype(np.uint8))
+    report, config = nuclear_fixture(exclusions=[{"field_id": "b3", "region_id": None, "region_set_id": "nuclei", "reason": "Blur"}] if left_out else ())
+    result = describe_regions(report, config["field_snapshot"], parse_descriptive_request(DESCRIPTION))
+    assert ("acquisition_value_types_differ" in result["warnings"]) != left_out
+
+
 @pytest.mark.parametrize("change,says", [
     (lambda plane: np.where(plane == 700, 65535, plane).astype(np.uint16), "selected_regions_have_saturated_pixels"),
+    (lambda plane: np.minimum(plane // 4, 254).astype(np.uint8), "acquisition_value_types_differ"),
 ])
 def test_a_description_that_was_saved_before_is_calculated_as_it_was(monkeypatch, change, says):
     """An export compares it with the calculation of today, which says more: the workspace of an older version has to stay exportable."""

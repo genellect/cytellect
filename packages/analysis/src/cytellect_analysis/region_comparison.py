@@ -9,7 +9,14 @@ from typing import Any
 import pandas as pd
 from scipy import stats
 
-from .acquisition_record import acquisition_dates, compare_settings, dates_disjoint, pixel_sizes
+from .acquisition_record import (
+    acquisition_dates,
+    compare_settings,
+    dates_disjoint,
+    pixel_sizes,
+    types_differ,
+    value_types,
+)
 from .descriptive import SAFE_ERROR_CODES as DESCRIPTIVE_ERRORS
 from .descriptive import _finite, prepare_region_observations
 from .nuclear_features import reads_no_stain, samples_space
@@ -53,9 +60,10 @@ def _source(report, config, request, features=None):
     return snapshot, observations, sources, unit, failed
 
 
-def _design_ledger(snapshot, observations, report, request, control_fields=None, gate_kind="gfp"):
+def _design_ledger(snapshot, observations, report, request, control_fields=None, gate_kind="gfp", gate_types_differ=False):
     """``control_fields`` is set only by a recorded nucleus filter; ``None`` keeps the
-    historical ledger exactly (no gate keys or statuses are added)."""
+    historical ledger exactly (no gate keys or statuses are added). ``gate_types_differ``: the
+    filter's threshold was applied to images with other types of numbers."""
     gated = control_fields is not None
     control_fields = set(control_fields or ())
     excluded = {row["field_id"]: row["reason"] for row in report.get("exclusions", [])
@@ -156,8 +164,8 @@ def _design_ledger(snapshot, observations, report, request, control_fields=None,
         record["status"] = "excluded" if explicitly_excluded else "selected" if record["selected_observations"] else "no_values"
         if record["status"] == "no_values":
             # An unexcluded unit without kept nuclei is undefined, never zero or dropped.
-            raise ValueError(f"{gate_kind}_gate_unit_without_selected_nuclei" if key in gate_emptied
-                             else "region_comparison_unit_without_values")
+            raise ValueError("region_comparison_unit_without_values" if key not in gate_emptied else
+                             f"{gate_kind}_gate_value_types_differ" if gate_types_differ else f"{gate_kind}_gate_unit_without_selected_nuclei")
     pair_ledger = []
     for pair, groups in sorted(pairs.items()):
         statuses = {record["status"] for record in groups.values()}
@@ -195,8 +203,7 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
     dates = acquisition_dates(fields)
     if not area:
         channel = request.selection.channel_id
-        if len({provenance["dtype"] for field in sources if field["field_id"] in used
-                for provenance in field["channel_provenance"] if provenance["channel"]["channel_id"] == channel}) > 1:
+        if types_differ(value_types(sources, used, channel)):
             withheld.append("acquisition_value_types_differ")
         settings = compare_settings(infos, [channel])
         if settings["state"] == "different":
