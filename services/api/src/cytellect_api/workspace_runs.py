@@ -391,9 +391,10 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
         nonlocal everywhere
         place = 0
         while True:
-            for step in steps[fid, target][place:]:
+            # Looked up again after each step: another search may have read on while this one waited.
+            while place < len(steps[fid, target]):
                 place += 1
-                yield step
+                yield steps[fid, target][place - 1]
             rid = next(unread, None) if everywhere is None or fid in everywhere else None
             if rid is None:
                 return
@@ -539,12 +540,10 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                     continue
                 found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
                 fields_of_run = {step["field_id"] for step in found["steps"]}
-                # Of an image that a newer run of this specification has, an older one has nothing to give, whatever became
-                # of the newer one: its result may be the adopted one.
-                if newer & fields_of_run:
-                    continue
+                # The newer run of an image may have been adopted. An older one of it counts only where it still could be.
+                selection = selection_at(conn, wid) if newer & fields_of_run else None
                 newer |= fields_of_run
-                if same_for_fields(found, None, assignments) is None:
+                if same_for_fields(found, selection, assignments) is None:
                     view = run_view(found, conn)
                     # An adopted run's results are the fields' own (`adopted-results`).
                     return view if view["state"] == "adopted" else with_results(view, conn)
