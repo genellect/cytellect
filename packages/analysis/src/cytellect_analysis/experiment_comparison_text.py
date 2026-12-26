@@ -6,10 +6,12 @@ differences with their size as it is read (``change``). It says what was done, n
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+import math
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from typing import Any
 
+from .experiment_comparison import NEAR
 from .figure_style import p_stars, p_text, signed
 from .group_comparison_contracts import metric_scale
 
@@ -30,7 +32,9 @@ PER_IMAGE = ("nucleus_count", "positive_count")
 # Saved unit labels that say nothing beside a difference.
 UNITLESS = frozenset({"", "dimensionless", "count", "log2 ratio", "fraction of evaluable nuclei"})
 # How the groups were taken: the reasons for which two are not compared.
-MOSTLY = ("storage_differs", "settings_differ", "pixel_sizes_differ")
+MOSTLY = {"storage_differs": "not all groups are stored with the same number of bits",
+          "settings_differ": "some groups were mostly imaged with other settings of the microscope than others",
+          "pixel_sizes_differ": "the images of some groups mostly have another size of a pixel, or show another area, than those of others"}
 NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 MOST_NAMES = 8
 
@@ -97,11 +101,17 @@ def _size(result: dict[str, Any], row: dict[str, Any], *, figure: bool = False) 
     return ("Δ = " if figure and kind == "plain" else "") + value + behind + interval
 
 
+def _against(row: dict[str, Any], first: float, second: float) -> bool:
+    """Whether two means stand the other way round than the difference of their groups, as far as this is written with a direction."""
+    kind, value = row["change"]["kind"], row["change"]["value"]
+    return ((first - second) * (1 if kind == "times" else value) < 0 and abs(first - second) > 1e-9 * max(abs(first), abs(second))
+            and not (kind == "percent" and _written(kind, value) == "0%"))
+
+
 def _turned(result: dict[str, Any], row: dict[str, Any]) -> bool:
-    """Whether the lines of two groups in the figure stand the other way round than their difference."""
+    """The same for the lines of two groups in the figure."""
     drawn = {own["condition"]: own["mean"] for own in result["means"]}
-    apart = drawn[row["group_a"]] - drawn[row["group_b"]]
-    return apart * (row["change"]["value"] - (row["change"]["kind"] == "times")) < 0 and abs(apart) > 1e-9 * max(map(abs, drawn.values()))
+    return _against(row, drawn[row["group_a"]], drawn[row["group_b"]])
 
 
 def headline(result: dict[str, Any], title: str) -> str | None:
@@ -164,7 +174,7 @@ def why_untested(result: dict[str, Any]) -> str:
         return simple[reason]
     single = [f"no group holds more than one {one}"] if "one_unit" in codes else _untested(result)
     flat = codes.get("no_variation", {}).get("conditions")
-    return "; and ".join([*single, *_how_taken(result, MOSTLY)]) or (
+    return "; and ".join([*single, *_how_taken(result, MOSTLY)]) or MOSTLY.get(reason) or (
         f"the values{f' of {_listed(flat)}' if flat else ', or the changes,'} are the same in every {one}" if reason == "no_variation"
         else f"fewer than {result['spec']['p_from']} {several} hold all groups")
 
@@ -177,18 +187,21 @@ def _pale(result: dict[str, Any]) -> list[str]:
     held, against = defaultdict[Any, set[str]](set), defaultdict[str, set[str]](set)
     for row in result["unit_summary"]:
         held[row["pair"]].add(row["condition"])
-    # Ranks of all groups are taken only where an experiment holds all of them.
-    whole = (result["omnibus"] or {}).get("conditions", () if result["changes"] else result["spec"]["conditions"]) if result["spec"]["method"] == "rank" else ()
+    whole: list[str] = (result["omnibus"] or {}).get("conditions", [])
+    sizes = Counter(row["condition"] for row in result["unit_summary"])
+    if result["method_settings"]["omnibus_untested"] in ("units_needed", "no_variation"):
+        # The values are those that this test would rest on, so that asking for P values from two moves no line.
+        whole = next((own for enough in (3, 2) if len(own := [group for group, count in sizes.items() if count >= enough]) > 2), [])
     for groups in [whole, *((row["group_a"], row["group_b"]) for row in result["changes"] if row["change"])]:
         for group in groups:
             against[group].update({*groups} - {group})
-    reasons = {False: f"no group that they are compared with has a value in the same {one}", True: f"the test of all groups uses the {several} that hold all of them"}
-    own = {beside: defaultdict[str, list[str]](list) for beside in reasons}
+    reasons = {False: f"no group that they are compared with has a value in the same {one}", True: f"{'the' if result['omnibus'] else 'a'} test of all groups uses only the {several} that hold all of them"}
+    drawn = {beside: defaultdict[str, list[str]](list) for beside in reasons}
     for row in result["unit_summary"]:
         if not row["compared"]:
-            own[bool(row["pair"] and held[row["pair"]] & against[row["condition"]])][row["condition"]].append(row["experimental_unit"])
+            drawn[bool(row["pair"] and held[row["pair"]] & against[row["condition"]])][row["condition"]].append(row["experimental_unit"])
     return [f"Drawn pale and not compared, because {reason}: " + "; ".join(f"{_listed(natural_order(units))} ({group})" for group in result["spec"]["conditions"]
-                                                                          if (units := own[beside].get(group))) for beside, reason in reasons.items() if own[beside]]
+                                                                          if (units := drawn[beside].get(group))) for beside, reason in reasons.items() if drawn[beside]]
 
 
 # ---- The tests ----
@@ -198,14 +211,29 @@ def _spreads(result: dict[str, Any]) -> set[tuple[str, ...]]:
     return {tuple(row["method_settings"]["residual_groups"]) for row in result["comparisons"] if row["test"].endswith("anova-t")}
 
 
+def _by_level(result: dict[str, Any]) -> bool:
+    """Whether every common spread is that of all groups within a factor of ten of both, and nothing else kept a group out."""
+    values = defaultdict[str, list[float]](list)
+    for unit in result["unit_summary"]:
+        values[unit["condition"]].append(unit["value"])
+    for row in result["comparisons"]:
+        levels, settings = (row["mean_a"], row["mean_b"]), row["method_settings"]
+        if row["test"].endswith("anova-t") and (settings["scale"] != "log" or any(
+                max(*levels, level) <= NEAR * min(*levels, level) for group, own in values.items()
+                if group not in settings["residual_groups"] for level in [math.fsum(own) / len(own)])):
+            return False
+    return True
+
+
 def _tests(result: dict[str, Any]) -> list[str]:
     """The names of the tests, whose spread they rest on, and the scale; with their differences, where there are several."""
     rows, everybody, spreads = result["comparisons"], {row["condition"] for row in result["means"]}, _spreads(result)
+    several = "the groups within a factor of ten of both" if _by_level(result) else "the groups comparable to both (named in Methods)"
     told: dict[str, list[str]] = defaultdict(list)
     for row in rows or [{**result["omnibus"], "test": result["spec"]["omnibus"], "group_a": "", "group_b": ""}]:
         settings = row["method_settings"]
         spread = {*settings.get("residual_groups", ())} if "anova" in row["test"] else set()
-        whose = "all groups" if spread == everybody else _listed(settings.get("residual_groups", [""])) if len(spreads) < 2 else "the groups within a factor of ten of both"
+        whose = "all groups" if spread == everybody else _listed(settings.get("residual_groups", [""])) if len(spreads) < 2 else several
         told[TESTS[row["test"]].format(units=words(result)[1]) + (f" with the common spread of {whose}," if spread else "")
              + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") else f" on {SCALES[settings['scale']]}")].append(_pair(row))
     return [*told] if len(told) == 1 else [f"{name} ({_listed(own)})" for name, own in told.items()]
@@ -230,7 +258,10 @@ def _overall(result: dict[str, Any]) -> list[str]:
 
 
 def _turns(result: dict[str, Any]) -> list[str]:
-    return [f"In the figure the means of {row['group_a']} and {row['group_b']} stand the other way round, because the two also have values in different {words(result)[1]}"
+    # Either already the plain means of the values compared do so, or those of other experiments do it.
+    return [f"In the figure the means of {row['group_a']} and {row['group_b']} stand the other way round, because "
+            + (f"the difference is calculated from {SCALES[row['method_settings']['scale']]}, and the lines are plain means" if not row["through"] and _against(row, row["mean_a"], row["mean_b"])
+               else f"the two also have values in different {words(result)[1]}")
             for row in result["comparisons"] if _turned(result, row)]
 
 
@@ -304,7 +335,7 @@ def acquisition_sentences(result: dict[str, Any]) -> list[str]:
     """How the images shown were taken, beside the reasons why something has no P value, and what the researcher left out."""
     codes = ("settings_differ_in_units", "settings_differ_in_part", "pixel_sizes_differ_in_part", "days_differ", "not_recorded")
     # Where nothing is tested for another reason, no sentence about the tests has said that groups were mostly taken differently.
-    unsaid = MOSTLY if result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
+    unsaid = tuple(MOSTLY) if result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
     sentences = [f"{_capital(clause)}." for clause in _how_taken(result, (*unsaid, *codes))]
     saturated, images = result["selection"].get("saturated_observations", 0), result["selection"].get("saturated_fields", 0)
     if saturated:

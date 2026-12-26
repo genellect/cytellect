@@ -390,7 +390,7 @@ def _together(figure: _Figure, least: int) -> tuple[dict[str, Any] | None, str |
     if figure.method == "automatic":
         if not model.flat:
             found = _omnibus("randomised-block ANOVA" if within else "one-way ANOVA", model.together(core), len(core) - 1, float(model.freedom),
-                             residual_groups=list(spread), blocks="experiments" if within else None)
+                             residual_groups=[group for group in spread if group in model.effects], blocks="experiments" if within else None)
     elif size > 1:
         try:
             found = _welch_anova(numbers) if test == "welch-anova" else friedman_common_blocks(numbers) if within else omnibus_common_units(numbers, test)

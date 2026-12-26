@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.formula.api as smf
+from comparison_rules import Rules
 from cytellect_analysis import experiment_comparison_text
 from cytellect_analysis.acquisition_record import imaged_area_way
 from cytellect_analysis.common_statistics import analyze_region_comparison
@@ -29,7 +30,7 @@ from cytellect_analysis.experiment_comparison import (
     near_zero,
     unit_value,
 )
-from cytellect_analysis.experiment_comparison_images import SETTINGS, Taken
+from cytellect_analysis.experiment_comparison_images import PIXELS, SETTINGS, STORAGE, Taken
 from cytellect_analysis.figure_images import representative_fields
 from pydantic import ValidationError
 from scipy import stats
@@ -950,7 +951,7 @@ def test_a_test_of_ranks_counts_the_experiments_that_it_uses(tmp_path):
     result = analyze_region_comparison(report, config, asked)
     assert result["omnibus"]["group_sizes"] == [3, 3, 3] == [row["experimental_units"] for row in result["counts"]]
     legend, methods, _ = pictured(result, tmp_path)
-    assert all("because the test of all groups uses the experiments that hold all of them: p3 and p4 (DMSO); p3 and p4 (A)" in text for text in (legend, methods))
+    assert all("because the test of all groups uses only the experiments that hold all of them: p3 and p4 (DMSO); p3 and p4 (A)" in text for text in (legend, methods))
 
 
 def test_why_an_experiment_is_not_part_of_the_test_is_true(tmp_path):
@@ -1162,3 +1163,81 @@ def test_a_group_counts_for_the_spread_with_two_experiments_that_hold_others():
     # As independent a group with one value says nothing about the spread.
     alone = compare({"a": [1, 2, 3.2], "b": [4, 5.5, 5], "c": [9], "d": [3, 4.4]}, False, "a")
     assert {tuple(row["method_settings"]["residual_groups"]) for row in alone["comparisons"]} == {("a", "b", "d")}
+
+
+# ---- Random experiments against the rules, worked out a second time (comparison_rules.py) ----
+
+def random_experiment(rng):
+    """Up to six groups in up to eight runs: with gaps, runs of their own for half of the groups or for single values, groups at
+    other heights, values at or below zero; and what the files record of one or two images of every value."""
+    names, count = [f"g{index}" for index in range(int(rng.integers(2, 7)))], int(rng.integers(1, 9))
+    keep, lone, halves = float(rng.choice([1, .9, .7, .5])), float(rng.choice([0, 0, 0, .2, 1])), rng.random() < .25
+    levels, days = 100 * np.exp(rng.normal(size=len(names)) * rng.choice([.2, .2, 1.5])), np.exp(rng.normal(size=count) * .5)
+    # The setting is that of all, of the run, of the group, of the value or of the image. Some images have no record.
+    kinds = {code: (int(rng.integers(5)), .1 * (rng.random() < .3)) for code, part in ((STORAGE, .1), (SETTINGS, .4), (PIXELS, .15)) if rng.random() < part}
+    drawn, units, images, ways = {}, [], {}, {code: {} for code in kinds}
+    for (place, name), run in itertools.product(enumerate(names), range(count)):
+        if rng.random() > keep or halves and (run >= count / 2) != place % 2:
+            continue
+        value = levels[place] * days[run] * np.exp(rng.normal() * .15) - (120 if rng.random() < .02 else 0)
+        units.append(Unit(name, f"{name}u{run}", float(value), None if rng.random() < lone else f"r{run}"))
+        images[name, units[-1].unit] = [f"{name}{run}{index}" for index in range(int(rng.integers(1, 3)))]
+        for (code, (by, without)), (index, image) in itertools.product(kinds.items(), enumerate(images[name, units[-1].unit])):
+            key = code, *[(), (run,), (name,), (name, run), (name, run, index)][by]
+            if rng.random() >= without:
+                ways[code][image] = drawn.setdefault(key, int(rng.integers(2)))
+    return names, units, images, {code: [way] for code, way in ways.items()}
+
+
+def test_random_experiments_are_compared_by_the_rules(monkeypatch):
+    """Which values are compared, how, on what scale and over whose spread; estimate, interval, P value, its adjustment, the test of
+    all groups and the values drawn full: for a thousand experiments, with least squares by numpy and tests by SciPy."""
+    monkeypatch.setattr(gc, "collect", lambda *_: 0)  # statsmodels empties the memory at every adjustment
+    seen = Counter()
+    for number in range(1000):
+        rng = np.random.default_rng([20261226, number])
+        names, units, images, ways = random_experiment(rng)
+        method, least, scale = str(rng.choice(["automatic"] * 3 + ["separate-variance", "rank"])), int(rng.choice([3, 3, 2])), str(rng.choice(["log", "log", "plain"]))
+        pairs = [pair for pair in itertools.combinations(names[::-1], 2) if rng.random() < .7]
+        found = compare_units(units, names, contrasts=pairs, method=method, least=least, scale=scale, taken=Taken(images, ways))
+        rules = Rules(units, names, scale=scale, method=method, least=least, images=images, ways=ways)
+        right, where = rules.answer(pairs), (number, method, least, scale)
+        assert found["differences"].keys() == right.differences.keys(), where
+        for pair, own in right.differences.items():
+            got = found["differences"][pair]
+            assert (got.own.within, got.own.scale, got.own.through, got.own.why) == (own.within, own.scale, own.through, own.why), (where, pair)
+            assert {*got.own.first} == {*own.first} and {*got.own.second} == {*own.second}, (where, pair)
+            assert got.estimate is None if own.why else got.estimate == pytest.approx(own.estimate, rel=1e-8, abs=1e-10), (where, pair)
+            assert (got.row is not None) == (pair in right.given), (where, pair)
+            assert (got.state is None) == (pair in right.given) and (got.state != "units_needed" or got.needed == max(1, least - own.size)), (where, pair)
+            seen[own.why or ("through" if own.through else "within" if own.within else "independent")] += 1
+            if got.row is None:
+                continue
+            seen[own.test] += 1
+            assert (got.row["test"], got.row["n_a"], got.row["n_b"]) == (own.test, len(own.first), len(own.second)), (where, pair)
+            assert (got.row["p_value"], got.row["p_holm"]) == pytest.approx((own.p, own.holm), rel=1e-6, abs=1e-12), (where, pair)
+            if method != "rank":
+                assert [got.row[key] for key in ("statistic", "degrees_of_freedom", "ci_low", "ci_high")] == pytest.approx([own.statistic, own.freedom, own.low, own.high], rel=1e-6, abs=1e-9), (where, pair)
+                assert {*got.row["method_settings"]["residual_groups"]} == {*own.spread}, (where, pair)
+        assert (found["omnibus"] or {}).get("conditions") == right.together.groups, where
+        if right.together.groups:
+            seen[right.together.test] += 1
+            assert found["omnibus"]["method_settings"].get("residual_groups", []) == right.together.spread, where
+            key, value = ("statistic", right.together.statistic) if method == "rank" else ("p_value", right.together.p)
+            assert (found["omnibus_test"], found["omnibus"][key]) == (right.together.test, pytest.approx(value, rel=1e-6, abs=1e-12)), where
+        assert {group: {*own} for group, own in found["shown"].items()} == {group: {*own} for group, own in right.full.items()}, where
+        seen["near zero"] += bool(rules.zero)
+        seen["odd"] += bool(rules.odd)
+        # One more group never changes which values two others are compared with, and no group taken away does so for one that needs no third.
+        gone = str(rng.choice(names))
+        rest = compare_units([unit for unit in units if unit.group != gone], names, contrasts=pairs, method=method, least=least, scale=scale, taken=Taken(images, ways))["differences"]
+        for pair in rest.keys() & found["differences"].keys():
+            before, after = rest[pair].own, found["differences"][pair].own
+            if not before.through and not after.through and after.within == before.within:
+                assert (before.first, before.second, rest[pair].estimate) == (after.first, after.second, found["differences"][pair].estimate), (where, pair, gone)
+        # Two values asked for instead of three: more P values, and the same ones.
+        if least == 3:
+            two = compare_units(units, names, contrasts=pairs, method=method, least=2, scale=scale, taken=Taken(images, ways))["differences"]
+            assert all(two[pair].row and two[pair].row["p_value"] == own.row["p_value"] and two[pair].estimate == own.estimate for pair, own in found["differences"].items() if own.row), where
+    assert all(seen[kind] > 9 for kind in ("within", "independent", "through", STORAGE, SETTINGS, PIXELS, "paired-t", "welch-t", "block-anova-t", "anova-t", "wilcoxon", "mann-whitney-u",
+                                           "block-anova", "anova", "kruskal-wallis", "friedman", "welch-anova", "near zero", "odd")), seen
