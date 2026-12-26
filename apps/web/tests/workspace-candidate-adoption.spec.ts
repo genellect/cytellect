@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
@@ -25,6 +26,7 @@ async function candidateWorkspace(context:BrowserContext,page:Page,failed=false)
     steps:[step("f1","c-f1"),step("f2","c-f2"),...(failed?[step("f3","","failed")]:[])]}};
   const started:Array<Record<string,unknown>>=[],accepted:string[]=[],unexpected:string[]=[];
   const revisions=()=>Object.values(runs).flatMap(run=>run.steps.filter(value=>value.revision_id).map(value=>({id:value.revision_id!,state:"succeeded",created:run.created,config:{recipe,field_ids:[value.field_id],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}})));
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
     const req=route.request(),path=new URL(req.url()).pathname,method=req.method();

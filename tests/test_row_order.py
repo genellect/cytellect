@@ -158,22 +158,20 @@ def test_images_that_an_older_version_registered_come_last(tmp_path):
 # what becomes of the rows.
 ANY_ORDER = {
     "analysis_spec.py save_spec": ["a set"],
-    "app.py synthetic": ["whether one is a region image"],
-    "app.py save_field": ["whether one is a region image"],
     "channel_assignments.py save_assignments": ["sets"],
     "db.py claim": ["each is written by itself", "their number"],
     "db.py direct_jobs_waiting": ["their number"],
+    "db.py rows_by_id": ["put in the order they were asked for"],
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
     "outcomes.py _missing": ["each is written by itself"],
     "region_cohorts.py assemble": ["a set"],
-    "region_ome.py enter_calibration": ["a dictionary", "a dictionary"],
-    "region_ome.py save_ome": ["whether one is not a region image"],
-    "regions.py save_region_field": ["whether one is not a region image"],
+    "regions.py holds_other_workflow": ["all images of a workspace are of one kind"],
     "workspace_runs.py run_view": ["each belongs to its own step"],
     "workspace_runs.py advance_workspace_runs": ["sets"],
     "workspace_runs.py start_run": ["a set"],
     "workspace_selection.py save_selection": ["a set"],
+    "workspace_selection.py selection_at": ["whether an image has one alone, or the active one"],
     "build.py example_discussion": ["whether it is the one that is stored"],
     "main.py purge_workspace": ["whether there is one", "folders, each deleted by itself", "a set", "a set"],
     "main.py _returned_after_purge": ["a set", "a set"],
@@ -258,6 +256,15 @@ def test_store_one_is_asked_by_a_key():
                 assert any(key <= names for key in key_of(getattr(db, table))), f"{path.name}:{node.lineno}"
                 asked += 1
     assert asked > 50
+
+
+def test_no_statement_looks_inside_a_document_with_a_researchers_text():
+    """PostgreSQL ends one that does as soon as any text of the document holds a NUL character."""
+    looks = [path.name for path in sorted((ROOT / "services").rglob("*.py")) for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+             if isinstance(node, ast.Attribute) and node.attr in (
+                 "as_string", "as_integer", "as_float", "as_numeric", "as_boolean", "as_json", "op", "json_extract", "json_extract_path_text")]
+    # An outcome holds IDs, codes and numbers alone.
+    assert looks == ["outcomes.py"]
 
 
 def test_the_check_finds_a_read_without_an_order(tmp_path):

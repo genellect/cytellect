@@ -17,7 +17,10 @@ from cytellect_analysis.region_comparison_figures import render_region_compariso
 from cytellect_analysis.statistical_methods import saved_methods_template
 from cytellect_api.db import jobs, revisions
 from cytellect_api.figure_render import validated_plot
+from cytellect_api.observations import write_result
 from cytellect_api.storage import read_json, write_json
+
+from .kept_files import keep_file, share_unchanged
 
 
 def drawn_version(store, job, source, result):
@@ -64,7 +67,8 @@ def run_figure_render(store, job, output):
     manifest["source_files"] = list(dict.fromkeys([*manifest["source_files"], *[f"figure.{suffix}" for suffix in manifest.get("formats", []) if suffix in ("svg", "pdf", "png")]]))
     result["figure"] = manifest
     result["source_job_id"] = source["id"]
-    write_json(output / "result.json", result)
+    write_result(output, result)
+    share_unchanged(store.files, source["result_dir"], output)
     if manifest.get("status", "ready") == "ready":
         names = manifest["source_files"]
         if any(Path(name).name != name or not (output / name).is_file() for name in names):
@@ -140,7 +144,7 @@ def run_publication_package(store, job, output):
     original = files.get(analysis["result_dir"], "analysis.zip")
     drawn = {name: files.get(figure["result_dir"], name) for name in names}
     output.mkdir(parents=True, exist_ok=True)
-    write_json(output / "figure-result.json", result)
+    keep_file(files.get(figure["result_dir"], "result.json"), output / "figure-result.json")
     receipt = {"version": "1.0.0", "revision_id": job["revision_id"],
                "figure_job_id": figure["id"], "analysis_job_id": analysis["id"],
                "files": {"analysis.zip": sha256(original), "figure-result.json": sha256(output / "figure-result.json"),

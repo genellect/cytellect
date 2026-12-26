@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {appAlerts} from "./app-alerts";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
@@ -40,6 +41,7 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     estimates:{protocol:"comparison-estimates/1.0.0",direction:"treatment_minus_control",control:"対照",treatment:"処理",design:"independent",test:"welch-t",metric,scale:"difference",n_control:3,n_treatment:3,n_pairs:null,
       difference:interval(10),ratio:interval(1.1),groups:[{condition:"対照",n:3,mean:100,sd:5,ci_low:90,ci_high:110,unavailable_reason:null},{condition:"処理",n:3,mean:110,sd:5,ci_low:100,ci_high:120,unavailable_reason:null}],runs:[]}}});
   const saved=options.saved?[comparison("saved-area","area_px",null,2),comparison("saved-mean","mean","c2",3)]:[];
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
@@ -186,6 +188,26 @@ test("the table beside one image names what it lists, its stain and the field of
   expect(fixture.unexpected).toEqual([]);
 });
 
+test("the table of a field whose values are being read, or could not be, does not say that there are none",async({page,context})=>{
+  const fixture=await imageWorkspace(context,page);
+  await page.goto("/workspace?id=w");
+  const side=page.locator("[class*=sideMeasurements]"),open=(name:string)=>page.getByRole("complementary",{name:"視野一覧",exact:true}).getByRole("button",{name}).click();
+  await side.getByRole("button",{name:"このチャンネル",exact:true}).click();
+  await expect(side.locator("tbody tr").first()).toContainText("111");
+  let fail:()=>void=()=>undefined,lost=true;const held=new Promise<void>(resolve=>{fail=resolve;});
+  await page.route("**/v1/revisions/r2/region-result?*",async route=>{if(!lost)return route.fallback();await held;return route.abort();});
+  await open("視野 2");
+  await expect(side.getByText("読み込み中…",{exact:true})).toBeVisible();
+  fail();
+  await expect(side.getByText("測定値を読み込めません。",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"この視野を除外",exact:true})).toBeVisible();
+  // The field is read again when it is opened again, and nothing is left of the failure.
+  lost=false;await open("視野 1");await open("視野 2");
+  await expect(side.locator("tbody tr").first()).toContainText("211");
+  await expect(page.getByRole("button",{name:"この視野を除外",exact:true})).toHaveCount(0);
+  expect(fixture.unexpected).toEqual([]);
+});
+
 test("several stains open as a colour merge in their stain colours, and choosing one stain shows it alone",async({page,context})=>{
   const fixture=await imageWorkspace(context,page);
   await page.goto("/workspace?id=w");
@@ -312,6 +334,8 @@ test("a drop of image files adds them as the 画像 button does",async({page,con
   await page.goto("/workspace?id=w");
   const cards=page.locator("[class*=fieldCard]");
   await expect(cards).toHaveCount(2);
+  // A drop is refused until the workspace is read, as the button is until then.
+  await expect(page.getByRole("complementary",{name:"視野一覧"}).getByRole("button",{name:"画像",exact:true})).toBeEnabled();
   const transfer=await page.evaluateHandle(()=>{const value=new DataTransfer();// Two channels have different bytes: a file with the same bytes as another is a copy, not a field (#284 control A).
     ["A03_c1.tif","A03_c2.tif"].forEach((name,index)=>value.items.add(new File([new Uint8Array([1,2,3+index])],name,{type:"image/tiff"})));return value;});
   const main=page.locator("main");
@@ -459,6 +483,8 @@ test("a request held while only copies of registered images are added is sent: n
   // The list may already say that they are copies and offer nothing to add; the request then goes at once.
   await expect(list.getByRole("status").first()).toContainText("受け取り：2");
   await expect(list.getByText("読み込み中")).toHaveCount(0);
+  // 追加 waits until the first addition and its detection have ended.
+  await expect.poll(async()=>await add.isEnabled()||await list.getByText("同一内容").count()>0).toBe(true);
   if(await add.isEnabled())await add.click();
   await box.press("Enter");
   await expect.poll(()=>proposals.length).toBe(1);await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);

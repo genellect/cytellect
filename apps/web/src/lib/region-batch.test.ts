@@ -20,5 +20,5 @@ describe("explicit batch file mapping",()=>{
   expect(batchMetadata({...emptyBatchMetadata,condition:" Treatment A ",repeat_length:"0"})).toMatchObject({condition:"Treatment A",repeat_length:0,experimental_unit:null});
   expect(()=>batchMetadata({...emptyBatchMetadata,repeat_length:"NaN"})).toThrow();expect(()=>batchMetadata({...emptyBatchMetadata,repeat_length:"-1"})).toThrow();
  });
- it("rejects more than the workspace field ceiling",()=>{expect(mapBatchFiles([{id:"a",suffix:"",files:Array.from({length:101},(_,i)=>({name:`${i}.tif`}))}]).valid).toBe(false);});
+ it("maps as many fields as were chosen (I07)",()=>{const mapped=mapBatchFiles([{id:"a",suffix:"",files:Array.from({length:384},(_,i)=>({name:`${i}.tif`}))}]);expect(mapped.valid).toBe(true);expect(mapped.rows).toHaveLength(384);});
 });

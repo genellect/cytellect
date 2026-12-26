@@ -6,6 +6,7 @@ import pytest
 from cytellect_api.files import LocalFiles
 from cytellect_worker.main import process_one
 from cytellect_worker.regions import run_region_analysis
+from region_bundles import unpacked
 from scipy import stats
 from test_api_worker import HEADERS, authenticated
 from test_region_api import tiff_bytes
@@ -142,7 +143,7 @@ def test_gated_comparison_description_and_export_through_jobs(tmp_path, monkeypa
     from cytellect_api.db import jobs
     export_job = app.state.store.one(jobs, id=exported.json()["job_id"])
     assert export_job["state"] == "succeeded", export_job["error"]
-    verification = replay_region_bundle(app.state.store.safe_path(export_job["result_dir"], "bundle"),
+    verification = replay_region_bundle(unpacked(app.state.store.safe_path(export_job["result_dir"])),
         app.state.store.safe_path("workspaces", wid, "fields"), tmp_path / "replayed")
     assert verification["matched_saved_comparisons"] and verification["matched_saved_descriptions"]
     client.close()

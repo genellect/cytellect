@@ -29,11 +29,11 @@ describe("what the yardsticks read of the lists of images", () => {
 
   it("finds the images that were not registered", () => {
     const rows = [row("1", ["x_c1.tif", "x_c2.tif", "x_c3.tif", "x_c4.tif", "x_c5.tif"]), row("2", [], {state: "legacy"}), row("3", ["cells.tif"], {mask: true, code: "region_image_bit_depth_unsupported"})];
-    const outcome = {registered: [], rejected: [{entry: null, names: ["y.tif"], code: "ledger_full", stage: "inspect"}], skipped: [{name: "note.txt"}], held: [{names: ["z_c1.tif", "z_c1 (2).tif"]}], duplicates: [{id: "d", name: "w.tif", sameAs: "v"}]} as unknown as IntakeOutcome;
+    const outcome = {registered: [], rejected: [{entry: null, names: ["y.tif"], code: "field_upload_limit", stage: "inspect"}], skipped: [{name: "note.txt"}], held: [{names: ["z_c1.tif", "z_c1 (2).tif"]}], duplicates: [{id: "d", name: "w.tif", sameAs: "v"}]} as unknown as IntakeOutcome;
     const list = listIn(drawn(createElement(UnfinishedImports, {rows, outcome, disabled: false, onReplace: did, onCancel: did, onSeparate: did, onChoose: did, onGuide: did}))), found = list.refused.flatMap(refusedIn);
     expect(list.rows).toEqual([]);
     // Of five files of one image the screen names three.
     expect(found.map(({name}) => name)).toEqual(["x_c1.tif", "x_c2.tif", "x_c3.tif", null, null, null, "y.tif", "note.txt", "cells.tif", "z_c1.tif", "z_c1 (2).tif", "w.tif"]);
-    expect([...new Set(found.map(({why}) => why))]).toEqual(["チャンネル数の上限を超える画像", "登録未完了", "取り込みの記録の上限を超える画像", "画像ではないファイル", "マスクの候補 · 32-bit 整数ラベル", "要確認 · 同じ視野・チャンネルに 2 枚", "同一内容 · v"]);
+    expect([...new Set(found.map(({why}) => why))]).toEqual(["チャンネル数の上限を超える画像", "登録未完了", "容量の上限を超える画像", "画像ではないファイル", "マスクの候補 · 32-bit 整数ラベル", "要確認 · 同じ視野・チャンネルに 2 枚", "同一内容 · v"]);
   });
 });

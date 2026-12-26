@@ -5,9 +5,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,6 +25,12 @@ DEVELOPER_SERVICES = re.compile(
 def _without_developer_services(monkeypatch):
     for name in [name for name in os.environ if DEVELOPER_SERVICES.fullmatch(name)]:
         monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def _a_disk_with_room(monkeypatch):
+    """The tests do not depend on what is free on this computer; those of a full disk make one (test_capacity.py)."""
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(total=2**40, used=0, free=2**40))
 
 
 # Every other writer waits for an open write transaction, so it touches the database only (docs/architecture.md, Database

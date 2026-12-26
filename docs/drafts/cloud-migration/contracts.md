@@ -60,6 +60,7 @@
 | `CYTELLECT_CPU_CONTAINERS` / `CYTELLECT_GPU_CONTAINERS` | API、台を置く時 | `9` / `4` | 同時に動かす台の上限。GPU が `0` なら、GPU を使う検出を受け付けない |
 | `CYTELLECT_BUDGET_USD` | API | — | 用途ごとの月の枠（JSON：`{"production": …}`）。値は別紙 |
 | `CYTELLECT_LAB_LIMITS` | API | — | 段階 4 から。研究室ごとの枠の既定の値（JSON：`images_per_month`、`storage_bytes`、`concurrent_jobs`）。値は別紙 |
+| `CYTELLECT_MAX_UPLOAD_BYTES` | API | — | 既存。1 つの解析に置ける画像の合計（バイト）。なければ上限なし（F6）。研究室の容量は `CYTELLECT_LAB_LIMITS` で決める |
 | `CYTELLECT_WORKSPACE_RETENTION_MODE` | API、移行 | `ttl` | 既存。`production` では `manual`（消すまで残す）だけを受け付ける。`staging` では `ttl` だけ（§1.1）。移行が同じ値を DB に記録する（§3.3） |
 | `CYTELLECT_RETENTION_SECONDS` | API | `86400` | 既存。`ttl` の時に、最後に使ってから消すまでの秒数。`staging` では `2592000`（30 日） |
 | `CYTELLECT_TRASH_DAYS` | API、夜間 | `14` | 消した解析を戻せる日数。14 より小さい値は断る |
@@ -175,6 +176,7 @@ class Files(Protocol):
               received: Mapping[str, str] | None = None) -> ContextManager[Draft]: ...   # received は cloud だけ（送られた元画像の名前）
     def publish_run(self, job: Mapping, output: Path) -> str: ...  # result_dir に入れる値
     def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int: ...
+    def free(self) -> int | None: ...                              # あと何バイト置けるか。cloud は None（上限は W07-1）
 
 class Draft:
     folder: Path                          # 書いてよいフォルダー
@@ -299,7 +301,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ### 6.6 残すファイル
 
 - 後で読むファイルだけを残す。仕事の種類ごとの一覧は K5-2 の表が正本で、`api/cloud/outputs.py` に 1 つだけ置き、台と API の両方が使う。
-- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、展開したままの書き出し、`channel-<id>.npy`、`request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイル。
+- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、展開したままの書き出し（この 2 つは、F6 から PC 版でも残さない）、`channel-<id>.npy`、`request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイル。
 - 書き出し、論文用のまとめ、まとめてのダウンロードは、いつでも作り直せるので、14 日で期限切れにする。
 
 ### 6.7 GPU の工程
@@ -410,6 +412,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `upload_incomplete` | 409 | 届いていない画像があります。もう一度送ってください。 |
 | `upload_completed` | 409 | この画像は登録済みです。 |
 | `upload_body_limit` | 413 | 送る内容が大きいため、受け付けられません。 |
+| `disk_full` | 413、結果 | ディスクの空きが足りません。使わないファイルを削除して、もう一度実行してください。 |
 | `worker_interrupted` | 結果 | 解析が途中で止まりました。もう一度実行してください。 |
 | `job_time_limit` | 結果 | 解析が制限時間を超えました。 |
 | `region_exclusion_requires_ids_and_reason` | 422 | 除外する領域と理由を指定してください。 |
@@ -422,6 +425,8 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |
+
+`disk_full` は、ディスクに置く形だけの失敗（[要件](../../requirements.md#limits-that-stay-i07) I07）。`cloud` では `Files.free` が None を返すので起きない。
 
 ログインの失敗（`account_*`）と、メンバー、招待、Google のログインの失敗は、W09-1、W11、W29 に書いた。
 

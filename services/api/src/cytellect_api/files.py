@@ -55,6 +55,7 @@ class Files(Protocol):
     def table(self, wid: str, tid: str, name: str) -> Path: ...
     def work(self, *parts: str) -> Path: ...
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
+    def free(self) -> int | None: ...
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> AbstractContextManager[Draft]: ...
     def publish_run(self, job: Mapping, output: Path) -> str: ...
@@ -165,6 +166,15 @@ class LocalFiles:
         from fastapi.responses import FileResponse
 
         return FileResponse(self.get(*parts), media_type=media_type, filename=filename)
+
+    def free(self) -> int | None:
+        """The bytes this place still takes. None where it has no end of its own (a cloud store) or cannot say: some shared
+        folders give a size of 0."""
+        try:
+            disk = shutil.disk_usage(self._store.root)
+        except OSError:
+            return None
+        return disk.free if disk.total else None
 
     @contextmanager
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,

@@ -22,7 +22,7 @@ class ChannelGateFilter(StrictModel):
     keep: Literal["positive", "negative"]
     percentile: Annotated[FiniteFloat, Field(ge=50, lt=100)] = 99.0
     threshold: FiniteFloat | None = None
-    control_field_ids: Annotated[list[Id], Field(max_length=100)] = Field(default_factory=list)
+    control_field_ids: list[Id] = Field(default_factory=list)
     reference_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = Field(default=None, json_schema_extra=_optional_reference)
 
     @model_validator(mode="after")
@@ -44,7 +44,7 @@ class ChannelGateField(StrictModel):
 class ChannelGateRequest(StrictModel):
     """Classify saved nuclear measurements; this endpoint does not adopt or review them."""
     filter: ChannelGateFilter
-    fields: Annotated[list[ChannelGateField], Field(min_length=1, max_length=100)]
+    fields: Annotated[list[ChannelGateField], Field(min_length=1)]
 
     @model_validator(mode="after")
     def unique_fields(self):

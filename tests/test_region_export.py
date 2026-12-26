@@ -13,6 +13,7 @@ from cytellect_analysis.roi import import_roi_zip
 from cytellect_api.db import jobs, revisions
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker.regions import run_region_export
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_region_worker import execute, lose, setup_fields
 
@@ -56,7 +57,8 @@ def test_raw_opt_in_replays_same_measurements_from_tiffs(tmp_path):
     report = execute(store, settings, config)
     output = tmp_path / "export"
     build_region_bundle(output, **bundle_inputs(store, config, report), include_raw=True)
-    result = replay_region_bundle(output / "bundle", output / "bundle" / "raw", tmp_path / "replay")
+    bundle = unpacked(output)
+    result = replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")
     assert result == {"matched_saved_measurements": True, "matched_saved_descriptions": True,
                       "measured_fields_replayed": ["f1"], "unmeasured_fields_preserved_not_reassessed": []}
     assert read_json(tmp_path / "replay" / "measurements.json")["field_tables"] == report["field_tables"]
@@ -69,11 +71,12 @@ def test_diagnostic_export_and_replay_do_not_erase_or_reclassify_failed_fields(t
     output = tmp_path / "diagnostic"
     build_region_bundle(output, **bundle_inputs(store, config, report))
     replay = tmp_path / "replay"
-    result = replay_region_bundle(output / "bundle", store.safe_path("workspaces", "w", "fields"), replay)
+    bundle = unpacked(output)
+    result = replay_region_bundle(bundle, store.safe_path("workspaces", "w", "fields"), replay)
     assert result["matched_saved_measurements"]
     assert result["unmeasured_fields_preserved_not_reassessed"] == ["f2"]
     assert read_json(replay / "measurements.json")["field_failures"] == report["field_failures"]
-    assert (output / "bundle" / "masks" / "f2" / "labels.npy").exists()
+    assert (bundle / "masks" / "f2" / "labels.npy").exists()
 
 
 def test_replay_rejects_changed_originals_and_changed_bundle_members(tmp_path):
@@ -81,15 +84,16 @@ def test_replay_rejects_changed_originals_and_changed_bundle_members(tmp_path):
     report = execute(store, settings, config)
     output = tmp_path / "export"
     build_region_bundle(output, **bundle_inputs(store, config, report))
+    bundle = unpacked(output)
     source = store.safe_path("workspaces", "w", "fields", "f1", "ch0.tif")
     raw = source.read_bytes()
     source.write_bytes(raw + b"x")
     with pytest.raises(ValueError, match="region_replay_input_mismatch"):
-        replay_region_bundle(output / "bundle", store.safe_path("workspaces", "w", "fields"), tmp_path / "bad-raw")
+        replay_region_bundle(bundle, store.safe_path("workspaces", "w", "fields"), tmp_path / "bad-raw")
     source.write_bytes(raw)
-    (output / "bundle" / "regions.csv").write_text("tampered", encoding="utf-8")
+    (bundle / "regions.csv").write_text("tampered", encoding="utf-8")
     with pytest.raises(ValueError, match="region_bundle_file_hash_mismatch"):
-        replay_region_bundle(output / "bundle", store.safe_path("workspaces", "w", "fields"), tmp_path / "bad-bundle")
+        replay_region_bundle(bundle, store.safe_path("workspaces", "w", "fields"), tmp_path / "bad-bundle")
 
 
 def test_reviewed_description_is_recomputed_from_source_for_export_and_replay(tmp_path):
@@ -105,9 +109,10 @@ def test_reviewed_description_is_recomputed_from_source_for_export_and_replay(tm
     output = tmp_path / "export"
     build_region_bundle(output, **bundle_inputs(store, config, report), statistics_results=[result])
     replay = tmp_path / "replay"
-    verification = replay_region_bundle(output / "bundle", store.safe_path("workspaces", "w", "fields"), replay)
+    bundle = unpacked(output)
+    verification = replay_region_bundle(bundle, store.safe_path("workspaces", "w", "fields"), replay)
     assert verification["matched_saved_descriptions"]
-    source_result = read_json(output / "bundle" / "statistics" / "0" / "result.json")
+    source_result = read_json(bundle / "statistics" / "0" / "result.json")
     replayed = read_json(replay / "statistics" / "0" / "result.json")
     assert source_result["plot_data"] == replayed["plot_data"]
     assert replayed["counts"]["experimental_units"] is None

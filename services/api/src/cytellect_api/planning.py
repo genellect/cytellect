@@ -6,6 +6,8 @@ from cytellect_analysis.plan_adoption import SAFE_ERROR_CODES, resolve_plan
 from cytellect_analysis.planning import PlanInput, PlanSnapshot, snapshot_plan
 from fastapi import Depends, HTTPException
 
+from .request_body import Checked
+
 
 def inherit_plan_resolution(config, parent_config):
     resolution = deepcopy(parent_config.get("plan_resolution"))
@@ -43,5 +45,5 @@ def register_planning_routes(api, owner):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/plans/preview", response_model=PlanSnapshot)
-    def preview_plan(body: PlanInput, who: Owner):
+    def preview_plan(body: Checked[PlanInput], who: Owner):
         return snapshot_plan(body)

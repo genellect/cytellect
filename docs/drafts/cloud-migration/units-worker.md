@@ -375,9 +375,10 @@ class Objects:                                            # boto3 は作る時�
 | 数値の表 | `numerical_tables` の 1 行 | `table.json`、`input.csv` |
 | 図 | 元の統計の仕事、同じ設定で描いた最も新しい図の仕事、代表画像の版と `fields` | 2 つの `result.json`、代表画像の `labels.npy` と元画像 |
 | 論文用のまとめ | 図の仕事、書き出しの仕事 | 図の `result.json` と、それが指す図のファイル、`analysis.zip` |
-| 書き出し | 対象の版、終わった統計の仕事すべて、依存する核と核小体の版 | `measurements.json`、`provenance.json`、`labels.npy`、統計の `result.json` と `statistics_files()` の名前（K4-2）、依存する版の `measurements.json` と `labels.npy`。元画像を含める時は元画像 |
+| 書き出し | 対象の版、終わった統計の仕事すべて、依存する核と核小体の版 | `measurements.json`、`provenance.json`、`labels.npy`、統計の `result.json`、`result-summary.json`（F6。前の版の結果にはないので `absent`）と `statistics_files()` の名前（K4-2）、依存する版の `measurements.json` と `labels.npy`。元画像を含める時は元画像 |
 
 - 旧形式の版では、`<役割>.npy`、`masks.npz`、`synthetic-truth.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
+- 図の描き直しは、元の結果と同じになったファイルを、同じディスクの 1 つのファイルにまとめる（`worker/kept_files.py` の `share_unchanged`、F6）。台では元の結果が手元にないので、呼ばない。
 - ほかの解析の版を指す番号は、行を入れずに `absent` に入れる。ない行とないファイルも `absent` に入れ、台は、PC 版で見つからなかった時と同じように扱う。
 - `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_array`（K5-1）で作る。違えば `bundle_file_damaged`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
 - `run_bundle(root, work, session=None, cancel=None, memory_mb=4096) -> Ended(error, output, outcome, peak_rss_mb)`：手元の SQLite（`Store(root)`）の全部の行を消し、束の行を入れ、仕事を `running` にして、いまの `supervision.execute` を `extra={"bundle": …}` で呼ぶ。`cancel` が立ったら手元の仕事を `cancelled` にする（監視が 1 秒以内に子を止める）。`outcome` は、K2-1 の `outcomes.attempt_outcome(job, output)` の値。`workspaces` の行は、`deleted` を偽、`expires` を今から 1 日後に替えて入れる（クラウドの `expires` は作った時の 24 時間後のまま延びず、手元の `Store` は `ttl` なので、替えないと、1 日たった解析の仕事がすべて止まる）。設定は `Settings(root, fiji_executable=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""), job_timeout_seconds=work["run_seconds"], worker_memory_mb=memory_mb)` を手元で作り、AI の鍵などを渡さない。`memory_mb` は、K22 だけが 600 にする。

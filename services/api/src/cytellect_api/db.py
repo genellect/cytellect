@@ -380,6 +380,21 @@ def direct_jobs_waiting(conn):
     return sum(1 for (payload,) in live if run_step(payload) is None)
 
 
+# The most ids one statement names (SQLite takes 32,766 values in one statement, older builds 999).
+IDS_AT_ONCE = 500
+
+
+def rows_by_id(conn, table, ids, *columns) -> dict[str, dict]:
+    """The rows of `table` with these ids, by id and in the order of `ids`: all columns, or only the ones given (and the
+    id)."""
+    wanted, found = list(dict.fromkeys(ids)), {}
+    chosen = select(table) if not columns else select(table.c.id, *columns)
+    for start in range(0, len(wanted), IDS_AT_ONCE):
+        for row in conn.execute(chosen.where(table.c.id.in_(wanted[start:start + IDS_AT_ONCE]))).mappings():
+            found[row["id"]] = dict(row)
+    return {key: found[key] for key in wanted if key in found}
+
+
 def migrations():
     """The configuration of the one chain of migrations; `attributes["connection"]` takes the connection to run on."""
     from alembic.config import Config

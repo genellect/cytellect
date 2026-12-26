@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from contextlib import suppress
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
@@ -51,10 +52,13 @@ from cytellect_analysis.region_windows import region_windows
 from cytellect_analysis.regions import _array_hash
 from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.signal_engine import detect_positive_regions
+from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.mask_dependencies import can_rebind_compartment
+from cytellect_api.observations import saved_without_observations
 from cytellect_api.storage import read_json, write_json
 
+from .kept_files import keep_file
 from .provenance import software_identity
 
 REGION_FIELD_ERRORS = {
@@ -125,6 +129,24 @@ def _load_array(path: Path, record: RegionStoredFile) -> np.ndarray:
 
 def _file_record(path: Path) -> dict:
     return {"sha256": sha256(path), "bytes": path.stat().st_size}
+
+
+# What a detector leaves that says how the outlines were made: Cellpose's own labels and its receipt.
+ENGINE_RECORDS = frozenset({"cellpose-raw-labels.npy", "cellpose-anchor-labels.npy", "cellpose-signal-support-labels.npy",
+                            "cellpose-receipt.json"})
+
+
+def _drop_working_files(folder: Path) -> None:
+    """Removes the copies a detector worked on, once its outlines are saved. Nothing reads them again, and they take more
+    room than the image. One that another program holds stays."""
+    if not folder.is_dir():
+        return
+    for path in list(folder.iterdir()):
+        if path.name not in ENGINE_RECORDS and path.is_file():
+            with suppress(OSError):
+                path.unlink()
+    with suppress(OSError):
+        folder.rmdir()  # Unless something is left.
 
 
 def _initial_labels(original_file: Callable[[str], Path], image_info: RegionImageInfo, source: str) -> np.ndarray:
@@ -380,10 +402,11 @@ def run_region_analysis(store, settings, job, output):
                         raise ValueError("compartment_nuclear_mask_mismatch")
             destination = output / fid
             destination.mkdir()
+            kept: tuple[Path, dict] | None = None
             if old_mask is not None:
                 assert parent is not None
-                labels = _load_array(_stored(store.files.has, store.files.get, parent["result_dir"], fid, "labels.npy"),
-                                     RegionStoredFile.model_validate(old_mask["file"]))
+                kept = _stored(store.files.has, store.files.get, parent["result_dir"], fid, "labels.npy"), old_mask["file"]
+                labels = _load_array(kept[0], RegionStoredFile.model_validate(old_mask["file"]))
                 validate_label_array(labels)
                 if (list(labels.shape) != image_info.shape or old_mask["shape"] != image_info.shape
                         or old_mask["region_set_id"] != request.recipe.region_set_id
@@ -519,17 +542,24 @@ def run_region_analysis(store, settings, job, output):
                                                     edit.operation, edit.ids, edit.polygon)
                 else:
                     labels = apply_label_edit(labels, edit.operation, edit.ids, edit.polygon)
+                kept = None
                 mask_revision_id = revision["id"]
                 history.append({"revision_id": revision["id"], "operation": "edit",
                                 "edit": edit.model_dump(mode="json")})
             label_path = destination / "labels.npy"
-            np.save(label_path, np.asarray(labels, dtype=np.uint32), allow_pickle=False)
+            if kept is not None and labels.dtype == np.uint32:
+                keep_file(kept[0], label_path)
+                label_file = {"sha256": kept[1]["sha256"], "bytes": kept[1]["bytes"]}
+            else:
+                np.save(label_path, np.asarray(labels, dtype=np.uint32), allow_pickle=False)
+                label_file = _file_record(label_path)
             # Geometry survives background/measurement errors for recovery and review.
             field_masks[fid] = {
                 "mask_revision_id": mask_revision_id, "mask_sha256": _array_hash(labels, "<u4"),
                 "region_set_id": request.recipe.region_set_id, "source": request.recipe.source,
-                "shape": list(labels.shape), "file": _file_record(label_path),
+                "shape": list(labels.shape), "file": label_file,
             }
+            _drop_working_files(destination / "engine")
             excluded_objects = {item.region_id for item in request.exclusions
                                 if item.field_id == fid and item.region_id is not None}
             if not excluded_objects.issubset(set(np.unique(labels)) - {0}):
@@ -566,6 +596,8 @@ def run_region_analysis(store, settings, job, output):
             field_tables[fid] = table.model_dump(mode="json")
             outcomes[fid] = table.status
         except Exception as exc:
+            if ended_by_full_disk(store, exc):
+                raise  # Not this field's failure: the job ends as `disk_full`.
             error = str(exc) if str(exc) in REGION_FIELD_ERRORS else "region_field_analysis_failed"
             if detection_started:
                 provenance_fields[fid]["history"].append({
@@ -626,17 +658,18 @@ def run_region_export(store, job, output):
     records = store.rows(jobs, revision_id=revision["id"], kind="statistics", state="succeeded")
     provenance = read_json(files.get(revision["result_dir"], "provenance.json"))
     dependencies = collect_dependencies(store, revision, report, provenance)
-    statistics = [read_json(files.get(record["result_dir"], "result.json")) for record in records]
+    # Without their regions, which `build_region_bundle` reads one result at a time.
+    described = [saved_without_observations(files, record["result_dir"]) for record in records]
     statistics_roots = [(index, files.folder(record["result_dir"], statistics_files(result, config["field_ids"])))
-                        for index, (record, result) in enumerate(zip(records, statistics, strict=True))]
+                        for index, (record, result) in enumerate(zip(records, described, strict=True))]
     build_region_bundle(
         output, report=report, config={**config, "review_record": revision["review_record"] or {}},
         provenance=provenance,
         mask_files={fid: bundle_file(files.get, output, revision["result_dir"], fid, "labels.npy")
                     for fid in report["field_masks"]},
-        raw_files=raw, statistics_results=statistics, statistics_roots=statistics_roots, include_raw=include_raw,
-        dependencies=dependencies,
-        features=load_nuclear_features(store, revision, report, [result.get("spec") for result in statistics]),
+        raw_files=raw, statistics_results=(read_json(files.get(record["result_dir"], "result.json")) for record in records),
+        statistics_roots=statistics_roots, include_raw=include_raw, dependencies=dependencies,
+        features=load_nuclear_features(store, revision, report, [result.get("spec") for result in described]),
     )
     summary = {"files": ["analysis.zip", "methods.md"], "raw_included": include_raw, "revision_id": revision["id"]}
     write_json(output / "result.json", summary)

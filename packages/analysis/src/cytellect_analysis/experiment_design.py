@@ -100,7 +100,7 @@ class ExperimentDesign(RegionModel):
     groups: Annotated[list[ExperimentGroup], Field(min_length=1, max_length=2)]
     # Required before a pair comparison; drafts may leave it unset.
     control_group_id: Id | None = None
-    runs: Annotated[list[ExperimentRun], Field(max_length=50)] = Field(default_factory=list)
+    runs: list[ExperimentRun] = Field(default_factory=list)
     # The researcher's statement that runs were performed independently (E-05).
     independence_confirmed: bool = False
     # The researcher's statement that the acquisition and pixel settings are comparable between the groups: the
@@ -110,7 +110,7 @@ class ExperimentDesign(RegionModel):
     acquisition_confirmed: bool = Field(default=False, exclude_if=_not_stated)
     # Additive: omitted until chosen, so an earlier design keeps its bytes and its hash.
     run_preparation: RunPreparation | None = Field(default=None, exclude_if=_absent)
-    fields: Annotated[dict[Id, FieldAssignment], Field(max_length=100)] = Field(default_factory=dict)
+    fields: dict[Id, FieldAssignment] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def consistent(self):
@@ -180,14 +180,14 @@ class StratifiedExperimentDesign(RegionModel):
     layout: Literal["single", "pair"]
     groups: Annotated[list[ExperimentGroup], Field(min_length=1, max_length=2)]
     control_group_id: Id | None = None
-    runs: Annotated[list[ExperimentRun], Field(max_length=50)] = Field(default_factory=list)
+    runs: list[ExperimentRun] = Field(default_factory=list)
     independence_confirmed: bool = False
     acquisition_confirmed: bool = Field(default=False, exclude_if=_not_stated)
     run_preparation: RunPreparation | None = Field(default=None, exclude_if=_absent)
     factors: Annotated[list[StratumFactor], Field(min_length=1, max_length=3)]
     # Empty while the researcher is still declaring factors; no cohort can be made until a stratum exists.
     strata: Annotated[list[Stratum], Field(max_length=24)]
-    fields: Annotated[dict[Id, StratifiedFieldAssignment], Field(max_length=100)] = Field(default_factory=dict)
+    fields: dict[Id, StratifiedFieldAssignment] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def consistent(self):

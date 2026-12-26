@@ -1,7 +1,9 @@
 """Deterministic point placement for category plots (presentation only)."""
 from __future__ import annotations
 
+import math
 from collections import deque
+from heapq import heappop, heappush
 
 import numpy as np
 
@@ -22,48 +24,58 @@ def beeswarm(values, *, dx: float, dy: float, half_width: float) -> np.ndarray:
     if len(values) < 2 or dx <= 0 or dy <= 0:
         return offsets
     order = np.argsort(values, kind="stable")
-    # Points are placed in value order, so the placed values stay sorted and the neighbours of a
-    # point (those within one diameter below it) are a window that only moves upwards.
-    placed_y = np.empty(len(values))
-    placed_x = np.empty(len(values))
-    half = dx * .5
-    limit = 2 * len(values)  # the farthest offset tried, in half diameters
-    start = 0
-    for count, index in enumerate(order):
-        y = values[index]
-        while start < count and placed_y[start] < y - dy:
-            start += 1
-        px = placed_x[start:count]
-        rise = (y - placed_y[start:count]) ** 2 / dy ** 2
-        chosen = 0.0
-        if len(px):
-            # Each neighbour covers an interval of offsets; the half-diameter steps inside it are skipped
-            # at once (those at its very edge are left to the exact test below), which keeps the work
-            # per point proportional to its neighbours instead of their square.
-            reach = dx * np.sqrt(np.clip(1 - rise, 0, None))
-            first = np.ceil((px - reach) / half + 1e-6).astype(np.int64)
-            last = np.floor((px + reach) / half - 1e-6).astype(np.int64)
-            # Two steps past the farthest interval: the step at an interval's edge can still fail the
-            # exact test by rounding, the one after it cannot.
-            span = int(min(limit, max(int(np.abs(first).max()), int(np.abs(last).max())) + 2))
-            covered = first <= last
-            marks = np.zeros(2 * span + 2, dtype=np.int64)
-            np.add.at(marks, np.clip(first[covered], -span, span) + span, 1)
-            np.add.at(marks, np.clip(last[covered], -span, span) + span + 1, -1)
-            taken = np.cumsum(marks)[:-1] > 0
-            # Nearest the centre first: 0, +1, −1, +2, −2, … half diameters.
-            steps = np.zeros(2 * span + 1, dtype=np.int64)
-            steps[1::2] = np.arange(1, span + 1)
-            steps[2::2] = -np.arange(1, span + 1)
-            for step in steps[~taken[steps + span]]:
-                candidate = abs(int(step)) * dx * .5 * (1 if step > 0 else -1)
-                if np.all((candidate - px) ** 2 / dx ** 2 + rise >= 1):
-                    chosen = candidate
-                    break
-        offsets[index] = chosen
-        placed_y[count] = y
-        placed_x[count] = chosen
+    offsets[order] = _nearest_free(values[order].tolist(), float(dx), float(dy))
     return _narrow_dense_rows(values, offsets, dy=dy, half_width=half_width)
+
+
+def _nearest_free(ordered: list[float], dx: float, dy: float) -> list[float]:
+    """For each value, lowest first, the free offset closest to the centre: 0, +1, −1, +2, −2, … half diameters. An offset is
+    free where no point placed before lies within one diameter.
+
+    Only the point placed last at an offset, and at the two beside it on each side, can be that near. So each offset waits
+    until the value at which it can be free again, instead of being compared with every point of a dense row: a comparison
+    of a thousand images has 50,000 values in a group, most of them in a few rows. When that value comes it is still tested
+    exactly; the waiting only leaves out tests that would fail."""
+    dx_squared, dy_squared = dx ** 2, dy ** 2
+    # How far above a point its own offset is taken, and the ones a half and a whole diameter beside it (the last by rounding).
+    reach = (dy, dy * .75 ** .5, 0.0)
+    last: dict[int, float] = {}  # The value placed last at each step of half a diameter,
+    places: dict[int, float] = {}  # and the offset of that step.
+    free: list[int] = []  # Steps that may be free, by their distance from the centre (`rank`: 0, +1, −1, +2, …).
+    waiting: list[tuple[float, int]] = []  # The others, by the value from which they may be.
+    untried = 0
+    previous = -math.inf
+    chosen: list[float] = []
+    for y in ordered:
+        bottom = y - dy
+        early = dy * 1e-9 + 8 * math.ulp(abs(y) + dy)  # Released a little early: rounding never hides a free offset.
+        later = math.nextafter(y, math.inf)
+        while waiting and waiting[0][0] <= y:
+            heappush(free, heappop(waiting)[1])
+        while True:
+            if not free:
+                free.append(untried)
+                untried += 1
+            rank = heappop(free)
+            step = (rank + 1) // 2 if rank % 2 else -(rank // 2)
+            x = abs(step) * dx * .5 * (1 if step > 0 else -1)
+            until = None
+            for beside in (-2, -1, 0, 1, 2):
+                below = last.get(step + beside)
+                if below is None or below < bottom:
+                    continue
+                across, rise = x - places[step + beside], y - below
+                if across * across / dx_squared + rise * rise / dy_squared < 1:
+                    until = max(until or later, below + reach[abs(beside)] - early)
+            if until is None:
+                break
+            heappush(waiting, (until, rank))
+        # A point with none within one diameter below it stands at the centre.
+        offset = x if previous >= bottom else 0.0
+        last[step], places[step], previous = y, offset, y
+        heappush(waiting, (max(later, y + dy - early), rank))
+        chosen.append(offset)
+    return chosen
 
 
 def _narrow_dense_rows(values: np.ndarray, offsets: np.ndarray, *, dy: float, half_width: float) -> np.ndarray:

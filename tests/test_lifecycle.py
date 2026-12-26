@@ -278,10 +278,9 @@ def test_refused_samples_and_tables_leave_nothing_and_are_checked_in_the_same_or
     assert send() == (201, None)
     ids, used = saved()
     if kind == "synthetic":
-        assert send(max_fields=11, max_upload_bytes=1) == (413, "field_limit")
         named = client.post("/v1/workspaces", json={"title": "named channels"}, headers=HEADERS).json()["id"]
         assert make_field(client, named).status_code == 201
-        assert send(named, max_fields=1) == (409, "workflow_kind_mismatch")
+        assert send(named, max_upload_bytes=1) == (409, "workflow_kind_mismatch")
     assert send(max_upload_bytes=2 * used - 1) == (413, "workspace_limit")
     assert saved() == (ids, used)
     assert send(max_upload_bytes=2 * used) == (201, None)

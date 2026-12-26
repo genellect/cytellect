@@ -1,21 +1,30 @@
-"""Reject unauthorized/oversized uploads before multipart parsing or disk spooling."""
+"""Reject unauthorized/oversized uploads before multipart parsing or disk spooling, and any other body that grows too large."""
 from __future__ import annotations
 
 import asyncio
 import re
 import time
 
+from fastapi import HTTPException
 from starlette.formparsers import MultiPartException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .db import digest, fields, sessions, workspaces
+from .capacity import disk_is_full
+from .db import digest, sessions, workspaces
 
 # Matched as the router matches its paths, so that every path that reaches an upload passes here first.
 UPLOAD_ROUTE = re.compile(r"^/v1/workspaces/([^/]+)/(fields|region-fields|region-fields/ome|tables)$")
 # The intake inspection (#284 W4) names no workspace; it is authenticated and bounded like a field upload.
 INTAKE_ROUTE = "/v1/intake/inspect"
 INTAKE_PATH = re.compile(f"^{INTAKE_ROUTE}$")
+# The body of any other request is held in memory whole. The largest names every image of an experiment (requirement I07).
+BODY_LIMIT = 64 * 1024**2
+# The records (JSON objects) of such a body: a small one takes far more memory than its place in the body. An image has up to
+# six of them in one request.
+RECORD_LIMIT = 500_000
+# What a request without a session may send: an invitation.
+SIGNED_OUT_BODY_LIMIT = 64 * 1024
 
 
 class UploadGuardMiddleware:
@@ -27,23 +36,53 @@ class UploadGuardMiddleware:
     """
     def __init__(self, app, store, settings, *, concurrency=2,
                  field_body_limit=257 * 1024**2, table_body_limit=8 * 1024**2 + 65536,
-                 idle_timeout_seconds=30):
+                 idle_timeout_seconds=30, body_limit=BODY_LIMIT, record_limit=RECORD_LIMIT):
         self.app = app
         self.store = store
         self.settings = settings
         self.concurrency = concurrency
         self.field_limit = field_body_limit
         self.table_limit = table_body_limit
+        self.body_limit = body_limit
+        self.record_limit = record_limit
         self.idle_timeout = idle_timeout_seconds
         self.active = 0
         # Inspections (INTAKE_ROUTE) have their own slots: judging chosen files never refuses a registration.
         self.inspecting = 0
 
+    def session(self, request, now):
+        token = request.cookies.get(self.settings.cookie_name)
+        session = self.store.one(sessions, digest=digest(token)) if token else None
+        return session if session and not session["revoked"] and session["expires"] > now else None
+
+    def counted(self, scope, receive):
+        """`receive` of a request that is not an upload. FastAPI hands what it raises on as the answer."""
+        received, records, signed_in = 0, 0, False
+
+        async def count():
+            nonlocal received, records, signed_in
+            message = await receive()
+            body = message.get("body", b"")
+            received += len(body)
+            records += body.count(b"{")
+            if received > SIGNED_OUT_BODY_LIMIT and not signed_in:
+                if not self.session(Request(scope), time.time()):
+                    raise HTTPException(401, "session_required")
+                signed_in = True
+            if received > self.body_limit or records > self.record_limit:
+                raise HTTPException(413, "request_body_limit")
+            return message
+
+        return count
+
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
         route = UPLOAD_ROUTE.match(path)
-        if scope["type"] != "http" or scope.get("method") != "POST" or (route is None and not INTAKE_PATH.match(path)):
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
+        if scope.get("method") != "POST" or (route is None and not INTAKE_PATH.match(path)):
+            await self.app(scope, self.counted(scope, receive), send)
             return
 
         async def reject(status, code):
@@ -51,10 +90,9 @@ class UploadGuardMiddleware:
                                headers={"Cache-Control": "no-store"})(scope, receive, send)
 
         request = Request(scope)
-        token = request.cookies.get(self.settings.cookie_name)
-        session = self.store.one(sessions, digest=digest(token)) if token else None
         now = time.time()
-        if not session or session["revoked"] or session["expires"] <= now:
+        session = self.session(request, now)
+        if not session:
             await reject(401, "session_required")
             return
         if route is None:
@@ -73,19 +111,20 @@ class UploadGuardMiddleware:
                 await reject(403, "demo_uploads_disabled")
                 return
             # Generic uploads carry their retry key inside the multipart JSON. A
-            # full workspace must still reach its atomic key/fingerprint lookup;
+            # full workspace or disk must still reach its atomic key/fingerprint lookup;
             # otherwise a lost success response cannot be recovered at quota.
             retryable = kind in ("region-fields", "region-fields/ome")
-            if not retryable and kind != "tables" and len(self.store.rows(fields, workspace_id=wid)) >= self.settings.max_fields:
-                await reject(413, "workspace_limit")
-                return
-            remaining = self.settings.max_upload_bytes - workspace["bytes"]
-            if not retryable and remaining <= 0:
-                await reject(413, "workspace_limit")
-                return
-            limit = self.field_limit if retryable else min(
-                self.table_limit if kind == "tables" else self.field_limit, remaining + 1024**2,
-            )
+            limit = self.table_limit if kind == "tables" else self.field_limit
+            if not retryable:
+                if self.settings.max_upload_bytes is not None:
+                    remaining = self.settings.max_upload_bytes - workspace["bytes"]
+                    if remaining <= 0:
+                        await reject(413, "workspace_limit")
+                        return
+                    limit = min(limit, remaining + 1024**2)
+                if disk_is_full(self.store):
+                    await reject(413, "disk_full")
+                    return
         if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):
             await reject(415, "multipart_required")
             return

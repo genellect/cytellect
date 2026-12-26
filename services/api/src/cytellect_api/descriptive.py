@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException
 from .analysis_spec import require_preview_strata, require_source_strata
 from .channel_gates import require_gate_source
 from .regions import is_region, require_compartment_revision
+from .request_body import Checked
 from .results import result_file
 from .storage import read_json
 
@@ -18,7 +19,7 @@ def register_descriptive_routes(api, store, owner, revision, queue):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/revisions/{rid}/descriptive-preview", status_code=202)
-    def descriptive_preview(rid: str, body: DescriptiveRequestType, who: Owner):
+    def descriptive_preview(rid: str, body: Checked[DescriptiveRequestType], who: Owner):
         rev = revision(rid, who)
         if (rev["state"] != "succeeded" or not is_region(rev)
                 or rev["config"].get("recipe", {}).get("version") not in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0")):
@@ -40,7 +41,7 @@ def register_descriptive_routes(api, store, owner, revision, queue):
         return {"job_id": jid}
 
     @api.post("/v1/revisions/{rid}/descriptive", status_code=202)
-    def descriptive(rid: str, body: DescriptiveRequestType, who: Owner):
+    def descriptive(rid: str, body: Checked[DescriptiveRequestType], who: Owner):
         rev = revision(rid, who)
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")

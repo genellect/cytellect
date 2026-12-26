@@ -35,13 +35,15 @@ export interface SavedResultLike {
   acquisition?: {test_withheld?: string[]} | null;
   /** Every observation the result read, with whether it was excluded (a comparison; an association per axis). */
   observation_ledger?: SavedObservationLike[];
+  /** In its place when the result is read without its observations: the excluded regions of each field it read. */
+  excluded_regions?: Record<string, number[]>;
   spec?: {selection?: SavedSelectionLike; x_selection?: SavedSelectionLike; y_selection?: SavedSelectionLike;
     /** The comparison's test ("none" without inference), the association's method and the design, as requested. */
     test?: string | null; method?: string | null; design?: {kind?: string | null; runs?: string | null} | null;
     /** The compared pairs of groups, as requested. */
     comparison_family?: {contrasts?: string[][]} | null} | null;
   x_source?: {metric?: string; channel?: SavedChannelLike | null; source_fields?: SavedResultLike["source_fields"]; observation_ledger?: SavedObservationLike[]} | null;
-  y_source?: {metric?: string; channel?: SavedChannelLike | null; source_fields?: SavedResultLike["source_fields"]; observation_ledger?: SavedObservationLike[]} | null;
+  y_source?: {metric?: string; channel?: SavedChannelLike | null; source_fields?: SavedResultLike["source_fields"]; observation_ledger?: SavedObservationLike[]; excluded_regions?: Record<string, number[]>} | null;
   /** Each field's adopted regions (their mask revision), measurement and channels (with the background each was
    * corrected by), its assignment and, for a per-field summary, its excluded regions, as the result recorded them. */
   source_fields?: Array<{field_id: string; region_set?: {region_set_id?: string; mask_revision_id?: string};
@@ -213,7 +215,7 @@ function recordRegion(record: SavedObservationLike): number | null {
  * summary. A field without such a record is absent. */
 function savedExclusions(result: SavedResultLike): Map<string, number[] | number> {
   const records = result.observation_ledger ?? result.y_source?.observation_ledger ?? result.selection?.records ?? [];
-  const recorded = new Map<string, number[] | number>();
+  const recorded = new Map<string, number[] | number>(Object.entries(result.excluded_regions ?? result.y_source?.excluded_regions ?? {}));
   for (const record of records) {
     const region = recordRegion(record);
     if (region === null || !record.field_id) continue;

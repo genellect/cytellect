@@ -47,7 +47,6 @@ export const REFUSALS: Readonly<Record<string, Refusal>> = {
   workspace_limit: {reason: "1 つの作業に入る量を超えた画像", next: "残りの画像は、新しい作業に追加してください。"},
   field_channel_limit: {reason: "1 視野のチャンネル数の上限を超える画像", limit: "上限：4 チャンネル", next: "1 視野の画像を、使う 4 枚までにしてください。"},
   field_input_modes_mixed: {reason: "グレースケールとカラーの混在", next: "同じ視野の画像を、グレースケールにそろえてください。", save: true},
-  ledger_full: {reason: "取り込みの記録の上限を超える画像", limit: "上限：100 件", next: "使わない行を「記録から削除」で消し、もう一度追加してください。"},
   file_unreadable: {reason: "開けなくなったファイル", next: "移動や削除をしていないか確かめて、選び直してください。"},
   region_upload_id_conflict: {reason: "登録済みの内容との不一致", next: AGAIN},
   region_labels_single_plane_required: {reason: "2D ではないラベル画像", next: "1 枚の 2D ラベル画像を選んでください。"},

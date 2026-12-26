@@ -10,8 +10,9 @@ export interface SummaryCounts {nuclei:number|null;fields:number;runs:number}
 export interface AnalysedRuns {counted:string[];declared:number;lacking:Array<{runId:string;label:string;value:string}>}
 
 /** Adopted nuclei of one saved result: its regions, without the regions excluded by a correction. */
-export function adoptedNuclei(result:{masks:{regions:Array<{id:number}>};exclusions?:Array<{region_id:number|null}>}):number {
+export function adoptedNuclei(result:{masks:{regions:Array<{id:number}>};exclusions?:Array<{region_id:number|null}>;summary?:{regions:number}}):number {
   const excluded=new Set((result.exclusions??[]).flatMap(item=>item.region_id==null?[]:[item.region_id]));
+  if(result.summary)return result.summary.regions-excluded.size;
   return new Set(result.masks.regions.map(region=>region.id).filter(id=>!excluded.has(id))).size;
 }
 

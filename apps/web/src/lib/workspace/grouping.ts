@@ -85,6 +85,8 @@ const STAIN_TOKEN = new RegExp(`^(${Object.keys(STAINS).sort((a, b) => b.length 
 const WELL_TOKEN = /^[A-P]\d{1,2}$/;
 const DATE_TOKEN = /^(20\d{2})-?(\d{2})-?(\d{2})$/;
 const IMAGE_EXTENSION = /\.(?:ome\.tiff?|tiff?)$/i;
+/** One for every comparison: making it is what takes the time when a thousand names are sorted. */
+const BY_NAME = new Intl.Collator("en", { numeric: true });
 
 export function isSupportedImage(path: string): boolean {
   return IMAGE_EXTENSION.test(path);
@@ -145,14 +147,22 @@ export function groupFiles(files: AddedFile[], mode: "automatic" | "single" = "a
   const issues: GroupingIssue[] = [];
   const fields = new Map<string, GroupedField>();
   const channels = new Map<string, ChannelDefinition>();
-  const occupied = new Map<string, string[]>();
+  const occupied = new Map<string, string[]>(), doubled = new Set<string>();
+  // The files by folder and name, for the planes of a range image; read when the first one is met.
+  let stems: Set<string> | null = null;
+  const named = (folders: string[], stem: string) => `${folders.join("/")}\u0000${stem.toLowerCase()}`;
+  const present = (folders: string[], stem: string) => {
+    stems ??= new Set(files.map((file) => { const part = splitPath(file.path); return named(part.folders, part.stem); }));
+    return stems.has(named(folders, stem));
+  };
   const place = (file: AddedFile, folders: string[], keyTokens: string[], token: string, definition: ChannelDefinition) => {
     if (!channels.has(token)) channels.set(token, definition);
     const folder = folders.join("/");
     const key = [folder, keyTokens.join("-")].filter(Boolean).join("/");
     const field = fields.get(key) ?? { key, files: {}, candidates: candidates(keyTokens, folder) };
     const slot = `${key}\u0000${token}`;
-    occupied.set(slot, [...(occupied.get(slot) ?? []), file.path]);
+    const taken = occupied.get(slot);
+    if (taken) taken.push(file.path); else occupied.set(slot, [file.path]);
     field.files[token] ??= file;
     fields.set(key, field);
   };
@@ -178,11 +188,7 @@ export function groupFiles(files: AddedFile[], mode: "automatic" | "single" = "a
     const range = mode === "automatic" ? /^(.*?)[_ .-](c|ch|channel)(\d+)-(?:c|ch|channel)?(\d+)$/i.exec(stem) : null;
     if (range && Number(range[4]) > Number(range[3]) && Number(range[4]) - Number(range[3]) < 16) {
       const channelIds = Array.from({length:Number(range[4]) - Number(range[3]) + 1}, (_, index) => `${range[2].toLowerCase()}${Number(range[3]) + index}`);
-      const companions = files.filter(candidate => {
-        const part = splitPath(candidate.path);
-        return part.folders.join("/") === folders.join("/") && channelIds.some(id => part.stem.toLowerCase() === `${range[1]}_${id}`.toLowerCase() || part.stem.toLowerCase() === `${range[1]}-${id}`.toLowerCase());
-      });
-      if (channelIds.every(id => companions.some(candidate => splitPath(candidate.path).stem.toLowerCase().endsWith(`_${id}`) || splitPath(candidate.path).stem.toLowerCase().endsWith(`-${id}`)))) {
+      if (channelIds.every(id => present(folders, `${range[1]}_${id}`) || present(folders, `${range[1]}-${id}`))) {
         issues.push({kind:"channel_range_reference", path:file.path, channels:channelIds});
         continue;
       }
@@ -204,25 +210,28 @@ export function groupFiles(files: AddedFile[], mode: "automatic" | "single" = "a
     if (paths.length > 1) {
       const [field, token] = slot.split("\u0000");
       issues.push({ kind: "duplicate_channel", field, token, paths });
+      doubled.add(slot);
       // Two candidates for one slot stay unresolved; neither is used.
       delete fields.get(field)!.files[token];
     }
   }
   const byHash = new Map<string, string[]>();
   for (const file of files) {
-    if (file.sha256) byHash.set(file.sha256, [...(byHash.get(file.sha256) ?? []), file.path]);
+    if (!file.sha256) continue;
+    const same = byHash.get(file.sha256);
+    if (same) same.push(file.path); else byHash.set(file.sha256, [file.path]);
   }
   for (const paths of byHash.values()) if (paths.length > 1) issues.push({ kind: "duplicate_content", paths });
   const tokens = [...channels.keys()].sort();
   for (const field of fields.values()) {
     for (const token of tokens) {
-      if (!field.files[token] && !issues.some((issue) => issue.kind === "duplicate_channel" && issue.field === field.key && issue.token === token)) {
+      if (!field.files[token] && !doubled.has(`${field.key}\u0000${token}`)) {
         issues.push({ kind: "missing_channel", field: field.key, token });
       }
     }
   }
   return {
-    fields: [...fields.values()].sort((a, b) => a.key.localeCompare(b.key, "en", { numeric: true })),
+    fields: [...fields.values()].sort((a, b) => BY_NAME.compare(a.key, b.key)),
     channels: tokens.map((token) => channels.get(token)!),
     issues,
   };

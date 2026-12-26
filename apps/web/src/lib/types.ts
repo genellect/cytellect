@@ -13,7 +13,9 @@ export type Config = {recipe:Recipe;backgrounds:Record<string,Background>;exclus
 export type Revision = {id:string;parent_id:string|null;state:string;reviewed:boolean;created:number;config:Config};
 export type Job = {id:string;revision_id:string;kind:string;state:string;created:number;error:string|null;attempts:number;analysis_mode?:components["schemas"]["JobView"]["analysis_mode"];analysis_version?:string|null;
   /** Server time the statistics behind the job were calculated (a re-drawn figure gives its original statistics'). */
-  calculated_at?:number|null};
+  calculated_at?:number|null;
+  /** The statistics job whose result a re-drawn figure shows. */
+  source_job_id?:string|null};
 export type Cell = Record<string,string|number|boolean|null> & {field_id:string;nucleus_id:number;condition:string;excluded:boolean;gfp_positive:boolean};
 export type Measurements = {cells:Cell[];nucleoli:Cell[];manual_rois?:Cell[];field_failures:Array<{field_id:string;reason:string;category?:string}>;invalidated_nucleoli?:string[];engine_provenance?:Record<string,{engine:string}>;nucleolar_failures?:Array<{field_id:string;nucleus_id:number}>;field_status?:Record<string,string>};
 export type Contour = {id:number;points:Point[]};
