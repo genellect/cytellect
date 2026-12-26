@@ -969,7 +969,7 @@ class _Streams:
             if kind == 5:  # the sectors in which the small ones lie
                 self._under = self._chain(self._follows, start)
             elif kind == 2:
-                self.all[content[at:at + max(min(length, 64) - 2, 0)].decode("utf-16-le", "replace")] = start, size
+                self.all[content[at:at + max(min(length, 64) - 2, 0)].decode("utf-16-le", "replace")] = start, min(size, file.size)  # one that is longer has lost its end
 
     @staticmethod
     def _chain(table: np.ndarray, number: int) -> list[int]:

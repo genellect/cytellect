@@ -544,6 +544,21 @@ def test_an_olympus_file_that_ends_anywhere_gives_every_plane_that_is_whole(tmp_
     assert min(seen.values()) > 2 and len(seen) == 4, seen
 
 
+def test_a_damaged_length_in_an_olympus_file_takes_no_memory(tmp_path):
+    planes = numbers(2, 3, 50, 60)
+    olympus(tmp_path / "a.oib", planes)
+    content = bytearray((tmp_path / "a.oib").read_bytes())
+    struct.pack_into("<I", content, content.index("OibInfo.txt".encode("utf-16-le")) + 120, 2_000_000_000)
+    (tmp_path / "a.oib").write_bytes(content)
+    tracemalloc.start()
+    try:
+        with open_images(tmp_path / "a.oib") as file:
+            assert np.array_equal(every_plane(file, file.pictures[0])[:, :, 0], planes)
+        assert tracemalloc.get_traced_memory()[1] < 100_000_000
+    finally:
+        tracemalloc.stop()
+
+
 def test_an_olympus_file_whose_small_sectors_follow_themselves_is_told_at_once(general, tmp_path):  # noqa: F811
     """They hold the names of the planes. When the table that says what follows them was never written, the planes are there without."""
     whole = (FORMATS / "spleen.oib").read_bytes()
