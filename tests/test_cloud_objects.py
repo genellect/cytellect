@@ -10,6 +10,7 @@ import http.client
 import os
 import socket
 import threading
+import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -165,6 +166,46 @@ def test_a_second_write_is_refused(objects, key, tmp_path):
     assert objects.get(key()) == b"first"
 
 
+def test_a_second_write_of_what_is_kept_is_refused_alike(storage, objects, waits, monkeypatch):
+    """R2 looks first whether the object is kept from being changed, and answers otherwise then (contracts.md, section 5.1)."""
+    slept = []
+    monkeypatch.setattr(window, "time", SimpleNamespace(sleep=lambda seconds: slept.append(seconds) or setattr(storage, "later", storage.later + seconds)))
+    kept, sent = run_key(LAB, WORKSPACE, ATTEMPT, 0), incoming_key(LAB, ITEM, 0)
+    for name in (kept, sent):
+        objects.put(name, b"first")
+        for _ in range(2):  # At once, when the name cannot be written yet, and later.
+            with pytest.raises(ObjectExists, match="^stored_file_exists$"):
+                objects.put(name, b"second")
+            storage.later += 5
+        assert objects.get(name) == b"first"
+    assert slept == [1, 1]
+    storage.objects[kept].written -= 14 * 86400  # Then it can be deleted, and still not be written over.
+    with pytest.raises(ObjectExists):
+        objects.put(kept, b"second")
+
+
+@pytest.mark.parametrize("prefix", ["labs/", "incoming/"])
+def test_an_object_whose_answer_was_lost_is_known_to_be_there(storage, objects, tmp_path, prefix):
+    """The library asks once more by itself, and is told that there is one of this name."""
+    name = run_key(LAB, WORKSPACE, ATTEMPT, 0) if prefix == "labs/" else incoming_key(LAB, ITEM, 0)
+    (tmp_path / "result").write_bytes(b"a result" * 1000)
+    storage.lost = 1
+    with pytest.raises(ObjectExists):
+        objects.put(name, tmp_path / "result")
+    assert objects.get(name) == b"a result" * 1000
+
+
+def test_what_may_not_be_read_is_not_called_missing(storage, objects):
+    """And what may not be written is not called there."""
+    name = incoming_key(LAB, ITEM, 0)
+    objects.put(name, b"text")
+    storage.denied = {"GET", "HEAD", "PUT", "POST"}
+    for ask, code in ((lambda: objects.get(name), "AccessDenied"), (lambda: objects.size(name), "403"), (lambda: list(objects.list("incoming/")), "AccessDenied"),
+                      (lambda: objects.put(incoming_key(LAB, ITEM, 1), b"text"), "AccessDenied"), (lambda: objects.delete([name]), "AccessDenied")):
+        with pytest.raises(StorageError, match=f"^{code}$"):
+            ask()
+
+
 def test_of_several_writes_at_once_one_is_kept(objects, key):
     begin, kept, refused = threading.Barrier(8), [], []
 
@@ -313,6 +354,7 @@ def test_a_link_opens_only_its_own_object(objects, key, request):
     assert ask(put, "PUT", b"sent", SENT, key=key(3))[0] == 403
     assert objects.size(key(2)) is None and objects.size(key(3)) is None
     assert ask(put, "PUT", b"sent", SENT)[0] == 200 and objects.get(key(2)) == b"sent"
+    time.sleep(1.1)  # One name can be written once a second.
     assert ask(put, "PUT", b"again", SENT)[0] == 412 and objects.get(key(2)) == b"sent"
     if not REAL:
         storage = request.getfixturevalue("storage")
@@ -367,7 +409,7 @@ def test_a_storage_that_does_not_do_its_work_is_found(storage, settings, tmp_pat
         check_storage(settings)
     storage.hold = lambda method, name: None
     assert not storage.objects  # It is deleted all the same.
-    monkeypatch.setattr(storage, "locked", lambda name: True)
+    monkeypatch.setattr(storage, "locked", lambda name: name in storage.objects)
     with pytest.raises(StorageError, match="^NotDeleted$"):
         check_storage(settings)
 

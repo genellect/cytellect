@@ -232,7 +232,7 @@ class Objects:                                            # boto3 は作る時�
     def url(self, method: Literal["GET", "PUT", "HEAD"], key, *, headers=None) -> str: ...   # 900 秒で切れる
 ```
 
-- `put` と PUT の住所は `If-None-Match: *` を付ける。保管先が 412 を返したら `ObjectExists`。`Path` を渡すと、読みながら送る。署名は v4、つなぐまで 5 秒、読むまで 30 秒、やり直しは `standard` で合計 3 回、同時の接続は 16 本。住所の形と検査値の設定は[契約 §5.3](contracts.md#53-一時的な住所)。
+- `put` と PUT の住所は `If-None-Match: *` を付ける。保管先が 412 か、409 `ObjectLockedByBucketPolicy`（[契約 §5.1](contracts.md#51-名前)）を返したら `ObjectExists`。429 `TooManyRequests` が続いたら、1 秒おいて、もう 1 回だけ送る。`Path` を渡すと、読みながら送る。署名は v4、つなぐまで 5 秒、読むまで 30 秒、やり直しは `standard` で合計 3 回、同時の接続は 16 本。住所の形と検査値の設定は[契約 §5.3](contracts.md#53-一時的な住所)。
 - 保管先につながらない時と、ほかの断りは `StorageError`（`OSError` の子）。文は、保管先のコードか失敗の種類だけにし、住所を入れない。中身の途中で切れた時は、その子の `AnswerBroken`。
 - `pack(source, target) -> {"codec", "sha256", "bytes", "stored_bytes"}`：ファイルからファイルへ、4 MiB ずつ圧縮する。圧縮した区切りをその場で戻して元と比べ、違えば `ValueError("compression_failed")`。`restore(pieces, record, target)`：保管先から届く順に戻しながら書き、大きさか SHA-256 が記録と違えば `StoredFileDamaged`（`api/files.py`。`ValueError("stored_file_damaged")` の子）。どちらも、数 GB のファイルでも、メモリーに載せるのは 1 つの区切りの分だけで、失敗したら `target` を残さない。
 - `CloudFiles.get`、`has`、`record`、`folder`：`result_dir` は `labs/<研究室>/<解析>/runs/<試行>` の形だけを受け付け（ほかは `ValueError("invalid_storage_path")`）、`job_attempts.outputs` を引く。`field`、`field_has`、`table` は `storage` を引く。名前がなければ `FileNotFoundError`。`has`、`field_has`、`record` は、保管先に聞かずに DB だけで答える。
@@ -244,7 +244,7 @@ class Objects:                                            # boto3 は作る時�
 - 取り込みの面は作り直さない。読み取りの部品の版で値が変わりうること、`outline-<id>.npy` がどの TIFF にもないこと、`ome.tif` には全部の色が入り、1 色を見るだけでも全部を取ることになる（色の数にも大きさにも上限がない）ことによる。
 - 書き込みの取引の中（`store.writing()` が真）で `CloudFiles` を呼んだら `RuntimeError("stored_file_inside_transaction")`。
 - `send`、`draft`、`publish_run`、`delete_workspace` は、K5-2 が作るまで `NotImplementedError`。コンテナと一緒に消える場所に、黙って書かないため。
-- `tests/fake_s3.py` は標準ライブラリだけで書く。PUT、GET、HEAD、一覧（続きの印）、削除（1 件と複数）、`If-None-Match`、署名 v4（ヘッダーと住所の両方）、期限、削除の防止、指定した回数だけ返す 503 と途中で切れる応答を備える。待ち受けの数（`request_queue_size`）は 128 にする（既定の 5 では、同時の 8 本が 1 秒待たされる）。`tests/web_service.py` の `moved(…)` は、PC 版の解析を、保管先に置いた Web サービスの形に写す。
+- `tests/fake_s3.py` は標準ライブラリだけで書く。PUT、GET、HEAD、一覧（続きの印）、削除（1 件と複数）、`If-None-Match`、署名 v4（ヘッダーと住所の両方）、期限、削除の防止、指定した回数だけ返す 503、途中で切れる応答、書けた後に失われる応答、権利のない操作への 403 を備える。断り方は R2 に合わせる（消すことも書くことも、削除の防止を先に確かめて 409。同じ名前への 1 秒以内の書き込みは 429）。待ち受けの数（`request_queue_size`）は 128 にする（既定の 5 では、同時の 8 本が 1 秒待たされる）。`tests/web_service.py` の `moved(…)` は、PC 版の解析を、保管先に置いた Web サービスの形に写す。
 
 **手順** 圧縮、名前と `Objects`、移行、作り直し、`CloudFiles`、`connect_files` の順に作る。
 
@@ -425,7 +425,7 @@ class Objects:                                            # boto3 は作る時�
 - 記録：`start` は `event = "job_started"`、`finish` は `job_finished` か `job_failed` を残す（`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`seconds`）。
 - `error` は、`ERROR_CODES`、`SAFE_ERRORS`、`worker/errors.py` に足す `RUN_ERRORS` にあるものだけを受け取り、ほかは `analysis_failed` に替える。`RUN_ERRORS` は、`job_time_limit`、`job_memory_limit`、`job_resource_monitor_failed`、`worker_process_failed`、`worker_process_start_failed`、`worker_process_stop_failed`、`worker_supervision_failed`、`worker_interrupted`、`job_cancelled`、`storage_unavailable`、`output_not_allowed`、`output_missing`、`compression_failed`。`outputs` が断る時は 422 `output_not_allowed` を返し、台は `finish(error="output_not_allowed")` で終える。台から来た文は、記録にも残さない。
 - 窓口の本文の上限は 8 MiB。応答の `rows` は、版の条件と採用の記録だけなので、100 枚の解析でも数 MB に収まる。
-- `worker/cloud/runner.py`：標準入力から `{"ticket", "base", "boot_seconds"}` を 1 行ずつ読み、1 件ごとに、`start`、`run_bundle`、`pack`（K5-1）、`outputs`、PUT（16 本ずつ）、`finish` を行い、`ok`、`refused`、`failed` のどれかを 1 行返す。`usage.seconds` は、`start` から出力を送り終えるまでの秒数に、最初の 1 件だけ `boot_seconds`（台の起動にかかった秒数）を足す。`heartbeat` は別のスレッドで 30 秒ごとに呼ぶ。`false` なら子を止めて `finish(error="job_cancelled")` を呼び、止まったことを知らせる（台の数は、これで空く）。409 なら子を止めて終える。`start` の 401 と 409 は、何も計算せずに終える。5xx と通信の失敗は、0.5 秒から倍にして 4 回までやり直す。保管先への GET と PUT が 4 回とも失敗したら、`finish(error="storage_unavailable")`。PUT の 412 は、もう書けていたものとして進む。DB の住所も、保管先の鍵も持たない。
+- `worker/cloud/runner.py`：標準入力から `{"ticket", "base", "boot_seconds"}` を 1 行ずつ読み、1 件ごとに、`start`、`run_bundle`、`pack`（K5-1）、`outputs`、PUT（16 本ずつ）、`finish` を行い、`ok`、`refused`、`failed` のどれかを 1 行返す。`usage.seconds` は、`start` から出力を送り終えるまでの秒数に、最初の 1 件だけ `boot_seconds`（台の起動にかかった秒数）を足す。`heartbeat` は別のスレッドで 30 秒ごとに呼ぶ。`false` なら子を止めて `finish(error="job_cancelled")` を呼び、止まったことを知らせる（台の数は、これで空く）。409 なら子を止めて終える。`start` の 401 と 409 は、何も計算せずに終える。5xx と通信の失敗は、0.5 秒から倍にして 4 回までやり直す。保管先への GET と PUT が 4 回とも失敗したら、`finish(error="storage_unavailable")`。PUT の 412 と、409 `ObjectLockedByBucketPolicy`（結果は、削除の防止の下に置く。[契約 §5.1](contracts.md#51-名前)）は、もう書けていたものとして進む。429 は、5xx と同じにやり直す。DB の住所も、保管先の鍵も持たない。
 - セッションの使い回し：同じ解析の仕事が続く間だけ、起こした `AnalysisSession` と手元のファイルを使う。別の解析の仕事が来たら、セッションを止め、作業のフォルダーを消してから始める。
 
 **手順** 票、4 つの窓口（`start`、`heartbeat`、`outputs`、`finish`）、`runner.py` の順。`claim` の窓口は K12-3 で足す。
