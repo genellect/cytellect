@@ -45,6 +45,9 @@ export function onSessionChange(listener: (heard: Heard) => void): () => void {
   return () => {listeners.delete(listener);};
 }
 
+/** Whom this browser last opened a screen for, if they have not signed out since. */
+export function lastOpened(): string | null {try {return window.localStorage.getItem(MARK);} catch {return null;}}
+
 /** This tab is `who`'s from here on. */
 export function openFor(who: string) {
   for (const storage of storages()) try {

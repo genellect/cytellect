@@ -62,11 +62,14 @@ export function signInMessage(error: unknown): string {
   return (Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined) ?? cloudMessage(code) ?? "ログインできませんでした。もう一度試してください。";
 }
 
+/** The end of a sign-in that began beside a screen whose session had ended: the tab has done its work there. */
+export const SIGNED_IN = "/login/?done";
 /** Where a sign-in leads: one of the screens that ask for it, on this address. Anything else is the start. */
 export function nextPath(value: string | null): string {
   if (!value || !URL.canParse(value, window.location.origin)) return "/";
   const to = new URL(value, window.location.origin);
   if (to.origin !== window.location.origin) return "/";
+  if (to.pathname + to.search === SIGNED_IN) return SIGNED_IN;
   if (to.pathname === "/workspace/") return `/workspace/${to.search}`;
   return to.pathname === "/account/" ? `/account/${to.search}` : "/";
 }

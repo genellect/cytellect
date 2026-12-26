@@ -2,7 +2,8 @@
 /** The sign-in of the Web service (`/login/`): one button. Whoever comes for the first time writes to the owner. */
 import {useEffect, useState} from "react";
 import {CONTACT_URL} from "@/lib/contact";
-import {readReturn, requestedPath, signInAddress, signInMessage, webAccount, type SignInReturn} from "@/lib/web-account";
+import {accountKey, currentPath, readReturn, requestedPath, SIGNED_IN, SignInError, signInAddress, signInMessage, webAccount, type SignInReturn} from "@/lib/web-account";
+import {lastOpened, openFor} from "@/lib/web-session";
 import {DYES, EMISSION_BOX} from "./emission";
 import {useNoDrop} from "./dropped";
 import google from "./google-g.svg";
@@ -34,7 +35,18 @@ function Light() {
   </div>;
 }
 
+/** Signed in beside a screen that waits in another tab. This tab closes itself; the text is for a browser that does not let it. */
+function Done({shown}: {shown: boolean}) {
+  return <div className={`${styles.page} ${styles.login}`}>
+    <Bar/>
+    <main>{shown ? <><h1>ログインしました</h1><p className={styles.why}>このタブを閉じると、元の画面で続けられます。</p><a className={styles.google} href="/">解析の一覧</a></>
+      : <p role="status">接続を確認中…</p>}</main>
+    <Light/>
+  </div>;
+}
+
 export default function LoginScreen() {
+  const [done, setDone] = useState<"" | "asking" | "shown">("");
   const [returned, setReturned] = useState<SignInReturn>(null);
   useNoDrop();
   useEffect(() => {
@@ -47,10 +59,25 @@ export default function LoginScreen() {
     };
     read();
     // Someone who is signed in already has nothing to do here.
-    webAccount.me().then(() => window.location.replace(requestedPath()), () => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const landing = currentPath() === SIGNED_IN;
+    if (landing) setDone("asking");
+    webAccount.me().then(value => {
+      if (!landing) {window.location.replace(requestedPath()); return;}
+      // Somebody else now: the screen that waited was not theirs, and there is nothing to go back to.
+      if (lastOpened() !== accountKey(value)) {window.location.replace("/"); return;}
+      openFor(accountKey(value)); // The other tab hears it.
+      window.close();
+      timer = setTimeout(() => setDone("shown"), 500);
+    }, (failure: unknown) => {
+      if (!landing) return;
+      setDone("");
+      if (!(failure instanceof SignInError && failure.status === 401)) setReturned({failed: failure instanceof SignInError ? failure.code : ""});
+    });
     window.addEventListener("hashchange", read);
-    return () => window.removeEventListener("hashchange", read);
+    return () => {window.removeEventListener("hashchange", read); clearTimeout(timer);};
   }, []);
+  if (done) return <Done shown={done === "shown"}/>;
   const unknown = returned && "unknown" in returned ? returned : null;
   const problem = returned && "failed" in returned ? signInMessage(returned.failed) : "";
   return <div className={`${styles.page} ${styles.login}`}>
