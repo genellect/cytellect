@@ -605,8 +605,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     reading.add(key);const images={id,channels:field.channels,previews:{...field.previews},previewDisplay:{...field.previewDisplay}},kept=new Set(Object.values(field.previews));
     const results=new Map<string,SavedResult>(),size=sizes;let failed=false;
     const [complete]=await Promise.all([readPreviews(images),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{failed=true;}})]);
-    reading.delete(key);if(!complete||failed)unread.add(key);
-    if(size!==sizes)results.clear();  // They are read again (`readWhole`).
+    // Read before the pixel size changed: whatever became of it, it is read again (`readWhole`).
+    const early=size!==sizes;if(early){results.clear();failed=false;}
+    reading.delete(key);if(!early&&(!complete||failed))unread.add(key);
     const now=fieldOf(id);
     if(closed||!now){for(const url of Object.values(images.previews))if(!kept.has(url))URL.revokeObjectURL(url);return;}
     const full=(result:SavedResult)=>isPartial(result)?results.get(result.revision)??result:result;changeResults(id,full);
