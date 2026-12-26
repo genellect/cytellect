@@ -105,12 +105,12 @@
 - `api/db.py`、`api/config.py`、上の 8 か所、画像を登録する 4 か所（`app.py:466`、`537`、`regions.py:291`、`region_ome.py:216`）、並び順を使う 6 か所（`workspace_selection.py:144`、`163`、`region_cohorts.py:188` とその次の仕事を探す所、`figure_render.py` の、再送された依頼を探す 2 か所）、AI の貸し出しの時刻の 2 か所（`proposals.py`、`discussions.py`）。
 - `api/local.py`：PC 版の作業プロセスにも、起動した側の設定の DB を渡す。環境変数に別の DB の住所があっても、画面と作業プロセスが違う DB を使わない。
 - 移行 `0016_cloud_base.py`。中身は[契約 §3.3](contracts.md#33-移行) の `0016_cloud_base`。
-- `pyproject.toml` と `uv.lock`：`[project.optional-dependencies] cloud = ["psycopg[binary]>=3.2,<4"]`。
+- `pyproject.toml` と `uv.lock`：`[project.optional-dependencies] cloud = ["psycopg[binary]>=3.2,<4"]`（K7 から `>=3.3.6`）。
 - `tests/postgres_store.py`、`tests/conftest.py`、`tests/test_concurrent_actions.py`、`.github/workflows/ci.yml`、`CONTRIBUTING.md`（「PostgreSQL で試験する」）、`docs/ci.md`、`docs/architecture.md`。
 
 **仕様**
 
-1. 開き方。`Settings.database_url: str = field(default="", repr=False)`（`CYTELLECT_DATABASE_URL`）。`Store(root, *, workspace_retention_mode="ttl", database_url="")` と `Store.open(settings)`。8 か所は `Store.open(settings)` にする。`database_url` がある時は、目印のファイル（`.manual-workspace-retention`）を作らず、確かめず、移行もしない。`Store` を作るだけでは DB につながない（DB が止まっていても API が起動するため。K7）。保存の決まりは DB の `retention_policy` だけに置き、`ttl` のプロセスは、`manual` と書かれた DB への最初の書き込みで断られる。`api/cloud/postgres.py` は、この時だけ読み込む。
+1. 開き方。`Settings.database_url: str = field(default="", repr=False)`（`CYTELLECT_DATABASE_URL`）。`Store(root, *, workspace_retention_mode="ttl", database_url="")` と `Store.open(settings)`。8 か所は `Store.open(settings)` にする。`database_url` がある時は、目印のファイル（`.manual-workspace-retention`）を作らず、確かめず、移行もしない。`Store` を作るだけでは DB につながない（DB が止まっていても API が起動するため。K7）。保存の決まりは DB の `retention_policy` だけに置き、記録と違う決まりのプロセスは、最初の書き込みで断られる（K7 の仕様 8）。`api/cloud/postgres.py` は、この時だけ読み込む。
 2. エンジンは[契約 §3.1](contracts.md#31-つなぎ方) の値に、`hide_parameters=True` と `json_serializer=lambda value: json.dumps(clean(value), allow_nan=False)` を足す。SQL の失敗の文に、保存しようとした値が入らないようにするため。サーバーが付ける説明には、行の中身が残ることがある。失敗の文は、どこにも記録しない（W22）。
 3. 取引の始まり。4 つの文を 1 回で送る（psycopg は、引数がなければ、まとめた文を受け付ける）。中継を通した接続では、まだ試していない。受け付けない中継なら、同じ順に 4 回送る形へ直す。
 
@@ -131,7 +131,7 @@
 6. 並び順。`FIELD_ORDER = (position NULLS LAST, id)`、`row_order(table)` は、`fields` なら `FIELD_ORDER`、`created` があれば `(created, id)`、ほかは主キー。`rows()` と上の 6 か所に付ける。`next_position(conn, wid)` は `max(行の数, 最大の position + 1)`。登録の取引の中で呼ぶ。同じ PR で `field_snapshot(row)` を作り、`region_enqueue.py:188`、`app.py:627`、`proposals.py:706`（`_source_stamp`）で使う。いまの 8 つの列（`id`、`workspace_id`、`metadata`、`image_info`、`synthetic`、`client_upload_id`、`upload_fingerprint`、`display_name`）だけを返し、`fields` に足した列が、版の `config.field_snapshot`、書き出し、ハッシュ値に入らないようにする。`_source_stamp` は、保存した AI の答えを引く鍵に入るので、列が増えると前の答えが見つからず、同じ質問にもう一度費用がかかる。
 7. `Store.now(conn)`。`claim`、`heartbeat`、`finish`、やり直し（`app.py:948`）、`purge_workspace`、AI の 2 か所は、取引の中でこれを読み、`lease_until` の計算と比較に使う。`created` は `time.time()` のまま。解析の子プロセスの見張り（`worker/child.py` の `lease_is_live`）は、作業プロセスと同じ計算機の SQLite を使うので、`time.time()` のまま。作業プロセスは、`database_url` があると起動しない（Web サービスでは、仕事を 1 件ずつ台に渡す。台の DB は手元の SQLite）。
 8. 移行 `0016_cloud_base`：PostgreSQL だけ `bytes` を `BigInteger` にする。SQLite だけ、既存の `fields.position` を `rowid` の順で 0 から埋める。`db.py` の定義は `BigInteger().with_variant(Integer, "sqlite")`。PC 版の更新の後の最初の起動は、公開デモの DB を 25 倍にしたもの（解析 100、画像 1,800、仕事 5,475、50 MiB）で 0.1 秒長くなる。
-9. `cytellect cloud migrate`：`CYTELLECT_DATABASE_DIRECT_URL` でつなぎ、ロックを取った 1 つの取引で最新まで上げる（この取引だけ `statement_timeout` を 15 分にする）。同じ取引で `retention_policy` に `manual` を書き（もう行があれば触らない）、前と後の版を 1 行の JSON で出す（`{"before": "0015", "after": "0016"}`）。失敗したら終了コード 1 で、標準エラーに `cloud_migrate_failed: <例外の型> <SQLSTATE>` だけを出す。例外の文には、住所が入ることがあるため。2 つ同時に動いても、後のほうは待って、何もしない。ロックを待つのは、ほかの書き込みと同じ 10 秒まで。PC 版と Docker 版の `cytellect migrate` は、`database_url` がある時は、何もせずに終わる代わりに断る（終了コード 2）。段階 1 の Supabase は直接の接続が IPv6 だけなので、同じ中継のセッションの方式（ポート 5432）の住所を入れる。
+9. `cytellect cloud migrate`：`CYTELLECT_DATABASE_DIRECT_URL` でつなぎ、ロックを取った 1 つの取引で最新まで上げる（この取引だけ `statement_timeout` を 15 分にする）。同じ取引で、その環境の保存の決まり `CYTELLECT_WORKSPACE_RETENTION_MODE`（本番は `manual`、検証環境は `ttl`）を `retention_policy` に書き、前と後の版を 1 行の JSON で出す（`{"before": "0015", "after": "0016"}`）。もう行があれば書き換えない。行と設定が違えば、何も変えずに失敗し、違いを示す（K7 で直した。前は、どの環境でも `manual` を書いた）。失敗したら終了コード 1 で、標準エラーに `cloud_migrate_failed: <例外の型> <SQLSTATE>` だけを出す。例外の文には、住所が入ることがあるため。2 つ同時に動いても、後のほうは待って、何もしない。ロックを待つのは、ほかの書き込みと同じ 10 秒まで。PC 版と Docker 版の `cytellect migrate` は、`database_url` がある時は、何もせずに終わる代わりに断る（終了コード 2）。段階 1 の Supabase は直接の接続が IPv6 だけなので、同じ中継のセッションの方式（ポート 5432）の住所を入れる。
 10. 試験を PostgreSQL で動かすしくみ（`tests/postgres_store.py`）。`CYTELLECT_TEST_DATABASE_URL` がある時、`Store(root)` と `Settings(root)` に、保存先ごとに別のスキーマを使う `database_url` を入れる。ロックの番号も、スキーマごとに変える（SQLite でも、保存先ごとに別のロック）。1 つの番号のままだと、同時に動く別の試験が互いに待ち、1 つの試験が 2 つの保存先の取引を開くと止まる。スキーマは最初に 1 回だけ作って移行し、試験の終わりに消す。移行は 1 回だけ本当に動かし、2 つ目のスキーマからは、その時に送った文を 1 回で送る（1 つ約 0.05 秒）。スキーマの選び方は `CYTELLECT_TEST_DATABASE_SCHEMA` で決める。`connection`（既定）は住所の `options=-csearch_path=…` で、子プロセスにも効く。`transaction` は SQLAlchemy の `begin` で `SET LOCAL search_path` を送り、取引ごとの中継を通す時に使う。
 11. 印 `sqlite_only`（`pyproject.toml` の `markers`）を付けた試験は、PostgreSQL では飛ばす。条件（`-m`）で外さずに飛ばすのは、SQLite の時と同じ命令、同じ分割で動かすため。付けるのは、SQLite のファイルそのものを試す試験、PC 版だけの試験、公開デモの試験の時だけ。それ以外の失敗は直す。
     - ファイルごと飛ばすもの（`tests/conftest.py` の `SQLITE_ONLY`）：`test_showcase_*.py`、`test_local.py`、`test_app_update.py`。
@@ -380,30 +380,38 @@
 
 **目的** 同じ `create_app` を、設定 1 つでクラウド用にも起動できるようにする。記録の中身の規則は W22 が決める。
 
-**いまの動き** `Settings.from_env()`（`api/config.py:141`）は `CYTELLECT_DATA_DIR` だけを必須にする。`/v1/health`（`app.py:244`）は DB を見ない。例外は `security`（`app.py:134`）が 500 `internal_error` に変え、何も残さない。
+**いまの動き** `Settings.from_env()`（`api/config.py`）は `CYTELLECT_DATA_DIR` だけを必須にする。`/v1/health`（`api/app.py`）は DB を見ない。例外は `security`（`api/app.py`）が 500 `internal_error` に変え、何も残さない（K2-2 が決めた 503 と 422 を除く）。`cytellect cloud migrate`（K2-2）は、どの環境の DB にも `manual`（消すまで残す）と記録する。検証環境を 30 日の `ttl` にすると（N2 の決まり）、その DB への書き込みは、すべて断られる。
 
-**変えるもの** `api/config.py`、`api/app.py`（最後の 3 行）、`api/cli.py`、新しい `api/cloud/app.py`。
+**変えるもの** `api/config.py`、`api/app.py`（最後と `security`）、`api/cli.py`、新しい `api/cloud/app.py`、`api/cloud/cli.py`（`migrate` が記録する保存の決まりと、設定の確認）、`api/db.py`（記録と違う決まりの書き込みを断る）、`api/cloud/postgres.py`（DB を待つ秒数と、書き込めるかの確認）、`api/local.py`（作業プロセスに、起動した側の `CYTELLECT_RUNTIME` と、空の `CYTELLECT_ENVIRONMENT` を渡す）、`pyproject.toml` と `uv.lock`（`psycopg` の下限を、待つ秒数を渡せる 3.3.6 にする）。
 
 **仕様**
 
-1. `Settings` に `runtime`（`local` / `cloud`）、`environment`、`code_revision` を足す。`code_revision` は、いまもある `CYTELLECT_CODE_REVISION`（40 桁の Git のコミット。`compose.yaml`、`worker/provenance.py:29`）を読む。コンテナを作る時に入れる。
-2. `cloud` の必須。足りなければ `ValueError("cloud_setting_missing: <変数の名前>")`、形が違えば `cloud_setting_invalid: <変数の名前>`。値と元の例外は出さない（`raise … from None`）。`cytellect serve` はこれを 1 行で出し、終了コード 2 で終わる。
-   - 名前は `config.py` の `CLOUD_REQUIRED` に並べ、設定を足す作業が、そこに 1 行ずつ足す。この作業では `CYTELLECT_ENVIRONMENT`、`CYTELLECT_APP_ORIGIN`（`https://` で始まる）、`CYTELLECT_DATABASE_URL`、`CYTELLECT_DATA_DIR`、`CYTELLECT_WORKSPACE_RETENTION_MODE`、`CYTELLECT_CODE_REVISION`。
+1. `Settings` に `runtime`（`local` / `cloud`）、`environment`、`code_revision` を足す。`code_revision` は、いまもある `CYTELLECT_CODE_REVISION`（40 桁の Git のコミット。`compose.yaml`、`worker/provenance.py:29`）を読む。コンテナを作る時に入れる。実行の形は `config.runtime_from_env()` だけが決め、API（`Settings.from_env()`）と `cytellect cloud …` の両方が、これを呼ぶ。値がなければ `local`、ほかの値は `cloud_setting_invalid: CYTELLECT_RUNTIME`。`CYTELLECT_ENVIRONMENT` は Web サービスだけが持つので、これがあるのに `cloud` でなければ（綴りの誤り、抜け）、同じ形の文で始めない。
+2. `cloud` の必須。足りなければ `ValueError("cloud_setting_missing: <変数の名前>")`、形が違えば `cloud_setting_invalid: <変数の名前>`。値と元の例外は出さない。`cytellect serve` と `cytellect cloud …` はこれを 1 行で出し、終了コード 2 で終わる。`create_app` の中で起きた時（W06-1 の公開鍵など）も同じ。確かめるのは `config.check_cloud_settings()` で、`runtime_from_env()` が呼ぶ（W20-1 の `prepare()` も、これを使う）。
+   - 名前は `config.py` の表 `CLOUD_REQUIRED`（名前と、値がその環境に合うかを答える関数）に並べ、設定を足す作業が、そこに 1 行ずつ足す。この作業では `CYTELLECT_ENVIRONMENT`、`CYTELLECT_APP_ORIGIN`（ブラウザーが `Origin` に書く形。`https://` で始まり、小文字で、`:443` を付けない）、`CYTELLECT_DATABASE_URL`、`CYTELLECT_DATA_DIR`、`CYTELLECT_WORKSPACE_RETENTION_MODE`、`CYTELLECT_CODE_REVISION`。
    - 受け付ける画像を環境で変える設定は作らない（[契約 §1.1](contracts.md#11-検証環境と本番の違い)）。`CYTELLECT_ENVIRONMENT` を読む場所の一覧を試験で固定する。
-   - `CYTELLECT_DATABASE_URL` は `sslmode` を含むこと。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
+   - `CYTELLECT_DATABASE_URL` は `postgresql+psycopg://` で始まり、`sslmode` を含むこと。値は `require`、`verify-ca`、`verify-full` のどれか（ほかの値は、暗号化しない接続を許す）。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
    - `CYTELLECT_DEMO` と `CYTELLECT_DESKTOP_OWNER` が真なら断る。`CYTELLECT_WORKSPACE_RETENTION_MODE` は、`production` では `manual`、`staging` では `ttl` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。`staging` の `CYTELLECT_RETENTION_SECONDS` は `2592000`（30 日）でなければ断る。
 3. 起動の時に移行はしない（K2-2 の `Store.open`）。DB が止まっていても、API は起動する。`create_app` の最後で、`settings.runtime == "cloud"` の時だけ `from .cloud.app import install` を呼ぶ。`install(api, settings, store)` がすること。
-   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`。`api.router.routes` から `(method, path)` の一覧で除く。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
+   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`。`api.router.routes` から `(method, path)` の一覧 `REMOVED_ROUTES` で除く。一覧の窓口が見つからなければ、起動を止める（名前を変えた窓口が、開いたまま残らないように）。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
    - `GET /v1/ready` を足す（ログインなし、`include_in_schema=False`）。
-   - 一番外側の ASGI の層で、`X-Request-Id`（受け取った値が UUID の形ならそれ、違えば新しい番号）と `X-Cytellect-Version`（`code_revision`）を応答に付ける。番号は `ContextVar` に置き、記録（W22）が読む。`BaseHTTPMiddleware` は使わない。
-   - `security` の、送り元と `X-Cytellect-Request` の確認を、`/v1/internal/` で始まる道だけ飛ばす。Cookie を使わず、票か ID トークンで確かめる窓口なので、偽の依頼を送らせる攻撃は成り立たない。
-4. `GET /v1/ready`：`store.read()` で `alembic_version` と `retention_policy` を読む。よければ 200 `{"status": "ready", "version": …, "schema": …}`。だめなら 503 で、`database_unreachable`、`schema_outdated`（DB の番号が `schema_head()` より小さい）、`retention_policy_missing` のどれか。DB のほうが新しい時は 200（切り戻した前の版が動けるようにするため）。呼ばれるたびに読むので、移行が終われば、起動し直さなくても 200 になる。
+   - 一番外側の ASGI の層で、`X-Request-Id`（受け取った値が UUID の形ならそれ、違えば新しい番号）と `X-Cytellect-Version`（`code_revision`）を応答に付ける。番号は `ContextVar`（`REQUEST_ID`）に置き、記録（W22）が読む。`BaseHTTPMiddleware` は使わない。後から足した層が外側になるので、ほかの層（W06-1、K6-1）は、`install` の中で、この層より前に足す。
+   - `security` の、送り元と `X-Cytellect-Request` の確認を、`cloud` の時の `/v1/internal/` で始まる道だけ飛ばす（`local` の答えは変えない）。Cookie を使わず、票か ID トークンで確かめる窓口なので、偽の依頼を送らせる攻撃は成り立たない。
+4. `GET /v1/ready`：`store.read()` で `alembic_version` と `retention_policy` を読む。よければ 200 `{"status": "ready", "version": …, "schema": …}`。だめなら 503 で、`database_unreachable`、`schema_outdated`（DB の番号が `schema_head()` より小さいか、まだない）、`retention_policy_missing`（この環境の決まりが記録されていない。別の環境の DB につないだ時も）、`database_read_only`（書き込めない。DB が読み取り専用の設定か、複製の台か、役割に書き込みの権利がない。書かずに、DB に尋ねる）のどれか。`schema` は DB の番号。DB のほうが新しい時は 200（切り戻した前の版が動けるようにするため）。呼ばれるたびに読むので、移行が終われば、起動し直さなくても 200 になる。
+   - 5 秒以内に答える（`READY_SECONDS`。監視は 10 秒で切る）。DB に尋ねるのは別のスレッドで、答えがなければ `database_unreachable`。
+   - 尋ねる間だけ、DB を待つ秒数を 3 秒にする（`postgres.patience()`）。答えない接続は捨て、残りの時間でつなぎ直す。ほかの依頼の待ち方は変えない。
+   - 中身は関数 `readiness(settings, store)` に置く（W20-1 の `cloud check` も、これを呼ぶ）。
 5. `/v1/health` は変えない。Cloud Run の起動の確認には `/v1/health`、公開の手順と監視には `/v1/ready` を使う。DB が短く止まっても、台が作り直されないようにするため。
-6. 起動の命令は `cytellect serve --host 0.0.0.0 --port 8080`。`CYTELLECT_DATA_DIR=/tmp/cytellect` は、Cloud Run ではメモリーの上にある。いまの `configure_private_tmp` をそのまま使い、置く量は `CYTELLECT_FILE_CACHE_BYTES` で抑える。
+6. 起動の命令は `cytellect serve --host 0.0.0.0 --port 8080`。`CYTELLECT_DATA_DIR=/tmp/cytellect` は、Cloud Run ではメモリーの上にある。いまの `configure_private_tmp` をそのまま使い、置く量は `CYTELLECT_FILE_CACHE_BYTES`（K5-1）で抑える。
+7. `cytellect cloud migrate`。`CYTELLECT_WORKSPACE_RETENTION_MODE` の値を `retention_policy` に記録する。`cloud` の時は、API と同じ 2 の確認をすべて通し、ジョブだけが使う住所 `CYTELLECT_DATABASE_DIRECT_URL` にも、`CYTELLECT_DATABASE_URL` と同じ形を求める。`cloud` でない時（開発者の DB と試験）は、この住所があり、決まりが `ttl` か `manual` であればよい。合わなければ、DB に触らずに、2 と同じ文と終了コード 2 で終わる。記録済みの決まりと違えば、移行もせずに `cloud_migrate_failed: the database records the retention mode <記録>, CYTELLECT_WORKSPACE_RETENTION_MODE is <設定>` で終わる（終了コード 1）。
+8. 記録と違う決まりの API は、DB に書けない。`Store.transaction()` が、PostgreSQL では書き込みのたびに記録を読み、違えば 503 `service_read_only` にする。`/v1/ready` の答えには頼らない。見ることはできる。SQLite の動きは変えない。
 
-**手順** (1) `Settings` と必須の確認。(2) `install` の空の形と、窓口の一覧。(3) `/v1/ready`。(4) ヘッダーと、`/v1/internal/` の扱い。
+**手順** (1) `Settings` と必須の確認。(2) `install` の空の形と、窓口の一覧。(3) `/v1/ready`。(4) ヘッダーと、`/v1/internal/` の扱い。(5) `migrate`。
 
-**試験** `tests/test_cloud_app.py`（SQLite でも動く。`Settings(…, runtime="cloud")` を直接作る）：必須の名前を 1 つずつ抜き、出力に値が出ない。外した 4 つの窓口が、`local` にはあり、`cloud` では 404 か 405 になる（名前を変えると失敗する）。`/v1/ready` の 4 つの答え。版と依頼の番号のヘッダー。`/v1/internal/` 以外では、送り元の確認が残る。命令は `uv run pytest tests/test_cloud_app.py`。
+**試験** 命令は `uv run pytest tests/test_cloud_app.py`。
+
+- `tests/test_cloud_app.py`（SQLite でも動く。`Settings(…, runtime="cloud")` を直接作る）：必須の名前を 1 つずつ抜くか、違う形にすると、`serve` と `cloud migrate` のどちらも、名前だけを出して終わる。外した 4 つの窓口が、`local` にはあり、`cloud` では 404 か 405 になる（名前を変えると失敗する）。`/v1/ready` の 5 つの答えと、DB が答えない時の時間。版と依頼の番号のヘッダーが、断る時と失敗の時の答えにも付く。`/v1/internal/` 以外では、送り元の確認が残る。`CYTELLECT_ENVIRONMENT` を読む場所の一覧。`migrate` と同じ準備をした DB に、2 つの環境の API が、それぞれ書き込める。DB が止まっていても、プロセスが起動する。`local` の窓口が契約の一覧と同じで、足したヘッダーが付かない。
+- `tests/test_postgres.py`（PostgreSQL だけ）：移行の前に起動した API の `/v1/ready` が、`migrate` の後に 200 になり、書き込める（2 つの環境）。記録と設定が違う `migrate` は、何も変えない。記録と違う決まりの API は、どちらの向きでも、書くことも掃除もできない。黙った接続を捨てて、つなぎ直す。
 
 **完了の条件** `cloud` の API が、移行の済んだ PostgreSQL で起動し、`/v1/ready` が 200 になる。`local` の起動の時間と応答が変わらない。
 

@@ -380,7 +380,7 @@ def execute(store, settings, job, session=None):
             if not error and (ended or not output.is_dir()):
                 error = "worker_process_failed"
             if not error:
-                relative = store.relative_path(output)
+                relative = store.files.publish_run(job, output)
                 outcome = attempt_outcome(job, output)
     except _DiskFull:
         error = "disk_full"

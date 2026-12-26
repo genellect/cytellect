@@ -17,19 +17,19 @@ The API and the worker reach the database only through `Store` ([`db.py`](../ser
 | `store.one()`, `store.rows()` | One read. |
 | `store.now(conn)` | The time that leases are given and compared with. |
 
-Inside a transaction or a `read()`, every read of the same `Store` uses the connection that is already open. A second one could wait for connections whose holders wait for this transaction. Files are written before the transaction that records them opens, and deleted again when it refuses.
+Inside a transaction or a `read()`, every read of the same `Store` uses the connection that is already open. A second one could wait for connections whose holders wait for this transaction. Files are written before the transaction that records them opens, and deleted again when it refuses ([drafts](#stored-files)).
 
 - **Order.** A database returns the rows of a read in any order unless the read names one: PostgreSQL moves a row that is written, and a new index can change the order in SQLite as well. `store.rows()` returns images as they were registered (`fields.position`, which each registration sets with `next_position()`) and other rows as they were made (`row_order()`); `rows_by_id()` returns the rows it is asked for in the order it is asked. Every other read of several rows names its order. `tests/test_row_order.py` finds the reads that do not, and lists the ones that need none with the reason.
 - **JSON columns.** No statement looks inside a column that can hold a researcher's text, such as a stain's name or a reason: PostgreSQL refuses to read such a document when any text in it holds a NUL character. The rows are chosen by other columns, or the document is searched as text.
 - **Copies of an image's row.** A revision's configuration, its export and the key of a saved AI answer hold the columns that `field_snapshot()` returns and no others. A column added to `fields` therefore changes no saved value, and a question that was asked before is not charged again.
 - **Results.** A run's next step asks which fields an analysis measured, which outlines they have and why a field failed. These facts are copied from the report, `measurements.json`, to `revisions.outcome`, once and together with the success of the analysis ([`outcomes.py`](../services/api/src/cytellect_api/outcomes.py)). So are the counts the workspace shows of each field (regions, measured and saturated channels): a workspace of a thousand images opens without its reports. Results saved before migration 0015 get theirs before the first run after the update: their reports are read once. A report that could not be read then is looked at again whenever a run starts.
-- **Deletion.** The worker removes a deleted or expired workspace in three parts (`purge_workspace`): a transaction that closes it and reads which folders belong to it, the deletion of these folders, and a transaction that removes its rows and empties its title. A purge that stops in between keeps the title, and the next cleanup starts it again. A request that was already under way can leave a folder or a row after the purge; about once a minute, cleanup looks for these and purges the workspace again.
+- **Deletion.** The worker removes a deleted or expired workspace in three parts (`purge_workspace`): a transaction that closes it and reads which folders belong to it, the deletion of these folders (`store.files.delete_workspace()`), and a transaction that removes its rows and empties its title. A purge that stops in between keeps the title, and the next cleanup starts it again. A request that was already under way can leave a folder or a row after the purge; about once a minute, cleanup looks for these and purges the workspace again.
 
-`tests/conftest.py` watches every test. When the code it runs asks for a stored file (`store.files`, `store.safe_path()`) or opens, creates, moves or deletes one inside a write transaction, or borrows a second connection while one is open, the test fails and names the place.
+`tests/conftest.py` watches every test. When the code it runs asks for a stored file (`store.files`, `store.safe_path()`) or opens, creates, moves or deletes one inside a write transaction, publishes or keeps a draft there, or borrows a second connection while one is open, the test fails and names the place.
 
 ## Stored files
 
-The API and the worker read saved files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage.
+The API and the worker read, save and delete files through `store.files` ([`files.py`](../services/api/src/cytellect_api/files.py)), by the place the database recorded and the file's name, so that the Web service can keep them in object storage. None of their other modules builds a path of a saved file: `tests/test_file_access.py` reads the source and names the lines that use the data folder or turn a name into a path. It does not see what is joined to a path that the window gave, or what is asked of `work()`: that is for files of this computer alone, which the Web service may lose at any time. Only the settings and the modules that run the PC version around the service (its lock, owner, updates and storage) use the data folder itself.
 
 | Call | Use |
 |---|---|
@@ -38,8 +38,13 @@ The API and the worker read saved files through `store.files` ([`files.py`](../s
 | `folder()` | A result folder, for the analysis functions that take one, with the names of the files they read there. `statistics_files()` ([`saved_files.py`](../packages/analysis/src/cytellect_analysis/saved_files.py)) names those an export copies. |
 | `work()` | A place for files that are not a result, such as attempts, scratch, the engine cache and the saved previews. |
 | `free()` | How many bytes the place still takes; nothing for one without an end of its own. [`capacity.py`](../services/api/src/cytellect_api/capacity.py) refuses images and stops a job before the disk is full ([I07](requirements.md#limits-that-stay-i07)). |
+| `draft()` | The folder of an image or a table that is being registered, for one `with` block. What is not kept by its end is deleted. |
+| `publish_run()` | Puts the finished output of an attempt where results are kept, and returns the place to record (`result_dir`). |
+| `delete_workspace()` | Deletes the folders of a workspace. What is gone is skipped, so that it can be repeated. |
 
-A saved file is only read; a change is a new result elsewhere. What a result takes over unchanged (the outlines of a comparison, the values of a figure drawn again) is the same file under a second name, or a copy where the disk has no second names ([`kept_files.py`](../services/worker/src/cytellect_worker/kept_files.py)); deleting one result leaves the other whole. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). Registration, the place recorded for a finished result and deletion still use `store.safe_path()` and `store.relative_path()` until K4-3 of the [cloud migration plan](drafts/cloud-migration/plan.md) moves them.
+A registration writes the files into `draft.folder`, checks them, calls `draft.publish()`, adds the row in a transaction and calls `draft.keep()` after it. An upload that was sent again and finds its row keeps nothing. Where the database did not answer COMMIT (`CommitUnanswered`), the files stay, because their row may be saved. The PC version writes the files in their place from the start, so `publish()` does nothing there. For the Web service, it is the step that will put them into object storage (K5).
+
+A saved file is only read; a change is a new result elsewhere. What a result takes over unchanged (the outlines of a comparison, the values of a figure drawn again) is the same file under a second name, or a copy where the disk has no second names ([`kept_files.py`](../services/worker/src/cytellect_worker/kept_files.py)); deleting one result leaves the other whole. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`).
 
 ## SQLite and PostgreSQL
 
@@ -53,9 +58,20 @@ The tables, the migrations and the code above are the same for both. The PC and 
 | `store.read()` | A transaction | A read-only transaction at REPEATABLE READ |
 | Time of leases | This computer's | The database's, since several machines share it |
 | Migrations | When a `Store` opens | `cytellect cloud migrate`, once per release. A `Store` asks the database nothing when it opens, so the API starts while the database is stopped |
-| Retention policy | In the database and in a marker file beside it | In the database |
+| Retention policy | In the database and in a marker file beside it | In the database, where the migration records that of the environment. Where another one is recorded, the migration fails and changes nothing, and a write is answered 503 `service_read_only`; what is saved can still be read |
 
 `Store.on_lock_wait` is told how long each write transaction waited for the lock. The tests run on both databases ([CONTRIBUTING](../CONTRIBUTING.md#postgresql-で試験する)).
+
+## The API of the Web service
+
+The Web service, which is in preparation, runs the same `create_app` with `CYTELLECT_RUNTIME=cloud`; the default is `local`. Only then does `create_app` import [`cloud/app.py`](../services/api/src/cytellect_api/cloud/app.py), whose `install()` makes the changes below. Measurements, statistics and figures do not know the runtime.
+
+- **Settings.** `cytellect serve` and `cytellect cloud …` go through the same check, `runtime_from_env()` ([`config.py`](../services/api/src/cytellect_api/config.py)). Without a setting that is needed, or with one that does not fit, they end with exit code 2 and one line, `cloud_setting_missing` or `cloud_setting_invalid` and the name of the setting, never its value. `CLOUD_REQUIRED` has the names and the form of each. The PC and Docker versions name no environment: where `CYTELLECT_ENVIRONMENT` is set and the runtime is not `cloud`, nothing starts. The address of the database asks for an encrypted connection; in production the server has to prove its name.
+- **Environment.** `CYTELLECT_ENVIRONMENT` is `staging` or `production`. The two may differ only in what the [contract](drafts/cloud-migration/contracts.md#11-検証環境と本番の違い) (Japanese) lists, so `tests/test_cloud_app.py` lists the places that read it.
+- **Routes.** `REMOVED_ROUTES` are those that the Web service does without: the redemption of an invitation, the end of a session, and the two that add images to the earlier workflow. The API does not start when one of them is not found, since it would stay under another name.
+- **`GET /v1/ready`** says, without a sign-in, whether this version can work with its database now: 200 with the versions of the code and of the schema, or 503 with `database_unreachable`, `schema_outdated`, `retention_policy_missing` or `database_read_only`. It writes nothing to find that out, and answers within 5 seconds when the database does not. A newer schema is ready, so that an earlier version can be put back. `/v1/health` does not ask the database: containers outlive one that stops for a moment.
+- **Every answer** names the request (`X-Request-Id`, as the entry sent it or a new number) and the Git commit of the code (`X-Cytellect-Version`). `REQUEST_ID` holds the number for the log.
+- **Below `/v1/internal/`** the origin is not checked. A ticket or an ID token says who asks there, and no route reads a cookie.
 
 ## Replacement boundaries
 

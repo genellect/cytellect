@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import secrets
-import shutil
 from typing import Annotated, Literal
 
 import numpy as np
@@ -194,13 +193,16 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files)):
             raise HTTPException(422, "region_channel_file_count_mismatch")
         fid = uid()
-        folder = store.safe_path("workspaces", wid, "fields", fid)
-        folder.mkdir(parents=True)
+        with store.files.draft(wid, "fields", fid) as draft:
+            return await save_region_field(draft, wid, fid, spec, channel_files, labels)
+
+    async def save_region_field(draft, wid, fid, spec, channel_files, labels):
+        """Write what was sent into the draft, read it and add its row. A request sent again gets the field it made."""
+        folder = draft.folder
         uploads = {f"ch{i}": f for i, f in enumerate(channel_files) if f is not None}
         if labels is not None:
             uploads["labels"] = labels
         total = 0
-        keep_folder = False
         fingerprint = None
 
         def existing_upload(conn):
@@ -296,6 +298,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                    "calibration": spec.calibration or file_calibration(recorded),
                                    "calibration_proposal": recorded, "input_mode": spec.input_mode})
             require_disk(store)
+            draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 # Decode outside the write lock, then recheck within the same
@@ -316,12 +319,9 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                              display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
-            keep_folder = True
+            draft.keep()
             return result
-        except CommitUnanswered:
-            keep_folder = True
-            raise
-        except HTTPException:
+        except (CommitUnanswered, HTTPException):
             raise
         except RegionReadError as exc:
             raise HTTPException(422, exc.code) from None
@@ -333,8 +333,6 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 raise HTTPException(413, "disk_full") from None
             raise HTTPException(422, GENERIC_IMAGE_CODE) from None
         finally:
-            if not keep_folder:
-                shutil.rmtree(folder)
             for file in uploads.values():
                 await file.close()
 

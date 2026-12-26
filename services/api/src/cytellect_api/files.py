@@ -1,17 +1,19 @@
 """The window to a Store's saved files (docs/drafts/cloud-migration/contracts.md, section 4).
 
 A saved file is asked for by the place the database recorded and its name, never by a path built elsewhere: only this
-module decides where the files are. What it returns is for reading; a saved file is never written again. It is not called
-inside a write transaction (docs/architecture.md, Database access).
+module decides where the files are (tests/test_file_access.py). What it returns is for reading; a saved file is never
+written again. New files are written into a draft or into an attempt's work folder, and published from there. Nothing here
+is called inside a write transaction (docs/architecture.md, Database access).
 """
 
 from __future__ import annotations
 
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from stat import S_ISREG
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
     from fastapi import Response
@@ -21,6 +23,24 @@ if TYPE_CHECKING:
 
 class StoredLinkError(FileNotFoundError):
     """A link, or a junction on Windows, on the way to a saved file. The product makes none, so none is followed."""
+
+
+class Draft:
+    """The folder of an image or a table that is being registered. Its files are written there and checked; then come
+    publish(), the transaction that adds the row, and keep()."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.kept = False
+
+    def publish(self) -> dict | None:
+        """Put the files where they are kept, once and before the transaction. Returns what the row will hold of their place
+        (`storage`, K5-1), or None where they were written in their place."""
+        return None
+
+    def keep(self) -> None:
+        """The row is saved, so the files stay. Not to be called inside the transaction, which may still fail."""
+        self.kept = True
 
 
 class Files(Protocol):
@@ -36,6 +56,31 @@ class Files(Protocol):
     def work(self, *parts: str) -> Path: ...
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
     def free(self) -> int | None: ...
+    def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
+              received: Mapping[str, str] | None = None) -> AbstractContextManager[Draft]: ...
+    def publish_run(self, job: Mapping, output: Path) -> str: ...
+    def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int: ...
+
+
+def _exists(folder: Path) -> bool:
+    """Not Path.exists: since Python 3.14 it is False for a drive that does not answer, too."""
+    try:
+        folder.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _delete(folder: Path) -> bool:
+    """Delete a folder with what is in it; False when there is none. What another process deletes first is not missed."""
+    def failed(_function, _path, error):
+        if not isinstance(error, FileNotFoundError):
+            raise error
+
+    if not _exists(folder):
+        return False
+    shutil.rmtree(folder, onexc=failed)
+    return True
 
 
 class LocalFiles:
@@ -43,6 +88,13 @@ class LocalFiles:
 
     def __init__(self, store: Store):
         self._store = store
+
+    def _folder(self, *names: str) -> Path:
+        """A folder that is made or deleted as a whole. ValueError for a name that is empty or leads elsewhere: the folder
+        would be that of every image or every workspace."""
+        if any(name in ("", "..") or Path(name).name != name for name in names):
+            raise ValueError("invalid_storage_path")
+        return self._store.safe_path(*names)
 
     def _path(self, *parts: str) -> Path:
         """Where the file would be. StoredLinkError for a link on the way, ValueError for a name that could leave the data
@@ -123,3 +175,52 @@ class LocalFiles:
         except OSError:
             return None
         return disk.free if disk.total else None
+
+    @contextmanager
+    def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
+              received: Mapping[str, str] | None = None) -> Iterator[Draft]:
+        """The folder of a new image or table, where it stays once it is kept; without keep() it is deleted at the end of
+        the block. It also stays when nobody knows whether the row was saved: files without a row take space, a row without
+        its files is a lost image. Where the folder is gone, the workspace was deleted meanwhile, whatever failed for it.
+        `received` names the originals that the Web service holds already."""
+        from fastapi import HTTPException
+
+        from .db import CommitUnanswered
+
+        draft = Draft(self._folder("workspaces", wid, kind, item))
+        draft.folder.mkdir(parents=True)
+        try:
+            yield draft
+        except BaseException as error:
+            # The error that says so may have been replaced since, as when a request is ended while it closes its files.
+            replaced: BaseException | None = error
+            while replaced is not None and not isinstance(replaced, CommitUnanswered):
+                replaced = replaced.__context__
+            if replaced is not None:
+                draft.keep()
+            elif isinstance(error, Exception) and not _exists(draft.folder):
+                raise HTTPException(404, "workspace_not_found") from None
+            raise
+        finally:
+            if not draft.kept:
+                _delete(draft.folder)
+
+    def publish_run(self, job: Mapping, output: Path) -> str:
+        """Put the finished `output` of a job's attempt where results are kept, and return the place to record
+        (`result_dir`)."""
+        return self._store.relative_path(output)
+
+    def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int:
+        """Delete the folders of a workspace: its images and tables, its attempts (`runs`) and, of the recorded places in
+        `legacy`, the results that the first versions saved outside an attempt. Returns how many there were. One that is
+        gone is skipped, so a deletion that stopped half-way can be repeated."""
+        deleted = 0
+        for place in legacy:
+            folder = self._store.safe_path(place)
+            names = folder.parts[len(self._store.root.parts):]
+            if len(names) > 1 and names[0] in {"artifacts", "results"}:
+                deleted += _delete(folder)
+        deleted += _delete(self._folder("workspaces", wid))
+        for attempt in runs:
+            deleted += _delete(self._folder("runs", attempt))
+        return deleted

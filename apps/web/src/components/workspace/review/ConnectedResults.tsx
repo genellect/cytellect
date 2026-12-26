@@ -604,6 +604,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!signature||signature===baseline.current.signature||signature===failedSignature.current||busy||stale||disabled)return;
     const timer=setTimeout(()=>void render(),350);return()=>clearTimeout(timer);},[signature,saved?.figureJob,busy,stale,disabled]);// eslint-disable-line react-hooks/exhaustive-deps
   const openingTarget=useRef<ReviewTarget|null>(null),openingCommit=useRef(false);
+  // Counts the opening steps, so that the chosen condition is looked at again once the commit of each is over.
+  const [opened,setOpened]=useState(0),beginOpening=()=>{openingCommit.current=true;setOpened(value=>value+1);};
   const openLatestSaved=useEffectEvent((entry:Saved)=>{if(saved)return;restoreFigure(entry);openedLatest.current=entry.job;
     // A composition someone decided is the one the figure opens with, also when another was drawn last (an undone answer
     // draws nothing new): グラフ draws it. Drafts that name nobody open as they were drawn.
@@ -618,11 +620,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!metric||!entry.target)return;const opening=metricStructure(metric,entry.target);
     // A deep link (step=statistics) shows the view before the saved results load: apply the region at once.
     if(shown&&(mode==="statistics"||mode==="figure"))(onOpeningTarget??onAnalysisTargetChange)?.(opening);else openingTarget.current=opening;});
-  useEffect(()=>{if(measured)openingTarget.current=null;if(!shown||(mode!=="statistics"&&mode!=="figure")||!openingTarget.current)return;(onOpeningTarget??onAnalysisTargetChange)?.(openingTarget.current);openingTarget.current=null;openingCommit.current=true;},[shown,mode,history]);// eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(measured)openingTarget.current=null;if(!shown||(mode!=="statistics"&&mode!=="figure")||!openingTarget.current)return;(onOpeningTarget??onAnalysisTargetChange)?.(openingTarget.current);openingTarget.current=null;beginOpening();},[shown,mode,history]);// eslint-disable-line react-hooks/exhaustive-deps
   // The researcher measured before the statistics view was first shown: their new measurement is what they compare
   // next, so the opening region is no longer applied (DM-04 applies to the first look only).
   useEffect(()=>{if(measured)openingTarget.current=null;},[measured]);
-  useEffect(()=>{if(openedSaved.current||!history[0])return;openedSaved.current=true;openingCommit.current=true;openLatestSaved(history[0]);},[history]);
+  useEffect(()=>{if(openedSaved.current||!history[0])return;openedSaved.current=true;beginOpening();openLatestSaved(history[0]);},[history]);
   // What the side panel chooses now, and the saved result that answers it (genellect/cytellect#257 D-1, owner decision
   // 2026-11-21): a newly chosen condition shows its own result at once, never the previous condition's.
   const gateNow=currentGate?.filter??channelGate;
@@ -675,7 +677,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     // The saved result opened here for the chosen condition is checked like the one opened with the view: a nucleus
     // deleted or excluded, or a field assigned again, afterwards describes the condition again (NS-04).
     if(pending&&available.current){restoreFigure(available.current);openedLatest.current=available.current.job;}
-  },[choiceKey,available.current?.job,shown,busy,mode]);// eslint-disable-line react-hooks/exhaustive-deps
+  },[choiceKey,available.current?.job,shown,busy,mode,opened]);// eslint-disable-line react-hooks/exhaustive-deps
   // A chosen condition without a saved result is calculated at once (owner decisions D-5, 2026-11-21 and 11): in the demo
   // from its recording, elsewhere once 画像 and 実験 hold what it needs. A comparison is tested when the declared design
   // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
@@ -825,7 +827,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {!noticesAbove&&notices}
-      {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,svgFiles[0]))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale||disabled} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,svgFiles[0]))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
