@@ -79,6 +79,18 @@ uv run cytellect-worker              # 端末 2：計算ワーカー
 pnpm dev                             # 端末 3：Web
 ```
 
+### Web サービスの画面
+
+準備中の Web サービスの画面は、入口、中継サービス、API と一緒に手元で動かす。アカウントも、外への通信も要らない。
+
+```bash
+pnpm --filter @cytellect/web build:cloud
+uv run python scripts/cloud_stack.py       # http://localhost:8970。ログインの番号のメールは、ここに表示する
+pnpm --filter @cytellect/web test:cloud    # ブラウザ試験。上が動いていなければ、自分で始めて止める
+```
+
+入れる人とメールアドレスは、起動すると表示する。開くのは Chromium 系のブラウザーの `localhost`（[ログインとアカウントの画面](docs/web.md#sign-in-and-account)）。
+
 ## 環境変数
 
 | 変数 | 用途 |

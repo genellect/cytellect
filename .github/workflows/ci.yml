@@ -324,6 +324,9 @@ jobs:
       # public site or a file the Web service does not know reaches its export (apps/web/scripts/build-cloud.mjs).
       - name: Web service export holds only its own screens
         run: pnpm --filter @cytellect/web build:cloud
+      # On the real entry, relay and API of scripts/cloud_stack.py, which the run starts and stops. It needs no account.
+      - name: The Web service works in a browser
+        run: pnpm --filter @cytellect/web test:cloud
       - run: pnpm audit --prod --audit-level high
       - name: Verify installed license evidence and generate combined inventory
         run: uv run python scripts/sbom.py --output /tmp/cytellect-compliance/dependency-inventory.json --web-notices /tmp/cytellect-compliance/THIRD_PARTY_WEB_NOTICES.txt
