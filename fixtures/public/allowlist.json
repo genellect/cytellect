@@ -79,11 +79,6 @@
     "source": "https://data.4dnucleome.org/files-microscopy/4DNFI7FAWT6C/",
     "license": "4DN open data usage policy: freely download, analyze and publish results"
   },
-  "apps/web/src/components/workspace/sign-in-cells.webp": {
-    "sha256": "b72368bd5d0c6ecf9e51cc6d473ee947b953ea226c728b0b4f50ad5199485ea1",
-    "source": "https://data.4dnucleome.org/files-microscopy/4DNFI7FAWT6C/",
-    "license": "4DN open data usage policy: freely download, analyze and publish results"
-  },
   "apps/web/public/marketing/lp-pipetting.webp": {
     "sha256": "f9c39056535c20971e87fa10c74f7e16f8421006e67f55b5eac78cb930d10377",
     "source": "https://www.pexels.com/photo/scientist-holding-a-pipette-8940473/",

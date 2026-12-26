@@ -9,7 +9,6 @@ import {
   SignInError, numberIsVoid, readEmail, readNumber, recallSent, rememberSent, requestedPath, signInMessage, webAccount,
   type SignInAnswer, type WebAccount,
 } from "@/lib/web-account";
-import cells from "./sign-in-cells.webp";
 import styles from "./web-login.module.css";
 
 /** `renewed`: another number was sent in place of the first. `void`: the number cannot be used any more, only a new one. */
@@ -152,14 +151,12 @@ export function LoginForm({onSignedIn}: {onSignedIn: (account: WebAccount) => vo
   </form>;
 }
 
-/** The form beside what the service measures: nuclei with their nucleoli, from a registered public image. */
+/** The form alone on its page: no picture, nothing beside it. */
 export default function LoginScreen() {
   // Someone who is signed in already has nothing to do here.
   useEffect(() => {webAccount.me().then(() => window.location.replace(requestedPath()), () => undefined);}, []);
   return <div className={styles.page}>
     <header className={styles.brand}>cytellect</header>
     <main><LoginForm onSignedIn={() => window.location.replace(requestedPath())}/></main>
-    <img className={styles.picture} src={cells.src} alt=""/>
-    <footer className={styles.credit}><a href="https://data.4dnucleome.org/files-microscopy/4DNFI7FAWT6C/" target="_blank" rel="noopener noreferrer">画像：Fowler Lab / 4D Nucleome</a></footer>
   </div>;
 }
