@@ -7,6 +7,10 @@ the same job. Nothing here leaves the database: dispatch.py starts the container
 A job that is handed over is `running` and has the number of a new attempt as its `lease`. Its container has to say that it has
 started, and then every now and then that it goes on. When it does not, the job waits again, and whatever the attempt still says
 later changes nothing: its number is no longer that of the job.
+
+What the queue has to know of a job is found out once, when somebody makes it (facts()), and stands in columns of its row. Everybody
+waits while jobs are handed over, so nothing is read then that a researcher has written: neither the configuration of an analysis,
+which can be large, nor the payload of a job.
 """
 
 from collections import Counter
@@ -51,9 +55,33 @@ class Handed:
     expires: float  # when the job is taken back if its container has not started
 
 
-def run_seconds(kind: str, stage: str, config: Mapping[Any, Any]) -> int:
-    """How long one run of a stage may take. `config` is that of the revision."""
-    return 180 if stage == "gpu" or kind == "analysis" and len(config.get("field_ids") or ()) == 1 else 540
+def facts(conn: Connection, workspace_id: str, kind: str, payload: Mapping[str, Any], config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What the queue has to know of a new job, for the columns of its row (db.add_job). An analysis has the `config` of its revision."""
+    step = run_step(payload) or {}
+    stage, images = "main", None
+    if kind == "analysis":
+        assert config is not None
+        if not config.get("cohort_sources"):  # What puts saved results together for a comparison is a part of the statistics.
+            images = len(config["field_ids"])
+            stage = "gpu" if _detects_on_gpu(conn, config) else "main"
+    return {"lab_id": conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar(),
+            "stage": stage, "pool": "gpu" if stage == "gpu" else "cpu", "images": images,
+            "run_created": step.get("created"), "run_field": step.get("field"), "run_step": step.get("step")}
+
+
+def _detects_on_gpu(conn: Connection, config: Mapping[str, Any]) -> bool:
+    """Whether an analysis has to detect with Cellpose. A correction and another measurement keep the outlines that are there, and
+    nucleoplasm is what the nucleoli leave of the nuclei."""
+    recipe = config.get("recipe") or {}
+    if not str((recipe.get("detector") or {}).get("engine")).startswith("cellpose-sam") or recipe.get("nucleolar_revision_id"):
+        return False
+    outcome = conn.execute(select(revisions.c.outcome).where(revisions.c.id == config.get("reuse_revision"))).scalar() or {}
+    return not set(config["field_ids"]) <= set(outcome.get("masks") or ())
+
+
+def run_seconds(stage: str, images: int | None) -> int:
+    """How long one run of a stage may take."""
+    return 180 if stage == "gpu" or images == 1 else 540
 
 
 def claim(conn: Connection, now: float, *, containers: Mapping[str, int], limit: int | None = None, probe: bool = False) -> list[Handed]:
@@ -61,10 +89,10 @@ def claim(conn: Connection, now: float, *, containers: Mapping[str, int], limit:
     many of each pool run at once."""
     handed = []
     for job in _next(conn, now, containers, limit, probe):
-        one = Handed(job["id"], uid(), job["stage"], job["pool"], run_seconds(job["kind"], job["stage"], job), now + ACCEPT_SECONDS)
+        one = Handed(job["id"], uid(), job["stage"], job["pool"], run_seconds(job["stage"], job["images"]), now + ACCEPT_SECONDS)
         conn.execute(update(jobs).where(jobs.c.id == one.job).values(
             state="running", lease=one.attempt, lease_until=one.expires, attempts=job["attempts"] + 1,
-            dispatches=(job["dispatches"] or 0) + 1, waiting=None))
+            dispatches=(job["dispatches"] or 0) + 1, handed=now, waiting=None))
         if job["kind"] == "analysis":
             conn.execute(update(revisions).where(revisions.c.id == job["revision_id"]).values(state="running"))
         handed.append(one)
@@ -76,13 +104,12 @@ def wanted(conn: Connection, now: float, *, containers: Mapping[str, int], probe
     return dict(Counter(job["pool"] for job in _next(conn, now, containers, None, probe)))
 
 
-def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: int | None, probe: bool) -> list[dict[str, Any]]:
+def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: int | None, probe: bool) -> list[Mapping[Any, Any]]:
     """The jobs whose turn it is, in this order, as long as a container of their pool is free."""
     expire(conn, now)
     queued = _queued(conn, now)
     if conn.execute(select(service_flags.c.value).where(service_flags.c.key == "accept_analysis")).scalar() is False:
-        # What puts saved results together for a comparison is a part of the statistics.
-        queued = [job for job in queued if job["kind"] != "analysis" or job["cohort"]]
+        queued = [job for job in queued if job["images"] is None]
     used = conn.execute(select(jobs.c.pool, jobs.c.lab_id).where(HAS_CONTAINER).order_by(jobs.c.id)).all()
     free = Counter(containers)
     free.subtract(row.pool for row in used)
@@ -91,16 +118,17 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
     def order(job):
         """What someone asked for by itself comes first, as it was made. Then the runs: the laboratory that uses the fewest containers
         is next, and its steps follow each other as on a PC (Store.claim). The originals are made smaller when nothing else can go."""
-        step = run_step(job["payload"])
-        if step is not None:
-            return 1, busy[job["lab_id"]], step["created"], step["field"], step["step"], job["id"]
+        if job["run_created"] is not None:
+            return 1, busy[job["lab_id"]], job["run_created"], job["run_field"], job["run_step"], job["id"]
         return 2 if job["kind"] == ORIGINALS_COMPRESS else 0, 0, job["created"], 0, 0, job["id"]
 
-    marked = sorted((job for job in queued if job["waiting"] in (WORKERS, STORAGE)), key=order)
+    marked = [job for job in queued if job["waiting"] in (WORKERS, STORAGE)]
     queued = [job for job in queued if job["waiting"] not in (WORKERS, STORAGE)]
     if probe:
+        # Another one each time: the one whose last try was longest ago. What stops a job may be its own, and says nothing of the others.
+        marked.sort(key=lambda job: (job["handed"] or 0, order(job)))
         queued += [next(job for job in marked if job["pool"] == pool) for pool in {job["pool"] for job in marked}]
-    chosen: list[dict[str, Any]] = []
+    chosen: list[Mapping[Any, Any]] = []
     while limit is None or len(chosen) < limit:
         able = [job for job in queued if free[job["pool"]] > 0]
         if not able:
@@ -113,43 +141,24 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
     return chosen
 
 
-def _queued(conn: Connection, now: float) -> list[dict[str, Any]]:
-    """The waiting jobs of the workspaces that are there. One that is new gets its laboratory, stage and pool."""
-    config = revisions.c.config
+def _queued(conn: Connection, now: float) -> list[Mapping[Any, Any]]:
+    """The waiting jobs of the workspaces that are there: no more of each than the queue has to know."""
     # Where workspaces stay until someone deletes them, the last day in their rows says nothing (Store.workspace_expired_filter).
     kept = exists().where(retention_policy.c.mode == "manual")
-    found = conn.execute(
-        select(jobs.c.id, jobs.c.kind, jobs.c.revision_id, jobs.c.payload, jobs.c.created, jobs.c.attempts, jobs.c.dispatches,
-               jobs.c.stage, jobs.c.pool, jobs.c.waiting, workspaces.c.lab_id,
-               config["field_ids"].label("field_ids"), config["reuse_revision"].as_string().label("reuse"),
-               config[("recipe", "detector", "engine")].as_string().label("engine"),
-               config[("recipe", "nucleolar_revision_id")].as_string().label("nucleoli"),
-               config["cohort_sources"].as_string().is_not(None).label("cohort"))
-        .join(workspaces, workspaces.c.id == jobs.c.workspace_id).outerjoin(revisions, revisions.c.id == jobs.c.revision_id)
+    return list(conn.execute(
+        select(jobs.c.id, jobs.c.kind, jobs.c.revision_id, jobs.c.created, jobs.c.attempts, jobs.c.lab_id, jobs.c.pool, jobs.c.stage,
+               jobs.c.images, jobs.c.run_created, jobs.c.run_field, jobs.c.run_step, jobs.c.dispatches, jobs.c.handed, jobs.c.waiting)
+        .join(workspaces, workspaces.c.id == jobs.c.workspace_id)
         .where(jobs.c.state == "queued", workspaces.c.deleted.is_(False), or_(workspaces.c.expires > now, kept))
         .order_by(*row_order(jobs))
-    ).mappings().all()
-    queued = [dict(job) for job in found]
-    for job in queued:
-        if job["stage"] is None:
-            job["stage"], job["pool"] = ("gpu", "gpu") if _detects_on_gpu(conn, job) else ("main", "cpu")
-            conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(lab_id=job["lab_id"], stage=job["stage"], pool=job["pool"]))
-    return queued
-
-
-def _detects_on_gpu(conn: Connection, job: Mapping[str, Any]) -> bool:
-    """Whether an analysis has to detect with Cellpose. A correction, another measurement and a comparison keep the outlines that are
-    there, and nucleoplasm is what the nucleoli leave of the nuclei."""
-    if job["kind"] != "analysis" or not (job["engine"] or "").startswith("cellpose-sam") or job["nucleoli"] or job["cohort"]:
-        return False
-    outcome = conn.execute(select(revisions.c.outcome).where(revisions.c.id == job["reuse"])).scalar() if job["reuse"] else None
-    return not set(job["field_ids"] or ()) <= set((outcome or {}).get("masks") or ())
+    ).mappings().all())
 
 
 def give_back(conn: Connection, handed: Sequence[Handed]) -> None:
     """No container was started for these. One that has started all the same keeps its job."""
     for one in handed:
-        job = conn.execute(select(jobs).where(jobs.c.id == one.job, jobs.c.lease == one.attempt, jobs.c.started.is_(None))).mappings().first()
+        job = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.attempts, jobs.c.dispatches).where(
+            jobs.c.id == one.job, jobs.c.lease == one.attempt, jobs.c.started.is_(None))).mappings().first()
         if job is None:
             continue
         if job["state"] == "running":
@@ -176,13 +185,12 @@ def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str 
 
 def heartbeat(conn: Connection, job_id: str, attempt: str, now: float) -> bool:
     """Whether the attempt goes on. It does not once the job is cancelled, or was taken back."""
-    job = conn.execute(select(jobs.c.kind, jobs.c.stage, jobs.c.started, revisions.c.config["field_ids"].label("field_ids"))
-                       .outerjoin(revisions, revisions.c.id == jobs.c.revision_id)
+    job = conn.execute(select(jobs.c.stage, jobs.c.images, jobs.c.started)
                        .where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.state == "running", jobs.c.started.is_not(None),
                               jobs.c.lease_until > now)).mappings().first()
     if job is None:
         return False
-    end = job["started"] + run_seconds(job["kind"], job["stage"], job) + SPARE_SECONDS
+    end = job["started"] + run_seconds(job["stage"], job["images"]) + SPARE_SECONDS
     conn.execute(update(jobs).where(jobs.c.id == job_id).values(lease_until=min(now + REPORT_SECONDS, end)))
     return True
 
@@ -213,7 +221,8 @@ def finish(store: Store, conn: Connection, job_id: str, attempt: str, stage: str
 def expire(conn: Connection, now: float) -> int:
     """Takes back the jobs whose containers have not been heard of in time. How many of them wait again."""
     again = 0
-    for job in conn.execute(select(jobs).where(HAS_CONTAINER, jobs.c.lease_until < now).order_by(*row_order(jobs))).mappings().all():
+    late = select(jobs.c.id, jobs.c.kind, jobs.c.revision_id, jobs.c.state, jobs.c.lease, jobs.c.attempts, jobs.c.dispatches, jobs.c.started)
+    for job in conn.execute(late.where(HAS_CONTAINER, jobs.c.lease_until < now).order_by(*row_order(jobs))).mappings().all():
         if job["state"] == "cancelled":
             _release(conn, job["id"], job["lease"])
         elif job["started"] is None:

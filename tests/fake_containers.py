@@ -9,7 +9,8 @@ import time
 from cytellect_api.cloud import job_queue
 from cytellect_api.cloud.dispatch import dispatch
 from cytellect_api.config import Settings
-from cytellect_api.db import jobs, revisions, uid, workspaces
+from cytellect_api.db import add_job, jobs, revisions, uid, workspaces
+from sqlalchemy import update
 
 KEY = base64.urlsafe_b64encode(bytes(32)).rstrip(b"=").decode()  # It signs for nobody.
 MANUAL = {"recipe": {"source": "manual"}}
@@ -42,10 +43,15 @@ def analysis(store, wid, config, state="queued", outcome=None):
 
 
 def job(store, wid, created=1.0, *, kind="statistics", rid="none", payload=None):
-    jid = uid()
-    do(store, lambda conn: conn.execute(jobs.insert().values(
-        id=jid, workspace_id=wid, revision_id=rid, kind=kind, state="queued", payload=payload or {}, created=created, attempts=0)))
-    return jid
+    """A job as a request makes one, with a time that the test chooses."""
+    config = store.one(revisions, id=rid)["config"] if kind == "analysis" else None
+
+    def make(conn):
+        jid = add_job(conn, cloud(store.root), wid, rid, kind, payload or {}, config)
+        conn.execute(update(jobs).where(jobs.c.id == jid).values(created=created))
+        return jid
+
+    return do(store, make)
 
 
 def step(store, wid, field=0, index=0, run=1.0, config=MANUAL):

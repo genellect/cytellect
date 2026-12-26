@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import sqlite3
+import time
 import zipfile
 from pathlib import Path
 
@@ -24,7 +25,9 @@ from cytellect_api.config import Settings
 from cytellect_api.db import (
     FIELD_SNAPSHOT,
     Store,
+    add_job,
     attempts,
+    direct_jobs_waiting,
     field_snapshot,
     fields,
     jobs,
@@ -35,6 +38,7 @@ from cytellect_api.db import (
     tables,
     uid,
     workspace_analysis_runs,
+    workspaces,
 )
 from cytellect_api.proposals import _source_stamp
 from cytellect_api.region_enqueue import enqueue_region
@@ -51,7 +55,7 @@ from test_proposals import FakeResponse, configured
 ROOT = Path(__file__).resolve().parents[1]
 # The columns that only the Web service fills (cloud/files.py, cloud/job_queue.py).
 WEB_SERVICE = (fields.c.storage, tables.c.storage, attempts.c.outputs, attempts.c.worker, *(jobs.c[name] for name in (
-    "lab_id", "pool", "stage", "dispatches", "started", "call_id", "version", "waiting")))
+    "lab_id", "pool", "stage", "images", "run_created", "run_field", "run_step", "dispatches", "handed", "started", "call_id", "version", "waiting")))
 SEED = ROOT / "apps/web/public/showcase/seed.zip"
 
 
@@ -330,6 +334,25 @@ def as_read(row):
     """A row of `fields` as the version before read it: it kept `dict(row)` in revisions, exports and the key of an answer."""
     return {**row, "metadata": json.loads(row["metadata"]), "image_info": json.loads(row["image_info"]),
             "synthetic": bool(row["synthetic"])}
+
+
+@pytest.mark.sqlite_only
+def test_jobs_that_waited_during_an_update_are_done_in_the_order_they_had(tmp_path):
+    """On a PC the columns of the Web service stay empty in them, and nothing asks for these."""
+    current, settings = Store(tmp_path / "current"), Settings(tmp_path / "current")
+    with current.transaction() as conn:
+        conn.execute(workspaces.insert().values(id="w", owner="me", title="", created=1.0, expires=time.time() + 3600, bytes=0))
+        later, first = (add_job(conn, settings, "w", "r", "analysis", {"run_step": {"run": "run", "created": 1.0, "field": field, "step": 0}})
+                        for field in (1, 0))
+        direct = add_job(conn, settings, "w", "r", "statistics", {})
+    older_database(tmp_path / "before", "0018", rows_of=tmp_path / "current")
+    store, done = Store(tmp_path / "before"), []
+    with store.read() as conn:
+        assert direct_jobs_waiting(conn, "w") == 1
+    while job := store.claim():
+        done.append(job["id"])
+        assert store.finish(job, "a result")
+    assert done == [direct, first, later]
 
 
 @pytest.mark.sqlite_only

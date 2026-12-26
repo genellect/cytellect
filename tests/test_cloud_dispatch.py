@@ -35,11 +35,23 @@ from cytellect_api.db import (
     workspace_analysis_runs,
     workspaces,
 )
-from fake_containers import KEY, MANUAL, Containers, analysis, cloud, job, read, step, workspace
+from fake_containers import (
+    KEY,
+    MANUAL,
+    Containers,
+    analysis,
+    cloud,
+    do,
+    job,
+    read,
+    step,
+    workspace,
+)
 from sqlalchemy import update
 from test_cloud_app import service, signed_in
 from test_cloud_job_queue import CELLS, cancel
 from test_concurrent_actions import IMAGES, together, upload
+from test_region_cohorts import HEADERS, make_field, setup_cohort
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -92,6 +104,15 @@ def started(store, ticket, now=None):
     claims = read(ticket)
     with store.transaction() as conn:
         return job_queue.start(conn, claims["job"], claims["attempt"], claims["stage"], "a version", store.now(conn) if now is None else now)
+
+
+def end(store, ticket, error=None, begin=True):
+    """A container that comes, and ends its stage."""
+    assert not begin or started(store, ticket) is not None
+    claims = read(ticket)
+    with store.transaction() as conn:
+        assert job_queue.finish(store, conn, claims["job"], claims["attempt"], claims["stage"], result_dir=None if error else "a result",
+                                error=error, outcome=None, seconds=1.0, now=store.now(conn))
 
 
 def state(store, jid, *names):
@@ -184,11 +205,13 @@ def test_a_job_that_the_provider_does_not_take_waits(store, settings, caplog):
 
 def test_a_provider_that_says_nothing_is_given_up(store, settings, monkeypatch):
     """The containers that it started all the same are refused, or keep their job where they came first."""
+    assert dispatching.SPAWN_SECONDS == 10  # Somebody waits for an answer 202 meanwhile: twice this, and a second.
     monkeypatch.setattr(dispatching, "SPAWN_SECONDS", 1.5)
-    wid, silent = workspace(store), threading.Event()
+    wid, silent, holding_up = workspace(store), threading.Event(), []
     late, early = job(store, wid, 1.0), job(store, wid, 2.0)
 
     def answer(ticket):
+        holding_up.append(not threading.current_thread().daemon)
         if read(ticket)["job"] == early:
             started(store, ticket)
         silent.wait(120)
@@ -201,9 +224,22 @@ def test_a_provider_that_says_nothing_is_given_up(store, settings, monkeypatch):
         assert state(store, late, "state", "waiting") == ("queued", "workers") and state(store, early, "state", "attempts") == ("running", 1)
         tickets_of = {read(ticket)["job"]: ticket for _, ticket in provider.calls}
         assert started(store, tickets_of[late]) is None and started(store, tickets_of[early]) is None
-        assert len(store.rows(attempts)) == 1
+        assert len(store.rows(attempts)) == 1 and not any(holding_up)  # What still hangs does not keep the process from ending.
     finally:
         silent.set()
+
+
+def test_an_answer_that_comes_after_the_job_was_taken_back_is_not_that_of_the_next_attempt(store, settings, monkeypatch):
+    """The number of the call leads to a container at the provider. It must be the one that has the job."""
+    jid, begun = job(store, workspace(store)), time.time()
+
+    def answer(_ticket):
+        monkeypatch.setattr(store, "now", lambda conn: begun + 300)
+        assert dispatch(store, settings, Provider("the call of the next attempt")) == 1
+        return "the first call"
+
+    assert dispatch(store, settings, Provider(answer)) == 1
+    assert state(store, jid, "state", "call_id", "dispatches") == ("running", "the call of the next attempt", 2)
 
 
 def test_as_many_containers_are_asked_for_as_may_run(store):
@@ -382,7 +418,9 @@ def test_containers_that_fetch_their_jobs_are_woken(store):
 def test_a_probe_reaches_the_queue(store, settings):
     jid = job(store, workspace(store))
     assert dispatch(store, settings, Provider(ConnectionError())) == 0 and dispatch(store, settings, Provider()) == 0
-    provider = Provider()
+    fetching, provider = cloud(store.root, dispatch_mode="pull"), Provider()
+    assert dispatch(store, fetching, provider) == 0 and provider.woken == []
+    assert dispatch(store, fetching, provider, probe=True) == 1 and provider.woken == [("cpu", 1)]
     assert dispatch(store, settings, provider, probe=True) == 1 and provider.attempts()[0][0] == jid
 
 
@@ -416,6 +454,81 @@ def test_a_run_goes_on_from_one_job_to_the_next_until_its_end(running):
     seen = client.get(f"/v1/workspaces/{wid}/runs/{run}").json()
     assert (seen["state"], [found["state"] for found in seen["steps"]]) == ("succeeded", ["succeeded"] * 6)
     assert len(containers.asked) == len({claims["job"] for _, claims in containers.asked}) == 6
+
+
+def test_a_job_that_is_asked_for_again_has_the_place_of_the_first(running):
+    """A step of a run, whose outlines a GPU finds. It begins there again, and goes before what a later run has asked for."""
+    app, client, _ = running
+    store, settings, provider = app.state.store, app.state.settings, Provider()
+    wid = client.post("/v1/workspaces", json={"title": "again"}).json()["id"]
+    do(store, lambda conn: conn.execute(update(workspaces).values(lab_id="lab")))
+    first = step(store, wid, 3, 1, run=5.0, config=CELLS)
+    for error in (None, "analysis_failed"):  # The GPU has found the outlines, and then something else fails.
+        assert dispatch(store, settings, provider) == 1
+        end(store, provider.calls.pop()[1], error)
+    assert state(store, first, "state", "stage") == ("failed", "main")
+    step(store, wid, 0, 0, run=6.0, config=CELLS)
+    app.state.spawner = provider
+    again = client.post(f"/v1/jobs/{first}/retry")
+    assert again.status_code == 202, again.text
+    jid = again.json()["job_id"]
+    names = ("lab_id", "pool", "stage", "images", "run_created", "run_field", "run_step", "attempts")
+    assert jid != first and state(store, jid, *names) == ("lab", "gpu", "gpu", 1, 5.0, 3, 1, 1)
+    assert [read(ticket)["job"] for _, ticket in provider.calls] == [jid]  # There is one GPU.
+
+
+def goes_on_like_all_others(app, asked, pools):
+    """What was just asked for is handed over, and does all its stages. So do the jobs of others: after a request, and by the maintenance."""
+    store, settings, provider = app.state.store, app.state.settings, app.state.spawner
+    assert asked.status_code == 202, asked.text
+    mine, other = asked.json()["job_id"], workspace(store, "another", expires=time.time() + 3600)
+    for stage, pool in enumerate(pools):
+        assert stage == 0 or dispatch(store, settings, provider) == 1  # The first one was handed over before the answer.
+        (asked_for, ticket), = provider.calls
+        assert (asked_for, read(ticket)["job"]) == (pool, mine)
+        begun = started(store, ticket)
+        assert do(store, lambda conn: job_queue.heartbeat(conn, mine, begun["lease"], store.now(conn)))
+        for ids in ((), None):
+            jid = job(store, other)
+            assert dispatch(store, settings, provider, ids, probe=ids is None) == 1 and read(provider.calls[-1][1])["job"] == jid
+            end(store, provider.calls[-1][1])
+        end(store, ticket, begin=False)
+        provider.calls.clear()
+    assert state(store, mine, "state", "attempts") == ("succeeded", 1)
+
+
+# PostgreSQL keeps a text with a NUL character in a document, and cannot read out of it.
+TEXT = "a\0b"
+
+
+def test_the_name_of_a_region_is_kept_as_it_was_sent_and_all_jobs_go_on(running):
+    app, client, _ = running
+    app.state.spawner = Provider()
+    wid = client.post("/v1/workspaces", json={"title": "a"}).json()["id"]
+    channel = upload(client, wid, IMAGES[0]).json()["image_info"]["channels"][0]["channel_id"]
+    asked = client.post(f"/v1/workspaces/{wid}/region-analyses", json={
+        "recipe": {"version": "1.8.0", "source": "cellpose_cell", "defining_channel_id": channel, "label": TEXT},
+        "measurement": {"version": "1.1.0", "mode": "raw_intensity"}})
+    goes_on_like_all_others(app, asked, ["gpu", "cpu"])
+    assert app.state.store.one(revisions, id=asked.json()["revision_id"])["config"]["recipe"]["label"] == TEXT
+
+
+def test_the_reason_why_an_image_is_left_out_is_kept_as_it_was_sent_and_all_jobs_go_on(tmp_path):
+    """A comparison of two images, a third is left out. The PC version has measured them (minimal numbers, no picture)."""
+    client, _, _, wid, body, _ = setup_cohort(tmp_path)
+    left_out, sources = make_field(client, wid).json()["id"], {source["field_id"]: source["revision_id"] for source in body["sources"]}
+    selection = client.get(f"/v1/workspaces/{wid}/selection").json()
+    for entry in selection["entries"]:
+        entry.update(revision_id=sources.get(entry["field_id"]), exclusion_reason=TEXT if entry["field_id"] == left_out else None)
+    saved = client.post(f"/v1/workspaces/{wid}/selection", json=selection, headers=HEADERS)
+    assert saved.status_code == 200, saved.text
+    app = service(tmp_path, ticket_key=KEY, environment="staging", workspace_retention_mode="ttl")
+    app.state.spawner = Provider()
+    do(app.state.store, lambda conn: conn.execute(update(workspaces).values(owner="someone", expires=time.time() + 3600)))
+    asked = signed_in(app).post(f"/v1/workspaces/{wid}/region-cohorts", json={**body, "workspace_selection": saved.json()})
+    goes_on_like_all_others(app, asked, ["cpu"])
+    kept = app.state.store.one(revisions, id=asked.json()["revision_id"])["config"]["workspace_selection"]["entries"]
+    assert [entry["exclusion_reason"] for entry in kept].count(TEXT) == 1
 
 
 def test_a_step_is_shown_as_waiting_until_its_container_has_started(running):
@@ -506,6 +619,14 @@ def test_only_an_answer_that_something_was_queued_hands_over(answering):
     assert client.patch("/v1/workspaces/w-1/runs").status_code == 202 and calls == [[], ["w-1"]]
 
 
+def test_the_jobs_are_handed_over_under_the_number_of_the_request(answering, monkeypatch):
+    """So a line of the log about it names the request."""
+    _, client, _, _ = answering
+    numbers = []
+    monkeypatch.setattr(cloud_app, "dispatch", lambda *_: numbers.append(cloud_app.REQUEST_ID.get()))
+    assert [client.get("/v1/answer/202").headers["X-Request-Id"] for _ in range(2)] == numbers and len(set(numbers)) == 2
+
+
 @pytest.mark.parametrize("error", [cloud_app.HTTPException(503, "busy_try_again"), CommitUnanswered(), RuntimeError("a private name")],
                          ids=lambda error: type(error).__name__)
 def test_the_answer_stays_202_when_nothing_could_be_handed_over(answering, caplog, error):
@@ -555,3 +676,17 @@ def test_every_route_that_queues_a_job_says_so_with_202():
                 if any(word.arg == "status_code" and ast.unparse(word.value) == "202" for word in made.keywords):
                     accepted.add(name)
     assert accepted - queueing == {("post", "/v1/app/update")} and queueing <= accepted and len(queueing) == 21
+
+
+def test_every_job_is_made_in_one_place_and_an_analysis_comes_with_its_configuration():
+    """There the queue finds out what it has to know of a job (job_queue.facts). One without that would wait for ever."""
+    made, analyses = [], []
+    for path in sorted((ROOT / "services/api/src/cytellect_api").rglob("*.py")):
+        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            name = ast.unparse(call.func) if isinstance(call, ast.Call) else ""
+            if name == "jobs.insert":
+                made.append(path.name)
+            elif name == "enqueue_region_job" or name in ("queue", "add_job") and "'analysis'" in map(ast.unparse, call.args):
+                analyses.append((path.name, ast.unparse(call.args[-1])))
+    assert made == ["db.py"]
+    assert Counter(analyses) == {("app.py", "config"): 3, ("region_cohorts.py", "config"): 1, ("region_enqueue.py", "config"): 2}

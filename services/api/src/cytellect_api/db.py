@@ -173,13 +173,20 @@ jobs = Table(
     Column("attempts", Integer, default=0, nullable=False),
     Column("error", String),
     Column("result_dir", String),
-    # Of the Web service, empty on a PC (cloud/job_queue.py): whose the job is, the containers it is for (`cpu`, `gpu`), its stage
-    # (`gpu`, then `main`), how often it was handed over since a container last started, when this one did, the provider's number
-    # of the call, the version that ran, and why the job waits for more than its turn.
+    # Of the Web service, empty on a PC (cloud/job_queue.py). Written when the job is made: whose it is, the containers it is for (`cpu`,
+    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), and its
+    # place in a workspace run.
     Column("lab_id", String),
     Column("pool", String),
     Column("stage", String),
+    Column("images", Integer),
+    Column("run_created", Float),
+    Column("run_field", Integer),
+    Column("run_step", Integer),
+    # Written meanwhile: how often it was handed over since a container last started, when it last was, when its container started, the
+    # provider's number of the call, the version that ran, and why the job waits for more than its turn.
     Column("dispatches", Integer),
+    Column("handed", Float),
     Column("started", Float),
     Column("call_id", String),
     Column("version", String),
@@ -422,12 +429,25 @@ def direct_jobs_waiting(conn, workspace_id=None):
     bounds its queued steps on its own (`workspace_runs.run_step_limits`), and the claim keeps a slot for direct requests, so
     a run never refuses a correction, a statistic or a figure (#317 A1). Where the workspace is that of a laboratory (in the
     Web service), only the jobs of this laboratory count: the work of one refuses nothing to another."""
-    live = select(jobs.c.payload).where(jobs.c.state.in_(["queued", "running"]))
+    live = jobs.c.state.in_(["queued", "running"])
     lab = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar()
     if lab is not None:
-        live = live.where(jobs.c.kind != ORIGINALS_COMPRESS,
-                          jobs.c.workspace_id.in_(select(workspaces.c.id).where(workspaces.c.lab_id == lab)))
-    return sum(1 for (payload,) in conn.execute(live).all() if run_step(payload) is None)
+        return conn.execute(select(func.count()).where(
+            live, jobs.c.lab_id == lab, jobs.c.run_created.is_(None), jobs.c.kind != ORIGINALS_COMPRESS)).scalar_one()
+    return sum(1 for (payload,) in conn.execute(select(jobs.c.payload).where(live)).all() if run_step(payload) is None)
+
+
+def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None):
+    """Makes a job: nothing else does. An analysis comes with the `config` of its revision. The Web service finds out here, once, what
+    its queue has to know of the job."""
+    job = {"id": uid(), "workspace_id": workspace_id, "revision_id": revision_id, "kind": kind, "state": "queued", "payload": payload,
+           "created": time.time(), "attempts": 0}
+    if settings.runtime == "cloud":
+        from .cloud.job_queue import facts
+
+        job |= facts(conn, workspace_id, kind, payload, config)
+    conn.execute(jobs.insert().values(**job))
+    return job["id"]
 
 
 def migrations():

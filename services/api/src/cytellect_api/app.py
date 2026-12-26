@@ -53,6 +53,7 @@ from .db import (
     DIRECT_JOBS_WAITING,
     CommitUnanswered,
     Store,
+    add_job,
     digest,
     direct_jobs_waiting,
     field_snapshot,
@@ -229,23 +230,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 .values(expires=time.time() + settings.retention_seconds)
             )
 
-    def queue(conn, wid, rid, kind, payload):
+    def queue(conn, wid, rid, kind, payload, config=None):
         # The steps of a workspace run are bounded on their own and do not hold statistics or figures back (#317 A1).
         if direct_jobs_waiting(conn, wid) >= DIRECT_JOBS_WAITING:
             raise HTTPException(429, "queue_full")
-        jid = uid()
-        conn.execute(
-            jobs.insert().values(
-                id=jid,
-                workspace_id=wid,
-                revision_id=rid,
-                kind=kind,
-                state="queued",
-                payload=payload,
-                created=time.time(),
-                attempts=0,
-            )
-        )
+        jid = add_job(conn, settings, wid, rid, kind, payload, config)
         touch(conn, wid)
         return jid
 
@@ -659,7 +648,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(c, wid, rid, "analysis", {})
+            jid = queue(c, wid, rid, "analysis", {}, config)
             c.execute(update(workspaces).where(workspaces.c.id == wid).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 
@@ -721,7 +710,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(c, w["id"], child, "analysis", {})
+            jid = queue(c, w["id"], child, "analysis", {}, config)
             c.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=child))
         return {"revision_id": child, "job_id": jid}
 
@@ -866,7 +855,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(conn, w["id"], rid, "analysis", {})
+            jid = queue(conn, w["id"], rid, "analysis", {}, config)
             conn.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 
@@ -966,7 +955,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         original = job_record(jid, who)
         if original["state"] not in ("failed", "cancelled"):
             raise HTTPException(409, "only_failed_or_cancelled_jobs_can_retry")
-        payload = original["payload"]
+        payload, config = original["payload"], None
         with store.transaction() as conn:
             current = conn.execute(select(jobs).where(jobs.c.id == jid)).mappings().one()
             if current["lease_until"] and current["lease_until"] > store.now(conn):
@@ -980,6 +969,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 if rev["state"] not in ("failed", "cancelled"):
                     raise HTTPException(409, "revision_already_retried")
                 conn.execute(update(revisions).where(revisions.c.id == rev["id"]).values(state="queued"))
+                config = rev["config"]
             else:
                 if original["kind"] == "export":
                     payload = export_payload(conn, original["revision_id"], payload.get("include_raw", False))
@@ -994,7 +984,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     and job["payload"].get("include_raw", False) == payload["include_raw"])), None)
                 if same:
                     return {"job_id": same, "revision_id": original["revision_id"]}
-            new_id = queue(conn, original["workspace_id"], original["revision_id"], original["kind"], payload)
+            new_id = queue(conn, original["workspace_id"], original["revision_id"], original["kind"], payload, config)
         return {"job_id": new_id, "revision_id": original["revision_id"]}
 
     @api.post("/v1/workspaces/{wid}/tables", status_code=201)

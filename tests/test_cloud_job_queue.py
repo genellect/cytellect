@@ -26,7 +26,7 @@ from cytellect_api.db import (
     workspaces,
 )
 from fake_containers import MANUAL, analysis, do, job, step, workspace
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 from test_concurrent_actions import JOB_SECONDS, ROUNDS, together
 
 PLACES = {"cpu": 9, "gpu": 4}
@@ -222,6 +222,36 @@ def test_no_new_analysis_begins_while_they_are_stopped(store):
     assert set(taken(claim(store, containers=PLACES))) == set(analysed)
 
 
+# What it reads
+
+def test_a_hand_over_reads_nothing_that_a_researcher_has_written(store):
+    """Everybody waits meanwhile. What the queue has to know stands in columns since the job was made, so neither a large configuration nor
+    any text in one can hold up the jobs of others. One job here for each thing that can become of one."""
+    wid, statements = workspace(store, "lab"), []
+    gone, revoked, lost, begun, _ = (step(store, wid, field, config=config) for field, config in enumerate([MANUAL, MANUAL, CELLS, MANUAL, MANUAL]))
+    handed = {one.job: one for one in claim(store)}
+    cancel(store, revoked)
+    start(store, handed[begun], NOW + 200)
+    marked = [step(store, wid, 7), step(store, wid, 8, config=CELLS)]
+    do(store, lambda conn: conn.execute(update(jobs).where(jobs.c.id.in_(marked)).values(waiting="workers", dispatches=5)))
+    job(store, wid), job(store, wid, kind="analysis", rid=analysis(store, wid, {"field_ids": ["a", "b"], "cohort_sources": {"a": {}}, **MANUAL}))
+
+    def heard(_connection, _cursor, statement, *_):
+        statements.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", heard)
+    try:
+        assert do(store, job_queue.heartbeat, begun, handed[begun].attempt, NOW + 210)
+        do(store, job_queue.give_back, [handed[lost]])
+        assert do(store, job_queue.wanted, NOW + 281, containers=PLACES, probe=True) == {"cpu": 5, "gpu": 1}
+        later = claim(store, NOW + 281, probe=True)
+    finally:
+        event.remove(store.engine, "before_cursor_execute", heard)
+    assert len(later) == 6 and gone in taken(later) and row(store, revoked, "lease_until") == 0
+    read = [statement for statement in statements if "SELECT" in statement]
+    assert len(read) > 8 and not [statement for statement in read if "config" in statement or "payload" in statement]
+
+
 # Which containers a job is for, and how long it may take
 
 def test_a_job_is_for_the_containers_that_can_do_it(store):
@@ -332,17 +362,19 @@ def test_when_no_container_starts_the_jobs_wait_and_are_tried_one_at_a_time(stor
 
 def test_a_job_that_could_not_be_handed_over_is_given_back(store):
     wid = workspace(store, "lab")
-    lost, begun, again = (step(store, wid, field) for field in range(3))
+    begun, again, lost = (step(store, wid, field) for field in range(3))
+    # Nobody came for them once already: that is not forgotten.
+    assert len(claim(store, NOW - 300)) == 3
     handed = claim(store)
     # The answer of the provider did not come in time, but the container did. And another caller has taken a job back meanwhile.
-    assert start(store, handed[1]) is not None
+    assert start(store, handed[0]) is not None
     do(store, lambda conn: conn.execute(update(jobs).where(jobs.c.id == again).values(lease_until=NOW - 1)))
     newer, = claim(store)
     before = {jid: row(store, jid) for jid in (begun, again)}
-    assert before[again]["lease"] == newer.attempt != handed[2].attempt
+    assert before[again]["lease"] == newer.attempt != handed[1].attempt
     do(store, job_queue.give_back, handed)
     assert {jid: row(store, jid) for jid in before} == before
-    assert row(store, lost, "state", "lease", "lease_until", "attempts", "dispatches", "waiting") == ("queued", None, 0, 0, 0, "workers")
+    assert row(store, lost, "state", "lease", "lease_until", "attempts", "dispatches", "waiting") == ("queued", None, 0, 0, 1, "workers")
     assert claim(store) == []  # Any container that starts gives it its turn again, as above.
 
 
@@ -443,6 +475,16 @@ def test_a_cancelled_job_keeps_its_container_until_that_one_answers(store):
     assert [found.id for found in do(store, lambda conn: conn.execute(select(jobs.c.id).where(jobs.c.lease_until > 0)).all())] == [waiting[3]]
 
 
+def test_a_job_that_is_cancelled_before_its_container_comes_does_not_come_back(store):
+    """The container never comes. When its time is over the place is free, and nobody has asked for the job any more."""
+    jid = step(store, workspace(store, "lab"))
+    claim(store)
+    cancel(store, jid)
+    assert claim(store, NOW + 280) == [] and row(store, jid, "lease_until") == NOW + 280
+    assert do(store, job_queue.expire, NOW + 281) == 0 and claim(store, NOW + 281) == []
+    assert row(store, jid, "state", "lease_until", "attempts", "waiting") == ("cancelled", 0, 1, None)
+
+
 @pytest.mark.parametrize("error", [None, "job_cancelled", "worker_interrupted", "storage_unavailable"])
 @pytest.mark.parametrize("config", [MANUAL, CELLS], ids=["cpu", "gpu"])
 def test_what_is_cancelled_stays_cancelled(store, config, error):
@@ -521,13 +563,32 @@ def test_after_the_gpu_a_job_waits_for_a_cpu(store):
     assert finish(store, main) and row(store, jid, "state", "result_dir") == ("succeeded", f"runs/{main.attempt}/output")
 
 
-def test_a_container_that_is_stopped_gives_its_job_back_at_once(store):
-    jid = step(store, workspace(store, "lab"))
+@pytest.mark.parametrize(("config", "stage"), [(MANUAL, "main"), (CELLS, "gpu")])
+def test_a_container_that_is_stopped_gives_its_job_back_at_once(store, config, stage):
+    jid = step(store, workspace(store, "lab"), config=config)
     for turn in (1, 2):
         one, = claim(store)
         start(store, one)
-        assert row(store, jid, "attempts") == turn and finish(store, one, error="worker_interrupted")
+        assert (one.stage, row(store, jid, "attempts")) == (stage, turn) and finish(store, one, error="worker_interrupted")
     assert row(store, jid, "state", "error", "lease_until") == ("failed", "worker_interrupted", 0) and claim(store) == []
+
+
+@pytest.mark.parametrize("kind", ["statistics", "export"])
+def test_what_becomes_of_a_statistic_changes_nothing_of_its_analysis(store, kind):
+    """The analysis has ended, and its results are shown, compared and saved meanwhile."""
+    wid = workspace(store, "lab")
+    rid = analysis(store, wid, {"field_ids": ["a"], **MANUAL}, "succeeded", {"version": 1, "measured": ["a"], "masks": {}, "failures": {}})
+    before = store.one(revisions, id=rid)
+    vanished, now = job(store, wid, kind=kind, rid=rid), NOW
+    for _ in range(2):
+        one, = claim(store, now)
+        assert store.one(revisions, id=rid) == before and start(store, one, now) is not None
+        now += 241
+    assert do(store, job_queue.expire, now) == 0 and row(store, vanished, "state", "error") == ("failed", "worker_interrupted")
+    job(store, wid, kind=kind, rid=rid)
+    one, = claim(store, now)
+    start(store, one, now)
+    assert finish(store, one, now) and row(store, one.job, "state") == "succeeded" and store.one(revisions, id=rid) == before
 
 
 def test_jobs_wait_while_the_storage_cannot_be_reached(store):
@@ -552,6 +613,48 @@ def test_jobs_wait_while_the_storage_cannot_be_reached(store):
     start(store, other)
     assert finish(store, other) and row(store, left, "waiting") is None
     assert taken(claim(store)) == [left] and row(store, cells, "state") == "running"
+
+
+@pytest.mark.parametrize("waiting", ["workers", "storage"])
+def test_the_maintenance_tries_another_job_each_time(store, waiting):
+    """One that never goes, for a reason of its own, keeps no other one back: neither one of its laboratory nor one of another."""
+    first, second, now = workspace(store, "a"), workspace(store, "b"), NOW
+    broken = job(store, first)  # Its turn is before that of all others.
+    others = [step(store, first), *(step(store, second, field) for field in range(2))]
+
+    def end(handed):
+        """What stops them: no container comes, or it does not reach the storage."""
+        for one in handed if waiting == "storage" else ():
+            start(store, one, now)
+            finish(store, one, now, error="storage_unavailable")
+
+    while handed := claim(store, now):
+        end(handed)
+        now += 281
+    assert {row(store, jid, "state", "waiting") for jid in (broken, *others)} == {("queued", waiting)}
+    tried = []
+    for _ in range(8):
+        now += 600
+        one, = claim(store, now, probe=True)
+        tried.append(one.job)
+        end([one])
+    assert tried[:4] == tried[4:] and set(tried) == {broken, *others} and tried[0] == broken
+    # Now the others can go, and the broken one cannot. The second try is one of theirs, and lets them all go.
+    now += 600
+    end(claim(store, now, probe=True))
+    now += 600
+    good, = claim(store, now, probe=True)
+    assert good.job in others and start(store, good, now) is not None and finish(store, good, now)
+    assert set(others) - {good.job} <= set(taken(claim(store, now)))
+
+
+def test_a_job_that_was_marked_before_anybody_tried_it_stops_nobody(store):
+    """The queue marks a job after a try. Whoever else does so must not end the maintenance for all."""
+    wid = workspace(store, "lab")
+    tried, untried = job(store, wid, 1.0), job(store, wid, 2.0)
+    do(store, job_queue.give_back, claim(store, limit=1))
+    do(store, lambda conn: conn.execute(update(jobs).where(jobs.c.id == untried).values(waiting="workers")))
+    assert [taken(claim(store, now, probe=True)) for now in (NOW + 1, NOW + 2)] == [[untried], [tried]]
 
 
 # Containers that fetch their jobs

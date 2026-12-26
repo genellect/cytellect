@@ -8,8 +8,9 @@ down_revision = "0018"
 branch_labels = None
 depends_on = None
 
-JOBS = {"lab_id": String, "pool": String, "stage": String, "dispatches": Integer, "started": Float, "call_id": String,
-        "version": String, "waiting": String}
+JOBS = {"lab_id": String, "pool": String, "stage": String, "images": Integer, "run_created": Float, "run_field": Integer,
+        "run_step": Integer, "dispatches": Integer, "handed": Float, "started": Float, "call_id": String, "version": String,
+        "waiting": String}
 
 
 def upgrade():
