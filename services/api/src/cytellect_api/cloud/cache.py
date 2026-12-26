@@ -307,7 +307,6 @@ class Cache:
         if not path.is_file():  # Another process has deleted it.
             self._size -= self._there.pop(path)
             return False
-        self._there.move_to_end(path)
         return True
 
     def _take_room(self, files: Sequence[Mapping[Path, int]], paths: frozenset[Path], beyond: bool = True) -> bool:
