@@ -3,12 +3,12 @@ import time
 from typing import Annotated, Any
 
 from cytellect_analysis.region_comparison_contracts import RegionComparisonRequest, RegionComparisonResult
+from cytellect_analysis.saved_report import read_report
 from fastapi import Depends, HTTPException
 
 from .analysis_spec import require_source_strata
 from .regions import is_region
 from .results import result_file
-from .storage import read_json
 
 
 class RegionComparisonView(RegionComparisonResult):
@@ -27,7 +27,7 @@ def register_region_comparison_routes(api, store, owner, revision, queue, job_re
             raise HTTPException(422, "region_analysis_required")
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")
-        report = read_json(result_file(store, rev, "measurements.json"))
+        report = read_report(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
             raise HTTPException(409, "review_required")
         config = {**rev["config"], "review_record": rev["review_record"] or {}}

@@ -18,6 +18,8 @@ from cytellect_api.outcomes import attempt_outcome
 from cytellect_api.storage import read_json, write_json
 from sqlalchemy import update
 
+from .leftovers import END_NOT_SAVED, forget_run
+
 
 def interpreter_flags() -> list[str]:
     """The worker's own isolation (-I or -E) and -B, for the analysis child it starts."""
@@ -280,6 +282,17 @@ class AnalysisSession:
         return _stop_attempt_processes(process, self.observed)
 
 
+# In the folder of an attempt: the file that the child touches whenever a step of the job is done (cytellect_analysis.steps).
+SIGN = "step-done"
+
+
+def _last_step(attempt):
+    try:
+        return (attempt / SIGN).stat().st_mtime_ns
+    except OSError:
+        return None  # none yet, or the job is at its end
+
+
 def execute(store, settings, job, session=None):
     # Every attempt owns a distinct directory; a stale attempt cannot delete a successor.
     attempt = store.files.work("runs", job["lease"])
@@ -323,7 +336,8 @@ def execute(store, settings, job, session=None):
                     answered = answer
             return process.poll() is None and (session is None or answered is None)
 
-        started = time.monotonic()
+        # A job may take as long as its images need: it is taken to hang when no step of it was done for so long.
+        moved, last_step = time.monotonic(), None
         heartbeat = 0.0
         while running():
             now = time.monotonic()
@@ -332,7 +346,9 @@ def execute(store, settings, job, session=None):
                     error = "job_cancelled_or_lease_lost"
                     break
                 heartbeat = now
-            if now - started > settings.job_timeout_seconds:
+            if (step := _last_step(attempt)) != last_step:
+                moved, last_step = now, step
+            if now - moved > settings.job_timeout_seconds:
                 error = "job_time_limit"
                 break
             try:
@@ -384,19 +400,30 @@ def execute(store, settings, job, session=None):
         except Exception:
             stopped = False
             error = "worker_process_stop_failed"
+        refused, saved = False, False
         try:
             if stopped:
                 committed = store.finish(job, relative if error is None else None,
                                          error or ("worker_process_start_failed" if process is None else None), outcome)
+                # Another attempt has the job, the workspace is gone, or the choice of images was changed: nobody took the result.
+                refused = not committed or (error is None and store.one(jobs, id=job["id"])["result_dir"] != relative)
+                saved = True
         except Exception:
             # Keep the failed/unknown attempt unpublished. DB lease recovery retries
             # it later; a database outage must not leave the child computing.
             committed = False
         finally:
             try:
+                if not saved and attempt.is_dir():  # the next cleanup asks the database whether a result needs the files
+                    (attempt / END_NOT_SAVED).touch()
+            except OSError:
+                pass
+            try:
                 descriptor.unlink(missing_ok=True)
             except OSError:
                 pass  # Still private; workspace expiry cleanup removes the attempt.
+            if stopped and (error is not None or refused):
+                forget_run(attempt, job["kind"])
             if stopped:
                 try:
                     with store.transaction() as conn:

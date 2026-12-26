@@ -206,11 +206,11 @@ initially selected because synthetic controls and treatments share pair IDs. Con
 the experimental units explicitly. Matplotlib figures and source CSVs are downloaded
 through authenticated API requests. Export ZIPs exclude originals unless opted in.
 The panel offers only analyses the API accepts: an association needs two different region
-measurements (per-nucleus nucleolar summaries cannot be an axis), and brightness of a group whose
-adopted regions hold saturated or storage-limit pixels in that channel is not analysed (the API
-refuses it as `region_comparison_saturated_signal`): pairs with such a group are not offered for a
-comparison, and an association, which analyses every group, is withheld, each with its reason.
-With a GFP nucleus filter the analysed nuclei are known only to the API, which then decides.
+measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose brightness was cut off at the
+highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
+group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
+where that value lies (with the number, where it is so for a part of the group: 「3 個（1%）と不明 150 個（50%）」). With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
+The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
 
 ## Data boundary

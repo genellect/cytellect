@@ -1279,7 +1279,6 @@
           "maximum_area_px": {
             "anyOf": [
               {
-                "maximum": 16777216,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -1611,7 +1610,6 @@
           "maximum_area_px": {
             "anyOf": [
               {
-                "maximum": 16777216,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -1650,8 +1648,6 @@
           "threshold": {
             "anyOf": [
               {
-                "maximum": 65535,
-                "minimum": 0,
                 "type": "number"
               },
               {
@@ -1700,7 +1696,6 @@
           "maximum_area_px": {
             "anyOf": [
               {
-                "maximum": 16777216,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -1792,7 +1787,6 @@
           "maximum_area_px": {
             "anyOf": [
               {
-                "maximum": 16777216,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -2085,8 +2079,6 @@
           "threshold": {
             "anyOf": [
               {
-                "maximum": 65535,
-                "minimum": 0,
                 "type": "number"
               },
               {

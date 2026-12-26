@@ -1,21 +1,18 @@
 """Pinned parent masks for original-pixel replay of compartment/GFP measurements."""
-import json
 from copy import deepcopy
 
-import numpy as np
-
 from .compartment_summary import compartment_summary
-from .masks import polygon_mask, validate_label_array
+from .masks import polygon_mask, validate_label_array, without_labels
 from .region_contracts import (
     RegionAnalysisRequest,
     RegionImageInfo,
-    region_report_from_json,
     scientific_specification,
-    validate_region_report_policy,
 )
 from .region_measurement_v2 import measure_regions_versioned
 from .region_metadata import image_content
 from .regions import _array_hash
+from .saturation import saved_limits
+from .saved_report import check_report
 
 
 def checked_parent(entry, kind, shape):
@@ -25,11 +22,10 @@ def checked_parent(entry, kind, shape):
     identity = record["identity"]
     if list(labels.shape) != shape or _array_hash(labels, "<u4") != identity["mask_sha256"]:
         raise ValueError("region_bundle_parent_mask_mismatch")
-    effective = labels.copy()
     exclusions = identity["exclusions"]
     if any(item["region_id"] is None for item in exclusions):
         raise ValueError("region_bundle_parent_excluded")
-    effective[np.isin(labels, [item["region_id"] for item in exclusions])] = 0
+    effective = without_labels(labels, [item["region_id"] for item in exclusions]) if exclusions else labels
     if _array_hash(effective, "<u4") != identity["effective_mask_sha256"]:
         raise ValueError("region_bundle_parent_mask_mismatch")
     return labels, effective
@@ -38,13 +34,16 @@ def checked_parent(entry, kind, shape):
 def inputs(dependencies, report, config):
     """Validate dependency identity before using its table or automatic exclusion."""
     nuclear, summaries, exclusions = {}, {}, {}
+    checked = set()  # of the reports of the parents, which the fields share
     for fid, entry in dependencies.items():
         if fid not in report["field_tables"]:
             raise ValueError("region_bundle_parent_field_mismatch")
         shape = config["field_snapshot"][fid]["image_info"]["shape"]
         labels, _ = checked_parent(entry, "nuclear", shape)
         source = entry["nuclear"]
-        validate_region_report_policy(region_report_from_json(json.dumps(source["report"])), source["config"])
+        if id(source["report"]) not in checked:
+            check_report(source["report"], source["config"])
+            checked.add(id(source["report"]))
         original = source["config"]["field_snapshot"][fid]["image_info"]
         if image_content(original) != image_content(config["field_snapshot"][fid]["image_info"]):
             raise ValueError("region_bundle_parent_image_mismatch")
@@ -67,9 +66,9 @@ def inputs(dependencies, report, config):
     return ({"binding": "parent_nucleus", "fields": nuclear} if nuclear else None), summaries, exclusions
 
 
-def replay_field(entry, fid, channels, labels, measured):
+def replay_field(entry, fid, channels, labels, measured, saturated):
     """Recalculate every numerical dependency; saved source tables are assertions only."""
-    result = deepcopy(entry)
+    result = {key: value if key.endswith("_labels") else deepcopy(value) for key, value in entry.items()}
     original = result["nuclear"]
     config, report = original["config"], original["report"]
     request = RegionAnalysisRequest.model_validate({key: config[key] for key in
@@ -79,7 +78,8 @@ def replay_field(entry, fid, channels, labels, measured):
     backgrounds = {cid: polygon_mask(labels.shape, bg.polygon) for cid, bg in request.backgrounds.get(fid, {}).items()}
     table = measure_regions_versioned(channels, raw_nuclei, backgrounds, scientific_specification(
         field_id=fid, revision_id=report["revision_id"], mask_revision_id=original["identity"]["mask_revision_id"],
-        recipe=request.recipe, image_info=info, measurement=request.measurement)).model_dump(mode="json")
+        recipe=request.recipe, image_info=info, measurement=request.measurement),
+        limits=saved_limits(report["field_tables"][fid], info, channels, saturated)).model_dump(mode="json")
     if table != report["field_tables"][fid]:
         raise ValueError("region_bundle_parent_measurement_mismatch")
     report["field_tables"][fid] = table

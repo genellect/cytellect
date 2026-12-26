@@ -13,7 +13,7 @@ describe("why an edit of the outlines was not saved", () => {
     const edits = [source.slice(source.indexOf("def polygon_mask"), source.indexOf("def validate_label_array")), source.slice(source.indexOf("def apply_label_edit"), source.indexOf("def apply_edit("))].join("\n");
     const codes = [...new Set([...edits.matchAll(/raise ValueError\("([a-z_]+)"\)/g)].map(match => match[1]))]
       .filter(code => !["invalid_edit_labels", "invalid_allowed_mask", "unsupported_label_operation", "label_outside_allowed_mask"].includes(code));
-    expect(codes.length).toBeGreaterThanOrEqual(15);
+    expect(codes.length).toBeGreaterThanOrEqual(11);
     for (const code of codes) {expect(errorCodeMessage(code), code).not.toBe(code); expect(editRefusal(code)).not.toContain(code);}
   });
   it("speaks of the edit, not of a failed analysis", async () => {

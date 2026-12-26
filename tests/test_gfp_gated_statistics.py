@@ -9,7 +9,11 @@ import json
 
 import numpy as np
 import pytest
-from cytellect_analysis.common_statistics import analyze_region_association, analyze_region_comparison
+from cytellect_analysis.common_statistics import (
+    SAFE_ERROR_CODES,
+    analyze_region_association,
+    analyze_region_comparison,
+)
 from cytellect_analysis.common_statistics_contracts import RegionAssociationRequest, RegionComparisonRequestV2
 from cytellect_analysis.common_statistics_figures import render_common_statistics
 from cytellect_analysis.compartment_observations import describe_compartment_summary
@@ -21,7 +25,8 @@ from cytellect_analysis.descriptive_contracts import (
     parse_descriptive_request,
 )
 from cytellect_analysis.descriptive_output import render_descriptive_output
-from cytellect_analysis.gfp_selection import same_revision_nuclear_source
+from cytellect_analysis.gfp_selection import recorded_gate_lines, same_revision_nuclear_source
+from cytellect_analysis.older_results import as_before
 from cytellect_analysis.region_comparison_contracts import RegionComparisonRequest
 from cytellect_analysis.region_exports import _recompute_statistics
 from cytellect_analysis.regions import (
@@ -168,6 +173,83 @@ def test_controls_and_unselected_nuclei_stay_in_the_ledgers_with_reasons():
     assert record["nuclei"] == {"above_control_threshold": 11, "negative_control": 50,
                                 "too_few_control_nuclei": 1, "within_control_range": 7}
     assert record["observations"] == 69 and record["kept_observations"] == 11
+
+
+@pytest.mark.parametrize("fractions,differ", [((), False), (("c3",), False), (("a1",), True), (("c1", "a1", "a1x", "a2", "b1", "b2"), False)])
+def test_a_threshold_of_other_numbers_is_said_and_not_tested(monkeypatch, fractions, differ):
+    """Controls of 16 bits decide about images of fractions, such as the same ones divided by 1000: whoever is above the threshold
+    on one scale is not on the other. Fields share a threshold within a day: c3 is alone on its day, and a whole day of fractions
+    has controls of its own."""
+    fields = {**CONTROLS, **MEASURED}
+    fields["c3"], fields["a1x"] = (*fields["c3"][:2], "d4", fields["c3"][3]), (*fields["a1x"][:2], "d1", fields["a1x"][3])
+
+    def measured(planes, labels, masks, spec, real=measure_regions):
+        if spec.field_id in fractions:
+            planes = {**planes, "gfp": (planes["gfp"] / 1000).astype(np.float32)}
+        return real(planes, labels, masks, spec)
+
+    monkeypatch.setitem(globals(), "measure_regions", measured)
+    report, config = nuclear_fixture(fields)
+    result = analyze_region_comparison(report, config, request(filter_=gate()))
+    assert ("gfp_gate_value_types_differ" in result["warnings"]) == differ == bool(result["selection"]["gfp_gate"].get("value_types_differ"))
+    assert ("different types of numbers" in " ".join(recorded_gate_lines(result["selection"]))) == differ
+    body = request(filter_=gate()).model_dump(mode="json")
+    # As the workspace asks now: the records of the files say whether a test has a meaning.
+    del body["missingness_confirmed"], body["design"]["confirmed"]
+    body.update(version="2.1.0", acquisition_review={"basis": "file-records"}, design={**body["design"], "runs": "separate"})
+    read = analyze_region_comparison(report, config, RegionComparisonRequestV2.model_validate(body))
+    assert ("acquisition_value_types_differ" in read["acquisition"]["test_withheld"]) == differ == ("acquisition_value_types_differ" in read["warnings"])
+    assert not differ or read["comparisons"] == [] and units(read) == units(result)
+
+
+DESCRIPTION = {"mode": "descriptive", "selection": {"source": "region", "region_set_id": "nuclei", "channel_id": "ncl", "metric": "mean"}}
+
+
+def other_numbers(monkeypatch, fields, change):
+    """The images of these fields as another program saved them."""
+    def measured(planes, labels, masks, spec, real=measure_regions):
+        return real({cid: change(plane) for cid, plane in planes.items()} if spec.field_id in fields else planes, labels, masks, spec)
+
+    monkeypatch.setitem(globals(), "measure_regions", measured)
+
+
+def test_where_the_types_leave_no_nucleus_they_are_the_reason(monkeypatch):
+    """Images divided by 65,535 against controls of 16 bits: none of their nuclei can be above the threshold, whatever they hold."""
+    other_numbers(monkeypatch, MEASURED, lambda plane: (plane / 65535).astype(np.float32))
+    report, config = nuclear_fixture()
+    gated = {**DESCRIPTION, "selection": {**DESCRIPTION["selection"], "gfp_gate": gate()}}
+    for calculate in (lambda: analyze_region_comparison(report, config, request(filter_=gate())),
+                      lambda: describe_regions(report, config["field_snapshot"], parse_descriptive_request(gated))):
+        with pytest.raises(ValueError, match="^gfp_gate_value_types_differ$") as refused:
+            calculate()
+        assert str(refused.value) in SAFE_ERROR_CODES
+
+
+@pytest.mark.parametrize("left_out", [False, True])
+def test_a_description_says_that_its_images_hold_different_types_of_numbers(monkeypatch, left_out):
+    """Those of the fields that it shows."""
+    other_numbers(monkeypatch, ("b3",), lambda plane: (plane // 4).astype(np.uint8))
+    report, config = nuclear_fixture(exclusions=[{"field_id": "b3", "region_id": None, "region_set_id": "nuclei", "reason": "Blur"}] if left_out else ())
+    result = describe_regions(report, config["field_snapshot"], parse_descriptive_request(DESCRIPTION))
+    assert ("acquisition_value_types_differ" in result["warnings"]) != left_out
+
+
+@pytest.mark.parametrize("change,says", [
+    (lambda plane: np.where(plane == 700, 65535, plane).astype(np.uint16), "selected_regions_have_saturated_pixels"),
+    (lambda plane: np.minimum(plane // 4, 254).astype(np.uint8), "acquisition_value_types_differ"),
+])
+def test_a_description_that_was_saved_before_is_calculated_as_it_was(monkeypatch, change, says):
+    """An export compares it with the calculation of today, which says more: the workspace of an older version has to stay exportable."""
+    other_numbers(monkeypatch, ("b1", "b2", "b3"), change)
+    report, config = nuclear_fixture()
+    spec = parse_descriptive_request(DESCRIPTION)
+    now = {**describe_regions(report, config["field_snapshot"], spec), "revision_id": report["revision_id"]}
+    with as_before():
+        before = {**describe_regions(report, config["field_snapshot"], spec), "revision_id": report["revision_id"]}
+    assert [code for code in now["warnings"] if code not in before["warnings"]] == [says]
+    assert _recompute_statistics(report, config, before) == before and _recompute_statistics(report, config, now) == now
+    changed = {**before, "plot_data": [{**row, "value": 1.0} for row in before["plot_data"]]}
+    assert _recompute_statistics(report, config, changed) != changed
 
 
 def test_negative_selection_keeps_only_nuclei_within_the_control_range():

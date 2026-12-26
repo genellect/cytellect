@@ -37,6 +37,7 @@ from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
 from .regions import RegionModel
+from .saturation import methods_lines as saturation_lines
 from .untested import runs_independent, untested_reason
 
 # 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 2.1.0: the scale bar stands under the images, in
@@ -217,6 +218,7 @@ def common_statistics_methods(result):
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
         lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
         lines.extend(recorded_gate_lines(source.get("selection")))
+        lines.extend(saturation_lines(source.get("selection")))
         lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                      f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))

@@ -9,6 +9,7 @@ from cytellect_analysis.descriptive_output import render_descriptive_output
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.images import sha256
 from cytellect_analysis.review import unresolved_nucleolar_failures
+from cytellect_analysis.saved_report import read_report
 from cytellect_analysis.statistical_methods import CURRENT_METHODS_TEMPLATE
 from cytellect_api.db import revisions
 from cytellect_api.storage import read_json, write_json
@@ -27,11 +28,11 @@ def run_descriptive(store, job, output):
     preview = job["payload"].get("_automatic_preview") is True
     preview_allowed = (preview and rev is not None
                        and rev["config"].get("analysis_kind") == "region-2d"
-                       and rev["config"].get("recipe", {}).get("version") in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0"))
+                       and rev["config"].get("recipe", {}).get("version") in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0", "1.9.0"))
     if (rev is None or rev["workspace_id"] != job["workspace_id"]
             or rev["state"] != "succeeded" or (not rev["reviewed"] and not preview_allowed)):
         raise ValueError("review_required")
-    report = read_json(store.files.get(rev["result_dir"], "measurements.json"))
+    report = read_report(store.files.get(rev["result_dir"], "measurements.json"))
     accepted = set((rev["review_record"] or {}).get("accepted_invalidated_fields", []))
     if report["field_failures"] or set(report.get("invalidated_nucleoli", [])) - accepted:
         raise ValueError("review_required")

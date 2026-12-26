@@ -30,6 +30,7 @@ from cytellect_analysis.images import (
 from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
 from cytellect_analysis.pixel_size import field_pixel_size
+from cytellect_analysis.plane_pictures import reduction
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldInput,
@@ -43,6 +44,7 @@ from cytellect_analysis.region_contracts import (
     validate_region_report_policy,
 )
 from cytellect_analysis.region_metadata import region_metadata_child_config
+from cytellect_analysis.saved_report import read_report
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
@@ -160,6 +162,14 @@ class GfpGateRequest(BaseModel):
 PREVIEW_RENDERER = "grayscale-png/2"
 
 
+def outlines_of(path):
+    """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
+    they have about as many corners as can be seen there; the regions themselves are the label image."""
+    labels = np.load(path, allow_pickle=False, mmap_mode="r")
+    by = reduction(labels.shape)
+    return contours(labels, int(1.4 * by) if by > 1 else 1)
+
+
 def register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision):
     Owner = Annotated[str, Depends(owner)]
@@ -192,7 +202,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         except ValidationError:
             raise HTTPException(422, "invalid_region_field_specification") from None
         channel_files = [ch0, ch1, ch2, ch3]
-        if any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files)):
+        if (len(spec.channels) > len(channel_files)
+                or any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files))):
             raise HTTPException(422, "region_channel_file_count_mismatch")
         fid = uid()
         folder = store.safe_path("workspaces", wid, "fields", fid)
@@ -398,7 +409,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if png_path.is_file() and display_path.is_file():
             png, header = png_path.read_bytes(), display_path.read_text(encoding="ascii")
         else:
-            pixels = np.load(path, allow_pickle=False)
+            pixels = np.load(path, allow_pickle=False, mmap_mode="r")
             png, display = render_preview_with_display(
                 {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False, side=REDUCED_SIDES.get(size),
             )
@@ -507,8 +518,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         require_result(store, rev)
         if not store.files.has(rev["result_dir"], field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
-        report = read_json(result_file(store, rev, "measurements.json"))
-        return {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+        report = read_report(result_file(store, rev, "measurements.json"))
+        return {"regions": outlines_of(result_file(store, rev, field_id, "labels.npy")),
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
     @api.get("/v1/revisions/{rid}/region-result")
@@ -524,7 +535,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         validate_region_report_policy(typed, rev["config"])
         masks = None
         if store.files.has(rev["result_dir"], field_id, "labels.npy"):
-            masks = {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+            masks = {"regions": outlines_of(result_file(store, rev, field_id, "labels.npy")),
                      "metadata": report.get("field_masks", {}).get(field_id)}
         config = rev["config"]
         return {"report": json.loads(typed.model_dump_json()), "masks": masks,
@@ -543,7 +554,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if not store.files.has(parent["result_dir"], body.field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
         if body.expected_mask_revision_id is not None:
-            metadata = read_json(result_file(store, parent, "measurements.json")).get("field_masks", {}).get(body.field_id, {})
+            metadata = read_report(result_file(store, parent, "measurements.json")).get("field_masks", {}).get(body.field_id, {})
             if metadata.get("mask_revision_id") != body.expected_mask_revision_id:
                 raise HTTPException(409, "stale_region_mask")
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
@@ -559,7 +570,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if body.field_ids is not None and set(body.field_ids) != set(parent["config"]["field_ids"]):
             raise HTTPException(409, "field_selection_requires_new_analysis")
         selected = list(parent["config"]["field_snapshot"].values())
-        validate_request(body, selected, read_json(result_file(store, parent, "measurements.json")).get("field_masks", {}))
+        validate_request(body, selected, read_report(result_file(store, parent, "measurements.json")).get("field_masks", {}))
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         # Returning to v1 removes the v2 policy instead of retaining it through
         # an update of the old revision dictionary. Other v1 defaults stay exact.

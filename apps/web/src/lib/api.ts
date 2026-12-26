@@ -198,7 +198,6 @@ export const messages:Record<string,string> = {
  proposal_channel_identity_conflict:"視野によって同じチャンネルの染色名が異なります。染色の設定を確認してください。",
  proposal_channel_coverage_incomplete:"視野のチャンネル構成が揃っていません。対象の視野と染色の設定を確認してください。",
  proposal_requires_images:"この提案には画像が必要です。画像を追加してから送信してください。",
- proposal_channel_limit:"AI に送れるチャンネルは6種類までです。対象のチャンネルを確認してください。",
  proposal_transmission_not_confirmed:"AI に送る内容を確認してから生成してください。",
  proposal_context_unsupported:"現在の画像や設定を提案に引き継げませんでした。対象の視野と設定を確認してください。",
  proposal_request_superseded:"別の依頼に切り替わりました。現在の依頼の結果を確認してください。",

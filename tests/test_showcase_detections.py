@@ -72,7 +72,7 @@ def test_record_key_is_documented_and_stable():
 def test_round_trip_restores_labels_info_and_engine_files(tmp_path, monkeypatch):
     calls = []
 
-    def fake_detect(image, parameters, output_dir, executable, scratch_root=None, *, detection_max_side=None):
+    def fake_detect(image, parameters, output_dir, executable, scratch_root=None, *, detection_max_side=None, in_tiles=False):
         calls.append(detection_max_side)
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / "engine-result.json").write_text('{"count": 2}')
@@ -236,7 +236,7 @@ def test_seed_keeps_label_arrays_of_recordings_unpacked_from_an_earlier_seed(tmp
     """A build that reuses a published seed's recordings (``.npz``) publishes those arrays again."""
     from cytellect_showcase.build import pack_recordings
 
-    def fake_detect(image, parameters, output_dir, executable, scratch_root=None, *, detection_max_side=None):
+    def fake_detect(image, parameters, output_dir, executable, scratch_root=None, *, detection_max_side=None, in_tiles=False):
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / "engine-result.json").write_text('{"count": 2}')
         return fake_labels(), {"engine": "fake", "parameters": NuclearDetectorSpec.model_validate(parameters).model_dump()}

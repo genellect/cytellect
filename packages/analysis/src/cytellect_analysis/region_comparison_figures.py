@@ -7,6 +7,7 @@ from .descriptive_figures import _source_measurement_policy, _ylabel
 from .exports_csv import write_csv
 from .figures import render_figures
 from .region_comparison_contracts import RegionComparisonResult
+from .saturation import methods_lines as saturation_lines
 from .statistical_methods import methods_metadata, readable_comparison_methods, template_version
 
 FIGURE_VERSION = "1.0.0"
@@ -48,6 +49,7 @@ def _caption(result):
               "No normalization or batch adjustment. Jitter affects display only (seed 0). "
               "Omissions, source fields, units and pairs are recorded in the accompanying CSV files.",
               "A journal-size preset controls formatting, not journal acceptance or scientific validity."]
+    lines.extend(saturation_lines(result["selection"]))
     lines.extend(f"- {item}" for item in result["warnings"])
     lines.extend(f"- Excluded failed field: {item['field_id']}; reason={item['reason']}."
                  for item in result["excluded_failed_fields"])
@@ -82,6 +84,7 @@ def region_comparison_methods(result, *, methods_template=None):
         "Missingness policy: " + result["spec"]["missingness_policy"],
         "Unresolved failures were not omitted. Explicit exclusions and unavailable outcomes remain in source and unit ledgers; "
         "unexcluded units without selected outcomes and incomplete pairs were rejected. Missingness was not assumed random.",
+        *saturation_lines(result["selection"]),
         "Source fingerprint: " + result["source_fingerprint"], "Warnings: " + "; ".join(result["warnings"]), "",
     ])
 

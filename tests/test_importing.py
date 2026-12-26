@@ -20,6 +20,7 @@ from cytellect_analysis.importing import Reading, common_name, main, named
 from cytellect_analysis.open_images import Channel, OutOfRoom, Picture
 from cytellect_analysis.reading_contracts import ImportPlan
 from cytellect_analysis.region_contracts import RegionImageInfo
+from cytellect_analysis.saturation import limits_of
 from PIL import Image
 
 FORMATS = Path(__file__).parents[1] / "fixtures/public/formats"
@@ -292,6 +293,29 @@ def test_one_file_for_each_colour_in_any_order_gives_the_same_colours_the_same_i
     assert [colour.matched for colour in read.info("Rep2/2").reading.colours] == ["name", "name", "new"]
     assert {channel.identity_source for channel in read.info("Rep1/1").channels} == {"filename"}
     assert [source.path for source in read.info("Rep1/1").reading.sources] == ["Rep1/1_DAPI.tif", "Rep1/1_GFP.tif"]
+
+
+def test_the_bits_of_a_detector_and_of_a_smaller_type_are_kept(root):
+    """In the plane that is measured nothing shows them any more: 4,095 and 255 are no end of 16 bits (saturation.py)."""
+    twelve = numbers(2, 30, 40, top=4000)
+    twelve[0, 3, 3] = 4095
+    tifffile.imwrite(root / "twelve.ome.tif", twelve, metadata={"axes": "CYX", "SignificantBits": 12})
+    tifffile.imwrite(root / "stack.ome.tif", np.stack([twelve, twelve // 2]), metadata={"axes": "ZCYX", "SignificantBits": 12})
+    tifffile.imwrite(root / "sixteen.tif", twelve, imagej=True, metadata={"axes": "CYX"})
+    eight = numbers(20, 20, kind=np.uint8, top=250)
+    eight[5, 5] = 255
+    tifffile.imwrite(root / "two_a.tif", eight)
+    tifffile.imwrite(root / "two_b.tif", numbers(20, 20))
+    read = Import(root, {"fields": [planned("two", ("two_a.tif", {"colour": "a"}), ("two_b.tif", {"colour": "b"})),
+                                    *(planned(name, (f"{name}{end}", {})) for name, end in (("twelve", ".ome.tif"), ("stack", ".ome.tif"), ("sixteen", ".tif")))]})
+    bits = {name: [read.info(name).recorded_bits.get(channel.channel_id) for channel in read.info(name).channels] for name in read.fields}
+    assert bits == {"two": [8, None], "twelve": [12, 12], "stack": [12, 12], "sixteen": [None, None]}
+    assert "recorded_bits" not in read.info("sixteen").model_dump(mode="json")
+    for name, cut_off in (("twelve", 4095), ("two", 255), ("stack", 4095)):
+        info = read.info(name)
+        channels = {channel.channel_id: read.array(channel.channel_id, name) for channel in info.channels}
+        limit = limits_of(info, channels, {cid: read.array(cid, name, plane="outline") for cid in info.outline_arrays})[info.channels[0].channel_id]
+        assert (limit.value, limit.record.found_by, limit.record.of_added_planes) == (cut_off, "recorded_bits", name == "stack")
 
 
 def test_one_file_for_each_height_and_moment(root):

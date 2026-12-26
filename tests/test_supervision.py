@@ -2,14 +2,18 @@
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import psutil
 import pytest
 from cytellect_api.config import Settings
-from cytellect_api.db import Store, jobs, revisions, uid, workspaces
+from cytellect_api.db import Store, attempts, jobs, revisions, uid, workspaces
 from cytellect_worker.child import lease_is_live
-from cytellect_worker.supervision import execute
+from cytellect_worker.leftovers import END_NOT_SAVED, drop_planes, forget_stopped_runs
+from cytellect_worker.main import cleanup
+from cytellect_worker.supervision import SIGN, execute
+from sqlalchemy import update
 
 
 def ended(pid):
@@ -213,3 +217,156 @@ def test_generic_child_failure_is_reported_as_analysis_failed_not_supervision_fa
     monkeypatch.setattr(subprocess, "Popen", launch)
     assert execute(store, settings, job)
     assert store.one(jobs, id=job["id"])["error"] == "analysis_failed"
+
+
+@pytest.mark.parametrize("steps,error", [(12, "analysis_failed"), (2, "job_time_limit")])
+def test_a_job_may_take_long_and_is_ended_when_no_step_of_it_is_done(tmp_path, monkeypatch, steps, error):
+    store, settings, job = queued(tmp_path)
+    original = subprocess.Popen
+    code = ("import json,pathlib,sys,time; folder=pathlib.Path(sys.argv[1]).parent; steps=int(sys.argv[2])\n"
+            f"for _ in range(steps): (folder/'{SIGN}').touch(); time.sleep(0.5)\n"
+            "if steps < 10: time.sleep(60)\n"
+            "(folder/'status.json').write_text(json.dumps({'error':'analysis_failed'}))")
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kwargs: original([sys.executable, "-c", code, args[-2], str(steps)], **kwargs))
+    started = time.monotonic()
+    assert execute(store, replace(settings, job_timeout_seconds=4), job)
+    assert store.one(jobs, id=job["id"])["error"] == error
+    assert (time.monotonic() - started > 6) == (steps == 12) or error == "job_time_limit"
+
+
+def written(folder, *names):
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(b"0" * 100)
+
+
+def remaining(folder):
+    return {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
+
+
+RUN = ("output/f1/engine/nuclei-copy.npy", "output/f1/engine/1/nuclear.tif", "output/f1/engine/1/engine-result.json",
+       "output/f2/labels.npy", "output/f2/engine/cellpose-raw-labels.npy", "scratch/f1/seen-dna.npy", "scratch/f2.table.json", "request.json")
+EXPORT = ("output/analysis.zip", "output/bundle/measurements.json", "output/bundle/raw/f1/ome.tif", "output/bundle/masks/f1/labels.npy", "request.json")
+RECORD = {"output/f1/engine/1/engine-result.json"}
+
+
+def of_kind(store, job, kind):
+    with store.transaction() as conn:
+        conn.execute(update(jobs).values(kind=kind))
+    return {**job, "kind": kind}
+
+
+@pytest.mark.parametrize("kind,files,left", [("analysis", RUN, RECORD), ("export", EXPORT, set()), ("publication-package", EXPORT, set())])
+def test_a_job_that_is_stopped_leaves_no_large_files(tmp_path, monkeypatch, kind, files, left):
+    store, settings, job = queued(tmp_path)
+    sleeping_process(monkeypatch)
+    attempt = store.safe_path("runs", job["lease"])
+
+    def heartbeat(_):
+        written(attempt, *files)
+        (attempt / "output/measurements.json").write_bytes(b" " * 2 ** 21)
+        return False
+
+    monkeypatch.setattr(store, "heartbeat", heartbeat)
+    assert execute(store, settings, of_kind(store, job, kind))
+    assert store.one(jobs, id=job["id"])["error"] == "job_cancelled_or_lease_lost"
+    assert remaining(attempt) == left and not (attempt / "scratch").exists()
+
+
+def test_the_labels_that_a_model_gave_stay_with_a_result(tmp_path):
+    """Of a large field the planes are removed that the detectors worked on, also when it was measured."""
+    written(tmp_path, *RUN)
+    drop_planes(tmp_path / "output")
+    assert remaining(tmp_path / "output") == {"f1/engine/1/engine-result.json", "f2/engine/cellpose-raw-labels.npy"}
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_a_result_that_came_too_late_is_removed_and_a_published_one_stays(tmp_path, monkeypatch, published):
+    """The computer slept, or the workspace was deleted meanwhile: the job was done, and nobody took it."""
+    store, settings, job = queued(tmp_path)
+    original, attempt, finish = subprocess.Popen, store.safe_path("runs", job["lease"]), store.finish
+    code = "import json,pathlib,sys; (pathlib.Path(sys.argv[1]).parent/'status.json').write_text(json.dumps({'error':None}))"
+
+    def launch(args, **kwargs):
+        written(attempt, *EXPORT)
+        return original([sys.executable, "-c", code, args[-2]], **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(store, "finish", lambda *args: finish(*args) if published else False)
+    assert execute(store, settings, of_kind(store, job, "export")) == published
+    assert remaining(attempt) - {"status.json"} == (set(EXPORT) - {"request.json"} if published else set())
+
+
+def test_a_result_that_the_database_refused_as_outdated_is_removed(tmp_path, monkeypatch):
+    """The choice of images was changed while the statistics ran: the job is saved as failed, though its process succeeded."""
+    store, settings, job = queued(tmp_path)
+    original, attempt, finish = subprocess.Popen, store.safe_path("runs", job["lease"]), store.finish
+    code = "import json,pathlib,sys; (pathlib.Path(sys.argv[1]).parent/'status.json').write_text(json.dumps({'error':None}))"
+
+    def launch(args, **kwargs):
+        written(attempt, "output/figure.svg")
+        return original([sys.executable, "-c", code, args[-2]], **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(store, "finish", lambda job, *_: finish(job, None, "workspace_selection_changed"))
+    assert execute(store, settings, of_kind(store, job, "statistics"))
+    assert store.one(jobs, id=job["id"])["error"] == "workspace_selection_changed" and remaining(attempt) == {"status.json"}
+
+
+@pytest.mark.parametrize("kind,files,left", [("analysis", RUN, RECORD), ("export", EXPORT, set())])
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_job_whose_end_could_not_be_saved_leaves_a_mark_without_its_settings(tmp_path, monkeypatch, kind, files, left, saved):
+    """The job succeeded and the database was away. ``saved``: it had saved the end, and only its answer was lost."""
+    store, settings, job = queued(tmp_path)
+    job = of_kind(store, job, kind)
+    original, attempt, finish, transaction = subprocess.Popen, store.safe_path("runs", job["lease"]), store.finish, store.transaction
+    code = "import json,pathlib,sys; (pathlib.Path(sys.argv[1]).parent/'status.json').write_text(json.dumps({'error':None}))"
+
+    def launch(args, **kwargs):
+        written(attempt, *(name for name in files if name != "request.json"))
+        return original([sys.executable, "-c", code, args[-2]], **kwargs)
+
+    def away(*args):
+        raise OSError("private-db-location")
+
+    def lost(*args):
+        if saved:
+            assert finish(*args)
+        monkeypatch.setattr(store, "transaction", away)
+        away()
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(store, "finish", lost)
+    assert not execute(store, settings, job)
+    monkeypatch.setattr(store, "transaction", transaction)
+    everything = set(files) - {"request.json"} | {"status.json"}
+    assert remaining(attempt) == everything | {END_NOT_SAVED} and not (attempt / END_NOT_SAVED).read_bytes()
+    if not saved:
+        forget_stopped_runs(store)  # the lease has not ended
+        assert remaining(attempt) == everything | {END_NOT_SAVED}
+    with store.transaction() as conn:
+        conn.execute(update(jobs).values(lease_until=time.time() - 1))
+    cleanup(store)
+    assert remaining(attempt) - {"status.json"} == ({name for name in files if name.startswith("output")} if saved else left)
+
+
+@pytest.mark.parametrize("kind,files,left", [("analysis", RUN, RECORD), ("export", EXPORT, set())])
+@pytest.mark.parametrize("state", ["ended", "running", "saved", "unknown", "import"])
+def test_what_a_killed_worker_left_is_removed_when_nothing_needs_it(tmp_path, state, kind, files, left):
+    """The computer was switched off in the middle of a job: nobody was there to clean up."""
+    store, _, job = queued(tmp_path)
+    attempt, output = store.safe_path("runs", job["lease"]), f"runs/{job['lease']}/output"
+    written(attempt, *files)
+    with store.transaction() as conn:
+        if state != "unknown":
+            conn.execute(attempts.insert().values(id=job["lease"], workspace_id=job["workspace_id"], job_id=job["id"], created=time.time()))
+        conn.execute(update(jobs).values(lease_until=time.time() + (60 if state == "running" else -1),
+                                         kind="import" if state == "import" else kind))
+        if state == "saved":  # the worker ended right after the job had succeeded
+            table = revisions if kind == "analysis" else jobs
+            conn.execute(update(table).values(result_dir=output, state="succeeded"))
+    (cleanup if state == "ended" else forget_stopped_runs)(store)  # the worker does it every minute
+    expected = {"ended": left, "saved": {name for name in files if name.startswith("output")}}.get(state, set(files))
+    assert remaining(attempt) == expected
+    forget_stopped_runs(store)
+    assert remaining(attempt) == expected

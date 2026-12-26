@@ -16,16 +16,19 @@ from .cellpose_engine import (
     detect_cellpose,
 )
 from .contracts import Recipe
-from .masks import validate_label_array, validate_labels
+from .field_bands import band_rows, in_bands, label_areas, let_go, scratch_plane
+from .masks import label_pairs, validate_label_array, validate_labels
 from .measurement import normalize_nucleolar_states
 from .ncl_objects import NclObjectDetector, detect_ncl_objects
+from .nuclear_parts import Part, detect_by_parts, needs_parts
 from .nucleolar_detector_v2 import (
     NucleolarDetectorV20,
     NucleolarDetectorV21,
     NucleolarDetectorV22,
     detect_nucleoli_v2,
 )
-from .regions import RegionModel, _array_hash
+from .pixel_values import Brightness, is_plane
+from .regions import RegionModel, _array_hash, plane_hash
 
 
 class NucleolarDetectorSpec(RegionModel):
@@ -41,10 +44,10 @@ class NucleolarDetectorV11(RegionModel):
     engine: Literal["fiji-nucleolar-compartments"] = "fiji-nucleolar-compartments"
     protocol_version: Literal["1.1.0"] = "1.1.0"
     threshold_method: Literal["otsu", "manual"] = "otsu"
-    threshold: Annotated[FiniteFloat, Field(ge=0, le=65535)] | None = None
+    threshold: Annotated[FiniteFloat | None, Brightness.LEVEL] = None
     smoothing_sigma_px: Annotated[FiniteFloat, Field(ge=0, le=10)] = 0.0
     minimum_area_px: Annotated[int, Field(strict=True, ge=1, le=100000)] = 1
-    maximum_area_px: Annotated[int, Field(strict=True, ge=1, le=16777216)] | None = None
+    maximum_area_px: Annotated[int, Field(strict=True, ge=1)] | None = None
     split_touching: bool = False
 
     @model_validator(mode="after")
@@ -63,42 +66,47 @@ NucleolarDetector = Annotated[NucleolarDetectorSpec | NucleolarDetectorV11 | Nuc
 class _ControlledCompartmentRecipe(Recipe):
     """Internal fixed-bridge extension, never an alternate legacy/GFP recipe."""
     compartment_threshold_method: Literal["otsu", "manual"]
-    compartment_threshold: Annotated[FiniteFloat, Field(ge=0, le=65535)] | None = None
+    compartment_threshold: FiniteFloat | None = None
     maximum_area_px: int | None = None
 
 
 def derive_compartment_masks(
     nuclei: np.ndarray, nucleoli: np.ndarray, states: dict, *, retain_review_candidates: bool = False,
+    folder: Path | None = None,
 ) -> tuple[dict[str, np.ndarray], dict]:
     """Require a classified candidate before deriving its complementary region.
 
     A detector's candidate-free result does not establish that the whole nucleus
     is biological nucleoplasm. Retain the parent and its reason in provenance,
     but do not manufacture a valid compartment mask or a zero-intensity row.
+    The masks of a large field are written to ``folder`` if there is one.
     """
     validate_labels(nuclei, nucleoli)
     outcomes = normalize_nucleolar_states({"nucleolar_states": states})
-    nucleus_ids = {int(value) for value in np.unique(nuclei) if value}
+    nucleus_ids = set(label_areas(nuclei))
     if set(outcomes) != nucleus_ids:
         raise ValueError("compartment_parent_states_incomplete")
-    child_ids, first_pixels = np.unique(nucleoli, return_index=True)
-    parents = {int(child): int(nuclei.flat[index])
-               for child, index in zip(child_ids, first_pixels, strict=True) if child}
+    parents = {child: next(iter(under)) for child, under in label_pairs(nucleoli, nuclei).items()}
     candidate_parents = set(parents.values())
     eligible = {parent for parent, state in outcomes.items() if state == "candidate"}
     if eligible - candidate_parents:
         raise ValueError("compartment_candidate_mask_missing")
     omitted = {parent: state for parent, state in outcomes.items() if parent not in eligible}
-    valid_nuclei = np.isin(nuclei, sorted(eligible))
     # A truncated sibling does not erase a valid, fully contained candidate.
     # In 1.1.0 its individual mask remains inspectable/measurable, but the parent
     # complement and aggregate are missing until researcher adoption resolves it.
     visible_parents = eligible | ({parent for parent, state in outcomes.items() if state == "review_required"}
                                   if retain_review_candidates else set())
-    nucleolar_labels = np.where(np.isin(nuclei, sorted(visible_parents)), nucleoli, 0).astype(np.uint32)
-    nucleoplasm_labels = np.where(valid_nuclei & (nucleolar_labels == 0), nuclei, 0).astype(np.uint32)
+    nucleolar_labels, nucleoplasm_labels = (
+        scratch_plane(nuclei.shape, np.uint32, None if folder is None else folder / f"{name}.npy")
+        for name in ("nucleoli", "nucleoplasm"))
+    for rows in band_rows(nuclei.shape):
+        parent = nuclei[rows]
+        nucleolar_labels[rows] = np.where(np.isin(parent, sorted(visible_parents)), nucleoli[rows], 0)
+        nucleoplasm_labels[rows] = np.where(np.isin(parent, sorted(eligible)) & (nucleolar_labels[rows] == 0), parent, 0)
+        let_go(nuclei, nucleoli, nucleolar_labels, nucleoplasm_labels)
     kept_parents = {child: parent for child, parent in parents.items() if parent in visible_parents}
-    missing_nucleoplasm = sorted(eligible - {int(value) for value in np.unique(nucleoplasm_labels) if value})
+    missing_nucleoplasm = sorted(eligible - set(label_areas(nucleoplasm_labels)))
     return {"nucleoli": nucleolar_labels, "nucleoplasm": nucleoplasm_labels}, {
         "compartment_protocol_version": "1.1.0" if retain_review_candidates else "1.0.1",
         "compartment_status": "incomplete" if omitted or missing_nucleoplasm else "complete" if nucleus_ids else "no_nuclei",
@@ -128,9 +136,9 @@ def adopted_nucleolar_states(nuclei: np.ndarray, nucleoli: np.ndarray, detector_
     """
     validate_labels(nuclei, nucleoli)
     recorded = normalize_nucleolar_states({"nucleolar_states": dict(detector_states or {})})
-    with_children = {int(value) for value in np.unique(nuclei[nucleoli > 0]) if value}
+    with_children = {parent for under in label_pairs(nucleoli, nuclei).values() for parent in under}
     states = {}
-    for parent in (int(value) for value in np.unique(nuclei) if value):
+    for parent in label_areas(nuclei):
         if parent in with_children:
             states[parent] = "candidate"
         else:
@@ -139,8 +147,8 @@ def adopted_nucleolar_states(nuclei: np.ndarray, nucleoli: np.ndarray, detector_
     return states
 
 
-def nucleoplasm_from_adopted_nucleoli(nuclei: np.ndarray, nucleoli: np.ndarray, detector_states: dict
-                                      ) -> tuple[np.ndarray, dict]:
+def nucleoplasm_from_adopted_nucleoli(nuclei: np.ndarray, nucleoli: np.ndarray, detector_states: dict,
+                                      folder: Path | None = None) -> tuple[np.ndarray, dict]:
     """Derive nucleoplasm from the researcher-adopted (possibly edited) nucleoli.
 
     Never re-thresholds. A parent with at least one adopted nucleolus is a
@@ -149,7 +157,7 @@ def nucleoplasm_from_adopted_nucleoli(nuclei: np.ndarray, nucleoli: np.ndarray, 
     no nucleoplasm row, exactly as for detector output (protocol 1.0.1).
     """
     states = adopted_nucleolar_states(nuclei, nucleoli, detector_states)
-    masks, details = derive_compartment_masks(nuclei, nucleoli, states)
+    masks, details = derive_compartment_masks(nuclei, nucleoli, states, folder=folder)
     details["nucleoplasm_definition"] = "eligible parent nuclear pixels minus union of its adopted nucleoli"
     details["nucleolar_source"] = "adopted_revision"
     return masks["nucleoplasm"], details
@@ -174,26 +182,35 @@ def detect_compartments(
     validate_label_array(nuclei)
     if set(channels) != {"dapi", "ncl"}:
         raise ValueError("compartment_channels_required")
-    if (max(nuclei.shape) > 4096 or int(nuclei.max()) >= 2**24
-            or any(not isinstance(image, np.ndarray) or image.shape != nuclei.shape
-                   or image.dtype not in (np.uint8, np.uint16) for image in channels.values())):
+    if any(not is_plane(image) or image.shape != nuclei.shape
+           or image.dtype not in (np.uint8, np.uint16) and not isinstance(parameters, NclObjectDetector) for image in channels.values()):
         raise ValueError("compartment_source_shape_or_dtype_invalid")
-    source_hashes = {role: _array_hash(image, "|u1" if image.dtype.itemsize == 1 else "<u2")
-                     for role, image in channels.items()}
+    source_hashes = {role: plane_hash(image) for role, image in channels.items()}
     nuclear_hash = _array_hash(nuclei, "<u4")
+    folder = output_dir if in_bands(nuclei.shape) else None
+    in_parts = needs_parts(nuclei, max(label_areas(nuclei), default=0))
     if isinstance(parameters, (NucleolarDetectorV20, NclObjectDetector, CellposeDetectorSpec, NclCellposeDetectorSpec, NclParentCellposeDetectorSpec)):
         # Protocol 2.0.0 defines nucleoli from DNA-poor holes or a stable marker,
         # never from the NCL signal being measured. No Fiji call is needed.
-        if isinstance(parameters, (CellposeDetectorSpec, NclCellposeDetectorSpec, NclParentCellposeDetectorSpec)):
-            nucleoli, info = detect_cellpose(channels["ncl"], parameters, output_dir, nuclei=nuclei)
-        elif isinstance(parameters, NclObjectDetector):
-            nucleoli, info = detect_ncl_objects(channels["ncl"], parameters, nuclei=nuclei)
+        def inside(planes: dict[str, np.ndarray], nuclei: np.ndarray, folder: Path) -> tuple[np.ndarray, dict]:
+            if isinstance(parameters, (CellposeDetectorSpec, NclCellposeDetectorSpec, NclParentCellposeDetectorSpec)):
+                return detect_cellpose(planes["ncl"], parameters, folder, nuclei=nuclei)
+            if isinstance(parameters, NclObjectDetector):
+                return detect_ncl_objects(planes["ncl"], parameters, nuclei=nuclei)
+            marker = planes["ncl"] if parameters.source == "marker" else None
+            return detect_nucleoli_v2(planes["dapi"], marker, nuclei, parameters, pixel_area_um2=pixel_area_um2)
+
+        if in_parts:
+            def of_part(part: Part, folder: Path) -> tuple[np.ndarray, dict]:
+                return inside({role: np.array(image[part.window]) for role, image in channels.items()}, part.nuclei, folder)
+
+            output_dir.mkdir(parents=True, exist_ok=True)
+            nucleoli, info = detect_by_parts(nuclei, of_part, output_dir)
         else:
-            marker = channels["ncl"] if parameters.source == "marker" else None
-            nucleoli, info = detect_nucleoli_v2(channels["dapi"], marker, nuclei, parameters,
-                                                pixel_area_um2=pixel_area_um2)
+            nucleoli, info = inside(channels, nuclei, output_dir)
         masks, details = derive_compartment_masks(nuclei, nucleoli, normalize_nucleolar_states(info),
-                                                retain_review_candidates=isinstance(parameters, NclParentCellposeDetectorSpec))
+                                                retain_review_candidates=isinstance(parameters, NclParentCellposeDetectorSpec),
+                                                folder=folder)
         info.update(details)
         info.update({"input_sha256": source_hashes, "parent_nuclear_mask_sha256": nuclear_hash,
                      "canonical_mask_sha256": {name: _array_hash(mask, "<u4") for name, mask in masks.items()},
@@ -205,7 +222,7 @@ def detect_compartments(
                     minimum_area_px=parameters.minimum_area_px,
                     split_touching=parameters.split_touching)
     if isinstance(parameters, NucleolarDetectorV11):
-        if parameters.threshold is not None and parameters.threshold > np.iinfo(channels["ncl"].dtype).max:
+        if parameters.threshold is not None and not 0 <= parameters.threshold <= np.iinfo(channels["ncl"].dtype).max:
             raise ValueError("nucleolar_threshold_outside_input_range")
         recipe = _ControlledCompartmentRecipe(
             **recipe.model_dump(), compartment_threshold_method=parameters.threshold_method,
@@ -215,12 +232,11 @@ def detect_compartments(
         channels, recipe, output_dir, executable, nuclei=nuclei, scratch_root=scratch_root,
     )
     if (_array_hash(nuclei, "<u4") != nuclear_hash
-            or any(_array_hash(image, "|u1" if image.dtype.itemsize == 1 else "<u2") != source_hashes[role]
-                   for role, image in channels.items())):
+            or any(plane_hash(image) != source_hashes[role] for role, image in channels.items())):
         raise engine.EngineUnavailable("compartment_source_modified")
-    if not np.array_equal(returned_nuclei, nuclei) or info.get("nuclei_reused") is not True:
+    if (returned_nuclei is not nuclei and not np.array_equal(returned_nuclei, nuclei)) or info.get("nuclei_reused") is not True:
         raise engine.EngineUnavailable("fiji_modified_preserved_nuclei")
-    masks, details = derive_compartment_masks(nuclei, nucleoli, normalize_nucleolar_states(info))
+    masks, details = derive_compartment_masks(nuclei, nucleoli, normalize_nucleolar_states(info), folder=folder)
     info.update(details)
     info.update({"operation": "nuclear-compartments", "engine": "Fiji / ImageJ / MorphoLibJ",
                  "parameters": parameters.model_dump(mode="json"),

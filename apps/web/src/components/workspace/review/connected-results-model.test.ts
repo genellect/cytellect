@@ -1,6 +1,6 @@
 import {descriptiveSupported} from "../../../lib/workspace/comparison-adapter";
 import {describe,it,expect} from "vitest";
-import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,saturatedGroups,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition,figurePages,pagePng} from "./connected-results-model";
+import {chosenSize,associationAxes,associationSupported,checkedPlot,exploratoryPositivity,regionsAtLimit,resultAtLimit,atLimitLine,emptyMetadata,numericFigureFiles,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type ResultDesign,defaultPlot,draftComposition,figurePages,pagePng} from "./connected-results-model";
 
 const design:ResultDesign={operation:"comparison",metric:"mean",channel:"gfp",regionSet:"nuclei",paired:false,rank:false,unit:"independent cultures",pairing:"",independence:true,acquisition:true,sampling:true,missingness:true,contrasts:[["A","B"]],xMetric:"area_px",xChannel:null};
 const fields={f1:{...emptyMetadata,condition:"A",sample:"s1",experimental_unit:"u1",acquisition_date:"day1"},f2:{...emptyMetadata,condition:"B",sample:"s2",experimental_unit:"u2",acquisition_date:"day1"}};
@@ -110,20 +110,32 @@ describe("association choices", () => {
   });
 });
 
-describe("saturated signal", () => {
-  const row = (region_id: number, channel_id: string, saturation: number) => ({region_id, channel_id, area_px: 1, area_um2: null, mean: 1, median: 1, integrated: 1, storage_limit_fraction: 0, acquisition_saturation_fraction: saturation});
-  const source = (field: string, rows: ReturnType<typeof row>[], excluded: number[] = []) => ({field, result: {rows, exclusions: excluded.map(region_id => ({region_id}))}});
-  const fields = {a: {condition: "A"}, b: {condition: "B "}, c: {condition: "C"}};
-  it("names the groups whose adopted regions are saturated in that channel", () => {
-    const sources = [source("a", [row(1, "npm1", 0)]), source("b", [row(1, "hoechst", 0.02)]), source("c", [row(1, "hoechst", 0)])];
-    expect([...saturatedGroups(sources, fields, "mean", "hoechst")]).toEqual(["B"]);
-    expect([...saturatedGroups(sources, fields, "mean", "npm1")]).toEqual([]);
+describe("regions at the highest brightness that an image can hold", () => {
+  const row = (region_id: number, channel_id: string, saturation: number | null, storage: number | null = 0) => ({region_id, channel_id, area_px: 1, area_um2: null, mean: 1, median: 1, integrated: 1, storage_limit_fraction: storage, acquisition_saturation_fraction: saturation}) as never;
+  const source = (field: string, rows: never[], excluded: number[] = []) => ({field, result: {rows, exclusions: excluded.map(region_id => ({region_id}))}});
+  const fields = {a: {condition: "A"}, b: {condition: "B "}, b2: {condition: "B"}, c: {condition: "C"}};
+  it("are counted by group, among the adopted regions, in the channel that is compared", () => {
+    const sources = [source("a", [row(1, "npm1", 0)]), source("b", [row(1, "hoechst", 0.02), row(2, "hoechst", 0)]), source("b2", [row(1, "hoechst", 0, 0.1), row(2, "hoechst", 0)]), source("c", [row(1, "hoechst", 0)])];
+    expect(regionsAtLimit(sources, fields, "mean", "hoechst")).toEqual([{group: "A", count: 0, of: 0, unknown: 0}, {group: "B", count: 2, of: 4, unknown: 0}, {group: "C", count: 0, of: 1, unknown: 0}]);
+    expect(regionsAtLimit(sources, fields, "mean", "npm1")[0]).toEqual({group: "A", count: 0, of: 1, unknown: 0});
   });
-  it("ignores excluded regions, areas, per-nucleus counts and fields without a group", () => {
-    expect(saturatedGroups([source("a", [row(1, "hoechst", 0.02)], [1])], fields, "mean", "hoechst").size).toBe(0);
-    expect(saturatedGroups([source("a", [row(1, "hoechst", 0.02)])], fields, "area_px", "hoechst").size).toBe(0);
-    expect(saturatedGroups([source("a", [row(1, "hoechst", 0.02)])], fields, "nucleolar_count", null).size).toBe(0);
-    expect(saturatedGroups([source("x", [row(1, "hoechst", 0.02)])], fields, "mean", "hoechst").size).toBe(0);
+  it("are none where a region is excluded, its area is compared, or its field has no group", () => {
+    const one = [source("a", [row(1, "hoechst", 0.02)], [1])];
+    expect(regionsAtLimit(one, fields, "mean", "hoechst")).toEqual([{group: "A", count: 0, of: 0, unknown: 0}]);
+    expect(regionsAtLimit([source("a", [row(1, "hoechst", 0.02)])], fields, "area_px", "hoechst")).toEqual([]);
+    expect(regionsAtLimit([source("a", [row(1, "hoechst", 0.02)])], fields, "nucleolar_count", null)).toEqual([]);
+    expect(regionsAtLimit([source("x", [row(1, "hoechst", 0.02)])], fields, "mean", "hoechst")).toEqual([]);
+  });
+  it("are said with their share, and as unknown where the file does not say where the limit lies", () => {
+    expect(atLimitLine([{group: "DMSO", count: 3, of: 300, unknown: 0}, {group: "ActD", count: 0, of: 280, unknown: 0}], "核")).toBe("明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個");
+    expect(atLimitLine([{group: "DMSO", count: 1, of: 300, unknown: 0}, {group: "ActD", count: 0, of: 280, unknown: 280}], "細胞")).toBe("明るさが上限に達した細胞：DMSO 1 個（1% 未満）、ActD 不明");
+    // Images with and without a known limit in one group: neither number hides the other.
+    expect(atLimitLine([{group: "DMSO", count: 3, of: 300, unknown: 150}, {group: "ActD", count: 0, of: 280, unknown: 70}], "核")).toBe("明るさが上限に達した核：DMSO 3 個（1%）と不明 150 個（50%）、ActD 0 個と不明 70 個（25%）");
+    expect(atLimitLine([{group: "DMSO", count: 0, of: 300, unknown: 0}], "核")).toBe("");expect(atLimitLine([], "核")).toBe("");
+    expect(regionsAtLimit([source("a", [row(1, "hoechst", null, null)])], fields, "mean", "hoechst")[0].unknown).toBe(1);
+    // A result says it of the regions that it analysed; one without groups says it once.
+    expect(atLimitLine(resultAtLimit([{condition: "WT", regions: 40, saturated: 10, unknown: 0}, {condition: "KO", regions: 30, saturated: 0, unknown: 0}]), "核")).toBe("明るさが上限に達した核：WT 10 個（25%）、KO 0 個");
+    expect(atLimitLine(resultAtLimit([{condition: null, regions: 40, saturated: 2, unknown: 0}]), "核")).toBe("明るさが上限に達した核：2 個（5%）");expect(resultAtLimit(undefined)).toEqual([]);
   });
 });
 

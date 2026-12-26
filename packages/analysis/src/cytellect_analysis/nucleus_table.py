@@ -28,9 +28,10 @@ from pydantic import Field, FiniteFloat
 
 from .compartment_engine import adopted_nucleolar_states
 from .exports_csv import write_csv_stream
-from .masks import validate_label_array, validate_labels
+from .field_bands import label_areas
+from .masks import label_pairs, validate_label_array, validate_labels, without_labels
 from .nucleolar_shape import nucleolar_eccentricity, nucleolar_objects
-from .regions import FIELD_EXCLUSION_REASON_MAX, Calibration2D, Id, Label, RegionModel
+from .regions import FIELD_EXCLUSION_REASON_MAX, LIMIT_UNKNOWN, Calibration2D, Id, Label, RegionModel
 
 PROTOCOL: Final = "nucleus-table/1.1.0"
 Digest64 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -50,6 +51,7 @@ class NucleusChannelValues(RegionModel):
     intensity_missing_reason: Reason | None
     correction_missing_reason: Reason | None
     storage_limit_fraction: Fraction01 | None
+    storage_limit_missing_reason: Reason | None = Field(default=None, exclude_if=lambda value: value is None)
     acquisition_saturation_fraction: Fraction01 | None
     acquisition_saturation_missing_reason: Reason | None
 
@@ -185,6 +187,8 @@ def _channel_values(row, role: Literal["nuclear_stain", "measure"]) -> NucleusCh
         intensity_missing_reason=value("intensity_missing_reason"),
         correction_missing_reason=value("correction_missing_reason"),
         storage_limit_fraction=value("storage_limit_fraction"),
+        # Of areas alone the fraction above says "not measured" by being absent, as it always did.
+        storage_limit_missing_reason=LIMIT_UNKNOWN if value("storage_limit_missing_reason") == LIMIT_UNKNOWN else None,
         acquisition_saturation_fraction=value("acquisition_saturation_fraction"),
         acquisition_saturation_missing_reason=value("acquisition_saturation_missing_reason"))
 
@@ -214,10 +218,7 @@ def nucleolar_morphology(nuclei: np.ndarray, nucleoli: np.ndarray, states: Mappi
     """
     validate_labels(nuclei, nucleoli)
     excluded_objects = excluded_objects or {}
-    parents, parent_area = np.unique(nuclei, return_counts=True)
-    nuclear_area = {int(label): int(area) for label, area in zip(parents, parent_area, strict=True) if label}
-    labels, label_area = np.unique(nucleoli[nucleoli > 0], return_counts=True)
-    child_area = {int(label): int(area) for label, area in zip(labels, label_area, strict=True)}
+    nuclear_area, child_area = label_areas(nuclei), label_areas(nucleoli)
     objects = {parent: [child_area[child] for child in children]
                for parent, children in nucleolar_objects(nuclei, nucleoli).items()}
     shapes = nucleolar_eccentricity(nuclei, nucleoli)
@@ -285,19 +286,20 @@ def nucleus_table(*, field_id: str, nuclear_revision_id: str, nuclear_mask: Mapp
         validate_labels(nuclear_labels, nucleoli)
         nucleolar_field_reason, dropped_ids = _excluded(nucleolar_exclusions)
         nucleolar_field_excluded = nucleolar_field_reason is not None
-        dropped = np.isin(nucleoli, sorted(dropped_ids))
         dropped_by_parent: dict[int, int] = {}
-        for child, parent in {int(c): int(p) for c, p in zip(nucleoli[dropped], nuclear_labels[dropped], strict=True)}.items():
-            dropped_by_parent[parent] = dropped_by_parent.get(parent, 0) + 1
+        for child, under in label_pairs(nucleoli, nuclear_labels).items() if dropped_ids else ():
+            if child in dropped_ids:
+                parent = next(iter(under))
+                dropped_by_parent[parent] = dropped_by_parent.get(parent, 0) + 1
         # The same rule as comparisons and descriptions: a nucleus with an adopted nucleolus (added,
         # kept or edited by the researcher) is confirmed; one whose nucleoli were all excluded keeps
         # that state, so its reason stays "no adopted nucleolus" with the excluded count.
         states = adopted_nucleolar_states(nuclear_labels, nucleoli, nucleolar_states)
-        morphology = nucleolar_morphology(nuclear_labels, np.where(dropped, 0, nucleoli).astype(nucleoli.dtype),
+        morphology = nucleolar_morphology(nuclear_labels, without_labels(nucleoli, dropped_ids) if dropped_ids else nucleoli,
                                           states, pixel_area if nucleolar_calibration_matches else None,
                                           dropped_by_parent,
                                           "calibration_unknown" if pixel_area is None else "calibration_mismatch")
-    present = {int(value) for value in np.unique(nuclear_labels) if value}
+    present = set(label_areas(nuclear_labels))
     grouped: dict[int, list] = {}
     for row in nuclear_table.rows:
         grouped.setdefault(row.region_id, []).append(row)
@@ -409,7 +411,8 @@ def _columns(table: NucleusTable) -> list[tuple[str, str, str]]:
             (f"{cid}__integrated_corrected", "intensity × px", "Sum minus area × background"),
             (f"{cid}__intensity_missing_reason", "", "Why raw intensities are absent"),
             (f"{cid}__correction_missing_reason", "", "Why corrected intensities are absent"),
-            (f"{cid}__storage_limit_fraction", "ratio", "Fraction of nucleus pixels at the file's maximum value"),
+            (f"{cid}__storage_limit_fraction", "ratio", "Fraction of nucleus pixels at the largest value that the file or the detector "
+             "can hold (empty: not measured, or unknown because the values were calculated and show no limit)"),
             (f"{cid}__acquisition_saturation_fraction", "ratio", "Fraction of nucleus pixels at or above the detector's saturation value"),
             (f"{cid}__acquisition_saturation_missing_reason", "", "Why the saturation fraction is absent"),
         ]

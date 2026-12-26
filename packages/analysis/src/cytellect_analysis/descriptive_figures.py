@@ -27,6 +27,7 @@ from .figures import (
 from .gfp_selection import recorded_gate_lines
 from .mask_corrections import mask_correction_caption_lines
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
+from .saturation import methods_lines as saturation_lines
 from .statistical_methods import (
     methods_metadata,
     readable_descriptive_methods,
@@ -133,6 +134,7 @@ def _caption(result, labels, methods_template=None, *, paged=False):
         lines.append("領域の目視確認前に生成した記述図。" if ja else "Descriptive output generated before visual review of regions.")
     # Recorded in English: the gate thresholds and filter are the reproducible record.
     lines.extend(recorded_gate_lines(result["selection"]))
+    lines.extend(saturation_lines(result["selection"]))
     lines += ["", "Field / source mapping:"]
     for field in result["source_fields"]:
         fid = field["field_id"]
@@ -194,6 +196,7 @@ def _descriptive_methods(result, *, methods_template=None):
               "Input, channel, mask and background provenance is stored in figure-data.json. ") + "Original acquisition settings "
              "and biological suitability require researcher review. Output contains research information and must remain private.", "",
              *recorded_gate_lines(result["selection"]),
+             *saturation_lines(result["selection"]),
              "Selection: " + json.dumps(result["selection"], ensure_ascii=False, sort_keys=True),
              "Warnings: " + "; ".join(result["warnings"]), ""]
     if spec.selection.source == "field-summary":

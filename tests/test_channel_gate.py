@@ -8,7 +8,7 @@ import json
 
 import pytest
 from cytellect_analysis.channel_gate_contracts import ChannelGateFilter, ChannelGateRequest
-from cytellect_analysis.channel_selection import apply_channel_gate, methods_sentences
+from cytellect_analysis.channel_selection import apply_channel_gate, gate_warnings, methods_sentences
 from cytellect_analysis.common_statistics import analyze_region_comparison
 from cytellect_analysis.common_statistics_contracts import RegionComparisonRequestV2
 from cytellect_analysis.common_statistics_figures import render_common_statistics
@@ -70,6 +70,26 @@ def test_control_percentile_is_per_date_corrected_and_minimum_is_not_bypassed():
     assert record["field_counts"]["b"]["unclassified"] == 1
     assert record["field_counts"]["c"]["control"] == 20
     assert record["field_counts"]["c"]["evaluable"] == 0
+
+
+def test_one_threshold_for_two_types_of_numbers_is_said():
+    """A threshold that a person gives holds for every field, one of a day for the fields of that day."""
+    controls = {f"c{day}": ("control", f"c{day}", f"d{day}", [(1, value) for value in range(20)]) for day in (1, 2)}
+    report, config = nuclear_fixture({**controls, "a": ("A", "a", "d1", [(1, 9)]), "b": ("B", "b", "d2", [(1, 9)])})
+    by_day = {"method": "negative_control", "threshold": None, "control_field_ids": ["c1", "c2"]}
+
+    def said(**updates):
+        record = classify(report, config, gate(**updates))[1]
+        assert ("channel_gate_value_types_differ" in gate_warnings(record)) == record.get("value_types_differ", False)
+        return record.get("value_types_differ", False)
+
+    assert not said() and not said(**by_day)
+    for field in ("c2", "b"):
+        provenance = report["field_tables"][field]["channel_provenance"]
+        next(item for item in provenance if item["channel"]["channel_id"] == "ncl")["dtype"] = "float32"
+        assert said()
+        assert said(**by_day) == (field == "c2")  # then all of this day hold fractions
+        assert not said(channel_id="gfp")
 
 
 def test_otsu_uniform_unknown_dates_and_exclusions_stay_in_separate_ledgers():

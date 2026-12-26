@@ -41,7 +41,7 @@ def fake_labels(image: np.ndarray) -> np.ndarray:
     return label(mask, connectivity=1).astype(np.uint32)
 
 
-def fake_detect_nuclei(image, parameters, destination, executable, scratch_root=None, detection_max_side=None):
+def fake_detect_nuclei(image, parameters, destination, executable, scratch_root=None, detection_max_side=None, in_tiles=False):
     return fake_labels(np.asarray(image)), {
         "nuclear_detector_protocol_version": "1.0.0", "model": parameters.model,
         "model_sha256": "0" * 64, "parameters": parameters.model_dump(mode="json"),

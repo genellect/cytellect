@@ -7,22 +7,26 @@ import http.client
 import io
 import json
 import os
+import shutil
 import subprocess
 import time
 import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import numpy as np
 from pydantic import Field, FiniteFloat, model_validator
 from scipy import ndimage as ndi
 
-from .masks import validate_label_array
-from .region_windows import grown, region_windows
+from .field_bands import band_rows, label_areas, let_go
+from .field_tiles import JoinedNuclei, tiles
+from .masks import region_boxes, validate_label_array
+from .region_windows import grown
 from .regions import RegionModel, _array_hash
+from .steps import step_done
 
 MODEL_SHA256: Literal["0f1cc3f7ecdd8a037a57c6c48d9d8921391be4cbce3fa9f13c3e3a2e1253c667"] = "0f1cc3f7ecdd8a037a57c6c48d9d8921391be4cbce3fa9f13c3e3a2e1253c667"
 MODEL_SIZE = 1233586851
@@ -32,6 +36,13 @@ NCL_MODEL_SIZE = 1233577155
 NCL_750_MODEL_ID = "ncl-r1-step0750"
 NCL_750_MODEL_SHA256 = "9d2c2ec06aa1aa71f36695b49b0828f82fd3cb633da2832c99a9f194d0bd4099"
 NCL_MODEL_HASHES = {NCL_MODEL_ID: NCL_MODEL_SHA256, NCL_750_MODEL_ID: NCL_750_MODEL_SHA256}
+
+
+# The largest side that the model is given at once, as it always was; a larger field in tiles of at most this side. A cell
+# of up to 512 px whose centre lies in the core of a tile is seen whole.
+ONE_RUN_SIDE, CORE_PX, MARGIN_PX = 4096, 3072, 512
+LEVEL_ROWS = 9  # rows below a tile that carry the levels of the field (with_levels)
+LARGE_LABELS = "labels-of-tiles.npy"
 
 
 class CellposeParameters(RegionModel):
@@ -46,7 +57,7 @@ class CellposeParameters(RegionModel):
     normalization_percentile_high: FiniteFloat = Field(default=99.0, gt=0, le=100)
     flow_threshold: FiniteFloat = Field(default=0.4, gt=0, le=10)
     cellprob_threshold: FiniteFloat = Field(default=0.0, ge=-20, le=20)
-    minimum_area_px: int = Field(default=15, ge=1, le=16777216)
+    minimum_area_px: int = Field(default=15, ge=1, le=16777216)  # the service takes no more
     maximum_size_fraction: FiniteFloat = Field(default=1.0, gt=0, le=1)
     iterations: int | None = Field(default=None, ge=1, le=10000)
     batch_size: int = Field(default=1, ge=1, le=8)
@@ -425,9 +436,9 @@ def exclude_nuclear_scale_candidates(raw: np.ndarray, nuclei: np.ndarray, maximu
     if not 0 < maximum_coverage < 1:
         raise ValueError("cellpose_nuclear_coverage_invalid")
     filtered = raw.copy()
-    parent_area = {int(v): int(count) for v, count in zip(*np.unique(nuclei, return_counts=True)) if v}
+    parent_area = label_areas(nuclei)
     excluded = []
-    for source, window in region_windows(raw).items():
+    for source, window in region_boxes(raw).items():
         pieces, count = ndi.label(raw[window] == source, np.ones((3, 3), bool))
         for component in range(1, count + 1):
             mask = pieces == component
@@ -453,12 +464,12 @@ def bind_nucleolar_candidates(raw: np.ndarray, nuclei: np.ndarray) -> tuple[np.n
     if raw.shape != nuclei.shape:
         raise ValueError("cellpose_parent_shape_invalid")
     labels = np.zeros_like(raw, dtype=np.uint32)
-    states = dict.fromkeys(region_windows(nuclei), "no_candidate")
+    states = dict.fromkeys(region_boxes(nuclei), "no_candidate")
     parents: dict[int, int] = {}
     objects: dict[int, dict] = {}
     review: list[dict] = []
     next_id = 1
-    for source_id, window in region_windows(raw).items():
+    for source_id, window in region_boxes(raw).items():
         # One pixel more on each side: whether a pixel is at the boundary of its nucleus depends on its neighbours.
         window = grown(window, 1, raw.shape)
         # Defensive split: disconnected pixels must never share one object ID.
@@ -494,6 +505,79 @@ def bind_nucleolar_candidates(raw: np.ndarray, nuclei: np.ndarray) -> tuple[np.n
                     "parent_policy": "fully_contained_single_parent_no_clipping"}
 
 
+def field_levels(image: np.ndarray, percentiles: tuple[float, float]) -> tuple[float, float]:
+    """``np.percentile`` of an image of 8 or 16 bits of any size, from how often each value occurs."""
+    counts = np.zeros(2 ** (8 * image.dtype.itemsize), np.int64)
+    for rows in band_rows(image.shape):
+        counts += np.bincount(image[rows].ravel(), minlength=counts.size)
+        let_go(image)
+    until = np.cumsum(counts)
+    found = []
+    for percent in percentiles:
+        place = percent / 100 * (int(until[-1]) - 1)
+        below, above = np.searchsorted(until, [np.floor(place), np.ceil(place)], side="right")
+        found.append(float(below + (above - below) * (place - np.floor(place))))
+    return found[0], found[1]
+
+
+def with_levels(part: np.ndarray, low: int, high: int) -> tuple[np.ndarray, tuple[float, float]]:
+    """A tile that the runner normalizes with the levels of the whole field, and the percentiles that it needs for that.
+
+    The runner takes two percentiles of the image that it is given. Below the tile, a few rows of the low level and one of
+    the high level are added: whatever the tile shows, both levels occur in it, and a percentile can be named for each.
+    """
+    reference = np.full((LEVEL_ROWS, part.shape[1]), low, part.dtype)
+    reference[-1] = high
+    given = np.concatenate([part, reference])
+    places = [(np.count_nonzero(given < level) + np.count_nonzero(given <= level) - 1) / 2 for level in (low, high)]
+    return given, (100 * places[0] / (given.size - 1), 100 * places[1] / (given.size - 1))
+
+
+def _detect_cells_in_tiles(image: np.ndarray, detector: CellposeParameters, output_dir: Path) -> tuple[np.ndarray, dict]:
+    """Cells of a field that is more than one run is meant for: overlapping tiles, all normalized with the levels of the
+    field, and joined at their borders (``field_tiles.JoinedNuclei``)."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    low, high = (round(level) for level in field_levels(
+        image, (detector.normalization_percentile_low, detector.normalization_percentile_high)))
+    path = output_dir / LARGE_LABELS
+    joined = JoinedNuclei(np.lib.format.open_memmap(path, mode="w+", dtype=np.uint32, shape=image.shape), 0.5)
+    parts = tiles(image.shape, core=CORE_PX, margin=MARGIN_PX)
+    info, runs = dict[str, Any](), []
+    for number, part in enumerate(parts):
+        plane, folder = np.array(image[part.window]), output_dir / f"tile-{number + 1}"
+        percentiles = None
+        if high > low and isinstance(detector, CellposeDetectorSpec):
+            plane, percentiles = with_levels(plane, low, high)
+        given = detector.model_copy(update={
+            "maximum_size_fraction": min(1.0, detector.maximum_size_fraction * image.size / plane.size),
+            **({} if percentiles is None else {"normalization_percentile_low": percentiles[0],
+                                               "normalization_percentile_high": percentiles[1]})})
+        assert isinstance(given, (CellposeDetectorSpec, NclCellposeDetectorSpec))
+        found, info = _detect_once(plane, given, folder, None)
+        found = found[:part.window[0].stop - part.window[0].start]
+        joined.add(part, np.unique(np.append(0, found), return_inverse=True)[1][1:].reshape(found.shape).astype(np.uint32))
+        runs.append({"window_yx": [[side.start, side.stop] for side in part.window], "runtime": info["runtime"]})
+        shutil.rmtree(folder, ignore_errors=True)
+        let_go(image, joined.labels)
+        step_done()
+    joined.finish()
+    numbers = np.zeros(joined.last + 1, np.uint32)
+    numbers[sorted(joined.areas)] = np.arange(1, len(joined.areas) + 1)
+    for rows in band_rows(image.shape):
+        joined.labels[rows] = numbers[joined.labels[rows]]
+        let_go(joined.labels)
+    del joined.labels
+    labels: np.ndarray = np.load(path, mmap_mode="r", allow_pickle=False)
+    for key in ("raw_mask_artifact", "raw_mask_sha256"):
+        info.pop(key, None)
+    info.update({"parameters": detector.model_dump(mode="json"), "runtime": runs[0]["runtime"], "input_shape": list(image.shape),
+                 "source_sha256": _array_hash(image, image.dtype.newbyteorder("<").str), "mask_sha256": _array_hash(labels, "<u4"),
+                 "detection_tiles": {"count": len(parts), "core_px": CORE_PX, "margin_px": MARGIN_PX,
+                                     "normalization_low": low, "normalization_high": high, "runs": runs,
+                                     "seen_by_two_tiles_kept_once": joined.dropped, "pieces_put_together": joined.joined}})
+    return labels, info
+
+
 def detect_cellpose(image: np.ndarray, detector: CellposeDetectorSpec | NclCellposeDetectorSpec | NclParentCellposeDetectorSpec, output_dir: Path,
                     nuclei: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     detector = (NclParentCellposeDetectorSpec.model_validate(detector) if isinstance(detector, NclParentCellposeDetectorSpec)
@@ -507,6 +591,14 @@ def detect_cellpose(image: np.ndarray, detector: CellposeDetectorSpec | NclCellp
             raise ValueError("cellpose_parent_shape_invalid")
     if isinstance(detector, NclParentCellposeDetectorSpec) and nuclei is None:
         raise ValueError("cellpose_adopted_nuclei_required")
+    if nuclei is None and max(image.shape) > ONE_RUN_SIDE:
+        return _detect_cells_in_tiles(image, detector, Path(output_dir))
+    return _detect_once(image, detector, output_dir, nuclei)
+
+
+def _detect_once(image: np.ndarray, detector: CellposeDetectorSpec | NclCellposeDetectorSpec | NclParentCellposeDetectorSpec,
+                 output_dir: Path, nuclei: np.ndarray | None) -> tuple[np.ndarray, dict]:
+    """One run of the model."""
     capability = runtime_status() if detector.model == "cpsam_v2" else runtime_status(detector.model)
     if not capability["available"]:
         raise ValueError(capability["error"])

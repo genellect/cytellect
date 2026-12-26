@@ -27,7 +27,7 @@ background specification. Its required measurement policy is
 `{"version":"1.0.0","mode":"area_only"}`; no raw-only or other new mode is supported.
 
 The function `measure_regions(channels, labels, background_masks, specification)`
-accepts 8/16-bit unsigned grayscale arrays and same-size, original-coordinate
+accepts grayscale arrays of any integer or floating-point type and any side, and same-size, original-coordinate
 integer labels. Label zero is outside measured regions, not proof of biological
 background; positive, possibly sparse
 IDs identify regions. A disconnected union may deliberately share one ID and is
@@ -35,8 +35,8 @@ measured over all its pixels; it does not imply one biological cell. No detectio
 cell boundary, nucleolus or channel meaning is inferred by this module.
 
 RGB/extra axes, dimension/dtype mismatches, negative/noninteger/overflowing labels,
-unknown channel IDs, duplicate metadata and planes larger than 4096 pixels per
-side are rejected in both protocols. Protocol 1.0.0 additionally rejects missing
+unknown channel IDs and duplicate metadata
+are rejected in both protocols. Protocol 1.0.0 additionally rejects missing
 or unconfirmed background ROIs. Its background masks must
 be boolean, nonempty, confirmed separately for every channel and outside the
 union of measured regions. Being outside a nucleus does not itself establish
@@ -60,15 +60,17 @@ sets emit `no_regions` and no measurement rows, rather than zero-valued objects.
 
 Two intensity-limit diagnostics remain distinct:
 
-- `storage_limit_fraction`: fraction equal to the dtype maximum, 255 or 65535.
+- `storage_limit_fraction`: fraction of saturated pixels, which hold the largest value that
+  the image can hold: the end of the dtype (255 or 65535), of the bits that the file records, or
+  a limit that shows in the values. Unknown is null with `storage_limit_unknown`, never 0
+  ([how it is decided](methods.md#saturated-pixels-saturation100)).
 - `acquisition_saturation_fraction`: fraction equal to an explicitly confirmed
   acquisition maximum. A value without confirmation or confirmation without a
   value is rejected. Values beyond the dtype or below observed source samples
   are inconsistent and rejected. If neither is provided, this diagnostic is
   missing with `acquisition_limit_unknown`.
 
-Thus a confirmed 12-bit acquisition may detect 4095-valued pixels stored in a
-16-bit TIFF, while the storage-limit fraction remains zero. These flags do not
+Where a person confirmed a limit, no other is looked for. These flags do not
 change measurements or exclude regions automatically.
 
 Protocol 2.0.0 counts the original mask pixels and computes calibrated area with
@@ -141,9 +143,10 @@ nucleus/nucleolus relationships retain their existing specialized recipes.
 Nuclear probability, NMS and normalization percentiles are recorded. Native
 coordinates and original measurement pixels are preserved. The standard-2g
 detector plane stays within 2048 px per side and 2,700,000 total pixels. Inputs
-above those bounds, within the 4096 input ceiling, use nuclear-only detector
+above those bounds use nuclear-only detector
 protocol 1.1.0: an explicitly recorded anti-aliased bilinear detector copy and
-nearest-neighbour label restoration to original coordinates. Original measurement
+nearest-neighbour label restoration to original coordinates. Beyond 4096 px per side, and where small nuclei ask for an
+enlarged copy, protocol 1.3.0 detects in overlapping tiles ([methods](methods.md#detection-in-tiles-nuclear-detector-protocol-130-2026-12-25)). Original measurement
 arrays are never resized. Shapes, pixel-centre transforms and hashes are saved;
 smaller planes retain the original detector path. Reduced-scale detection needs
 mask review and is not guaranteed to preserve small nuclei. Reusing corrected labels does not rerun
@@ -370,9 +373,8 @@ picture stayed a file of 8 bytes, an ND2 that is cut off in its archive, a map w
 with the folder it gave its field. Two images that hold the numbers of regions were set aside. The values are those of the reader, which is compared with a second
 one in [`test_open_images.py`](../tests/test_open_images.py).
 
-- The analysis takes four colours, 4,096 pixels a side and 8 or 16 bits until R3 of the design removes these limits. Until
-  then a picture with more colours or pixels is named as `failed`, and one of other numbers is registered but not measured.
-  So is the sum of 16-bit planes, which has 32 bits.
+- The analysis takes every field that an import makes, whatever its type of values, colours and size
+  ([limits that stay](methods.md#limits-that-stay-and-what-happens-at-them)).
 - Of a film only one time point is measured.
 - Stacks with another number of planes or another step are not pointed out when their sums are compared. The record of each
   field and the Methods name both.

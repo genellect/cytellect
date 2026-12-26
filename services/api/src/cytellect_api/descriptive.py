@@ -5,6 +5,7 @@ from typing import Annotated
 from cytellect_analysis.descriptive_contracts import DescriptiveRequestType
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.review import unresolved_nucleolar_failures
+from cytellect_analysis.saved_report import read_report
 from fastapi import Depends, HTTPException
 
 from .analysis_spec import require_preview_strata, require_source_strata
@@ -21,7 +22,7 @@ def register_descriptive_routes(api, store, owner, revision, queue):
     def descriptive_preview(rid: str, body: DescriptiveRequestType, who: Owner):
         rev = revision(rid, who)
         if (rev["state"] != "succeeded" or not is_region(rev)
-                or rev["config"].get("recipe", {}).get("version") not in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0")):
+                or rev["config"].get("recipe", {}).get("version") not in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0", "1.9.0")):
             raise HTTPException(409, "workspace_measurements_required")
         if body.selection.source != "region":
             raise HTTPException(422, "descriptive_source_mismatch")
@@ -29,7 +30,7 @@ def register_descriptive_routes(api, store, owner, revision, queue):
             # Control designation and gating are reviewed research decisions, not automatic previews.
             prefix = "channel_gate" if getattr(body.selection, "channel_gate", None) is not None else "gfp_gate"
             raise HTTPException(422, f"{prefix}_preview_unsupported")
-        report = read_json(result_file(store, rev, "measurements.json"))
+        report = read_report(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
             raise HTTPException(409, "resolve_failed_fields")
         payload = body.model_dump(mode="json")
@@ -44,7 +45,7 @@ def register_descriptive_routes(api, store, owner, revision, queue):
         rev = revision(rid, who)
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")
-        report = read_json(result_file(store, rev, "measurements.json"))
+        report = read_report(result_file(store, rev, "measurements.json"))
         accepted = set((rev["review_record"] or {}).get("accepted_invalidated_fields", []))
         if report["field_failures"] or set(report.get("invalidated_nucleoli", [])) - accepted:
             raise HTTPException(409, "review_required")
