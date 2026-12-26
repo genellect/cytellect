@@ -154,7 +154,8 @@ describe("the studies of the second evaluation, read once after the rules were f
     ];
     for (const [study, names, expected] of wrong) expect(told(names), study).toBe(expected);
   });
-  // The two selections of 67 in which groups are put together and nothing says so. A correction of the rules shows here.
+  // The two selections of 67 in which groups were put together and nothing said so. A correction of the rules shows here. All names of
+  // S-BIAD1261 together tell it today, by a second number; these few do not.
   it("what is put together there without a word", () => {
     const silent: Row[] = [
       ["zenodo.10553084: 0D, 3D and 7D are one group beside 14D and 30D, and only the numbers of the animals are told", "Td{066_0D|080_0D|071_3D|072_3D|012_7D|062_7D|020_14D|025_14D|033_30D|043_30D}_MCAO_Ipsi.tif", "Td MCAO Ipsi | Td 14D MCAO Ipsi | Td 30D MCAO Ipsi; one run; unread mark: 012 020 025 033 043 062 066 071 072 080"],
@@ -336,6 +337,9 @@ describe("what the plan reads as a colour, a height or a time is no group and no
     ["colours and heights", "Rep{1|2}/{WT|KO}_{1|2}_z<0|1|2>_<DAPI|GFP>.tif", "WT* | KO; 2 runs across groups: Rep1, Rep2"],
     ["times that are frames", "{WT|KO}_{1|2}_t<001|002|010>.tif", "WT* | KO; one run"], ["but not hours of a treatment", "{WT|KO}_{0h|24h}_{1|2}_<DAPI|GFP>.tif", "WT* | KO × 0h | 24h; one run"],
     ["the forms that a program writes", "{WT|KO}/r0{1|2}c01f01p01-<ch1|ch2>sk1fk1fl1.tiff", "WT* | KO; one run; unread place: r01 r02"],
+    ["a folder for each image, with files called by their marker alone", "{WT|KO}/{m1|m2|m3}/{1|2}/<DAPI|GFAP|Iba1>.tif", "WT* | KO; one run; unread mark: m1 m2 m3; offered as 6 animals: m1 m2 m3"],
+    ["such folders, and runs", "exp{1|2|3}/{WT|KO}_{1|2}/<DAPI|GFAP|Iba1>.tif", "WT* | KO; 3 runs across groups: exp1, exp2, exp3"],
+    ["S-BIAD1261, one day: a folder for each slice", "2019.03.07/{Kontrolle|OGD}/{Hippo|KH} {MMF 10|MMF 12.5|OB} {1|2}/<DAPI|PI>.tif", "MMF 10 | MMF 12.5 | OB × Kontrolle · Hippo | Kontrolle · KH | OGD · Hippo | OGD · KH; one run"],
   ]));
   it("colours that the plan does not decide are told, or kept apart, and never are the groups beside others", () => check([
     ["S-BIAD1246, a channel written on to a number", ["{con|pal}{1|2}c{1|2|3}.tif", "pal_pk27c3 ({1|2|3}).tif"], "con | pal | pal_pk27; one run; unread mark: c1 c2 c3"],

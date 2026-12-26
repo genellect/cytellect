@@ -217,9 +217,9 @@ number alone (`WT_1`, `WT_2`). Letters and digits of full width are read like th
 A field in two parts is seen at once. Two samples in one field are seen by nobody. So the files stay apart wherever these rules
 do not decide. Some names can be read in two ways, as the colours of one place or as several places. They are joined, and the
 field says `sure: false`: whether it is one place is left to the pixels. Such are a letter and a number (`WT_c1`, `WT_c2`), colours that samples are
-called after as well with no dye among them (`GFP_1`, `RFP_1`), a word that nobody knows beside a dye (`KRAS`), folders or titles
-called `Channel 1` that may be chambers of a slide, numbers that go with the colour (`1_DAPI`, `2_GFP`), and an identifier that no
-other file has.
+called after as well with no dye among them (`GFP_1`, `RFP_1`), a word that nobody knows beside a dye (`KRAS`, also where it is all
+that a file is called), folders or titles called `Channel 1` that may be chambers of a slide, numbers that go with the colour
+(`1_DAPI`, `2_GFP`), and an identifier that no other file has.
 
 - **A name says its colour once.** A sample may be called like a stain: GFP cells, an NCL knock-out, control 1 as `C1`. Where
   two parts of a name could each be the colour, the files stay apart, whatever the parts are written with, unless one of
@@ -231,8 +231,16 @@ other file has.
   no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image.
 - **A folder may be the sample too.** It is a colour when it changes with the colour that its files say
   (`20585-Hoechst/A01_s1_w1`), or when they say none. One that holds several colours or a merged picture is none
-  (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. One dye in the title of a folder is what its images
-  show: `DAPI_HeLa/GFP_1` and `DAPI_HeLa/RFP_1` are two samples.
+  (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. Neither is one that holds a folder for each image,
+  with a file there called by another colour alone (`GFP/1/DAPI`). One dye in the title of a folder is what its images show:
+  `DAPI_HeLa/GFP_1` and `DAPI_HeLa/RFP_1` are two samples.
+- **A folder for each image, with files called by nothing but what they show** (`WT_1/DAPI`, `WT_1/Iba1`): such names have
+  nothing in common to be laid over each other, so they are compared as they are. Beside a dye or a kind of light that no
+  sample is called after (`BF`), a word that nobody knows is another colour of the image, with `sure: false`, when it stands
+  beside one wherever it is (one folder in twenty may lack it). It is none when it counts from the first (`cortex1`, `cortex2`),
+  says what is counted or how a picture was made (`cells`, `mask`), is called like a folder above it, or holds the name of
+  another file beside it (`XZ PAR3`, `PAR3`). Where a file beside a dye is called `WT` or `control`, no word is one, nor in a
+  folder of more than 60 files, about as many stains as the largest panels have.
 - **A sign on a stain names the cells that have it or not** (`RFP+`, `CD4-`, `GFPneg`), a dose or a time beside it what was done to
   them (`PI_100nM`): no channel is called so. Signs at the ends of a word belong to it, in the name of a field too (`Dox-`,
   `-_-_1`).
@@ -319,13 +327,14 @@ together and the mark that tells them apart is among the unread.
 |---|---|---|---|
 | First evaluation, 75 of 54 studies | 36 / 9 / 28 / 2 | 64 / 5 / 5 / 1 | 63 / 11 / 1 / 0 |
 | Second evaluation, 67 of 30 other studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 / 0 |
-| All 142 with the code of today, on the fields of the plan | 72 / 27 / 41 / 2 | 132 / 9 / 1 / 0 | 122 / 19 / 1 / 0 |
+| All 142 with the code of today, on the fields of the plan | 73 / 27 / 41 / 1 | 132 / 9 / 1 / 0 | 122 / 19 / 1 / 0 |
 
 The corrections helped the names on which they were made and not the new ones: the rules of the first evaluation read 36
 of the 67 right, the corrected ones 34. What a new study brings are other ways of writing. Examples of every kind stand in
-`experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word: where every
+`experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word. Where every
 image has a number of its own that is said (`Td066_0D`, `Td071_3D`), the mark beside it is not (0D and 3D, a side, a
-slide), and a number that is a dose in some names and a slice in others (`MMF 1 1`, `MMF 1`) is said as one and the same.
+slide). And a number that is a dose in some names and a slice in others (`MMF 1 1`, `MMF 1`) may be said as one and the
+same; with all its names, that study tells the difference since the pictures of a slice are one field.
 
 ## Data boundary
 
