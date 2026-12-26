@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .import_words import methods_lines, summed
 from .nuclear_features import SHAPE_METRICS, is_feature, reads_no_stain
 from .nuclear_features import methods_lines as feature_methods_lines
 
@@ -98,6 +99,7 @@ def _automatic_background(result, metric, fields, channel_id):
     if not display and input_modes != {"native"} and not reads_no_stain(metric):
         raise ValueError("statistical_methods_source_invalid")
     plane = ("display-RGB transform 1.0.0 plane, max(R,G,B) ignoring alpha," if display else
+             "measured planes, which are the sum along Z for a stack," if any(summed(field.get("image_info")) for field in fields) else
              "unchanged original pixels" if input_modes == {"native"} else "recorded native or display-RGB measurement planes")
     policy = fields[0]["measurement"]["version"]
     lines = [f"Measurement protocol 4.0.0 (policy {policy}, automatic_background) recorded raw mean, median and pixel sum "
@@ -202,7 +204,9 @@ def _measurement(result, version="1.0.0"):
             elif len(input_modes) > 1 and not reads_no_stain(metric):
                 raise ValueError("statistical_methods_source_invalid")
             else:
-                lines.append("Raw-intensity protocol 3.0.0 measured original pixels. Background was not established; corrected intensities are missing.")
+                lines.append("Raw-intensity protocol 3.0.0 measured "
+                             + ("the sum along Z of the original pixels" if any(summed(field.get("image_info")) for field in fields) else "original pixels")
+                             + ". Background was not established; corrected intensities are missing.")
         if "area_only" in modes:
             summary_geometry = (result["spec"]["selection"]["source"] in ("field-summary", "compartment-summary")
                                 and metric in ("nucleus_count", "nucleus_density_per_mm2", "nucleolar_area_px",
@@ -237,6 +241,7 @@ def _measurement(result, version="1.0.0"):
                          "interpretation requires independent review.")
     else:
         raise ValueError("statistical_methods_source_invalid")
+    lines.extend(methods_lines([(field.get("image_info") or {}).get("reading") for field in fields]))
     if result["spec"]["selection"].get("source") == "compartment-summary":
         from .common_statistics_figures import compartment_methods_sentence
 

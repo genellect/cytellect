@@ -126,6 +126,58 @@ the automatic candidate median as the correction basis. None of these steps
 recalculates or alters the measured values.
 
 
+## Planes of an imported field (field-reading/1.0.0)
+
+An [import](generic-regions.md#imports) takes from the chosen files one measured plane for each colour and, where it is
+another one, the plane on which outlines are detected (2026-12-25). Values are those of the file: nothing is scaled, clipped
+or filled in. `image_info.reading` records what was taken.
+
+**Along Z.** For the planes I_z of a colour, the measured plane is their sum S = Σ I_z, pixel by pixel, and the outline
+plane is their largest value at each pixel. The step between the planes is recorded and does not enter the value. A
+background is subtracted from S. Where it is one value b_z in each plane, this is the same as subtracting it from each
+plane, because Σ (I_z − b_z) = S − Σ b_z; estimated from the pixels of S, it can differ from the sum of the single
+estimates by their noise. The type of S follows from the type of the planes and their number and never from the values, so
+that all sums of an experiment have one:
+
+| Planes | Sum |
+|---|---|
+| 8 bits | 16 bits up to 257 planes (256 with a sign), else 32 |
+| 16 bits | 32 bits |
+| 32-bit whole numbers | 64-bit floats, exact up to 2⁵³ |
+| Floats | The type of the planes, added in 64 bits |
+
+The sum was chosen because it changes least with how far a stack goes beyond the nucleus. In one public stack of HeLa cells
+with 14 planes, three planes at each end were left out: the mean projection of the same nuclei changed by a factor of 1.54 to
+1.65, the background-corrected sum by 8 to 14 %. Two sums can be compared where both stacks hold the whole nucleus and have
+the same step. S also holds the light from above and below the nucleus: for a ratio of two compartments, or where two stains
+overlap, one plane should be chosen. Then that plane is measured, and outlines are detected on it.
+
+**Planes without a record of what they are.** Up to four are taken as colours. Of more, the one in the middle (number n/2,
+counted from 0) is measured, and none are put together: nobody knows that they are heights.
+
+**In time.** The first time point is measured, or the one that was chosen. Its number, and its time from the first one where
+the file records it, are saved.
+
+**Red, green and blue.** Of a picture in these three, at most 4 million evenly spaced pixels are looked at. A pixel counts as
+shown when its largest value is above 12/255 of the range (255, or the largest value of a picture with more bits).
+
+- *Equal*: in at least 99 % of the shown pixels the three differ by at most 2/255 of the range. One colour is measured.
+- *Bright ground*: the median of the smallest of the three is above 0.2 of the range, as with DAB, H&E or a photograph. Three
+  colours; the field is marked, because there a larger value means less stain, and only number and area mean something.
+- *One hue*: with the smallest of the three taken off, at least 97 % of the colour points in one direction (cosine 0.9 or
+  more to the mean). The plane that holds most of it is measured.
+- Everything else is three colours.
+
+Values of a TIFF, PNG or JPEG of this kind are those after the picture was adjusted for the eye. The axis of a figure, the
+Methods and the table of an export (`intensity_source=display_code_rgb`; `sum_of_z_planes` for a sum) say so.
+
+**Numbers of regions.** A picture of whole numbers is set aside as a drawing of outlines when at least 90 % of horizontal
+neighbours are equal, it holds two numbers or more besides 0 and fewer than one for 16 pixels, and each number is one piece
+(at most 5 % more pieces than numbers).
+
+**The same cells twice.** Fields of one file whose stage positions are closer than a quarter of the narrower field, and at
+least 1 µm, name each other (`same_place`). They stay fields: whether they are repeats is for the researcher to say.
+
 ## Generic display-RGB input transform 1.0.0
 
 Generic region inputs may explicitly select `input_mode=display-rgb`. Each uint8 RGB/RGBA TIFF becomes one measurement plane by `max(R,G,B)`; alpha is ignored. The original resolution and original files are retained. Unlike the historical NCL compatibility recipe, this input transform does not resize, clip corrected values, or apply a legacy epsilon. This is a display-code measurement, not recovery of acquired raw fluorescence: an acquisition LUT, gamma or clipping cannot be inverted. The input mode is retained in immutable field snapshots and replay, Methods records the transform, and measurement CSV identifies `intensity_source=display_code_max_rgb`. Native remains the default and continues to reject RGB. Generic inputs and measurement contracts accept up to four explicitly mapped planes; no plane or duplicate is silently discarded. The nuclear detector still requires an adopted or confirmed defining role, and does not infer stain identity from RGB colour.

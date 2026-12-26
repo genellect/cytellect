@@ -19,7 +19,9 @@ from cytellect_analysis.proposal_validation import (
     reply_text,
     validate_draft,
 )
-from cytellect_api.db import jobs
+from cytellect_analysis.reading_contracts import FieldReading
+from cytellect_api.db import fields, jobs, workspace_selections
+from sqlalchemy import select, update
 from test_api_worker import HEADERS
 from test_proposals import ACTIN_DRAFT, FakeResponse, configured
 from test_region_api import make_field
@@ -295,6 +297,25 @@ def test_the_context_names_fields_by_identifier_with_their_folder_relative_names
     assert body["fields"] == [{"token": "f1", "field_id": ids[0]}, {"token": "f2", "field_id": ids[1]}]
     assert body["proposal"]["draft"]["assignments"][0] == {"field": "f1", "run": "Rep1", "group": "未処理"}
     assert body["message"]["reply"] == suggestion["answer"] and body["message"]["applicable"] is None
+
+
+def test_an_imported_image_is_named_by_the_files_that_it_was_read_from(tmp_path, monkeypatch):
+    """It has no row in the list of additions. An absolute path is cut to the name of its file, as for the others."""
+    client, wid, calls, ids = designed_workspace(tmp_path, monkeypatch, [answer(channels=[], choices=[], answer="2 視野です。")])
+    paths = (["Rep1/未処理/a_DAPI.tif", "Rep1/未処理/a_GFP.tif"], ["C:/Users/example/Rep1/b.czi"])
+    with client.app.state.store.transaction() as conn:
+        entries = conn.execute(select(workspace_selections.c.entries).where(workspace_selections.c.workspace_id == wid)).scalar_one()
+        conn.execute(update(workspace_selections).where(workspace_selections.c.workspace_id == wid).values(
+            entries=[{key: value for key, value in entry.items() if key != "intake"} for entry in entries]))
+        for fid, names in zip(ids, paths, strict=True):
+            info = conn.execute(select(fields.c.image_info).where(fields.c.id == fid)).scalar_one()
+            reading = FieldReading.model_validate({
+                "import_id": "i", "sources": [{"path": name, "sha256": "0" * 64, "bytes": 1} for name in names], "format": "TIFF", "reader": "tifffile",
+                "form": "TIFF C1", "colours": [{"channel_id": info["channels"][0]["channel_id"], "number": 0}]})
+            conn.execute(update(fields).where(fields.c.id == fid).values(image_info={**info, "reading": reading.model_dump(mode="json")}))
+    assert send(client, wid, "視野の数は").status_code == 200
+    assert [field["paths"] for field in calls[0]["context"]["fields"]] == [paths[0], ["b.czi"]]
+    assert "example" not in json.dumps(calls)
 
 
 def test_an_installed_clients_prompt_keeps_context_1_2_0(tmp_path, monkeypatch):

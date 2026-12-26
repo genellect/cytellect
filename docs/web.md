@@ -127,6 +127,12 @@ and opens the comparison. An answer that names one nuclear stain says so (「核
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
 this (requirement L01).
 
+The service also takes any files as they are and finds the images in them ([imports](generic-regions.md#imports)). The
+screens described here do not use it yet: they judge each file and register it as below, until unit R4 of the
+[design](drafts/open-any-image/plan.md) changes them. For an imported field the list of fields says in words how it was
+read (`reading_lines`) and what of that belongs on the axis of a figure (`axis_note`), and
+`GET /v1/region-fields/{id}/preview?plane=outline` shows the plane on which its outlines are detected.
+
 An empty workspace opens on adding images ([#284](https://github.com/genellect/cytellect/issues/284) W5): a panel on
 the workspace's own light surface (never an empty dark image stage, which reads as an image that failed to load)
 offers 画像を選択, フォルダーを選択 and a drop, the accepted formats in one line, and three pictures of one registered
@@ -206,6 +212,134 @@ refuses it as `region_comparison_saturated_signal`): pairs with such a group are
 comparison, and an association, which analyses every group, is withheld, each with its reason.
 With a GFP nucleus filter the analysed nuclei are known only to the API, which then decides.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
+
+### Which files are one field
+
+A field may lie in several files: one for each colour, plane or time. `planOf` (`import-plan.ts`) reads from the names of the
+chosen files which of them belong together. The plan is made for the import on the server, to be sent with the files
+([plan](drafts/open-any-image/plan.md), section 2.1); no screen uses it yet. It decides nothing about whether a file is used:
+every file is sent and opened, one that the plan does not name is read by itself, and the server takes a planned field apart
+when its files hold more than one colour or have another size. A single file is in the plan when its name says a colour
+(`A01_DAPI`), for that colour and its stain.
+
+Names written alike are laid over each other (`name-parts.ts`). The part that changes while the rest stays the same is the
+colour when it reads as one (`name-reading.ts`): a dye, a filter, a fluorescent protein or a kind of light, a number after a
+channel's marker (`ch01`, `c1`, `w2`), or a word that stands in a dye's place (`A01_DAPI`, `A01_EdU`). Numbers after `z`, `t`,
+`plane`, `time` or `ZStep` are heights and times (`name-axes.ts`). Conditions, wells and positions never join files, nor does a
+number alone (`WT_1`, `WT_2`). Letters and digits of full width are read like the ordinary ones, and shown as they are written.
+
+A field in two parts is seen at once. Two samples in one field are seen by nobody. So the files stay apart wherever these rules
+do not decide. Some names can be read in two ways, as the colours of one place or as several places. They are joined, and the
+field says `sure: false`: whether it is one place is left to the pixels. Such are a letter and a number (`WT_c1`, `WT_c2`), colours that samples are
+called after as well with no dye among them (`GFP_1`, `RFP_1`), a word that nobody knows beside a dye (`KRAS`), folders or titles
+called `Channel 1` that may be chambers of a slide, numbers that go with the colour (`1_DAPI`, `2_GFP`), and an identifier that no
+other file has.
+
+- **A name says its colour once.** A sample may be called like a stain: GFP cells, an NCL knock-out, control 1 as `C1`. Where
+  two parts of a name could each be the colour, the files stay apart, whatever the parts are written with, unless one of
+  them is plainly the channel (`ch00`, `A01_s1_w1`): it is the colour, and the other stays in the name of the field. A dye
+  says more than what samples are called after too, which is a protein, a structure, a plain colour (red cells), a letter with a
+  number; and where some files have a dye or `brightfield`, any other text in its place may be a colour (`S6` beside `DAPI`),
+  when it is one in the whole selection and not in one pair: it stands beside a known colour in every field that has it, and is
+  set apart in the name like the dye. What is the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is
+  no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image.
+- **A folder may be the sample too.** It is a colour when it changes with the colour that its files say
+  (`20585-Hoechst/A01_s1_w1`), or when they say none. One that holds several colours or a merged picture is none
+  (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. One dye in the title of a folder is what its images
+  show: `DAPI_HeLa/GFP_1` and `DAPI_HeLa/RFP_1` are two samples.
+- **A sign on a stain names the cells that have it or not** (`RFP+`, `CD4-`, `GFPneg`), a dose or a time beside it what was done to
+  them (`PI_100nM`): no channel is called so. Signs at the ends of a word belong to it, in the name of a field too (`Dox-`,
+  `-_-_1`).
+- **A letter and a number (`C1`, `w1`) may be a control, a well or a week.** They are channels only when the others of the
+  selection make it plain: counted from the first, at the end of the name or as Fiji writes them in front of it, with the same
+  partners in every field; `w1` only behind a well or a site (`A01_w1`). Six or more of them, or numbers of two digits, are a
+  row of wells, clones or slices, unless they are counted from 0, as only programs do (`c0` to `c5`). `C01` in front of the counts
+  of its fields, planes or times is a well (`C01_f02_z0`). At the end of a name `C01` to `C05` may be both (`BBBC007-a9-C01`): they
+  are joined with `sure: false` where they count from 1 without a gap and nothing in the selection is called like another well
+  (`B02`, or `C02` in another place), stands in a row (`r02-C01`) or says a colour.
+- **A number belongs to the word it counts** (`slide 1 GFP`, `exp 5`, `Ex1`), and a folder is a colour only with its whole name
+  (`GFP`, `1_DAPI`). `HeLa GFP`, `WT_DAPI`, `DAPI 2` and `GFP+` are samples, and `300nm`, `350nm`, `400nm` are sizes.
+- **A height or a time is read from its form** (`z001`, `T0001_XY01`, `t01z01`, `Z[00001]`), or where the other names leave no
+  doubt: `z0` to `z4`, `time_1` to `time_3`, `t1` behind the count of a site. `T1` and `HE_T01` may be tumours: a capital `T` with
+  up to three digits is a time only behind a position or a height (`XY01_T01`). `t0` and `t24` may be dishes fixed at different
+  hours, `Z1` to `Z3` zones of a tissue, `T0003` a tomogram. An amount (`24h`, `z5um`) counts nothing. A picture without a height
+  is no plane of those that have one: a projection may lie beside its planes.
+- **A picture lays the others over each other** when its name says so in the place of the colour (`merge`, `Overlay`, `RGB`), or
+  lists the colours that are there (`c1-3`, `DAPI-GFP`), beside two or more of them. The server sets it aside. Channel 4 of a
+  Keyence microscope is a channel like the others.
+- **Two files that say the same colour, height and time** are not joined, nor is anything with either of them: which one is
+  right stays open.
+
+A few programs write what no comparison can tell; their forms are written out in `import-plan.ts` (Harmony, Columbus, CellVoyager,
+Micro-Manager 1.4). A colour is given as the name writes it, and as a stain only when that text names one: a filter (Cy5) says
+nothing about what was stained, and a picture in transmitted light is called so, not after the filter that was in the way
+(`TL-Brightfield - dsRed`). The order in which files were chosen changes nothing.
+
+### Groups, runs and the control
+
+The groups, the independent runs or animals and the control are read from the folders and names of the fields chosen
+together (`experiment-reading.ts`, called `readExperiment`; no screen and no saved design uses it yet). A field is one entry
+with the paths of all its files. What the plan reads in them as a colour, a height or a time is taken out as it cuts it
+(`restOf` in `import-plan.ts`) and is neither a group nor a run. A plus or a minus on one side of a word stays with it
+(`-Dox`, `RFP+`), also at an end of the name. What is left is cut into what it says alone
+(`experiment-marks.ts`: a run, an animal, a date, a dose or a time, the count of an image, a word), and the names are laid
+over each other folder by folder (`experiment-columns.ts`). What can mean only one thing is used:
+
+- Words, doses and times that differ are groups, called as they are written, the control first and amounts by their size.
+  Those that vary beside the groups (cell lines, genotypes, days) are a further difference and are never put together
+  with the first.
+- A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」), a day on which several groups were taken, or a numbered
+  folder that holds the same groups as the next. An animal is what the names call one (`mouse12`, `donor2`, 「3 匹目」); it
+  holds several groups only where they are written inside it, and the same number in two groups is two animals.
+- A number at the end of a name counts images. So does a folder whose name is only a position with a number, as
+  microscopes make them (`XY01`, `Position001`, `Series003`, `Scene-01`, `Point0001`, `Image_0001`, 「視野1」), wherever it
+  stands and however many there are.
+- Right and left, before and after are groups only where nothing else gives groups, and then two groups of one body. What
+  a person calls the body by is the animal: a number in a circle in front of both sides (「①右」, 「①左」), or a folder for
+  each (`1/left`, `1/right`). Any other mark that has both for nearly every value, as many images of the one as of the
+  other, is only offered as the animal, because a number beside a side may count its pictures (`4KI1B1L` to `4KI1B4L` and
+  `4KI1B1R` to `4KI1B6R` in zenodo.3985099), and one beside before and after the places in a dish. A number at the end is
+  offered only where both sides have the same ones and no other number is there.
+- Upper and lower case, a blank, a hyphen and an underscore make no other word (`ZnO PEEK`, `ZnO-PEEK`). A misspelt word
+  stays a group of its own. One character of a script without capitals is a whole word (「薬1」, 「右1」, 「3日」); a letter
+  alone is an initial that can mean anything (`D1`, `P3`).
+- A word that is written on to a number is read by itself where it takes turns with others behind the same numbers and
+  these count (`1WT`, `1KO`, `2WT`, `2KO`), and always when it is a side (「1右」, 「①左」, `1R` beside `1L`). A number that
+  is a part of the word or its amount stays with it (`12HD`, `4minCtrl`, `5PTX`). A word for a person or an animal that
+  takes turns with another word in front of the same numbers is a group (「正常1」, 「患者1」).
+
+Whatever differs among fields that are put together and was not used is returned as unread, with what every field has
+there, so that a mean does not hide it: marks that can mean several things (`#1`, `P3`, `C1`, `n2`, four digits, a number
+between words, a minus sign that may be a hyphen), wells, slides and sections, sides, a second lens, runs or days that only
+some names have, and the colour of pictures that the plan leaves alone, as no field tells it. Only the number at the end of a
+name and a position go without saying. At most one reading of the marks is offered, with what it would do; it is never used
+by itself. Pictures that the plan leaves apart although their names differ in a colour (`w1GFP`, `A647`) are kept apart as a
+further difference, and are not the groups where anything else is.
+
+A field has no group when its name has nothing in common with the others, or when it shows another picture again, which
+would count one image twice: a `mask`, `crop`, `zoom` or `merge`, a picture saved in a second format (`ant.tif` beside
+`ant.nd2`), and the one of all colours beside the colours (`4x.tif` beside `4x_ch00.tif`, as microscopes save them; the plan
+leaves both alone). Of the same field the file that holds the most stays: that of the microscope, then colours in files of
+their own, then one picture of all; a photograph last. None of this changes how the others are read, and neither does the
+order of the files. More groups than an experiment can hold (100, and 50 levels of the further difference) are not read at
+all.
+
+The reading can be wrong, so what a researcher sets by hand has to go before it. It was compared twice with answers that
+were written by hand from the names and descriptions of public studies, each time once, after the rules were fixed and on
+studies that nobody had looked at before. "Seen" is a difference that the screen shows: one group is split, or groups are
+together and the mark that tells them apart is among the unread.
+
+| Selections that were read right / left unread / wrong but seen / wrong and not said | Groups | Runs and animals | Control |
+|---|---|---|---|
+| First evaluation, 75 of 54 studies | 36 / 9 / 28 / 2 | 64 / 5 / 5 / 1 | 63 / 11 / 1 / 0 |
+| Second evaluation, 67 of 30 other studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 / 0 |
+| All 142 with the code of today, on the fields of the plan | 72 / 27 / 41 / 2 | 132 / 9 / 1 / 0 | 122 / 19 / 1 / 0 |
+
+The corrections helped the names on which they were made and not the new ones: the rules of the first evaluation read 36
+of the 67 right, the corrected ones 34. What a new study brings are other ways of writing. Examples of every kind stand in
+`experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word: where every
+image has a number of its own that is said (`Td066_0D`, `Td071_3D`), the mark beside it is not (0D and 3D, a side, a
+slide), and a number that is a dose in some names and a slice in others (`MMF 1 1`, `MMF 1`) is said as one and the same.
 
 ## Data boundary
 

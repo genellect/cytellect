@@ -230,3 +230,30 @@ def test_partial_detector_failure_preserves_success_and_explicit_exclusion(tmp_p
     assert len(calls) == 1 and result["field_failures"] == []
     assert result["exclusions"] == child["exclusions"]
     assert result["field_masks"]["f1"]["mask_revision_id"] == "r1"
+
+
+def test_outlines_come_from_their_own_plane_and_values_from_the_measured_one(tmp_path, monkeypatch):
+    """Of a stack the sum is measured, and its largest values show the outlines (cytellect_analysis.importing)."""
+    store, settings, config = nuclear_fields(tmp_path)
+    folder = store.safe_path("workspaces", "w", "fields", "f1")
+    measured = np.load(folder / "channel-dna.npy")
+    outline = (measured[::-1] + 100).astype(np.uint16)
+    np.save(folder / "outline-dna.npy", outline, allow_pickle=False)
+    info = config["field_snapshot"]["f1"]["image_info"]
+    info["outline_arrays"] = {"dna": _record(folder / "outline-dna.npy")}
+    with store.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.id == "f1").values(image_info=info))
+    calls = install_detector(monkeypatch)
+    report = execute(store, settings, config)
+    assert report["field_failures"] == [] and len(calls) == 1
+    np.testing.assert_array_equal(calls[0]["pixels"], outline)
+    assert {(row["region_id"], row["channel_id"], row["mean"]) for row in report["field_tables"]["f1"]["rows"]} == {
+        (7, "dna", 6), (7, "actin", 26), (19, "dna", 20), (19, "actin", 40)}
+    record = read_json(store.safe_path("results", "r1", "provenance.json"))["fields"]["f1"]["detector"]
+    assert record["input_sha256"] == regions._array_hash(outline, "<u2")
+    # The outlines are used again for another measurement as long as they were found on this plane.
+    again = execute(store, settings, {**config, "reuse_revision": "r1"}, "r2")
+    assert again["field_failures"] == [] and len(calls) == 1
+    np.save(folder / "outline-dna.npy", outline + 1, allow_pickle=False)
+    changed = execute(store, settings, {**config, "reuse_revision": "r2"}, "r3")
+    assert [item["field_id"] for item in changed["field_failures"]] == ["f1"] and len(calls) == 1

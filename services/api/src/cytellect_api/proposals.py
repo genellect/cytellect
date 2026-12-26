@@ -596,8 +596,10 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
     extended = protocol == "1.3.0"
     stored_experiment = specification.get("experiment") if extended else None
     experiment: dict = stored_experiment if isinstance(stored_experiment, dict) else {}
-    added = {entry["field_id"]: entry["intake"].get("names") or [] for entry in adopted_selection["entries"]
-             if entry.get("field_id") and isinstance(entry.get("intake"), dict)}
+    # An imported image has no row of its own in the list of additions: its record names the files that it was read from.
+    added = {row["id"]: [source["path"] for source in reading["sources"]] for row in sent if (reading := row["image_info"].get("reading"))}
+    added |= {entry["field_id"]: entry["intake"].get("names") or [] for entry in adopted_selection["entries"]
+              if entry.get("field_id") and isinstance(entry.get("intake"), dict)}
     field_records = [_field_record(row, display_names.get(row["id"])) for row in sent]
     if extended:
         stored_fields = experiment.get("fields")
