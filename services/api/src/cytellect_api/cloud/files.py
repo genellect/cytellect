@@ -8,6 +8,7 @@ need its room: in a container that folder is memory. What several ask for at the
 import contextlib
 import os
 import re
+import secrets
 import threading
 import time
 from collections import Counter
@@ -53,8 +54,9 @@ class CloudFiles:
         self._local = LocalFiles(store)
         # Told the workspace and its laboratory when a row names an object of another one (docs/…/contracts.md §9, `lab_mismatch`).
         self.on_lab_mismatch: Callable[[str, str | None], None] = lambda workspace, lab: None
-        self._changed = threading.Condition()  # held for every look at the cache and at the next three
+        self._changed = threading.Condition()  # held for every look at the cache and at the next four
         self._making: dict[Path, Future[None]] = {}
+        self._unfinished: set[Path] = set()
         self._coming = 0  # bytes
         self._stay: Counter[Path] = Counter()
         self._turn = threading.Lock()
@@ -101,8 +103,8 @@ class CloudFiles:
                 return path
         # The original is fetched before the array takes its room. Else the array would hold what its original waits for.
         with self._needed(self._place("workspaces", wid, "fields", fid, original)):
-            source = self.field(wid, fid, original)
-            return self._kept(path, recorded_array(row.info, name)["bytes"], partial(rebuild_array, row.info, name, source))
+            source, reader = self.field(wid, fid, original), row.files[original].get("reader")
+            return self._kept(path, recorded_array(row.info, name)["bytes"], partial(rebuild_array, row.info, name, source, reader=reader))
 
     def field_has(self, wid: str, fid: str, name: str) -> bool:
         self._place("workspaces", wid, "fields", fid, name)
@@ -206,10 +208,9 @@ class CloudFiles:
         try:
             return self._kept(path, entry["bytes"], partial(self._fetch, entry))
         except FileNotFoundError:
-            # An original that is packed gets another object, and the first one is deleted (K5-3): perhaps since the row was read.
+            # An original that is packed gets another object, and the first one is deleted (K5-3): perhaps since the row was read, by
+            # this request or by another one that asked for the same file and has told that there is none.
             newer = self._recorded(read(), name)
-            if newer["key"] == entry["key"]:
-                raise
             return self._kept(path, newer["bytes"], partial(self._fetch, newer))
 
     def _fetch(self, entry: Mapping[str, Any], target: Path) -> None:
@@ -242,10 +243,13 @@ class CloudFiles:
                     mine = self._making[path] = Future()
                     break
             under_way.result()
+        # A name of its own for each: another process that has the same folder may write the same file at the same time.
+        partly = path.with_name(f"{path.name}.{secrets.token_hex(8)}.partial")
         try:
             with self._room(size):
+                with self._changed:
+                    self._unfinished.add(partly)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                partly = _partly(path)
                 make(partly)
                 with self._changed:
                     partly.replace(path)
@@ -258,6 +262,7 @@ class CloudFiles:
         finally:
             with self._changed:
                 del self._making[path]
+                self._unfinished.discard(partly)
 
     @contextlib.contextmanager
     def _needed(self, path: Path) -> Iterator[None]:
@@ -288,12 +293,11 @@ class CloudFiles:
     def _make_room(self) -> None:
         """Deletes files until the others, and those that are coming, fit into the cache: those first that were not used for the
         longest time, and none that is in use."""
-        coming, now = {_partly(path) for path in self._making}, time.time()
-        there = []
+        now, there = time.time(), []
         for path in self._local.work("cache").rglob("*"):
             with contextlib.suppress(FileNotFoundError):
                 found = path.stat()
-                if S_ISREG(found.st_mode) and path not in coming:
+                if S_ISREG(found.st_mode) and path not in self._unfinished:
                     there.append((max(found.st_atime, found.st_mtime), found.st_size, path))
         total = self._coming + sum(size for _, size, _ in there)
         for used, size, path in sorted(there):
@@ -302,10 +306,6 @@ class CloudFiles:
             if not self._stay[path]:
                 path.unlink(missing_ok=True)
                 total -= size
-
-
-def _partly(path: Path) -> Path:
-    return path.with_name(f"{path.name}.partial")
 
 
 def connect_files(store: Store, settings: Settings) -> None:

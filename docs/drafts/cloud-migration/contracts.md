@@ -193,7 +193,7 @@ class Draft:
 - 取り込み（R2）で選ばれたファイルは、`local` では `work("workspaces", <解析>, "imports", …)` に置き、解析と一緒に消す。`cloud` では、オブジェクトに置き（`imports.storage`）、`work` はこの場所を断る。
 - `local` の置き場所、名前、中身は、いまと同じにする（配布済みの PC 版のデータがそのまま読める）。
 - `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。登録した TIFF の配列（`channel-<id>.npy`、`labels.npy`）は保管せず、元の画像から作り直し、`image_info` のハッシュ値と一致することを確かめる。取り込みの面は、いつも保管する（[§5.1](#51-名前)）。
-- 保管したファイルが記録と違う時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。`cloud` だけで起きる。
+- 保管したファイルが記録と違う時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どちらも `cloud` だけで起きる。
 - 書き込みの取引の中で呼ばない（§3.2）。
 
 ## 5. オブジェクト（K5）
@@ -213,7 +213,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ```
 
 - 研究室、解析、画像、取り込み、表、試行、受付の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。研究者が選んだファイルの名前にも、画像の面の名前（取り込みは、色の番号をファイルの記録から作る。例：`channel-alexa488-tubulin.npy`）にも、結果のファイル名（`background-<染色>.npy`）にも、染色や条件が入るため。
-- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 5 つの列をすべて見る。
+- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 5 つの列をすべて見る。
 - 画像のファイルのうち、保管するものと、要る時に作り直すもの（`api/stored_arrays.py` の `kept_files`、`original_of`）：
 
   | 画像 | 保管するもの | 作り直すもの |
@@ -221,11 +221,18 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
   | 登録した TIFF | 元画像（`ch<番号>.tif` か `ome.tif`、輪郭があれば `labels.tif`） | `channel-<id>.npy`、`labels.npy` |
   | 取り込み | 測る面 `channel-<id>.npy`（`array<番号>.npy`）、輪郭を探す面 `outline-<id>.npy`（`outline<番号>.npy`）、`ome.tif`。番号は `image_info.channels` の並び順 | なし |
 
+  作り直しに使うのは、登録の時の読み取り。その番号を元画像の項目に `reader` として記録し、`api/stored_arrays.py` の `READERS` が番号ごとに持つ。番号の指す読み取りは、後から変えない。変えると、それまでに登録した画像が開けなくなる。
+  - 読み取りの側を直して、どれかのファイルの値が変わるか、前は読めたファイルを断るようになる時は、次の番号を付け、前の番号の読み取りを残す。
+  - 部品（`tifffile`、`imagecodecs`、`numpy`）の版を上げて、前と同じ配列を作れなくなる時は、上げる前に、その番号の画像の配列も保管する。保管した配列は、作り直さずに使う。
+  - 登録済みの公開画像から作った 9 種類のファイルについて、番号ごとの配列のハッシュ値を試験が固定する（`tests/test_stored_arrays.py`）。落ちたら、上の 2 つのどちらかを行う。
+  - 同じ配列を作れない時は、元画像が壊れたとは答えない（500 `image_reader_changed`）。元画像はそのまま残り、読める版に替えれば開ける。
+
   取り込みの面は、選ばれたファイルからも `ome.tif` からも作り直さない。選ばれたファイルは数 GB になりえて、読み取りの部品の版で値が変わりうる。`ome.tif` には全部の色が入り、色の数にも大きさにも上限がない。輪郭を探す面は、どの TIFF にもない。
 - 1 つのファイルは、1 つのオブジェクトにする。1 回の PUT で書けるのは 5 GiB まで。それより大きいファイルと、続きから送れる送り方は、送り方を作り直す作業（W13、W14）が、分けて送る形を足して扱う。
 - 名前は `api/cloud/objects.py` の関数だけが作る。番号が UUID の形でなければ例外にする（空の番号で広い範囲を消さないため）。
 - `result_dir` には、`cloud` では `labs/<研究室>/<解析>/runs/<試行>` を入れる。
-- 書き込みは `If-None-Match: *` を付け、同じ名前への 2 回目を断る。
+- 書き込みは `If-None-Match: *` を付け、同じ名前への 2 回目を断る。保管先の答えは 412 `PreconditionFailed`。削除の防止の期間にある名前（`labs/`、`ledger/`）では、R2 は防止のほうを先に確かめ、[409 `ObjectLockedByBucketPolicy`](https://developers.cloudflare.com/r2/buckets/bucket-locks/) を返す。どちらも「その名前のものが、もうある」として扱い、大きさが記録と同じことを確かめてから先へ進む。答えだけが失われて送り直した時に、こうなる。
+- R2 で同じ名前に書けるのは、[1 秒に 1 回まで](https://developers.cloudflare.com/r2/platform/limits/)（超えると 429 `TooManyRequests`）。送り直しは、間隔を空ける。
 - `labs/` と `ledger/` には 14 日の削除の防止（バケットロック）を付ける。`incoming/` には付けない。保管先の自動の削除（ライフサイクル）は使わず、消すのは、DB を確かめる夜間の処理と、`incoming/` だけを消す 3 つ（圧縮を終えた仕事の `finish`、送信の取り消し、ハッシュ値が違った時の `complete`）にする。
 
 ### 5.2 圧縮の形式（`.cyz`）
@@ -442,6 +449,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `archive_empty` | 409 | 終わった解析がありません。 |
 | `archive_too_large` | 413 | 画像の合計が大きいため、まとめてダウンロードできません。 |
 | `stored_file_damaged` | 500、結果 | 保存した画像か結果を読めませんでした。お問い合わせください。 |
+| `image_reader_changed` | 500、結果 | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `bundle_incomplete`、`bundle_file_damaged`、`compression_failed`、`output_missing`、`output_not_allowed`、`cellpose_answer_missing` | 結果 | 解析を続けられませんでした。もう一度実行してください。 |
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |

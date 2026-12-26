@@ -7,8 +7,10 @@ written over.
 """
 
 import contextlib
+import logging
 import re
 import secrets
+import time
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Literal
@@ -21,6 +23,7 @@ NUMBER = r"(0|[1-9][0-9]*)"
 # The originals that were registered as images, the arrays of an image and the planes that its outlines are detected on.
 FIELD_FILE = re.compile(rf"(ch{NUMBER}|ome|labels)\.tif|(array|outline){NUMBER}\.npy")
 PIECE = 1024**2
+CONNECTIONS = 40  # that are kept open: as many requests as one container answers at the same time
 
 
 def _numbers(*values: str) -> str:
@@ -99,17 +102,19 @@ class AnswerBroken(StorageError):
 def _asked(broken: type[StorageError] = StorageError) -> Iterator[None]:
     """Around a request: what this module's callers know instead of the errors of the library, whose text holds the address."""
     from botocore.exceptions import BotoCoreError, ClientError
+    from urllib3.exceptions import HTTPError
 
     try:
         yield
     except ClientError as error:
         code = str(error.response.get("Error", {}).get("Code", ""))
-        if code in ("PreconditionFailed", "412"):
+        # Where objects are kept from being changed for a time, that is looked at first (contracts.md, section 5.1).
+        if code in ("PreconditionFailed", "412", "ObjectLockedByBucketPolicy"):
             raise ObjectExists("stored_file_exists") from None
         if code in ("NoSuchKey", "404"):  # Without a text where the storage was only asked for the head. Not NoSuchBucket.
             raise FileNotFoundError("stored_file_missing") from None
         raise StorageError(code if re.fullmatch(r"[A-Za-z0-9]{1,64}", code) else "unknown") from None
-    except BotoCoreError as error:
+    except (BotoCoreError, HTTPError) as error:  # The second is a fault of TLS while an answer is read, which the first leaves as it is.
         raise broken(type(error).__name__) from None
 
 
@@ -121,12 +126,14 @@ class Objects:
         from botocore.config import Config
 
         self._bucket = bucket
+        # What it writes to the log as a warning holds the address, as when more ask at the same time than it keeps connections for.
+        logging.getLogger("urllib3").setLevel(logging.ERROR)
         self._client = boto3.client(
             "s3", endpoint_url=endpoint, region_name=region, aws_access_key_id=access_key_id, aws_secret_access_key=secret_access_key,
             # The bucket in the host's name: not every storage takes it in the path. An address of numbers, as in the tests, has it
             # there all the same. No checksum that only Amazon knows: whoever reads compares the SHA-256 of the file.
             config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}, connect_timeout=5, read_timeout=30,
-                          retries={"mode": "standard", "total_max_attempts": 3}, max_pool_connections=16,
+                          retries={"mode": "standard", "total_max_attempts": 3}, max_pool_connections=CONNECTIONS,
                           request_checksum_calculation="when_required", response_checksum_validation="when_required"))
 
     @classmethod
@@ -137,8 +144,16 @@ class Objects:
     def put(self, key: str, data: bytes | Path, *, content_type: str = "application/octet-stream", disposition: str | None = None) -> None:
         """Write an object, from memory or from a file, which is read as it is sent. ObjectExists where the name is taken."""
         more = {} if disposition is None else {"ContentDisposition": disposition}
-        with (data.open("rb") if isinstance(data, Path) else contextlib.nullcontext(data)) as body, _asked():
-            self._client.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, IfNoneMatch="*", **more)
+        for last in (False, True):
+            try:
+                with (data.open("rb") if isinstance(data, Path) else contextlib.nullcontext(data)) as body, _asked():
+                    self._client.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, IfNoneMatch="*", **more)
+                return
+            except StorageError as refused:
+                # One name can be written once a second. This one was, a moment ago: by the same request, whose answer was lost.
+                if last or str(refused) != "TooManyRequests":
+                    raise
+            time.sleep(1)
 
     def stream(self, key: str) -> Generator[bytes, None, None]:
         """An object in pieces of 1 MiB, asked for when the first is taken. FileNotFoundError where there is none."""

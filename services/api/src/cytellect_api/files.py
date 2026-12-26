@@ -32,6 +32,14 @@ class StoredFileDamaged(ValueError):
         super().__init__(reason)
 
 
+class ReaderChanged(ValueError):
+    """The file of an image is whole, and this version reads it otherwise than the one that registered it, or not at all
+    (stored_arrays.py). Only the Web service reads it again."""
+
+    def __init__(self) -> None:
+        super().__init__("image_reader_changed")
+
+
 class Draft:
     """The folder of an image or a table that is being registered. Its files are written there and checked; then come
     publish(), the transaction that adds the row, and keep()."""

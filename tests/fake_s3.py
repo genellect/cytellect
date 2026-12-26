@@ -3,7 +3,9 @@
 It answers what the service and its containers ask of any storage of this kind (S3): PUT, GET, HEAD, lists in pages, DELETE of one
 object and of many. Every request has to be signed (version 4), in a header or in its address, and what was signed has to be what
 arrives. As the bucket of the service does, it keeps what lies under `labs/` and `ledger/` for 14 days. Like other storages than
-Amazon's own it knows no checksum of an object that is written.
+Amazon's own it knows no checksum of an object that is written. Its refusals are those of Cloudflare R2: what is kept cannot be
+written either (409, whatever the request asks for besides), and one name can be written once a second (429).
+https://developers.cloudflare.com/r2/buckets/bucket-locks/ and …/r2/api/error-codes/
 
     with FakeS3() as storage:
         objects = Objects.open(Settings(folder, **storage.settings))
@@ -13,6 +15,7 @@ What it holds is `storage.objects`, by name, and can be changed there. `storage.
 
 import hashlib
 import hmac
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -20,8 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, unquote
-from xml.etree import ElementTree
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, unescape
 
 DAYS_KEPT = 14
 XML = 'xmlns="http://s3.amazonaws.com/doc/2006-03-01/"'
@@ -50,6 +52,8 @@ class FakeS3:
         self.later = 0.0  # seconds by which its clock is ahead
         self.page = 1000  # names in one answer to a list
         self.failing = 0  # so many of the next requests are answered with 503
+        self.denied: set[str] = set()  # the methods that the key may not use
+        self.lost = 0  # so many of the next objects are written, and the answer never comes
         self.cut = 0  # of so many of the next GET, the body ends half-way
         self.hold: Callable[[str, str], None] = lambda method, key: None  # called before a request is answered
         self.lock = threading.Lock()
@@ -114,7 +118,12 @@ class _Handler(BaseHTTPRequestHandler):
                 if bucket != storage.bucket:
                     raise Refused(404, "NoSuchBucket")
                 storage.asked.append((self.command, key))
+                if self.command in storage.denied:
+                    raise Refused(403, "AccessDenied")
                 status, headers, answer = self._done(key, dict(parse_qsl(self.query, keep_blank_values=True)), body)
+                if self.command == "PUT" and storage.lost:
+                    storage.lost, self.close_connection = storage.lost - 1, True
+                    return
         except Refused as refused:
             status, headers = refused.status, {"Content-Type": "application/xml"}
             answer = f"<Error><Code>{refused.code}</Code><Message>{refused.code}</Message></Error>".encode()
@@ -164,6 +173,10 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == "PUT":
             if any(name.lower().startswith(("x-amz-checksum", "x-amz-sdk-checksum", "x-amz-trailer")) for name in (*self.headers, *query)):
                 raise Refused(501, "NotImplemented")
+            if key in objects and self.storage.now() - objects[key].written < 1:
+                raise Refused(429, "TooManyRequests")
+            if self.storage.locked(key):
+                raise Refused(409, "ObjectLockedByBucketPolicy")
             if self.headers.get("if-none-match") == "*" and key in objects:
                 raise Refused(412, "PreconditionFailed")
             objects[key] = Kept(body, {name: self.headers[name] for name in ("Content-Type", "Content-Disposition") if name in self.headers},
@@ -171,15 +184,15 @@ class _Handler(BaseHTTPRequestHandler):
             return 200, {}, b""
         if self.command == "POST" and "delete" in query:
             answers = []
-            for name in (node.text or "" for node in ElementTree.fromstring(body).iter() if node.tag.endswith("Key")):
+            for name in (unescape(text) for text in re.findall(r"<(?:\w+:)?Key>([^<]*)</", body.decode())):
                 if self.storage.locked(name):
-                    answers.append(f"<Error><Key>{escape(name)}</Key><Code>AccessDenied</Code><Message>locked</Message></Error>")
+                    answers.append(f"<Error><Key>{escape(name)}</Key><Code>ObjectLockedByBucketPolicy</Code><Message>locked</Message></Error>")
                 else:
                     objects.pop(name, None)
             return 200, xml, f"<DeleteResult {XML}>{''.join(answers)}</DeleteResult>".encode()
         if self.command == "DELETE":
             if self.storage.locked(key):
-                raise Refused(403, "AccessDenied")
+                raise Refused(409, "ObjectLockedByBucketPolicy")
             objects.pop(key, None)
             return 204, {}, b""
         if not key:

@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from cytellect_api import stored_arrays
 from cytellect_api.app import create_app
 from cytellect_api.cloud import files as window
 from cytellect_api.cloud.files import CloudFiles, connect_files
@@ -295,7 +296,7 @@ def test_an_answer_that_breaks_off_is_asked_for_once_more(pc, web, storage):
     storage.cut = 2
     with pytest.raises(AnswerBroken):
         files.field(pc.wid, fid, "ch1.tif")
-    assert not (web.root / "cache/workspaces" / pc.wid / "fields" / fid / "ch1.tif.partial").exists()
+    assert there(web) == ["ch0.tif"]
     assert files.field(pc.wid, fid, "ch1.tif").read_bytes() == GFP
 
 
@@ -327,13 +328,48 @@ def test_an_original_that_was_packed_meanwhile_is_found_at_its_new_place(pc, web
     storage.hold = packed
     assert files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == on_the_pc(pc, "fields", fid, "channel-dna.npy")
     assert files.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
-    # One that is gone, with a row that says nothing else, is missing. It is not asked for again and again.
+    # One that is gone, with a row that says nothing else, is missing. It is asked for once more, and not again and again.
     storage.hold = lambda method, name: None
     storage.objects.pop(kept["ch1.tif"]["key"])
     storage.asked.clear()
     with pytest.raises(FileNotFoundError, match="^stored_file_missing$"):
         files.field(pc.wid, fid, "ch1.tif")
-    assert len(storage.asked) == 1
+    assert len(storage.asked) == 2
+
+
+def test_whoever_waited_for_another_request_finds_the_new_place_as_well(pc, web, storage):
+    """Two colours of one file are asked for while it is packed: by one request that has read the row before, and by one that has read
+    it after that, and waits for the first."""
+    files, fid = web.files, pc.images["ome"]
+    kept = web.one(fields, id=fid)["storage"]
+    first, second = kept["ome.tif"]["key"], kept["ome.tif"]["key"].replace("ome.tif", "ch5.tif")
+    asked, waiting = threading.Event(), threading.Event()
+
+    def packed(method, name):
+        if name == first and first in storage.objects:
+            storage.objects[second] = storage.objects.pop(first)
+            with web.transaction() as conn:
+                conn.execute(update(fields).where(fields.c.id == fid).values(storage={"ome.tif": {**kept["ome.tif"], "key": second}}))
+            asked.set()
+            assert waiting.wait(30)
+            time.sleep(0.2)  # The second one has read the row, and waits now for the file that is under way.
+
+    storage.hold = packed
+    row = files._image
+
+    def read(*names):
+        found = row(*names)
+        if found.files["ome.tif"]["key"] == second:
+            waiting.set()
+        return found
+
+    files._image = read
+    with ThreadPoolExecutor(2) as threads:
+        before = threads.submit(files.field, pc.wid, fid, "channel-c1.npy")
+        assert asked.wait(30)
+        after = threads.submit(files.field, pc.wid, fid, "channel-c2.npy")
+        for colour, answer in (("c1", before), ("c2", after)):
+            assert answer.result(30).read_bytes() == on_the_pc(pc, "fields", fid, f"channel-{colour}.npy")
 
 
 def test_an_object_of_another_laboratory_is_not_opened(pc, web, storage):
@@ -466,12 +502,39 @@ def test_a_file_that_comes_slowly_is_not_taken_for_an_old_one(pc, web, monkeypat
 
     def slow(pieces, record, target):
         restore(pieces, record, target)
-        if target.name == "ch0.tif.partial":
+        if target.name.startswith("ch0.tif."):
             os.utime(target, (time.time() - 100, time.time() - 100))
             files.table(pc.wid, pc.table, "table.json")  # Another file needs room meanwhile.
 
     monkeypatch.setattr(window, "restore", slow)
     assert files.field(pc.wid, pc.images["two files"], "ch0.tif").read_bytes() == DAPI
+
+
+def test_two_processes_with_one_folder_do_not_write_into_one_file(pc, web, storage):
+    """Each container has one process. Neither of two would know what the other one is writing."""
+    first, fid = web.files, pc.images["two files"]
+    second, stream = CloudFiles(web, first._objects, first._cache_bytes), first._objects.stream
+    begun, go = threading.Event(), threading.Event()
+
+    class All:  # The first has written all of it when the second begins.
+        def stream(self, key):
+            yield b"".join(stream(key))
+            answers.append(threads.submit(second.field, pc.wid, fid, "ch0.tif"))
+            assert begun.wait(30)
+
+    class Half:
+        def stream(self, key):
+            data = b"".join(stream(key))
+            yield data[:len(data) // 2]
+            begun.set()
+            assert go.wait(30)
+            yield data[len(data) // 2:]
+
+    answers, first._objects, second._objects = [], All(), Half()
+    with ThreadPoolExecutor(1) as threads:
+        assert first.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
+        go.set()
+        assert answers[0].result(30).read_bytes() == DAPI and there(web) == ["ch0.tif"]
 
 
 def test_eight_who_ask_at_once_get_one_answer(pc, web, storage):
@@ -584,7 +647,7 @@ def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
     assert web.files.free() is None  # Nobody can say how much an object storage still takes.
 
 
-def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path):
+def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path, monkeypatch):
     """The same pictures as on a PC. What is wrong with the storage is not said to be wrong with the request."""
     moved(pc.store, tmp_path / "service", storage).engine.dispose()
     app = create_app(Settings(tmp_path / "service", app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40, **storage.settings))
@@ -607,6 +670,10 @@ def test_the_api_shows_the_images_that_are_in_the_storage(pc, storage, tmp_path)
     storage.objects[key].data = storage.objects[key].data[:-1]
     damaged = picture(client, "with outlines", "dna")
     assert (damaged.status_code, damaged.json()) == (500, {"detail": "stored_file_damaged"})
+    # A version that cannot read an image any more as the one before it did does not say that the image is damaged.
+    monkeypatch.setattr(stored_arrays, "READERS", {2: stored_arrays.READERS[1]})
+    changed = picture(client, "two files", "dna")
+    assert (changed.status_code, changed.json()) == (500, {"detail": "image_reader_changed"})
 
 
 def test_the_helper_has_moved_every_table(pc, web):

@@ -19,7 +19,7 @@ from cytellect_api.db import (
     uid,
     workspaces,
 )
-from cytellect_api.stored_arrays import kept_files
+from cytellect_api.stored_arrays import READER, kept_files
 
 
 def moved(pc, folder, storage, *, lab=None, cache_bytes=256 * 1024**2):
@@ -39,7 +39,8 @@ def moved(pc, folder, storage, *, lab=None, cache_bytes=256 * 1024**2):
         row["lab_id"] = lab
     for row in rows[fields]:
         home, attempt = folder_of / "workspaces" / row["workspace_id"] / "fields" / row["id"], uid()
-        row["storage"] = {name: sent(field_key(lab, row["workspace_id"], row["id"], attempt, called), home / name)
+        read = {} if row["image_info"].get("reading") else {"reader": READER}
+        row["storage"] = {name: {**sent(field_key(lab, row["workspace_id"], row["id"], attempt, called), home / name), **read}
                           for name, called in kept_files(row["image_info"]).items()}
     for row in rows[tables]:
         home = folder_of / "workspaces" / row["workspace_id"] / "tables" / row["id"]
