@@ -165,6 +165,7 @@ ANY_ORDER = {
     "db.py direct_jobs_waiting": ["their number"],
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
+    "live_comparison.py joined": ["a dictionary", "a dictionary"],
     "outcomes.py _missing": ["each is written by itself"],
     "region_cohorts.py assemble": ["a set"],
     "region_ome.py enter_calibration": ["a dictionary", "a dictionary"],

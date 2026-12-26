@@ -6,7 +6,9 @@ from copy import deepcopy
 from typing import Annotated, Literal
 
 from cytellect_analysis.compartment_review import assert_complete_compartments, comparable_region_recipe
-from cytellect_analysis.experiment_strata import CohortStratum, check_cohort_stratum, design_sha256
+from cytellect_analysis.experiment_design import parse_design
+from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
+from cytellect_analysis.experiment_strata import CohortStratum, Digest64, check_cohort_stratum, design_sha256
 from cytellect_analysis.images import sha256
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
@@ -38,7 +40,10 @@ class CohortSource(RegionModel):
 
 class RegionCohortRequest(RegionModel):
     sources: Annotated[list[CohortSource], Field(min_length=1, max_length=100)]
-    metadata: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1, max_length=100)]
+    # Absent: the groups and experiments of the workspace's saved experiment design 2.0.0, which ``experiment_sha256`` names:
+    # the one that the kept figure was shown with.
+    metadata: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1, max_length=100)] | None = None
+    experiment_sha256: Digest64 | None = None
     expected_active_revision_id: Id | None
     workspace_selection: WorkspaceSelection | None = None
     # Unresolved-nucleoli policy (Q-05): nuclei without an established nucleolus stay as missing;
@@ -50,7 +55,8 @@ class RegionCohortRequest(RegionModel):
     @model_validator(mode="after")
     def complete_metadata(self):
         ids = [source.field_id for source in self.sources]
-        if len(set(ids)) != len(ids) or set(ids) != set(self.metadata):
+        if len(set(ids)) != len(ids) or (self.metadata is None) == (self.experiment_sha256 is None) or (
+                self.metadata is not None and set(ids) != set(self.metadata)):
             raise ValueError("cohort_field_metadata_mismatch")
         return self
 
@@ -95,11 +101,20 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         # selection keeps its row and the n breakdown counts it, and it never blocks a comparison (#284 decision 2).
         with store.read() as conn:
             design = saved_experiment(conn, wid)
+        metadata = body.metadata
+        if metadata is None:
+            layout = parse_design(design) if design is not None else None
+            if not isinstance(layout, ExperimentLayout):
+                raise HTTPException(422, "cohort_field_metadata_mismatch")
+            if design_sha256(layout) != body.experiment_sha256:
+                raise HTTPException(409, "cohort_experiment_changed")
+            places = field_metadata(layout, ids)
+            metadata = {fid: places[fid] for fid in ids}
         try:
             reasons = {entry["field_id"]: entry["exclusion_reason"] for entry in (adoption or {}).get("entries", [])
                        if entry["field_id"] and entry["exclusion_reason"]}
             stratum = check_cohort_stratum(design, body.stratum, ids, excluded_ids,
-                                           {fid: value.model_dump(mode="json") for fid, value in body.metadata.items()},
+                                           {fid: value.model_dump(mode="json") for fid, value in metadata.items()},
                                            exclusion_reasons=reasons, registered_ids=set(registered))
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
@@ -127,7 +142,10 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                 raise HTTPException(409, "cohort_source_field_missing")
             if recipe is not None and (comparable_region_recipe(config["recipe"]) != comparable_region_recipe(recipe) or config.get("measurement") != policy):
                 raise HTTPException(409, "cohort_recipe_mismatch")
-            recipe, policy = config["recipe"], config.get("measurement")
+            # What one image has only by the researcher's word cannot be said to stand in all files.
+            said = recipe is not None and "user_selected_role" in (recipe.get("nuclear_role_source"), config["recipe"].get("nuclear_role_source"))
+            recipe = {**config["recipe"], **({"nuclear_role_source": "user_selected_role"} if said else {})}
+            policy = config.get("measurement")
             current_meanings = channel_meanings(config, fid)
             if meanings is not None and current_meanings != meanings:
                 raise HTTPException(409, "cohort_channel_identity_mismatch")
@@ -163,7 +181,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             source_records[saved["id"]] = saved
             # The statistics use the field's current pixel size and acquisition record (genellect/cytellect#337).
             snapshot[fid] = {**deepcopy(original), "image_info": current_annotations(original["image_info"], registered[fid]["image_info"]),
-                             "metadata": body.metadata[fid].model_dump(mode="json")}
+                             "metadata": metadata[fid].model_dump(mode="json")}
             exclusions.extend(item for item in config.get("exclusions", []) if item["field_id"] == fid)
             if fid in config.get("backgrounds", {}):
                 backgrounds[fid] = deepcopy(config["backgrounds"][fid])
@@ -207,6 +225,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             current = saved_experiment(conn, wid)
             if stratum is not None and (current is None or design_sha256(current) != stratum["design_sha256"]):
                 raise HTTPException(409, "cohort_stratum_design_changed")
+            if body.metadata is None and current != design:
+                raise HTTPException(409, "cohort_experiment_changed")
             # Recheck immutable source identity under the same write lock as enqueue.
             for sid, expected in source_records.items():
                 current = conn.execute(select(revisions).where(revisions.c.id == sid)).mappings().first()

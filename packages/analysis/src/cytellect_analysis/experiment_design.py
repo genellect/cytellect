@@ -12,6 +12,9 @@ researcher names the factors and their levels (for example a cell line or a time
 point), declares each stratum as one level of every factor, and assigns every field
 to one stratum. Nothing is inferred or filled in. Comparisons stay two groups within
 one selected stratum; strata are never pooled, compared or modelled as factors.
+
+Version 2.0.0 (experiment_layout.py) is read from folders and names and corrected by the researcher; its groups are
+compared by region comparison 3.0.0. A design of 1.0.0 or 1.1.0 keeps its model, its bytes and its comparisons.
 """
 from __future__ import annotations
 
@@ -19,6 +22,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Discriminator, Field, Tag, TypeAdapter, field_validator, model_validator
 
+from .experiment_layout import ExperimentLayout
+from .experiment_layout import field_metadata as layout_metadata
 from .region_contracts import RegionFieldMetadata
 from .regions import Id, RegionModel
 
@@ -220,29 +225,31 @@ class StratifiedExperimentDesign(RegionModel):
 
 def _design_version(value: Any) -> str:
     version = value.get("version", VERSION) if isinstance(value, dict) else getattr(value, "version", VERSION)
-    return "1.1.0" if version == "1.1.0" else "1.0.0"
+    return version if version in ("1.1.0", "2.0.0") else "1.0.0"
 
 
-# 1.0.0 documents (with or without `version`) keep their model and bytes; 1.1.0 adds strata.
+# 1.0.0 documents (with or without `version`) keep their model and bytes; 1.1.0 adds strata; 2.0.0 is read from the names.
 AnyExperimentDesign = Annotated[
-    Annotated[ExperimentDesign, Tag("1.0.0")] | Annotated[StratifiedExperimentDesign, Tag("1.1.0")],
+    Annotated[ExperimentDesign, Tag("1.0.0")] | Annotated[StratifiedExperimentDesign, Tag("1.1.0")] | Annotated[ExperimentLayout, Tag("2.0.0")],
     Discriminator(_design_version),
 ]
 _ANY_DESIGN: TypeAdapter = TypeAdapter(AnyExperimentDesign)
 
 
-def parse_design(value) -> ExperimentDesign | StratifiedExperimentDesign:
+def parse_design(value) -> ExperimentDesign | StratifiedExperimentDesign | ExperimentLayout:
     return _ANY_DESIGN.validate_python(value)
 
 
-def field_metadata(design: ExperimentDesign | StratifiedExperimentDesign) -> dict[str, RegionFieldMetadata]:
-    """Per-field metadata for the existing comparison ledgers.
+def field_metadata(design: ExperimentDesign | StratifiedExperimentDesign | ExperimentLayout) -> dict[str, RegionFieldMetadata]:
+    """Per-field metadata for the existing comparison ledgers (version 2.0.0: see experiment_layout.py).
 
     condition = group label; experimental unit = "run · group" (one unit per run
     and group, so independent and paired designs both validate); pair = run label
     (pair layout only); sample = "run · sample", or the unit when the run has one
     sample per group; acquisition date = the field's imaging date, else the run's.
     """
+    if isinstance(design, ExperimentLayout):
+        return layout_metadata(design)
     groups = {group.id: group for group in design.groups}
     runs = {run.id: run for run in design.runs}
     derived = {}

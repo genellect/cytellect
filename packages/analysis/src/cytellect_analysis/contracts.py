@@ -102,7 +102,7 @@ class MaskEdit(StrictModel):
 class FigureStyle(StrictModel):
     """Presentation-only extension; omitted style retains historical rendering."""
     version: Literal["1.0.0"]
-    series_colors: dict[Annotated[str, Field(min_length=1, max_length=80)], Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]] = Field(default_factory=dict, max_length=100)
+    series_colors: dict[Annotated[str, Field(min_length=1, max_length=200)], Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]] = Field(default_factory=dict, max_length=100)
     show_legend: bool = True
 
 
