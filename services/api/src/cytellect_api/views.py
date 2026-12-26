@@ -102,3 +102,9 @@ class MasksView(BaseModel):
     nuclei: list[ContourView]
     nucleoli: list[ContourView]
     manual: list[ContourView]
+
+
+class FileLink(BaseModel):
+    """Where a browser takes a ZIP of the Web service: from its storage, at an address that is good for a few minutes."""
+    url: str
+    expires: int = Field(description="When the address ends, in seconds since 1970")

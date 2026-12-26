@@ -22326,6 +22326,26 @@
         ],
         "title": "PagedDescriptiveResult",
         "type": "object"
+      },
+      "FileLink": {
+        "description": "Where a browser takes a ZIP of the Web service: from its storage, at an address that is good for a few minutes.",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "expires": {
+            "description": "When the address ends, in seconds since 1970",
+            "title": "Expires",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "url",
+          "expires"
+        ],
+        "title": "FileLink",
+        "type": "object"
       }
     }
   }

@@ -2,6 +2,7 @@ import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport
 import {reportConnection} from "./local-connection";
 import {cloudMessage} from "./cloud-messages";
 import {refusalMessage} from "./workspace/intake-reasons";
+import type {components} from "./generated";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
 /** The Web service: a static export whose address also answers /v1 (docs/web.md). None of the PC edition's own routes exist there. */
 export const CLOUD_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "cloud";
@@ -108,12 +109,17 @@ export async function fetchPrivateResponse(path: string, signal?: AbortSignal): 
  assertLocalHost();
  const send = () => fetch(API + path, {credentials:"include",cache:"no-store",signal});
  const result = LOCAL_MODE ? await localExchange(send, path) : await sent(send);
- if (!result.ok) throw new ApiError("artifact_unavailable", result.status);
+ // The Web service says why: the time of an export is over, or its storage does not answer now.
+ if (!result.ok) throw new ApiError(CLOUD_MODE ? await detailCode(result, "artifact_unavailable") : "artifact_unavailable", result.status);
  return result;
 }
+/** A ZIP that a job has made: in the Web service the browser takes it from the storage, whose answer names the file. */
+const JOB_ZIP = /^\/v1\/jobs\/[^/?]+\/files\/[^/?]+\.zip$/;
 export async function download(path: string, name: string) {
+ const anchor = document.createElement("a"); anchor.download=name;
+ if (CLOUD_MODE && JOB_ZIP.test(path)) {anchor.href=(await request<components["schemas"]["FileLink"]>(`${path}/link`)).url;anchor.click();return;}
  const blob = await fetchBlob(path); const url = URL.createObjectURL(blob);
- const anchor = document.createElement("a"); anchor.href=url;anchor.download=name;anchor.click();
+ anchor.href=url;anchor.click();
  setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 /** The texts by code. The Web service reads its own first (`cloud-messages.ts`, whose test reads every text here). */

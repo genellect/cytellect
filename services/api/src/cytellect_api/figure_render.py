@@ -65,7 +65,8 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
         if figure["workspace_id"] != analysis["workspace_id"] or figure["revision_id"] != analysis["revision_id"]:
             raise HTTPException(409, "figure_source_mismatch")
         result = read_json(store.files.get(figure["result_dir"], "result.json"))
-        if not result.get("figure") or not store.files.has(analysis["result_dir"], "analysis.zip"):
+        if (not result.get("figure") or store.files.expired(analysis["result_dir"])
+                or not store.files.has(analysis["result_dir"], "analysis.zip")):
             raise HTTPException(409, "publication_source_unavailable")
         payload = {"figure_job_id": jid, "analysis_job_id": body.analysis_job_id, "request_id": body.request_id}
         with store.transaction() as conn:
