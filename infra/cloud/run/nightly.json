@@ -1,0 +1,35 @@
+{
+  "apiVersion": "run.googleapis.com/v1",
+  "kind": "Job",
+  "metadata": {"name": "cytellect-nightly"},
+  "spec": {
+    "template": {
+      "spec": {
+        "taskCount": 1,
+        "template": {
+          "spec": {
+            "serviceAccountName": "${JOBS_ACCOUNT}",
+            "timeoutSeconds": "3600",
+            "maxRetries": 1,
+            "containers": [
+              {
+                "image": "${IMAGE}",
+                "args": ["cytellect", "cloud", "nightly"],
+                "resources": {"limits": {"cpu": "1", "memory": "1Gi"}},
+                "env": [
+                  {"name": "CYTELLECT_ENVIRONMENT", "value": "${ENVIRONMENT}"},
+                  {"name": "CYTELLECT_APP_ORIGIN", "value": "${APP_ORIGIN}"},
+                  {"name": "CYTELLECT_WORKSPACE_RETENTION_MODE", "value": "${RETENTION_MODE}"},
+                  {"name": "CYTELLECT_RETENTION_SECONDS", "value": "${RETENTION_SECONDS}"},
+                  {"name": "CYTELLECT_FAST_PATHS", "value": "measurement,engine-start,corrections"},
+                  {"name": "CYTELLECT_SECRETS", "valueFrom": {"secretKeyRef": {"name": "cytellect-api", "key": "latest"}}},
+                  {"name": "CYTELLECT_JOB_SECRETS", "valueFrom": {"secretKeyRef": {"name": "cytellect-jobs", "key": "latest"}}}
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

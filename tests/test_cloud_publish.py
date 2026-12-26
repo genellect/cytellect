@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import statements
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_api import app, common_statistics, region_cohorts, region_enqueue, region_ome, regions
 from cytellect_api.cloud import files as window
@@ -22,11 +23,9 @@ from cytellect_api.cloud.outputs import KINDS, kept_files
 from cytellect_api.db import (
     Store,
     attempts,
-    digest,
     fields,
     jobs,
     revisions,
-    sessions,
     tables,
     workspaces,
 )
@@ -449,8 +448,6 @@ def test_the_address_of_a_zip_is_given_to_whoever_may_see_the_result(one):
     # Every other file comes through the API, and what is not there has no address.
     for name in ("methods.md", "result.json", "figure.zip", "publication.zip", "other.zip", "..%2Fanalysis.zip"):
         assert web.client.get(f"{route}/{name}/link").status_code == 404, name
-    with web.store.transaction() as conn:
-        conn.execute(sessions.insert().values(digest=digest("another"), owner="another", expires=time.time() + 60, revoked=False))
-    for session, status in (("another", 404), ("nobody", 401)):
-        who = TestClient(web.app, base_url=ORIGIN, cookies={web.settings.cookie_name: session})
+    for who, status in ((web.entered(user=statements.COLLEAGUE), 200), (web.entered(user=statements.STRANGER, lab=statements.OTHER_LAB), 404),
+                        (TestClient(web.app, base_url=ORIGIN), 401)):
         assert who.get(f"{route}/analysis.zip/link").status_code == who.get(f"{route}/methods.md").status_code == status

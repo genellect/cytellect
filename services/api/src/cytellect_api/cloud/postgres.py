@@ -23,6 +23,12 @@ NOW = "SELECT extract(epoch from clock_timestamp())::float8"
 # nearly full, not by a replica, and not from a role that may only read.
 WRITABLE = ("SELECT current_setting('default_transaction_read_only') = 'off' AND NOT pg_is_in_recovery() "
             "AND has_table_privilege('workspaces', 'INSERT')")
+# Of the tables with these names, how many rights this role lacks to read and change them.
+RIGHTS_MISSING = ("SELECT count(*) FROM unnest(%s::text[]) AS a(name), unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS b(kind) "
+                  "WHERE NOT has_table_privilege(name, kind)")
+# Whether the process with this number holds a writer's lock in the database that is asked.
+HOLDS_THE_LOCK = ("SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = %s AND database = "
+                  "(SELECT oid FROM pg_database WHERE datname = current_database()))")
 # The lock was not free in time, too many connections, and a database that is stopping or starting.
 BUSY = frozenset({"55P03", "53300", "57P01", "57P02", "57P03"})
 _PATIENCE: ContextVar[float | None] = ContextVar("cytellect_database_patience", default=None)

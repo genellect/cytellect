@@ -9,6 +9,7 @@ import http.client
 import shutil
 from urllib.parse import urlsplit
 
+import statements
 from cytellect_api.app import create_app
 from cytellect_api.cloud.compression import pack, unpacked
 from cytellect_api.cloud.files import CloudFiles
@@ -30,6 +31,7 @@ from cytellect_api.stored_arrays import READER
 from cytellect_api.stored_arrays import kept_files as kept_of_image
 from cytellect_showcase._executor import run_job
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 
 ORIGIN = "https://app.example"
 
@@ -80,18 +82,29 @@ def moved(pc, folder, storage, *, lab=None, cache_bytes=256 * 1024**2):
 
 
 class Service:
-    """The API of the Web service over the workspace of `pc` (test_saved_files.Workspace), for the same person. Its jobs run in this
-    process, with the handlers of the worker. Afterwards nothing that they or the API left on this computer is there any more: every
+    """The API of the Web service over the workspace of `pc` (test_saved_files.Workspace), which is a laboratory's there. Its
+    jobs run in this process, with the handlers of the worker. Afterwards nothing that they or the API left on this computer is there any more: every
     file that is read again comes from the storage."""
 
     def __init__(self, pc, folder, storage):
-        moved(pc.store, folder, storage).engine.dispose()
-        self.settings = Settings(folder, app_origin=ORIGIN, runtime="cloud", environment="staging", code_revision="0" * 40, **storage.settings)
-        self.app, self.storage, self.id = create_app(self.settings), storage, pc.id
+        moved(pc.store, folder, storage, lab=statements.LAB).engine.dispose()
+        self.settings = Settings(folder, app_origin=ORIGIN, runtime="cloud", environment="staging", code_revision="0" * 40,
+                                 identity_keys=statements.KEYS, **storage.settings)
+        self.app, self.storage, self.id, self.lab = create_app(self.settings), storage, pc.id, statements.LAB
         self.store = self.app.state.store
-        self.lab = self.store.one(workspaces, id=self.id)["lab_id"]
-        self.client = TestClient(self.app, base_url=ORIGIN, headers={"origin": ORIGIN, "x-cytellect-request": "1"},
-                                 cookies={self.settings.cookie_name: pc.client.cookies["cytellect_dev"]})
+        with self.store.transaction() as conn:
+            conn.execute(update(workspaces).values(owner=f"lab:{self.lab}"))
+        self.client = self.entered()
+
+    def entered(self, **about):
+        """Someone whom the entry names to this API, a person of the laboratory unless `about` says otherwise."""
+        def named(request):
+            # A new statement on each request, as one ends after five minutes and a slow computer needs longer for all of them.
+            request.headers[statements.HEADER] = statements.statement(environment=self.settings.environment, **about)
+
+        client = TestClient(self.app, base_url=ORIGIN, headers={"origin": ORIGIN, "x-cytellect-request": "1"})
+        client.event_hooks = {"request": [named]}
+        return client
 
     def post(self, url, status=202, **request):
         response = self.client.post(f"/v1/{url}", **request)

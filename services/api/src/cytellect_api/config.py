@@ -110,6 +110,17 @@ def is_cloud_database(address: str, environment: str) -> bool:
     return url.drivername == "postgresql+psycopg" and mode in ("require", "verify-ca", "verify-full")
 
 
+def is_key_set(value: str) -> bool:
+    """The public keys that the relay's statements of who asks are checked with."""
+    from .cloud.identity import load_keys
+
+    try:
+        load_keys(value)
+    except ValueError:
+        return False
+    return True
+
+
 # What the Web service (CYTELLECT_RUNTIME=cloud) does not start without, and whether a value fits the environment it runs in.
 # The change that first uses a setting adds its line (docs/drafts/cloud-migration/contracts.md §2).
 CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
@@ -125,6 +136,7 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     # In production an analysis stays until someone deletes it, in staging until 30 days after its last use (contracts.md §1.1).
     "CYTELLECT_WORKSPACE_RETENTION_MODE": lambda value, environment: value == ("manual" if environment == "production" else "ttl"),
     "CYTELLECT_CODE_REVISION": lambda value, _: re.fullmatch(r"[0-9a-f]{40}", value) is not None,
+    "CYTELLECT_IDENTITY_KEYS": lambda value, _: is_key_set(value),
 }
 
 
@@ -205,6 +217,8 @@ class Settings:
     environment: str = ""
     # The Git commit of this code, 40 characters, where whoever built it has named it.
     code_revision: str = ""
+    # Of the Web service: the public keys, as a JSON Web Key Set, that say whether a statement of who asks is the relay's.
+    identity_keys: str = ""
 
     def __post_init__(self):
         if self.runtime not in {"local", "cloud"}:
@@ -267,6 +281,7 @@ class Settings:
             runtime=runtime,
             environment=os.environ.get("CYTELLECT_ENVIRONMENT", ""),
             code_revision=os.environ.get("CYTELLECT_CODE_REVISION", ""),
+            identity_keys=os.environ.get("CYTELLECT_IDENTITY_KEYS", ""),
         )
 
 

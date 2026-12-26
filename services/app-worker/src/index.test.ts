@@ -3,6 +3,7 @@
  * where the relay's own entrypoint answers from real SQLite. `entry()` is one isolate: a copy of the Worker with an empty memory.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import example from "../../../fixtures/identity-statement.json";
 import type { Env as RelayEnv } from "../../proposal-worker/src/index";
 import { sqliteDatabase } from "../../proposal-worker/src/test-support";
 import { WebSessions } from "../../proposal-worker/src/web-entrypoint";
@@ -210,6 +211,13 @@ describe("a request to the API", () => {
     expect(t.sent.map((item) => [item.url, item.cache, item.redirect])).toEqual(Array(4).fill([`${API}/v1/workspaces/w`, "no-store", "manual"]));
   });
 
+  it("carries the relay's statement as it is, under the name that the API's tests read too (fixtures/identity-statement.json)", async () => {
+    const statement = example.statement.join(".");
+    const t = await entry({ relay: { identity: async () => ({ statement, expires_at: example.expires_at }) } });
+    await t.as(A, "/v1/workspaces");
+    expect(t.sent[0].headers.get(example.header)).toBe(statement);
+  });
+
   it("takes along nothing but the listed headers", async () => {
     const t = await entry();
     const passed = {
@@ -367,7 +375,8 @@ describe("a key that cannot be used", () => {
     const { private_key: _, ...incomplete } = ACCOUNT;
     for (const key of ["{}", "", undefined, "not json", "null", "[]", JSON.stringify(incomplete)]) {
       const t = await entry({ env: { GOOGLE_SERVICE_ACCOUNT_KEY: key } });
-      for (const path of ["/v1", "/v1/ready", "/v1/session", "/v1/workspaces", "/v1/internal/maintenance/tick", "/v1/a%2fb"]) {
+      // `cloud_check.py page --closed` asks for the second and the third.
+      for (const path of ["/v1", "/v1/ready", "/v1/internal", "/v1/session", "/v1/workspaces", "/v1/internal/maintenance/tick", "/v1/a%2fb"]) {
         expect([path, await read(await t.as(A, path))]).toEqual([path, BUSY]);
         expect([path, await read(await t.ask(path))]).toEqual([path, BUSY]);
       }
