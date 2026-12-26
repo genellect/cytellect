@@ -85,7 +85,7 @@ pnpm dev                             # 端末 3：Web
 
 ```bash
 pnpm --filter @cytellect/web build:cloud
-uv run python scripts/cloud_stack.py       # http://localhost:8970。ログインは、Google の代わりの http://localhost:8972 で人を選ぶ
+uv run python scripts/cloud_stack.py       # http://localhost:8970。Google の代わりのページで、人を選んでログインする
 pnpm --filter @cytellect/web test:cloud    # ブラウザ試験。上が動いていなければ、自分で始めて止める
 ```
 

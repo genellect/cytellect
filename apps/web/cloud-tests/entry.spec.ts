@@ -1,6 +1,6 @@
 /** The entry screens of the Web service on the real entry, relay and API (scripts/cloud_stack.py), with a stand-in for Google. */
 import { readFileSync } from "node:fs";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import axe from "axe-core";
 
 /** Two people of one laboratory, one of another, and one who has a Google account and no laboratory. */
@@ -8,19 +8,13 @@ const YAMADA = "yamada@example.ac.jp", SATO = "sato@example.ac.jp", SUZUKI = "su
 /** One field of BBBC013 in two stains, as a folder. */
 const IMAGES = ["A01-dapi.tif", "A01-gfp.tif"].map(name => ({ name, bytes: readFileSync(`../../fixtures/public/bbbc013/${name}`).toString("base64") }));
 
-/** From now on, whoever goes to Google in this browser comes back as `who`. */
-async function googleIs(context: BrowserContext, who: string) {
-  await context.unroute("**/v1/auth/web/google/start**");
-  await context.route("**/v1/auth/web/google/start**", route => {
-    const asked = new URL(route.request().url()), next = asked.searchParams.get("next")!;
-    return route.fulfill({ status: 302, headers: { location: `http://localhost:${Number(asked.port) + 2}/?${new URLSearchParams({ as: who, next })}` } });
-  });
-}
 const button = (page: Page) => page.getByRole("link", { name: "Google でログイン" });
+/** Chooses an account on the page that stands in for Google. */
+const choose = (page: Page, who: string) => page.getByRole("link", { name: who }).click();
 async function signIn(page: Page, who: string, path = "/") {
-  await googleIs(page.context(), who);
   await page.goto(`/login/?next=${encodeURIComponent(path)}`);
   await button(page).click();
+  await choose(page, who);
   await expect(page).not.toHaveURL(/\/login\//);
 }
 async function signOut(page: Page) {
@@ -76,10 +70,10 @@ test("a researcher signs in with Google by keyboard alone, comes back to where t
   await expect(page.locator("input")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "お問い合わせ" })).toHaveAttribute("href", "https://yuto-matsui.com/contact/");
   await expectAccessible(page);
-  await googleIs(context, YAMADA);
   await page.keyboard.press("Tab");
   await expect(button(page)).toBeFocused();
   await page.keyboard.press("Enter");
+  await page.getByRole("link", { name: YAMADA }).press("Enter");
   await expect(page).toHaveURL(/\/workspace\/\?id=abc$/);
 
   await page.goto("/account/?next=%2Fworkspace%2F");
@@ -112,9 +106,9 @@ test("the light stays below the text and its names apart, also in a low or a nar
 });
 
 test("an account without a laboratory is told so, and leaves no address behind", async ({ page, context }) => {
-  await googleIs(context, TANAKA);
   await page.goto("/login/?next=%2Faccount%2F");
   await button(page).click();
+  await choose(page, TANAKA);
   await expect(page.getByRole("heading", { name: "ログインできません" })).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: TANAKA })).toHaveText(`${TANAKA}このアカウントは登録されていません。`);
   await expect(page).toHaveURL(/\/login\/\?next=%2Faccount%2F$/);
@@ -122,8 +116,8 @@ test("an account without a laboratory is told so, and leaves no address behind",
   expect(await context.cookies()).toEqual([]);
   await expectAccessible(page);
   // With another account it goes on to where they were going.
-  await googleIs(context, SUZUKI);
   await button(page).click();
+  await choose(page, SUZUKI);
   await expect(page).toHaveURL(/\/account\/$/);
   await expect(page.getByText("鈴木研究室")).toBeVisible();
 });

@@ -215,7 +215,9 @@ G. 最初の 1 回だけ、手で置く。
       pnpm cf deploy --config wrangler.generated.json                       # オーナーの許可が要る
       pnpm cf secret put IDENTITY_SIGNING_KEY --config wrangler.generated.json < "$W/identity-private.json"
       openssl rand -base64 48 | pnpm cf secret put ADMIN_SIGNING_KEY --config wrangler.generated.json
-      pnpm cf secret put RESEND_API_KEY --config wrangler.generated.json )       # 値は、尋ねられた時に入れる
+      for name in RESEND_API_KEY GOOGLE_LOGIN_CLIENT_ID GOOGLE_LOGIN_CLIENT_SECRET; do
+        pnpm cf secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる。Google の 2 つは W29
+      done )
     scripts/cloud_place.sh front-settings "$COMMIT"
     ( cd services/app-worker
       mkdir -p dist && echo preparing > dist/index.html                      # 仮の画面。次の 21 で替わる
@@ -310,7 +312,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 
 6. 「検証環境を用意する」の C（保管先と鍵）、D、E、F を、本番の名前で行う。ログインの記録の DB（11）は作らず、いまの中継サービスのものを使う。鍵は、1 つも検証環境と共用しない。
 7. AI の鍵を分ける。中継サービスの本番と検証用に、別の鍵を作る（オーナーの許可が要る）。検証用の上限は 0 のままにする。
-8. 中継サービスの本番に、W05 の移行と設定を入れる。`docs/proposal-deployment.md` の手順で、先に 0006 と 0007 を当てる。`wrangler.enabled.json` の `main` を `src/worker.ts` にし、`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN`、`HOSTED_API_TOKEN_SHA256`、`LAB_PROPOSAL_USD_MONTH` を足して、コードを置く。続けて `IDENTITY_SIGNING_KEY` を入れ、配布済みの PC 版でログインできることを確かめる。
+8. 中継サービスの本番に、W05 の移行と設定を入れる。`docs/proposal-deployment.md` の手順で、先に 0006 から 0008 を当てる。`wrangler.enabled.json` の `main` を `src/worker.ts` にし、`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN`、`HOSTED_API_TOKEN_SHA256`、`LAB_PROPOSAL_USD_MONTH` を足して、コードを置く。続けて `IDENTITY_SIGNING_KEY` と、本番用の `GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` を入れ、配布済みの PC 版でログインできることを確かめる。
 9. 「検証環境を用意する」の G の 19、20（入口だけ）、22 を行う。`scripts/cloud_place.sh fetch` には、検証環境で通ったコミットを渡す。`CPU_CONTAINERS` の値は別紙。
 10. 監視を当てる（K20-2 のファイル）。通知の条件には、将来、費用がかかることがあるので、オーナーの許可が要る。宛先のアプリは、[Google Cloud のアプリ](https://docs.cloud.google.com/monitoring/support/notification-options#mobile-app)を入れて、このプロジェクトを選ぶと一覧に出る。
 

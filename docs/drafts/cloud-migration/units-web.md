@@ -315,7 +315,7 @@ CREATE TRIGGER settle_lab AFTER INSERT ON settlements WHEN NEW.lab_id IS NOT NUL
 END;
 ```
 
-`WebSessions`（`relay/web-entrypoint.ts`）は `WorkerEntrypoint` を継ぎ、次の 5 つだけを持つ（`code` と `verify` は、[W29](#w29-google-のログイン)で Google のログインに替わる）。補助の関数は `#` で始まる名前にする（ふつうの `private` は、外の Worker から呼べてしまう）。
+`WebSessions`（`relay/web-entrypoint.ts`）は `WorkerEntrypoint` を継ぎ、次の 5 つだけを持つ（下の `code` と `verify` は、[W29](#w29-google-のログイン)で `googleStart` と `googleFinish` に替わった）。補助の関数は `#` で始まる名前にする（ふつうの `private` は、外の Worker から呼べてしまう）。
 
 | 関数 | 答え |
 |---|---|
@@ -583,7 +583,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 - `me` の答えを待つのは 15 秒まで。Cookie を受け取らないブラウザーでは、そのことを書く。
 - WCAG 2.2 の AA。押す所の高さは 44 px 以上。幅 320 px でも、横に動かさずに読める。動く飾りは置かない。
 - 蛍光の形の出典は、[オープンソースの表示](../../oss.md#web-サイトの部品と素材)。
-- `scripts/cloud_stack.py` は、画面、入口、中継サービス、API を手元でつなぐ。Google の代わりのページ（`http://localhost:8972`）で人を選ぶと、中継サービスの本物のログイン状態を渡す。研究室 2 つ、人 3 人と、登録のない人 1 人。
+- `scripts/cloud_stack.py` は、画面、入口、中継サービス、API を手元でつなぐ。Google の代わりのページ（`http://localhost:8972`）で人を選ぶ。研究室 2 つ、人 3 人と、登録のない人 1 人。
 - W09-2 が残した文を、`cloud` の時だけ替える：AI へ送り直す時の「課金される場合があります」は「今月の枠を使う場合があります」。「お問い合わせください」で終わる文の横に、リンク「お問い合わせ」。`waitJob` の「作業の保存期限を確認してください」は「処理が見つかりません。画面を再読み込みしてください。」。
 
 **試験**
@@ -1251,7 +1251,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **目的** Web サービスのログインを、Google に替える（2026-12-26、オーナーの判断。段階 4 から移した）。メールのコードによる Web のログインと、Web の利用申請はなくす。同じ人を 2 つに分けない。
 
-**変えるもの** `services/proposal-worker/migrations/0008_identities.sql`（新規）、`relay/google-login.ts`、`google-login.test.ts`（新規）、`relay/web-sessions.ts`（`code` と `verify` を消す）、`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`src/index.ts`、`scripts/cloud_stack.py`（Google の代わりを、本物と同じ窓口にする）、`SECURITY.md` と `SECURITY.en.md`。
+**変えるもの** `services/proposal-worker/migrations/0008_identities.sql`（新規）、`relay/google-login.ts`、`google-login.test.ts`（新規）、`relay/web-entrypoint.ts`（`code` と `verify` の入口をなくす）、`relay/access.ts`（署名の確かめ方を共有する）、`services/app-worker/src/route.ts`、`src/index.ts`、`scripts/cloud_stack.py`（Google の代わりを、本物と同じ窓口にする）、`SECURITY.md` と `SECURITY.en.md`。
 
 **仕様**
 - 表 `user_identities (provider TEXT CHECK (provider = 'google'), subject TEXT, user_id TEXT REFERENCES users (id), created_at INTEGER, PRIMARY KEY (provider, subject), UNIQUE (provider, user_id))`。人を見分けるのは、Google の `sub` だけ。メールアドレスでは見分けない（[Google の説明](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)）。
@@ -1270,7 +1270,9 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **試験** `google-login.test.ts`（鍵の組を試験の中で作る）：表の 3 行。同じ人がメールアドレスを変えた後の Google で入っても、`users` は 1 行。`state` の違い、`nonce` の違い、期限切れ、別の `aud`、`email_verified` が偽を断る。`next` にほかの住所を入れても移らない。`cloud-tests/entry.spec.ts` を、Google の代わりの窓口で通す。
 
-**完了の条件** 同じ人が 2 つに分かれない。登録のないアカウントで、D1 の行が 1 つも増えない。
+- 入口のなくなった `webCode` と `webVerify`、管理ページの Web の申請、使わなくなった列は、次の PR でまとめて消す。
+
+**完了の条件** 同じ人が 2 つに分かれない。登録のないアカウントで、利用者、研究室、アカウントの行が 1 つも増えない（回数の制限は、IP アドレスのハッシュだけを数える）。
 
 **戻し方** RB-5。鍵を消すと、だれも新しくログインできない（ログイン中の人は、そのまま使える）。
 

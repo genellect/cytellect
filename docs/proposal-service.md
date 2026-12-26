@@ -400,7 +400,8 @@ what the Web sign-in needs, empty until the owner makes a lab or the sign-in is 
 joining and leaving), `web_login_codes` (like `login_codes`), `web_sessions` (hash, user,
 times) and `lab_ai_usage` (proposal cost and requests per lab and month), with the lab's number
 in the ledger. Migration `0007_web_request_lab.sql` adds the lab's name that the person wrote in
-their request. Images, goals, prompts, outputs, device names and request
+their request, and `0008_identities.sql` the number of the Google account with which a person signs in. Since `0008` nobody can ask
+for the Web app any more: `/admin` still shows and answers requests, but no way in makes one. Images, goals, prompts, outputs, device names and request
 bodies are not stored or logged.
 
 ## Operator deployment (not performed by these PRs)
