@@ -111,6 +111,11 @@ def _parts(pieces: Iterable[bytes], length: int) -> Iterator[bytes]:
         raise StoredFileDamaged
 
 
+def unpacking(record: Mapping) -> int:
+    """How many bytes of memory restore() takes at most: a block as it came, unpacked and put in its order, however large the file is."""
+    return 5 * min(record["bytes"], BLOCK) + 4 * 1024**2
+
+
 def restore(pieces: Iterable[bytes], record: Mapping, target: Path) -> None:
     """Write `target`, the file that is kept in `pieces` of any length and whose `codec`, `bytes` and `sha256` are recorded.
     StoredFileDamaged when anything else comes out, and then, as after any other error, there is no `target`. Never more than

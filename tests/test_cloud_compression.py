@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_api.cloud import compression
-from cytellect_api.cloud.compression import BLOCK, pack, restore
+from cytellect_api.cloud.compression import BLOCK, pack, restore, unpacking
 from cytellect_api.files import StoredFileDamaged
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
@@ -208,6 +208,21 @@ def test_what_another_program_wrote_takes_no_memory(back, stored):
         assert tracemalloc.get_traced_memory()[1] < 4 * BLOCK
     finally:
         tracemalloc.stop()
+
+
+@pytest.mark.parametrize("length", [0, 1000, BLOCK // 3, BLOCK, 3 * BLOCK + 5])
+def test_unpacking_takes_no_more_memory_than_is_counted_for_it(tmp_path, length):
+    """In a container it waits until so much is free (cytellect_api/cloud/cache.py). Half a block of noise is as large as it was."""
+    noise = np.random.default_rng(1).bytes(length // 2)
+    (tmp_path / "source").write_bytes((noise + bytes(length - len(noise)))[::-1])
+    record = pack(tmp_path / "source", tmp_path / "kept")
+    tracemalloc.start()
+    try:
+        restore(in_pieces((tmp_path / "kept").read_bytes()), record, tmp_path / "back")
+        taken = tracemalloc.get_traced_memory()[1] - record["stored_bytes"]  # What the storage would send is in memory here.
+    finally:
+        tracemalloc.stop()
+    assert taken <= unpacking(record) <= 5 * BLOCK + 4 * 1024**2
 
 
 def test_a_large_file_is_never_in_memory(tmp_path):
