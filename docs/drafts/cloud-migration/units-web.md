@@ -638,6 +638,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | `upload_body_limit` | 送る内容が大きいため、受け付けられません。 |
 | 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：サービス全体の今月の枠」、`paused`「待機中：点検」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」 |
 | `stored_file_damaged` | 保存した画像か結果を読めませんでした。お問い合わせください。 |
+| `image_reader_changed`（K5-1） | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `cellpose_runtime_missing`、`cellpose_model_missing`、`_identity_mismatch`、`_integrity_failed`、`cellpose_gpu_unavailable`、`cellpose_remote_url_invalid`、`_rejected`、`_version_mismatch`、`_revoked`、`_quota_exceeded`、`_auth_required`、`fiji_not_configured`、`fiji_temporary_path_invalid`、`_too_long` | 検出を実行できませんでした。続く場合は、お問い合わせください。 |
 | `japanese_font_not_installed`、`sans_serif_font_not_installed` | 図を作成できませんでした。続く場合は、お問い合わせください。 |
 | `figure_font_glyphs_unavailable` | 選択した書体では図中の一部の文字を表示できません。図の言語とラベルを確認してください。 |
@@ -710,7 +711,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 
 **いまの動き** 画像は API を通る（`api/regions.py:167`、`api/region_ome.py:146`）。入口と Cloud Run を通せる本文は 32 MiB までなので、クラウドでは使えない。
 
-**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0019_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
+**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0020_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
 
 **仕様**
 
@@ -740,7 +741,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 上限の確認は、関数 `check_room(conn, workspace, files, bytes)` の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
 - 依頼と答えの型（`UploadRequest`、`UploadView`、`UploadList`）を `register_contract_schemas` に入れ、`local` で作る OpenAPI にも型だけを出す。
 
-**手順** 1. 移行 `0019_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
+**手順** 1. 移行 `0020_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
 
 **試験** `tests/test_cloud_uploads.py`（保管先は K5-1 の `tests/fake_s3.py`）
 - 同じ依頼を 2 回送ると、同じ番号が返る。中身が違えば 409。登録した後に送ると、その画像が返る。
@@ -763,14 +764,14 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 **変えるもの**
 - `api/cloud/uploads.py`、`web/lib/cloud-messages.ts`（`upload_incomplete`「届いていない画像があります。もう一度送ってください。」と `upload_hash_mismatch`）、`scripts/measure_upload_memory.py`（新規）。
 - `api/cloud/app.py`：K7 の外す窓口の一覧に、画像を本文で受ける 3 つを足す（`POST` の `/v1/intake/inspect`、`/v1/workspaces/{wid}/region-fields`、`/v1/workspaces/{wid}/region-fields/ome`）。
-- `infra/Dockerfile.python` の段 `cloud-api`：環境変数 `MALLOC_MMAP_THRESHOLD_=1048576`。
+- 画像を読む子プロセスの始めに `give_memory_back()`（`api/cloud/cache.py`、K5-1）を呼ぶ。API のプロセスは、起動の時に呼んでいる。
 - `tests/test_cloud_uploads.py`、`tests/test_cloud_app.py`、`tests/route_access_cases.py`。
 
 **仕様** `POST /v1/workspaces/{wid}/uploads/{upload_id}/complete`。本文は `{}`。
 
 1. 登録済みなら、その画像を 200 で返す。期限切れなら 410 `upload_expired`。
 2. 各ファイルを保管先に問い合わせる。ないものがあれば 409 `upload_incomplete`。
-3. メモリーの枠を取る。使う量は `1.8 × 申告した合計 + 20 MiB` と見積もり、1 つの台で合計 256 MiB まで。ほかに動いていなければ、これを超える 1 件も通す。60 秒待っても空かなければ 503 `busy_try_again`。
+3. `store.files.taking(1.8 × 申告した合計 + 20 MiB)`（K5-1）の中で、4 と 5 を行う。1 つの台の 256 MiB を、縮小画像を描く依頼などと分け合う。これを超える 1 件は、それだけで通る。誰も進まない時間が 120 秒続けば 503 `busy_try_again`。
 4. 1 つずつ読みながら SHA-256 を計算し、`draft` のフォルダーに書く。大きさか値が申告と違えば、保管先のそのファイルを消し、422 `upload_hash_mismatch`。受け付けは残るので、同じ受け付けで送り直せる（同じ名前には上書きできないので、消してから新しい住所を渡す）。
 5. `store.files.draft(wid, "fields", <field_id>, received={"ch0.tif": "<incoming/ の名前>", …})`（K5-2）と `register_field(…, keep_arrays=False)`。`publish()` は何も書かず、送られた場所を指す `storage` を返す。読めない画像は、いまと同じ 422 のコード。この時は受け付けも取り消す。
 6. 画像の行を足すのと同じ取引で（`register_field` の `confirm`）、受け付けがまだ `reserved` で期限内であることを確かめ、`completed` にする。違えば 410 `upload_expired` で、行を足さない。画像を 201 で返す。`incoming/` のファイルは消さない。
@@ -790,7 +791,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 申告したハッシュ値と、中身のハッシュ値が違うファイルは登録できない。
 - `complete` が、保管先に 1 バイトも書かない。
 - 読み取りが上限を超えた 1 件だけが 422 になり、同時に動いているほかの登録は終わる。
-- メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。`MALLOC_MMAP_THRESHOLD_` がないと、同じ 18 件で 728 MiB になった。解放した配列を、スレッドごとに持ち続けるため。
+- メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。大きい配列のメモリーをすぐに返す設定（`give_memory_back` と同じ）がないと、同じ 18 件で 728 MiB になった。
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_uploads.py tests/test_cloud_app.py tests/test_route_access.py`
 
 **完了の条件** 同じ画像を 2 回送っても 1 件。ハッシュ値の違うものは断る。
@@ -798,9 +799,9 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 **戻し方** RB-5。
 
 **注意**
-- Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、枠の 256 MiB を 128 MiB にする。
+- Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。控えの上限と、同時に使うメモリーの上限（256 MiB）は、いつも守られる（K5-1）。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、メモリーの上限を 128 MiB にする。
 - 古い 3 つの窓口を外すと、W14-2 が入るまで、Web サービスの画面から画像を足せない。W13-3 と W14-2 は続けてマージする。
-- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage` が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
+- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage`（取り込みでは `replaced_fields.storage` と `imports.storage` も）が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
 
 ### W14-1 画像の確認をブラウザーで行う
 

@@ -52,7 +52,7 @@
 | `CYTELLECT_DATA_DIR` | API、台 | — | `cloud` では消えてよい作業場所。API は `/tmp/cytellect`（K22 から `/work`）、台は `/work` |
 | `CYTELLECT_OBJECT_ENDPOINT` / `_BUCKET` / `_REGION` | API | リージョンは `auto` | 保管先 |
 | `CYTELLECT_OBJECT_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` | API | — | 保管先の鍵。台には渡さない |
-| `CYTELLECT_FILE_CACHE_BYTES` | API | `268435456`（256 MiB） | 取得したファイルを手元に置く上限。古い順に消す |
+| `CYTELLECT_FILE_CACHE_BYTES` | API | `268435456`（256 MiB） | 手元に置くファイルの合計の上限。取っている途中のものも数える。入らない依頼は、順番を待つ。使い終わったものを、古い順に消す（K5-1） |
 | `CYTELLECT_IDENTITY_KEYS` | API | — | 身元の書類（§7）を確かめる公開鍵の JWKS |
 | `CYTELLECT_TICKET_KEY` | API | — | 解析の票（§6.3）の署名の鍵。32 バイトの base64url |
 | `CYTELLECT_MAINTENANCE_CALLERS` | API | — | 定期処理の窓口を呼べるサービスアカウント（カンマ区切り） |
@@ -125,7 +125,8 @@
 
 ### 3.3 移行
 
-- 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（下の番号は 2026-12-24 の `main` の続き）。
+- 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（`0017` は取り込みが使い、2026-12-25 に、後の番号を 1 つずつずらした）。
+- `main` に入った移行の前に、別の移行を差し込まない。`main` に入った版は、すぐに PC 版として配られる。その番号まで上がった DB では、前に差し込んだ移行は動かず、表がないままになる（手元で確かめた）。`main` に入った順は、`tests/test_row_order.py` の一覧 `RELEASED` が持つ。新しい移行は、その最後に足す。下の表の順と違う順で `main` に入る時は、後から入るほうが、いちばん後の番号を取る（あいだの番号は空いたままでよい）。
 - `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は `/v1/ready` のたびに版を比べ、DB が古ければ 503 にする。
 - `cytellect cloud migrate` は、その環境の保存の決まり（`CYTELLECT_WORKSPACE_RETENTION_MODE`）も `retention_policy` に記録する。記録済みの決まりと違えば、何も変えずに失敗する。記録と違う決まりの API は、DB に 1 行も書けず、503 `service_read_only` を返す（残すと決めた解析を消さず、別の環境の DB に新しい解析を置かないように）。
 
@@ -133,19 +134,20 @@
 |---|---|---|
 | `0015_revision_outcome` | K2-1 | `revisions.outcome`（JSON。測った画像、輪郭の記録、失敗の理由）。結果のファイルを読まずに、実行を先へ進めるため |
 | `0016_cloud_base` | K2-2 | `workspaces.bytes` を 64 ビットに（PostgreSQL だけ）。`workspaces` に `lab_id`、`created_by`、`updated`。`fields` に `position`（既存の行は登録した順に埋める）。索引：`jobs(state, created)`、`jobs(revision_id)`、`workspace_analysis_runs(state)`、`workspaces(deleted, expires)`、`workspaces(lab_id)`、`sessions(expires)` |
-| `0017_field_storage` | K5-1 | `fields.storage` と `numerical_tables.storage`（JSON。ファイル名から置き場所を引く）、`job_attempts.outputs`（JSON。残したファイルの番号と名前）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
-| `0018_job_queue` | K6-1 | `jobs` に `lab_id`、`pool`、`stage`、`dispatches`、`started`、`call_id`、`version`、`waiting`。表 `usage_ledger`、`service_flags` |
-| `0019_uploads` | W13 | 表 `uploads` |
-| `0020_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
-| `0021_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
-| `0022_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
-| `0023_lab_columns` | K17-1 | 研究室の番号の列（解析の行がある表すべて） |
-| `0024_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
+| `0017_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`）と `replaced_fields`（読み方を変えて置き換わった視野）。`fields` に `import_id`、`import_key` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
+| `0018_field_storage` | K5-1 | `fields.storage`、`replaced_fields.storage`、`numerical_tables.storage`（JSON。ファイルの名前から置き場所を引く。[§5.1](#51-名前)）、`imports.storage`（JSON。選んだファイルの番号から引く）、`job_attempts.outputs`（JSON。残したファイルの名前と置き場所）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
+| `0019_job_queue` | K6-1 | `jobs` に `lab_id`、`pool`、`stage`、`dispatches`、`started`、`call_id`、`version`、`waiting`。表 `usage_ledger`、`service_flags` |
+| `0020_uploads` | W13 | 表 `uploads` |
+| `0021_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
+| `0022_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
+| `0023_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
+| `0024_lab_columns` | K17-1 | 研究室の番号の列（解析の行がある表すべて） |
+| `0025_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
 | その後 | W17、W19、K18、W26 | 足す列と表は、それぞれの作業に書いた |
 
 中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_lab_invitations`（W11-1）、`0009_run_notices`（W17）、`0010_identities`（W29）、`0011_terms`（W25-2）の順に足す。
 
-版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
+版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`import_id`、`import_key`、`made_of`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
 
 新しい列は、値がなくても読めるようにする（`nullable=True` か既定値）。型は、時刻が `Float`（UNIX 秒）、番号が `String`、金額が `Float`（ドル）で、いまの表に合わせる。
 
@@ -169,7 +171,10 @@ class Files(Protocol):
     def field(self, wid: str, fid: str, name: str) -> Path: ...  # 画像のファイル
     def field_has(self, wid: str, fid: str, name: str) -> bool: ...
     def table(self, wid: str, tid: str, name: str) -> Path: ...  # 数値の表のファイル
+    def preview(self, wid: str, fid: str, names: Sequence[str], draw: Callable[[], Sequence[bytes]], memory: int) -> list[bytes]: ...  # 縮小画像。前に描いたものか、いま描いたもの
+    def taking(self, memory: int | None) -> ContextManager[None]: ...   # 大きいファイルから計算する間に使うメモリー。cloud では、入るまで待つ
     def work(self, *parts: str) -> Path: ...                     # 公開しない作業場所
+    def free(self) -> int | None: ...                            # あと何バイト書けるか。答えられない時は None（cloud）
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> ContextManager[Draft]: ...   # received は cloud だけ（送られた元画像の名前）
@@ -179,14 +184,20 @@ class Files(Protocol):
 class Draft:
     folder: Path                          # 書いてよいフォルダー
     def publish(self) -> dict | None: ... # DB の取引の前に 1 回。storage に入れる値。local は None
-    def keep(self) -> None: ...           # DB への記録が終わった後に呼ぶ。呼ばずに抜けると消える
+    def keep(self) -> None: ...           # DB への記録が終わった後に呼ぶ。呼ばずに抜けると消える（CommitUnanswered の時は残る）
 ```
 
 - 返すパスは読み取り専用として扱う。書き換えない。ないときは `FileNotFoundError`。置き場所につながらないだけのときは、ほかの `OSError` にする（「ない」と答えない）。読み直す側（`api/outcomes.py`）が、この 2 つを分けて扱うため。`has` も、`cloud` ではつながらない時に `False` を返さない。`local` の `has` は、いまの `Path.is_file` のまま（Python 3.14 では、つながらない時も `False`）。
 - 公開したファイルは上書きしない。直すときは、新しい試行の番号で別の場所に書く。
-- 登録の順番は、`draft` に書く、中身を確かめる、`publish()`、取引で行を足す、`keep()`。
+- 登録の順番は、`draft` に書く、中身を確かめる、`publish()`、取引で行を足す、`keep()`。`draft` を後の取引まで開いたまま持つ時は、その取引を `with held:` の中で行う（取引の失敗が `draft` に伝わるように）。
+- `draft` は、行が残ったか分からない時（`CommitUnanswered`。後の失敗が代わっていても）は、ファイルを消さない。登録の間に解析が消されていれば、何が失敗していても、答えは 404 `workspace_not_found`。
+- `work` は、その計算機だけのファイルの場所。`cloud` では、いつ消えてもよいものだけを置く。
+- 取り込み（R2）で選ばれたファイルは、`local` では `work("workspaces", <解析>, "imports", …)` に置き、解析と一緒に消す。`cloud` では、オブジェクトに置き（`imports.storage`）、`work` はこの場所を断る。
 - `local` の置き場所、名前、中身は、いまと同じにする（配布済みの PC 版のデータがそのまま読める）。
-- `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。`channel-<id>.npy` が保管されていなければ、元の画像から作り直し、`image_info.channel_arrays` のハッシュ値と一致することを確かめる。
+- 返したパスを誰かが持っている間、そのファイルは消えない。`cloud` では、使い終わったものから消える。パスを文字列に替えて使う時は、パスも持っておく。
+- `taking` には、その間に使うメモリーの上限をバイトで伝える。前もって分からない時は `None`（`cloud` では 1 つずつ行う）。中では、ファイルを求めない。`local` では何もしない。
+- `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。登録した TIFF の配列（`channel-<id>.npy`、`labels.npy`）は保管せず、元の画像から作り直し、`image_info` のハッシュ値と一致することを確かめる。取り込みの面は、いつも保管する（[§5.1](#51-名前)）。
+- 保管したファイルが記録と違う時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どちらも `cloud` だけで起きる。
 - 書き込みの取引の中で呼ばない（§3.2）。
 
 ## 5. オブジェクト（K5）
@@ -194,35 +205,58 @@ class Draft:
 ### 5.1 名前
 
 ```text
-incoming/<研究室>/<受付>/<スロット>.tif                 送られたままの元画像。圧縮の仕事（K5-3）が終わるまで、ここが置き場所になる
-labs/<研究室>/<解析>/fields/<画像>/<試行>/<名前>.cyz     元画像（ch0.tif から ch3.tif、ome.tif、labels.tif）、array0.npy など
+incoming/<研究室>/<受付>/<スロット>.tif                 送られたままの元画像（ch<番号>、ome、labels）。圧縮の仕事（K5-3）が終わるまで、ここが置き場所になる
+incoming/<研究室>/<取り込み>/<番号>                      取り込みで選ばれたファイル（形式を問わない）。番号は、選んだファイルの一覧の順（0 から）
+labs/<研究室>/<解析>/fields/<画像>/<試行>/<名前>.cyz     画像のファイル（ch<番号>.tif、ome.tif、labels.tif、array<番号>.npy、outline<番号>.npy）
 labs/<研究室>/<解析>/fields/<画像>/<試行>/preview<番号>.png  縮小画像。段階 4 から（K14）。圧縮しない
+labs/<研究室>/<解析>/imports/<取り込み>/<試行>/<番号>.cyz  取り込みで選ばれたファイル。圧縮の後
 labs/<研究室>/<解析>/tables/<表>/<名前>.cyz              table.json、input.csv
 labs/<研究室>/<解析>/runs/<試行>/<番号>.cyz              輪郭、測定値、統計、図。番号は 0 からの整数
 labs/<研究室>/<解析>/runs/<試行>/<番号>.zip              書き出し（二重に圧縮しない）
 ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、戻した、消し終えた記録（DB の外の控え）
 ```
 
-- 研究室、解析、画像、表、試行、受付の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。結果のファイル名（`background-<染色>.npy` の `<染色>` は、画面がファイル名から作ることがある）とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` だけに置く。3 つとも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`codec` は `cyz` か `none`。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。
+- 研究室、解析、画像、取り込み、表、試行、受付の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。研究者が選んだファイルの名前にも、画像の面の名前（取り込みは、色の番号をファイルの記録から作る。例：`channel-alexa488-tubulin.npy`）にも、結果のファイル名（`background-<染色>.npy`）にも、染色や条件が入るため。
+- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 5 つの列をすべて見る。
+- 画像のファイルのうち、保管するものと、要る時に作り直すもの（`api/stored_arrays.py` の `kept_files`、`original_of`）：
+
+  | 画像 | 保管するもの | 作り直すもの |
+  |---|---|---|
+  | 登録した TIFF | 元画像（`ch<番号>.tif` か `ome.tif`、輪郭があれば `labels.tif`） | `channel-<id>.npy`、`labels.npy` |
+  | 取り込み | 測る面 `channel-<id>.npy`（`array<番号>.npy`）、輪郭を探す面 `outline-<id>.npy`（`outline<番号>.npy`）、`ome.tif`。番号は `image_info.channels` の並び順 | なし |
+
+  作り直しに使うのは、登録の時の読み取り。その番号を元画像の項目に `reader` として記録し、`api/stored_arrays.py` の `READERS` が番号ごとに持つ。番号の指す読み取りは、後から変えない。変えると、それまでに登録した画像が開けなくなる。
+  - 読み取りの側を直して、どれかのファイルの値が変わるか、前は読めたファイルを断るようになる時は、次の番号を付け、前の番号の読み取りを残す。
+  - 部品（`tifffile`、`imagecodecs`、`numpy`）の版を上げて、前と同じ配列を作れなくなる時は、上げる前に、その番号の画像の配列も保管する。保管した配列は、作り直さずに使う。
+  - 登録済みの公開画像から作った 9 種類のファイルについて、番号ごとの配列のハッシュ値を試験が固定する（`tests/test_stored_arrays.py`）。落ちたら、上の 2 つのどちらかを行う。
+  - 同じ配列を作れない時は、元画像が壊れたとは答えない（500 `image_reader_changed`）。元画像はそのまま残り、読める版に替えれば開ける。
+
+  取り込みの面は、選ばれたファイルからも `ome.tif` からも作り直さない。選ばれたファイルは数 GB になりえて、読み取りの部品の版で値が変わりうる。`ome.tif` には全部の色が入り、色の数にも大きさにも上限がない。輪郭を探す面は、どの TIFF にもない。
+- 1 つのファイルは、1 つのオブジェクトにする。1 回の PUT で書けるのは 5 GiB まで。それより大きいファイルと、続きから送れる送り方は、送り方を作り直す作業（W13、W14）が、分けて送る形を足して扱う。
 - 名前は `api/cloud/objects.py` の関数だけが作る。番号が UUID の形でなければ例外にする（空の番号で広い範囲を消さないため）。
 - `result_dir` には、`cloud` では `labs/<研究室>/<解析>/runs/<試行>` を入れる。
-- 書き込みは `If-None-Match: *` を付け、同じ名前への 2 回目を断る。
+- 書き込みは `If-None-Match: *` を付け、同じ名前への 2 回目を断る。保管先の答えは 412 `PreconditionFailed`。削除の防止の期間にある名前（`labs/`、`ledger/`）では、R2 は防止のほうを先に確かめ、[409 `ObjectLockedByBucketPolicy`](https://developers.cloudflare.com/r2/buckets/bucket-locks/) を返す。どちらも「その名前のものが、もうある」として扱い、大きさが記録と同じことを確かめてから先へ進む。答えだけが失われて送り直した時に、こうなる。
+- R2 で同じ名前に書けるのは、[1 秒に 1 回まで](https://developers.cloudflare.com/r2/platform/limits/)（超えると 429 `TooManyRequests`）。送り直しは、間隔を空ける。
 - `labs/` と `ledger/` には 14 日の削除の防止（バケットロック）を付ける。`incoming/` には付けない。保管先の自動の削除（ライフサイクル）は使わず、消すのは、DB を確かめる夜間の処理と、`incoming/` だけを消す 3 つ（圧縮を終えた仕事の `finish`、送信の取り消し、ハッシュ値が違った時の `complete`）にする。
 
 ### 5.2 圧縮の形式（`.cyz`）
 
 ```text
 4 バイト  "CYZ1"
-1 バイト  並べ替えの幅（1、2、4）
-8 バイト  元の長さ（リトルエンディアン）
-残り      バイトを並べ替えた後の zstd（水準 3）
+8 バイト  元の長さ（リトルエンディアン。下の長さも同じ）
+続けて、元の 4 MiB ごとに（終わりは、残った分で）：
+1 バイト  並べ替えの幅（1、2、4、8）
+4 バイト  この後に続く長さ
+続き      バイトを並べ替えた後の zstd（水準 3）
 ```
 
 - 圧縮するのはファイルの中身そのもの。戻すと、1 バイトも違わない。DB に記録したハッシュ値（元のファイルの SHA-256）は、そのまま使える。
-- 幅は、TIFF は 1 と 2 の小さくなるほう、`labels.npy` は 4、ほかの配列は画素の大きさ、残りは 1。端数のバイトは、並べ替えずに末尾に付ける。
+- 4 MiB ずつに分けるのは、取り込みで選ばれた数 GB のファイルも、面の大きい画像も、メモリーに全部を載せずに圧縮し、戻すため。
+- 幅は、ファイルの名前や種類では決めない。どの形式のファイルに、何バイトの画素が入っているかは、前もって分からない（16 ビットの TIFF にも、32 ビットの重ね合わせにも、CZI にもなる）。4 MiB ごとに、始め、真ん中、終わりの 64 KiB ずつを 4 つの幅で圧縮してみて、いちばん小さくなる幅にする。幅に足りない端数のバイトは、並べ替えずに末尾に付ける。
+- zstd は、変わった 1 バイトの多くを見逃す（手元では、400 回のうち 394 回）。戻す側は、必ず SHA-256 を記録と比べる。
 - 圧縮するのは、解析の台（結果と元画像）と、API が自分で作る小さい結果（輪郭の修正、数値の表、東京で動かす統計と図）だけ。東京から外への通信には料金がかかるので、元画像を東京で圧縮して書き戻さない。
 - 実装は、既存の依存 `imagecodecs` の zstd と `numpy` で行う。依存を足さない。
-- 元の長さが 512 MiB を超える宣言は、展開せずに断る。
+- 書かれた長さは信じない。戻す側は、DB に記録した大きさと違うものを断り、それを超えて書かない。1 つの区切りは、4 MiB を超えて展開しない。
 
 ### 5.3 一時的な住所
 
@@ -230,6 +264,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - 住所の発行の前に、研究室とオブジェクトの関係を DB で確かめる。
 - PUT の住所は、`If-None-Match: *` を署名に含める。送る側は同じヘッダーを付ける。中身の大きさは、住所では縛らず、`complete` と `finish` で保管先に問い合わせて確かめる。
 - 保管先の CORS は、`app` の住所からの PUT、GET、HEAD だけを許し、依頼のヘッダーは `content-type` と `if-none-match`、見せるヘッダーは `etag` だけにする。切れた住所への応答には CORS のヘッダーが付かないので、画面は、読めない失敗を「期限切れか通信の失敗」として扱う。受け付けを読み直し、届いていなければ、新しい住所で送り直す。通信の失敗は、間隔を空けて約 2 分まで続ける。
+- 住所は、バケットの名前がホストの名前に入る形にする（`https://<バケット>.<保管先>/…`）。Tigris は新しいバケットでこの形だけを受け付け、R2 はこの形も受け付ける（M1-1）。バケットの名前には、点を使わない。
 - S3 の呼び出しには `boto3` を使い（依存 `cloud`）、`request_checksum_calculation="when_required"`、`response_checksum_validation="when_required"` にする。中身の一致は、保管先の検査値に頼らず、API か台が SHA-256 を計算して確かめる。
 
 ## 6. 解析の受け渡し（K6、K12、K23）
@@ -418,7 +453,8 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `export_expired` | 410 | 書き出したファイルの保存期間（14 日）が過ぎました。もう一度書き出してください。 |
 | `archive_empty` | 409 | 終わった解析がありません。 |
 | `archive_too_large` | 413 | 画像の合計が大きいため、まとめてダウンロードできません。 |
-| `stored_file_damaged` | 結果 | 保存した画像か結果を読めませんでした。お問い合わせください。 |
+| `stored_file_damaged` | 500、結果 | 保存した画像か結果を読めませんでした。お問い合わせください。 |
+| `image_reader_changed` | 500、結果 | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `bundle_incomplete`、`bundle_file_damaged`、`compression_failed`、`output_missing`、`output_not_allowed`、`cellpose_answer_missing` | 結果 | 解析を続けられませんでした。もう一度実行してください。 |
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |

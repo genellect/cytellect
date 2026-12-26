@@ -1048,7 +1048,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.get("/v1/workspaces/{wid}/tables")
     def list_tables(wid: str, who: Owner):
         workspace(wid, who)
-        return [dict(r) for r in store.rows(tables, workspace_id=wid)]
+        return [{name: row[name] for name in ("id", "workspace_id", "metadata", "row_count", "created")}
+                for row in store.rows(tables, workspace_id=wid)]
 
     @api.post("/v1/tables/{tid}/statistics", status_code=202)
     def table_statistics(tid: str, body: StatisticsRequest, who: Owner):
