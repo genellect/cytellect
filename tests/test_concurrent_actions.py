@@ -259,7 +259,7 @@ def test_one_tab_renames_the_condition(tmp_path, retention):
 
 def filled(tmp_path, retention):
     """Six images, two at a time, for a workspace that takes three."""
-    client, store, wid = started(tmp_path, retention, max_fields=3)
+    client, store, wid = started(tmp_path, retention, max_upload_bytes=3 * len(IMAGES[0]))
     responses = []
     for pair in (IMAGES[:2], IMAGES[2:4], IMAGES[4:]):
         responses += together(store, *(partial(upload, tab(client), wid, image) for image in pair))

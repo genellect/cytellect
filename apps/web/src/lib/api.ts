@@ -431,7 +431,9 @@ export const messages:Record<string,string> = {
  demo_accepts_synthetic_only:"この環境では実画像の解析を実行できません。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",
  // Also of tables and analyses; the image list has a reason and a next step of its own for these two.
- workspace_limit:"作業の容量または視野数の上限を超えています。",
+ workspace_limit:"作業の容量の上限を超えています。",
+ disk_full:"ディスクの空きが足りません。使わないファイルを削除して、もう一度実行してください。",
+ request_body_limit:"一度に扱える画像の数を超えています。画像を分けて、もう一度実行してください。",
  invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
  workspace_selection_changed:"別のタブで採用状態が更新されました。再読み込みして比較対象を確認してください。",
  workspace_selection_incomplete:"比較には、各視野の測定結果の採用、または理由を付けた対象外の指定が必要です。",

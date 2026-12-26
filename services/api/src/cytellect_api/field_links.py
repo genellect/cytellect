@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from sqlalchemy import select, update
 
 from .db import fields, workspace_field_links, workspace_selections
+from .request_body import Checked
 from .workspace_selection import selection_at
 
 
@@ -44,7 +45,7 @@ def register_field_link_routes(api, store, owner, workspace, touch):
             return field_links_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/field-links/{fid}")
-    def save_link(wid: str, fid: str, body: FieldLinkWrite, who: Owner):
+    def save_link(wid: str, fid: str, body: Checked[FieldLinkWrite], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             previous = field_links_at(conn, wid)
