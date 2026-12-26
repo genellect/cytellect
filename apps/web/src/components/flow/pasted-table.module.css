@@ -11,6 +11,16 @@
 .mixed ul{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none;min-width:0;flex:1 0 100%;max-height:236px;overflow-y:auto}
 .mixed li{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0;flex:none}
 .note .mixed strong{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-weight:400}
+/* One line, however many there are: what does not fit is counted. */
+.behind{position:relative;flex:1 0 100%;min-width:0;overflow:hidden}
+.behind>button{max-width:100%}
+.names{display:inline-flex;gap:8px;min-width:0;white-space:nowrap}
+.names>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.names>span+span{flex:none}
+/* The gap before 「ほか N 件」 is a part of its width. */
+.ruler{position:absolute;top:0;left:0;visibility:hidden;white-space:nowrap;font-size:13px;pointer-events:none}
+.ruler>span{display:inline-block}
+.ruler>span:nth-child(2){padding-left:8px}
 .divides{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:center;min-width:0}
 .divides>span{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .mixed button{min-height:28px;padding:0 10px;font-size:13px}

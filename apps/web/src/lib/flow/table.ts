@@ -160,9 +160,9 @@ const PLACES = 6;
 /** One image in twenty, or a single one, may have rows that contradict each other: it is told, and the column is used all the same. */
 const few = (torn: number, size: number) => torn <= Math.max(0.05 * size, size > 5 ? 1 : 0);
 const splitIn = (headers: readonly TableColumn[], said: readonly Said[], size: number) => said.flatMap(({torn}, column) => !few(torn, size) && ["group", "time", "dose"].includes(headers[column].meaning ?? "") ? [column] : []);
-interface Beside {by: Found["by"]; /** Every value of the key has several images. */ covers: boolean; /** The rows that speak of images. */ lines: number; /** For every image its plate; null where the names hold no wells. */ plates: readonly number[] | null}
+interface Beside {by: Found["by"]; /** Columns whose number may mean something else in the names: n is not counted by them. */ unsure: Found["unsure"]; /** Every value of the key has several images. */ covers: boolean; /** The rows that speak of images. */ lines: number; /** For every image its plate; null where the names hold no wells. */ plates: readonly number[] | null}
 /** What every column is, as far as that is certain. */
-function usesOf(headers: readonly TableColumn[], said: readonly Said[], size: number, {by, covers, lines, plates}: Beside): Use[] {
+function usesOf(headers: readonly TableColumn[], said: readonly Said[], size: number, {by, unsure, covers, lines, plates}: Beside): Use[] {
   const uses: Use[] = headers.map(({key}) => key ? "image" : "none"), columns = headers.map((_, column) => column), dated = (column: number) => said[column].texts.some(cell => cell && dayIn(cell) !== null);
   // A column says something when the rows of one image agree in it and the images differ.
   const speaks = (column: number) => {const own = said[column];return few(own.torn, size) && own.distinct + (own.empty ? 1 : 0) > 1 && own.distinct > 0;};
@@ -229,7 +229,7 @@ function usesOf(headers: readonly TableColumn[], said: readonly Said[], size: nu
   for (const column of others.flat()) uses[column] = "second";
 
   // What n counts: animals before runs. A run is what an experiment is called, before a replicate and a day.
-  const free = (column: number) => uses[column] === "none" || uses[column] === "image";
+  const free = (column: number) => (uses[column] === "none" || uses[column] === "image") && !unsure.includes(column);
   const single = (column: number) => areNames(column) && !(said[column].numeric && isHowMany(headers[column].header)) && !said[column].texts.some(cell => cell.length > 60);
   // `Fish1` and `Mouse 2` are animals under any word. Of a cage and its mice the mice are counted.
   const [animal] = columns.filter(column => speaks(column) && free(column) && (headers[column].meaning === "animal" ? single(column) : ["run", "sample", null].includes(headers[column].meaning) && given(column).every(isLiving))).sort((a, b) => Number(isHome(headers[a].header)) - Number(isHome(headers[b].header)) || said[b].distinct - said[a].distinct);
@@ -258,7 +258,7 @@ function usesOf(headers: readonly TableColumn[], said: readonly Said[], size: nu
   }
   // The number of an animal stands in the names, and each has several images.
   const keys = columns.filter(column => headers[column].key), [key] = keys;
-  if (keys.length === 1 && covers && by !== "well" && by !== "day" && uses[key] === "image" && !["below", "note", "stain", "value"].includes(headers[key].meaning ?? "") && !isImage(headers[key].header) && (headers[key].header === "" || headers[key].meaning !== null || given(key).every(isLiving))) uses[key] = "animal";
+  if (keys.length === 1 && !unsure.includes(key) && covers && by !== "well" && by !== "day" && uses[key] === "image" && !["below", "note", "stain", "value"].includes(headers[key].meaning ?? "") && !isImage(headers[key].header) && (headers[key].header === "" || headers[key].meaning !== null || given(key).every(isLiving))) uses[key] = "animal";
   // Samples with several images each, or numbered anew in every group.
   const [sample] = uses.includes("animal") ? [] : columns.filter(column => speaks(column) && free(column) && !unique(column) && sampled(column) && !(said[column].numeric && isHowMany(headers[column].header))).sort((a, b) => said[b].distinct - said[a].distinct);
   if (sample !== undefined) uses[sample] = "animal";
@@ -360,7 +360,7 @@ export function readTable({rows, merged}: Cells, images: readonly NamedImage[]):
 function tableOf({headers, meanings, rows}: Pick<List, "headers" | "meanings" | "rows">, images: Images, found: Found, other: Found | null): Table {
   const columns = headers.map((header, column): TableColumn => ({header, meaning: meanings[column], key: found.columns.includes(column)})), held = [...found.rows.values()], said = columns.map((_, column) => saidIn(rows, column, held));
   const spoken = new Set(held.flat()), lines = new Set(held.map(own => own.join(" "))).size, covers = lines < 0.75 * held.length, plates = images.wells?.sure ? numbered([...found.rows.keys()].map(id => images.wells!.plates.get(id) ?? null)) : null;
-  const uses = usesOf(columns, said, held.length, {by: found.by, covers, lines, plates});
+  const uses = usesOf(columns, said, held.length, {by: found.by, unsure: found.unsure, covers, lines, plates});
   const table: Table = {columns, rows, found: found.rows, by: found.by, other, images, uses, split: uses.includes("group") ? [] : splitIn(columns, said, held.length),
     // Rows with a name or a number like those that were found.
     without: rows.filter((row, at) => !spoken.has(at) && found.columns.every(column => row[column] && !isEmpty(row[column]) && [...spoken].slice(0, 50).some(one => form(rows[one][column]) === form(row[column])))).length};
@@ -378,7 +378,7 @@ export function readBy(table: Table, column: number): Table | null {
   return best && tells(best, table.images.all.length) ? tableOf(own, table.images, best, other) : null;
 }
 /** The same table with the number taken from the other place in the names. */
-export const readOtherwise = (table: Table): Table => table.other ? tableOf(listed(table), table.images, table.other, {columns: table.columns.flatMap(({key}, column) => key ? [column] : []), by: table.by, rows: table.found}) : table;
+export const readOtherwise = (table: Table): Table => table.other ? tableOf(listed(table), table.images, table.other, {columns: table.columns.flatMap(({key}, column) => key ? [column] : []), by: table.by, rows: table.found, unsure: []}) : table;
 
 /* ---- The images divided ---- */
 

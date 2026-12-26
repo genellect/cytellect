@@ -288,6 +288,9 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
   these count (`1WT`, `1KO`, `2WT`, `2KO`), and always when it is a side (「1右」, 「①左」, `1R` beside `1L`). A number that
   is a part of the word or its amount stays with it (`12HD`, `4minCtrl`, `5PTX`). A word for a person or an animal that
   takes turns with another word in front of the same numbers is a group (「正常1」, 「患者1」).
+- Two words that stand the other way round in a few names (`dsRNA_ADAR` beside `ADAR_dsRNA`) are the same, and that is told.
+  They are two groups where turning them would give an order that no other name has: in `gfp A, rfp B` and `gfp B, rfp A`
+  each word belongs to the one before it. A word that has two numbers in one name (`gfp PATZ1-rfp PATZ2`) is two things.
 
 Whatever differs among fields that are put together and was not used is returned as unread, with what every field has
 there, so that a mean does not hide it: marks that can mean several things (`#1`, `P3`, `C1`, `n2`, four digits, a number
@@ -375,7 +378,7 @@ change. A table that comes while images are still read divides them when all are
 |---|---|
 | Cells (`cells.ts`) | Tabs as every program for tables copies them, or the commas or semicolons of a CSV file, with cells in quotes. Which cells were merged is read from the page that Excel puts beside the text; without it, empty cells get the text above them only where every text stands above empty cells of its own |
 | The form (`table.ts`, `table-forms.ts`, `table-plate.ts`) | A list, with or without a header, titles above it or not; a list on its side; blocks side by side, or below each other with a title above each; several animals in one cell (`m1, m2`, `1-4`); a column for every group; a plate with its letters and numbers, also several of them for the drug and the dose, turned, or without letters and numbers where it has the size of the plate |
-| Which row is which image (`table-key.ts`) | What is certain goes first: the whole name of the file, then a part of it or a well in any spelling, then a number that stands at one place in all names, or a day. A less certain way counts only where it finds half as many images again, and a number alone has to find 60%. Up to four columns together. Where two numbers of the names fit as well, nothing is divided: two buttons show what each would mean for one image |
+| Which row is which image (`table-key.ts`) | What is certain goes first: the whole name of the file, then a part of it or a well in any spelling, then a number that stands at one place in all names, or a day. A less certain way counts only where it finds half as many images again, and a number alone has to find 60%. Up to four columns together. Where two numbers of the names fit as well, nothing is divided: two buttons show what each would mean for one image. Where the groups are the same either way, or where some names go on behind the number with a point (`HUVEC1.2` beside `HUVEC2`), only n is open: the column is offered for it (「Sample を個体にする」). What stands behind a point is a part of the number before it, so `HUVEC1.2` is never sample 2 |
 | What a column is (`table-words.ts`) | The words above it, in English and Japanese, and the form of its cells. Units go from the header to the names of the groups (`Dose (nM)`, 10 is 「10 nM」) |
 | Groups and a further difference | Columns that go together are one difference (a drug and its dose), those that are crossed are two. A treatment comes before a genotype, a time last |
 | What n counts | Animals and people before runs. Numbers that begin anew (1, 2, 3 under one day, cage or group and again under the next) are other animals; those that have a name (m101), stand in rows below each other, or are two tissues or sides of one body or the cells of a donor are the same. No run is made of a replicate on one plate, of the day on which the pictures were taken, or of a day on which only one group was done |
@@ -393,9 +396,13 @@ would. Names and sentences are taken apart place by place (`placesOf` in `experi
 dose, each told with its own values.
 
 Each line has what the difference can be: 「で分ける」 makes groups of it, 「を実験回にする」 or 「を個体にする」 makes it what n counts, and left alone it
-stays told. What divides the images already is taken back with 「で分けない」 where there is more than one of it. First stands what may change n, then what may
-change the groups: conditions, words that nearly every image has, then numbers, remarks, words of a few images, and what has more values than can be
-read. Three lines are shown, the others behind 「ほか N 件」; a single further one is shown as well.
+stays told. What divides the images already is taken back with 「で分けない」 where there is more than one of it. First stands what may change n. Then come the
+differences that look like a condition (under a word for a treatment, a genotype, a dose or a time, or by few values that say one), and then
+words that nearly every image has, numbers, remarks, words of a few images, and what has more values than can be read.
+
+Three lines are shown (`fold.ts`); a single further one is shown as well. The line that opens the others says what they are by their headings:
+「ほか：時間、濃度、抗体」. What has no heading, a word of the names, is called by its values. Only where the line is full does it end with 「ほか N 件」:
+the width of the names is measured on the screen, and measured again when the window changes.
 
 | The row says | When |
 |---|---|
@@ -435,9 +442,11 @@ The causes of the errors were repaired after each look. After the third the rule
 and sentences are taken apart, and a difference is left out only when one other says the same. All 202 studies have been seen now, so what
 follows says nothing about a table that nobody has seen: at the last honest measurement about one in seven was wrong without a word. By the rules of the
 fourth look, judged by a program alike before and after that repair, 98 of the 202 were right and 106 are. What matters to a researcher
-is the way from there to the right division: it takes at most two presses in 153 studies. In a third of the others the table lacks
-images, whose groups are given by hand. Of about 1,350 differences that are told, one in five is a condition; in ten or so
-studies a condition stands behind 「ほか N 件」. The commonest reason for 「partly」 is a stain,
+is the way from there to the right division: it takes at most two presses in 154 studies. In a third of the others the table lacks
+images, whose groups are given by hand. Of about 1,350 differences that are told, one in five is a condition. Until something is pressed, a
+mistake in 10 of the 202 is not told by its values, and in 12 before the folded line had names; where the headings in that line (at a
+width of 1440) are taken as told, it is 3: S-BIAD4510, whose line has no room for the day; S-BIAD570, where that is so as well and one person too few is counted; and S-BIAD130, where a
+difference of the names is not told at all. The commonest reason for 「partly」 is a stain,
 a tissue or an antibody that differs within the groups, which is told and not used; then n that the table does not say. One table is still
 read wrongly to everybody's eyes: S-BIAD1207 writes the numbers of samples where the name of the group belongs. `tables.test.ts` keeps 24
 of these tables, cut down to a few images of each group, so that a change of the words or rules does not alter them unnoticed.

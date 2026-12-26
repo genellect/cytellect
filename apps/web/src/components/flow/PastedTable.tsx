@@ -2,6 +2,7 @@
 import {useEffect, useId, useRef, useState, type ReactNode} from "react";
 import {columnName, withUse, type Said} from "@/lib/flow/by-table";
 import type {Experiment} from "@/lib/flow/experiment";
+import {fittingIn, foldOf} from "@/lib/flow/fold";
 import {readOtherwise, type Use} from "@/lib/flow/table";
 import type {PastedTable} from "@/lib/flow/use-table";
 import flow from "./flow.module.css";
@@ -25,8 +26,6 @@ interface Props {
 }
 /** Whether something stands below the first row: what was put together, what one number unites, or what n may count. */
 const further = ({lines, several, divides}: Said) => lines.length > 0 || several.length > 0 || divides.length > 1;
-/** As many differences as are read at one glance; the others stand behind one press, but a single one, which takes no more room than it. */
-const SHOWN = 3, shownOf = (count: number) => count > SHOWN + 1 ? SHOWN : count;
 /** The frame of the note. Its rows are as many as the differences need at this width: the images below it get what is left. */
 function Note({more, onHeight, children}: {more: boolean; onHeight: (height: number) => void; children: ReactNode}) {
   const box = useRef<HTMLDivElement>(null);
@@ -38,6 +37,27 @@ function Note({more, onHeight, children}: {more: boolean; onHeight: (height: num
     return () => {observer.disconnect();onHeight(0);};
   }, [onHeight]);
   return <div className={styles.box} ref={box}><div className={styles.note} data-further={more || undefined}>{children}</div></div>;
+}
+/** The differences behind one press, by their headings: as many as the line has room for, and how many more there are. */
+function Behind({behind, open, onOpen}: {behind: ReturnType<typeof foldOf>["behind"]; open: boolean; onOpen: () => void}) {
+  const line = useRef<HTMLDivElement>(null), ruler = useRef<HTMLSpanElement>(null), [fit, setFit] = useState(behind.length), count = (from: number) => behind.slice(from).reduce((all, own) => all + own.count, 0), names = behind.map(({name}, at) => `${name}${at < behind.length - 1 ? "、" : ""}`);
+  const said = behind.slice(0, fit).map(({name}) => name).join("、"), more = count(fit), key = names.join("");
+  useEffect(() => {
+    const own = line.current, widths = ruler.current;
+    if (!own || !widths) return;
+    // The names are as wide as they stand, unseen, in the same writing; the frame of the button is what it has beside its words.
+    const measure = () => {
+      const [first, rest, ...all] = [...widths.children].map(one => one.getBoundingClientRect().width), button = own.querySelector("button")!, words = button.firstElementChild!;
+      setFit(fittingIn(all, rest, Math.floor(own.clientWidth - (button.offsetWidth - words.getBoundingClientRect().width)) - first));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(own);observer.observe(widths);
+    return () => observer.disconnect();
+  }, [key]);
+  return <div className={styles.behind} ref={line}>
+    <button type="button" className={flow.button} aria-expanded={open} title={more ? names.join("") : undefined} onClick={onOpen}><span className={styles.names}><span>ほか：{said}</span>{more > 0 && <span>ほか {more} 件</span>}</span><span className={flow.arrow} aria-hidden="true"/></button>
+    <span className={styles.ruler} ref={ruler} aria-hidden="true"><span>ほか：</span><span>ほか {count(0)} 件</span>{names.map((name, at) => <span key={at}>{name}</span>)}</span>
+  </div>;
 }
 /** What the pasted table was understood to say, in one row; below it, what stands together although the table or the names tell it apart,
  * with one press to divide by it. What every column was taken for is changed behind 「列の使い方」. */
@@ -56,7 +76,7 @@ export function PastedTableLine({pasted, said, nameOf, onSelect, onChange, onHei
   const use = (column: number, own: Use) => own === "image" && !table.columns[column].key ? pasted.find({column}) : pasted.use(withUse(made, column, own));
   const press = (text: string, does: string, take: () => Experiment) => <button type="button" className={does === "で分ける" ? flow.button : `${flow.button} ${styles.other}`} aria-label={`${text} ${does}`} onClick={() => onChange(take())}>{does}</button>;
   /** One difference by its values, with what it can be. Left alone it stays put together, and is told. */
-  const shown = all ? said.lines : said.lines.slice(0, shownOf(said.lines.length)), rest = said.lines.length - shownOf(said.lines.length), first = shown.findIndex(({kind}) => kind === "mixed");
+  const fold = foldOf(said.lines), shown = all ? said.lines : fold.shown, first = shown.findIndex(({kind}) => kind === "mixed");
   const line = (own: Said["lines"][number], at: number) => <li key={`${own.kind} ${own.text} ${at}`}>
     {own.kind === "joined" ? <span>同じ番号は同じ{unitName(said.kind)}：</span> : at === first && <span>{said.grouped ? "1 つの群にまとめた" : "分けていない"}：</span>}
     <strong>{own.text}</strong>{own.take && press(own.text, own.kind === "joined" ? `で別の${unitName(said.kind)}にする` : "で分ける", own.take)}{own.count && press(own.text, `を${unitName(own.count.as)}にする`, own.count.take)}</li>;
@@ -66,7 +86,7 @@ export function PastedTableLine({pasted, said, nameOf, onSelect, onChange, onHei
       <button type="button" className={flow.button} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>列の使い方<span className={flow.arrow} aria-hidden="true"/></button>{close}
       {further(said) && <div className={styles.mixed} role="group" aria-label="まとめた違い">
         {shown.length > 0 && <ul>{shown.map(line)}</ul>}
-        {rest > 0 && <button type="button" className={flow.button} aria-expanded={all} onClick={() => setAll(!all)}>ほか {rest} 件<span className={flow.arrow} aria-hidden="true"/></button>}
+        {fold.behind.length > 0 && <Behind behind={fold.behind} open={all} onOpen={() => setAll(!all)}/>}
         {said.divides.length > 1 && <div className={styles.divides}><span>分けたもの：</span>{said.divides.map(({text, take}) => <span key={text}><strong>{text}</strong>{press(text, "で分けない", take)}</span>)}</div>}
         {said.several.length > 0 && <span>1 枚の中で違う：{said.several.join("、")}</span>}
       </div>}

@@ -37,6 +37,8 @@ export interface Known {
 /** A difference among the images of one group. */
 export interface Mixed {
   from: Known["from"]; rank: number;
+  /** What stands above it, or its values where nothing does. */
+  name: string;
   /** As it is told: 「DMSO・Wort・BrefA」, 「0.1・1・10 µM」, 「KO yes・no」. */
   text: string;
   /** What the parts are called when it divides, by their number; `none` for the images of which it says nothing. */
@@ -221,12 +223,16 @@ export function mixedIn(images: readonly string[], cells: readonly number[], uni
     cells.forEach((cell, image) => {const [own, beside] = [a.of[image], b.of[image]];if (!cell) return;if (own > 0) one++;if (beside > 0) other++;if (own > 0 && beside > 0) {both++;if (x.get(own) === y.get(beside)) equal++;}});
     return both >= 0.9 * Math.max(one, other) && equal >= 0.95 * both;
   };
-  for (const own of [...known].sort((a, b) => weight(a) - weight(b) || count(a) - count(b))) {
+  // What looks like a condition goes before everything else: under a word that says so, however many values it has and however few images
+  // have it, or by its values, where most images have one and they are few enough to be read.
+  const isCondition = (own: Known) => own.rank === 0 || own.rank < 1 && weight(own) < 2;
+  for (const own of [...known].sort((a, b) => Number(isCondition(b)) - Number(isCondition(a)) || weight(a) - weight(b) || count(a) - count(b))) {
     // An animal that was looked at on several days, or a run that was: its mean hides them as well.
     const held = own.silent === null ? cells : own.silent === "run" && units.some(Boolean) ? joined(cells, animals).map((id, image) => animals[image] ? id : 0) : null, mixed = held ? within(held, own.of) : [];
     if (!mixed.length || said.some(other => alike(own, other)) || told.some(other => follow(held!, other.of, own.of) && follow(held!, own.of, other.of))) continue;
     const labels = new Map([...own.texts].map(([id, text]) => [id, needsHeader(text) && own.header ? withHeader(text, own.header) : text])), all = [...new Set(mixed.map(image => own.of[image]).filter(value => value > 0))], order = inOrder(all.map(id => labels.get(id)!)), values = order.map(at => all[at]);
-    found.push({from: own.from, rank: own.rank, text: written(values.map(id => own.texts.get(id)!), own.header, mixed.some(image => own.of[image] === 0)), labels, none: own.header ? `${own.header.trim()} なし` : "なし", of: new Map(images.flatMap((id, image) => own.of[image] < 0 ? [] : [[id, own.of[image]] as const]))});
+    const text = written(values.map(id => own.texts.get(id)!), own.header, mixed.some(image => own.of[image] === 0));
+    found.push({from: own.from, rank: own.rank, name: own.header.replace(/\s+/g, " ").trim() || text, text, labels, none: own.header ? `${own.header.trim()} なし` : "なし", of: new Map(images.flatMap((id, image) => own.of[image] < 0 ? [] : [[id, own.of[image]] as const]))});
     said.push(own);
     if (values.length <= ALL) told.push(own);
   }

@@ -163,12 +163,38 @@ test("what was put together is told below each other, and one press divides by i
   // The images begin below the note, however many rows it has.
   const below=async()=>{const note=(await told.boundingBox())!,first=(await page.locator("[data-image]").first().boundingBox())!;return first.y>=note.y+note.height;};
   expect(await below()).toBe(true);
-  const more=told.getByRole("button",{name:/^ほか \d+ 件$/}),count=3+Number(/\d+/.exec(await more.innerText())![0]);await more.click();await expect(lines).toHaveCount(count);expect(await below()).toBe(true);
+  const more=told.getByRole("button",{name:/^ほか：/}),count=3+(await more.innerText()).split("、").length;await expect(more).not.toHaveText(/件$/);await more.click();await expect(lines).toHaveCount(count);expect(await below()).toBe(true);
   for(const text of ["5A・dN","d1・d2・d3"])await expect(told.getByRole("button",{name:`${text} で分ける`})).toBeVisible();
   await told.getByRole("button",{name:"5A・dN で分ける"}).click();await expect.poll(()=>saved.experiment()?.second?.levels.map(({label})=>label).toSorted()).toEqual(["5A","dN"]);
   await expect(told.getByRole("button",{name:"5A・dN で分ける"})).toHaveCount(0);await expect(told.getByRole("button",{name:"Group で分けない"})).toBeVisible();
   await told.getByRole("button",{name:"5A・dN で分けない"}).click();await expect.poll(()=>saved.experiment()?.second??null).toBeNull();
   await told.getByRole("button",{name:"d1・d2・d3 を実験回にする"}).click();await expect(page.getByText(/^表から分けた：24 枚すべて。群 2、実験回 3/)).toBeVisible();await expect.poll(()=>saved.experiment()?.units?.map(({label})=>label)).toEqual(["d1","d2","d3"]);
   await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(page.getByText("表から分けた：24 枚すべて。群 2",{exact:true})).toBeVisible();
+  expect(saved.unexpected).toEqual([]);
+});
+
+test("the line that opens the others names them, and counts only what it has no room for",async({page,context})=>{
+  const heads=["Buffer","Vendor","Shade","Operator hand","Genotype","Time (h)","Antibody","Coverslip coating","Plastic ware","Serum lot"],kinds=["low|high","Abc|Def","pale|dark","firm|soft","WT|KO","4|24","anti-Aa|anti-Bb","PLL|gelatin","Mowiol|glycerol","Kx|Ly"].map(own=>own.split("|"));
+  // Every heading parts the images in a way of its own.
+  const names=Array.from({length:64},(_,at)=>`scan/${String(at+1).padStart(3,"0")}.tif`),value=(at:number,column:number)=>kinds[column][Math.floor(Math.abs(Math.sin((at+1)*(column+2)*12.9898))*1000)%2];
+  const saved=await service(context,page,false,"",names);await page.goto("/workspace?view=flow&id=w");await expect(page.locator("[data-image]").first()).toBeVisible();
+  await paste(page,[["Image","Group",...heads],...names.map((name,at)=>[name,at%2?"Drug":"DMSO",...heads.map((_,column)=>value(at,column))])].map(row=>row.join("\t")).join("\n"));
+  const told=page.getByRole("group",{name:"まとめた違い"}),lines=told.getByRole("listitem"),more=told.getByRole("button",{name:/^ほか：/});
+  // What divides by itself is taken back, so that all of them are told.
+  await expect(more).toBeVisible();for(const name of ["Genotype","Time (h)"]){const back=told.getByRole("button",{name:`${name} で分けない`});if(await back.count())await back.click();}
+  await expect(lines).toHaveCount(3);
+  const seen:Record<number,{named:number;left:number}>={};
+  for(const [width,height] of [[1440,900],[720,900],[390,844]]){
+    await page.setViewportSize({width,height});await expect(more).toBeVisible();
+    // Named and counted together they are all that is behind the press, in one line, and nothing is cut off.
+    const read=async()=>{const [names,left=""]=await more.locator("span > span").allInnerTexts();return {named:names.replace(/^ほか：/,"").split("、").length,left:Number(/\d+/.exec(left)?.[0]??0)};};
+    await expect.poll(async()=>{const {named,left}=await read();return named+left;}).toBe(heads.length-3);
+    const box=(await more.boundingBox())!,around=(await told.boundingBox())!;expect(box.height).toBeLessThan(50);expect(box.x+box.width).toBeLessThanOrEqual(around.x+around.width+1);
+    expect(await more.locator("span > span").first().evaluate(own=>own.scrollWidth<=own.clientWidth+1)).toBe(true);
+    seen[width]=await read();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  }
+  expect(seen[390].left).toBeGreaterThan(0);expect(seen[390].named).toBeLessThan(seen[1440].named);
+  await more.click();await expect(lines).toHaveCount(heads.length);await expect(more).toHaveAttribute("aria-expanded","true");
   expect(saved.unexpected).toEqual([]);
 });

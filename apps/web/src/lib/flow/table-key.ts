@@ -49,8 +49,9 @@ export function daysOf(number: string): string[] {
 interface Text {pieces: string[]; starts: number[]}
 const textOf = (parts: readonly string[]): Text => parts.map(piecesOf).reduce<Text>(({pieces, starts}, own) => ({pieces: [...pieces, ...own], starts: [...starts, pieces.length + own.length]}), {pieces: [], starts: [0]});
 /** What is known of an image: the pieces of its paths (the files as they are called, and the name without its colour), and the
- * numbers of the name and of its folders with the place where each stands. */
-interface Known {id: string; texts: Text[]; whole: string[][]; numbers: ReadonlyMap<string, string>; days: ReadonlySet<string>; names: readonly string[]}
+ * numbers of the name and of its folders with the place where each stands. What follows a point is a part of the number before it, and has
+ * places of its own: the last number of `HUVEC1.2` is not the 2 of `HUVEC2`. */
+interface Known {id: string; texts: Text[]; whole: string[][]; numbers: ReadonlyMap<string, string>; /** The places of numbers that go on behind a point: the 1 of `1.2`. */ headed: ReadonlySet<string>; days: ReadonlySet<string>; names: readonly string[]}
 export class Images {
   readonly all: readonly Known[];
   /** The well in every name; null where the names hold none. */
@@ -58,19 +59,21 @@ export class Images {
   constructor(images: readonly NamedImage[]) {
     const rest = restOf(new Set(images.flatMap(({paths}) => paths)));
     this.all = images.map(({id, paths}) => {
-      const [first = ""] = [...paths].sort(), {folders, stem} = splitPath(first), names = rest.get(first)?.names ?? [...folders, stem.replace(ENDING, "")], numbers = new Map<string, string>(), days = new Set<string>();
+      const [first = ""] = [...paths].sort(), {folders, stem} = splitPath(first), names = rest.get(first)?.names ?? [...folders, stem.replace(ENDING, "")], numbers = new Map<string, string>(), headed = new Set<string>(), days = new Set<string>();
       const texts = [...new Map([...paths.map(path => textOf(path.replaceAll("\\", "/").split("/").filter(Boolean))), textOf(names)].map(own => [own.pieces.join(" "), own])).values()];
       names.forEach((name, level) => {
-        const raw = name.normalize("NFKC").toLowerCase().match(PIECE) ?? [], from = names.length - 1 - level, own = raw.flatMap((piece, at) => isNumber(piece) ? [at] : []);
+        const text = name.normalize("NFKC").toLowerCase(), found = [...text.matchAll(PIECE)], raw = found.map(([piece]) => piece), from = names.length - 1 - level, own = raw.flatMap((piece, at) => isNumber(piece) ? [at] : []);
+        /** Whether a point alone stands before a piece and a number before that. */
+        const goesOn = (at: number) => at > 0 && isNumber(raw[at]) && isNumber(raw[at - 1]) && text.slice(found[at - 1].index + raw[at - 1].length, found[at].index) === ".";
         own.forEach((at, count) => {
-          const number = raw[at].replace(/^0+(?=\d)/, ""), before = raw[at - 1];
+          const number = raw[at].replace(/^0+(?=\d)/, ""), before = raw[at - 1], part = goesOn(at) ? " ." : "";
           // The same number by its place from the left, from the right, and by the word before it.
-          for (const place of [`${from} < ${count}`, `${from} > ${own.length - 1 - count}`, ...before && !isNumber(before) ? [`${from} ${before}`] : []]) if (!numbers.has(place)) numbers.set(place, number);
+          for (const place of [`${from} < ${count}${part}`, `${from} > ${own.length - 1 - count}${part}`, ...before && !isNumber(before) ? [`${from} ${before}`] : []]) if (!numbers.has(place)) {numbers.set(place, number);if (at + 1 < raw.length && goesOn(at + 1)) headed.add(place);}
           for (const one of daysOf(raw[at])) days.add(one);
           if (raw[at + 2] && isNumber(raw[at + 1]) && isNumber(raw[at + 2])) {const one = dayIn(raw.slice(at, at + 3).join("-"));if (one) days.add(one);}
         });
       });
-      return {id, texts, whole: paths.map(path => piecesOf(path.replaceAll("\\", "/").split("/").at(-1)!)), numbers, days, names};
+      return {id, texts, whole: paths.map(path => piecesOf(path.replaceAll("\\", "/").split("/").at(-1)!)), numbers, headed, days, names};
     });
     forgetNames();
     this.wells = wellsOfNames(this.all.map(({id, names}) => ({id, names})));
@@ -85,6 +88,9 @@ interface Way {
   /** For every image its value; -1 where the column has none of it, -2 where it has several. */
   of: Int32Array;
   rows: ReadonlyMap<number, readonly number[]>;
+  /** The columns whose number stands at a place of the names, and those of them of which nobody knows what it means there: some names go
+   * on behind it with a point (`1.2` beside `2`). */
+  numbered: readonly number[]; unsure: readonly number[];
   /** How many images were found, and with how many different values. */
   found: number; values: number;
 }
@@ -94,9 +100,9 @@ function valuesOf(cells: ReadonlyArray<readonly string[]>) {
   cells.forEach((own, row) => {for (const text of own) {const id = ids.get(text) ?? ids.size;ids.set(text, id);const held = rows.get(id);if (held) {if (held.at(-1) !== row) held.push(row);} else rows.set(id, [row]);}});
   return {ids, rows};
 }
-function wayOf(columns: readonly number[], by: Way["by"], images: Images, rows: Way["rows"], valueOf: (image: Known) => number): Way | null {
+function wayOf(columns: readonly number[], by: Way["by"], images: Images, rows: Way["rows"], valueOf: (image: Known) => number, {numbered = [], unsure = []}: Partial<Pick<Way, "numbered" | "unsure">> = {}): Way | null {
   const of = Int32Array.from(images.all, valueOf), own = of.filter(value => value >= 0);
-  return own.length ? {columns, by, of, rows, found: own.length, values: new Set(own).size} : null;
+  return own.length ? {columns, by, of, rows, numbered, unsure, found: own.length, values: new Set(own).size} : null;
 }
 
 /** Cells that are the name of the file, with or without its folders and its ending. */
@@ -163,6 +169,7 @@ function numbersIn(cells: readonly string[]): string[][] | null {
   const given = found.filter(cell => cell === null || cell.length).length, odd = found.filter(cell => cell === null).length;
   return given > odd && odd <= 0.1 * given && Math.max(...words.values()) >= 0.9 * (given - odd) ? found.map(cell => cell ?? []) : null;
 }
+const partly = (all: readonly boolean[]) => all.includes(true) && all.includes(false);
 /** Cells with a number that stands at one place in all names. Every place that finds images is a way of its own: which of them
  * is meant, the numbers themselves tell, or nobody does. */
 function byNumber(column: number, cells: readonly string[], images: Images): Way[] {
@@ -171,7 +178,7 @@ function byNumber(column: number, cells: readonly string[], images: Images): Way
   const {ids, rows} = valuesOf(own), places = new Map<string, number>(), ways: Way[] = [], seen = new Set<string>();
   for (const {numbers} of images.all) for (const [place, number] of numbers) if (ids.has(number)) places.set(place, (places.get(place) ?? 0) + 1);
   for (const [place] of [...places].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
-    const way = wayOf([column], "number", images, rows, ({numbers}) => {const number = numbers.get(place);return number === undefined ? -1 : ids.get(number) ?? -1;});
+    const way = wayOf([column], "number", images, rows, ({numbers}) => {const number = numbers.get(place);return number === undefined ? -1 : ids.get(number) ?? -1;}, {numbered: [column], unsure: partly(images.all.filter(({numbers}) => ids.has(numbers.get(place) ?? "")).map(({headed}) => headed.has(place))) ? [column] : []});
     // Counted from the left and from the right it is mostly the same number.
     const same = way?.of.join(",");
     if (way && !seen.has(same!)) {seen.add(same!);ways.push(way);}
@@ -203,7 +210,7 @@ function both(a: Way, b: Way, images: Images): Way | null {
     ids.set(key, id);const held = rows.get(id);if (held) held.push(row);else rows.set(id, [row]);
   }
   let at = 0;
-  return wayOf([...a.columns, ...b.columns], a.by, images, rows, () => {const [x, y] = [a.of[at], b.of[at]];at++;return x === -2 || y === -2 ? -2 : x < 0 || y < 0 ? -1 : ids.get(`${x} ${y}`) ?? -1;});
+  return wayOf([...a.columns, ...b.columns], a.by, images, rows, () => {const [x, y] = [a.of[at], b.of[at]];at++;return x === -2 || y === -2 ? -2 : x < 0 || y < 0 ? -1 : ids.get(`${x} ${y}`) ?? -1;}, {numbered: [...a.numbered, ...b.numbered], unsure: [...a.unsure, ...b.unsure]});
 }
 
 export interface Found {
@@ -211,6 +218,8 @@ export interface Found {
   columns: readonly number[]; by: Way["by"];
   /** The rows that speak of every image that was found. */
   rows: ReadonlyMap<string, readonly number[]>;
+  /** The columns whose numbers may mean something else in the names: they find the row, and are never counted by themselves. */
+  unsure: readonly number[];
 }
 /** Whether a column holds measurements: 12.4, 0.07. They are the names of no images. */
 const decimals = (cells: readonly string[]) => {const given = cells.filter(Boolean);return given.filter(cell => /^-?\d*[.,]\d+(?:e[-+]?\d+)?$/i.test(cell)).length > 0.8 * given.length;};
@@ -286,7 +295,7 @@ export function findImages(rows: ReadonlyArray<readonly string[]>, images: Image
     }
     return all;
   };
-  const given = ({way}: Scored): Found => ({columns: way.columns, by: way.by, rows: new Map(images.all.flatMap(({id}, at) => way.of[at] < 0 ? [] : [[id, way.rows.get(way.of[at])!] as const]))});
+  const given = ({way}: Scored, unsure: readonly number[] = []): Found => ({columns: way.columns, by: way.by, unsure: [...new Set([...way.unsure, ...unsure])], rows: new Map(images.all.flatMap(({id}, at) => way.of[at] < 0 ? [] : [[id, way.rows.get(way.of[at])!] as const]))});
   let first: Scored | undefined, all: Scored[] = [];
   // A surer way is left for another one only where that finds many more images. A word that stands in all names (`Propidium iodide`, a
   // folder that ends in C2) finds every image by the same row and tells nothing: another word or well goes before it, but no number, as
@@ -297,8 +306,11 @@ export function findImages(rows: ReadonlyArray<readonly string[]>, images: Image
     if (own.length && (!first || own[0].agree > 1.5 * first.way.found)) {[first] = own;all = own;}
   }
   if (!first) return [];
-  // Another place of the same number that finds as many images, with as many values, and other rows.
-  const {way, agree} = first, rival = way.by !== "number" ? undefined : all.slice(1).find(own => own.way.by === "number" && own.way.columns.length === way.columns.length && own.way.columns.every(column => way.columns.includes(column))
-    && Math.abs(own.agree - agree) <= 0.02 * size && own.way.values > 0.8 * way.values && own.way.of.some((value, at) => value !== way.of[at]));
-  return rival ? [given(first), given(rival)] : [given(first)];
+  // Another place of the same number that finds as many images, with as many values, and other rows. Where the rows say the same but for
+  // that number itself, only what it counts is open; else the researcher says which number is meant.
+  const {way, agree} = first, rowsOf = (own: Way, at: number) => own.of[at] < 0 ? [] : own.rows.get(own.of[at])!, differ = (own: Way, columns: readonly number[]) => own.of.some((_, at) => {const [a] = rowsOf(own, at), [b] = rowsOf(way, at);return a !== undefined && b !== undefined && columns.some(column => (told.get(column)?.[a] ?? rows[a][column]) !== (told.get(column)?.[b] ?? rows[b][column]));});
+  const rivals = !way.numbered.length ? [] : all.slice(1).filter(own => own.way.numbered.length === way.numbered.length && own.way.columns.length === way.columns.length && own.way.columns.every(column => way.columns.includes(column))
+    && Math.abs(own.agree - agree) <= 0.02 * size && own.way.values > 0.8 * way.values && own.way.of.some((_, at) => rowsOf(own.way, at)[0] !== rowsOf(way, at)[0]));
+  const others = [...told.keys()].filter(column => !way.numbered.includes(column)), rival = rivals.find(own => way.by === "number" && way.columns.length === 1 || differ(own.way, others));
+  return rival ? [given(first), given(rival)] : [given(first, way.numbered.filter(column => rivals.some(own => differ(own.way, [column]))))];
 }

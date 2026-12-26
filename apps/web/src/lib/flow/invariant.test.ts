@@ -3,6 +3,7 @@ import {describe, expect, it} from "vitest";
 import {planOf} from "../workspace/import-plan";
 import {cellsOf, divided, dividedBy, knownBefore, saidOf} from "./by-table";
 import {EMPTY, type Experiment} from "./experiment";
+import {fittingIn, foldOf} from "./fold";
 import {fromReading} from "./from-reading";
 import {readNames, type NamedImage} from "./image-names";
 import {readTable} from "./table";
@@ -56,6 +57,11 @@ describe("what was put together is said", () => {
   it.each(studies.filter(study => study.end).map(study => [study.id, study] as const))("of %s, whose names know a condition that the table lacks", (_, {names, rows, end: before}) => {
     const {text, lines} = end(imagesOf(names), rows).said;
     expect({text, lines: lines.map(own => own.text)}).toEqual(before);
+  });
+  it.each(studies.map(study => [study.id, study] as const))("of %s: on the screen, or by its heading in the line that opens the others", (_, {names, rows}) => {
+    const {lines} = end(imagesOf(names), rows).said, {shown, behind} = foldOf(lines), called = new Set(behind.map(({name}) => name));
+    expect(lines.filter(line => !shown.includes(line) && !called.has(line.name))).toEqual([]);expect([...called].every(name => name.trim() !== "")).toBe(true);
+    expect(shown.length + behind.reduce((all, {count}) => all + count, 0)).toBe(lines.length);
   });
   // Two groups with 12 images each, in which something else differs as well: two values, each in both groups.
   const KINDS: Record<string, readonly string[]> = {words: ["top", "middle"], drugs: ["DMSO", "Wortmannin", "BrefeldinA"], codes: ["AB12x", "CD34y"], doses: ["5", "10", "50"], amounts: ["4 h", "24 h"], "0 and 1": ["0", "1"], "yes and no": ["yes", "no"], signs: ["-", "+"], genotypes: ["-/-", "+/+"], dates: ["2024-03-04", "2024-03-11"], counts: ["1", "2", "3"], japanese: ["薬あり", "薬なし"], many: ["Aa", "Bb", "Cc", "Dd", "Ee", "Ff", "Gg", "Hh"].map(word => `${word}cid`)};
@@ -135,5 +141,55 @@ describe("what was put together is said", () => {
       expect(new Set(cellsOf(divided, paths)).size).toBe(2 * size);expect(counted.unit).toBe(count!.as);expect(new Set(paths.map(path => counted.fields![path].unit_id)).size).toBe(count!.as === "run" ? size : 2 * size);
       expect(saidOf(divided, dividedBy(divided)!, paths).lines.map(({text: own}) => own)).not.toContain(text);
     }
+  });
+  it("and what stands behind the press is called by its heading, conditions before everything else", () => {
+    const heads = ["Buffer", "Vendor", "Shade", "Operator hand", "Genotype", "Time (h)", "Antibody"], kinds = [["low", "high"], ["Abc", "Def"], ["pale", "dark"], ["firm", "soft"], ["WT", "KO"], [], ["anti-Aa", "anti-Bb"]];
+    // Every heading parts the images in a way of its own; the time has more values than are written out, and is a condition all the same.
+    const odd = (bits: number) => {let sum = 0;for (let left = bits; left; left >>= 1) sum ^= left & 1;return sum;}, masks = [2, 4, 8, 16, 6, 0, 10], times = ["1", "2", "4", "8", "12", "24", "36", "48"];
+    const rows = Array.from({length: 256}, (_, at) => at), paths = rows.map(at => `scan_${number(at)}.tif`), own = listed(paths, ["Group", ...heads], (_, at) => [at % 2 ? "Ctrl" : "Drug", ...heads.map((head, column) => head === "Time (h)" ? times[at >> 5] : kinds[column][odd(at & masks[column])])]);
+    // The genotype and the time divide by themselves; taken back, they are told.
+    let {said} = own;
+    for (let more = said.divides.find(({text}) => text !== "Group"); more; more = said.divides.find(({text}) => text !== "Group")) {const back = more.take();said = saidOf(back, dividedBy(back)!, paths);}
+    const {shown, behind} = foldOf(said.lines), order = said.lines.map(({name}) => name), conditions = order.filter(name => ["Genotype", "Time (h)"].includes(name));
+    expect(order.toSorted()).toEqual(heads.toSorted());expect(order.slice(0, 2).toSorted()).toEqual(conditions.toSorted());
+    expect(shown).toHaveLength(3);expect(behind.map(({name}) => name)).toEqual(order.slice(3));
+  });
+  it("and only a full line counts instead of naming", () => {
+    const line = (name: string) => ({kind: "mixed" as const, name, text: name, take: null, count: null});
+    // Several places among the words of one column are named once, and counted as many as they are.
+    expect(foldOf(["a", "b", "c", "Notes", "Time", "Notes"].map(line)).behind).toEqual([{name: "Notes", count: 2}, {name: "Time", count: 1}]);expect(foldOf(["a", "b", "c", "d"].map(line))).toMatchObject({shown: {length: 4}, behind: []});
+    // 100 wide each, and 60 for 「ほか N 件」.
+    const five = [100, 100, 100, 100, 100];
+    expect(fittingIn(five, 60, 500)).toBe(5);expect(fittingIn(five, 60, 499)).toBe(4);expect(fittingIn(five, 60, 459)).toBe(3);expect(fittingIn(five, 60, 20)).toBe(1);expect(fittingIn([900], 60, 20)).toBe(1);
+  });
+  it("and a number that may mean two things in the names counts nothing by itself", () => {
+    const cells = ["Aa", "Bb"], table = cells.flatMap(cell => ["1", "2", "3"].map(sample => [cell, sample])), of = (paths: readonly string[]) => end(paths.map(path => ({id: path, paths: [path]})), [["Cells", "Sample"], ...table]);
+    // 1.1 and 1.2 beside 2: it is no picture of sample 2, and whether it is one of sample 1 only the researcher knows.
+    const names = cells.flatMap(cell => ["1.1", "1.2", "2", "3"].map(sample => `${cell}${sample}.tif`)), own = of(names);
+    expect(new Set(own.cells).size).toBe(2);expect(own.unit.every(unit => unit === null)).toBe(true);
+    const count = own.said.lines.find(line => line.kind === "count")!, counted = count.count!.take().fields!;
+    expect(count.name).toBe("Sample");expect(counted["Aa1.2.tif"].unit_id).toBe(counted["Aa1.1.tif"].unit_id);expect(counted["Aa1.2.tif"].unit_id).not.toBe(counted["Aa2.tif"].unit_id);
+    // Neither is it where no other image shows sample 2.
+    const fewer = names.filter(name => name !== "Bb2.tif"), few = of(fewer).said.lines.find(line => line.kind === "count")!.count!.take().fields!;
+    expect(few["Bb1.2.tif"].unit_id).toBe(few["Bb1.1.tif"].unit_id);
+    // Two numbers in every name, and either may be the sample.
+    expect(of(cells.flatMap(cell => ["1_3", "2_1", "3_2"].map(both => `${cell}_${both}.tif`))).unit.every(unit => unit === null)).toBe(true);
+    // One number that can only be the sample is counted.
+    expect(new Set(of(cells.flatMap(cell => ["1", "2", "3"].flatMap(sample => ["a", "b"].map(at => `${cell}${sample}${at}.tif`)))).unit).size).toBe(6);
+  });
+  it("and two things that change places are two groups", () => {
+    const swapped = [["Actin", "Tubulin"], ["Tubulin", "Actin"]], images = ["1", "2", "3"], groups = (nameOf: (a: string, b: string, at: string) => string, pairs = swapped) => {
+      const paths = pairs.flatMap(([a, b]) => images.map(at => nameOf(a, b, at)));
+      return paths.map(path => end(paths.map(own => ({id: own, paths: [own]})), [["Image", "Note"], ...paths.map((own, at) => [own, `n${at}`])]).cells[paths.indexOf(path)]);
+    };
+    const apart = [1, 1, 1, 2, 2, 2];
+    expect(groups((a, b, at) => `gfp ${a}, rfp ${b}_${at}.tif`)).toEqual(apart);expect(groups((a, b, at) => `GFP-${a}_RFP-${b}_${at}.tif`)).toEqual(apart);expect(groups((a, b, at) => `${a}-GFP_${b}-RFP_${at}.tif`)).toEqual(apart);
+    expect(groups((a, b, at) => `gfp ${a}, rfp ${b}/${at}.tif`)).toEqual(apart);
+    expect(groups((a, b, at) => `gfp ${a}, rfp ${b}_${at}.tif`, [["A", "B"], ["B", "A"]])).toEqual(apart);
+    // No word of them is said to stand the other way round.
+    const order = (nameOf: (a: string, b: string, at: string) => string) => readNames(swapped.flatMap(([a, b]) => images.map(at => nameOf(a, b, at))).map(path => ({id: path, paths: [path]}))).unread.filter(({why}) => why === "order").length;
+    expect(order((a, b, at) => `gfp ${a}, rfp ${b}_${at}.tif`)).toBe(0);
+    // Names that end in numbers, which count.
+    expect(groups((a, b, at) => `gfp ${a}-rfp ${b}_${at}.tif`, [["PATZ1", "PATZ2"], ["PATZ2", "PATZ1"]])).toEqual(apart);
   });
 });
