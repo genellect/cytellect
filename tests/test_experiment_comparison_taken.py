@@ -124,6 +124,14 @@ def test_every_difference_that_was_taken_differently_in_part_is_named():
             assert "In R1, R2 and R3 not all images of A and B were taken with the same settings of the microscope as those of DMSO" in sentences
 
 
+def test_why_all_groups_are_not_tested_together_is_said():
+    """No difference was asked for, and all experiments hold all groups, but B was taken otherwise than A. It is not for too few
+    experiments that there is no P value. The groups are named beside the first one, where its files record the setting."""
+    for control, why in ((None, "some groups were mostly imaged with other settings of the microscope than others"), (100, "B was mostly imaged with other settings of the microscope than DMSO")):
+        result = compared([*runs("DMSO", [200, 220, 210], gain=control), *runs("A", [280, 300, 295]), *runs("B", [240, 255, 250], gain=400)])
+        assert result["p_value"]["reason"] == SETTINGS and result["omnibus"] is None and told(result)[0][0] == f"No P value is given because {why}"
+
+
 def test_no_sentence_denies_a_p_value_that_is_there():
     """C is in files with other bits; the control and A are compared, and only of C it is said that nothing compares it."""
     result = compared([*runs("DMSO", [200, 220, 210]), *runs("A", [280, 300, 295]), *runs("C", [90, 101, 95], bits="uint8")], control="DMSO")

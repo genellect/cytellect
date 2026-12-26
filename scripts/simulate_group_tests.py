@@ -1,119 +1,172 @@
-"""How often the tests for few experiments find a difference, and how often they find one that is not there.
+"""How often group comparison 3.0.0 finds a difference, and how often it finds one that is not there.
 
-The defaults of region comparison 3.0.0 (docs/methods.md, "Group comparison 3.0.0") rest on these numbers. Every line is
-20,000 simulated studies: normal values of the experiments, one control, the smallest Holm-adjusted p value below 0.05.
-The second table: two groups, some experiments hold both and some only one; compared within the experiments that hold
-both, or all of them as independent. The third: two cell lines, each with experiments of its own that hold a control and a
-drug, and the difference between these in each line. The fourth: the difference between the controls of the two lines.
-Usage: uv run python scripts/simulate_group_tests.py   (about 10 seconds)
+The rules in docs/methods.md, "Group comparison 3.0.0", rest on these numbers. The studies go through the code of the product
+(``compare_units``), not through a second version of its formulas. A study draws one value for every group and experiment: the
+level of the group, times a factor for the experiment (all groups of one experiment share it), times a factor for the value, plus
+the noise of the background. The factors are log-normal with standard deviations of 0.3 and 0.12, the noise is 2 where the
+control is 100. Rates are parts of the studies with P < 0.05, without adjustment for the number of differences unless it is said.
+
+Usage: uv run python scripts/simulate_group_tests.py [--studies 20000] [--processes 2]   (about 20 minutes)
 """
+import argparse
+import gc
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from functools import partial
+from multiprocessing import Pool
+
 import numpy as np
-from scipy import stats
+from cytellect_analysis.experiment_comparison import Unit, compare_units
 
-STUDIES = 20000
-DAYS = (.7, 1.5, 3)  # How much the experiments differ, in units of the spread within one.
-
-
-def holm(p):
-    order = np.argsort(p, axis=1)
-    raised = np.minimum(np.maximum.accumulate(np.take_along_axis(p, order, 1) * (p.shape[1] - np.arange(p.shape[1])), axis=1), 1)
-    adjusted = np.empty_like(p)
-    np.put_along_axis(adjusted, order, raised, 1)
-    return adjusted
+DAY, CELL, NOISE = .3, .12, 2.0
+AUTOMATIC, ALONE = "automatic", "separate-variance"
 
 
-def two_sided(statistic, freedom):
-    return holm(2 * stats.t.sf(np.abs(statistic), freedom))
+@dataclass(frozen=True)
+class Design:
+    """The first two groups are those compared. ``held``: the experiments of every group (None: all). ``own``: no two values share
+    an experiment. ``spread``: how much wider the values of a group spread."""
+    levels: Sequence[float]
+    runs: int = 3
+    held: Sequence[Sequence[int]] | None = None
+    own: bool = False
+    spread: Sequence[float] | None = None
+    noise: float = NOISE
+    cell: float = CELL
 
 
-def independent(rng, groups, count, mean, spread):
-    """Every value from an experiment (an animal) of its own."""
-    x = rng.normal(size=(STUDIES, groups, count)) * spread[None, :, None] + mean[None, :, None]
-    centre, variance = x.mean(2), x.var(2, ddof=1)
-    apart = centre[:, 1:] - centre[:, :1]
-    pair = variance[:, 1:] + variance[:, :1]
-    own = pair ** 2 / ((variance[:, 1:] ** 2 + variance[:, :1] ** 2) / (count - 1))
-    return {"common spread (default)": two_sided(apart / np.sqrt(variance.mean(1) * 2 / count)[:, None], groups * (count - 1)),
-            "a spread for each pair (Welch)": two_sided(apart / np.sqrt(pair / count), own)}
+def drawn(design: Design, rng: np.random.Generator) -> list[Unit]:
+    days = np.exp(rng.normal(0, DAY, design.runs))
+    units = []
+    for place, level in enumerate(design.levels):
+        for run in design.held[place] if design.held else range(design.runs):
+            day = math.exp(rng.normal(0, DAY)) if design.own else days[run]
+            value = level * day * math.exp(rng.normal(0, design.cell * (design.spread[place] if design.spread else 1))) + rng.normal(0, design.noise)
+            units.append(Unit(f"g{place}", f"g{place} {run}", float(value), None if design.own else f"run {run}"))
+    return units
 
 
-def shared(rng, groups, count, mean, spread):
-    """Every experiment holds all groups; the experiments differ by twice the spread within them."""
-    x = rng.normal(size=(STUDIES, groups, count)) * spread[None, :, None] + mean[None, :, None] + 2 * rng.normal(size=(STUDIES, 1, count))
-    centre = x.mean(2)
-    apart = centre[:, 1:] - centre[:, :1]
-    left = x - x.mean(1, keepdims=True) - x.mean(2, keepdims=True) + x.mean((1, 2), keepdims=True)
-    freedom = (groups - 1) * (count - 1)
-    within = x[:, 1:] - x[:, :1]
-    return {"experiments as blocks (default)": two_sided(apart / np.sqrt((left ** 2).sum((1, 2)) / freedom * 2 / count)[:, None], freedom),
-            "each pair alone (paired t)": two_sided(apart / (within.std(2, ddof=1) / np.sqrt(count)), count - 1),
-            "as if independent": two_sided(apart / np.sqrt(x.var(2, ddof=1).mean(1) * 2 / count)[:, None], groups * (count - 1))}
+def proportions(levels, cells, rng):
+    """Positive cells among ``cells`` in three experiments; the proportion itself differs a little between experiments."""
+    odds = [math.log(level / (1 - level)) for level in levels]
+    days = rng.normal(0, DAY, 3)
+    return [Unit(f"g{place}", f"g{place} {run}", rng.binomial(cells, 1 / (1 + math.exp(-own - days[run] - rng.normal(0, CELL)))) / cells, f"run {run}")
+            for place, own in enumerate(odds) for run in range(3)]
 
 
-def partly_shared(rng, both, first, second, days, difference):
-    """``both`` experiments hold both groups, ``first`` and ``second`` only one of them; the experiments differ by ``days``
-    times the spread within them. The part of the studies with P < 0.05: within experiments, and as independent."""
-    day = rng.normal(size=(STUDIES, both + first + second)) * days
-    a = np.concatenate([day[:, :both], day[:, both:both + first]], 1) + rng.normal(size=(STUDIES, both + first))
-    b = np.concatenate([day[:, :both], day[:, both + first:]], 1) + rng.normal(size=(STUDIES, both + second)) + difference
-    return [(test.pvalue < .05).mean() for test in (stats.ttest_rel(a[:, :both], b[:, :both], axis=1), stats.ttest_ind(a, b, axis=1, equal_var=False))]
+def answers(draw, methods, scale, contrasts, seeds):
+    """For every method: how many studies find the first difference, find it upwards, find any difference after the adjustment, and
+    find one of all groups together."""
+    found = np.zeros((len(methods), 4), int)
+    for seed in range(*seeds):
+        units = draw(rng=np.random.default_rng([414, seed]))
+        groups = list(dict.fromkeys(unit.group for unit in units))
+        for place, method in enumerate(methods):
+            result = compare_units(units, groups, contrasts=contrasts, method=method, scale=scale)
+            rows = result["comparisons"]
+            first = next((row for row in rows if (row["group_a"], row["group_b"]) == contrasts[0]), None)
+            hit = first is not None and first["p_value"] < .05
+            found[place] += [hit, hit and first["estimate"] > 0, any(row["p_holm"] < .05 for row in rows), result["omnibus"] is not None and result["omnibus"]["p_value"] < .05]
+    return found
 
 
-def two_lines(rng, count, days, difference):
-    """Two lines with ``count`` experiments each; the drug adds ``difference`` in the first line. Holm-adjusted for both lines."""
-    x = rng.normal(size=(STUDIES, 2, count, 2)) + rng.normal(size=(STUDIES, 2, count, 1)) * days
-    x[:, 0, :, 1] += difference
-    within = x[..., 1] - x[..., 0]
-    apart, variance = within.mean(2), within.var(2, ddof=1)
-    return {"within the experiments, spread of both lines (default)": two_sided(apart / np.sqrt(variance.mean(1) / count)[:, None], 2 * (count - 1)),
-            "each line alone (paired t)": two_sided(apart / np.sqrt(variance / count), count - 1),
-            "all as independent": two_sided(apart / np.sqrt(x.var(2, ddof=1).mean((1, 2)) * 2 / count)[:, None], 4 * (count - 1))}
+class Studies:
+    def __init__(self, count, pool, processes):
+        self.count, self.pool, self.processes = count, pool, processes
+
+    def __call__(self, draw, methods=(AUTOMATIC, ALONE), scale="log", contrasts=(("g1", "g0"),)):
+        """Percent of the studies: one row for every method, see ``answers``."""
+        if isinstance(draw, Design):
+            draw = partial(drawn, draw)
+        edges = np.linspace(0, self.count, 8 * self.processes + 1).astype(int)
+        parts = self.pool.map(partial(answers, draw, methods, scale, contrasts), list(zip(edges, edges[1:], strict=False)))
+        return 100 * sum(parts) / self.count
 
 
-def between_lines(rng, count, drugs, days):
-    """The controls of two lines that do not differ, and the test of all groups together. The values of one experiment move
-    together, so the drugs say little new about how much independent values spread."""
-    x = rng.normal(size=(STUDIES, 2, 1 + drugs, count)) + rng.normal(size=(STUDIES, 2, 1, count)) * days
-    control, spread = x[:, :, 0], x.var(3, ddof=1).mean((1, 2))
-    freedom = 2 * (1 + drugs) * (count - 1)
-    return {"the two alone, Welch (default)": stats.ttest_ind(control[:, 0], control[:, 1], axis=1, equal_var=False).pvalue,
-            "spread of all groups": 2 * stats.t.sf(np.abs(control[:, 0].mean(1) - control[:, 1].mean(1)) / np.sqrt(spread * 2 / count), freedom),
-            "all groups together, one-way (not given)": stats.f_oneway(*np.moveaxis(x.reshape(STUDIES, -1, count), 1, 0), axis=1).pvalue}
+def table(title, heads):
+    print(f"\n{title}\n\n| " + " | ".join(heads) + " |\n|" + "---|" * len(heads), flush=True)
+
+
+def line(name, *cells):
+    print(f"| {name} | " + " | ".join(cell if isinstance(cell, str) else f"{cell:.1f}%" for cell in cells) + " |", flush=True)
+
+
+def spreads(study):
+    """Whose spread a difference is judged by: the rule of the factor of ten, beside the two groups alone."""
+    table("The spread of several groups (default) or of the two alone; +40%, and no difference", [
+        "Groups (levels)", "Experiments", "Found, default", "Found, two alone", "Not there, default", "Not there, two alone"])
+    for name, levels in (("four alike", (1, 1, 1, 1)), ("beside a control ten times as bright", (1, 1, 1, 10)), ("beside one thirty times as bright", (1, 1, 1, 30)),
+                         ("beside two near zero", (1, 1, .01, .01)), ("both at a third of two others", (.33, .33, 1, 1)), ("both at a fifth of two others", (.2, .2, 1, 1)),
+                         ("both at a tenth of two others", (.1, .1, 1, 1)), ("two pairs, one ten times as bright", (1, 1, 10, 10))):
+        for runs, own in ((3, False), (4, False), (3, True)) if levels == (1, 1, 1, 1) else ((3, False),):
+            cells = [study(Design((100 * levels[0], 100 * levels[1] * factor, *(100 * level for level in levels[2:])), runs, own=own))[:, 0] for factor in (1.4, 1)]
+            line(name, f"{runs}{', each group its own' if own else ''}", *(rate for both in cells for rate in both))
+
+
+def unequal(study):
+    """The price of a common spread: groups whose values spread more than those of the others."""
+    table("Four groups at one level without any difference, three experiments, one group spreads wider", [
+        "Wider group", "Default", "Two alone", "Each group its own, default", "Each group its own, two alone"])
+    for name, spread, cell in (("one of the two, 3 times", (1, 3, 1, 1), CELL), ("one of the two, 10 times", (1, 10, 1, 1), .05),
+                               ("another, 3 times", (1, 1, 3, 1), CELL), ("another, 10 times", (1, 1, 10, 1), .05)):
+        line(name, *(rate for own in (False, True) for rate in study(Design((100,) * 4, spread=spread, cell=cell, own=own))[:, 0]))
+
+
+def far(study):
+    """Two groups that are far apart, or near zero, alone in the figure."""
+    table("Two groups, however far apart: logarithms, or plain values where one is near zero", ["Levels", "3 experiments", "4 experiments"])
+    for name, levels in (("11 times as bright", (100, 1100)), ("30 times", (100, 3000)), ("a knock-down to 15%", (100, 15)), ("to 8%", (100, 8)), ("to 3%", (100, 3)),
+                         ("a knock-out (nothing but background)", (100, 0)), ("no difference, both at 100", (100, 100)), ("no difference, both at 10", (10, 10)),
+                         ("no difference, both at 3", (3, 3)), ("no difference, both at the background", (0, 0))):
+        line(name, *(study(Design(levels, runs), (AUTOMATIC,))[0, 0] for runs in (3, 4)))
+
+
+def incomplete(study):
+    """Experiments that lack a group."""
+    every, early, late = range(6), range(3), range(3, 6)
+    table("Not every experiment holds every group; +40%, and no difference", ["Experiments of the control / A / others", "Compared", "Found", "Not there"])
+    for name, pair, levels, held in (("1–6 / 1–3", ("g1", "g0"), (1, 1), (every, early)), ("1–6 / 1–3 / B 1–6", ("g1", "g0"), (1, 1, 1), (every, early, every)),
+                                     ("1–6 / 1–3 / B 4–6", ("g1", "g0"), (1, 1, 1), (every, early, late)), ("1–6 / 1–3 / B 4–6", ("g1", "g2"), (1, 1, 1), (every, early, late)),
+                                     ("1–6 / 1–3 / B 3–6", ("g1", "g2"), (1, 1, 1), (every, early, range(2, 6)))):
+        rates = [study(Design((100, 100 * factor, *(100 * level for level in levels[2:])), 6, held), (AUTOMATIC,), contrasts=(pair,))[0, 0] for factor in (1.4, 1)]
+        line(name, "A with " + ("the control" if pair[1] == "g0" else "B"), *rates)
+
+
+def shares(study):
+    """Proportions of positive cells, 400 cells for each value."""
+    table("Proportions of 400 cells, three experiments: arcsine of the square root (default) or the proportions themselves", [
+        "Proportions", "Found or not there", "Default", "Plain proportions"])
+    for name, levels, there in (("2% and 5%, beside 40%", (.02, .05, .4, .4), "found"), ("20% and 30%, beside 25%", (.2, .3, .25, .25), "found"),
+                                ("2% and 2%, beside 40%", (.02, .02, .4, .4), "not there"), ("40% and 40%, beside 2%", (.4, .4, .02, .02), "not there"),
+                                ("30% and 30%, beside 30%", (.3, .3, .3, .3), "not there")):
+        line(name, there, *(study(partial(proportions, levels, 400), (AUTOMATIC,), scale)[0, 0] for scale in ("arcsine", "plain")))
+
+
+def together(study):
+    """Every group against the control, and all groups together."""
+    table("No difference anywhere, every group against the control: any found after the adjustment (Holm), and all groups together", [
+        "Groups × experiments", "Any difference, default", "Any difference, two alone", "All together"])
+    for groups, runs, own in ((3, 3, False), (4, 3, False), (6, 3, False), (4, 4, False), (4, 3, True), (6, 3, True)):
+        default, alone = study(Design((100,) * groups, runs, own=own), contrasts=tuple((f"g{place}", "g0") for place in range(1, groups)))
+        line(f"{groups} × {runs}{', each group its own' if own else ''}", default[2], alone[2], default[3])
+
+
+def no_collection(*_):
+    return 0
 
 
 def main():
-    print("| Experiments | Groups × n | Test | Finds a difference of 3 SD | False, equal spreads | False, one treated group spread 3 times as wide |")
-    print("|---|---|---|---|---|---|")
-    for name, study in (("each group its own", independent), ("each holds all groups", shared)):
-        for groups, count in ((3, 3), (4, 3), (4, 4), (6, 3)):
-            flat, one = np.zeros(groups), np.ones(groups)
-            moved, wide = flat.copy(), one.copy()
-            moved[-1], wide[-1] = 3, 3
-            found, equal, unequal = (study(np.random.default_rng(1), groups, count, *case) for case in ((moved, one), (flat, one), (flat, wide)))
-            for test in found:
-                print(f"| {name} | {groups} × {count} | {test} | {(found[test][:, -1] < .05).mean():.0%} | "
-                      f"{(equal[test].min(1) < .05).mean():.1%} | {(unequal[test].min(1) < .05).mean():.1%} |")
-    print("\n| Experiments with both / one group | Set aside | " + " | ".join(f"Days differ {days} times" for days in DAYS) + " | Most false positives |")
-    print("|---|---|" + "---|" * (len(DAYS) + 1))
-    for both, first, second in ((3, 1, 0), (4, 1, 1), (3, 1, 1), (4, 2, 2), (3, 2, 2)):
-        cells, false = [], []
-        for days in DAYS:
-            within, alone = partly_shared(np.random.default_rng(2), both, first, second, days, 2.5)
-            false += partly_shared(np.random.default_rng(3), both, first, second, days, 0)
-            cells.append(f"{within:.0%} / {alone:.0%}")
-        print(f"| {both} / {first + second} | {(first + second) / (2 * both + first + second):.0%} | {' | '.join(cells)} | {max(false):.1%} |")
-    print("\n| Two lines × n | Test | " + " | ".join(f"Days differ {days} times" for days in DAYS) + " | Most false positives |")
-    print("|---|---|" + "---|" * (len(DAYS) + 1))
-    for count in (3, 4):
-        found, false = ([two_lines(np.random.default_rng(seed), count, days, difference) for days in DAYS] for seed, difference in ((4, 3), (5, 0)))
-        for test in found[0]:
-            print(f"| 2 × {count} | {test} | {' | '.join(f'{(own[test][:, 0] < .05).mean():.0%}' for own in found)} | {max((own[test].min(1) < .05).mean() for own in false):.1%} |")
-    print("\n| Two lines × n, drugs | Difference between the lines that is not there | " + " | ".join(f"Days differ {days} times" for days in DAYS) + " |")
-    print("|---|---|" + "---|" * len(DAYS))
-    for count, drugs in ((3, 1), (3, 3)):
-        found = [between_lines(np.random.default_rng(6), count, drugs, days) for days in DAYS]
-        for test in found[0]:
-            print(f"| 2 × {count}, {drugs} | {test} | {' | '.join(f'{(own[test] < .05).mean():.1%}' for own in found)} |")
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--studies", type=int, default=20000)
+    parser.add_argument("--processes", type=int, default=2)
+    options = parser.parse_args()
+    # statsmodels empties the memory at every adjustment, which takes longer than all the arithmetic.
+    with Pool(options.processes, initializer=setattr, initargs=(gc, "collect", no_collection)) as pool:
+        study = Studies(options.studies, pool, options.processes)
+        print(f"{options.studies:,} studies for each line; a rate of 5% is known to within {196 * math.sqrt(.05 * .95 / options.studies):.1f} points.")
+        for part in (spreads, unequal, far, incomplete, shares, together):
+            part(study)
 
 
 if __name__ == "__main__":

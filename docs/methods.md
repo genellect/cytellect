@@ -1085,128 +1085,97 @@ of the fields. A cell cut by the edge of the image is left out of sizes, shapes,
 and area (its other values are used); the number is kept in `counts[].cut_observations`. Saturated cells stay and are counted
 (`selection.saturated_observations`). A unit without any value is named (`units_without_value`).
 
-**What is compared with what** is decided once, in `compare_units`, as one record for every two groups and for all of them
-together: over which values, within the units or as independent, or why not at all. The tests, n, the differences, the
-percentages, the sentences and what the figure says about the images are read from it.
+**Which values are compared** is decided once for every two groups, in `compare_units`; tests, n, sizes and sentences are read
+from this decision. For three units, then for two, then for one, the first of these that holds:
 
-1. Two groups of which all images were taken alike ("How the images were taken" below) are compared within the units or as
-   independent, and their own values decide it. A value says something within units when its unit holds another group too, also a
-   third one that joins the two (A shares some units with the control, and B others). They are compared within units when units
-   join them, when this sets aside at most one value in five of the two, and when it leaves three values to each (two, where one
-   of them has no more than two). Otherwise all their values are compared as independent. No other group takes a comparison
-   within units away, nor does a second cell line with units of its own.
-2. Where images of the groups were not all taken alike, a comparison stays within the units that hold all of its groups, from
-   three such units on and however many values this sets aside: side by side, values of other units could differ by the way in
-   which they were taken. Only where fewer units hold the groups are they compared as independent, and named. Two units that hold
-   them count where this is not possible with three units in each group, so that a P value from two never changes one from three.
-3. Groups that were mostly taken differently are not compared, not through a third group that was taken like both of them
-   either, and then there is no test of all groups.
-4. The spread is that of the groups compared and of all others with two values or more that were taken exactly like them: in all
-   images (1), or in every unit that is compared (2). Of two others that were taken differently from each other neither takes
-   part. Within units a set of groups that shares no unit with the two counts as well: with two cell lines, each with units of
-   its own, the model falls into two parts, and the residual is that of both. As independent only groups count that are
-   independent of each other. Two groups that are compared within units are not, their values move together: the control of one
-   line is tested against that of the other with the spread of these two alone, without the drugs. A request for the groups of
-   the spread alone gives the same P value, before the adjustment for the number of differences.
-5. A P value needs three units in both groups, or two when the researcher asks for it (`p_from: 2`; `p_value.from_two` says
-   that this would add one). Asking changes no mean, no estimate and no P value that was there; only the adjustment for the
-   number of differences counts the added ones. The test of all groups holds those with three units (where fewer than three
-   groups have as many, those with two): within units when every two of them are compared so, as independent when no two of them
-   are. Where some are and others are not, as with two cell lines that have units of their own, there is none: whether the
-   control of one line equals the drug of the other is a question that nobody asked and that no unit can answer.
-6. The line of a group (`means`) is always the plain mean of the values drawn full, and n is their number. These are the values
-   that its comparisons rest on; in a group without a comparison all, but those whose unit holds no other group. A difference is
-   that of the values that it compares: `mean_b` is the mean of the second group, `mean_a` that of the first (where the two are
-   not in the same units, what the model gives the first in those of the second), the estimate is `mean_a` − `mean_b`, and
-   `percent_change` is in percent of `mean_b`. Where another
-   difference of a group rests on other units, or a unit lacks a group, this is not the distance of the two lines. The legend and
-   Methods then say that the difference is that within the units. Where the two lines of a tested difference stand the other way
-   round, they say this and why, and its P value or stars never stand on the bracket without the signed difference.
+1. At least so many units hold both groups: these units alone are compared, within each unit. The difference is the mean of the
+   differences in the units, which anybody can calculate by hand.
+2. Other groups join the two (`through`), each beside them in other units: A beside the control on three days, B beside it on three
+   others. Least squares for value = group + unit gives the difference, from so many values in both groups that stand beside
+   another group of the model. Not for one value, nor for the methods that the researcher chooses.
+3. Both groups have so many values: all of them are compared as independent. Where the settings of the microscope forbid this, the
+   next smaller number is tried.
 
-**The test** follows from the number of groups that count for the spread and from whether the units hold several of them, never
-from the values:
+A further group never changes which values two others are compared with; it can only join two that could not be compared within
+units, and say with them how much values spread. Asking for P values from two units (`p_from: 2`) adds P values and changes
+nothing else but the adjustment for their number. Units that hold only one of two groups are not used for their difference,
+however many they are: if the control has later, brighter experiments, comparing all values side by side can turn an increase
+into a decrease.
 
-| Groups | Units hold | Test | Differences |
-|---|---|---|---|
-| 2 | one group | Welch t | Welch t interval |
-| 2 | both groups | paired t | mean of the differences within the units |
-| 3 or more | one group | one-way analysis of variance | t tests with its residual |
-| 3 or more | several groups | analysis of variance with the units as blocks (randomised block design; least squares for value = group + unit) | t tests with its residual |
+**The scale** is one on which values spread alike at every level, and is the same for the difference, its interval and its test
+(`method_settings.scale`): the natural logarithm for amounts (brightness, size, shape, number, density), so that a difference is
+a ratio; the arcsine of the square root for proportions; log2 ratios as they are. A group is **near zero** if one of its values is
+not above zero, or is below a tenth of the mean of the group: ratios to it say nothing. It is compared by the plain values, with the
+spread of the two groups alone, and counts for no other comparison. Two groups that are far apart, but not near zero, are compared
+on the logarithm however large the ratio is.
 
-- The differences that the request names, or every group against its control, or the two groups there are, are tested; with
-  three or more groups also all of them together (F over the residual of every group that counts for the spread,
-  `method_settings.residual_groups`). P values of several differences are Holm-adjusted; intervals are those of each difference
-  alone.
-- Values that the comparison does not use are drawn pale, named with the reason (`units_not_compared`; `compared` in
-  `unit_summary`), and are neither in n nor in the mean. `tested` marks the values behind a P value.
-- `percent_change` is given for amounts when every value compared is above zero and `mean_b` is larger than the standard
-  deviation of its group. A proportion changes in percentage points, and a difference of logarithms is said as a ratio. The text
-  names the units that a percentage is of, where the figure shows another mean of that group. A brightness from which no
-  background was subtracted holds the background in both means; Methods say which one was measured. `changes` holds the wanted
-  differences also where nothing is tested.
-- A group with too few units is always named (`groups_not_tested`, `units_needed`, `one_unit`), before the lines about the
-  settings and also where these withhold the P values. A difference without a P value has its reason in
-  `method_settings.withheld` (taken differently) or `untested` (too few units hold both, or the values or their changes are all
-  the same, also when decimals such as 0.1 are rounded). It never takes the P values of others with it. When nothing can be
-  tested the figure is drawn and `p_value.reason` says why.
-- The researcher can ask for a spread of its own for every group (`separate-variance`: Welch tests and Welch's analysis of
-  variance; paired tests over all units that hold both groups) or for ranks (Mann–Whitney and Kruskal–Wallis; Wilcoxon, and
-  Friedman over the units that hold all groups).
-- The analyses of variance are calculated with correctly rounded sums and without a library of linear algebra: the same saved
-  measurements give the same estimate, standard error and statistic, to the last bit, on every processor. Everything that is
-  saved is in the order of the request.
+**The spread** (`method_settings.residual_groups`) is that of the two groups and of every other one that has two values or more, is
+not near zero, was not mostly taken otherwise than its experiment (below), and whose mean is within a factor of ten of both means
+compared (amounts only). Within units it is what least squares leaves of value = group + unit. As independent, other groups count
+only where no unit of the figure holds two groups, because values of one experiment move together.
 
-Why one value in five: both ways keep to five false positives in a hundred (4.9 to 5.2% at most), and which one finds more
-depends on how much the days differ. `scripts/simulate_group_tests.py` (two groups, 20,000 studies for each line, a
-difference of 2.5 times the spread within a day; the part of the studies that finds it within units / as independent):
+| Groups that count | Within units | As independent |
+|---|---|---|
+| the two alone | paired t test | Welch t test |
+| with others | analysis of variance with the units as blocks, t tests with its residual | one-way analysis of variance, t tests with its residual |
 
-| Units that hold both / one group | Set aside | Days differ 0.7 times as much as within a day | 1.5 times | 3 times |
-|---|---|---|---|---|
-| 3 / 1 | 14% | 40% / 51% | 40% / 27% | 40% / 8% |
-| 4 / 2 | 20% | 66% / 81% | 66% / 48% | 66% / 12% |
-| 3 / 2 | 25% | 40% / 65% | 40% / 34% | 40% / 9% |
-| 4 / 4 | 33% | 65% / 90% | 65% / 60% | 65% / 18% |
-| 3 / 4 | 40% | 40% / 81% | 40% / 47% | 40% / 14% |
+- A P value needs three units in both groups, or two when the researcher asks (`p_value.from_two` says that this would add one).
+  The differences that the request names, every group against its control, or the two groups there are, are tested. P values are
+  Holm-adjusted for their number; intervals are not.
+- All groups with three units (fewer than three such groups: with two) are also tested together, if every two of them are compared
+  in the same way and on the same scale, and every spread holds all of them. Otherwise there is no such test, and nothing is said:
+  nobody asked whether the control of one cell line equals the drug of another.
+- The researcher can ask for a spread of its own for every group (`separate-variance`: paired and Welch t tests, Welch's analysis of
+  variance) or for ranks (Wilcoxon, Mann–Whitney, Kruskal–Wallis, and Friedman over the units that hold all groups).
+- A difference without a P value has its reason in `method_settings.withheld` (taken differently) or `untested` (too few units, or
+  values or changes that are all the same), and takes the P value of no other with it.
 
-Two cell lines, each with three units of its own that hold the control and the drug (the third table of the script): a
-difference of 3 SD in one line is found in 61 of 100 studies, however much the days differ, and in 30 when each line stands alone;
-all values as independent find it in 63, 28 and 5 of 100 (days that differ 0.7, 1.5 and 3 times as much as within a day). One
-that is not there is found in 4.5 of 100. Between the controls of the two lines a difference that is not there is found in 3.4 to
-3.7 of 100; with the spread of all groups it would be up to 7.4 with one drug and 8.9 with three, and a one-way test of all groups
-finds one in up to 8.4 (the fourth table).
+**The size** (`change`: `kind`, `value`, `low`, `high`) carries the difference and its 95% interval back from the scale of the test.
+The interval leaves out "no change" exactly when P < 0.05 before the adjustment. It is null where the two were taken differently.
+
+| Values | Written as |
+|---|---|
+| amounts, log2 ratios | percent; from a ratio of 2 on, "times" |
+| proportions | percentage points, at the mean of the second group |
+| a group near zero beside one that is not | the plain difference in percent of the other group's mean |
+| the second group near zero | the plain difference in its unit |
+
+`mean_a` and `mean_b` are the plain means of the values compared. The line of a group in the figure (`means`) is the plain mean of
+the values drawn full, and n their number: those that a comparison rests on, or all in a group without one. Others are drawn pale and
+named with the reason (`units_not_compared`). Two lines can stand the other way round than their difference, because a group also has
+values in other units, or because the difference is one of logarithms; legend and Methods say which, and the bracket shows the size
+beside the P value. A brightness from which no background was subtracted holds the background in both means; Methods say which one
+was measured.
+
+Saved numbers have twelve significant digits. Sums are exact, but logarithms and the tails of the t and F distributions differ in
+the last digits between processors; the export compares recalculated and saved results number by number. Everything that is saved is
+in the order of the request.
 
 **How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
 and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
-from the outline of a nucleolus; the area that an image shows for a count per image (within 5%). Exactly the images behind their
-difference are judged: within units those of each unit that holds both groups, as independent those of all units. Two groups are
-alike as far as the shares taken in each way overlap; every unit counts the same, and in it every image. The shares are
-fractions, so half is half for every number of images.
+from the outline of a nucleolus; the area that an image shows for a count per image (within 5%); the number of bits for a brightness.
+Exactly the images behind the difference are judged. Two groups are alike as far as the shares taken in each way overlap; every unit
+counts the same, and in it every image. The shares are fractions, so half is half for every number of images.
 
-| The groups were taken | Result |
+| The two groups were taken | Result |
 |---|---|
-| alike in every unit, whatever differs from unit to unit | compared, within the units that hold both |
-| differently in some units (`settings_differ_in_units`, `pixel_sizes_differ_in_part`) or in part (`settings_differ_in_part`, `pixel_sizes_differ_in_part`), at least half alike | compared, and named |
-| mostly differently: less than half alike in every unit that holds both, or over all independent units (`settings_differ`, `pixel_sizes_differ`) | not compared: no P value, no part in the spread or the test of the others |
-| in files with different numbers of bits (brightness only, `storage_differs`) | not compared, and here all images of both groups count: the numbers of an 8-bit and a 16-bit file mean different things, and one mean cannot hold both |
-| on entirely different days (brightness only, `days_differ`) | compared, and named: the days are often those of different experiments, which the units already are |
-| without any record, beside groups that have one (`not_recorded`) | compared, and named |
+| alike in every unit, whatever differs from unit to unit, also the number of bits | compared within the units that hold both |
+| at least half alike in one of the units compared, or over all independent values | compared, and named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`) |
+| less than half alike in every unit compared, or over all independent values | not compared: no P value, no size (`settings_differ`, `pixel_sizes_differ`) |
+| with different numbers of bits in a unit compared, or anywhere among independent values | not compared (`storage_differs`) |
+| on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
 
-`acquisition.differences` names the groups (`conditions`) that differ from the largest set of groups that were taken alike (the
-set of the control, where there is one), these others, and the units in which they do; also the two groups of every difference
-that was asked for, and two further groups that were mostly taken differently. Each entry holds for every one of its groups
-against every one of the others. A note is all entries of a kind together; the legend and Methods say every entry.
-
-Correction for background and exposure is not part of this version.
-
-**Known limits.** Settings that no file records cannot be judged: groups with other settings are then compared like all others,
-and only groups without a record beside groups that have one are named. Where the settings differ between units, the spread is that
-of the units that hold both groups: a second cell line with units of its own does not add to it. Three differences of three
-groups that rest on different units (A − B, B − C, A − C) need not add up; each states its own n.
+A group that was in some unit mostly taken otherwise than more than half of that unit counts for the spread of no other comparison
+and joins no others. `acquisition.differences` names the groups of the differences that were asked for. Correction for background
+and exposure is not part of this version.
 
 **The threshold of a positive nucleus** can be set by the researcher, by the distribution of the images or by a control
 without the primary antibody. Versions 2.x test a positive number or proportion only with the last one. Version 3.0.0 tests
 all of them ([design](drafts/researcher-flow/plan.md) §4: one threshold for all groups of an experiment), and the legend and
 Methods say how the threshold was set.
+
+**What the researcher left out and corrected** is in `record`: the experiments and images left out, the images with outlines corrected
+by hand, and the detector of the nuclei. Methods always say it, also that there was nothing; the legend says it when images were left out.
 
 **The figure** is always the publication figure and is always drawn, at every width that is offered: a unit that lacks a group, a
 group without any value and units that hold nothing in common keep their places. The names of the groups are broken over lines,
@@ -1216,19 +1185,63 @@ nothing where these do not fit, and the legend has the rest; it becomes wider th
 for (a plate of wells). More than 12 experiments or animals are joined by lines and not told apart by colours. More than three
 differences are in the legend and the table, without brackets.
 
-**Why the spread is common to all groups.** With three experiments, a spread estimated for each pair alone finds few of the
-differences that are there. `scripts/simulate_group_tests.py` (20,000 studies for each line; a difference is found when its
-Holm-adjusted P value is below 0.05):
+**What the tests find.** `scripts/simulate_group_tests.py` sends 20,000 studies for each line through the code of the product. The
+values of one experiment share a factor (SD 0.3 of the logarithm), each value has one of its own (SD 0.12), and the noise of the
+background is 2 where the control is 100. The rates are those of P < 0.05 before the adjustment; "not there" should be 5%.
 
-| Four groups, n = 3 | Finds a difference of 3 SD | Finds one that is not there | The same, one treated group spread 3 times as wide |
+| Three experiments that hold all groups; the two compared at | Others at | +40% found: common spread / the two alone | Not there: common spread / the two alone |
 |---|---|---|---|
-| Independent units, common spread (default) | 73% | 4.0% | 7.6% |
-| Independent units, Welch t for each pair | 35% | 2.5% | 3.2% |
-| Units hold all groups, blocks (default) | 66% | 3.8% | 6.8% |
-| Units hold all groups, paired t for each pair | 21% | 4.7% | 4.6% |
+| 100 | 100, 100 | 81% / 46% | 5.1% / 5.2% |
+| 100 | 100, 1000 | 77% / 46% | 5.1% / 5.2% |
+| 100 | 100, 3000 | 72% / 46% | 5.1% / 5.2% |
+| 100 | 1000, 1000 | 66% / 46% | 4.7% / 5.2% |
+| 100 | 1, 1 (near zero, not counted) | 46% / 46% | 5.2% / 5.2% |
+| 33 | 100, 100 | 76% / 41% | **6.1%** / 5.1% |
+| 20 | 100, 100 | 70% / 34% | **7.2%** / 5.0% |
+| 10 | 100, 100 | 31% / 20% | 4.4% / 4.4% |
+| 100, four experiments | 100, 100 | 94% / 74% | 4.9% / 4.9% |
+| 100, every value an experiment of its own | 100, 100 | 20% / 12% | 4.9% / 3.6% |
 
-The common spread has a price: when one group is spread much wider than the others, a difference that is not there is found
-in 6 to 9 of 100 studies instead of 5. `separate-variance` avoids this.
+**Where the error is above 5%.** The common spread is what lets three experiments find a difference, and it has a price. It is too
+small for groups that spread more than the others, and too large for those that spread less. A difference that is not there is found
+in 6 to 7 of 100 studies when the two groups are three to five times as dim as the others, because the noise of the background
+counts for more there. Where one group spreads much wider, four groups at one level and without any difference:
+
+| Spreads wider | Within experiments: common / the two alone | As independent: common / the two alone |
+|---|---|---|
+| one of the two, 3 times | **13.4%** / 5.2% | **7.2%** / 3.8% |
+| one of the two, 10 times | **20.9%** / 5.2% | **9.6%** / 4.2% |
+| another group, 3 times | 1.1% / 5.2% | 3.4% / 3.6% |
+| another group, 10 times | 0.1% / 5.0% | 2.4% / 3.4% |
+
+`separate-variance` keeps to 5% in all of these cases, and finds fewer of the differences that are there. With equal spreads the
+default keeps to it as a whole: with every group against the control, any difference is found after the adjustment in 3.8 to 4.2% of
+the studies without one (three to six groups), and the test of all groups finds one in 4.9 to 5.1%.
+
+| Two groups, however far apart (control at 100) | Three experiments | Four |
+|---|---|---|
+| 11 or 30 times as bright, or down to 15% | 99.9 to 100% | 100% |
+| down to 8% / to 3% | 99.5% / 94% | 100% / 99.5% |
+| nothing but background | 83% | 99% |
+| no difference, both at 100 / 10 / 3 / 0 | 5.2% / 4.4% / 4.6% / 5.1% | 4.9% / 4.3% / 4.5% / 5.0% |
+
+| Experiments of the control / A / B | Compared | +40% found | Not there |
+|---|---|---|---|
+| 1–6 / 1–3 / none | A with the control | 46% | 4.8% |
+| 1–6 / 1–3 / 1–6 | A with the control | 83% | 4.7% |
+| 1–6 / 1–3 / 4–6 | A with the control | 72% | 5.0% |
+| 1–6 / 1–3 / 4–6 | A with B, through the control | 45% | 4.9% |
+| 1–6 / 1–3 / 3–6 | A with B, through the control | 64% | 5.0% |
+
+| Proportions of 400 cells | Arcsine (default) | Plain proportions |
+|---|---|---|
+| 2% and 5%, beside 40%: found | 56% | 3.8% |
+| 20% and 30%, beside 25%: found | 90% | 89% |
+| no difference, 2% beside 40% / 40% beside 2% / all 30% | 1.0% / 3.6% / 5.0% | 0.0% / 4.6% / 5.0% |
+
+**Known limits.** Settings that no file records cannot be judged: groups with other settings are then compared like all others,
+and only groups without a record beside groups that have one are named. Three differences of three groups that rest on different
+units (A − B, B − C, A − C) need not add up; each states its own n.
 
 ### Unresolved-nucleoli policy 1.0.0 (2026-10-26)
 
