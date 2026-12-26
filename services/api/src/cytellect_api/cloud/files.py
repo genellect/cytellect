@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from itertools import batched, chain
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from sqlalchemy import Column, Table, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -106,7 +106,10 @@ class CloudFiles:
         files = {place(name): entry for name in names if (entry := self._entry(row, name)) is not None}
         held = self._cache.hold(place(), files)
         for path, entry in files.items():
-            self._cache.get(path, self._fetched(path, entry))
+            try:
+                self._cache.get(path, self._fetched(path, entry))
+            except FileNotFoundError:
+                self._lost(row)
         return held
 
     def field(self, wid: str, fid: str, name: str) -> Path:
@@ -341,6 +344,12 @@ class CloudFiles:
         self.on_lab_mismatch(row.workspace, row.lab)
         raise StoredFileDamaged("lab_mismatch")
 
+    def _lost(self, row: Row | None) -> NoReturn:
+        """The storage has no object that the row names. That is no answer about the image or the result, unless they are being deleted."""
+        if row is None or self._deleted(row.workspace):
+            raise FileNotFoundError("stored_file_missing") from None
+        raise StoredFileDamaged from None
+
     def _entry(self, row: Row | None, name: str) -> Mapping[str, Any] | None:
         entry = None if row is None else row.files.get(name)
         if row is not None and entry is not None and not belongs(entry["key"], row.lab, row.workspace):
@@ -369,7 +378,12 @@ class CloudFiles:
         except FileNotFoundError:
             # An original that is packed gets another object, and the first one is deleted (K5-3): perhaps since the row was read, by
             # this request or by another one that asked for the same file and has told that there is none.
-            return self._cache.get(path, *self._works(read(), place, name))
+            row = read()
+            works = self._works(row, place, name)
+            try:
+                return self._cache.get(path, *works)
+            except FileNotFoundError:
+                self._lost(row)
 
     def _works(self, row: Row | None, place: Callable[[str], Path], name: str) -> list[Work]:
         """What has to be done for a file that is not there. All arrays of an original are made together: the screen shows every
@@ -384,7 +398,7 @@ class CloudFiles:
             rebuild_arrays(info, original, source, {names[path]: target for path, target in targets.items()}, reader)
 
         return [self._fetched(source, self._recorded(row, original)),
-                Work({path: recorded_array(info, one)["bytes"] for path, one in names.items()}, rebuilding(info, original), make)]
+                Work({path: recorded_array(info, one)["bytes"] for path, one in names.items()}, partial(rebuilding, info, original, source), make)]
 
     def _fetched(self, path: Path, entry: Mapping[str, Any]) -> Work:
         return Work({path: entry["bytes"]}, unpacking(entry), lambda targets: self._fetch(entry, targets[path]))

@@ -363,13 +363,36 @@ def test_an_original_that_was_packed_meanwhile_is_found_at_its_new_place(pc, web
     storage.hold = packed
     assert files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == on_the_pc(pc, "fields", fid, "channel-dna.npy")
     assert files.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
-    # One that is gone, with a row that says nothing else, is missing. It is asked for once more, and not again and again.
+    # One that is gone, with a row that says nothing else, is lost: that says nothing of what was asked for. It is asked for once more, and not again and again.
     storage.hold = lambda method, name: None
     storage.objects.pop(kept["ch1.tif"]["key"])
     storage.asked.clear()
-    with pytest.raises(FileNotFoundError, match="^stored_file_missing$"):
+    with pytest.raises(StoredFileDamaged, match="^stored_file_damaged$"):
         files.field(pc.wid, fid, "ch1.tif")
     assert len(storage.asked) == 2
+
+
+def test_an_object_that_is_recorded_and_gone_is_lost_and_not_missing(pc, web, storage):
+    """A result, a table, the arrays of an original and a folder: whoever asks is told so, unless the workspace is being deleted."""
+    files, result, table = web.files, web.one(attempts, id=pc.attempt)["outputs"], web.one(tables, id=pc.table)["storage"]
+    lab, one = web.one(workspaces, id=pc.wid)["lab_id"], pc.images["two files"]
+    place = f"labs/{lab}/{pc.wid}/runs/{pc.attempt}"
+    asked = {
+        result["result.json"]["key"]: [lambda: files.get(place, "result.json"), lambda: files.folder(place, ["result.json"])],
+        next(iter(table.values()))["key"]: [lambda: files.table(pc.wid, pc.table, next(iter(table)))],
+        web.one(fields, id=one)["storage"]["ch0.tif"]["key"]: [lambda: files.field(pc.wid, one, "channel-dna.npy")],
+    }
+    for key in asked:
+        storage.objects.pop(key)
+    for deleted, answer in ((False, StoredFileDamaged), (True, FileNotFoundError)):
+        with web.transaction() as conn:
+            conn.execute(update(workspaces).values(deleted=deleted))
+        for calls in asked.values():
+            for call in calls:
+                with pytest.raises(answer):
+                    call()
+    with pytest.raises(FileNotFoundError):  # And what no row names is missing, as on a PC.
+        files.get(place, "other.json")
 
 
 def test_whoever_waited_for_another_request_finds_the_new_place_as_well(pc, web, storage):
@@ -536,7 +559,7 @@ def test_eight_files_come_at_the_same_time(pc, web, storage):
     def ask(one):
         try:
             return files.field(pc.wid, *one).read_bytes()
-        except FileNotFoundError:
+        except StoredFileDamaged:
             return None
 
     with ThreadPoolExecutor(8) as threads:
