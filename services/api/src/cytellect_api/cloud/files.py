@@ -206,10 +206,9 @@ class CloudFiles:
         try:
             return self._kept(path, entry["bytes"], partial(self._fetch, entry))
         except FileNotFoundError:
-            # An original that is packed gets another object, and the first one is deleted (K5-3): perhaps since the row was read.
+            # An original that is packed gets another object, and the first one is deleted (K5-3): perhaps since the row was read, by
+            # this request or by another one that asked for the same file and has told that there is none.
             newer = self._recorded(read(), name)
-            if newer["key"] == entry["key"]:
-                raise
             return self._kept(path, newer["bytes"], partial(self._fetch, newer))
 
     def _fetch(self, entry: Mapping[str, Any], target: Path) -> None:

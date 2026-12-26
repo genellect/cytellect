@@ -327,13 +327,48 @@ def test_an_original_that_was_packed_meanwhile_is_found_at_its_new_place(pc, web
     storage.hold = packed
     assert files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == on_the_pc(pc, "fields", fid, "channel-dna.npy")
     assert files.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
-    # One that is gone, with a row that says nothing else, is missing. It is not asked for again and again.
+    # One that is gone, with a row that says nothing else, is missing. It is asked for once more, and not again and again.
     storage.hold = lambda method, name: None
     storage.objects.pop(kept["ch1.tif"]["key"])
     storage.asked.clear()
     with pytest.raises(FileNotFoundError, match="^stored_file_missing$"):
         files.field(pc.wid, fid, "ch1.tif")
-    assert len(storage.asked) == 1
+    assert len(storage.asked) == 2
+
+
+def test_whoever_waited_for_another_request_finds_the_new_place_as_well(pc, web, storage):
+    """Two colours of one file are asked for while it is packed: by one request that has read the row before, and by one that has read
+    it after that, and waits for the first."""
+    files, fid = web.files, pc.images["ome"]
+    kept = web.one(fields, id=fid)["storage"]
+    first, second = kept["ome.tif"]["key"], kept["ome.tif"]["key"].replace("ome.tif", "ch5.tif")
+    asked, waiting = threading.Event(), threading.Event()
+
+    def packed(method, name):
+        if name == first and first in storage.objects:
+            storage.objects[second] = storage.objects.pop(first)
+            with web.transaction() as conn:
+                conn.execute(update(fields).where(fields.c.id == fid).values(storage={"ome.tif": {**kept["ome.tif"], "key": second}}))
+            asked.set()
+            assert waiting.wait(30)
+            time.sleep(0.2)  # The second one has read the row, and waits now for the file that is under way.
+
+    storage.hold = packed
+    row = files._image
+
+    def read(*names):
+        found = row(*names)
+        if found.files["ome.tif"]["key"] == second:
+            waiting.set()
+        return found
+
+    files._image = read
+    with ThreadPoolExecutor(2) as threads:
+        before = threads.submit(files.field, pc.wid, fid, "channel-c1.npy")
+        assert asked.wait(30)
+        after = threads.submit(files.field, pc.wid, fid, "channel-c2.npy")
+        for colour, answer in (("c1", before), ("c2", after)):
+            assert answer.result(30).read_bytes() == on_the_pc(pc, "fields", fid, f"channel-{colour}.npy")
 
 
 def test_an_object_of_another_laboratory_is_not_opened(pc, web, storage):
