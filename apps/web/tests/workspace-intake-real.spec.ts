@@ -123,8 +123,8 @@ test.describe("real files against the real API", () => {
     const corner = (name:string, part:string) => tiff(name, written(["f9620-dna.tif"], `tifffile.imwrite(out,images[0][${part}].copy())`));
     await page.getByTestId("file-input").setInputFiles([corner("GFP_1.tif", ":200,:200"), corner("RFP_1.tif", "200:,200:")]);
     await expect(cards(page)).toHaveCount(3, {timeout:120000});await cards(page).filter({hasText:"RFP_1"}).click();
-    // GFP and RFP are images of two kinds now: it is asked for each.
-    for (const name of ["GFP_1", "RFP_1"]) {await expect(page.getByText(`${name} と同じ染色の 1 視野`)).toBeVisible({timeout:60000});await none.click();}
+    // GFP and RFP are images of two kinds now: it is asked for each, first for the one that is selected.
+    for (const name of ["RFP_1", "GFP_1"]) {await expect(page.getByRole("region", {name:"核の画像"}).getByText(name, {exact:true})).toBeVisible({timeout:60000});await none.click();}
     await expect(open).toBeVisible({timeout:60000});await open.click();await expect(panel).toContainText("別の場所の画像と判断した");
   });
 

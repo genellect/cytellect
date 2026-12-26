@@ -61,6 +61,28 @@ test("files that gave no image are explained at once, and go on with what they l
   expect(state.service.imports()).toHaveLength(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("a file that gave no image is taken out of the import in one press, and another copy takes the place of a broken one",async({page,context})=>{
+  const note:Found={without:{why:"not_an_image",reason:"画像ではないファイル",next:null,needs:[]}};
+  const state=await importWorkspace(page,context,{find:(path,content)=>path.endsWith(".txt")?note:content==="broken"?damaged:{}});
+  await open(page,"/workspace");
+  await page.getByTestId("file-input").setInputFiles([chosenFile("A01.czi"),chosenFile("patients.txt"),chosenFile("A02.czi","broken"),chosenFile("A03.czi","broken")]);
+  await expect(cards(page)).toHaveCount(1);await page.getByRole("button",{name:"取込 2件",exact:true}).click();
+  const row=(text:string)=>files(page).getByRole("listitem").filter({hasText:text});
+  await files(page).getByText("画像ではないファイル 1 個",{exact:true}).click();
+  // Nothing is asked before: the file of the researcher stays where it is.
+  await row("patients.txt").getByRole("button",{name:"取り込みから外す",exact:true}).press("Enter");await expect(row("patients.txt")).toHaveCount(0);
+  // The keyboard goes on in the list.
+  await expect(files(page).getByRole("region",{name:"取り込んだファイル"})).toBeFocused();
+  expect(state.service.sent()).not.toContain("patients.txt");await expect(row("A02.czi、A03.czi")).toHaveCount(1);
+  const chooser=page.waitForEvent("filechooser");await row("A02.czi").getByRole("button",{name:"ファイルを選ぶ",exact:true}).click();await (await chooser).setFiles([chosenFile("A02.czi","image")]);
+  await expect(cards(page)).toHaveCount(2);await expect(row("A03.czi")).toHaveCount(1);await expect(row("A02.czi")).toHaveCount(0);
+  // For a broken file a file is chosen, and no folder.
+  await expect(row("A03.czi").getByRole("button",{name:"フォルダーを選ぶ",exact:true})).toHaveCount(0);
+  await row("A03.czi").getByRole("button",{name:"取り込みから外す",exact:true}).click();
+  await expect(files(page)).toHaveCount(0);await expect(page.getByRole("button",{name:/^取込/})).toHaveCount(0);await expect(cards(page)).toHaveCount(2);
+  expect(state.service.imports()).toMatchObject([{progress:{files:2}}]);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("the list is put away in one step: a choice without any image is forgotten, one that gave some stays",async({page,context})=>{
   const note:Found={without:{why:"not_an_image",reason:"画像ではないファイル",next:null,needs:[]}};
   const state=await importWorkspace(page,context,{find:path=>path.endsWith(".txt")?note:path==="broken.czi"?damaged:{}});
@@ -175,8 +197,8 @@ test("how an image was read stands below it, and is changed for all images of it
   await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"核の画像はない",exact:true}).click();
   await cards(page).filter({hasText:"stack2"}).click();
   const read=page.getByText("読み方：Z 14 枚：明るさは合計、輪郭は最大値");await expect(read).toBeVisible();
-  await page.getByRole("button",{name:"読み方を変える",exact:true}).click();
-  const dialog=page.getByRole("dialog",{name:"画像の読み方"});
+  const dialog=page.getByRole("dialog",{name:"画像の読み方"}),opener=page.getByRole("button",{name:"読み方を変える",exact:true});
+  await opener.press("Enter");await expect(dialog).toBeVisible();await opener.press("Escape");await expect(dialog).toHaveCount(0);await opener.click();
   await expect(dialog.getByRole("button",{name:"Z の 14 枚を合わせる",exact:true})).toHaveAttribute("aria-pressed","true");
   await dialog.getByLabel(/^Z の 1 枚だけを使う/).fill("3");await dialog.getByRole("button",{name:"使う",exact:true}).click();
   // The image on screen is the same one, read in the other way.

@@ -268,8 +268,8 @@ describe("an import that waits for files", () => {
     const [, kept] = world.service.fields();
     void imports.complete(item().key, choose(["A01_c2.tif", "image 4"]));await world.rest();
     expect(there()).toEqual([["plate/A01", 2], ["plate/A02", 2]]);expect(world.service.fields()[1].id).toBe(kept.id);
-    // (Its plan has named the file from the beginning.)
-    expect(asked("PUT /imports/i1/arrangement")).toEqual([]);
+    // The plan has named the file from the beginning; the service hears of it once more, now that it has the file.
+    expect(asked("PUT /imports/i1/arrangement")).toHaveLength(1);
   });
   it("waits as before when it could not be given up", async () => {
     const world = createWorld(), first = await opened(world), told = vi.fn();
@@ -539,6 +539,164 @@ describe("another workspace", () => {
     await world.settle();void window.imports.open("w");await world.rest();
     expect(window.state().items).toMatchObject([{stage: "done"}]);expect(paths(window)).toEqual(["a.tif"]);
     window.imports.dispose();expect(window.state().items).toEqual([]);
+  });
+});
+
+it("names a file no longer that another window has sent, though it was not read", async () => {
+  const one = await opened(), {world} = one;
+  world.unreadable.add("b.tif");void one.imports.add(one.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await world.rest();
+  expect(one.item().failed).toMatchObject([{path: "b.tif", why: "unreadable", number: 1}]);
+  const other = await opened(world);world.unreadable.clear();
+  void other.imports.complete(other.item().key, other.choose(["b.tif", "image 2"]));await until(world, () => world.service.imports()[0].files.every(({content, bytes}) => content.length === bytes));
+  void other.imports.cancel();await world.rest();
+  void one.imports.refresh();await world.rest();
+  expect(one.item().failed).toEqual([]);expect(paths(one.window)).toEqual(["a.tif"]);
+});
+
+describe("a choice of pictures that lie aside", () => {
+  /** Two windows on one import with two such pictures; the second one has not heard yet what the first one does. */
+  async function both() {
+    const one = await opened(), {world} = one;
+    void one.imports.add(one.choose(["a.tif", "image 1"], ["x.jpg", "label x"], ["y.jpg", "label y"]));await world.rest();
+    const other = await opened(world), aside = (at: number) => other.item().view!.aside[at].id;
+    void one.imports.use(one.item().key, [aside(0)]);await world.rest();
+    return {world, one, other, aside, used: () => world.service.view("i1").aside.filter(({used}) => used).map(({path}) => path)};
+  }
+  it("keeps what another window chose meanwhile", async () => {
+    const {world, one, other, aside, used} = await both();
+    expect(other.item().view!.aside.some(({used: own}) => own)).toBe(false);
+    void other.imports.use(other.item().key, [aside(1)]);await world.rest();
+    expect(used()).toEqual(["x.jpg", "y.jpg"]);expect(paths(other.window)).toEqual(["a.tif", "x.jpg", "y.jpg"]);
+    void one.imports.use(one.item().key, [aside(0)], false);await world.rest();
+    expect(used()).toEqual(["y.jpg"]);
+  });
+  it("that is stopped takes back only itself", async () => {
+    const {world, other, aside, used} = await both();
+    void other.imports.use(other.item().key, [aside(0), aside(1)]);await until(world, () => world.service.next() === "read");
+    void other.imports.cancel();await world.rest();
+    expect(used()).toEqual(["x.jpg"]);expect(other.item().stage).toBe("done");expect(paths(other.window)).toEqual(["a.tif", "x.jpg"]);
+  });
+  it("is taken back also when the answer to it was lost", async () => {
+    const {world, window, imports, item, choose, line} = await opened();
+    void imports.add(choose(["a.tif", "image 1"], ["x.jpg", "label x"]));await world.rest();
+    void imports.use(item().key, [item().view!.aside[0].id]);await until(world, () => world.pending().some(({kind, what}) => kind === "answer" && what.includes("/arrangement")));
+    // It has arrived; the connection ends before the answer comes, and is back at once.
+    world.offline = true;await world.happen(world.pending()[0]);world.offline = false;
+    await until(world, () => line().startsWith("画像を読み取り中"));expect(paths(window)).toEqual(["a.tif"]);void imports.cancel();await world.rest();
+    expect(world.service.view("i1").aside.map(({used}) => used)).toEqual([false]);expect(paths(window)).toEqual(["a.tif"]);
+  });
+  it("is told of when the windows go on changing it", async () => {
+    const {world, other, aside} = await both(), told = vi.fn(), service = world.service.answer;
+    // Another window is always faster.
+    vi.spyOn(world.service, "answer").mockImplementation((method, path, body) => {if (method === "PUT" && path.endsWith("/arrangement")) world.service.imports()[0].version++;return service(method, path, body);});
+    other.imports.use(other.item().key, [aside(1)]).catch(({code}) => told(code));await world.rest();
+    expect(told).toHaveBeenCalledWith("import_arrangement_changed");expect(other.item().stage).toBe("done");
+  });
+});
+
+describe("a file that is taken out", () => {
+  it("is forgotten by the service, and the images stay as they are", async () => {
+    const {world, window, imports, item, choose, asked} = await opened();
+    void imports.add(choose(["a.tif", "image 1"], ["patients.txt", "text"], ["b.tif", "image 2"], ["c.tif", "broken"]));await world.rest();
+    const before = world.service.fields().map(({id}) => id), row = item().view!.without_picture.find(({why}) => why === "not_an_image")!;
+    expect([row.files, row.numbers]).toEqual([["patients.txt"], [1]]);
+    void imports.takeOut(item().key, row.numbers);await world.rest();
+    expect(whys(window)).toEqual([["damaged", "c.tif"]]);expect(world.service.fields().map(({id}) => id)).toEqual(before);expect(world.service.imports()[0].files[1].content).toHaveLength(0);
+    expect(item()).toMatchObject({stage: "done", view: {progress: {files: 3}}});expect(asked("DELETE")).toEqual(["DELETE /imports/i1/files/1"]);
+    // Numbers have a gap now: what is given to the import is new all the same.
+    void imports.complete(item().key, choose(["d_c1.tif", "image 3"], ["d_c2.tif", "image 4"]));await world.rest();
+    expect(paths(window)).toEqual(["a.tif", "b.tif", "d_c1.tif"]);expect(world.service.fields()[2].files).toEqual([4, 5]);
+  });
+  it("is missed no more: what has arrived is read", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await until(world, () => first.asked("PUT").length >= 3);world.close(first.window);
+    const {window, imports, item} = await opened(world), lacking = world.service.imports()[0].files.findIndex(({content, bytes}) => content.length < bytes);
+    expect(item().stage).toBe("waiting");
+    void imports.takeOut(item().key, [lacking]);await world.rest();
+    expect(item().stage).toBe("done");expect(paths(window)).toHaveLength(1);expect(whys(window)).toEqual([]);
+  });
+  it("and was the last one takes the import with it", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["notes.txt", "text"], ["more.txt", "text"]));await world.rest();
+    void imports.takeOut(item().key, [0, 1]);await world.rest();
+    expect(window.state().items).toEqual([]);expect(world.service.imports()).toEqual([]);
+  });
+  it("in another window ends nothing of what this one sends", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(...["a", "b", "c", "d", "e", "f"].map((name, at): [string, string] => [`${name}.tif`, `image ${at}${"x".repeat(20)}`])));
+    await until(world, () => world.pending().some(({what}) => what.startsWith("PUT /imports/i1/files/1")));
+    world.service.answer("DELETE", "/imports/i1/files/1");await world.rest();
+    expect(item()).toMatchObject({stage: "done", failed: [], error: ""});expect(paths(window)).toEqual(["a.tif", "c.tif", "d.tif", "e.tif", "f.tif"]);
+  });
+  it("in another window is not named any more by the one that could not send it", async () => {
+    const one = await opened(), {world} = one;
+    world.faults.set("b.tif", {code: "disk_full", status: 413});void one.imports.add(one.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await world.rest();
+    expect(one.item().failed).toMatchObject([{path: "b.tif"}]);
+    const other = await opened(world);void other.imports.takeOut(other.item().key, [1]);await world.rest();
+    void one.imports.resume(one.item().key);await world.rest();
+    expect(one.item()).toMatchObject({stage: "done", failed: [], view: {progress: {files: 1}}});expect(whys(one.window)).toEqual([]);
+  });
+  it("in another window is no longer among those that an import waits for", async () => {
+    const world = createWorld(), first = await opened(world);
+    void first.imports.add(first.choose(["a.tif", "image 1"], ["b.tif", "image 2"], ["c.tif", "image 3"]));await until(world, () => first.asked("PUT").length === 1);world.close(first.window);
+    const one = await opened(world), other = await opened(world), missing = [...one.item().missing];
+    expect(missing.length).toBeGreaterThan(1);
+    void other.imports.takeOut(other.item().key, [world.service.imports()[0].files.findIndex(({path}) => path === missing[0])]);await world.rest();
+    void one.imports.refresh();await world.rest();
+    expect(one.item()).toMatchObject({stage: "waiting", missing: missing.slice(1)});
+  });
+  it("while it is sent, or waits for its turn, is not missed", async () => {
+    const {world, window, imports, item, choose, asked} = await opened();
+    void imports.add(choose(...["a", "b", "c", "d", "e", "f"].map((name, at): [string, string] => [`${name}.tif`, `image ${at}${"x".repeat(20)}`])));
+    await until(world, () => world.pending().some(({what}) => what.startsWith("PUT /imports/i1/files/1")));
+    // The disk is full just when the file that is on its way leaves; the last one has not begun.
+    void imports.takeOut(item().key, [1, 5]);await until(world, () => world.service.imports()[0].files.filter(({out}) => out).length === 2);
+    world.faults.set("b.tif", {code: "disk_full", status: 413});await world.rest();
+    expect(item()).toMatchObject({stage: "done", failed: [], error: ""});expect(paths(window)).toEqual(["a.tif", "c.tif", "d.tif", "e.tif"]);
+    expect(asked("PUT /imports/i1/files/5")).toEqual([]);
+  });
+  it("is not, when there is an image of it, or is gone already", async () => {
+    const {world, window, imports, item, choose} = await opened(), told = vi.fn();
+    void imports.add(choose(["a.tif", "image 1"], ["notes.txt", "text"]));await world.rest();
+    imports.takeOut(item().key, [0]).catch(({code}) => told(code));await world.rest();
+    expect(told).toHaveBeenCalledWith("import_file_has_fields");expect(paths(window)).toEqual(["a.tif"]);expect(item().stage).toBe("done");
+    world.service.answer("DELETE", "/imports/i1/files/1");void imports.takeOut(item().key, [1]);await world.rest();
+    expect(whys(window)).toEqual([]);expect(item().stage).toBe("done");
+  });
+});
+
+describe("a file that gave no image", () => {
+  it("is taken anew when another copy of it is chosen in its place", async () => {
+    const {world, window, imports, item, choose, asked} = await opened();
+    void imports.add(choose(["plate/a.tif", "image 1", 1], ["plate/b.tif", "broken", 1]));await world.rest();
+    expect(whys(window)).toEqual([["damaged", "plate/b.tif"]]);const before = asked("PUT").length;
+    // Copied once more from the microscope, and chosen alone.
+    void imports.complete(item().key, choose(["b.tif", "image 2, whole", 2]));await world.rest();
+    expect(whys(window)).toEqual([]);expect(paths(window)).toEqual(["plate/a.tif", "plate/b.tif"]);expect(item().view!.progress.files).toBe(2);
+    expect(asked("DELETE")).toEqual(["DELETE /imports/i1/files/1"]);expect(asked("PUT").slice(before).filter(line => line.includes("/files/")).every(line => line.startsWith("PUT /imports/i1/files/2"))).toBe(true);
+  });
+  it("completes its image when another copy of it comes", async () => {
+    const {world, window, imports, item, choose} = await opened(), there = () => world.service.fields().map(({name, files}) => [name, files.length]).sort();
+    void imports.add(choose(["A01_c1.tif", "broken", 1], ["A01_c2.tif", "image 1", 1], ["A02_c1.tif", "image 2", 1], ["A02_c2.tif", "image 3", 1]));await world.rest();
+    expect(there()).toEqual([["A02", 2]]);
+    const [kept] = world.service.fields();
+    void imports.complete(item().key, choose(["A01_c1.tif", "image 4", 2]));await world.rest();
+    expect(there()).toEqual([["A01", 2], ["A02", 2]]);expect(world.service.fields().map(({id}) => id)).toContain(kept.id);expect(whys(window)).toEqual([]);
+  });
+  it("is not taken for one of another folder that is called the same", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["day1/3.tif", "broken 1", 1], ["day2/3.tif", "broken 2", 1], ["day2/4.tif", "image 1", 1]));await world.rest();
+    void imports.complete(item().key, choose(["3.tif", "image 2", 3]));await world.rest();
+    expect(whys(window)).toEqual([["damaged", "day1/3.tif", "day2/3.tif"]]);expect(paths(window)).toEqual(["day2/4.tif", "3.tif"]);
+    void imports.complete(item().key, choose(["day2/3.tif", "image 3", 3]));await world.rest();
+    expect(whys(window)).toEqual([["damaged", "day1/3.tif"]]);
+  });
+  it("for a reason that may have gone is tried again when the researcher asks for it, and not by the way", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1"], ["b.tif", "held"], ["x.jpg", "label x"]));await world.rest();
+    expect(whys(window)).toEqual([["held", "b.tif"]]);world.held = false;
+    void imports.use(item().key, [item().view!.aside[0].id]);await world.rest();expect(whys(window)).toEqual([["held", "b.tif"]]);
+    void imports.resume(item().key);await world.rest();expect(whys(window)).toEqual([]);expect(paths(window)).toEqual(["a.tif", "x.jpg", "b.tif"]);
   });
 });
 

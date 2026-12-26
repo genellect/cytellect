@@ -84,12 +84,6 @@ def _plain(text: str | None) -> str:
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text or "").casefold())
 
 
-def _short_for(word: str, whole: str) -> bool:
-    """Whether a word is a short form of another: "RhodB" of "Rhodamine B", "mRF12" of "mRFP1.2"."""
-    letters = iter(whole)
-    return all(letter in letters for letter in word)
-
-
 @dataclass(frozen=True)
 class Colour:
     """What is said about a colour: by its file, or by the name of the file."""
@@ -107,11 +101,12 @@ class Colour:
 
     @property
     def stain(self) -> str | None:
-        """What was stained and with what, in one word: "alexa488", "npm1", "alexa488+npm1". Two names that differ give two words."""
+        """What was stained and with what, in one word: "alexa488", "npm1", "alexa488+npm1". Two names that differ give two words, also
+        when one may be a short form of the other: that one stain has two ids is seen at once, that two have one is not."""
         (dyes, bound), (others, name) = self._named(self.dye), self._named(self.name)
         if not dyes and not bound:
             dyes, bound = others, name
-        elif name and name != bound and not _short_for(name, _plain(self.dye)) and not dyes <= DNA:
+        elif name and name != bound and not dyes <= DNA:
             bound = f"{bound}+{name}" if bound else name
         return "+".join(filter(None, (*sorted(dyes), bound))) or None
 

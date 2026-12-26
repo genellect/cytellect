@@ -1,8 +1,7 @@
 """A picture of an import as far as it is known without its pixels, and when it only shows what another one holds.
 
-What a reading saw of the pictures of a file is kept with the import. So the file is not opened again to decide about them, and
-every reading decides from the beginning, by one rule: what is there twice depends on what was chosen, and not on the order of the
-steps.
+What a reading saw of the pictures of a file is kept with the import, and with every image what it was made of. So no file is
+opened again to decide about them, and an image that is there needs none of its files to stay.
 """
 from __future__ import annotations
 
@@ -11,6 +10,7 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
+from functools import cached_property
 from typing import Any
 
 from .colour_identity import EITHER, PART, stain_of
@@ -41,12 +41,12 @@ class Seen:
     samples: int  # 3 for red, green and blue
     of: int = 1
     picture: str | None = None  # its name in a file that holds several
+    called: str = ""  # as its file writes it: by this and by its size it is known again when a file lists its pictures in another order
     size_um: tuple[float, float] | None = None
-    names: list[str] = field(default_factory=list)  # of its files, without their endings
+    names: list[str] = field(default_factory=list)  # of its first files, without their endings
     title: str = ""  # what those have in common
     words: str = ""  # what the plan says of its files
     content: list[tuple[str, int]] = field(default_factory=list)  # its files by what is in them, and its number in each
-    round: int = 0
     shows: list[str] = field(default_factory=list)  # files whose colours it lays over each other, as the plan says
     carries: int = 0  # how many colours such a picture shows
     same_place: list[str] = field(default_factory=list)
@@ -54,6 +54,11 @@ class Seen:
     absent: list[str] = field(default_factory=list)  # names of files that were not chosen, and may hold a part of it
     told: list[str] = field(default_factory=list)  # those of them that are missed also when no plane of it is
     how: str | None = None  # Together.how
+    together: dict[str, Any] | None = None  # Together.kept: how its files are read together
+
+    @cached_property
+    def marks(self) -> set[str]:
+        return {mark for mark, _ in self.parts}
 
     def kept(self) -> dict[str, Any]:
         """As it is saved."""
@@ -62,6 +67,7 @@ class Seen:
     @classmethod
     def of_kept(cls, saved: Mapping[str, Any]) -> Seen:
         pairs = {name: [(one, number) for one, number in saved.get(name, ())] for name in ("parts", "content")}
+        saved = {one.name: saved[one.name] for one in fields(cls) if one.name in saved}
         return cls(**{**saved, **pairs, "shape": tuple(saved["shape"]), "size_um": tuple(saved["size_um"]) if saved.get("size_um") else None})
 
 
@@ -92,27 +98,42 @@ def _without_colour(name: str) -> tuple[str, ...]:
     return words
 
 
+def called(one: Seen) -> set[tuple[str, ...]]:
+    """All by which others may call a picture whose view, small copy or projection they are."""
+    return {in_words(one.title), *map(in_words, one.names), *(map(_without_colour, one.names) if len(one.names) == 1 else ())}
+
+
+def called_after(one: Seen) -> set[tuple[str, ...]]:
+    """What others are called, when this picture is called as if it only showed one of them. () when its name says no more."""
+    return {_without(one.names[0], word) for word in (OVERLAID, REDUCED, PROJECTED) if word.search(one.names[0])} if len(one.names) == 1 else set()
+
+
+def joined_from(one: Seen) -> tuple[str, ...]:
+    """How the names of the tiles of a joined picture begin. () for any other one."""
+    return _without(one.title, STITCHED) if STITCHED.search(one.title) else ()
+
+
 def shown_in(one: Seen, other: Seen, alone: bool = False) -> str | None:
     """Why a picture is set aside for another one of its folder, or None: "tiles", "overlay", "reduced" or "projection". Two
     things have to be certain: that they belong together, by the whole of their names and not only the beginning, and that the
     other one holds what this one holds. ``alone``: whether the other one is all that there is beside it: then the folder says
     that they belong together."""
-    if one.home != other.home or one.of > 1 or other.of > 1 or {*one.names} & {*other.names}:
+    if one.home != other.home or one.of > 1 or other.of > 1 or one.marks & other.marks:
         return None
-    if STITCHED.search(other.title):
-        rest = begins(in_words(one.title), _without(other.title, STITCHED))
+    if start := joined_from(other):
+        rest = begins(in_words(one.title), start)
         if rest and all(map(TILE.fullmatch, rest)) and any(map(str.isdigit, rest)) and _holds(other, one) and _same_scale(one, other):
             if math.prod(one.shape) < math.prod(other.shape):
                 return "tiles"
     if len(one.names) != 1:
         return None
-    name, whole = one.names[0], {in_words(other.title), *map(in_words, other.names), *(map(_without_colour, other.names) if len(other.names) == 1 else ())}
+    name, whole = one.names[0], called(other)
 
     def belongs(word: re.Pattern[str]) -> bool:
         base = _without(name, word)
         return base in whole if base else alone
 
-    if one.samples == 3 and one.shape == other.shape and one.carries <= other.colours and ({*one.shows} & {*other.names} or OVERLAID.search(name) and belongs(OVERLAID)):
+    if one.samples == 3 and one.shape == other.shape and one.carries <= other.colours and ({*one.shows} & other.marks or OVERLAID.search(name) and belongs(OVERLAID)):
         return "overlay"
     if REDUCED.search(name) and all(small < large for small, large in zip(one.shape, other.shape, strict=True)) and belongs(REDUCED):
         return "reduced"

@@ -4,16 +4,19 @@ The screen announces the files, sends each of them, and starts the reading. A jo
 field as soon as it has it. Nothing is judged here and no answer is needed to go on: the type, the colours, the side and the
 number of files have no limit; the room on the disk is the only end.
 """
+import contextlib
 import errno
 import hashlib
 import json
 import os
 import shutil
 import time
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from cytellect_analysis.import_files import places
+from cytellect_analysis.import_sets import settled
 from cytellect_analysis.import_words import aside_reason, no_picture_words, problem_words
 from cytellect_analysis.reading_contracts import ChosenPath, ImportPlan, ReadingChoice
 from cytellect_analysis.region_contracts import Id
@@ -71,9 +74,13 @@ class ReceivedView(BaseModel):
 class ImportArrangement(BaseModel):
     """Which files are one field, and what is used of the pictures that were set aside. What is not given stays."""
     model_config = ConfigDict(extra="forbid")
-    plan: ImportPlan | None = Field(default=None, description="Instead of the plan that was sent")
+    version: Annotated[int, Field(ge=0)] = Field(description="`version` of the import as the window has it: another one may have changed it meanwhile")
+    plan: ImportPlan | None = Field(default=None, description="Instead of the plan that was sent, for the files that are announced by now. It speaks of "
+                                    "those that are no field yet, and of those of the fields in `change`: every other field stays as it is, whatever "
+                                    "the plan says of its files. It may complete a field with new files")
     use: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(
         default=None, description="The ids of all pictures that are used although they were set aside")
+    change: list[Id] = Field(default_factory=list, description="The fields whose files the plan puts together or takes apart")
 
 
 class ReadingChange(BaseModel):
@@ -86,8 +93,8 @@ class ReadingChange(BaseModel):
 
 ImportState = Literal["receiving", "queued", "reading", "done", "failed", "cancelled"]
 Aside = Literal["regions", "overview", "reduced", "tiles", "overlay", "snapshot", "projection", "computed", "repeats", "reference", "copy", "instead"]
-Nothing = Literal["not_an_image", "format_not_read_yet", "companions_missing", "part_of_another", "empty", "cut_off", "damaged", "failed", "memory",
-                  "time", "password", "archive", "reader_missing", "not_received", "disk_full"]
+Nothing = Literal["not_an_image", "format_not_read_yet", "companions_missing", "part_of_another", "empty", "cut_off", "damaged", "held", "failed", "memory",
+                  "time", "too_many_colours", "too_large", "password", "archive", "reader_missing", "not_received", "disk_full"]
 
 
 class ImportProgress(BaseModel):
@@ -125,9 +132,10 @@ class WithoutPicture(BaseModel):
     reason: str = Field(description="In words, for the screen")
     next: str | None = Field(description="What helps, in words; null where nothing is to be done")
     files: list[str]
+    numbers: list[int] = Field(description="The files of the import that they are, to take one out or to choose it again. A file in a ZIP has the number of that")
     needs: list[str] = Field(default_factory=list, description="Names of the files or folders that belong to them and were not chosen")
-    kept: bool = Field(default=False, description="An image of them is there all the same: from an earlier reading, or read in another way "
-                                                  "than the one that was chosen")
+    kept: bool = Field(default=False, description="An image of them is there all the same: from an earlier reading, read in another way than the one "
+                                                  "that was chosen, or without the planes that could not be read now (`held`)")
 
 
 class ImportProblem(BaseModel):
@@ -142,6 +150,7 @@ class ImportView(BaseModel):
     client_import_id: str
     created: float
     state: ImportState
+    version: int = Field(description="Counts the changes of the plan and of the pictures that are used. Whoever changes them says which one it has seen")
     job_id: str | None = Field(description="The job that reads it, for cancelling")
     piece_bytes: int = Field(default=PIECE_BYTES, description="The most that one request carries of a file")
     progress: ImportProgress
@@ -165,8 +174,32 @@ def arriving_file(store, record, number: int) -> Path:
     return import_folder(store, record["workspace_id"], record["id"], "arriving", str(number))
 
 
+def arrived_files(store, record) -> dict[int, tuple[int, bool]]:
+    """How much is there of each file of an import, and whether it lies at its place, by the numbers of the files. The folder is gone
+    through once: to ask for thousands of files one by one takes long."""
+    home, found = import_folder(store, record["workspace_id"], record["id"]), dict[int, tuple[int, bool]]()
+    numbers = {file["place"].casefold(): number for number, file in enumerate(record["files"])}
+
+    def below(folder: Path, name: str = "") -> Iterator[tuple[str, int]]:
+        with contextlib.suppress(FileNotFoundError), os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    yield from below(folder / entry.name, f"{name}{entry.name}/")
+                else:
+                    with contextlib.suppress(FileNotFoundError):  # it has just gone to its place
+                        yield f"{name}{entry.name}", entry.stat().st_size
+
+    for name, size in below(home / "files"):
+        if (number := numbers.get(name.casefold())) is not None:
+            found[number] = size, True
+    for name, size in below(home / "arriving"):  # a new copy of a file that is there counts from its beginning
+        found[int(name)] = size, False
+    return found
+
+
 def received(store, record, number: int) -> int:
-    for path in (import_file(store, record, number), arriving_file(store, record, number)):
+    """How much of a file is there. A new copy of one that gave nothing counts from its beginning."""
+    for path in (arriving_file(store, record, number), import_file(store, record, number)):
         try:
             return path.stat().st_size
         except (FileNotFoundError, NotADirectoryError):
@@ -211,31 +244,41 @@ def forgotten(folder: Path) -> None:
 
 
 # What the researcher can do something about comes first.
-REASONS = ("companions_missing", "part_of_another", "not_received", "cut_off", "empty", "damaged", "failed", "memory", "time", "disk_full", "password",
-           "archive", "reader_missing", "format_not_read_yet", "not_an_image")
+REASONS = ("companions_missing", "part_of_another", "not_received", "cut_off", "empty", "damaged", "held", "failed", "memory", "time", "disk_full",
+           "too_many_colours", "too_large", "password", "archive", "reader_missing", "format_not_read_yet", "not_an_image")
+# Reasons for which another copy of the same file may help.
+OF_THE_COPY = frozenset({"cut_off", "damaged", "held", "failed", "time"})
 
 
-def without_picture(found) -> list[dict[str, Any]]:
-    """Files that gave no picture, one entry for each reason."""
-    groups: dict[tuple, dict[str, Any]] = {}
+def without_picture(found, out=frozenset()) -> list[dict[str, Any]]:
+    """Files that gave no picture, one entry for each reason. ``out``: files that were taken out since."""
+    groups: dict[tuple, list[dict[str, Any]]] = {}
     for one in found.get("without", []):
-        size = one.get("bytes") if (one.get("bytes") or 1000) < 1000 else None
-        kept, chosen = bool(one.get("kept")), bool(one.get("chosen"))
-        entry = groups.setdefault((one["why"], one.get("form"), tuple(one.get("needs", ())), size, kept, chosen),
-                                  {"why": one["why"], "files": [], "needs": one.get("needs", []), "kept": kept})
-        entry["files"].append(one["path"])
-    for (why, form, needs, size, kept, chosen), entry in groups.items():
-        entry["reason"], entry["next"] = no_picture_words(why, names=entry["files"], needs=needs, form=form, size=size, kept=kept, chosen=chosen)
-    return sorted(groups.values(), key=lambda entry: REASONS.index(entry["why"]))
+        if not (one["numbers"] and out.issuperset(one["numbers"])):
+            size = one.get("bytes") if (one.get("bytes") or 1000) < 1000 else None
+            groups.setdefault((one["why"], one.get("form"), tuple(one.get("needs", ())), size, bool(one.get("kept")), bool(one.get("chosen")), one.get("count"),
+                               one.get("bytes_needed")), []).append(one)
+    listed = []
+    for (why, form, needs, size, kept, chosen, count, needed), alike in groups.items():
+        names, free = [one["path"] for one in alike], min(one.get("bytes_free", 0) for one in alike)
+        reason, helps = no_picture_words(why, names=names, needs=needs, form=form, size=size, kept=kept, chosen=chosen, count=count,
+                                         pixels=max(one.get("size", ()) for one in alike), needed=needed, free=free)
+        listed.append({"why": why, "reason": reason, "next": helps, "files": names, "needs": [*needs], "kept": kept,
+                       "numbers": sorted({number for one in alike for number in one["numbers"]})})
+    return sorted(listed, key=lambda entry: REASONS.index(entry["why"]))
 
 
-def ask_for_reading(conn, wid: str, iid: str) -> None:
-    """Queue the reading of an import. While one runs it is only noted: that one goes on with what was asked meanwhile."""
+def ask_for_reading(conn, wid: str, iid: str, again: bool = False) -> None:
+    """Queue the reading of an import. While one runs it is only noted: that one goes on with what was asked meanwhile. ``again``:
+    what failed before is tried once more, too. The researcher asks for that, and no step that is about other images."""
     conn.execute(update(imports).where(imports.c.id == iid).values(revised=imports.c.revised + 1))
-    waiting = select(jobs.c.id).where(jobs.c.revision_id == iid, jobs.c.kind == "import", jobs.c.state.in_(["queued", "running"]))
-    if conn.execute(waiting).first() is None:
-        conn.execute(jobs.insert().values(id=uid(), workspace_id=wid, revision_id=iid, kind="import", state="queued", payload={},
+    waiting = conn.execute(select(jobs.c.id, jobs.c.payload).where(
+        jobs.c.revision_id == iid, jobs.c.kind == "import", jobs.c.state.in_(["queued", "running"])).order_by(jobs.c.created, jobs.c.id)).first()
+    if waiting is None:
+        conn.execute(jobs.insert().values(id=uid(), workspace_id=wid, revision_id=iid, kind="import", state="queued", payload={"again": int(again)},
                                           created=time.time(), attempts=0))
+    elif again:
+        conn.execute(update(jobs).where(jobs.c.id == waiting.id).values(payload={**(waiting.payload or {}), "again": (waiting.payload or {}).get("again", 0) + 1}))
 
 
 def import_view(conn, record, fields_from: int = 0) -> dict[str, Any]:
@@ -244,65 +287,71 @@ def import_view(conn, record, fields_from: int = 0) -> dict[str, Any]:
     job = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.error).where(jobs.c.revision_id == iid, jobs.c.kind == "import")
                        .order_by(jobs.c.created.desc(), jobs.c.id)).first()
     states: dict[str, ImportState] = {"queued": "queued", "running": "reading", "succeeded": "done", "failed": "failed", "cancelled": "cancelled"}
-    reading = fields.c.image_info["reading"]
-    live = conn.execute(select(fields.c.id, fields.c.display_name, reading["form"].as_string().label("form"),
-                               reading["sources"][0]["path"].as_string().label("path"))
+    live = conn.execute(select(fields.c.id, fields.c.display_name, fields.c.import_form, fields.c.import_path)
                         .where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).all()
     after = {row.id: row.replaced_by for row in conn.execute(
-        select(replaced_fields.c.id, replaced_fields.c.replaced_by).where(replaced_fields.c.import_id == iid)
+        select(replaced_fields.c.id, replaced_fields.c.replaced_by).where(replaced_fields.c.workspace_id == record["workspace_id"])
         .order_by(replaced_fields.c.position, replaced_fields.c.id))}
     replaces: dict[str | None, list[str]] = {}
     for old, new in after.items():
         while new in after:
             new = after[new]
         replaces.setdefault(new, []).append(old)
-    progress, found, used = record["progress"], record["found"], set(record["choices"].get("use", []))
+    progress, found = record["progress"], record["found"]
+    used, out = set(record["choices"].get("use", [])), set(record["choices"].get("out", []))
     return {
         "id": iid, "client_import_id": record["client_import_id"], "created": record["created"], "job_id": job.id if job else None,
-        "state": "receiving" if record["receiving"] or job is None else states[job.state],
+        "state": "receiving" if record["receiving"] or job is None else states[job.state], "version": record["version"],
         "progress": {"read": 0, **progress, "fields": len(live)},
-        "fields": [{"field_id": row.id, "name": row.display_name, "path": row.path, "form": row.form, "replaces": replaces.get(row.id, [])}
+        "fields": [{"field_id": row.id, "name": row.display_name, "path": row.import_path, "form": row.import_form, "replaces": replaces.get(row.id, [])}
                    for row in live[fields_from:]],
         "aside": [{**one, "reason": aside_reason(one["why"], one.get("of"), one.get("count", 1)), "used": one["id"] in used}
-                  for one in found.get("aside", [])],
-        "without_picture": without_picture(found),
+                  for one in found.get("aside", []) if not out.issuperset(one["numbers"])],
+        "without_picture": without_picture(found, out),
         "problem": (dict(zip(("code", "reason", "next"), (job.error, *problem_words(job.error)), strict=True))
                     if job is not None and job.state == "failed" else None),
     }
 
 
 # Everything but what can be long: the list of files, the plan, and what was seen in the files.
-LIGHT = [column for column in imports.c if column.name not in ("files", "plan", "seen")]
+LIGHT = [column for column in imports.c if column.name not in ("files", "plan", "seen", "storage")]
+
+
+def announced(files: Sequence[ImportFile], before: Sequence[Mapping[str, Any]] = (), out: Collection[int] = (), missed: Iterable[Sequence[str]] = ()) -> list[dict[str, Any]]:
+    """The files as an import lists them, each with its place, which it keeps. ``before``: those that are listed already, some of them
+    taken ``out``: their places are free again. ``missed``: names that a file looks for in a folder, and does not find."""
+    there = [(file["path"], file["place"]) for number, file in enumerate(before) if number not in out]
+    free = {before[number]["place"].casefold(): before[number].get("copy", 0) + 1 for number in sorted(out)}
+    found = places([file.path for file in files], there, [(home, name) for home, name in missed])
+    return [{**file.model_dump(), "place": place, **({"copy": copy} if (copy := free.get(place.casefold())) else {})} for file, place in zip(files, found, strict=True)]
 
 
 def register_import_routes(api, store, settings, owner, workspace, touch):
     Owner = Annotated[str, Depends(owner)]
-    lists: dict[tuple[str, str], list[dict]] = {}  # the files of the imports that arrive now: every piece asks for one of them
+    lists: dict[tuple[str, str], dict[str, Any]] = {}  # the imports whose files arrive now: every piece asks for one of them
 
-    def light(conn, wid, iid):
-        record = conn.execute(select(*LIGHT).where(imports.c.id == iid, imports.c.workspace_id == wid)).mappings().first()
+    def one_import(conn, wid, iid, *columns):
+        record = conn.execute(select(*columns).where(imports.c.id == iid, imports.c.workspace_id == wid)).mappings().first()
         if record is None:
             raise HTTPException(404, "import_not_found")
         return record
+
+    def light(conn, wid, iid):
+        return one_import(conn, wid, iid, *LIGHT)
 
     def answer(wid, iid, fields_from=0):
         with store.read() as conn:
             return import_view(conn, light(conn, wid, iid), fields_from)
 
     def listed(wid, iid):
-        record = store.one(imports, id=iid, workspace_id=wid)
-        if record is None:
-            raise HTTPException(404, "import_not_found")
-        return {"id": iid, "workspace_id": wid, "files": record["files"]}
+        with store.read() as conn:
+            record = one_import(conn, wid, iid, imports.c.files, imports.c.choices)
+        return {"id": iid, "workspace_id": wid, "files": record["files"], "out": set(record["choices"].get("out", []))}
 
-    def announced(files, before=(), round_=0):
-        """``round_``: how many readings there were before these files came. What was there before keeps its place (rule 2)."""
-        found = places([file.path for file in files], [(file["path"], file["place"]) for file in before])
-        return [{**file.model_dump(), "place": place, "round": round_} for file, place in zip(files, found, strict=True)]
-
-    def file_view(store, record, number):
-        file = record["files"][number]
-        return {"number": number, "path": file["path"], "bytes": file["bytes"], "modified": file["modified"], "received": received(store, record, number)}
+    def file_views(record, numbers):
+        there = arrived_files(store, record)
+        return [{"number": number, **{name: record["files"][number][name] for name in ("path", "bytes", "modified")}, "received": there.get(number, (0, False))[0]}
+                for number in numbers]
 
     def require_room(needed: int) -> None:
         if shutil.disk_usage(store.root).free - needed < RESERVE_BYTES:
@@ -333,7 +382,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         while import_folder(store, wid, iid).exists():
             iid = uid()
         folder = import_folder(store, wid, iid)
-        files = announced(body.files)
+        files, plan = announced(body.files), settled(asked["plan"], dict(enumerate(file.path for file in body.files)))
         for part in ("files", "arriving"):
             (folder / part).mkdir(parents=True)
         keep = False
@@ -346,8 +395,8 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 if any(info.get("kind") != "region-2d" for info in conn.execute(select(fields.c.image_info).where(fields.c.workspace_id == wid)).scalars()):
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(imports.insert().values(
-                    id=iid, workspace_id=wid, client_import_id=body.client_import_id, fingerprint=fingerprint, created=time.time(),
-                    files=files, plan=asked["plan"], choices={}, receiving=True, revised=0, progress={"files": len(files), "bytes": total}, found={}, seen={}))
+                    id=iid, workspace_id=wid, client_import_id=body.client_import_id, fingerprint=fingerprint, created=time.time(), files=files, plan=plan,
+                    choices={}, receiving=True, revised=0, listed=0, version=0, progress={"files": len(files), "bytes": total}, found={}, seen={}))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes + total))
                 result = import_view(conn, light(conn, wid, iid))
             keep = True
@@ -377,38 +426,84 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         """How much of each file has arrived, to go on after a break."""
         workspace(wid, who)
         record = listed(wid, iid)
-        return [file_view(store, record, number) for number in range(len(record["files"]))]
+        return file_views(record, [number for number in range(len(record["files"])) if number not in record["out"]])
 
     @api.post("/v1/workspaces/{wid}/imports/{iid}/files", status_code=202, response_model=list[ImportFileView])
     def add_import_files(wid: str, iid: str, body: MoreFiles, who: Owner):
         """Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes
-        and time of change) keeps its number; one without a time of change is always another file. Answers the asked files in
-        their order; start the reading again when they have been sent."""
+        and time of change) keeps its number; one without a time of change is always another file. One that gave no picture is
+        taken once more: it has its number, and 0 bytes of it have arrived. Answers the asked files in their order; start the reading
+        again when they have been sent."""
         workspace(wid, who)
-        require_room(sum(file.bytes for file in body.files))
-        with store.transaction() as conn:
-            touch(conn, wid)
-            record = conn.execute(select(imports).where(imports.c.id == iid, imports.c.workspace_id == wid)).mappings().first()
-            if record is None:
-                raise HTTPException(404, "import_not_found")
-            files = list(record["files"])
-            known = {(file["path"], file["bytes"], file["modified"]): number for number, file in enumerate(files) if file["modified"] is not None}
-            asked, new = list[int](), list[ImportFile]()
+        while True:  # another window may change the list while the names are placed
+            with store.read() as conn:
+                record = one_import(conn, wid, iid, imports.c.files, imports.c.listed, imports.c.choices, imports.c.found)
+            files, out = [*record["files"]], set(record["choices"].get("out", []))
+            nothing = {number for one in record["found"].get("without", []) if one["why"] in OF_THE_COPY for number in one["numbers"]}
+            known = {(file["path"], file["bytes"], file["modified"]): number for number, file in enumerate(files)
+                     if file["modified"] is not None and number not in out}
+            whole = {number for number, (_, there) in arrived_files(store, {"id": iid, "workspace_id": wid, "files": files}).items() if there} if nothing else set()
+            asked, new, again = list[int](), list[ImportFile](), dict[int, dict[str, Any]]()
             for file in body.files:
                 number = known.get((file.path, file.bytes, file.modified), len(files) + len(new))
                 if number == len(files) + len(new):
                     new.append(file)
                     if file.modified is not None:
                         known[file.path, file.bytes, file.modified] = number
+                elif number < len(files) and number in nothing & whole:  # else another copy of it is on its way
+                    again[number] = {**files[number], "copy": files[number].get("copy", 0) + 1}
                 asked.append(number)
-            files += announced(new, files, record["found"].get("round", -1) + 1)
-            if new:
-                more = sum(file.bytes for file in new)
-                progress = {**record["progress"], "files": len(files), "bytes": record["progress"]["bytes"] + more}
-                conn.execute(update(imports).where(imports.c.id == iid).values(files=files, receiving=True, progress=progress))
-                conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes + more))
+            for number, other in again.items():
+                files[number] = other
+            files += announced(new, files, out, record["found"].get("missed", ()))
+            more = sum(file.bytes for file in new)
+            require_room(more + sum(file["bytes"] for file in again.values()))
+            with store.transaction() as conn:
+                touch(conn, wid)
+                now = one_import(conn, wid, iid, imports.c.listed, imports.c.progress)
+                if now["listed"] != record["listed"]:
+                    continue
+                if new or again:
+                    progress = {**now["progress"], "files": now["progress"]["files"] + len(new), "bytes": now["progress"]["bytes"] + more}
+                    conn.execute(update(imports).where(imports.c.id == iid).values(files=files, listed=now["listed"] + 1, receiving=True, progress=progress))
+                    conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes + more))
+            break
+        lists.pop((wid, iid), None)
         changed = {"id": iid, "workspace_id": wid, "files": files}
-        return [file_view(store, changed, number) for number in asked]
+        for number in {*again, *range(len(files) - len(new), len(files))}:
+            if files[number].get("copy") and files[number]["bytes"]:  # another copy lies at its place until this one is there whole
+                arriving_file(store, changed, number).write_bytes(b"")
+        return file_views(changed, asked)
+
+    @api.delete("/v1/workspaces/{wid}/imports/{iid}/files/{number}", response_model=ImportView)
+    def take_out_file(wid: str, iid: str, number: int, who: Owner):
+        """Take a file out of an import: one that is too large, or that nobody can read. The others stay as they are, and keep their
+        numbers. A reading that has it open goes on with the others."""
+        workspace(wid, who)
+        with store.read() as conn:
+            record = one_import(conn, wid, iid, imports.c.files, imports.c.choices, imports.c.seen)
+            images = conn.execute(select(fields.c.import_key, fields.c.made_of).where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).mappings().all()
+        if not 0 <= number < len(record["files"]) or number in record["choices"].get("out", []):
+            raise HTTPException(404, "import_file_not_found")
+        file = record["files"][number]
+        if is_used(file["place"], record["seen"], images):
+            raise HTTPException(409, "import_file_has_fields")
+        with store.transaction() as conn:
+            touch(conn, wid)
+            now = one_import(conn, wid, iid, imports.c.choices, imports.c.progress, imports.c.listed)
+            out = {*now["choices"].get("out", []), number}
+            if len(out) > len(now["choices"].get("out", [])):
+                progress = {**now["progress"], "files": now["progress"]["files"] - 1, "bytes": now["progress"]["bytes"] - file["bytes"]}
+                conn.execute(update(imports).where(imports.c.id == iid).values(
+                    choices={**now["choices"], "out": sorted(out)}, listed=now["listed"] + 1, progress={**progress, "read": min(progress.get("read", 0), progress["files"])}))
+                conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - file["bytes"]))
+            result = import_view(conn, light(conn, wid, iid))
+        lists.pop((wid, iid), None)
+        there = {"id": iid, "workspace_id": wid, "files": record["files"]}
+        for path in (arriving_file(store, there, number), import_file(store, there, number)):
+            with contextlib.suppress(OSError):  # it is open now (Windows): it is not listed any more, and goes with the import
+                path.unlink(missing_ok=True)
+        return result
 
     @api.put("/v1/workspaces/{wid}/imports/{iid}/files/{number}", response_model=ReceivedView, openapi_extra={"requestBody": {
         "required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
@@ -418,15 +513,14 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
 
         def place():
             workspace(wid, who)
-            files = lists.get((wid, iid), [])
-            if not 0 <= number < len(files):
+            record = lists.get((wid, iid))
+            if record is None or number >= len(record["files"]):
                 if len(lists) > 15:
                     lists.clear()
-                files = lists[wid, iid] = listed(wid, iid)["files"]
-            if not 0 <= number < len(files):
+                record = lists[wid, iid] = listed(wid, iid)
+            if not 0 <= number < len(record["files"]) or number in record["out"]:
                 raise HTTPException(404, "import_file_not_found")
-            record = {"id": iid, "workspace_id": wid, "files": files}
-            return record, files[number]["bytes"], received(store, record, number)
+            return record, record["files"][number]["bytes"], received(store, record, number)
 
         record, size, here = await run_in_threadpool(place)
         if offset > here:
@@ -434,10 +528,10 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
 
         def write(content: bytearray, at: int) -> None:
             """Two windows may send the same file: they write the same bytes, and the one that is first at the end is done with it."""
-            if not content and size or import_file(store, record, number).is_file():
+            path = arriving_file(store, record, number)
+            if not content and at < size or not path.exists() and import_file(store, record, number).is_file():
                 return
             require_room(len(content))
-            path = arriving_file(store, record, number)
             try:
                 with open(path, "r+b", opener=lambda name, flags: os.open(name, flags | (0 if at else os.O_CREAT), 0o644)) as stream:
                     stream.seek(at)
@@ -471,13 +565,13 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
     @api.post("/v1/workspaces/{wid}/imports/{iid}/start", status_code=202, response_model=ImportView)
     def start_import(wid: str, iid: str, who: Owner):
         """Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting
-        again reads what is new and keeps what was read."""
+        again reads what is new, tries again what failed, and keeps what was read."""
         workspace(wid, who)
         with store.transaction() as conn:
             touch(conn, wid)
             light(conn, wid, iid)
             conn.execute(update(imports).where(imports.c.id == iid).values(receiving=False))
-            ask_for_reading(conn, wid, iid)
+            ask_for_reading(conn, wid, iid, again=True)
             result = import_view(conn, light(conn, wid, iid))
         lists.pop((wid, iid), None)
         return result
@@ -485,18 +579,38 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
     @api.put("/v1/workspaces/{wid}/imports/{iid}/arrangement", status_code=202, response_model=ImportView)
     def change_arrangement(wid: str, iid: str, body: ImportArrangement, who: Owner):
         """Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when
-        the new ones are there; results that were saved with them stay."""
+        the new ones are there, all in one step; results that were saved with them stay. A field that is wanted again is the same
+        one, with all that was said of it. 409 `import_arrangement_changed` when the import has another `version` by now."""
         workspace(wid, who)
+        with store.read() as conn:
+            record = one_import(conn, wid, iid, *LIGHT, imports.c.files, imports.c.plan)
+            images = conn.execute(select(fields.c.id, fields.c.made_of).where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).mappings().all()
+        choices, aside = record["choices"], {one["id"]: one for one in record["found"].get("aside", [])}
+        if set(body.change) - {row["id"] for row in images}:
+            raise HTTPException(404, "field_not_found")
+        out, used = set(choices.get("out", [])), set(choices.get("use", []))
+        plan = record["plan"] if body.plan is None else settled(
+            body.plan.model_dump(mode="json"), {number: file["path"] for number, file in enumerate(record["files"]) if number not in out})
+        use = used if body.use is None else set(body.use)
+        if use - used - aside.keys():
+            raise HTTPException(404, "import_aside_not_found")
+
+        def made_of(keys: Iterable[str]) -> set[str]:
+            """The fields that are made of these pictures."""
+            parts = {(mark, at) for key in keys if key in aside for mark, at in aside[key]["parts"]}
+            return {row["id"] for row in images if parts.issuperset((mark, at) for mark, at in row["made_of"]["parts"])} if parts else set()
+
+        asked = {"change": sorted({*choices.get("change", []), *body.change} & {row["id"] for row in images}), "use": sorted(use),
+                 "back": sorted({*choices.get("back", []), *made_of(used - use)} - made_of(use - used))}
+        wanted = {**{name: value for name, value in choices.items() if name not in asked}, **{name: value for name, value in asked.items() if value}}
         with store.transaction() as conn:
             touch(conn, wid)
-            record = light(conn, wid, iid)
-            changed: dict[str, Any] = {} if body.plan is None else {"plan": body.plan.model_dump(mode="json")}
-            if body.use is not None:
-                if set(body.use) - {one["id"] for one in record["found"].get("aside", [])}:
-                    raise HTTPException(404, "import_aside_not_found")
-                changed["choices"] = {**record["choices"], "use": sorted(set(body.use))}
-            if changed:
-                conn.execute(update(imports).where(imports.c.id == iid).values(**changed))
+            now = one_import(conn, wid, iid, imports.c.version, imports.c.listed, imports.c.choices)
+            if now["version"] != body.version or now["version"] != record["version"]:
+                raise HTTPException(409, "import_arrangement_changed")
+            if (plan, wanted) != (record["plan"], choices):
+                wanted = {**wanted, **{name: now["choices"][name] for name in ("out", "fields") if name in now["choices"]}}
+                conn.execute(update(imports).where(imports.c.id == iid).values(plan=plan, choices=wanted, version=now["version"] + 1))
                 ask_for_reading(conn, wid, iid)
             return import_view(conn, light(conn, wid, iid))
 
@@ -505,30 +619,35 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         """Read fields in another way. New fields take the place of the old ones when all of them are read; until then, and in
         the results that were saved with them, the old ones stay. Answers the imports that are read again."""
         workspace(wid, who)
+        choice = None if body.reading is None else body.reading.model_dump(mode="json", exclude_none=True)
         with store.transaction() as conn:
             touch(conn, wid)
-            rows = conn.execute(select(fields).where(fields.c.workspace_id == wid).order_by(*FIELD_ORDER)).mappings().all()
-            forms = {row["id"]: row["image_info"]["reading"]["form"] for row in rows if row["import_id"] is not None}
-            if body.field_id not in {row["id"] for row in rows}:
+
+            def alike(table):
+                """The fields of the form that is asked for, or the one field."""
+                own = table.c.import_form == row.import_form if body.scope == "form" else table.c.id == body.field_id
+                return conn.execute(select(table.c.import_id, table.c.import_key).where(table.c.workspace_id == wid, table.c.import_id.is_not(None), own)
+                                    .order_by(table.c.position, table.c.id)).mappings().all()
+
+            row = conn.execute(select(fields.c.import_id, fields.c.import_form).where(fields.c.workspace_id == wid, fields.c.id == body.field_id)).first()
+            if row is None:
                 raise HTTPException(404, "field_not_found")
-            if body.field_id not in forms:
+            if row.import_id is None:
                 raise HTTPException(409, "field_was_not_imported")
-            form = forms[body.field_id]
-            choice = None if body.reading is None else body.reading.model_dump(mode="json", exclude_none=True)
-            alike = [row for row in rows if forms.get(row["id"]) == form and (body.scope == "form" or row["id"] == body.field_id)]
             if body.scope == "form":
                 saved = conn.execute(select(workspaces.c.readings).where(workspaces.c.id == wid)).scalar_one() or {}
-                readings = {name: value for name, value in saved.items() if name != form} | ({} if choice is None else {form: choice})
+                readings = {name: value for name, value in saved.items() if name != row.import_form} | ({} if choice is None else {row.import_form: choice})
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(readings=readings))
-            asked = sorted({row["import_id"] for row in alike})
+            now = alike(fields)
+            # One way for the form: what was chosen for a single field of it before gives way, also for one that may come back.
+            named = {(one["import_id"], picture_key(one)) for one in (*now, *(alike(replaced_fields) if body.scope == "form" else ()))}
+            asked = sorted({one["import_id"] for one in now})
             for iid in asked:
-                record = light(conn, wid, iid)
-                # One way for the form: what was chosen for a single field of it before gives way.
-                own = {name: value for name, value in record["choices"].get("fields", {}).items()
-                       if name not in {picture_key(row) for row in alike if row["import_id"] == iid}}
+                choices = one_import(conn, wid, iid, imports.c.choices)["choices"]
+                own = {name: value for name, value in choices.get("fields", {}).items() if (iid, name) not in named}
                 if body.scope == "field" and choice is not None:
-                    own[picture_key(alike[0])] = choice
-                conn.execute(update(imports).where(imports.c.id == iid).values(choices={**record["choices"], "fields": own}))
+                    own[picture_key(now[0])] = choice
+                conn.execute(update(imports).where(imports.c.id == iid).values(choices={**choices, "fields": own}))
                 ask_for_reading(conn, wid, iid)
             return [import_view(conn, light(conn, wid, iid)) for iid in asked]
 
@@ -553,3 +672,16 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
 def picture_key(row) -> str:
     """Which picture of its import a field is, however it was read."""
     return row["import_key"].partition(":")[2]
+
+
+def is_used(place: str, seen: Mapping[str, Any], images: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether an image was made of a file, or of what was packed in it, or was read with it."""
+    def is_it(mark: str) -> bool:
+        return mark == place or mark.startswith(f"{place}/")
+
+    images = [*images]
+    if any(is_it(mark) for image in images for mark, _ in image["made_of"]["parts"]):
+        return True
+    keys = {picture_key(image) for image in images}
+    return any(any(map(is_it, record["files"])) and not any(is_it(entry["mark"]) for entry in record["none"])
+               and any(picture["key"] in keys for picture in record.get("pictures", ())) for record in seen.values())

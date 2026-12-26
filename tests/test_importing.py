@@ -13,8 +13,9 @@ import pytest
 import tifffile
 from cytellect_analysis import importing
 from cytellect_analysis.colour_identity import KnownColours
+from cytellect_analysis.import_images import Images
 from cytellect_analysis.import_planes import hue_of, positions, put_together, type_of_sum
-from cytellect_analysis.import_sets import File, arranged, look, stem
+from cytellect_analysis.import_sets import File, arranged, look, settled, stem
 from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
 from cytellect_analysis.importing import Reading, common_name, main, named
 from cytellect_analysis.open_images import Channel, OutOfRoom, Picture
@@ -45,15 +46,20 @@ class Import:
         shutil.rmtree(self.folder, ignore_errors=True)
         for name in ("out", "scratch"):
             (self.folder / name).mkdir(parents=True)
-        files = [File(path.relative_to(root).as_posix(), path, path.stat().st_size) for path in sorted(root.rglob("*")) if path.is_file()]
+        files = [File(path.relative_to(root).as_posix(), path, path.stat().st_size, number=number)
+                 for number, path in enumerate(sorted(path for path in root.rglob("*") if path.is_file()))]
         self.events, self.count = [], len(files)
         self.known = more.pop("known", None) or KnownColours()
+        images = Images(more.pop("rows", ()), more.pop("others", ()), frozenset(more.pop("use", ())))
         Reading("import-1", files, self.folder / "out", self.folder / "scratch", lambda event: self.events.append(json.loads(json.dumps(event))),
-                ImportPlan.model_validate(plan or {}), known=self.known, within=root, **{"strict": True, **more}).run()
-        self.fields = {event["field"]["name"]: {**event["field"], "form": event["field"]["image_info"]["reading"]["form"]} for event in self.events if "field" in event}
-        self.aside = [one for event in self.events for one in (*event.get("aside", ()), *filter(None, [event.get("more")]))]
-        self.without = {one["path"]: one["why"] for event in self.events for one in event.get("without", ())}
-        self.there = [one for event in self.events for one in event.get("fields", ())]  # all that are fields now, read or left as they were
+                settled(ImportPlan.model_validate(plan or {}).model_dump(mode="json"), {file.number: file.path for file in files}), images, known=self.known,
+                within=root, **{"strict": True, **more}).run()
+        self.fields = {event["field"]["name"]: event["field"] for event in self.events if "field" in event}
+        end = next((event for event in self.events if "end" in event), {"sets": {}})
+        self.aside = [one for told in end["sets"].values() for one in told["aside"]]
+        self.without = {one["path"]: one["why"] for told in (*self.events, *end["sets"].values()) for one in told.get("without", ())}
+        self.there = [one for told in end["sets"].values() for one in told["fields"]]  # all that are images now, read or left as they were
+        self.gone = {one["id"]: one["heirs"] for one in end.get("gone", ())}  # those that left, each with the ones that took its place
 
     def info(self, name=None) -> RegionImageInfo:
         return RegionImageInfo.model_validate(self.fields[name or next(iter(self.fields))]["image_info"])
@@ -70,7 +76,8 @@ class Import:
 def row(field) -> dict:
     """A field as the next reading hears of it."""
     reading = field["image_info"]["reading"]
-    return {"id": field["key"], "key": field["key"], "way": field["way"], "made_of": field["made_of"], "lacks": bool(reading.get("not_read")),
+    return {"id": field["key"], "name": field["name"], "way": field["way"], "made_of": field["made_of"], "asked": "", "new": False, "waits": False,
+            "lacks": sum(len(lost["planes"]) for lost in reading.get("not_read", ())), "passing": field["passing"],
             "colours": [[one["number"], one["channel_id"], one["matched"]] for one in reading["colours"]]}
 
 
@@ -451,7 +458,7 @@ def test_the_same_file_twice_is_one_field_also_from_another_import(root):
     shutil.copyfile(root / "a" / "x.tif", root / "b" / "y.tif")
     read = Import(root)
     assert list(read.fields) == ["x"] and [(one["path"], one["why"], one["of"]) for one in read.aside] == [("b/y.tif", "copy", "x")]
-    other = Import(root, others=[{"name": "Day 1 x", "content": read.fields["x"]["made_of"]["content"]}])
+    other = Import(root, others=[{"id": "of another import", "name": "Day 1 x", "content": read.fields["x"]["made_of"]["content"], "used": False}])
     assert not other.fields and [one["of"] for one in other.aside] == ["Day 1 x", "Day 1 x"]
 
 
@@ -590,7 +597,7 @@ def test_one_position_of_a_set_lacks_nothing_and_the_others_can_follow(root):
     (root.parent / "later.tif").rename(root / "s_p1.ome.tif")
     again = Import(root, **first.done)
     assert np.array_equal(again.array("dapi"), planes[1, 0]) and len(again.fields) == 1
-    assert [len(event["fields"]) for event in again.events if "fields" in event] == [2]
+    assert len(again.there) == 2 and not again.gone
 
 
 def test_a_file_whose_record_lies_in_another_one_says_so(root):
@@ -614,7 +621,9 @@ def test_a_colour_whose_file_is_missing_is_named_and_can_follow(root):
     assert reading_lines(first.info().reading.model_dump()) == ["ファイルから読めなかった面：GFP", "一緒に選ばれていないファイル：「f_C1.ome.tif」"]
     (root.parent / "later.tif").rename(root / "f_C1.ome.tif")
     again = Import(root, **first.done)
-    assert np.array_equal(again.array("gfp"), planes[0, 1]) and [field["key"] for field in again.fields.values()] == [field["key"] for field in first.fields.values()]
+    assert np.array_equal(again.array("gfp"), planes[0, 1])
+    # It holds all that the first one held, and takes its place.
+    assert again.gone == {field["key"]: [new["key"] for new in again.fields.values()] for field in first.fields.values()} and len(again.there) == 1
 
 
 # --- real files ---
@@ -679,7 +688,7 @@ def test_index_files_come_first_and_their_folders_with_them(root):
     for name in names:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"II*\0")
-    sets = arranged([File(name, root / name, 4, index=name.endswith(".oif")) for name in names])
+    sets = arranged([File(name, root / name, 4, index=name.endswith(".oif"), number=number) for number, name in enumerate(names)], {"fields": []}, {})
     assert [[file.path for file in one.files] for one in sets] == [names[1:4], ["b.tif"], ["Exp/other.tif"]]
 
 
@@ -687,9 +696,9 @@ def test_the_process_reads_one_import_and_ends(root):
     write_colours(root, ["a.tif"])
     for name in ("out", "scratch"):
         (root.parent / name).mkdir()
-    job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size, "mark": "a.tif", "round": 0}],
-           "out": str(root.parent / "out"), "scratch": str(root.parent / "scratch"), "within": str(root), "plan": None, "use": [], "forms": {}, "single": {}, "known": [],
-           "rows": [], "others": [], "seen": {}, "again": True, "coming": [], "later": [], "lost": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
+    job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size, "mark": "a.tif", "number": 0, "copy": 0}],
+           "out": str(root.parent / "out"), "scratch": str(root.parent / "scratch"), "within": str(root), "plan": {"fields": []}, "use": [], "forms": {}, "single": {}, "known": [],
+           "rows": [], "others": [], "former": [], "seen": {}, "again": "", "coming": {}, "later": [], "lost": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
     out = io.StringIO()
     main(io.StringIO(json.dumps(job) + "\n"), out)
     events = [json.loads(line) for line in out.getvalue().splitlines()]

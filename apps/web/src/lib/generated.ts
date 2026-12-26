@@ -1573,8 +1573,9 @@ export interface paths {
         /**
          * Add Import Files
          * @description Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes
-         *     and time of change) keeps its number; one without a time of change is always another file. Answers the asked files in
-         *     their order; start the reading again when they have been sent.
+         *     and time of change) keeps its number; one without a time of change is always another file. One that gave no picture is
+         *     taken once more: it has its number, and 0 bytes of it have arrived. Answers the asked files in their order; start the reading
+         *     again when they have been sent.
          */
         post: operations["add_import_files_v1_workspaces__wid__imports__iid__files_post"];
         delete?: never;
@@ -1598,7 +1599,12 @@ export interface paths {
          */
         put: operations["receive_file_v1_workspaces__wid__imports__iid__files__number__put"];
         post?: never;
-        delete?: never;
+        /**
+         * Take Out File
+         * @description Take a file out of an import: one that is too large, or that nobody can read. The others stay as they are, and keep their
+         *     numbers. A reading that has it open goes on with the others.
+         */
+        delete: operations["take_out_file_v1_workspaces__wid__imports__iid__files__number__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1616,7 +1622,7 @@ export interface paths {
         /**
          * Start Import
          * @description Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting
-         *     again reads what is new and keeps what was read.
+         *     again reads what is new, tries again what failed, and keeps what was read.
          */
         post: operations["start_import_v1_workspaces__wid__imports__iid__start_post"];
         delete?: never;
@@ -1636,7 +1642,8 @@ export interface paths {
         /**
          * Change Arrangement
          * @description Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when
-         *     the new ones are there; results that were saved with them stay.
+         *     the new ones are there, all in one step; results that were saved with them stay. A field that is wanted again is the same
+         *     one, with all that was said of it. 409 `import_arrangement_changed` when the import has another `version` by now.
          */
         put: operations["change_arrangement_v1_workspaces__wid__imports__iid__arrangement_put"];
         post?: never;
@@ -4248,13 +4255,23 @@ export interface components {
          * @description Which files are one field, and what is used of the pictures that were set aside. What is not given stays.
          */
         ImportArrangement: {
-            /** @description Instead of the plan that was sent */
+            /**
+             * Version
+             * @description `version` of the import as the window has it: another one may have changed it meanwhile
+             */
+            version: number;
+            /** @description Instead of the plan that was sent, for the files that are announced by now. It speaks of those that are no field yet, and of those of the fields in `change`: every other field stays as it is, whatever the plan says of its files. It may complete a field with new files */
             plan?: components["schemas"]["ImportPlan"] | null;
             /**
              * Use
              * @description The ids of all pictures that are used although they were set aside
              */
             use?: string[] | null;
+            /**
+             * Change
+             * @description The fields whose files the plan puts together or takes apart
+             */
+            change?: string[];
         };
         /** ImportFile */
         ImportFile: {
@@ -4354,6 +4371,11 @@ export interface components {
              * @enum {string}
              */
             state: "receiving" | "queued" | "reading" | "done" | "failed" | "cancelled";
+            /**
+             * Version
+             * @description Counts the changes of the plan and of the pictures that are used. Whoever changes them says which one it has seen
+             */
+            version: number;
             /**
              * Job Id
              * @description The job that reads it, for cancelling
@@ -8204,7 +8226,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "failed" | "memory" | "time" | "password" | "archive" | "reader_missing" | "not_received" | "disk_full";
+            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "held" | "failed" | "memory" | "time" | "too_many_colours" | "too_large" | "password" | "archive" | "reader_missing" | "not_received" | "disk_full";
             /**
              * Reason
              * @description In words, for the screen
@@ -8218,13 +8240,18 @@ export interface components {
             /** Files */
             files: string[];
             /**
+             * Numbers
+             * @description The files of the import that they are, to take one out or to choose it again. A file in a ZIP has the number of that
+             */
+            numbers: number[];
+            /**
              * Needs
              * @description Names of the files or folders that belong to them and were not chosen
              */
             needs?: string[];
             /**
              * Kept
-             * @description An image of them is there all the same: from an earlier reading, or read in another way than the one that was chosen
+             * @description An image of them is there all the same: from an earlier reading, read in another way than the one that was chosen, or without the planes that could not be read now (`held`)
              * @default false
              */
             kept: boolean;
@@ -12084,6 +12111,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReceivedView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_out_file_v1_workspaces__wid__imports__iid__files__number__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"];
                 };
             };
             /** @description Validation Error */

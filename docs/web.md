@@ -47,7 +47,8 @@ there says so (「別の解析へ取り込み中：3 / 12」).
 
 Each import has one state, which `imports.ts` alone changes, and what the service says of it wins over what the page believed.
 Another window shows what this one sends (「ほかの画面で取り込み中：3 / 12」) and offers nothing that would end it: windows of one
-browser tell each other by a Web Lock, and another computer is known by what arrives. A page that is opened again follows
+browser tell each other by a Web Lock, and another computer is known by what arrives. When two windows change the plan or the
+pictures that are used, the second is told by the `version` of the import, looks again, and adds its own change to the other one. A page that is opened again follows
 what the service still reads, asks for files that did not arrive whole, and looks for the nuclei of images that came while no page
 was open.
 
@@ -60,7 +61,9 @@ again (`components/workspace/imports/ImportReport.tsx`). A line belongs to files
 that comes later does not take it away, and no file is counted twice. It says why files gave no image and what helps, in the
 service's words where the service has looked at them, which pictures were set aside, with 「この画像も使う」 (or 「こちらを使う」 for one that
 takes the place of others which show the same), and which import stopped halfway, with 「続ける」. Files that are no images, and
-images that lack a stain which others of their import have, are named without being counted. When a choice gave no image at
+images that lack a stain which others of their import have, are named without being counted. 「取り込みから外す」 beside files that
+gave no image takes them out of the import, and the service deletes them; nothing is asked before, for the researcher's own files
+are not touched. Another copy that is chosen beside a broken file takes its place. When a choice gave no image at
 all, the column opens by itself, and in an empty workspace the start says it. 「この一覧を消す」 puts the list away, also for the next
 time, and forgets an import that gave no image with its files. What an earlier version could not read is listed there by
 name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A comparison that was saved with such rows still

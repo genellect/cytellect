@@ -822,9 +822,10 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const [setupTried,setSetupTried]=useState("");
   const setupWaits=!!setupKey&&setupTried!==setupKey;
   // Without a known stain name the researcher picks the image that shows nuclei; only its detection waits for it.
-  const undecided=demo||r.loading?undefined:undecidedNuclei(setupFields)[0];
-  const undecidedField=undecided&&fields.find(value=>value.id===undecided.fieldId);
-  const undecidedIds=new Set(undecided?.fieldIds);
+  // It is asked about the image that is selected, where that one needs an answer; else about the first that does.
+  const undecidedKinds=demo||r.loading?[]:undecidedNuclei(setupFields),selectedKind=undecidedKinds.find(({fieldIds})=>!!field&&fieldIds.includes(field.id)),undecided=selectedKind??undecidedKinds[0];
+  const undecidedField=selectedKind?field:undecided&&fields.find(value=>value.id===undecided.fieldId);
+  const undecidedIds=new Set(undecidedKinds.flatMap(({fieldIds})=>fieldIds));
   // What is on screen is read: the picker's images while it asks, else the fields shown.
   const readKey=undecidedField?JSON.stringify([undecidedField.id]):shownKey;
   useEffect(()=>{showFields(JSON.parse(readKey) as string[]);},[showFields,readKey]);
@@ -918,7 +919,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // Images stay with all that was said of their files; an import without any is forgotten with what was sent.
   function putListAway(){const next=putAway(imports.items,told,stains);setTold(next.told);saveTold(next.told);for(const key of next.forget)void act(()=>imports.forget(key));}
   const report=intakeAny?<ImportReport state={imports} told={told} stains={stains} open unread={r.unread} onForgetUnread={()=>void act(()=>r.forgetUnread())} onForget={key=>void act(()=>imports.forget(key))} onPutAway={putListAway}
-    onComplete={(key,chosen)=>void imports.complete(key,chosen)} onResume={key=>void imports.resume(key)} onUse={(key,pictures)=>void act(()=>imports.use(key,pictures))}/>:null;
+    onComplete={(key,chosen)=>void imports.complete(key,chosen)} onResume={key=>void imports.resume(key)} onUse={(key,pictures,used)=>void act(()=>imports.use(key,pictures,used))} onTakeOut={(key,numbers)=>void act(()=>imports.takeOut(key,numbers))}/>:null;
   // Stopped by the researcher: what did not come needs no explanation, and a request that waited for it stays unsent.
   function stopImports(){chosenLast.current=null;setHeld(null);void act(imports.cancel);}
   // The AI, and what came of the chosen files, lie beside every view; the settings belong to the image.

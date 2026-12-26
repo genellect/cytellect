@@ -41,7 +41,7 @@ export function importService(find: (path: string, content: string) => Found = (
     /** How many files are read before the reading waits; the test lets the others through. */
     until: Infinity,
     /** What was sent whole, by name. */
-    sent: () => core.imports().flatMap(({files}) => files.filter(({bytes, content}) => bytes === content.length).map(({path}) => path)),
+    sent: () => core.imports().flatMap(({files}) => files.filter(({bytes, content, out}) => !out && bytes === content.length).map(({path}) => path)),
     imports: () => core.imports().map(({id}) => core.view(id)),
     /** The bodies of the changes that were asked for. */
     changes: [] as Array<{path: string; body: Record<string, unknown>}>,
