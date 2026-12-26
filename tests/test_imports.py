@@ -294,6 +294,9 @@ def test_folders_of_one_name_keep_their_sets_apart():
     assert places(["a.tif", "b.tif"], [("a.tif", "a.tif"), ("a.tif", "~2/a.tif")]) == ["~3/a.tif", "~3/b.tif"]
 
 
+OF_THE_DATABASE = clean.__code__.co_filename, clean.__name__
+
+
 class Steps:
     """Counts the lines of our own code that are run: how much work something is, on a computer of any speed."""
     TOOL = 4
@@ -307,7 +310,7 @@ class Steps:
         return self
 
     def _line(self, code, _line):
-        if "cytellect_" not in code.co_filename or code is clean.__code__:  # how PostgreSQL writes a document: for SQLite a library does it
+        if "cytellect_" not in code.co_filename or (code.co_filename, code.co_qualname.partition(".")[0]) == OF_THE_DATABASE:  # how PostgreSQL writes a document: for SQLite a library does it
             return sys.monitoring.DISABLE
         self.count += 1
 
