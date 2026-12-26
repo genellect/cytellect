@@ -45,6 +45,7 @@ from cytellect_analysis.region_contracts import (
 )
 from cytellect_analysis.region_metadata import region_metadata_child_config
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
 from sqlalchemy import func, select, update
@@ -535,10 +536,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             masks = {"regions": outlines_of(result_file(store, rev, field_id, "labels.npy")),
                      "metadata": report.get("field_masks", {}).get(field_id)}
         config = rev["config"]
-        return {"report": json.loads(typed.model_dump_json()), "masks": masks,
-                "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
-                           "backgrounds": config.get("backgrounds", {}),
-                           "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}}
+        # Plain values already: looking through every number once more takes half of the time for an image of 900 nuclei.
+        return JSONResponse({"report": json.loads(typed.model_dump_json()), "masks": masks,
+                             "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
+                                        "backgrounds": config.get("backgrounds", {}),
+                                        "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}})
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
     def edit(rid: str, body: RegionMaskEdit, who: Owner):

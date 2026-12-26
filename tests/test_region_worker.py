@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis.images import sha256
+from cytellect_analysis.mask_corrections import mask_correction_summary
 from cytellect_analysis.region_contracts import (
     RegionFieldMetadata,
     RegionImageInfo,
@@ -140,6 +141,52 @@ def test_edits_remeasure_exact_pixels_preserving_parent(tmp_path, operation, ids
     assert result["field_failures"] == []
     assert {row["region_id"]: row["area_px"] for row in result["field_tables"]["f1"]["rows"]} == expected
     np.testing.assert_array_equal(np.load(store.safe_path("results", "r1", "f1", "labels.npy")), original)
+
+
+def test_several_edits_in_one_revision_give_what_single_ones_give(tmp_path):
+    """Labels, rows and the counts of the record: the same as with one revision for every edit."""
+    steps = [{"operation": "split", "ids": [7], "polygon": [[2, 2], [3, 2], [3, 4], [2, 4]]},
+             {"operation": "delete", "ids": [19]},
+             {"operation": "add", "polygon": [[4, 4], [6, 4], [6, 6], [4, 6]]},
+             {"operation": "replace", "ids": [21], "polygon": [[4, 4], [5, 4], [5, 6], [4, 6]]},
+             {"operation": "merge", "ids": [7, 20]}]
+    where = {"field_id": "f1", "region_set_id": "reviewed"}
+    one_by_one, settings, config = setup_fields(tmp_path / "single")
+    execute(one_by_one, settings, config)
+    for number, step in enumerate(steps, start=1):
+        single = execute(one_by_one, settings, {**config, "reuse_revision": f"r{number}", "region_edit": {**where, **step}}, f"r{number + 1}")
+        assert single["field_failures"] == []
+    together, settings, config = setup_fields(tmp_path / "together")
+    execute(together, settings, config)
+    result = execute(together, settings, {**config, "reuse_revision": "r1", "region_edit": {
+        **where, **steps[0], "expected_mask_revision_id": "r1", "then": steps[1:]}}, "r2")
+    assert result["field_failures"] == []
+
+    def values(report):
+        return [{key: value for key, value in row.items() if key not in ("analysis_revision_id", "mask_revision_id")}
+                for row in report["field_tables"]["f1"]["rows"]]
+    assert values(result) == values(single) and len(values(result)) == 2
+    assert result["field_masks"]["f1"]["mask_sha256"] == single["field_masks"]["f1"]["mask_sha256"]
+    assert result["field_masks"]["f1"]["mask_revision_id"] == "r2"
+
+    def record(store, rid):
+        report, provenance = (read_json(store.safe_path("results", rid, name)) for name in ("measurements.json", "provenance.json"))
+        history = [event["edit"] for event in provenance["fields"]["f1"]["history"] if event["operation"] == "edit"]
+        return mask_correction_summary(report, provenance)["fields"][0], [{**edit, "expected_mask_revision_id": None} for edit in history]
+    (counts, edits), (single_counts, single_edits) = record(together, "r2"), record(one_by_one, "r6")
+    assert edits == single_edits and len(edits) == 5
+    assert counts.pop("edit_revision_ids") == ["r2"] and len(single_counts.pop("edit_revision_ids")) == 5
+    assert {**counts, "mask_revision_id": ""} == {**single_counts, "mask_revision_id": ""}
+
+
+def test_one_edit_that_is_refused_leaves_all_of_them_out(tmp_path):
+    store, settings, config = setup_fields(tmp_path)
+    execute(store, settings, config)
+    result = execute(store, settings, {**config, "reuse_revision": "r1", "region_edit": {
+        "field_id": "f1", "region_set_id": "reviewed", "operation": "delete", "ids": [19],
+        "then": [{"operation": "add", "polygon": [[2, 2], [4, 2], [4, 4], [2, 4]]}]}}, "r2")
+    assert result["field_failures"] == [{"field_id": "f1", "reason": "overlap_requires_explicit_merge"}]
+    assert result["field_tables"] == {} and result["field_masks"] == {}
 
 
 def test_failed_background_measurement_keeps_edited_mask_and_reconfigure_recovers_it(tmp_path):

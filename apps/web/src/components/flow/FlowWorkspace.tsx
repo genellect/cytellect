@@ -15,7 +15,11 @@ import {placesLike, planWith} from "@/lib/flow/joined-images";
 import {withImages} from "@/lib/flow/later-images";
 import {undone} from "@/lib/flow/merge";
 import type {AxisGroup, Live} from "@/lib/flow/figure";
+import type {Point} from "@/lib/types";
 import {measuresOf, nuclearIn, positiveChannel, stainsOf, type Selection} from "@/lib/flow/measures";
+import {draftsOf} from "@/lib/flow/outline-drafts";
+import {createOutlineQueue} from "@/lib/flow/outline-queue";
+import type {OutlineStep} from "@/lib/flow/outline-steps";
 import {keepFigure} from "@/lib/flow/save-figure";
 import {useActions} from "@/lib/flow/use-actions";
 import {useFollowing, useLive, type LiveRequest} from "@/lib/flow/use-live";
@@ -132,7 +136,10 @@ export function FlowWorkspace() {
   const {fields, used, out, plain, called} = useImages(data, names), inUse = useRef(used);
   useEffect(() => {inUse.current = used;});
   // The detection of further images goes on beside what the researcher does; everything else is waited for.
-  const {act, acting} = useActions(!r.loading && (!r.busy || r.detecting)), soon = (task: () => Promise<unknown>) => void act(task).catch(() => {/* The runtime says what went wrong. */});
+  const {act: next, acting} = useActions(!r.loading && (!r.busy || r.detecting)), others = useRef(0);
+  // The corrections of outlines are seen at once and saved behind it, those of every image; what is done with the results waits for them.
+  const [outlines] = useState(() => createOutlineQueue()), correcting = useSyncExternalStore(outlines.subscribe, outlines.getSnapshot, outlines.getSnapshot);
+  const act = <T,>(task: () => Promise<T>) => {others.current += 1;return outlines.idle().then(() => next(task)).finally(() => {others.current -= 1;});}, soon = (task: () => Promise<unknown>) => void act(task).catch(() => {/* The runtime says what went wrong. */});
 
   useEffect(() => {
     if ((id && id !== NEW_WORKSPACE) || !r.workspaceId || r.workspaceId === removed.current || r.busy) return;
@@ -144,6 +151,11 @@ export function FlowWorkspace() {
   const open = useEffectEvent(() => {
     keeper.open(r.workspaceId, r.experiment(), r.specification().version);
     undo.current = [];setUndos(0);setMovesSeen(r.elsewhere);setOpened(null);setSelected(new Set());
+    const drafts = r.workspaceId ? draftsOf(r.workspaceId) : null, left = drafts?.left() ?? [];
+    outlines.clear();
+    outlines.connect({keep: left => drafts?.keep(left)});
+    // What was seen as done when the page was loaded again is saved now.
+    outlines.resume(left);
   });
   useEffect(() => {if (!r.loading && r.workspaceId && !known) open();}, [r.loading, r.workspaceId, known]);
   // Every reading of the workspace may hold what was done in another window, and so may the moment when the researcher comes back to this one.
@@ -198,6 +210,10 @@ export function FlowWorkspace() {
   const save = () => {const own: ExperimentKept = {take: (theirs, version, images) => ofImages(keeper.take(theirs, version), images), kept: keeper.kept};return r.keepExperiment(own);};
   const keep = (next: Experiment) => {keeper.keep(next);void save();};
   const nowOf = (own: string) => successor(imports.getSnapshot().views.flatMap(view => view.fields), own);
+  useEffect(() => {
+    // Read in another way since, the image has other outlines: nothing is left of its corrections.
+    outlines.connect({save: (own, plan, sent) => nowOf(own) !== own ? Promise.resolve({gone: true}) : next(() => r.saveOutlines(own, plan, sent))});
+  });
   /** An experiment of a while ago, with the images as they are called now; the very same one where none has changed (use-table.ts). */
   const asNow = (own: Experiment): Experiment => Object.keys(own.fields ?? {}).some(at => nowOf(at) !== at) ? {...own, fields: Object.fromEntries(Object.entries(own.fields!).map(([at, place]) => [nowOf(at), place]))} : own;
   /** A change by the researcher, which can be taken back. */
@@ -257,9 +273,13 @@ export function FlowWorkspace() {
   const shownStains = [...colours].filter(([own]) => seen.has(own)).map(([own, color]) => ({id: own, color}));
   /** The nuclei are found in another colour; what was found and corrected in the one before stays with it. */
   const showNuclei = (channel: string) => {
-    const before = stains.nuclear?.id, kept = used.flatMap(({id: own}) => {const result = r.currentResult(own, "nuclei");return result ? [{field: own, revision: result.revision}] : [];});
+    const before = stains.nuclear?.id;
+    let kept: Array<{field: string; revision: string}> = [];
     if (before) remember(() => soon(() => r.showNuclei(nuclearIn(inUse.current, before), kept.filter(({field: own}) => nowOf(own) === own))));
-    setLooked(null);soon(() => r.showNuclei(nuclearIn(used, channel)));
+    setLooked(null);soon(() => {
+      kept = used.flatMap(({id: own}) => {const result = r.currentResult(own, "nuclei");return result ? [{field: own, revision: result.revision}] : [];});
+      return r.showNuclei(nuclearIn(used, channel));
+    });
   };
   // What could divide the images that are used, beyond what their names have told already.
   const settled = known && !coming && !r.loading, offer = useMemo(() => settled ? offerOf(experiment, tree, readNames(tree)) : null, [settled, experiment, tree]);
@@ -275,22 +295,21 @@ export function FlowWorkspace() {
   const runs = (experiment.units ?? []).map(({label}) => label), field = fields.find(({id: own}) => own === opened) ?? null, result = field ? results.get(field.id) : undefined;
   const help = useUngrouped({images: mine, open: known && !coming && grid.loose.length > 0, pasted, groupOf: own => labels.get(experiment.fields?.[own]?.group_id ?? "") ?? "", selected, onSelect: setSelected});
   const placeOf = (own: string) => {const at = experiment.fields?.[own];return [at?.level_id ? levels.get(at.level_id) : "", at?.group_id ? labels.get(at.group_id) : "群が不明", at?.unit_id ? experiment.units?.find(unit => unit.id === at.unit_id)?.label : ""].filter(Boolean).join(" ・ ");};
-  const view = (own: string): ImageView => {const known = results.get(own);return {outlines: known?.masks.regions, positive: known ? positiveIn(own) : null, count: known ? new Set(known.masks.regions.map(({id: at}) => at)).size : null, state: known ? null : unmeasured.some(({id: at}) => at === own) ? "failed" : "wait"};};
+  const view = (own: string): ImageView => {const known = results.get(own);const drawn = known && outlines.shown(own, known);return {outlines: drawn, positive: known ? positiveIn(own) : null, count: drawn ? new Set(drawn.map(({id: at}) => at)).size : null, state: known ? null : unmeasured.some(({id: at}) => at === own) ? "failed" : "wait"};};
   const targets = useMemo(() => selected.size ? [...selected] : opened ? [opened] : [], [selected, opened]);
   const leaveOut = (images: readonly string[], out: boolean) => soon(() => r.excludeFields(images, out ? "研究者が外した" : null).then(() => backTo(images[0])));
   const leave = (images: readonly string[], out = true) => {remember(() => leaveOut(images.map(nowOf), !out));leaveOut(images, out);};
   // The images that were left out, run by run: a run comes back in one step.
   const runOf = (own: string) => experiment.units?.find(({id: at}) => at === experiment.fields?.[own]?.unit_id)?.label ?? null, runsOut = [...new Set(out.map(({id: own}) => runOf(own)))].map(run => ({run, images: out.filter(({id: own}) => runOf(own) === run)}));
   const showOut = () => {setOutOpen(true);requestAnimationFrame(() => {const list = outList.current;list?.scrollIntoView({block: "nearest"});list?.querySelector("summary")?.focus({preventScroll: true});});};
-  /** The outlines of an image as they are when its turn comes: an action before this one may have changed them. */
-  const nuclei = (own: string) => {const known = r.currentResult(own, "nuclei");if (!known) throw new Error("この画像の輪郭は、いま作り直している");return known.revision;};
-  const correct = async (own: string, task: (revision: string) => Promise<unknown>) => {
-    // Taken back in the order in which it was asked for, whatever comes first of its answer and the next action.
-    let before = "", after: string | undefined;
-    // Read in another way since, the image has other outlines: nothing is left of this correction.
-    const step = () => {if (nowOf(own) !== own) return false;if (before) soon(() => r.takeOutlines([{field: own, revision: before, instead: after}]));};
-    remember(step);
-    try {await act(async () => {before = nuclei(own);await task(before);after = r.currentResult(own, "nuclei")?.revision;});} catch (error) {forget(step);throw error;}
+  /** A correction of the outlines of an image: seen at once, saved behind it, and taken back like every other step. */
+  const correct = async (own: string, operation: OutlineStep["operation"], ids: readonly number[], polygon: readonly Point[] = []) => {
+    const known = r.currentResult(own, "nuclei"), shown = new Set(known && outlines.shown(own, known).map(({id: at}) => at));
+    if (!known || ids.some(at => !shown.has(at))) throw new Error("この画像の輪郭は、いま作り直している");
+    const key = crypto.randomUUID(), undo = () => outlines.undo(own, key, r.currentResult(own, "nuclei")?.revision);
+    outlines.correct(own, known, {key, operation, ids, polygon});
+    // After other steps that are taken back just now it is this one's turn when they are done.
+    remember(() => {if (nowOf(own) !== own) return false;if (!others.current) return undo() && undefined;soon(async () => {undo();});});
   };
   /** The ticked images are colours of one place that were saved apart: they and all places named alike become one image each. */
   const joining = (() => {
@@ -366,6 +385,8 @@ export function FlowWorkspace() {
       {fields.length > 0 && <nav><button type="button" className={styles.button} disabled={!undos} onClick={back}>1 つ戻す</button>{analyses}<a className={styles.button} href={`/workspace?view=flow&id=${NEW_WORKSPACE}`}>新しい解析</a><button type="button" className={styles.button} onClick={() => files.current?.click()}>画像を追加</button><button type="button" className={styles.button} onClick={() => folder.current?.click()}>フォルダーを追加</button></nav>}</header>
     {inputs}
     {r.error && <p className={styles.error} role="alert">{r.error}<button type="button" className={styles.button} onClick={() => r.dismissError()}>閉じる</button></p>}
+    {correcting.notes.length > 0 && <div className={styles.error} role="alert"><span>{correcting.notes.map(text => <span key={text}>{text}</span>)}</span><button type="button" className={styles.button} onClick={() => outlines.read()}>閉じる</button></div>}
+    {correcting.offline && <p className={styles.moved} role="status">つながらないので、輪郭の修正 {correcting.unsaved} 件はまだ保存していない。つながると保存する</p>}
     {known && moves > movesSeen && <p className={styles.moved} role="status">別の画面で変わったので、読み直した{held.note === "over" ? "。両方で変えた所は、この画面の変更にした" : held.note === "lost" ? "。この画面の変更の一部は、元の画像か群がなくなったので、入っていない" : ""}
       <button type="button" className={styles.button} onClick={() => setMovesSeen(moves)}>閉じる</button></p>}
     {!fields.length ? <main className={styles.start}><h1>画像を入れると、図が出る</h1>{r.loading ? <p role="status">読み込み中</p> : status ? <p role="status">{status}</p> : <>
@@ -396,10 +417,10 @@ export function FlowWorkspace() {
             <ul>{own.map(({id: own, label, width, height: tall}) => <li key={own}><Thumbnail field={own} width={width} height={tall} stains={shownStains} size={64}/><span title={label}>{label}</span>
             <button type="button" className={styles.button} aria-label={`戻す：${label}`} onClick={() => leave([own], false)}>戻す</button></li>)}</ul></Fragment>)}</details>}
           </div>
-          {field && <OpenedImage field={field} result={result} stains={shownStains} place={placeOf(field.id)} positive={result ? positiveIn(field.id) : null} region={region} onRegion={setRegion} editable={adopted}
+          {field && <OpenedImage field={field} result={result} contours={result && outlines.shown(field.id, result)} mark={result && outlines.base(field.id, result)} stains={shownStains} place={placeOf(field.id)} positive={result ? positiveIn(field.id) : null} region={region} onRegion={setRegion} editable={adopted}
             at={at + 1} of={order.length} onStep={step => show(order[at + step] ?? field.id)} onClose={() => {show(null);backTo(field.id, true);}}
-            onEdit={(operation, polygon, at, merged) => correct(field.id, revision => r.editMask(field.id, "nuclei", revision, operation, polygon, at, merged))}
-            onDelete={at => {setRegion(null);return correct(field.id, revision => r.correct(field.id, "nuclei", revision, "delete", at));}}>
+            onEdit={(operation, polygon, at, merged) => correct(field.id, operation, operation === "add" ? [] : operation === "merge" ? merged ?? [] : [at!], operation === "merge" ? [] : polygon)}
+            onDelete={at => {setRegion(null);return correct(field.id, "delete", [at]);}}>
             {unmeasured.some(({id: own}) => own === field.id) && <div className={styles.unmeasured}><p>{UNMEASURED}{field.error ? `。${field.error.split(" — ").at(-1)}` : ""}</p>
               <button type="button" className={styles.button} onClick={() => soon(async () => {if (field.exclusionReason) await r.excludeField(field.id, null);await r.detectNuclei([field.id]);})}>もう一度検出する</button></div>}
             {!selected.size && <div className={styles.tools}>{tools}</div>}
@@ -413,7 +434,7 @@ export function FlowWorkspace() {
           if (otherwise.length) await r.excludeFields(otherwise, "ほかの画像と違う設定で検出した");
           const images = measured.filter(({id: own}) => !otherwise.includes(own)).map(({id: own}) => ({field: own, revision: results.get(own)!.revision}));
           return keepFigure(r.workspaceId!, shown, shownWith, images, await adapter.selectRevisions(r.workspaceId!, images));
-        })} shift={limit} onShift={(shift, moving) => {if (!counted) return;setSlid({channel: counted, shift, moving});if (!moving) change(shiftLimit(experiment, counted, shift));}} note={axisNote(measured)} pairs={pairs} measures={measures} offered={offered} answers={answers} groups={groups} runs={runs} missing={{loose: grid.columns.length ? grid.loose : [], runless: measured.map(({id: own}) => own).filter(own => !grid.loose.includes(own) && !experiment.fields?.[own]?.unit_id), unmeasured: unmeasured.map(({id: own}) => own), otherwise}} waiting={r.loading ? 0 : done - asks} asking={asks > 0 && !measured.length} pending={live.pending || !known} part={live.pending && live.part} out={out.length ? {text: leftOut(out.map(({id: own}) => own), used.map(({id: own}) => own), runOf, own => fields.find(({id: at}) => at === own)?.label ?? ""), onShow: showOut} : null} error={live.error} selected={opened}
+        })} shift={limit} onShift={(shift, moving) => {if (!counted) return;setSlid({channel: counted, shift, moving});if (!moving) change(shiftLimit(experiment, counted, shift));}} note={axisNote(measured)} pairs={pairs} measures={measures} offered={offered} answers={answers} groups={groups} runs={runs} missing={{loose: grid.columns.length ? grid.loose : [], runless: measured.map(({id: own}) => own).filter(own => !grid.loose.includes(own) && !experiment.fields?.[own]?.unit_id), unmeasured: unmeasured.map(({id: own}) => own), otherwise}} waiting={r.loading ? 0 : done - asks} asking={asks > 0 && !measured.length} pending={live.pending || !known || correcting.unsaved > 0} part={live.pending && live.part} out={out.length ? {text: leftOut(out.map(({id: own}) => own), used.map(({id: own}) => own), runOf, own => fields.find(({id: at}) => at === own)?.label ?? ""), onShow: showOut} : null} error={live.error} selected={opened}
           imageName={own => fields.find(({id: at}) => at === own)?.label ?? ""} onImage={show} onMeasure={key => change({...experiment, measure: key})} onAction={follow}/></Guard>
       </main>}
   </div>;

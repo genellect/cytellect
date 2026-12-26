@@ -21043,6 +21043,14 @@
               }
             ],
             "title": "Expected Mask Revision Id"
+          },
+          "then": {
+            "items": {
+              "$ref": "#/components/schemas/RegionMaskStep"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Then"
           }
         },
         "additionalProperties": false,
@@ -21053,6 +21061,51 @@
           "operation"
         ],
         "title": "RegionMaskEdit"
+      },
+      "RegionMaskStep": {
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "add",
+              "replace",
+              "delete",
+              "merge",
+              "split"
+            ],
+            "title": "Operation"
+          },
+          "ids": {
+            "items": {
+              "type": "integer",
+              "maximum": 4294967295.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Ids"
+          },
+          "polygon": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "title": "Polygon"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "operation"
+        ],
+        "title": "RegionMaskStep",
+        "description": "One more edit of the same mask. Its ids are those that the edits before it leave."
       },
       "RegionMeasurementPolicy": {
         "properties": {

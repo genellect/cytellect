@@ -1,5 +1,5 @@
 "use client";
-import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
+import {useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
 import {ReviewImageCanvas} from "@/components/workspace/review/ReviewImageCanvas";
 import {brightness, onScale} from "@/lib/flow/brightness";
 import {pictures} from "@/lib/flow/pictures";
@@ -28,6 +28,8 @@ function useAddresses(field: string, stains: readonly ShownStain[]): Layer[] | n
 
 interface Props {
   field: ReviewField; result: SavedResult | undefined;
+  /** Its outlines as the researcher has corrected them, also while that is saved. `mark` stays the same meanwhile, so that a drawing goes on. */
+  contours: ReadonlyArray<{id: number; points: Point[]}> | undefined; mark: string | undefined;
   stains: readonly ShownStain[];
   /** Where it stands in the experiment: 「ActD ・ Rep2」. */
   place: string;
@@ -45,22 +47,15 @@ interface Props {
 }
 
 /** The image that is open: its outlines are corrected here, and the figure follows. */
-export function OpenedImage({field, result, stains, place, positive, region, onRegion, editable, onEdit, onDelete, at, of, onStep, onClose, children}: Props) {
+export function OpenedImage({field, result, contours: corrected, mark, stains, place, positive, region, onRegion, editable, onEdit, onDelete, at, of, onStep, onClose, children}: Props) {
   // As bright as in the row of all images, or as this one alone is seen best: to look at outlines, not to compare.
   const [alone, setAlone] = useState(false), pictures = useAddresses(field.id, stains);
   const scales = useSyncExternalStore(brightness.subscribe, () => pictures?.map(({scale}) => {const range = (alone ? brightness.levels(scale, field.id) : null) ?? brightness.range(scale);return range ? `${range.black} ${range.white}` : "";}).join("\n") ?? "", () => "");
   const layers = pictures?.map(({src, color, range}, index) => {const [black, white] = (scales.split("\n")[index] || "0 0").split(" ").map(Number);return {src, color, ...range && white > black ? onScale(range, {black, white}) : {}};});
-  const revision = result?.revision ?? "";
-  // A nucleus that is deleted is gone from the picture at once; the answer of the service follows.
-  const [gone, setGone] = useState<{revision: string; regions: readonly number[]}>({revision, regions: []}), hidden = gone.revision === revision ? gone.regions : [];
-  // With the answer it is over: when these outlines are taken back later, nothing of them is hidden.
-  if (gone.revision !== revision) setGone({revision, regions: []});
-  const contours = result?.masks.regions.filter(({id}) => !hidden.includes(id)) ?? [], ids = new Set(contours.map(({id}) => id)), count = result ? ids.size : null;
+  const contours = useMemo(() => [...corrected ?? []], [corrected]), ids = new Set(contours.map(({id}) => id)), count = result ? ids.size : null;
+  // What was drawn a moment ago is neither positive nor negative before the service has measured it.
+  const measured = new Set(result?.masks.regions.map(({id}) => id));
   const judged = positive && count ? [...ids].filter(id => positive.has(id)).length : null;
-  const remove = async (own: number) => {
-    setGone({revision, regions: [...hidden, own]});
-    try {await onDelete(own);} catch (error) {setGone({revision, regions: []});throw error;}
-  };
   // Where the page scrolls as a whole it opens below the images and out of sight: it comes into view.
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -70,8 +65,8 @@ export function OpenedImage({field, result, stains, place, positive, region, onR
   return <section className={styles.opened} aria-label="開いた画像" ref={section} onKeyDown={event => {if (event.key === "Escape" && !event.defaultPrevented) {event.preventDefault();onClose();}}}>
     <div className={styles.canvas}>
       {layers?.length ? <ReviewImageCanvas src={layers[0].src} layers={layers} width={field.width} height={field.height} contours={contours} selected={region ?? undefined} onSelect={onRegion} onDeselect={() => onRegion(null)}
-        oneStop numbered={false} label={field.label} editingKey={`${field.id} ${result?.revision ?? ""}`} editDisabled={!editable} onEdit={editable ? onEdit : undefined} onDelete={editable ? remove : undefined}
-        outlineTone="nuclear" classification={positive ? Object.fromEntries([...ids].map(id => [id, positive.has(id) ? "positive" : "negative"])) : undefined}/> : <p role="status">画像を読み込み中</p>}
+        oneStop numbered={false} label={field.label} editingKey={`${field.id} ${mark ?? ""}`} editDisabled={!editable} onEdit={editable ? onEdit : undefined} onDelete={editable ? onDelete : undefined}
+        outlineTone="nuclear" classification={positive ? Object.fromEntries([...ids].filter(id => measured.has(id)).map(id => [id, positive.has(id) ? "positive" : "negative"])) : undefined}/> : <p role="status">画像を読み込み中</p>}
     </div>
     <div className={styles.about}>
       <div className={styles.step}><button type="button" className={styles.button} disabled={at <= 1} aria-label="前の画像" title="前の画像" onClick={() => onStep(-1)}><i data-to="left" aria-hidden="true"/></button><span>{at} / {of}</span>

@@ -7517,6 +7517,23 @@ export interface components {
             polygon?: number[][];
             /** Expected Mask Revision Id */
             expected_mask_revision_id?: string | null;
+            /** Then */
+            then?: components["schemas"]["RegionMaskStep"][];
+        };
+        /**
+         * RegionMaskStep
+         * @description One more edit of the same mask. Its ids are those that the edits before it leave.
+         */
+        RegionMaskStep: {
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "add" | "replace" | "delete" | "merge" | "split";
+            /** Ids */
+            ids?: number[];
+            /** Polygon */
+            polygon?: number[][];
         };
         /** RegionMeasurementPolicy */
         RegionMeasurementPolicy: {

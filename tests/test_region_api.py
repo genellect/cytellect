@@ -109,6 +109,24 @@ def test_generic_manual_initialization_needs_no_labels_but_import_does(tmp_path)
     assert manual.status_code == 202
 
 
+def test_several_edits_are_saved_with_one_request(tmp_path):
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "several edits"}).json()["id"]
+    fid = make_field(client, wid).json()["id"]
+    rid = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json=region_request(fid)).json()["revision_id"]
+    assert process_one(app.state.store, settings)
+    edit = {"field_id": fid, "region_set_id": "objects", "operation": "add", "polygon": [[8, 8], [11, 8], [11, 11], [8, 11]],
+            "expected_mask_revision_id": rid, "then": [{"operation": "delete", "ids": [17]}]}
+    refused = client.post(f"/v1/revisions/{rid}/region-edits", headers=HEADERS, json={**edit, "then": [{"operation": "delete", "ids": []}]})
+    assert refused.status_code == 422
+    newer = client.post(f"/v1/revisions/{rid}/region-edits", headers=HEADERS, json=edit)
+    assert newer.status_code == 202, newer.text
+    assert process_one(app.state.store, settings)
+    result = client.get(f"/v1/revisions/{newer.json()['revision_id']}/region-result?field_id={fid}").json()
+    assert result["report"]["field_failures"] == []
+    assert [region["id"] for region in result["masks"]["regions"]] == [18]
+
+
 def test_import_measure_edit_background_recovery_and_review(tmp_path):
     client, app, settings = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "region workflow"}).json()["id"]

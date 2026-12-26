@@ -98,9 +98,72 @@ test("each step back takes back the last thing that was done, and the open image
   await page.getByRole("button",{name:"核の中の Cy3 の明るさ"}).click();await page.getByRole("menuitemradio",{name:"核の数（1 枚あたり）"}).click();await expect(title).toHaveText("核の数（1 枚あたり）");
   await back.click();await expect(title).toHaveText("核の中の Cy3 の明るさ");expect(saved.nuclei("f1")).toBe("r-f1-edited-edited");
   await back.click();await expect(nucleus(2)).toBeVisible();await expect(nucleus(1)).toHaveCount(0);await expect(opened.getByText(/核 1 個/)).toBeVisible();
-  await back.click();await expect(nucleus(1)).toBeVisible();await expect(opened.getByText(/核 2 個/)).toBeVisible();expect(saved.nuclei("f1")).toBe("r-f1");
+  await back.click();await expect(nucleus(1)).toBeVisible();await expect(opened.getByText(/核 2 個/)).toBeVisible();await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1");
   await expect(back).toBeDisabled();
   expect(saved.unexpected).toEqual([]);
+});
+
+const opening=async(page:Page)=>{
+  await page.getByRole("button",{name:/^DMSO、Rep1、Rep1\/DMSO\/01/}).click();
+  const opened=page.getByRole("region",{name:"開いた画像"}),nucleus=(at:number)=>opened.getByRole("button",{name:`領域 ${at}`,exact:true});
+  await expect(opened.locator("[data-review-frame]")).toHaveAttribute("aria-busy","false");
+  return {opened,nucleus,back:page.getByRole("button",{name:"1 つ戻す"}),remove:async(at:number)=>{await nucleus(at).click();await opened.getByRole("button",{name:"選択領域を削除",exact:true}).click();await expect(nucleus(at)).toHaveCount(0);}};
+};
+/** A drawing with its corners at these parts of the picture. */
+const draw=async(page:Page,corners:readonly (readonly [number,number])[])=>{
+  const box=(await page.getByRole("region",{name:"開いた画像"}).locator("[data-review-frame] img, [data-review-frame] svg image").first().boundingBox())!;
+  for(const [x,y] of corners)await page.mouse.click(box.x+box.width*x,box.y+box.height*y);
+  await page.keyboard.press("Enter");
+};
+for(const [width,height] of [[1440,1000],[390,844]] as const)test.describe(`corrections of outlines at ${width} px`,()=>{
+  test.use({viewport:{width,height}});
+  test("go on while the one before is saved, are taken back one at a time, and the figure follows",async({page,context})=>{
+    const saved=await service(context,page,false,"",NAMES,false,{nuclei:6});await page.goto("/workspace?view=flow&id=w");
+    const {opened,nucleus,back,remove}=await opening(page),count=(own:number)=>expect(opened.getByText(new RegExp(`核 ${own} 個`))).toBeVisible(),behind=figure(page).getByText("更新中");
+    await expect(figure(page).getByText("n = 2")).toBeVisible();await expect(behind).toHaveCount(0);
+    saved.edits.hold(true);
+    await remove(1);await count(5);await remove(3);await remove(4);await count(3);await expect(behind).toBeVisible();
+    // Drawn, cut and joined while the first one is still measured.
+    await opened.getByRole("button",{name:"領域を描画"}).click();await draw(page,[[.1,.1],[.3,.1],[.3,.3],[.1,.3]]);await expect(nucleus(7)).toBeVisible();await count(4);
+    await nucleus(2).click();await opened.getByRole("button",{name:"領域を分割"}).click();await draw(page,[[.5,.5],[.72,.5],[.72,.72],[.5,.72]]);await expect(nucleus(8)).toBeVisible();await count(5);
+    await nucleus(5).click();await opened.getByRole("button",{name:"領域を結合"}).click();await nucleus(6).click();await page.keyboard.press("Enter");await expect(nucleus(6)).toHaveCount(0);await count(4);
+    expect(saved.edits.asked()).toEqual([["delete"]]);expect(saved.nuclei("f1")).toBe("r-f1");
+    // Steps back while all of it waits: the joined ones are two again, what was cut off is gone, then the drawn one.
+    await back.click();await count(5);await expect(nucleus(6)).toBeVisible();await back.click();await expect(nucleus(8)).toHaveCount(0);await back.click();await expect(nucleus(7)).toHaveCount(0);await count(3);
+    await back.click();await expect(nucleus(4)).toBeVisible();await count(4);
+    saved.edits.hold(false);
+    await expect.poll(()=>saved.edits.left("f1")).toEqual([2,4,5,6]);await expect(behind).toHaveCount(0);await count(4);
+    expect(saved.edits.asked()).toEqual([["delete"],["delete"]]);
+    // The two that are saved are taken back like the others.
+    await back.click();await expect(nucleus(3)).toBeVisible();await back.click();await expect(nucleus(1)).toBeVisible();await count(6);await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1");await expect(back).toBeDisabled();
+    expect(saved.unexpected).toEqual([]);
+  });
+
+  test("one that cannot be saved comes back with a sentence, and the others stay",async({page,context})=>{
+    const saved=await service(context,page,false,"",NAMES,false,{nuclei:6});saved.edits.refuse(operation=>operation==="add");await page.goto("/workspace?view=flow&id=w");
+    const {opened,nucleus,remove}=await opening(page);
+    saved.edits.hold(true);await remove(1);await remove(3);
+    await opened.getByRole("button",{name:"領域を描画"}).click();await draw(page,[[.1,.1],[.3,.1],[.3,.3],[.1,.3]]);await expect(nucleus(7)).toBeVisible();await remove(4);
+    saved.edits.hold(false);
+    const said=page.getByRole("alert").filter({hasText:"描いた輪郭を保存できなかったので、元に戻した。ほかの領域と重なっています。"});
+    await expect(said).toBeVisible();await expect(nucleus(7)).toHaveCount(0);await expect.poll(()=>saved.edits.left("f1")).toEqual([2,5,6]);
+    await expect(opened.getByText(/核 3 個/)).toBeVisible();await said.getByRole("button",{name:"閉じる"}).click();await expect(said).toHaveCount(0);
+    expect(saved.unexpected).toEqual([]);
+  });
+
+  test("none is lost when another image is opened or the page is loaded again",async({page,context})=>{
+    const saved=await service(context,page,false,"",NAMES,false,{nuclei:6});await page.goto("/workspace?view=flow&id=w");
+    const {opened,remove}=await opening(page);
+    saved.edits.hold(true);await remove(1);await remove(3);
+    await opened.getByRole("button",{name:"次の画像"}).click();await expect(opened.getByText("2 / 12")).toBeVisible();await expect(opened.getByText(/核 6 個/)).toBeVisible();await remove(5);
+    await opened.getByRole("button",{name:"前の画像"}).click();await expect(opened.getByText(/核 4 個/)).toBeVisible();
+    // Loaded again before anything was saved: what was seen as done is there, and is saved now.
+    await page.reload();const next=await opening(page);await expect(next.opened.getByText(/核 4 個/)).toBeVisible();
+    saved.edits.hold(false);
+    await expect.poll(()=>[saved.edits.left("f1"),saved.edits.left("f2")]).toEqual([[2,4,5,6],[1,2,3,4,6]]);
+    await expect.poll(()=>page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("cytellect-outlines")))).toEqual([]);
+    expect(saved.unexpected).toEqual([]);
+  });
 });
 
 test("the nuclei of an open image are one stop, the arrow keys go through them, and Escape leaves",async({page,context})=>{

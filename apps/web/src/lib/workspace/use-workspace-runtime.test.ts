@@ -358,6 +358,19 @@ describe("functional workspace runtime",()=>{
       expect(take.mock.calls.map(([theirs])=>theirs)).toEqual([{name:"base"},{name:"theirs"}]);expect((await read()).spec?.experiment).toEqual({name:"mine on theirs"});
       expect(kept).toHaveBeenCalledExactlyOnceWith({name:"mine on theirs"},11);expect(runtime.getSnapshot()).toMatchObject({error:"",elsewhere:1});
     });
+    it("saves corrections on what the image has when their turn comes, and tells what became of them without an error of the workspace",async()=>{
+      const {runtime,adapter,recipe,revisions,adopted}=fixture(true,START,{rereads:true});await runtime.load("w");
+      const saved=result("edited"),step={operation:"delete" as const,ids:[1],polygon:[]},plan=vi.fn((now:SavedResult)=>({from:now.revision,steps:[step]})),sent=vi.fn();
+      const editMasks=vi.fn(async(...own:unknown[])=>{void own;revisions.set("edited",recipe);adopted.set("nuclei",saved);return saved;}),selectRevisions=vi.fn(async()=>undefined);Object.assign(adapter,{editMasks,selectRevisions});
+      expect(await runtime.saveOutlines("f1",plan,sent)).toEqual({saved});expect(plan.mock.calls[0][0].revision).toBe("corrected");expect(editMasks.mock.calls[0].slice(3)).toEqual([[step],sent]);
+      expect(runtime.currentResult("f1","nuclei")?.revision).toBe("edited");
+      // Nothing is left to do, or the outlines are others than those that were corrected.
+      expect(await runtime.saveOutlines("f1",now=>({from:now.revision,steps:[]}),sent)).toMatchObject({saved:{revision:"edited"}});expect(selectRevisions).not.toHaveBeenCalled();
+      expect(await runtime.saveOutlines("f1",()=>null,sent)).toEqual({moved:true});expect(await runtime.saveOutlines("unknown",plan,sent)).toEqual({moved:true});
+      for(const [error,outcome] of [[new Error("編集を保存できませんでした。"),{refused:"編集を保存できませんでした。",again:false}],[new ApiError("network_unavailable",0),{lost:true}],[new ApiError("internal_error",500),{again:true}]] as const){
+        editMasks.mockRejectedValueOnce(error);expect(await runtime.saveOutlines("f1",plan,sent)).toMatchObject(outcome);}
+      expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
+    });
     it("goes on with an action after reading what was changed, and does not touch outlines that are others now",async()=>{
       const {runtime,adapter,recipe,revisions,adopted}=fixture(true,START,{rereads:true});await runtime.load("w");
       const restore=adapter.restore.getMockImplementation()!;

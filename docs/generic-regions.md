@@ -160,6 +160,9 @@ Every edit or background/exclusion change creates an unreviewed analysis revisio
 Unchanged masks preserve their mask revision ID; edited masks receive a new one.
 Each field's provenance history keeps every edit across reuse, batches and cohorts;
 descriptive outputs count these edits ([manual mask edits](descriptive.md#manual-mask-edits)).
+One `region-edits` request can hold further edits of the same mask (`then`, up to 200). They are applied in their order, each to the
+region numbers that the ones before it leave, and saved as one revision: all of them, or none if one is refused. Every edit is
+recorded by itself, and labels, values and counts are those of the same edits saved one after the other.
 An explicit `reuse_revision` can expand a representative-field trial into a batch:
 previously analyzed selected fields retain their corrected masks, while newly
 selected fields initialize from the chosen source. The recipe

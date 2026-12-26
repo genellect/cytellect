@@ -588,15 +588,18 @@ def run_region_analysis(store, settings, job, output):
                 if (edit.expected_mask_revision_id is not None
                         and edit.expected_mask_revision_id != mask_revision_id):
                     raise ValueError("region_stale_mask_revision")
-                if isinstance(request.recipe, RegionCompartmentRecipe):
-                    assert source_nuclei is not None
-                    labels = apply_compartment_edit(labels, source_nuclei, request.recipe.compartment,
-                                                    edit.operation, edit.ids, edit.polygon, file=scratch / "edited.npy")
-                else:
-                    labels = apply_label_edit(labels, edit.operation, edit.ids, edit.polygon, file=scratch / "edited.npy")
                 mask_revision_id = revision["id"]
-                history.append({"revision_id": revision["id"], "operation": "edit",
-                                "edit": edit.model_dump(mode="json")})
+                for number, step in enumerate(edit.steps()):
+                    # The plane of a large field is read from the file of the step before while the next one is written.
+                    edited = scratch / f"edited-{number % 2}.npy"
+                    if isinstance(request.recipe, RegionCompartmentRecipe):
+                        assert source_nuclei is not None
+                        labels = apply_compartment_edit(labels, source_nuclei, request.recipe.compartment,
+                                                        step.operation, step.ids, step.polygon, file=edited)
+                    else:
+                        labels = apply_label_edit(labels, step.operation, step.ids, step.polygon, file=edited)
+                    history.append({"revision_id": revision["id"], "operation": "edit",
+                                    "edit": step.model_dump(mode="json")})
             label_path = destination / "labels.npy"
             save_plane(label_path, labels, np.uint32)
             seen.clear()

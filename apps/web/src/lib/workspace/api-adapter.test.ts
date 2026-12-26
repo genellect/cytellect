@@ -193,6 +193,16 @@ describe("real workspace transport boundaries", () => {
     expect(post).toHaveBeenNthCalledWith(1, "/v1/workspaces/w1/current", {revision_id: "r1"});
     expect(post).toHaveBeenNthCalledWith(2, "/v1/revisions/r1/region-edits", expect.objectContaining({ids: [7], expected_mask_revision_id: "m1"}));
   });
+  it("sends several edits as one, and says in which revision they will be before it is measured", async () => {
+    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "failed", error: "overlap_requires_explicit_merge"}] : {}), sent = vi.fn();
+    const steps = [{operation: "delete" as const, ids: [7], polygon: []}, {operation: "add" as const, ids: [], polygon: [[1, 1], [2, 1], [2, 2]] as [number, number][]}];
+    await expect(adapter.editMasks("w1", result, nuclearRecipe(channel), steps, sent)).rejects.toThrow("ほかの領域と重なっています。");
+    expect(post).toHaveBeenNthCalledWith(1, "/v1/workspaces/w1/current", {revision_id: "r1"});
+    expect(post).toHaveBeenNthCalledWith(2, "/v1/revisions/r1/region-edits", {field_id: "f1", region_set_id: "nuclei", ...steps[0], expected_mask_revision_id: "m1", then: [steps[1]]});
+    expect(sent).toHaveBeenCalledOnce();
+    // One alone is asked for as before.
+    await expect(adapter.editMasks("w1", result, nuclearRecipe(channel), steps.slice(0, 1), sent)).rejects.toThrow();expect(post).not.toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({then: expect.anything()}));
+  });
   it("styles only the saved measurement revision and never marks it reviewed", async () => {
     const {adapter, post, request} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "r1"});
     const choice = {channel: "channel2", metric: "mean", width: 178, height: 76, label: "Raw intensity"};

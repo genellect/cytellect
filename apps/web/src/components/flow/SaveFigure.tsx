@@ -1,5 +1,5 @@
 "use client";
-import {useRef, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {download, errorMessage, fetchBlob} from "@/lib/api";
 import type {Live} from "@/lib/flow/figure";
 import {fileOf, packageOf, type KeptFigure} from "@/lib/flow/save-figure";
@@ -8,6 +8,8 @@ import styles from "./flow.module.css";
 
 interface Props {
   live: Live; title: string;
+  /** The figure does not know yet what was done last: what is saved is the one after it. */
+  behind: boolean;
   /** Calculates the figure of the screen from results that never change, and draws it for a paper. */
   onKeep: (live: Live) => Promise<KeptFigure>;
 }
@@ -15,10 +17,14 @@ interface Props {
 const fileName = (title: string) => title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "figure";
 
 /** The figure as a file, or on the clipboard for a slide. */
-export function SaveFigure({live, title, onKeep}: Props) {
+export function SaveFigure({live, title, behind, onKeep}: Props) {
   const [busy, setBusy] = useState(false), [said, setSaid] = useState<{text: string; failed: boolean} | null>(null), kept = useRef<{live: Live; figure: Promise<KeptFigure>} | null>(null);
+  const latest = useRef({live, onKeep, behind}), waiting = useRef<Array<() => void>>([]);
+  useEffect(() => {latest.current = {live, onKeep, behind};if (!behind) for (const go of waiting.current.splice(0)) go();});
   /** One figure of what is on the screen, however often it is saved. */
-  const keep = () => {
+  const keep = async () => {
+    while (latest.current.behind) await new Promise<void>(resolve => {waiting.current.push(resolve);});
+    const {live, onKeep} = latest.current;
     if (kept.current?.live !== live) {
       const own = {live, figure: onKeep(live)};
       own.figure.catch(() => {if (kept.current === own) kept.current = null;});

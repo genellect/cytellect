@@ -340,6 +340,18 @@ another experiment. Each change is saved at once, one after the other (`use-acti
 `1 つ戻す` (or Ctrl+Z) takes back the last thing that the researcher did, an outline, a group or a name as well as the measure of the
 figure or the way an image is read.
 
+**Correcting outlines** (`outline-queue.ts`). A nucleus that is deleted, drawn, cut or joined is seen like that at once, in the open image and in
+the small one, and the next can be done right away. The first correction is saved immediately; those that come while it is measured go together into
+the next request (`then` of `region-edits`), as one revision. The numbers of new regions are told in advance by the rule of the service
+(`outline-steps.ts`), so that what was just drawn can be cut or deleted before it is saved. The figure and its P values follow each revision and
+say 「更新中」 as long as they do not know everything that is seen; 「図を保存」 waits for that. 「1 つ戻す」 takes back one correction at a time, saved or
+not: the last saved revision before it is used again, with the corrections that came after that revision. If a request is refused, it is
+divided until the correction that cannot be saved stands alone: this one goes back, with one sentence that says why, and the others are kept.
+Without a connection the corrections wait, and a line says how many. Until they are saved, `sessionStorage` holds them (the number of the
+image, numbers of regions, corners of drawings), so that a page that is loaded again goes on with them. **Closing the tab ends that**: what was
+corrected in the last seconds before it, or without a connection, is lost then. Everything else that is done with the results waits for the
+corrections before it.
+
 **Open in two windows.** What was saved elsewhere is read before every action, when a save finds it, and when the researcher comes back to
 the window (`rereads`, `use-workspace-runtime.ts`). The change made here is put on top of it (`keeper.ts`, `merge.ts`): the place of every
 image, every name and each choice stands by itself. A line says 「別の画面で変わったので、読み直した」, and what became of a change that both
@@ -449,6 +461,7 @@ of these tables, cut down to a few images of each group, so that a change of the
 Research pixels go directly from browser to API. No Next.js server action, image
 optimization, analytics, service worker, persistent Query cache, or localStorage is used
 (the public demo stores only its guide dismissal and never handles research data).
+The flow view keeps corrections of outlines in the tab's sessionStorage for the seconds until they are saved ([the flow view](#the-flow-view-2026-12-25)).
 Blob URLs are revoked when preview/result components change or unmount. Logout clears
 in-memory queries. All API fetches use `credentials: include` and `cache: no-store`;
 mutation requests add `X-Cytellect-Request: 1`. The server validates Origin.

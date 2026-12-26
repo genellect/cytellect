@@ -78,6 +78,8 @@ export interface MeasuredChannelProvenance {
 /** Raw values (3.0.0) or raw values plus an automatic, unconfirmed background candidate (4.0.0). */
 /** Mask corrections the workspace offers; delete goes through the exclusion/delete path. */
 export type MaskOperation = "add" | "replace" | "split" | "merge";
+/** One edit of several that are saved together. */
+export interface MaskStep {operation: MaskOperation | "delete"; ids: readonly number[]; polygon: readonly Point[]}
 export type MeasurementPolicy = {version: "1.1.0" | "1.3.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
 /** Raw values with the level of the background beside them. The API measures an analysis that already holds raw values in the version of these. */
 export const rawMeasurement: MeasurementPolicy = {version: "1.3.0", mode: "raw_intensity"};
@@ -159,6 +161,8 @@ const defaults: Transport = {request, post, blob: fetchBlob, wait: (ms = 1200) =
 /** How often a followed run is read (#317 A4): its finished steps are shown as they finish, so it is read more often
  * than a single job. The Web service, where every read crosses the internet to a shared API, reads it once a second. */
 export const RUN_POLL_MS = CLOUD_MODE ? 1000 : 500;
+/** An edit is measured in about a second: it is asked for more often than a detection. */
+const EDIT_POLL_MS = CLOUD_MODE ? 1000 : 250;
 /** How long to wait before a comparison's job is checked again: often in the seconds it usually takes, so its result is
  * shown as soon as it is there (#347), then every 0.5 s. */
 export const comparisonPollDelay = (elapsed: number) => elapsed < 6000 ? 150 : 500;
@@ -264,7 +268,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   }
   const revisionRecipes = new Map<string, Recipe>();
   const runs = new Map<string, {job_id: string; revision_id: string; recipe: string} | "uncertain">();
-  async function waitJob(workspace: string, id: string, onState?: (state: string) => void): Promise<Job> {
+  async function waitJob(workspace: string, id: string, onState?: (state: string) => void, pause?: number): Promise<Job> {
     // Polling reads do not extend retention. A lost connection never resubmits a job.
     for (;;) {
       const jobs = await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`);
@@ -273,7 +277,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       if (!job) throw new Error("処理が見つかりません。作業の保存期限を確認してください。");
       if (job.state === "succeeded") return job;
       if (job.state === "failed" || job.state === "cancelled") throw new TerminalJobError(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");
-      await client.wait();
+      await client.wait(pause);
     }
   }
   async function readResult(revision: string, field: string, recipe?: Recipe): Promise<SavedResult> {
@@ -481,6 +485,17 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         expected_mask_revision_id: result.masks.metadata.mask_revision_id,
       }));
       return adopt(workspace, await editOutcome(async () => {await waitJob(workspace, created.job_id); return readResult(created.revision_id, result.field, recipe);}));
+    },
+    /** Several edits of the outlines as one revision, all of them or none. `sent`: the revision that they will be in. */
+    async editMasks(workspace: string, result: SavedResult, recipe: Recipe, [first, ...then]: readonly MaskStep[], sent: (revision: string) => void) {
+      const one = ({operation, ids, polygon}: MaskStep) => ({operation, ids: [...ids], polygon: polygon.map(([x, y]) => [x, y] as Point)});
+      await client.post(`/v1/workspaces/${workspace}/current`, {revision_id: result.revision});
+      const created = await sendEdit(() => client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits`, {
+        field_id: result.field, region_set_id: recipe.region_set_id, ...one(first), expected_mask_revision_id: result.masks.metadata.mask_revision_id,
+        ...then.length ? {then: then.map(one)} : {},
+      }));
+      sent(created.revision_id);
+      return adopt(workspace, await editOutcome(async () => {await waitJob(workspace, created.job_id, undefined, EDIT_POLL_MS); return readResult(created.revision_id, result.field, recipe);}));
     },
     async gfpGate(workspace: string, body: {gfp_channel_id: string; percentile: number; unit?: "nucleus" | "cell_roi"; method?: "negative_control" | "manual" | "batch_otsu"; threshold?: number; values?: "raw" | "corrected"; fields: Array<{field_id: string; revision_id: string; control: boolean}>}) {
       return client.post<GfpGateResult>(`/v1/workspaces/${workspace}/gfp-gate`, body);

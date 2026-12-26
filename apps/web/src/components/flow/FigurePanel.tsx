@@ -67,7 +67,7 @@ export function FigurePanel({measures, offered, answers, groups, runs, height, m
   const left = out && <p className={styles.leftOut}>{out.text}<button type="button" className={styles.button} onClick={out.onShow}>画像を見る</button></p>;
   return <section className={styles.panel} aria-label="図">
     <header className={styles.title}><h2>{others.length && !before ? <Menu className={styles.measure} label={first.title} choices={offered.map(({key, title}) => ({key, label: title, chosen: key === first.key, onChoose: () => {if (key !== first.key) onMeasure(key);}}))}/> : first?.title ?? "図"}</h2>{how && <span>{how}</span>}<p role="status">{before ? `測定中：残り ${before.waiting} 枚` : waiting ? `測定中：残り ${waiting} 枚` : pending ? "更新中" : ""}</p>
-      {shown && !partial && !before && <SaveFigure live={shown} title={first.title} onKeep={onKeep}/>}</header>
+      {shown && !partial && !before && <SaveFigure live={shown} behind={pending} title={first.title} onKeep={onKeep}/>}</header>
     {before && <p className={styles.before} role="status">{before.text}</p>}
     {shown ? <ComparisonFigure live={shown} height={Math.min(420, shown.positive ? Math.max(260, height - limitHeight(shown.positive)) : height)} groups={groups} runs={runs} label={`${first.title}。${words!.headline}`} selected={selected} imageName={imageName} onImage={onImage} picking={choosing && {first: choosing.first, onPick: pick}}/>
       : <p className={styles.nothing}>{typeof live === "string" ? errorCodeMessage(live) : error || (waiting ? "測った画像から、点が出る" : !measured && missing.unmeasured?.length ? "どの画像でも、輪郭を検出できなかった。画像を開くと、理由が出る" : pending || measures.length ? "図を作っている" : "測った画像がまだない")}</p>}

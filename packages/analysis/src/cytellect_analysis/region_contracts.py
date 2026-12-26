@@ -438,31 +438,62 @@ def region_request_config(request: RegionAnalysisRequest) -> dict:
     return value
 
 
+MaskOperation = Literal["add", "replace", "delete", "merge", "split"]
+MaskEditIds = Annotated[list[Annotated[int, Field(ge=1, le=4294967295)]], Field(max_length=1000)]
+MaskEditPolygon = Annotated[list[Point], Field(max_length=10000)]
+
+
+def _explicit_edit_target(edit):
+    if len(edit.ids) != len(set(edit.ids)):
+        raise ValueError("duplicate_region_edit_ids")
+    if edit.operation == "add" and edit.ids:
+        raise ValueError("add_does_not_take_region_ids")
+    if edit.operation in ("replace", "split") and len(edit.ids) != 1:
+        raise ValueError("region_edit_requires_one_id")
+    if edit.operation == "merge" and len(edit.ids) < 2:
+        raise ValueError("region_merge_requires_multiple_ids")
+    if edit.operation == "delete" and not edit.ids:
+        raise ValueError("region_delete_requires_ids")
+    if edit.operation in ("add", "replace", "split") and len(edit.polygon) < 3:
+        raise ValueError("region_edit_requires_polygon")
+    if edit.operation in ("delete", "merge") and edit.polygon:
+        raise ValueError("region_edit_unused_polygon")
+    return edit
+
+
+class RegionMaskStep(RegionModel):
+    """One more edit of the same mask. Its ids are those that the edits before it leave."""
+    operation: MaskOperation
+    ids: MaskEditIds = Field(default_factory=list)
+    polygon: MaskEditPolygon = Field(default_factory=list)
+
+    explicit_edit_target = model_validator(mode="after")(_explicit_edit_target)
+
+
 class RegionMaskEdit(RegionModel):
     field_id: Id
     region_set_id: Id
-    operation: Literal["add", "replace", "delete", "merge", "split"]
-    ids: Annotated[list[Annotated[int, Field(ge=1, le=4294967295)]], Field(max_length=1000)] = Field(default_factory=list)
-    polygon: Annotated[list[Point], Field(max_length=10000)] = Field(default_factory=list)
+    operation: MaskOperation
+    ids: MaskEditIds = Field(default_factory=list)
+    polygon: MaskEditPolygon = Field(default_factory=list)
     expected_mask_revision_id: Id | None = None
+    # Done after it, in this order, and saved with it as one revision: all of them or none.
+    then: Annotated[list[RegionMaskStep], Field(max_length=200)] = Field(default_factory=list)
 
-    @model_validator(mode="after")
-    def explicit_edit_target(self):
-        if len(self.ids) != len(set(self.ids)):
-            raise ValueError("duplicate_region_edit_ids")
-        if self.operation == "add" and self.ids:
-            raise ValueError("add_does_not_take_region_ids")
-        if self.operation in ("replace", "split") and len(self.ids) != 1:
-            raise ValueError("region_edit_requires_one_id")
-        if self.operation == "merge" and len(self.ids) < 2:
-            raise ValueError("region_merge_requires_multiple_ids")
-        if self.operation == "delete" and not self.ids:
-            raise ValueError("region_delete_requires_ids")
-        if self.operation in ("add", "replace", "split") and len(self.polygon) < 3:
-            raise ValueError("region_edit_requires_polygon")
-        if self.operation in ("delete", "merge") and self.polygon:
-            raise ValueError("region_edit_unused_polygon")
-        return self
+    explicit_edit_target = model_validator(mode="after")(_explicit_edit_target)
+
+    @model_serializer(mode="wrap")
+    def omit_absent_steps(self, handler):
+        # A single edit keeps the bytes of its record.
+        value = handler(self)
+        if isinstance(value, dict) and not self.then:
+            value.pop("then", None)
+        return value
+
+    def steps(self) -> list[RegionMaskEdit]:
+        """Every edit by itself, as it is applied and recorded."""
+        return [self.model_copy(update={"then": []}),
+                *(RegionMaskEdit(field_id=self.field_id, region_set_id=self.region_set_id, **step.model_dump()) for step in self.then)]
 
 
 def scientific_specification(*, field_id: str, revision_id: str, mask_revision_id: str,
