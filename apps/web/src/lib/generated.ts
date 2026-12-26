@@ -2890,7 +2890,7 @@ export interface components {
          * @description One line beside the figure. The screen writes the words; the facts are here.
          *
          *     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
-         *     ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than
+         *     ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
          *     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
          *     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
          *     part differs, and they are compared.

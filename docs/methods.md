@@ -1173,8 +1173,7 @@ from this decision. For three units, then for two, then for one, the first of th
    differences in the units, which anybody can calculate by hand.
 2. A third group joins the two (`through`): A beside the control on three days, B beside it on three others. The changes from the
    control to A are compared with those from the control to B. The third group is the one that most units of both hold as well, of
-   equal ones the first of the figure; it is not near zero, and in every one of these units it was at least half taken like the
-   other, with the same number of bits. Not for one value, nor for tests of ranks.
+   equal ones the first of the figure; it is not near zero, and was taken like the other in every one of these units. Not for one value, nor for tests of ranks.
 3. Both groups have so many values: all of them are compared as independent. Where the settings of the microscope forbid this, the
    next smaller number is tried.
 
@@ -1204,10 +1203,19 @@ the two groups by a t test that everybody knows. Why no common spread is used is
   The differences that the request names, every group against its control, or the two groups there are, are tested. P values are
   Holm-adjusted for their number; intervals are not.
 - All groups with three units (fewer than three such groups: with two) are also tested together, if every two of them are compared
-  in the same way and on the same scale, and within units if enough units hold all of them. Otherwise there is no such test, and nothing is said:
+  in the same way and on the same scale, within units if enough units hold all of them, and none only through a third group. Otherwise there is no such test, and nothing is said:
   nobody asked whether the control of one cell line equals the drug of another.
+- **Few cells.** No positive cell among 20 is not a precise 0%. Three units that all show it do not spread, and a t test takes them for
+  certain. A proportion of positive cells, a number of cells per image and a density are therefore never taken for more precise than
+  chance in counting allows (`counting_error.py`). If the groups had one rate in common (within units one in each; as independent one
+  in all; a third group its own), the binomial or Poisson distribution gives, for the cells that were counted, how far each value lies
+  from this rate on average on the scale of the comparison, and its variance. P is not smaller than that of a difference
+  which exceeds the first by so many of these standard errors (normal distribution; for all groups together chi-squared), and the
+  interval is not narrower on either side. So P < 0.05 and an interval without "no change" still go together. Methods name this
+  rule, and `method_settings.chance_in_counting` says whether it gave the P value.
 - The researcher can ask for tests of ranks (`method: rank`: Wilcoxon, Mann–Whitney, Kruskal–Wallis, and Friedman over the units that
-  hold all groups).
+  hold all groups). With three units within experiments their P value is never below 0.25, with four 0.125; legend and Methods say
+  this in place of "did not differ".
 - A difference without a P value has its reason in `method_settings.withheld` (taken differently) or `untested` (too few units, or
   values or changes that are all the same), and takes the P value of no other with it.
 
@@ -1221,7 +1229,9 @@ The interval leaves out "no change" exactly when P < 0.05 before the adjustment.
 | a group near zero beside one that is not | the plain difference in percent of the other group's mean |
 | the second group near zero | the plain difference in its unit |
 
-`mean_a` and `mean_b` are the plain means of the values compared. The line of a group in the figure (`means`) is the plain mean of
+`mean_a` and `mean_b` are the plain means of the values compared. The error bars are the 95% intervals of the group means. Within units they overlap widely
+beside a small P, because they also hold what differs between the units; the legend says so. Intervals within units are not drawn: they
+assume that all changes spread alike, and are easily read as those of the groups. The line of a group in the figure (`means`) is the plain mean of
 the values drawn full, and n their number: those that a comparison rests on, or all in a group without one. Others are drawn pale and
 named with the reason (`units_not_compared`). Two lines can stand the other way round than their difference, because a group also has
 values in other units, or because the difference is one of logarithms; legend and Methods say which, and the bracket shows the size
@@ -1235,17 +1245,32 @@ in the order of the request.
 **How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
 and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
 from the outline of a nucleolus; the area that an image shows for a count per image (within 5%); the number of bits for a brightness.
-Exactly the images behind the difference are judged. Two groups are alike as far as the shares taken in each way overlap; every unit
-counts the same, and in it every image. The shares are fractions, so half is half for every number of images.
+Exactly the images behind the difference are judged, each by all of these settings together (`acquisition_record.taken_alike`): looked
+at one by one, two settings can seem alike although no two images were taken alike. A setting that a file does not record
+contradicts nothing. Two groups were taken alike in a unit if the same parts of their images belong to each combination.
 
 | The two groups were taken | Result |
 |---|---|
 | alike in every unit, whatever differs from unit to unit, also the number of bits | compared within the units that hold both |
-| at least half alike in one of the units compared, or over all independent values | compared, and named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`) |
-| less than half alike in every unit compared, or over all independent values | not compared: no P value, no size (`settings_differ`, `pixel_sizes_differ`) |
+| differently in one unit, alike in others | compared, and named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`) |
+| differently in two units or more, or in all | not compared: no P value, no size; the difference may come from the settings (`settings_differ`, `pixel_sizes_differ`) |
 | with different numbers of bits within a unit | not compared (`storage_differs`) |
 | with different numbers of bits in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
+
+As independent, the units are counted that one group has in a combination beyond the part that the other group has in it as well,
+in the group with more units that were not taken like most. Nothing is left out by itself: the researcher can leave out the units
+that differ, and the P value comes back. The limit is one unit whatever their number, because a single unit that stands out widens
+the spread as much as it moves the mean, and two do not:
+
+| Units | Rate of P < 0.05 from the settings alone, within units: one / two / three differ | As independent: one / two / three |
+|---|---|---|
+| 3 | 2.6% / 8.3% / 100.0% | 3.1% / 8.1% / 91.7% |
+| 4 | 3.1% / 7.6% / 32.9% | 4.1% / 8.6% / 38.6% |
+| 5 | 3.6% / 7.6% / 24.0% | 4.2% / 8.5% / 27.2% |
+| 6 | 3.7% / 8.2% / 21.4% | 4.6% / 8.4% / 23.6% |
+
+(No other difference; one group 1.5, 2, 3 or 4 times as bright in these units, the highest of the four rates.)
 
 `acquisition.differences` names the groups of the differences that were asked for. Correction for background
 and exposure is not part of this version.
@@ -1365,6 +1390,36 @@ times as wide and three experiments: 5.8% for a difference, and for the test of 
 | 2% and 2%: not there | 5.1% | 4.2% |
 | 40% and 40%: not there | 4.9% | 4.8% |
 | 98% and 98%: not there | 5.1% | 4.2% |
+
+| Positive cells, both groups the same or not: the t test alone / the rule | Cells counted | Within three experiments | Within six | As independent, three |
+|---|---|---|---|---|
+| 2% and 2% | 400 and 20 | 28.6% / 0.0% | 19.8% / 1.1% | 27.6% / 0.1% |
+| 98% and 98% | 400 and 20 | 27.8% / 0.0% | 19.7% / 1.0% | 27.7% / 0.0% |
+| 1% and 1% | 400 and 10 | 54.3% / 0.1% | 52.4% / 0.0% | 53.5% / 0.1% |
+| 5% and 5% | 100 and 20 | 6.7% / 2.6% | 7.2% / 2.6% | 5.2% / 2.8% |
+| 30% and 30% | 400 and 10 | 5.2% / 0.8% | 4.5% / 1.3% | 4.0% / 1.5% |
+| 2% and 2% | 400 and 400 | 5.3% / 1.6% | 5.1% / 2.6% | 3.5% / 2.5% |
+| 30% and 30% | 400 and 400 | 4.8% / 2.9% | 4.8% / 4.0% | 3.3% / 3.3% |
+| 2% and 30% | 20 and 20 | 68.1% / 68.0% | 99.8% / 99.8% | 83.2% / 83.1% |
+| 2% and 30% | 400 and 20 | 80.7% / 80.7% | 100.0% / 100.0% | 79.3% / 79.2% |
+| 2% and 10% | 400 and 50 | 50.9% / 47.5% | 94.3% / 93.7% | 52.0% / 48.4% |
+| 2% and 5% | 400 and 400 | 49.4% / 49.1% | 98.2% / 98.2% | 40.5% / 40.3% |
+| 20% and 30% | 400 and 400 | 54.5% / 54.4% | 98.9% / 98.9% | 24.1% / 24.1% |
+
+| Cells per image, both groups the same: the t test alone / the rule | Images | Within three experiments | As independent, three |
+|---|---|---|---|
+| 0.3 | 20 and 1 | 18.4% / 0.0% | 18.4% / 0.1% |
+| 1 | 20 and 1 | 8.1% / 0.7% | 5.3% / 1.2% |
+| 3 | 5 and 2 | 4.9% / 0.7% | 2.9% / 1.9% |
+| 100 | 3 and 3 | 5.1% / 4.3% | 3.7% / 3.7% |
+
+(10,000 studies for each line of these two tables and of that about the settings.) In trials over proportions of 1 to 99%, 10 to 400 cells and
+three to six experiments, equal and unequal, the highest rate was 4.8% (through a third group 4.0%, all groups together 2.4%), and
+for 0.1 to 100 cells per image 5.1%; without the rule it was 63%.
+
+**Real spreads are wider than these.** In the one registered public experiment with four groups in three experiments, the changes from
+the control have standard deviations of 0.14 to 0.4 of the logarithm; the simulations above have 0.17. A difference of 40% is
+then found less often than in 46% of the studies.
 
 **Known limits.** Settings that no file records cannot be judged: groups with other settings are then compared like all others,
 and only groups without a record beside groups that have one are named. Three differences of three groups that rest on different

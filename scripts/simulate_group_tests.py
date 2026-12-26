@@ -13,7 +13,7 @@ import argparse
 import gc
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from multiprocessing import Pool
 
@@ -48,12 +48,32 @@ def drawn(design: Design, rng: np.random.Generator) -> list[Unit]:
     return units
 
 
-def proportions(levels, cells, rng):
-    """Positive cells among ``cells`` in three experiments; the proportion itself differs a little between experiments."""
-    odds = [math.log(level / (1 - level)) for level in levels]
-    days = rng.normal(0, DAY, 3)
-    return [Unit(f"g{place}", f"g{place} {run}", rng.binomial(cells, 1 / (1 + math.exp(-own - days[run] - rng.normal(0, CELL)))) / cells, f"run {run}")
-            for place, own in enumerate(odds) for run in range(3)]
+def proportions(levels, cells, rng, runs=3, own=False, known=True):
+    """Positive cells among ``cells`` of every group in each experiment; the proportion itself differs a little between experiments.
+    ``known``: whether the product is told how many cells there are."""
+    days, units = rng.normal(0, DAY, runs), []
+    for place, (level, whole) in enumerate(zip(levels, cells, strict=True)):
+        for run in range(runs):
+            odds = math.log(level / (1 - level)) + (rng.normal(0, DAY) if own else days[run]) + rng.normal(0, CELL)
+            events = int(rng.binomial(whole, 1 / (1 + math.exp(-odds))))
+            units.append(Unit(f"g{place}", f"g{place} {run}", events / whole, None if own else f"run {run}", (events, whole) if known else None))
+    return units
+
+
+def numbers(rate, images, runs, own, known, rng):
+    """Cells counted in ``images`` images of every group, ``rate`` in each on average."""
+    days, units = np.exp(rng.normal(0, DAY, runs)), []
+    for place, whole in enumerate(images):
+        for run in range(runs):
+            events = int(rng.poisson(rate * whole * (math.exp(rng.normal(0, DAY)) if own else days[run]) * math.exp(rng.normal(0, CELL))))
+            units.append(Unit(f"g{place}", f"g{place} {run}", events / whole, None if own else f"run {run}", (events, whole) if known else None))
+    return units
+
+
+def longer(factor, others, runs, own, rng):
+    """Two groups without a difference, of which one was exposed ``factor`` times as long in ``others`` of the experiments."""
+    return [replace(unit, value=unit.value * factor) if unit.group == "g1" and int(unit.unit.split()[1]) < others else unit
+            for unit in drawn(Design((100, 100), runs, own=own), rng)]
 
 
 def answers(draw, scale, contrasts, seeds):
@@ -188,7 +208,29 @@ def shares(study):
         "Proportions", "Found or not there", "Default", "Plain proportions"])
     for name, levels, there in (("2% and 5%", (.02, .05), "found"), ("20% and 30%", (.2, .3), "found"), ("2% and 2%", (.02, .02), "not there"),
                                 ("40% and 40%", (.4, .4), "not there"), ("98% and 98%", (.98, .98), "not there")):
-        line(name, there, *(study(partial(proportions, levels, 400), scale)[0] for scale in ("arcsine", "plain")))
+        line(name, there, *(study(partial(proportions, levels, (400, 400)), scale)[0] for scale in ("arcsine", "plain")))
+
+
+def few(study):
+    """Few cells: the t test alone, and with the bound of chance in counting (the product)."""
+    table("The same proportion in both groups, or another: the t test alone / with what chance in counting the cells allows", [
+        "Proportions", "Cells of each", "Within three experiments", "Within six", "Each group its own, three"])
+    for levels, cells in (((.02, .02), (20, 400)), ((.98, .98), (20, 400)), ((.01, .01), (10, 400)), ((.05, .05), (20, 100)), ((.3, .3), (10, 400)), ((.02, .02), (400, 400)), ((.3, .3), (400, 400)),
+                          ((.3, .02), (20, 20)), ((.3, .02), (20, 400)), ((.1, .02), (50, 400)), ((.05, .02), (400, 400)), ((.3, .2), (400, 400))):
+        rates = [[study(partial(proportions, levels, cells, runs=runs, own=own, known=known), "arcsine")[0] for known in (False, True)] for runs, own in ((3, False), (6, False), (3, True))]
+        line(f"{levels[1]:.0%} and {levels[0]:.0%}", " and ".join(map(str, cells[::-1])), *(f"{alone:.1f}% / {bound:.1f}%" for alone, bound in rates))
+    table("The same number of cells per image in both groups", ["Cells per image", "Images of each", "Within three experiments", "Each group its own, three"])
+    for rate, images in ((.3, (1, 20)), (1, (1, 20)), (3, (2, 5)), (100, (3, 3))):
+        rates = [[study(partial(numbers, rate, images, 3, own, known))[0] for known in (False, True)] for own in (False, True)]
+        line(f"{rate:g}", f"{images[1]} and {images[0]}", *(f"{alone:.1f}% / {bound:.1f}%" for alone, bound in rates))
+
+
+def exposed(study):
+    """Experiments in which one group was taken with other settings: how often this alone gives P < 0.05."""
+    table("No difference but that of the settings, in so many of the experiments: the highest rate for 1.5, 2, 3 and 4 times", [
+        "Experiments", *(f"{others} other{'' if others == 1 else 's'}" for others in (1, 2, 3)), "Each group its own: 1 other", "2 others", "3 others"])
+    for runs in (3, 4, 5, 6):
+        line(str(runs), *(max(study(partial(longer, factor, others, runs, own))[0] for factor in (1.5, 2, 3, 4)) for own in (False, True) for others in (1, 2, 3)))
 
 
 def together(study):
@@ -213,7 +255,7 @@ def main():
     with Pool(options.processes, initializer=setattr, initargs=(gc, "collect", no_collection)) as pool:
         study = Studies(options.studies, pool, options.processes)
         print(f"{options.studies:,} studies for each line; a rate of 5% is known to within {196 * math.sqrt(.05 * .95 / options.studies):.1f} points.")
-        for part in (ways, spreads, unequal, far, incomplete, shares, together):
+        for part in (ways, spreads, unequal, far, incomplete, shares, few, exposed, together):
             part(study)
 
 
