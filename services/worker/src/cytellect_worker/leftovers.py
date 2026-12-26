@@ -12,8 +12,10 @@ from sqlalchemy import select
 
 RECORD_BYTES = 1024 * 1024  # what a detector says about itself is smaller; planes, tables and archives are larger
 # In the folder of a run: how it was started, and the planes that only it needs. A run removes them at its end, so by them one is
-# found that ended together with its worker, as when the computer was switched off.
-MARKS = ("scratch", "request.json")
+# found that ended together with its worker, as when the computer was switched off. The third is an empty file, for a run whose end
+# could not be saved: how it was started is removed all the same, because it can hold a token.
+END_NOT_SAVED = "end-not-saved"
+MARKS = ("scratch", "request.json", END_NOT_SAVED)
 
 
 def _remove(folder: Path, unneeded: Callable[[Path], bool]) -> None:
@@ -46,12 +48,14 @@ def forget_run(attempt: Path, kind: str) -> None:
 
 def _remove_marks(attempt: Path) -> None:
     shutil.rmtree(attempt / "scratch", ignore_errors=True)
-    with suppress(OSError):
-        (attempt / "request.json").unlink(missing_ok=True)
+    for name in ("request.json", END_NOT_SAVED):
+        with suppress(OSError):
+            (attempt / name).unlink(missing_ok=True)
 
 
 def forget_stopped_runs(store) -> None:
-    """The same for the jobs that ended together with their worker. An import does it by itself (imports.py)."""
+    """The same for the jobs that ended together with their worker, or whose end could not be saved. An import does it by itself
+    (imports.py)."""
     left = {path.parent.name for mark in MARKS for path in store.safe_path("runs").glob(f"*/{mark}")}
     if not left:
         return

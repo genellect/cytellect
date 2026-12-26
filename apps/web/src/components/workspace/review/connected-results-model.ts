@@ -102,11 +102,13 @@ export function regionsAtLimit(sources: Array<{field: string; result?: {rows: Me
 /** The same of the regions that a saved result analysed, as the service counted them. */
 export interface Saturation {condition: string | null; regions: number; saturated: number; unknown: number}
 export const resultAtLimit = (saturation: readonly Saturation[] | null | undefined): AtLimit[] => (saturation ?? []).map(({condition, regions, saturated, unknown}) => ({group: condition ?? "", count: saturated, of: regions, unknown}));
-/** 「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」; empty when no group has any. */
+/** 「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」; empty when no group has any. Of a group whose limit is known for some
+ * regions alone, both are said, as in the figure's Methods: 「DMSO 3 個（1%）と不明 150 個（50%）」. */
 export function atLimitLine(groups: readonly AtLimit[], region: string): string {
   if (!groups.some(({count, unknown}) => count > 0 || unknown > 0)) return "";
   const share = (count: number, of: number) => count * 100 < of ? "1% 未満" : `${Math.round(count * 100 / of)}%`;
-  return `明るさが上限に達した${region}：${groups.map(({group, count, of, unknown}) => `${group && `${group} `}${count ? `${count} 個（${share(count, of)}）` : unknown ? "不明" : "0 個"}`).join("、")}`;
+  const number = (count: number, of: number) => count ? `${count} 個（${share(count, of)}）` : "0 個";
+  return `明るさが上限に達した${region}：${groups.map(({group, count, of, unknown}) => `${group && `${group} `}${unknown && unknown === of ? "不明" : `${number(count, of)}${unknown ? `と不明 ${number(unknown, of)}` : ""}`}`).join("、")}`;
 }
 /** Figure series are exactly the analysed groups: fields for a distribution, the
  * checked groups for a comparison (as sent in the request), all groups for an association. */

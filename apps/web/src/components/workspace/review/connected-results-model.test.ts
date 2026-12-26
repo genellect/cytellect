@@ -129,6 +129,8 @@ describe("regions at the highest brightness that an image can hold", () => {
   it("are said with their share, and as unknown where the file does not say where the limit lies", () => {
     expect(atLimitLine([{group: "DMSO", count: 3, of: 300, unknown: 0}, {group: "ActD", count: 0, of: 280, unknown: 0}], "核")).toBe("明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個");
     expect(atLimitLine([{group: "DMSO", count: 1, of: 300, unknown: 0}, {group: "ActD", count: 0, of: 280, unknown: 280}], "細胞")).toBe("明るさが上限に達した細胞：DMSO 1 個（1% 未満）、ActD 不明");
+    // Images with and without a known limit in one group: neither number hides the other.
+    expect(atLimitLine([{group: "DMSO", count: 3, of: 300, unknown: 150}, {group: "ActD", count: 0, of: 280, unknown: 70}], "核")).toBe("明るさが上限に達した核：DMSO 3 個（1%）と不明 150 個（50%）、ActD 0 個と不明 70 個（25%）");
     expect(atLimitLine([{group: "DMSO", count: 0, of: 300, unknown: 0}], "核")).toBe("");expect(atLimitLine([], "核")).toBe("");
     expect(regionsAtLimit([source("a", [row(1, "hoechst", null, null)])], fields, "mean", "hoechst")[0].unknown).toBe(1);
     // A result says it of the regions that it analysed; one without groups says it once.

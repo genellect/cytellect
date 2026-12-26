@@ -209,7 +209,7 @@ The panel offers only analyses the API accepts: an association needs two differe
 measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose brightness was cut off at the
 highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
 group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
-where that value lies. With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
+where that value lies (with the number, where it is so for a part of the group: 「3 個（1%）と不明 150 個（50%）」). With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
 

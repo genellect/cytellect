@@ -123,8 +123,9 @@ Fiji descendants are terminated even if the direct Python child exits first.
 No raw subprocess output is retained. A job that ends without a result (failed, cancelled,
 over its limit) leaves nothing but the small records of the detectors of an analysis. What
 it wrote, such as planes, outlines, or the copies and the ZIP of an export, is deleted when
-its processes have stopped; if the worker itself was stopped, its next cleanup does it and
-removes the launch descriptor, too. The records stay on the private volume and are removed
+its processes have stopped. If the worker itself was stopped, or the database could not be
+reached at the end of the job, the next cleanup after the end of the lease does it; it removes
+a launch descriptor that is left, too. The records stay on the private volume and are removed
 by workspace-retention cleanup.
 
 Container CI checks the real worker image as UID10001, root-filesystem read-only,

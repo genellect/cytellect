@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+import re
 import tracemalloc
 
 import numpy as np
@@ -223,3 +224,20 @@ def test_the_steps_after_an_analysis_hold_the_rows_of_one_field(tmp_path):
         tracemalloc.stop()
         assert read_json(tmp_path / f"again{count}.json") == read_json(file)
     assert peaks[1] < 1.3 * peaks[0]
+
+
+@pytest.mark.parametrize("writer", [write_json, as_on_windows])
+def test_a_file_that_is_cut_off_while_its_rows_are_read_is_an_error(tmp_path, writer):
+    """Also exactly behind a row, where every row that is left is a whole one."""
+    report, _ = report_of({"f1": 3})
+    file = tmp_path / "report.json"
+    writer(file, report)
+    rows, text = read_report(file)["field_tables"]["f1"]["rows"], file.read_bytes()
+    ends = [found.end() for found in re.finditer(rb"\n        \},?\r?\n", text) if rows.start < found.end() <= rows.end]
+    assert len(ends) == len(list(rows)) == 9 and ends[-1] == rows.end
+    for end in (rows.start, *ends[:-1], ends[0] + 30):
+        file.write_bytes(text[:end])
+        with pytest.raises(ValueError, match="region_measurement_table_inconsistent"):
+            list(rows)
+    file.write_bytes(text[:rows.end])
+    assert len(list(rows)) == 9

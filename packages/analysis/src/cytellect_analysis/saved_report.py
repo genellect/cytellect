@@ -40,12 +40,15 @@ class SavedRows:
             stream.seek(self.start)
             left, row = self.end - self.start, list[bytes]()
             for line in stream:
-                if (left := left - len(line)) < 0:
-                    return
+                if left <= 0:
+                    break
+                left -= len(line)
                 row.append(line)
                 if line.startswith(_ROW_ENDS):
                     yield b"".join(row).rstrip(_BETWEEN)
                     row.clear()
+        if left or row:  # the file was cut off or replaced since its tables were found
+            raise ValueError("region_measurement_table_inconsistent")
 
     def __iter__(self) -> Iterator[dict[str, Any]]:
         return map(json.loads, self.texts())

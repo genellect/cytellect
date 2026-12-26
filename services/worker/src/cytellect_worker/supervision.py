@@ -18,7 +18,7 @@ from cytellect_api.outcomes import attempt_outcome
 from cytellect_api.storage import read_json, write_json
 from sqlalchemy import update
 
-from .leftovers import forget_run
+from .leftovers import END_NOT_SAVED, forget_run
 
 
 def interpreter_flags() -> list[str]:
@@ -400,17 +400,24 @@ def execute(store, settings, job, session=None):
         except Exception:
             stopped = False
             error = "worker_process_stop_failed"
-        refused = False
+        refused, saved = False, False
         try:
             if stopped:
                 committed = store.finish(job, relative if error is None else None,
                                          error or ("worker_process_start_failed" if process is None else None), outcome)
-                refused = not committed  # another attempt has the job, or the workspace is gone
+                # Another attempt has the job, the workspace is gone, or the choice of images was changed: nobody took the result.
+                refused = not committed or (error is None and store.one(jobs, id=job["id"])["result_dir"] != relative)
+                saved = True
         except Exception:
             # Keep the failed/unknown attempt unpublished. DB lease recovery retries
             # it later; a database outage must not leave the child computing.
             committed = False
         finally:
+            try:
+                if not saved and attempt.is_dir():  # the next cleanup asks the database whether a result needs the files
+                    (attempt / END_NOT_SAVED).touch()
+            except OSError:
+                pass
             try:
                 descriptor.unlink(missing_ok=True)
             except OSError:
