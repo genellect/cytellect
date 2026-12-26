@@ -507,7 +507,7 @@ class Play:
             self.holds(side)
         self.only_what_was_asked_for(before, asked)
         # (A file that was taken out is remembered by the image that lacks it, and what nobody has started is not read yet.)
-        if len(self.files) == 1 and not self.replanned and not any(one["out"] for one in self.files[0]) and self.calm.view(0)["state"] == "done":
+        if len(self.files) == 1 and not any(one["out"] for one in self.files[0]) and self.calm.view(0)["state"] == "done":
             self.is_as_anew(calm)
 
     def holds(self, side: Side):
@@ -561,7 +561,8 @@ class Play:
 
     def is_as_anew(self, images):
         """An import of the same files with the same plan and choices, in a workspace of its own: what is an image in both is the same, and
-        every picture of the one is an image of the other, or set aside there."""
+        every picture of the one is an image of the other, or set aside there. When the plan has changed, what it says of the names is known
+        only by the images that stay: then the way to read and the values are compared."""
         store, wid, iid = self.calm.bench.store, "fresh", self.calm.imports[0]
         with store.transaction() as conn:
             space = dict(conn.execute(select(workspaces).where(workspaces.c.id == self.calm.bench.wid)).mappings().one())
@@ -591,7 +592,11 @@ class Play:
             one, other = (({name: value for name, value in of[key].items() if name not in ("name", "said")}) for of in (images, anew))
             for facts in (one["facts"], other["facts"]):
                 facts.pop("how", None)
-            if one["facts"]["sources"][0]["path"] not in kept:  # else it stays as it was read before
+            if self.replanned:
+                if one["facts"]["form"] != other["facts"]["form"]:  # it is read as was chosen for that
+                    continue
+                one, other = ({"way": of["way"], "pixels": sorted(of["pixels"])} for of in (one, other))
+            if images[key]["facts"]["sources"][0]["path"] not in kept:  # else it stays as it was read before
                 assert one == other, (images[key]["name"], {name: (one[name], other[name]) for name in one if name != "pixels" and one[name] != other[name]})
         shown = [{tuple(part) for key in of for part in json.loads(key[1])} for of in (images, anew)]
         for one, other in ((0, 1), (1, 0)):

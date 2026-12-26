@@ -448,6 +448,25 @@ def test_a_choice_that_is_taken_back_gives_the_same_images_back(bench):
     assert {name: (one[0], one[1]) for name, one in state(bench).items()} == {name: (one[0], "recovered") for name, one in before.items()}
 
 
+def test_an_image_that_comes_back_beside_the_others_has_its_pixels(bench):
+    """One tile is used beside the joined picture: it takes the place of none, and is the image that it was."""
+    view = chosen(bench, [joined(bench, 16, f"well1_{number}.tif") for number in (1, 2)])
+    said(bench, well1_1="control")
+    before = {row["display_name"]: (row["id"], pixels(bench, row), row["metadata"]["condition"]) for row in rows(bench)}
+    view = added(bench, view, [joined(bench, 40, "well1_stitched.tif")])
+    whole = view["aside"][0]["id"]
+    view = arranged(bench, view, use=[whole])
+    assert [row["display_name"] for row in rows(bench)] == ["well1_stitched"]
+    tile = next(one["id"] for one in view["aside"] if one["path"] == "well1_1.tif")
+    view = arranged(bench, view, use=[whole, tile])
+    for _ in range(2):
+        there = {row["display_name"]: (row["id"], pixels(bench, row), row["metadata"]["condition"]) for row in rows(bench)}
+        assert there.keys() == {"well1_stitched", "well1_1"} and there["well1_1"] == before["well1_1"]
+        view = again(bench, view)
+    view = arranged(bench, view, use=[])
+    assert {row["display_name"]: (row["id"], pixels(bench, row), row["metadata"]["condition"]) for row in rows(bench)} == before
+
+
 @pytest.mark.parametrize("meanwhile", ["nothing", "a file is added", "its files are still there"])
 def test_four_images_that_are_joined_and_taken_apart_again_are_the_same_four(bench, meanwhile):
     """The screen joins images by a plan, and one step back sends the plan from before."""
@@ -662,6 +681,33 @@ def test_an_earlier_way_to_read_gives_the_same_image_with_what_was_said_since(be
     read(bench, view)
     now, = rows(bench)
     assert now["id"] == first["id"] and state(bench)["a"][1:3] == ("treated", ("r", "dust")) and now["image_info"]["calibration"]["pixel_size_x_um"] == 0.5
+
+
+def test_a_way_to_read_that_was_chosen_for_one_image_goes_with_its_parts(bench):
+    """And nothing is read once more for that afterwards."""
+    def plan(*names):
+        return {"fields": [{"name": name, "files": [{"path": f"{name}_{word}.tif", "colour": word, "stain": word} for word in ("DAPI", "GFP")]} for name in names]}
+
+    files = [(f"{name}_{word}.tif", stack()[0]) for name in "ab" for word in ("DAPI", "GFP")]
+    view = chosen(bench, files, plan=plan("a", "b"))
+    bench.change({"field_id": bench.fields()["a"]["id"], "scope": "field", "reading": {"heights": {"mode": "plane", "first": 2}}})
+    read(bench, view)
+    whole = bench.fields()["a"]["id"]
+    # Its parts are images for the first time: they are read as was chosen for it.
+    view = arranged(bench, view, plan=plan("b"), change=["a"])
+    before = {row["display_name"]: (row["id"], row["axis_note"]) for row in rows(bench)}
+    assert {name: note for name, (_, note) in before.items()} == {"a_DAPI": "Z の 3 枚目", "a_GFP": "Z の 3 枚目", "b": "Z 4 枚の合計"}
+    again(bench, view)
+    assert {row["display_name"]: (row["id"], row["axis_note"]) for row in rows(bench)} == before
+    # What is chosen for both of them holds for the whole; and when that is taken back, it is the one that it was.
+    for word in ("DAPI", "GFP"):
+        bench.change({"field_id": bench.fields()[f"a_{word}"]["id"], "scope": "field", "reading": {"heights": {"mode": "plane", "first": 0}}})
+    read(bench, view)
+    view = arranged(bench, view, plan=plan("a", "b"), change=("a_DAPI", "a_GFP"))
+    assert bench.fields()["a"]["axis_note"] == "Z の 1 枚目"
+    bench.change({"field_id": bench.fields()["a"]["id"], "scope": "field", "reading": {"heights": {"mode": "plane", "first": 2}}})
+    read(bench, view)
+    assert bench.fields()["a"]["id"] == whole
 
 
 def test_the_end_of_a_reading_holds_the_others_only_while_it_writes(bench, monkeypatch):

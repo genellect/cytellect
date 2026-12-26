@@ -521,7 +521,7 @@ class Pass:
                 conn.execute(update(imports).where(imports.c.id == other).values(found=found))
             now_ = conn.execute(select(imports.c.revised, imports.c.choices, imports.c.version).where(imports.c.id == iid)).one()
             more = now_.revised != self.record["revised"] or self._forms(conn) != self.forms
-            choices = self._choices(now_.choices, old, new, moves, last)
+            choices = self._choices(now_.choices, came, old, new, moves, last)
             conn.execute(update(imports).where(imports.c.id == iid).values(
                 found=found_, seen=seen, progress=self._progress(conn, now=False), choices=choices,
                 version=now_.version + (choices.get("use") != now_.choices.get("use"))))
@@ -581,13 +581,15 @@ class Pass:
             found[record["id"]] = {**record["found"], "aside": [*record["found"].get("aside", ()), *copies]}
         return found
 
-    def _choices(self, choices: Mapping[str, Any], old: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]], moves: Moves, last: bool) -> dict[str, Any]:
+    def _choices(self, choices: Mapping[str, Any], came: Iterable[Mapping[str, Any]], old: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]],
+                 moves: Moves, last: bool) -> dict[str, Any]:
         """What was chosen for single pictures, by the pictures that there are now. What was asked for once is done with the last reading,
         except what may be possible another time."""
         keys = {fid: picture_key(row) for fid, row in (*old.items(), *new.items()) if row["import_id"] == self.record["id"]}
-        single, use = choices.get("fields", {}), set(choices.get("use", ()))
-        moved_ = moves.decided({fid: single.get(keys[fid]) for fid in old if fid in keys})
-        single = {**single, **{keys[fid]: choice for fid, choice in moved_.items() if choice is not None and fid in keys}}
+        use, before = set(choices.get("use", ())), self.record["choices"].get("fields", {})
+        # A new image was read as it was chosen for those whose place it takes. (Nothing that was chosen meanwhile is lost.)
+        single = {**choices.get("fields", {}), **{found["key"]: found["chosen"] for found in came if found["chosen"] is not None
+                                                  and choices.get("fields", {}).get(found["key"]) == before.get(found["key"])}}
         use |= {keys[name] for fid in old if keys.get(fid) in use for name in moves.heirs[fid] if name in keys and parts_of(old[fid]) < parts_of(new[name])}
         asked = {name: [fid for fid in choices.get(name, ()) if fid not in old and (
             not last or fid in self.told["open"] or fid not in self.record["choices"].get(name, ()))] for name in ("change", "back")}
@@ -596,11 +598,11 @@ class Pass:
 
     def _without_pixels(self, ids: set[str]) -> None:
         """Delete the files of images that are gone and on which nothing was measured. Results still need those of the others. When such
-        an image is wanted again, its files are read again."""
+        an image is wanted again, its files are read again; then it has a row, and its files stay."""
         if not ids:
             return
-        named = set[str]()
         with self.store.read() as conn:
+            named = {*conn.execute(select(fields.c.id).where(fields.c.id.in_(ids))).scalars()}
             for used in conn.execute(select(revisions.c.config["field_ids"]).where(revisions.c.workspace_id == self.record["workspace_id"])).scalars():
                 named |= set(used or ())
         for fid in ids - named:

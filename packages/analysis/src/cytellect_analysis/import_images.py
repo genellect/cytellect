@@ -112,6 +112,11 @@ class Images:
         """The images that hold a picture of this file, those too that are to leave."""
         return [image for image in self._by_mark.get(mark, ()) if not image.gone or image.stays]
 
+    def sharing(self, seen: Seen) -> list[Image]:
+        """The images whose place a picture would take because both are made of the same files, or some of them."""
+        found = {id(image): image for part in seen.parts for image in self._by_part.get(part, ()) if image.asked == "change" or not image.gone and image.content < frozenset(seen.content)}
+        return [*found.values()]
+
     def made_of(self, mark: str) -> bool:
         """Whether an image holds a picture of this file, or of one that was packed in it."""
         return any(image.is_in for image in self._by_mark.get(mark, ())) or mark in self._folders

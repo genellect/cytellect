@@ -548,8 +548,8 @@ class Reading:
         """A field whose colours, heights or times lie in files of their own. When a file holds more than one such part, each is read
         for itself. A file that is broken is named, and its plane is missing. One of another size in pixels is a field of its own: it
         would have to be stretched to fit."""
-        words = in_turn(list(dict.fromkeys(plan.colour for plan in (*plans, *one.lost))))
-        heights, times = with_gaps(sorted({plan.z or 0 for plan in plans})), sorted({plan.t or 0 for plan in plans})
+        words, times = in_turn(one.colours), sorted({plan.t or 0 for plan in plans})
+        heights = with_gaps(sorted({plan.z or 0 for plan in plans} | {lost.z for lost in one.lost if lost.z is not None}))
         by_place = {(plan.colour, plan.z or 0, plan.t or 0): file for plan, file in zip(plans, one.files, strict=True)}
         parts = dict[tuple[str | None, int], tuple[ImageFile, Picture]]()
         for (word, z, t), file in by_place.items() if len(by_place) == len(plans) else ():
@@ -674,7 +674,8 @@ class Reading:
         def heard(saved_: Mapping[str, Any]) -> Seen:
             seen = Seen.of_kept(saved_)
             first = bool(there) and seen.marks == there[0]
-            seen.how, seen.together = report.one.how, report.one.of(seen.marks | nobody if first else seen.marks, first, seen.other_size).kept()
+            own = report.one.of(seen.marks | nobody if first else seen.marks, first, seen.other_size)
+            seen.how, seen.words, seen.together = own.how, own.words, own.kept()
             if (image := self.images.of(seen)) is not None and image.asked != "change":
                 seen.name = image.name  # what it is called does not change with what is chosen later
             return seen
@@ -706,10 +707,16 @@ class Reading:
         for seen, group in report.pictures:
             self._use(report, seen, group, files)
 
-    def _way(self, seen: Seen) -> dict[str, Any]:
-        """How a picture is to be read: as was chosen for it, else for its form."""
-        own = self.single.get(seen.key)
-        return dict(own if own is not None else self.forms.get(seen.form) or {})
+    def _chosen(self, seen: Seen) -> Mapping[str, Any] | None:
+        """The way to read that was chosen for a picture alone. Where it takes the place of its parts, what was chosen for all of them
+        counts; where it was a part of an image, and is one for the first time, what was chosen for that."""
+        own, others = self.single.get(seen.key), [] if self.images.of(seen) else self.images.sharing(seen)
+        said = [self.single.get(image.key or "") for image in others]
+        if said and said[0] is not None and all(one == said[0] for one in said):
+            whole = all(image.seen and {*image.seen.parts} <= {*seen.parts} for image in others)
+            if whole or own is None and not any(parts == frozenset(seen.parts) for parts, _ in self._former):
+                return said[0]
+        return own
 
     def _use(self, report: Report, seen: Seen, group: Group | None, files: OpenFiles) -> None:
         """Make an image of a picture, or leave the one that is there. When it cannot be read in the way that was chosen, it stays as
@@ -720,7 +727,8 @@ class Reading:
         same = image is None or image.asked != "change" or image.seen is not None and image.seen.words == seen.words
         if image is not None and image.asked == "change" and same:  # arranged as it was: at most its name is another one
             image.asked, image.name = "", seen.name
-        wanted, tried, failed = self._way(seen), report.record["tried"].setdefault(seen.key, {}), list[dict[str, Any]]()
+        chosen = self._chosen(seen)
+        wanted, tried, failed = dict(chosen if chosen is not None else self.forms.get(seen.form) or {}), report.record["tried"].setdefault(seen.key, {}), list[dict[str, Any]]()
         for choice in [wanted, {}] if wanted else [{}]:
             way = way_of(choice)
             if image is not None and same and (failed or image.way == way or image.asked == "back") and not (image.passing and self.again == "moment"):
@@ -736,7 +744,7 @@ class Reading:
                     return
                 if "why" not in made:
                     if image is None or not image.passing or image.way != way or not made.get("passing") or made["lacks"] < image.lacks:
-                        self._comes(seen, way, made, self._is_used(seen, group))
+                        self._comes(seen, way, {**made, "chosen": chosen}, self._is_used(seen, group))
                     break
                 tried[way] = made
             failed.append(tried[way])
@@ -750,7 +758,7 @@ class Reading:
         image = self.images.add(seen, way, made["lacks"], bool(made.get("passing")), used)
         self.say({"field": {"key": seen.key, "way": way, "name": seen.name, "waits": image.takes, "form": seen.form, "path": seen.path,
                             "made_of": seen.kept(), "passing": image.passing,
-                            **{name: made.get(name) for name in ("back", "folder", "image_info")}}})
+                            **{name: made.get(name) for name in ("back", "folder", "image_info", "chosen")}}})
 
     @cached_property
     def _former(self) -> dict[tuple[frozenset[Part], str], Mapping[str, Any]]:
