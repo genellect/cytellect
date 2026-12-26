@@ -799,9 +799,11 @@ class _Lif(ImageFile):
             held = max(1, (block.size if block is not None else said) // max(plane, 1))
             if max(image.sizes.values()) > 10_000_000 or not _borne_out(math.prod(length for axis, length in image.sizes.items() if axis not in "YXSH"), held):
                 raise ValueError("more_planes_than_the_file_holds")  # before the library lists the place of each of them
-            # The wavelengths of a lambda scan, of the light sent in or of the light seen.
-            waves = {axis: "E" for axis in image.sizes if axis in "\u03bb\u039b"}
-            sizes, coords, attrs = {waves.get(axis, axis): length for axis, length in image.sizes.items()}, image.coords, image.attrs
+            # The wavelengths of a lambda scan, of the light sent in or of the light seen. A second list of heights gets a number.
+            called = {axis: "E" if axis in "\u03bb\u039b" else axis if axis[0] in image.sizes else axis[0] for axis in image.sizes}
+            if "Y" in called and self._rows(image) not in ("Y", None):
+                called["Y"] = "R"  # upright sections one behind the other, or lines at several places: each is a picture of its own
+            sizes, coords, attrs = {called[axis]: length for axis, length in image.sizes.items()}, image.coords, image.attrs
             described = image.xml_element.findall("./Data/Image/ImageDescription/Channels/ChannelDescription")
             described.sort(key=lambda node: int(node.get("BytesInc", 0)))
             names = [str(name) for name in coords.get("C", ())] if "C" in sizes else [""] * len(described)
@@ -813,7 +815,8 @@ class _Lif(ImageFile):
             colours = sizes.get("S", 1) == 3 and {node.get("ChannelTag") for node in described} == {"1", "2", "3"}
             if colours:
                 channels = ()
-            step = {axis: self._step(coords.get(axis)) for axis in "XYZT"}
+            step = {axis: self._step(coords.get(next((name for name in called if called[name] == axis), axis))) for axis in "XYZT"}
+            step["Y"] = step["Y"] if "Y" in sizes else step["X"]  # what the rows are otherwise is told by the heights or times
             above, own = [], str(image.path)  # what stands above a picture in the tree of the file: a folder, or a picture
             while "/" in own:
                 own = own.rpartition("/")[0]
@@ -831,7 +834,7 @@ class _Lif(ImageFile):
                 magnification=_positive(_first(settings, "Magnification")) or magnification,
                 numerical_aperture=_positive(_first(settings, "NumericalAperture")) or _positive(stand.get("NumericalAperture")) or aperture,
                 acquired=_moment(next(iter(image.timestamps if image.timestamps is not None else ()), None)))
-            self.pictures += _arranged(picture, sizes, self._reader(image, block is None and behind > self._stream.size), held,
+            self.pictures += _arranged(picture, sizes, self._reader(image, called, block is None and behind > self._stream.size), held,
                                        colours=colours, lifetimes="H" if isinstance(image, LifFlimImage) else "")
 
     @staticmethod
@@ -876,14 +879,32 @@ class _Lif(ImageFile):
         places = np.asarray(places if places is not None else [], dtype=object)
         return _number(places[1] - places[0]) if len(places) > 1 and isinstance(places[0], (int, float)) else None
 
-    def _reader(self, image: Any, ended: bool = False) -> Read:
-        """``ended``: its block of memory is not there, because the file ends before it."""
+    @staticmethod
+    def _rows(image: Any) -> str | None:
+        """What the rows are that lie together in the file: Y, the heights of an upright section, or the moments of a line. None when
+        they do not lie together, as when the colours take turns line by line."""
+        if not hasattr(image, "frame"):
+            return "Y"
+        inner = sorted((axis for axis in image._dimensions if axis.label in image.sizes), key=lambda axis: axis.bytes_inc)[:2]
+        return inner[1].label if len(inner) == 2 and inner[0].label == "X" and inner[1].bytes_inc == inner[0].bytes_inc * inner[0].number_elements else None
+
+    def _reader(self, image: Any, called: Mapping[str, str], ended: bool = False) -> Read:
+        """``called``: what its axes are called here. ``ended``: its block of memory is not there, because the file ends before it."""
         if not hasattr(image, "frame"):  # the photons of a lifetime image one by one, in a way that only Leica may unpack
             return _lost
+        rows, steps = self._rows(image), {one.label: one.bytes_inc for one in image._dimensions}
+        shape = 1, image.sizes.get("X", 1), *([image.sizes["S"]] if "S" in image.sizes else [])
+
+        def row(at: Mapping[str, int]) -> np.ndarray:
+            place = sum(at.get(called[axis], 0) * steps[axis] for axis in called if axis in steps and axis != "X")
+            values = image.memory_block.read_array(shape, image.dtype, offset=place + (image._channels[at.get("C", 0)].bytes_inc if "C" in called else 0))
+            return values[..., ::-1] if image._is_bgr else values
 
         def unpacked(at: dict[str, int]) -> np.ndarray:
             try:
-                return image.frame(**{axis: at["E" if axis in "\u03bb\u039b" else axis] for axis in image.sizes if axis not in "YXS"})
+                if rows != "Y":  # the library would give the whole section, or a line of a plane
+                    return np.concatenate([row({**at, "Y": index}) for index in range(image.sizes["Y"])]) if called.get("Y") == "Y" else row(at)
+                return image.frame(**{axis: at[called[axis]] for axis in image.sizes if axis not in "YXS"})
             except (KeyError, ValueError) as problem:  # no such block, or a shorter one than the image needs
                 if "MemBlock" in str(problem) or "memory block" in str(problem):
                     raise (CutOff if ended else MissingPlane)("missing_plane") from None
@@ -2574,6 +2595,8 @@ class _General(ImageFile):
         with _tolerant():
             from defusedxml import ElementTree
             records = _ome_records(ElementTree.fromstring(text))
+        if self.format == "Leica Image File Format":  # it gives the stains of a scan in steps to other colours than the file does
+            records = [replace(one, channels=(Channel(),) * len(one.channels)) for one in records]
         for series, one in enumerate(opened["pictures"]):
             known = records[series] if len(records) == len(opened["pictures"]) else Picture(name="", sizes={}, dtype=np.dtype("u1"), channels=())
             self.pictures += self._pictures(series, one, known, nikon)
@@ -2708,8 +2731,13 @@ def _ends_short(path: Path) -> bool:
             return max(number(84), number(92), number(104)) >= size
         if head.startswith(b"OLYMPUSRAWFORMAT"):
             return number(32) > size
-        if head[:4] == b"\x70\0\0\0" and head[8:9] == b"\x2a":  # the list of what is in a LIF
-            return 8 + number(4, 4) > size
+        if head[:4] == b"\x70\0\0\0" and head[8:9] == b"\x2a":  # the list of what is in a LIF, and each block that it names
+            if 8 + number(4, 4) > size:
+                return True
+            from liffile import LifFile
+            with LifFile(path) as lif:
+                said, blocks = [node.get("MemoryBlockID") for node in lif.xml_element.iter("Memory") if int(node.get("Size") or 0)], lif.memory_blocks
+                return any(name not in blocks or blocks[name].offset + blocks[name].size > size for name in said)
         if head.startswith(HDF5):
             wide = head[13 if head[8] < 2 else 9]
             return number({0: 24, 1: 28}.get(head[8], 12) + 2 * wide, wide) > size

@@ -3,6 +3,7 @@ is, a name means one file, an axis keeps its meaning, a value stays what it is, 
 planes hold numbers drawn at random or steps: they check the reading, not a biological image."""
 import io
 import json
+import math
 import os
 import random
 import re
@@ -658,6 +659,81 @@ def test_the_lines_of_an_lsm_file_are_times(tmp_path):
         picture = file.pictures[0]
         assert sizes(picture) == (3, 1, 512, 1, 512) and not picture.upright
         assert np.array_equal(np.stack([file.plane(picture, c=1, t=time)[0] for time in range(0, 512, 37)]), right[1][::37])
+
+
+def leica(path, pixels, axes, colours):
+    """The real Leica file whose first picture has other axes: ``axes`` by their numbers (1 X, 2 Y, 3 Z, 4 T, from the inside to the
+    outside), each with its length and the way from its first to its last place, and ``colours`` with the bytes at which each begins."""
+    content = (FORMATS / "retina.lif").read_bytes()
+    length, step = struct.unpack_from("<I", content, 9)[0], 1
+    text, described, whole = content[13:13 + 2 * length].decode("utf-16-le"), "", math.prod(count for _, count, _ in axes)
+    begins = sorted(place for _, place in colours)
+    for number, count, way in axes:
+        if len(begins) > 1 and begins[1] == step and begins[1] < whole:  # the colours take turns within this axis
+            step *= len(begins)
+        described += (f'<DimensionDescription DimID="{number}" NumberOfElements="{count}" Origin="0" Length="{way}" Unit="{"s" if number == 4 else "m"}" BitInc="0" '
+                      f'BytesInc="{step}"></DimensionDescription>')
+        step *= count
+    channels = "".join(f'<ChannelDescription DataType="0" ChannelTag="0" Resolution="8" NameOfMeasuredQuantity="" Min="0" Max="255" Unit="" LUTName="{name[0]}" IsLUTInverted="0" '
+                       f'BytesInc="{place}" BitInc="0"><ChannelProperty><Key>DyeName</Key><Value>Leica/{name}</Value></ChannelProperty></ChannelDescription>' for name, place in colours)
+    text = re.sub(r"<ImageDescription>.*?</ImageDescription>", f"<ImageDescription><Channels>{channels}</Channels><Dimensions>{described}</Dimensions></ImageDescription>",
+                  text, count=1, flags=re.S)
+    block = reading._Lif(FORMATS / "retina.lif")
+    place = next(iter(block._file.images)).memory_block.offset
+    block.close()
+    content = content[:place] + pixels.tobytes() + content[place + pixels.nbytes:]
+    text = text.encode("utf-16-le")
+    path.write_bytes(content[:4] + struct.pack("<IBI", len(text) + 5, 0x2A, len(text) // 2) + text + content[13 + 2 * length:])
+
+
+@pytest.mark.parametrize("form", ["heights", "heights beside a list of one", "heights at several places", "heights at several times", "moments", "colours line by line"])
+def test_the_rows_of_a_leica_scan_are_what_the_file_says(tmp_path, form):
+    """Each colour keeps the name of its own stain, a section stands upright with the size of its pixels, and a line that is scanned
+    again and again is lines over time."""
+    wide, micro = (1, 512, 511 * 2e-7), 1e-6
+    axes, colours = {"heights": ([wide, (3, 256, 255 * .5 * micro)], 2), "heights beside a list of one": ([wide, (3, 1, 0), (3, 256, 255 * .5 * micro)], 2),
+                     "heights at several places": ([wide, (3, 64, -63 * .5 * micro), (2, 2, 5 * micro)], 2),
+                     "heights at several times": ([wide, (3, 64, 63 * .5 * micro), (4, 2, 7)], 2), "moments": ([wide, (4, 256, 255 * .01)], 2),
+                     "colours line by line": ([wide, (2, 256, 255 * 2e-7)], 2)}[form]
+    shape = [count for _, count, _ in reversed(axes) if count > 1]
+    values = numbers(colours, *shape, kind=np.uint8, top=256)
+    line = form == "colours line by line"
+    leica(tmp_path / "a.lif", values.swapaxes(0, 1) if line else values, axes, [(name, index * (512 if line else values[0].size)) for index, name in enumerate(("DAPI", "EGFP"))])
+    with open_images(tmp_path / "a.lif") as file:
+        assert isinstance(file, reading._Lif)
+        several = 2 if form == "heights at several places" else 1
+        pictures, found = file.pictures[:several], []
+        for picture in pictures:
+            assert [channel.dye for channel in picture.channels] == ["DAPI", "EGFP"] and picture.upright is ("heights" in form)
+            if form == "moments":
+                assert sizes(picture) == (2, 1, 256, 1, 512) and picture.time_step_s == pytest.approx(.01) and picture.pixel_size_um == pytest.approx((.2, .2))
+                view = viewed(lambda c, z, t, picture=picture: file.plane(picture, c=c, z=z, t=t), picture, ReadingChoice())
+                assert view.lines and view.sizes["Y"] == 256
+                found.append(np.stack([view.plane(c, 0, 0) for c in range(2)]))
+            else:
+                assert sizes(picture) == (2, 1, 2 if "times" in form else 1, shape[-2], 512) and picture.z_step_um is None
+                assert picture.pixel_size_um == pytest.approx((.2, .5) if "heights" in form else (.2, .2))
+                found.append(every_plane(file, picture)[:, 0])
+    if form == "heights at several places":
+        assert np.array_equal(np.stack(found, 1)[:, :, 0], values)
+    else:
+        assert np.array_equal(found[0].reshape(values.shape), values)
+
+
+@needs_fiji
+def test_the_stains_of_a_leica_file_are_only_told_by_the_file(general, tmp_path):  # noqa: F811
+    """The general reader gives them to other colours."""
+    file = reading._General(FORMATS / "retina.lif", tmp_path)
+    try:
+        assert all(channel.dye is None and channel.name in (None, "") for picture in file.pictures for channel in picture.channels)
+    finally:
+        file.close()
+    # What the file no longer has it would paint black.
+    content, block = (FORMATS / "retina.lif").read_bytes(), 512 * 512
+    for length in (len(content) - 1, len(content) - block, len(content) - block - 60, len(content) - 2 * block, 300_000):
+        (tmp_path / "a.lif").write_bytes(content[:length])
+        with pytest.raises(CutOff):
+            reading._General(tmp_path / "a.lif", tmp_path)
 
 
 # --- 4. A value stays what it is ---
