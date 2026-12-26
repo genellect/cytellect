@@ -7,7 +7,7 @@ measured does not move: outlines and values belong to the pixels that they were 
 An analysis that is under way goes on with the new image.
 
 An image may come back: a choice is taken back, or a field is taken apart again. What was said of it is kept while it is gone
-(``said_of``), and is said again then, with the outlines that were made on its pixels.
+(``said_of``), and is said again then, with the outlines and the areas of background that were made on its pixels.
 """
 from collections.abc import Collection, Iterable, Mapping
 from copy import deepcopy
@@ -83,7 +83,7 @@ class Moves:
 @dataclass
 class Back:
     """An image that comes back. ``said``: what was said of it when it left. ``same``: it takes the place of the same picture, read in
-    another way: what was decided meanwhile holds for it, and only the outlines are its own."""
+    another way: what was decided meanwhile holds for it, and only what was drawn on its pixels is its own: outlines, areas of background."""
     said: Mapping[str, Any]
     same: bool
 
@@ -172,6 +172,7 @@ def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapp
     colours = {name: {channel["channel_id"] for channel in row["image_info"]["channels"]} for name, row in rows.items()}
     again = {name: one.said for name, one in (back or {}).items() if not one.same}
     outlines = {name: one.said["selection"] for name, one in (back or {}).items() if one.same and one.said.get("selection")}
+    drawn = {name: [place for place in one.said.get("settings", ()) if place["at"] == ["backgrounds"]] for name, one in (back or {}).items() if one.same}
     under_way = [run for run in conn.execute(select(workspace_analysis_runs).where(
         workspace_analysis_runs.c.workspace_id == wid, workspace_analysis_runs.c.state.in_(["queued", "running"]))
         .order_by(workspace_analysis_runs.c.created, workspace_analysis_runs.c.id)).mappings().all() if any(step["field_id"] in moves.heirs for step in run["steps"])]
@@ -222,6 +223,7 @@ def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapp
         found = moves.document(spec)
         if found.get("backgrounds"):  # an area of background was drawn on the old pixels
             found["backgrounds"] = {name: value for name, value in found["backgrounds"].items() if name in spec["backgrounds"]}
+        found = mentioned(found, drawn) if any(drawn.values()) else found
         return {**found, "channel_assignment_version": version} if "channel_assignment_version" in found else found
 
     record = _saved(conn, wid, workspace_analysis_specs)
