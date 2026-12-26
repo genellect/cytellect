@@ -170,6 +170,7 @@ ANY_ORDER = {
     "region_ome.py enter_calibration": ["a dictionary", "a dictionary"],
     "region_ome.py upload_ome": ["whether one is not a region image"],
     "regions.py upload_region_field": ["whether one is not a region image"],
+    "workspace_runs.py nuclear_scale_of": ["sets, and the latest time of each"],
     "workspace_runs.py run_view": ["each belongs to its own step"],
     "workspace_runs.py advance_workspace_runs": ["sets"],
     "workspace_runs.py start_run": ["a set"],

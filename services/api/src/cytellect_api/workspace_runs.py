@@ -169,7 +169,7 @@ def nuclear_scale_of(conn, wid):
     ):
         fields_of.setdefault(scale, set()).update(field_ids or [])
         last[scale] = max(created, last.get(scale, created))
-    return max(fields_of, key=lambda scale: (len(fields_of[scale]), last[scale]), default=None)
+    return max(fields_of, key=lambda scale: (len(fields_of[scale]), last[scale], scale), default=None)
 
 
 def same_recipe(a, b):
