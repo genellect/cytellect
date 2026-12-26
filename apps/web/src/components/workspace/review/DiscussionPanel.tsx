@@ -10,6 +10,7 @@ import {AiAvailabilityHint,useAi} from "../AiSettings";
 import {useCloudAccount} from "../CloudAccount";
 import {afterAiRequest} from "@/lib/cloud-account";
 import {ContactLink} from "./ContactLink";
+import {SESSION_ENDED} from "@/lib/cloud-messages";
 import {Elapsed} from "./Elapsed";
 import {GeneratedContentReportLink} from "./GeneratedContentReportLink";
 import styles from "./discussion.module.css";
@@ -83,7 +84,7 @@ export function DiscussionPanel({adapter, job, demo, workspace = "", goal = "", 
           once, and one click away afterwards. */}
       {scopeSeen ? <details><summary>送信内容</summary><p>{DISCUSSION_SCOPE}</p></details> : <p>{DISCUSSION_SCOPE}</p>}
     </div>
-    {failure && <p role="status" className={styles.failure}>{failure.text}<ContactLink text={failure.text}/>{failure.retry && <button type="button" disabled={busy||!access.available} onClick={() => void make(true)}>再生成</button>}</p>}
+    {failure && failure.text !== SESSION_ENDED && <p role="status" className={styles.failure}>{failure.text}<ContactLink text={failure.text}/>{failure.retry && <button type="button" disabled={busy||!access.available} onClick={() => void make(true)}>再生成</button>}</p>}
   </section></>;
   return <SavedDiscussion view={view}/>;
 }

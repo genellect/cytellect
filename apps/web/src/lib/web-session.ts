@@ -37,7 +37,7 @@ function tell(heard: Heard) {channel?.postMessage(heard);}
 function listen() {
   if (channel || typeof BroadcastChannel === "undefined") return;
   channel = new BroadcastChannel("cytellect.session");
-  channel.onmessage = (event: MessageEvent<Heard>) => {for (const listener of [...listeners]) listener(event.data);};
+  channel.onmessage = (event: MessageEvent<Heard>) => {if (opened && event.data.who === opened) noteAnswer(); for (const listener of [...listeners]) listener(event.data);};
 }
 /** Hears of a sign-in or a sign-out in another tab. */
 export function onSessionChange(listener: (heard: Heard) => void): () => void {
@@ -70,7 +70,12 @@ export const sessionTrouble = {
 /** Called with every refusal of a request: two of them are about who is signed in. */
 export function noteRefusal(status: number, code: string) {
   const next = status === 401 && code === "session_required" ? "ended" : status === 409 && code === "account_changed" ? "other" : null;
-  if (!opened || !next || next === trouble) return;
+  if (opened && next) setTrouble(next);
+}
+/** The service has answered this tab's person, or they have signed in again in another tab: their session is alive. */
+export function noteAnswer() {if (trouble === "ended") setTrouble(null);}
+function setTrouble(next: Trouble) {
+  if (next === trouble) return;
   trouble = next;
   for (const listener of [...troubled]) listener();
 }

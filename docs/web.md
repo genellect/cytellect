@@ -581,12 +581,13 @@ version is placed then loads the next screen whole, and needs files of its own v
 | Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes ([sources](oss.md#website-components-and-media)) |
 | No laboratory | the same, with `#unknown=<address>` | That the account is not registered. Nobody is created and nobody is told |
 | Start | `/` while there is no analysis, and `/workspace/` | The whole page takes a folder or images and hands them to the analysis screen |
-| Analyses | `/` | A card for each, the newest first, with its figure or, before there is one, its first image |
+| Analyses | `/` | A card for each, the newest first, with its figure or, before there is one, its first image. A figure more than twice as wide as high takes two columns. A card that could not be read stays blank and is read again |
 | Account | `/account/?next=<path>` | Address, laboratory, role, what goes to the AI, sign-out |
 
 The screens know one thing about how people sign in: `signInAddress(next)` in `lib/web-account.ts`, the address that the button
-opens. The service returns to `next`, or to `/login/` with the reason behind a `#`, which reaches no server and no log and which
-the screen takes out of the address at once. The service's side of it comes with unit W29 of the
+opens. The service returns to `next`, if that is `/workspace/` or `/account/` with its query, and otherwise to `/`. Whoever does
+not get in returns to `/login/` with the reason behind a `#`, which reaches no server and no log and which the screen takes out
+of the address at once. The service's side of it comes with unit W29 of the
 [plan](drafts/cloud-migration/plan.md).
 
 A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it
@@ -599,7 +600,12 @@ was opened for:
 - What the browser kept of the work, such as the names of chosen images, is deleted at a sign-out and before somebody else's
   screen opens. Whether previews go to the AI is each person's own choice and stays.
 
-When a session ends during the work, the analysis stays on the screen below a notice with the button 「ログイン」.
+When a session ends during the work, the screen stays as it is, with chosen images and unsaved outlines, below one line with the
+button 「ログイン」. The sign-in opens in another tab; once the same person is in again, the line goes and the work continues.
+
+Images may be dropped on every screen but the sign-in and the account, also while it still waits for an answer or for the
+analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes them. Dropped on the analyses, they begin a new
+one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.
 
 To work on these screens with everything behind them:
 

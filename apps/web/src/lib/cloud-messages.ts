@@ -108,8 +108,12 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
  * service's to mend. */
 export function cloudMessage(code: string, date = ""): string | undefined {
   if (!WEB_SERVICE) return undefined;
-  return CLOUD_MESSAGES[code]?.replace("{日付}", date || "来月 1 日") ?? (code.startsWith("proposal_provider_") ? AI_FAILED : undefined);
+  return (Object.hasOwn(CLOUD_MESSAGES, code) ? CLOUD_MESSAGES[code].replace("{日付}", date || "来月 1 日") : undefined) ?? (code.startsWith("proposal_provider_") ? AI_FAILED : undefined);
 }
+
+/** What a failed request says once the session has ended. The Web service's screens leave it out where it would stand beside the
+ * notice with the way back in (entry/Parts.tsx). "" in the other editions. */
+export const SESSION_ENDED = cloudMessage("session_required") ?? "";
 
 /** Why the service holds back a step of a run (`waiting`, contracts.md 6.2). */
 export const WAITING_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {} : {

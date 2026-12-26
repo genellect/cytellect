@@ -1,7 +1,7 @@
 import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport} from "./showcase";
 import {reportConnection} from "./local-connection";
 import {cloudMessage} from "./cloud-messages";
-import {ACCOUNT_HEADER, noteRefusal, openedFor} from "./web-session";
+import {ACCOUNT_HEADER, noteAnswer, noteRefusal, openedFor} from "./web-session";
 import {refusalMessage} from "./workspace/intake-reasons";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
 /** The Web service: a static export whose address also answers /v1 (docs/web.md). None of the PC edition's own routes exist there. */
@@ -93,6 +93,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
    noteRefusal(result.status, code);
    throw new ApiError(code, result.status, await detailReasons(result), await detailFields(result));
  }
+ noteAnswer();
  if (result.status === 204) return undefined as T; // No content (e.g. the engine warm-up hint).
  return result.json() as Promise<T>;
 }
@@ -117,6 +118,7 @@ export async function fetchPrivateResponse(path: string, signal?: AbortSignal): 
  const result = LOCAL_MODE ? await localExchange(send, path) : await sent(send);
  if (!result.ok) noteRefusal(result.status, await detailCode(result, ""));
  if (!result.ok) throw new ApiError("artifact_unavailable", result.status);
+ noteAnswer();
  return result;
 }
 export async function download(path: string, name: string) {

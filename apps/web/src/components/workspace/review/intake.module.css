@@ -71,6 +71,7 @@ img.thumb{background:#0b0f16;box-shadow:none}
 .rowActions button+button{margin-left:8px}
 .list.list .remove{border:0;background:none;min-width:28px;min-height:28px;font-size:16px;line-height:1;padding:2px 6px;color:#5c6675}
 .savedHeading{margin:14px 0 6px;font-size:14px;font-weight:600}
+.list:focus{outline:0}
 .hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 /* A phone shows each row as a block: thumbnail beside name, channels, state and the row's actions, all in reach. */
 /* A short window (a laptop at 1366 × 768 with the browser's own bars): the pictures are cropped to a band, so the two

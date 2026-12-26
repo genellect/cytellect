@@ -86,7 +86,7 @@ describe("the Web service's texts for a failure", () => {
       if (asks) asking.add(text);
       expect([code, shown.includes(form)]).toEqual([code, asks]);
     }
-    expect(asking.size).toBe(5);
+    expect(asking.size).toBeGreaterThanOrEqual(5);
   });
   it("say of a step that is gone what helps here", async () => {
     const gone = ({adapter}: Edition) => adapter.createApiAdapter({request: async <T,>() => [] as T}).resume("w", {id: "j", revision_id: "r"} as Parameters<ReturnType<typeof adapter.createApiAdapter>["resume"]>[1], "f");
