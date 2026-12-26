@@ -3,7 +3,7 @@
  * waits, and the notice that the session has ended. */
 import {useContext, useSyncExternalStore, type ReactNode} from "react";
 import {SESSION_ENDED} from "@/lib/cloud-messages";
-import {currentPath, SignedIn, withReturn} from "@/lib/web-account";
+import {SIGNED_IN, SignedIn, withReturn} from "@/lib/web-account";
 import {sessionTrouble} from "@/lib/web-session";
 import styles from "./entry.module.css";
 
@@ -26,11 +26,11 @@ export function Waiting({text = "読み込み中…", error, problem, onRetry}: 
 }
 export const Problem = ({text}: {text?: string}) => <div role="alert">{text && <p className={styles.problem}>{text}</p>}</div>;
 
-/** Around a screen. When its session ends, what is on it stays and a line above it says so; the sign-in opens beside it: images
+/** Around a screen. When its session ends, what is on it stays and a line above it says so; the sign-in opens in a tab of its own, which closes itself: images
  * that were chosen and outlines that were drawn are nowhere else yet. The line goes once the same person is signed in again. */
 export function Session({children}: {children: ReactNode}) {
   const ended = useSyncExternalStore(sessionTrouble.subscribe, sessionTrouble.get, () => null) === "ended";
   return <div className={ended ? styles.over : undefined}>
-    <div role="alert" className={ended ? styles.ended : undefined}>{ended && <>ログインの期限が切れました。<a href={withReturn("/login/", currentPath())} target="_blank" rel="noopener">ログイン</a></>}</div>
+    <div role="alert" className={ended ? styles.ended : undefined}>{ended && <>ログインの期限が切れました。<a href={withReturn("/login/", SIGNED_IN)} target="_blank" rel="noopener">ログイン</a></>}</div>
     {children}</div>;
 }

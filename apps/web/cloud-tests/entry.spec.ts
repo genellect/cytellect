@@ -230,9 +230,9 @@ test("a session that ends keeps the chosen images; the sign-in beside them lets 
   // Said once.
   await expect(notice).toHaveCount(1);
   const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "ログイン", exact: true }).click()]);
-  await expect(tab).toHaveURL(/\/login\/\?next=%2Fworkspace%2F$/);
-  await enter(tab, SATO);
-  await expect(tab.getByRole("heading", { name: START })).toBeVisible();
+  await expect(tab).toHaveURL(/\/login\/\?next=%2Flogin%2F%3Fdone$/);
+  // It closes itself.
+  await Promise.all([tab.waitForEvent("close"), enter(tab, SATO)]);
   await expect(notice).toHaveCount(0);
   await page.getByRole("button", { name: "追加", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/\?id=[\w-]+$/);
@@ -244,10 +244,30 @@ test("a session that ends keeps the chosen images; the sign-in beside them lets 
   await context.clearCookies();
   go();
   await expect(notice).toHaveCount(1);
-  await tab.goto("/login/");
-  await enter(tab, SATO);
+  // A browser that does not let a page close its tab: the page says what to do.
+  await context.addInitScript(() => { window.close = () => undefined; });
+  const [kept] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "ログイン", exact: true }).click()]);
+  await enter(kept, SATO);
+  await expect(kept.getByRole("heading", { name: "ログインしました" })).toBeVisible();
+  await expect(kept.getByText("このタブを閉じると、元の画面で続けられます。")).toBeVisible();
+  await expect(kept.getByRole("link", { name: "解析の一覧" })).toHaveAttribute("href", "/");
+  await expectAccessible(kept);
   await expect(page.getByRole("complementary", { name: "視野一覧" }).getByRole("img")).toBeVisible();
   await expect(notice).toHaveCount(0);
+});
+
+test("somebody else who signs in from the line gets their own screen, and the one that waited is emptied", async ({ page, context }) => {
+  await signIn(page, SATO, "/workspace/");
+  await dropFolder(page);
+  await context.clearCookies();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "ログイン", exact: true }).click()]);
+  await enter(tab, SUZUKI);
+  await expect(tab).toHaveURL(/:\d+\/$/);
+  await expect(page).toHaveURL(/:\d+\/$/);
+  await expect(page.getByRole("link", { name: "アカウント" })).toBeVisible();
+  await expect(chosen(page)).toHaveCount(0);
+  expect(await keptNames(page)).not.toContain("A01");
 });
 
 test("a region that is drawn and not yet saved outlasts the end of the session, a save that fails and the sign-in", async ({ page, context }) => {

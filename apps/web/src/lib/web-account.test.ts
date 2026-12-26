@@ -53,8 +53,8 @@ it("has a text for each failure, and one for all that it does not know", () => {
 
 it("leads to the screens that ask for it alone", () => {
   const {nextPath, signInAddress} = library;
-  for (const path of ["/", "/workspace/", "/workspace/?id=abc", "/account/?next=%2F"]) expect(nextPath(path)).toBe(path);
-  for (const other of [null, "", "workspace", "//example.org", "//example.org/workspace/", "/\\example.org/workspace/", "https://example.org/workspace/", "javascript:alert(1)", "http://[", "/workspace/more", "/v1/auth/web/logout", "/\t/example.org/workspace/", "/\n/example.org/workspace/", "/a b", "/login/", "/login/?next=/login/"]) {
+  for (const path of ["/", "/workspace/", "/workspace/?id=abc", "/account/?next=%2F", "/login/?done"]) expect(nextPath(path)).toBe(path);
+  for (const other of [null, "", "workspace", "//example.org", "//example.org/workspace/", "/\\example.org/workspace/", "https://example.org/workspace/", "javascript:alert(1)", "http://[", "/workspace/more", "/v1/auth/web/logout", "/\t/example.org/workspace/", "/\n/example.org/workspace/", "/a b", "/login/", "/login/?next=/login/", "/login/?done&next=/", "https://example.org/login/?done"]) {
     expect([other, nextPath(other)]).toEqual([other, "/"]);
   }
   expect(signInAddress("/workspace/?id=a&b")).toBe("/v1/auth/web/google/start?next=%2Fworkspace%2F%3Fid%3Da%26b");

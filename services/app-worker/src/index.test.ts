@@ -508,8 +508,8 @@ describe("the sign-in", () => {
   it("sends the browser to Google, which keeps the attempt and the way back for ten minutes", async () => {
     const t = await entry();
     for (const [asked, next] of [["", "/"], ["?next=%2Fworkspace%2F%3Fid%3D1%26a%3D%E6%A0%B8", "/workspace/?id=1&a=%E6%A0%B8"],
-      ["?next=%2Faccount%2F%3Fnext%3D%252Fworkspace%252F", "/account/?next=%2Fworkspace%2F"],
-      ...["https://evil.example", "https://evil.example/workspace/", "//evil.example", "//evil.example/workspace/", "/\\evil.example", "/\t/evil.example/workspace/", "/a b", "/login/", "/workspace/more", "/v1/auth/web/google/start",
+      ["?next=%2Faccount%2F%3Fnext%3D%252Fworkspace%252F", "/account/?next=%2Fworkspace%2F"], ["?next=%2Flogin%2F%3Fdone", "/login/?done"],
+      ...["https://evil.example", "https://evil.example/workspace/", "//evil.example", "//evil.example/workspace/", "/\\evil.example", "/\t/evil.example/workspace/", "/a b", "/login/", "/login/?done&next=x", "/workspace/more", "/v1/auth/web/google/start",
         "http://[", "javascript:alert(1)", `/workspace/?${"a".repeat(1000)}`].map((other) => [`?next=${encodeURIComponent(other)}`, "/"])]) {
       const answer = await t.ask(`/v1/auth/web/google/start${asked}`);
       expect([asked, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([asked, 302, AT_GOOGLE, [attempt(underWay(next))]]);

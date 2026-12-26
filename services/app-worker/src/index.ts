@@ -74,6 +74,8 @@ function nextPath(value: string | null, origin: string): string {
   if (!value || value.length > 1000 || !URL.canParse(value, origin)) return "/";
   const to = new URL(value, origin);
   if (to.origin !== origin) return "/";
+  // Begun beside a screen whose session had ended: the page there closes its tab.
+  if (to.pathname + to.search === "/login/?done") return "/login/?done";
   if (to.pathname === "/workspace/") return `/workspace/${to.search}`;
   return to.pathname === "/account/" ? `/account/${to.search}` : "/";
 }
