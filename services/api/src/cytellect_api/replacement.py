@@ -3,7 +3,9 @@
 What the researcher decided belongs to a picture and moves only to the same picture: the condition and the sample, a pixel size that
 was entered, an exclusion with its reason, the roles of the colours, the links between images, the settings of the analysis. Where
 several become one, that one gets what was decided for all of them; where one becomes several, each of them gets it. What was
-measured does not move: outlines and values belong to the pixels that they were taken from, and saved results keep the old image.
+measured does not move: outlines and values belong to the pixels that they were taken from, and saved results keep the old image. A
+brightness that was typed in as a threshold holds as long as the values can be compared with it: not when the sum of planes became one
+plane, or of fewer. Then the threshold is found automatically again, and the settings say why.
 An analysis that is under way goes on with the new image.
 
 An image may come back: a choice is taken back, or a field is taken apart again. What was said of it is kept while it is gone
@@ -148,6 +150,33 @@ def said_of(conn, wid: str, names: Iterable[str]) -> dict[str, dict[str, Any]]:
     return {name: {"selection": selected.get(name), "role": role.get(name), "links": linked.get(name, []), "settings": settings[name]} for name in settings}
 
 
+def scale_of(info: Mapping[str, Any], channel: str) -> tuple[Any, ...]:
+    """What the values of a colour are: two images whose colours agree in this have values that can be compared. How many planes were
+    added up, how many bytes each value has, and whether it is the largest of three colours."""
+    reading: Mapping[str, Any] = info.get("reading") or {}
+    heights, (height, width) = reading.get("heights") or {}, info["shape"][-2:]
+    planes = heights["last"] - heights["first"] + 1 if heights.get("mode") == "projection" else 1
+    lost = sum(len(one["planes"]) for one in reading.get("not_read", ()) if one.get("channel_id") == channel)
+    array = (info.get("channel_arrays") or {}).get(channel) or {}
+    return planes - lost, array.get("bytes", 0) // (height * width), reading.get("exported") == "largest"
+
+
+def comparable(spec: Mapping[str, Any], heirs: Mapping[str, Iterable[str]], rows: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings, where a threshold that was typed in is found automatically from now on when the values of an image that it is for
+    have another scale than before. ``heirs``: the images that are gone, with those that have their places."""
+    selection = spec.get("selection") or {}
+    chosen, found = {*selection.get("field_ids", ())}, dict[str, Any]()
+    for name, colour in (("channel_gate", "channel_id"), ("gfp", "gfp_channel_id")):
+        gate = selection.get(name)
+        if not gate or gate.get("method") != "manual":
+            continue
+        channel = gate[colour]
+        pairs = [(rows[old]["image_info"], rows[one]["image_info"]) for old, new in heirs.items() for one in new if not chosen or old in chosen or one in chosen]
+        if any(scale_of(before, channel) != scale_of(now, channel) for before, now in pairs if all(channel in (info.get("channel_arrays") or {}) for info in (before, now))):
+            found[name] = {**gate, "method": "batch_otsu", "threshold": None, **{key: None for key in ("reference_sha256",) if key in gate}}
+    return {**spec, "selection": {**selection, **found}, "threshold_reset": "values_not_comparable"} if found else {**spec}
+
+
 def inherited(old: list[Mapping[str, Any]], new: Mapping[str, Any], again: bool = False) -> dict[str, Any]:
     """What the row of a new image takes over from those whose place it takes: the condition and the sample, and a pixel size that
     somebody entered. What was said about the new one meanwhile counts more. One that comes back (``again``) has what those say now: it
@@ -220,7 +249,7 @@ def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapp
 
     def settings(spec: dict[str, Any]) -> dict[str, Any]:
         spec = mentioned(spec, {name: said.get("settings", ()) for name, said in again.items()}) if again else spec
-        found = moves.document(spec)
+        found = moves.document(comparable(spec, moves.heirs, rows))
         if found.get("backgrounds"):  # an area of background was drawn on the old pixels
             found["backgrounds"] = {name: value for name, value in found["backgrounds"].items() if name in spec["backgrounds"]}
         found = mentioned(found, drawn) if any(drawn.values()) else found

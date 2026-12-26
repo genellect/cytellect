@@ -5459,6 +5459,18 @@
                 "type": "null"
               }
             ]
+          },
+          "threshold_reset": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_not_comparable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Reset"
           }
         },
         "additionalProperties": false,
@@ -5495,6 +5507,17 @@
               }
             ],
             "title": "Experiment Sha256"
+          },
+          "threshold_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Note"
           }
         },
         "additionalProperties": false,

@@ -1912,6 +1912,37 @@ def test_settings_whose_only_control_image_is_gone_can_be_read_and_saved(bench):
     assert bench.client.put(path, headers=HEADERS, json={"version": answer.json()["version"], "spec": {**answer.json()["spec"], "target": "cell"}}).status_code == 200
 
 
+@pytest.mark.parametrize("name", ["channel_gate", "gfp"])
+def test_a_threshold_that_was_typed_in_stays_only_while_the_values_can_be_compared(bench, name):
+    """From one plane to another one it stays. From the sum of planes to one plane it is found automatically, and the settings say why
+    until the researcher types another one."""
+    view = chosen(bench, [("a.tif", stack()[0]), ("b.tif", stack()[0])])
+    path = f"/v1/workspaces/{bench.wid}/analysis-spec"
+    gate = {"channel_gate": {"version": "1.0.0", "gate_protocol": "channel-gate/1.0.0", "channel_id": "c1", "reference_sha256": "0" * 64},
+            "gfp": {"version": "1.1.0", "gate_protocol": "gfp-gate/3.0.0", "gfp_channel_id": "c1"}}[name] | {"method": "manual", "threshold": 1500.0, "keep": "positive"}
+
+    def typed(version):
+        spec = {"channel_assignment_version": 0, "selection": {name: gate}, "threshold_reset": "values_not_comparable"}
+        answer = bench.client.put(path, headers=HEADERS, json={"version": version, "spec": spec}).json()
+        assert "threshold_reset" not in answer["spec"] and "threshold_note" not in answer
+
+    def in_way(view, *names, **heights):
+        for one in names:
+            bench.change({"field_id": bench.fields()[one]["id"], "scope": "field", "reading": {"heights": heights} if heights else None})
+        view, saved = read(bench, view), bench.client.get(path).json()
+        assert name == "gfp" or (saved["spec"]["selection"][name]["reference_sha256"] is None) == (saved["spec"]["selection"][name]["method"] != "manual")
+        return view, (saved["spec"]["selection"][name]["method"], saved["spec"]["selection"][name]["threshold"]), saved.get("threshold_note"), saved["version"]
+
+    typed(0)
+    view, now, note, version = in_way(view, "a", mode="plane", first=1)
+    assert now == ("batch_otsu", None) and note == "画像の読み方が変わって明るさを比べられないため、入力したしきい値を自動に戻しました。"
+    typed(version)
+    view, now, note, version = in_way(view, "a", mode="plane", first=2)
+    assert now == ("manual", 1500.0) and note is None
+    view, now, note, version = in_way(view, "b", first=0, last=2)
+    assert now == ("batch_otsu", None) and note
+
+
 @pytest.mark.parametrize("fails", ["the start of the process", "the end of an import"])
 def test_what_fails_beside_an_import_ends_no_worker(bench, monkeypatch, fails):
     """The worker as it runs: its slots, and the thread that reads the imports."""

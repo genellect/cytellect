@@ -1818,6 +1818,8 @@ export interface components {
             experiment?: (components["schemas"]["ExperimentDesign"] | components["schemas"]["StratifiedExperimentDesign"]) | null;
             primary_outcome?: components["schemas"]["PrimaryOutcome"] | null;
             requested_metric?: components["schemas"]["RequestedMetric"] | null;
+            /** Threshold Reset */
+            threshold_reset?: "values_not_comparable" | null;
         };
         /** AnalysisSpecView */
         AnalysisSpecView: {
@@ -1826,6 +1828,8 @@ export interface components {
             spec: components["schemas"]["AnalysisSpec"] | null;
             /** Experiment Sha256 */
             experiment_sha256?: string | null;
+            /** Threshold Note */
+            threshold_note?: string | null;
         };
         /** AnalysisSpecWrite */
         AnalysisSpecWrite: {

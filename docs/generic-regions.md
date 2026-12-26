@@ -223,7 +223,8 @@ same steps, and in one of them the computer gets in the way. Started again, both
    another name, or the same file in a second import change nothing about it. It changes when another way to read is chosen for
    it, when it is named to be put together or taken apart (`change`), when a picture that shows it is used, or when that use is
    taken back. One case more: a new image that holds all of its files and others besides takes its place, as when the DAPI files
-   were chosen first and the whole folder after them; files that are added complete one image, and join no two.
+   were chosen first and the whole folder after them; files that are added complete one image, and join no two. An image that
+   stays is what it was made of, also when it is read in another way later and a plan says something else of its files by then.
    ([`import_images.py`](../packages/analysis/src/cytellect_analysis/import_images.py))
 3. **Nothing is there twice.** A picture that is no image yet is set aside when an image of the workspace holds the same bytes,
    however that one came there (I12), or shows it. Among files that are read together a rule decides which one is used: the
@@ -357,6 +358,10 @@ read: at the same place in the list, with the condition and sample, an entered p
 colours, links and settings. Outlines and results do not move, because they belong to the pixels they were taken from. An
 old field that a result was saved with is kept, and that result still opens; of one without a result only the record stays
 (`replaced_fields`), and no copy of its pixels.
+
+A brightness that the researcher typed in as a threshold stays while the values can be compared with it, as from one plane to
+another one. The sum of planes and one plane cannot: then the threshold is found automatically again, and the settings say why
+(`threshold_reset`, in words `threshold_note`) until another one is typed in.
 
 A field that cannot be read in the way that was chosen, such as the height of a stack that its file lacks, stays as it is, or
 is read in the usual way when it is new. The import names it (`without_picture`, with `kept`), and another choice, or none,
