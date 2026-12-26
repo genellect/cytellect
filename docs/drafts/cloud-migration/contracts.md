@@ -60,6 +60,7 @@
 | `CYTELLECT_CPU_CONTAINERS` / `CYTELLECT_GPU_CONTAINERS` | API、台を置く時 | `9` / `4` | 同時に動かす台の上限。GPU が `0` なら、GPU を使う検出を受け付けない |
 | `CYTELLECT_BUDGET_USD` | API | — | 用途ごとの月の枠（JSON：`{"production": …}`）。値は別紙 |
 | `CYTELLECT_LAB_LIMITS` | API | — | 段階 4 から。研究室ごとの枠の既定の値（JSON：`images_per_month`、`storage_bytes`、`concurrent_jobs`）。値は別紙 |
+| `CYTELLECT_MAX_UPLOAD_BYTES` | API | — | 既存。1 つの解析に置ける画像の合計（バイト）。なければ上限なし（F6）。研究室の容量は `CYTELLECT_LAB_LIMITS` で決める |
 | `CYTELLECT_WORKSPACE_RETENTION_MODE` | API、移行 | `ttl` | 既存。`production` では `manual`（消すまで残す）だけを受け付ける。`staging` では `ttl` だけ（§1.1）。移行が同じ値を DB に記録する（§3.3） |
 | `CYTELLECT_RETENTION_SECONDS` | API | `86400` | 既存。`ttl` の時に、最後に使ってから消すまでの秒数。`staging` では `2592000`（30 日） |
 | `CYTELLECT_TRASH_DAYS` | API、夜間 | `14` | 消した解析を戻せる日数。14 より小さい値は断る |
@@ -136,7 +137,7 @@
 | `0016_cloud_base` | K2-2 | `workspaces.bytes` を 64 ビットに（PostgreSQL だけ）。`workspaces` に `lab_id`、`created_by`、`updated`。`fields` に `position`（既存の行は登録した順に埋める）。索引：`jobs(state, created)`、`jobs(revision_id)`、`workspace_analysis_runs(state)`、`workspaces(deleted, expires)`、`workspaces(lab_id)`、`sessions(expires)` |
 | `0017_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`）と `replaced_fields`（読み方を変えて置き換わった視野）。`fields` に `import_id`、`import_key` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
 | `0018_field_storage` | K5-1 | `fields.storage`、`replaced_fields.storage`、`numerical_tables.storage`（JSON。ファイルの名前から置き場所を引く。[§5.1](#51-名前)）、`imports.storage`（JSON。選んだファイルの番号から引く）、`job_attempts.outputs`（JSON。残したファイルの名前と置き場所）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
-| `0019_job_queue` | K6-1 | `jobs` に `lab_id`、`pool`、`stage`、`dispatches`、`started`、`call_id`、`version`、`waiting`。表 `usage_ledger`、`service_flags` |
+| `0019_job_queue` | K6-1 | `jobs` に、仕事を作る時に書く `lab_id`、`pool`、`stage`、`images`、`run_created`、`run_field`、`run_step` と、渡す間に書く `dispatches`、`handed`、`started`、`call_id`、`version`、`waiting`（[§6.2](#62-渡す順番と台数)）。表 `usage_ledger`、`service_flags` |
 | `0020_uploads` | W13 | 表 `uploads` |
 | `0021_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
 | `0022_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
@@ -153,7 +154,7 @@
 
 | 表 | 列 |
 |---|---|
-| `usage_ledger` | `id`（試行の番号 + 工程、主キー）、`month`（`2027-01`）、`lab_id`、`workspace_id`、`job_id`、`pool`（`cpu` / `gpu`）、`state`（`reserved` / `settled`）、`seconds`、`reserved_usd`、`usd`、`created`、`settled` |
+| `usage_ledger` | `id`（試行の番号 + 工程、主キー）、`month`（`2027-01`。索引）、`lab_id`、`workspace_id`、`job_id`、`pool`（`cpu` / `gpu`）、`state`（`reserved` / `settled`）、`seconds`、`reserved_usd`、`usd`、`created`、`settled`。`id`、`month`、`pool`、`state`、`created` のほかは空でもよい（解析を消した後と、W15-1 の行には、番号がない） |
 | `service_flags` | `key`（主キー。`accept_analysis`、`read_only`、`purge`、`sweep_delete`、`originals_compress`、`nightly_done`、`workers_on_cloudrun`、`warm_until`）、`value`（JSON）、`reason`、`updated`、`updated_by` |
 | `uploads` | `id`、`lab_id`、`workspace_id`、`client_upload_id`、`kind`（`channels` / `ome`。W19 が `import` を足す）、`specification`（JSON）、`files`（JSON）、`state`（`reserved` / `completed` / `expired`）、`field_id`、`created`、`expires`。`(workspace_id, client_upload_id)` は一意 |
 | `purges` | `workspace_id`（主キー）、`lab_id`、`trashed`、`purge_after`、`state`（`waiting` / `objects` / `rows` / `done`）、`objects_deleted`、`finished` |
@@ -180,6 +181,7 @@ class Files(Protocol):
               received: Mapping[str, str] | None = None) -> ContextManager[Draft]: ...   # received は cloud だけ（送られた元画像の名前）
     def publish_run(self, job: Mapping, output: Path) -> str: ...  # result_dir に入れる値
     def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] = ()) -> int: ...
+    def free(self) -> int | None: ...                              # あと何バイト置けるか。cloud は None（上限は W07-1）
 
 class Draft:
     folder: Path                          # 書いてよいフォルダー
@@ -288,12 +290,15 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 ### 6.2 渡す順番と台数
 
-- `dispatch()` は、解析を待ち行列に入れた依頼の最後、`finish` の最後、定期処理の 3 か所で呼ぶ。Cloud Run は応答を返した後に計算を続けないので、応答の前に終える。
+- `dispatch()` は、解析を待ち行列に入れた依頼の最後、`finish` の最後、断った `start` の最後、定期処理の 4 か所で呼ぶ。始まる前に取り消された仕事の台は、`start` を断った時に空く。そこで渡さないと、ほかの研究室の仕事が、次の `finish` か定期処理まで待つ。Cloud Run は応答を返した後に計算を続けないので、応答の前に終える。
+- 渡す間は、書き込みの順番を全員が待つ。そこで、`claim`、`heartbeat`、期限切れの処理は、決まった列だけを読み、版の条件（`revisions.config`）と `jobs.payload` を読まない。
+  - 渡すのに要ることは、仕事を作る時に 1 回だけ調べて、`jobs` の列に書く：研究室 `lab_id`、台の種類 `pool`、工程 `stage`、測る画像の数 `images`（保存した結果だけを使う仕事は空）、実行の中の場所 `run_created`、`run_field`、`run_step`（実行の工程だけ）。
+  - 仕事を作るのは `api/db.py` の `add_job` だけ。渡す処理が新しく何かを知る必要ができたら、`job_queue.facts` と列を足す。その時は、前の版が作り、公開の間に待っている仕事（足した列が空）も進むようにする。
 - 1 回の取引で、空いている台の数だけ `claim` し、取引を閉じてから、並行して `spawn` する。`spawn` は、失敗したら 1 秒後に 1 回だけやり直す。それでも失敗した分は、`queued` へ戻し（`attempts` と `dispatches` を 1 ずつ減らす）、`waiting = "workers"` を付ける。
 - 台の数は、`pool` ごとに、`running` と、期限の残る `cancelled`（まだ止まったと知らせてこない台）の数で数える。`cpu` は `CYTELLECT_CPU_CONTAINERS`、`gpu` は `CYTELLECT_GPU_CONTAINERS` まで。
-- 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。(3) 元画像の圧縮（`originals-compress`）は、待っているほかの仕事を渡し終えた後にだけ渡す。
+- 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から（台を使っている仕事を、種類と `pool` を問わずに数える）。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。(3) 元画像の圧縮（`originals-compress`）は、待っているほかの仕事を渡し終えた後にだけ渡す。
 - `service_flags.accept_analysis` が偽なら、`claim` は、種類が `analysis` の仕事を渡さない。ただし `config.cohort_sources` がある `analysis`（比べるために、保存した結果をまとめる仕事）は統計の一部として、停止の間も受け付けて渡す。統計、図、書き出し、元画像の圧縮は渡し続ける。受け付けと表示も続ける。
-- 外の会社の不調では、解析を失敗にせず、待たせる。台が始まらない仕事には `waiting = "workers"`、保管先につながらない仕事には `waiting = "storage"` を付ける。この 2 つが付いた仕事は、ふだんの `claim` では渡さず、定期処理が `pool` ごとに 1 件だけ渡して試す。`workers` はどれかの `start` が届いた時、`storage` はどれかの `finish` が成功した時に、同じ `pool` の残りからも印を外し、`dispatches` を 0 にする。
+- 外の会社の不調では、解析を失敗にせず、待たせる。台が始まらない仕事には `waiting = "workers"`、保管先につながらない仕事には `waiting = "storage"` を付ける。この 2 つが付いた仕事は、ふだんの `claim` では渡さず、定期処理が `pool` ごとに 1 件だけ渡して試す。試すのは、前に渡した時刻（`handed`）がいちばん古いもの。毎回別の仕事になるので、その仕事だけの理由でだめなものが 1 つあっても、ほかの仕事は待ち続けない。`workers` はどれかの `start` が届いた時、`storage` はどれかの `finish` が成功した時に、同じ `pool` の残りからも印を外し、`dispatches` を 0 にする。
 - `jobs.waiting` の値は、`budget`（サービス全体の月の枠）、`paused`（停止中）、`lab_images`（研究室の枠。W07-1）、`workers`、`storage`。渡した時に空にする。
 
 ### 6.3 票
@@ -334,7 +339,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ### 6.6 残すファイル
 
 - 後で読むファイルだけを残す。仕事の種類ごとの一覧は K5-2 の表が正本で、`api/cloud/outputs.py` に 1 つだけ置き、台と API の両方が使う。
-- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、展開したままの書き出し、`channel-<id>.npy`、`request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイル。
+- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、展開したままの書き出し（この 2 つは、F6 から PC 版でも残さない）、`channel-<id>.npy`、`request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイル。
 - 書き出し、論文用のまとめ、まとめてのダウンロードは、いつでも作り直せるので、14 日で期限切れにする。
 
 ### 6.7 GPU の工程
@@ -449,6 +454,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `upload_incomplete` | 409 | 届いていない画像があります。もう一度送ってください。 |
 | `upload_completed` | 409 | この画像は登録済みです。 |
 | `upload_body_limit` | 413 | 送る内容が大きいため、受け付けられません。 |
+| `disk_full` | 413、結果 | ディスクの空きが足りません。使わないファイルを削除して、もう一度実行してください。 |
 | `worker_interrupted` | 結果 | 解析が途中で止まりました。もう一度実行してください。 |
 | `job_time_limit` | 結果 | 解析が制限時間を超えました。 |
 | `region_exclusion_requires_ids_and_reason` | 422 | 除外する領域と理由を指定してください。 |
@@ -462,6 +468,8 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |
+
+`disk_full` は、ディスクに置く形だけの失敗（[要件](../../requirements.md#limits-that-stay-i07) I07）。`cloud` では `Files.free` が None を返すので起きない。
 
 ログインの失敗（`account_*`）と、メンバー、招待、Google のログインの失敗は、W09-1、W11、W29 に書いた。
 
@@ -483,6 +491,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `db_lock_wait`（100 ミリ秒以上待った時。`ms`） | K2-2（`Store.on_lock_wait`）が渡し、W22 が記録する | 待ち（5 秒以上の時だけ） |
 | `cross_lab_refused` | W06-1 が呼び、W22 が記録する | 研究室 |
 | `lab_mismatch` | K5、K12 | 研究室 |
+| `dispatch_failed`（202 の前に、2 回とも渡せなかった時。`error`）、`spawn_failed`（台を頼めなかった時。1 回ごと。`error`） | K6-1 が、例外の型の名前だけを標準の `logging` で出し、W22 がこの形に替える | — |
 | `cost_over_plan` | K20-2 | 費用 |
 | `nightly_step`（段ごと。`code` に `purge`、`sweep`、`database_dump`、`backup`、`stored_bytes` など） | K16-2、K19 | — |
 | `nightly_done`（書き出しとバックアップが成功した時）、`nightly_failed`（どれかの段が失敗した時） | K19-1 | バックアップ（`nightly_failed` だけ） |

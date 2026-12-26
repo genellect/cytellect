@@ -33,6 +33,8 @@ from fastapi import Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from .request_body import Checked
+
 SCHEMA = "cytellect-cloud-account/1"
 ACCOUNT_FILE = "cloud-account.json"
 DEFAULT_CLOUD_URL = "https://api.cytellect.app"
@@ -592,11 +594,11 @@ def register_account_routes(app, account: CloudAccount, session: Callable[..., N
         return guarded(account.view)
 
     @app.post("/v1/account/code", dependencies=[Session])
-    def account_code(body: EmailInput):
+    def account_code(body: Checked[EmailInput]):
         return guarded(lambda: account.send_code(body.email))
 
     @app.post("/v1/account/verify", dependencies=[Session])
-    def account_verify(body: CodeInput):
+    def account_verify(body: Checked[CodeInput]):
         return guarded(lambda: account.verify(body.code))
 
     @app.post("/v1/account/logout", dependencies=[Session])

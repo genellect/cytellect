@@ -9,6 +9,7 @@ from fastapi import Depends, HTTPException
 from pydantic import Field, ValidationError
 
 from .db import jobs, row_order
+from .request_body import Checked
 from .storage import read_json
 
 
@@ -57,7 +58,7 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/jobs/{jid}/publication-package", status_code=202)
-    def publication_package(jid: str, body: PublicationPackageRequest, who: Owner):
+    def publication_package(jid: str, body: Checked[PublicationPackageRequest], who: Owner):
         figure = job_record(jid, who)
         analysis = job_record(body.analysis_job_id, who)
         if any(record["state"] != "succeeded" or not record["result_dir"] for record in (figure, analysis)):
@@ -81,7 +82,7 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
         return {"job_id": created}
 
     @api.post("/v1/jobs/{jid}/figure-render", status_code=202)
-    def render(jid: str, body: FigureRenderRequest, who: Owner):
+    def render(jid: str, body: Checked[FigureRenderRequest], who: Owner):
         source = job_record(jid, who)
         if source["state"] != "succeeded" or not source["result_dir"]:
             raise HTTPException(409, "job_not_ready")

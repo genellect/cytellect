@@ -1,12 +1,13 @@
 "use client";
 import {useEffect,useRef,useState,type ReactNode} from "react";
-import type {ReviewField,ReviewTarget} from "@/lib/workspace/review-preview";
+import {unreadRows,type ReviewField,type ReviewTarget} from "@/lib/workspace/review-preview";
 import {NUCLEOLUS_CONTEXT} from "@/lib/workspace/context-pick";
 import {progressText} from "@/lib/workspace/run-progress";
 import type {SavedResult} from "@/lib/workspace/api-adapter";
 import type {useWorkspaceRuntime} from "@/lib/workspace/use-workspace-runtime";
 import {fieldsIn,pairPanes,paneKey,stratumLabel,type ExperimentDesign,type FieldAssignment} from "@/lib/workspace/experiment-design";
 import {decodedPreview,percentileRange,planeRange,redrawnPreview,remapTable,sharedRange} from "@/lib/shared-display";
+import {regionCount} from "@/lib/workspace/result-regions";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
 import {nucleolarBasis} from "@/lib/workspace/nucleolar-definition";
 import {compositeLayers} from "./composite-layers";
@@ -138,7 +139,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const shown=field&&field.id===selectedField?region:undefined;
       const view=linked?viewport.shared:field?viewport[field.id]:undefined;
       const rows=value?.rows.filter(row=>row.channel_id===channel)??[];
-      const count=value?new Set(value.masks.regions.map(region=>region.id)).size:null;
+      const count=value?regionCount(value):null;
       // What the nucleoli were detected from, beside their count (A02).
       const basis=field&&value&&!saved&&target==="nucleoli"?nucleolarBasis(r.shownRecipe(field.id,target),id=>field.channels.find(ch=>ch.id===id)?.stain||id):"";
       const select=(n:number)=>{if(field)onSelect(field.id,channel,n);};
@@ -209,7 +210,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request}
             nucleolarRevision={nuclear.nucleolarRevision} adoption={nuclear.adoption} candidates={requested?.candidates?.(field.id)} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shownNucleus} onSelect={selectNucleus}
             aside={index===panes.length-1&&next&&!lowTable?<NextStep next={next}/>:undefined}/>
-          :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{value?"この染色の測定値はありません。":"未測定"}</p>}</>}</div>}
+          :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{unreadRows(value,field.error)??(value?"この染色の測定値はありません。":"未測定")}</p>}</>}</div>}
         </div>
       </section>;
     })}

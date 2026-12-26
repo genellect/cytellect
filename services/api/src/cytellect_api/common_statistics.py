@@ -13,6 +13,7 @@ from pydantic import Field, TypeAdapter
 from .analysis_spec import require_source_strata
 from .channel_gates import require_gate_source
 from .regions import is_region, require_compartment_revision
+from .request_body import Checked
 from .results import result_file
 from .storage import read_json
 from .workspace_selection import assert_selection
@@ -35,7 +36,7 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/revisions/{rid}/common-statistics", status_code=202)
-    def calculate(rid: str, body: CommonStatisticsRequest, who: Owner, figure: Literal["all", "screen"] = "all"):
+    def calculate(rid: str, body: Checked[CommonStatisticsRequest], who: Owner, figure: Literal["all", "screen"] = "all"):
         """``figure=screen``: draw only the SVG the workspace shows first; the PDF and PNG are drawn when the figure is
         saved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the
         saved request are the same either way."""

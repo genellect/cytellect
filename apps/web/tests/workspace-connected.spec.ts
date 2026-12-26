@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {mkdir} from "node:fs/promises";
@@ -26,6 +27,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   const workspace = {id: "synthetic-workspace", title: "画像解析", active_revision: null, created: 1, expires: 9999999999, deleted: false};
   const recipe: Recipe = {id: "region-2d", version: "1.7.0", source: "stardist_nuclear", region_set_id: "nuclei", label: "核", defining_channel_id: "c1", nuclear_role_source: "user_selected_role"};
   const revision = () => ({id: "synthetic-revision", state: "succeeded", created: 2, config: {recipe, field_ids: ["synthetic-field"], measurement: {version: "1.1.0", mode: "raw_intensity"}, backgrounds: {}, channel_assignments: assignments}});
+  await lightReads(page);
   await context.route("**/v1/**", async route => {
     if(await aiReadFixture(route))return;
 
