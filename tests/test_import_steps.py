@@ -1232,13 +1232,14 @@ def test_the_joined_picture_may_lie_in_the_copy_of_the_folder_alone(bench, later
         assert [row["display_name"] for row in rows(bench)] == ["w_stitched"] and told == dict.fromkeys(("w_1.tif", "w_2.tif", "Copy/w_1.tif", "Copy/w_2.tif"), "tiles")
 
 
-def test_a_joined_picture_that_was_put_together_with_another_file_is_still_a_joined_one(bench):
+@pytest.mark.parametrize("first", ["other.tif", "w_stitched.tif"])
+def test_a_joined_picture_that_was_put_together_with_another_file_is_still_a_joined_one(bench, first):
     """The two do not fit, and each stays an image. The other tiles are still in the joined picture."""
     files = [*(joined(bench, 16, f"w_{number}.tif") for number in (1, 2)), joined(bench, 20, "other.tif"), joined(bench, 40, "w_stitched.tif")]
     view = chosen(bench, files)
     assert {row["display_name"] for row in rows(bench)} == {"other", "w_stitched"}
-    plan = {"fields": [{"name": "both", "files": [{"path": "other.tif", "colour": "a"}, {"path": "w_stitched.tif", "colour": "b"}]}]}
-    view = arranged(bench, view, plan=plan, change=("other", "w_stitched"))
+    both = sorted(("other.tif", "w_stitched.tif"), key=lambda path: path != first)
+    view = arranged(bench, view, plan={"fields": [{"name": "both", "files": [{"path": path, "colour": colour} for path, colour in zip(both, "ab", strict=True)]}]}, change=("other", "w_stitched"))
     assert len(rows(bench)) == 2 and [(one["path"], one["why"]) for one in view["aside"]] == [("w_1.tif", "tiles"), ("w_2.tif", "tiles")]
 
 

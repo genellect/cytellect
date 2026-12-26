@@ -40,6 +40,7 @@ class Seen:
     times: int
     samples: int  # 3 for red, green and blue
     of: int = 1
+    without: int = 0  # how many of its colours no file holds: the plan names them, and their files gave nothing or did not fit
     picture: str | None = None  # its name in a file that holds several
     called: str = ""  # as its file writes it: by this and by its size it is known again when a file lists its pictures in another order
     size_um: tuple[float, float] | None = None
@@ -143,7 +144,9 @@ def shown_in(one: Seen, other: Seen, alone: bool = False) -> str | None:
 
 
 def _holds(whole: Seen, part: Seen) -> bool:
-    return whole.colours == part.colours and whole.heights >= part.heights and whole.times >= part.times
+    """Both have the same colours: as they are planned, or as their files hold them."""
+    same = whole.colours == part.colours or whole.colours - whole.without == part.colours - part.without
+    return same and whole.heights >= part.heights and whole.times >= part.times
 
 
 def _same_scale(one: Seen, other: Seen) -> bool:

@@ -676,11 +676,13 @@ class Reading:
             moment = times[min(settings.time or 0, len(times) - 1)]
             return [file for (_, _, t), file in mine.items() if t == moment]
 
+        there = {word for word, _ in parts}
         seen = Seen(
             key_of([(file.id, 0) for file in hold]), [(file.id, 0) for file in hold], first.id, first.path, first.home, form_of(opened.format, pictures, len(heights), len(times)),
             named((one.plan.name if one.plan else None) or common_name([file.name for file in one.files])) if main else named(stem(first.name)), 0,
             (some.sizes["Y"], some.sizes["X"]), sum(picture.sizes["C"] for picture in pictures), max(len(heights), some.sizes["Z"]), max(len(times), some.sizes["T"]),
-            some.samples, size_um=some.pixel_size_um, names=[stem(file.name) for file in hold[:NAMES]], other_size=[*dict.fromkeys([*other_size, *one.apart])])
+            some.samples, without=sum(picture.sizes["C"] for word, picture in zip(words, pictures, strict=True) if word not in there), size_um=some.pixel_size_um,
+            names=[stem(file.name) for file in hold[:NAMES]], other_size=[*dict.fromkeys([*other_size, *one.apart])])
         stands = {heights.index(z): picture.height_um for (_, z), (_, picture) in parts.items() if picture.height_um is not None and not whole}
         return self._seen(one, seen, sources(ReadingChoice()), Source(opened, pictures, views, sources, [plans[word] for word in words], stands), files)
 
