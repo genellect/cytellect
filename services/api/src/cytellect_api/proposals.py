@@ -47,6 +47,7 @@ from cytellect_analysis.region_contracts import (
     AutoScaledNuclearRecipe,
     RegionImageInfo,
     ScaledNuclearRecipe,
+    SizedNuclearRecipe,
     validate_nuclear_role_evidence,
 )
 from fastapi import Depends, HTTPException
@@ -491,11 +492,12 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
     if region and len(region) != len(rows):
         raise HTTPException(409, "proposal_mixed_input_modes")
     if region:
-        if config.get("recipe", {}).get("version") in ("1.2.0", "1.5.0", "1.7.0"):
+        if config.get("recipe", {}).get("version") in ("1.2.0", "1.5.0", "1.7.0", "1.9.0"):
             version = config["recipe"]["version"]
-            adopted: AdoptedNuclearRecipe | ScaledNuclearRecipe | AutoScaledNuclearRecipe = (
+            adopted: AdoptedNuclearRecipe | ScaledNuclearRecipe | AutoScaledNuclearRecipe | SizedNuclearRecipe = (
                 ScaledNuclearRecipe.model_validate(config["recipe"]) if version == "1.5.0"
                 else AutoScaledNuclearRecipe.model_validate(config["recipe"]) if version == "1.7.0"
+                else SizedNuclearRecipe.model_validate(config["recipe"]) if version == "1.9.0"
                 else AdoptedNuclearRecipe.model_validate(config["recipe"]))
             for row in region:
                 validate_nuclear_role_evidence(adopted, RegionImageInfo.model_validate(row["image_info"]))
@@ -523,7 +525,7 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
             token = f"ch{index + 1}"
             links.append(ProposalChannelLink(token=token, channel_id=channel_id, stain=spec.get("stain")))
             recipe = config.get("recipe", {})
-            adopted_role = (recipe.get("version") in ("1.2.0", "1.5.0", "1.7.0")
+            adopted_role = (recipe.get("version") in ("1.2.0", "1.5.0", "1.7.0", "1.9.0")
                             and recipe.get("nuclear_role_source") in ("recorded_stain", "user_selected_role"))
             role = ("nuclear" if recipe.get("defining_channel_id") == channel_id
                     and (recipe.get("nuclear_stain_confirmed") is True or adopted_role) else None)

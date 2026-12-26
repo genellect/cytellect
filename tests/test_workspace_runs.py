@@ -1,5 +1,7 @@
 """Durable job orchestration, private ownership and explicit adoption only."""
 
+import json
+
 import pytest
 from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
@@ -746,3 +748,68 @@ def test_a_changed_pixel_size_neither_detects_again_nor_closes_the_adoption(tmp_
         assert value["state"] == "succeeded", value
     assert len(detected) == 1
     assert client.post(f"/v1/workspaces/{wid}/runs/{value['id']}/accept", headers=HEADERS).status_code == 200
+
+
+def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monkeypatch):
+    """Requirement A18: what one figure compares was found in one way, without a question. Images added to an analysis
+    are detected as those it holds, in every run, repeat and new detection; a new analysis uses the present way."""
+    from dataclasses import replace
+
+    import numpy as np
+    from test_region_api import tiff_bytes
+
+    client, app, settings = authenticated(tmp_path)
+    earlier = replace(settings, nuclear_scale="nuclear-size/1.1.0")  # what the analysis was begun with
+    monkeypatch.setattr("cytellect_worker.regions.detect_nuclei",
+                        lambda image, *args, **kwargs: (np.zeros(image.shape, np.uint32), {"engine": "synthetic-test"}))
+
+    def analysis(title, count):
+        wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": title}).json()["id"]
+        added = [client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS,
+                             data={"specification": json.dumps({"version": "1.1.0", "channels": [
+                                 {"channel_id": "dna", "label": "DAPI", "stain": "DAPI", "identity_source": "filename"}]})},
+                             files={"ch0": ("fixture.tif", tiff_bytes(np.arange(number, number + 144, dtype=np.uint16).reshape(12, 12)),
+                                            "image/tiff")}).json()["id"] for number in range(count)]
+        assert client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": 0, "assignments": [
+            {"channel_id": "dna", "stain": "DAPI", "role": "nuclear"}]}).status_code == 200
+        return wid, added
+
+    def run(wid, added, name, version, with_settings, *, finish=True, **chosen):
+        spec = {"channel_assignment_version": 1, "target": "nuclei", "settings": chosen}
+        saved = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": version, "spec": spec}).json()
+        started = client.post(f"/v1/workspaces/{wid}/runs", headers=HEADERS, json={
+            "request_id": name, "spec_version": saved["version"], "target": "nuclei", "field_ids": added}).json()
+        assert started["state"] == "queued", started
+        assert advance_workspace_runs(app.state.store, with_settings)
+        while finish and app.state.store.rows(jobs, workspace_id=wid, state="queued"):
+            finish_analysis(app, with_settings)
+            advance_workspace_runs(app.state.store, with_settings)
+        view = client.get(f"/v1/workspaces/{wid}/runs/{started['id']}").json()
+        return view, [step["recipe"]["detection_scale"] for step in view["steps"]]
+
+    wid, (first, second, third) = analysis("begun before", 3)
+    begun, ways = run(wid, [first], "first", 0, earlier)
+    assert begun["state"] == "succeeded" and ways == ["nuclear-size/1.1.0"]
+    # After the update of the server: an image added later, before and after the first nuclei are adopted.
+    assert run(wid, [second], "second", 1, settings)[1] == ["nuclear-size/1.1.0"]
+    assert client.post(f"/v1/workspaces/{wid}/runs/{begun['id']}/accept", headers=HEADERS).status_code == 200
+    # A new detection of all of them with another threshold, and a repeat.
+    assert run(wid, [first, second, third], "again", 2, settings, nuclearProbability=0.7)[1] == ["nuclear-size/1.1.0"] * 3
+    assert run(wid, [third], "repeat", 3, settings, nuclearProbability=0.7)[1] == ["nuclear-size/1.1.0"]
+    # Where several ways were used all the same (a request that names one), images follow that of most fields.
+    other = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json={
+        "field_ids": [third], "measurement": {"version": "1.1.0", "mode": "raw_intensity"}, "backgrounds": {},
+        "recipe": {"version": "1.9.0", "source": "stardist_nuclear", "region_set_id": "nuclei", "label": "Nuclei",
+                   "defining_channel_id": "dna", "nuclear_role_source": "recorded_stain"}})
+    assert other.status_code == 202, other.text
+    finish_analysis(app, settings)
+    assert run(wid, [second], "most", 4, settings, nuclearProbability=0.8)[1] == ["nuclear-size/1.1.0"]
+    # The next analysis uses the present way, and keeps it when the setting takes the earlier one back into use: also
+    # while its first nuclei are still being detected. What was cancelled is not there.
+    wid, (first, second) = analysis("begun after", 2)
+    under_way, ways = run(wid, [first], "first", 0, settings, finish=False)
+    assert under_way["steps"][0]["state"] == "queued" and ways == ["nuclear-size/1.2.0"]
+    assert run(wid, [second], "second", 1, earlier, finish=False)[1] == ["nuclear-size/1.2.0"]
+    for view in client.get(f"/v1/workspaces/{wid}/runs").json():
+        assert client.post(f"/v1/workspaces/{wid}/runs/{view['id']}/cancel", headers=HEADERS).status_code == 200
+    assert run(wid, [first], "begun-again", 2, earlier)[1] == ["nuclear-size/1.1.0"]

@@ -91,6 +91,7 @@
  "tests/test_nature_figures.py": 24.0,
  "tests/test_ncl_model_profile.py": 0.0,
  "tests/test_ncl_proposal_model_selection.py": 0.0,
+ "tests/test_nuclear_detection.py": 18.0,
  "tests/test_nuclear_engine.py": 2.0,
  "tests/test_nuclear_scale.py": 0.5,
  "tests/test_nucleolar_detector_v2.py": 0.1,

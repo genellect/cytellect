@@ -172,6 +172,8 @@ class Settings:
     # Jobs the worker runs at once (#317 A1, requirement T05 as revised 2026-12-18). A hosted server keeps 1 until its
     # own acceptance; a researcher's own installation sets "auto" (automatic_worker_concurrency).
     worker_concurrency: int = 1
+    # How new runs choose the size of the nuclear detection copy; None is the present way (run_recipes.py).
+    nuclear_scale: str | None = None
     proposal_url: str = ""
     proposal_token: str = ""
     proposal_timeout_seconds: int = 300
@@ -203,6 +205,8 @@ class Settings:
         if (self.runtime == "local" and self.workspace_retention_mode == "manual"
                 and urlsplit(self.app_origin).hostname not in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("workspace_retention_manual_requires_loopback")
+        if self.nuclear_scale not in {None, "nuclear-size/1.1.0", "nuclear-size/1.2.0"}:
+            raise ValueError("nuclear_scale_protocol_invalid")
 
     @property
     def retention_policy(self):
@@ -237,6 +241,7 @@ class Settings:
             worker_memory_mb=int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096")),
             worker_concurrency=worker_concurrency(os.environ.get("CYTELLECT_WORKER_CONCURRENCY", "1"),
                                                   int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096"))),
+            nuclear_scale=os.environ.get("CYTELLECT_NUCLEAR_SCALE") or None,
             proposal_url=os.environ.get("CYTELLECT_PROPOSAL_URL", ""),
             proposal_token=_proposal_token_from_env(),
             proposal_timeout_seconds=int(os.environ.get("CYTELLECT_PROPOSAL_TIMEOUT_SECONDS", "300")),

@@ -245,7 +245,7 @@ class ScaledNuclearRecipe(RegionModel):
 
 
 class AutoScaledNuclearRecipe(RegionModel):
-    """Nuclei with a detection copy sized from the estimated nucleus diameter (nuclear-size/1.1.0; 1.0.0 replays)."""
+    """Nuclei with a detection copy sized from one estimate of the nucleus diameter (nuclear-size/1.0.0 and 1.1.0)."""
     id: Literal["region-2d"] = "region-2d"
     version: Literal["1.7.0"] = "1.7.0"
     region_set_id: Id
@@ -254,6 +254,23 @@ class AutoScaledNuclearRecipe(RegionModel):
     defining_channel_id: Id
     nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
     detection_scale: Literal["nuclear-size/1.0.0", "nuclear-size/1.1.0"] = "nuclear-size/1.1.0"
+    detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
+
+
+class SizedNuclearRecipe(RegionModel):
+    """Nuclei detected at the size at which they explain the image, with up to three detections (nuclear-size/1.2.0).
+
+    A given ``nucleus_diameter_px`` (original pixels) takes the place of the estimate from the image.
+    """
+    id: Literal["region-2d"] = "region-2d"
+    version: Literal["1.9.0"] = "1.9.0"
+    region_set_id: Id
+    label: Label
+    source: Literal["stardist_nuclear"] = "stardist_nuclear"
+    defining_channel_id: Id
+    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    detection_scale: Literal["nuclear-size/1.2.0"] = "nuclear-size/1.2.0"
+    nucleus_diameter_px: Annotated[FiniteFloat, Field(ge=2, le=4096)] | None = None
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
 
@@ -329,7 +346,7 @@ class RegionCellposeRecipe(RegionModel):
         return self
 
 
-RegionRecipeType = Annotated[RegionRecipe | RegionNuclearRecipe | AdoptedNuclearRecipe | ScaledNuclearRecipe | AutoScaledNuclearRecipe | RegionSignalRecipe | RegionCompartmentRecipe | RegionCellposeRecipe, Field(discriminator="version")]
+RegionRecipeType = Annotated[RegionRecipe | RegionNuclearRecipe | AdoptedNuclearRecipe | ScaledNuclearRecipe | AutoScaledNuclearRecipe | SizedNuclearRecipe | RegionSignalRecipe | RegionCompartmentRecipe | RegionCellposeRecipe, Field(discriminator="version")]
 
 
 RECORDED_NUCLEAR_STAINS = frozenset({"dapi", "hoechst", "hoechst33258", "hoechst33342", "draq", "draq5", "draq7"})
@@ -341,7 +358,7 @@ def validate_nuclear_role_evidence(recipe: RegionRecipeType, image_info: RegionI
     A user-selected role remains an explicit choice, distinct from recorded stain
     evidence. This guard is shared by admission, worker and saved-mask replay.
     """
-    if not isinstance(recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe)):
+    if not isinstance(recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         return
     channel = next((item for item in image_info.channels if item.channel_id == recipe.defining_channel_id), None)
     if channel is None:
