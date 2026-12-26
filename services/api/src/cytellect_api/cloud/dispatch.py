@@ -70,7 +70,9 @@ def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspac
     if spawner is None or settings.dispatch_mode == "off":
         return 0
     if workspace_ids is None or workspace_ids:
-        advance_workspace_runs(store, settings, workspace_ids)
+        # Again while something moves: a run whose results are there already queues no job that would call for its next steps.
+        while advance_workspace_runs(store, settings, workspace_ids):
+            pass
     containers = {"cpu": settings.cpu_containers, "gpu": settings.gpu_containers}
     if settings.dispatch_mode == "pull":
         with store.transaction() as conn:

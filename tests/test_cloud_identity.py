@@ -321,6 +321,15 @@ def test_the_statement_is_read_once_for_a_request(tmp_path, monkeypatch):
     assert read == [client.headers[HEADER]]
 
 
+def test_a_long_request_is_read_to_its_end_only_with_a_statement(tmp_path):
+    """By the statement, like everything else: a cookie does not stand in for it."""
+    app, long = service(tmp_path), {"json": {"title": "w", "ignored": "a" * 100_000}}
+    known = signed_in(app).post("/v1/workspaces", **long)
+    stranger = TestClient(app, base_url=ORIGIN, headers=HEADERS, cookies={app.state.settings.cookie_name: "a-session"})
+    unknown = stranger.post("/v1/workspaces", **long)
+    assert (unknown.status_code, unknown.json()) == (401, {"detail": "session_required"}) and known.status_code in (201, 422)
+
+
 def test_the_layer_lies_around_all_that_ask_who_it_is(tmp_path):
     """Inside the one that numbers the request, so that a line of the log about a statement would have the number. Outside the one
     that hands jobs over, which only sees requests of people who are known."""

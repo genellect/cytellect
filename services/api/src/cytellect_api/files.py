@@ -72,8 +72,8 @@ class Files(Protocol):
     def preview(self, wid: str, fid: str, names: Sequence[str], draw: Callable[[], Sequence[bytes]], memory: int) -> list[bytes]: ...
     def taking(self, memory: int | None) -> AbstractContextManager[None]: ...
     def work(self, *parts: str) -> Path: ...
-    def free(self) -> int | None: ...
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
+    def free(self) -> int | None: ...
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> AbstractContextManager[Draft]: ...
     def publish_run(self, job: Mapping, output: Path) -> str: ...
@@ -202,16 +202,21 @@ class LocalFiles:
         """A place for files that are not a result: attempts, scratch, the engine cache. It need not exist."""
         return self._store.safe_path(*parts)
 
-    def free(self) -> int | None:
-        """How many bytes can still be written where the files are. None where nobody can say."""
-        return shutil.disk_usage(self._store.root).free
-
     def send(self, *parts: str, media_type: str, filename: str) -> Response:
         """A saved file as an answer to a request."""
         # Imported here, so that an analysis child starts without the web code.
         from fastapi.responses import FileResponse
 
         return FileResponse(self.get(*parts), media_type=media_type, filename=filename)
+
+    def free(self) -> int | None:
+        """The bytes this place still takes. None where it has no end of its own (a cloud store) or cannot say: some shared
+        folders give a size of 0."""
+        try:
+            disk = shutil.disk_usage(self._store.root)
+        except OSError:
+            return None
+        return disk.free if disk.total else None
 
     @contextmanager
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
