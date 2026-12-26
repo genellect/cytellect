@@ -52,6 +52,7 @@ from cytellect_analysis.regions import _array_hash
 from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.signal_engine import detect_positive_regions
 from cytellect_api.db import fields, jobs, revisions
+from cytellect_api.files import STORAGE_FAULTS
 from cytellect_api.mask_dependencies import can_rebind_compartment
 from cytellect_api.storage import read_json, write_json
 
@@ -565,6 +566,8 @@ def run_region_analysis(store, settings, job, output):
                            _compartment_summary_report(summary_inputs, labels, channels, table))
             field_tables[fid] = table.model_dump(mode="json")
             outcomes[fid] = table.status
+        except STORAGE_FAULTS:
+            raise  # It says nothing about this field: the job ends, and none of the others is saved without it.
         except Exception as exc:
             error = str(exc) if str(exc) in REGION_FIELD_ERRORS else "region_field_analysis_failed"
             if detection_started:

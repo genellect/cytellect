@@ -181,17 +181,17 @@ def test_an_export_ends_after_14_days_and_a_figure_does_not(both):
             return response.status_code if response.is_success else (response.status_code, response.json()["detail"])
 
         link = "/link" if space is both.web else ""
-        return [answer(f"{export}/files/analysis.zip{link}"), answer(f"{package}/files/publication.zip{link}"), answer(f"{export}/files/methods.md"),
+        return [answer(f"{export}/result"), answer(f"{export}/files/analysis.zip{link}"), answer(f"{package}/files/publication.zip{link}"), answer(f"{export}/files/methods.md"),
                 answer(f"{figure}/publication-package", "POST", json={"request_id": str(space.asked), "analysis_job_id": export}),
                 answer(f"{figure}/files/figure.zip{link}"), answer(f"{figure}/files/figure.svg")]
 
     ended = (410, "export_expired")
-    for days, expected in ((13.9, [200, 200, 200, 202, 200, 200]), (14, [ended, ended, ended, (409, "publication_source_unavailable"), 200, 200])):
+    for days, expected in ((13.9, [200, 200, 200, 200, 202, 200, 200]), (14, [ended, ended, ended, ended, (409, "publication_source_unavailable"), 200, 200])):
         for space in (both.web, both.pc):
             space.asked = days
             with space.store.transaction() as conn:
                 conn.execute(update(attempts).values(created=time.time() - days * 86400))
-            assert answers(space) == (expected if space is both.web else [200, 200, 200, 202, 200, 200]), days
+            assert answers(space) == (expected if space is both.web else [200, 200, 200, 200, 202, 200, 200]), days
 
 
 @pytest.mark.parametrize("fault,status,code", [
@@ -214,6 +214,48 @@ def test_a_fault_of_the_storage_says_nothing_about_the_result(both, monkeypatch,
             assert (answer.status_code, answer.json()) == (status, {"detail": code}), route
     for route in routes:
         assert web.client.get(f"/v1/{route}").status_code == 200, route
+
+
+FAULTS = [(StorageError("SlowDown"), "storage_unavailable"), (StoredFileDamaged(), "stored_file_damaged"), (ReaderChanged(), "image_reader_changed")]
+
+
+@pytest.mark.parametrize("fault,code", FAULTS, ids=[code for _, code in FAULTS])
+@pytest.mark.parametrize("asked", ["an analysis", "an analysis without this field", "a figure", "an export"])
+def test_a_fault_of_the_storage_during_a_job_ends_it(both, monkeypatch, asked, fault, code):
+    """Not one image is called failed, and no figure is kept without its images. After `storage_unavailable` the job waits again
+    (test_cloud_job_queue.py), and gives the whole result."""
+    web = both.web
+    while web.store.rows(jobs, state="queued"):  # What the tests before have asked for and not run.
+        web.work()
+    [together] = [row for row in web.store.rows(revisions) if row["config"].get("cohort_sources")]
+    fids = together["config"]["field_ids"]
+    originals = {entry["key"] for fid in fids[1:] for entry in web.store.one(fields, id=fid)["storage"].values()}
+    analysis = analysis_of(fids)
+    if asked == "an analysis without this field":
+        analysis["exclusions"] = [{"field_id": fids[1], "region_id": None, "reason": "blurred"}]
+    url, request = {"a figure": (f"revisions/{together['id']}/common-statistics?figure=screen", {"json": {**common_request(), "plot": IMAGES}}),
+                    "an export": (f"revisions/{together['id']}/export?include_raw=true", {})}.get(
+                        asked, (f"workspaces/{web.id}/region-analyses", {"json": analysis}))
+    stream = Objects.stream
+
+    def silent(objects, key):
+        if key in originals:
+            raise fault
+        return stream(objects, key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Objects, "stream", silent)
+        queued = web.post(url, **request)
+        web.work()
+    job = web.store.one(jobs, id=queued["job_id"])
+    assert (job["state"], job["error"], job["result_dir"]) == ("failed", code, None)
+    if job["kind"] == "analysis":
+        revision = web.store.one(revisions, id=queued["revision_id"])
+        assert (revision["state"], revision["result_dir"], revision["outcome"]) == ("failed", None, None)
+    # The same once more, when the storage answers.
+    _, job = web.run(url, **request)
+    if job["kind"] == "statistics":
+        assert "<image" in web.client.get(f"/v1/jobs/{job['id']}/files/figure.svg").text
 
 
 REGISTRATIONS = {

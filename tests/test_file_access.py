@@ -87,6 +87,13 @@ GO_ON = {
     "api/app.py save_field": "is no route of the Web service",
     "api/local_storage.py": "is of the PC version",
     "api/local_worker.py": "is of the PC version",
+    "worker/child.py lease_is_live": "asks the database",
+    "worker/child.py _run_job": "says which of them ended the job (error_code)",
+    "worker/child.py session": "starts the engine, and reads nothing",
+    "worker/main.py warm_ahead": "starts the engine, and reads nothing",
+    "worker/main.py slot": "passes it on after it has stopped the others",
+    "worker/main.py cleanup": "tidies up, and tells no one of a result",
+    "worker/supervision.py execute": "ends the job, and shows nothing of a result that did not arrive",
 }
 
 
@@ -113,13 +120,14 @@ def hidden_faults(source):
 
 def test_a_fault_of_the_storage_is_not_told_as_something_else():
     found, used = [], set()
-    for path in sorted(SOURCES["api"].rglob("*.py")):
-        module = f"api/{path.relative_to(SOURCES['api']).as_posix()}"
-        for line, function in hidden_faults(path.read_text(encoding="utf-8")):
-            known = {module, f"{module} {function}"} & GO_ON.keys()
-            used |= known
-            if not known:
-                found.append(f"{module}:{line} in {function}")
+    for service, folder in SOURCES.items():
+        for path in sorted(folder.rglob("*.py")):
+            module = f"{service}/{path.relative_to(folder).as_posix()}"
+            for line, function in hidden_faults(path.read_text(encoding="utf-8")):
+                known = {module, f"{module} {function}"} & GO_ON.keys()
+                used |= known
+                if not known:
+                    found.append(f"{module}:{line} in {function}")
     assert not found, f"Let STORAGE_FAULTS pass before the other errors: {'; '.join(found)}"
     assert used == GO_ON.keys()  # One that no longer catches them leaves the list.
 
