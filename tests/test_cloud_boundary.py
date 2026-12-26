@@ -33,7 +33,7 @@ import uvicorn
 uvicorn.run = lambda *_arguments, **_options: print("served")
 os.environ["CYTELLECT_DATA_DIR"], sys.argv[1:] = sys.argv[1], ["serve"]
 cytellect_api.cli.main()
-print(*(name for name in sys.modules if name == "cytellect_api.cloud" or name.startswith(("cytellect_api.cloud.", "psycopg"))))
+print(*(name for name in sys.modules if name == "cytellect_api.cloud" or name.startswith(("cytellect_api.cloud.", "psycopg", "boto"))))
 """
 
 
@@ -54,7 +54,8 @@ def test_the_address_of_the_database_is_read_from_the_environment_and_not_shown(
 
 def test_the_database_of_a_developer_does_not_reach_the_tests():
     """A worker that a test starts reads the environment, and cleans up in the database that it names."""
-    assert all(DEVELOPER_SERVICES.fullmatch(name) for name in ("CYTELLECT_DATABASE_URL", "CYTELLECT_DATABASE_DIRECT_URL"))
+    assert all(DEVELOPER_SERVICES.fullmatch(name) for name in ("CYTELLECT_DATABASE_URL", "CYTELLECT_DATABASE_DIRECT_URL",
+                                                               "CYTELLECT_OBJECT_ENDPOINT", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY"))
     assert not DEVELOPER_SERVICES.fullmatch("CYTELLECT_TEST_DATABASE_URL")
 
 

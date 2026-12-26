@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
@@ -43,7 +44,7 @@ DONE = {"succeeded", "reused", "failed", "blocked"}
 RUN_STEPS_PER_WORKSPACE = 8
 RUN_STEPS_IN_ALL = 32
 # The most steps one pass decides, so that a run whose results are all there already does not hold the write lock of the
-# whole service for its thousand fields. The worker makes the next pass at once.
+# whole service for its thousand fields. Whoever made the pass makes the next one at once.
 RUN_STEPS_PER_PASS = 100
 # The finished runs of which the worker keeps what a later one asks (`_earlier_run`): they never change, and a run of a
 # thousand fields looks for earlier results after each of them. A run of a thousand fields takes about 0.6 MB here.
@@ -54,6 +55,15 @@ _earlier_runs: dict[str, tuple[dict[str, bytes], dict[tuple[str, str], dict]]] =
 # document whose texts hold a NUL character.
 SIZED_NUCLEI_KEPT = 50_000
 _sized_nuclei: dict[str, tuple[str, tuple[str, ...]] | None] = {}
+
+
+def run_step_limits(settings):
+    """How many run steps may be queued or running, in one workspace and in all. In the Web service a workspace may ask for
+    every container there is. Nothing bounds the steps in all: the run of one laboratory would keep those of the others out of
+    the queue, where the claim gives each its turn (cloud/job_queue.py)."""
+    if settings.runtime == "cloud":
+        return settings.cpu_containers + settings.gpu_containers, math.inf
+    return RUN_STEPS_PER_WORKSPACE, RUN_STEPS_IN_ALL
 
 
 class WorkspaceRunRequest(RegionModel):
@@ -242,17 +252,22 @@ def same_recipe(a, b):
         return False
 
 
-def advance_workspace_runs(store, settings):
+def advance_workspace_runs(store, settings, workspace_ids=None):
     """One SQLite write lock fences step selection, job creation and step publication.
 
     No in-memory lease is needed: after a restart, committed queued jobs resume via
     the existing worker leases; uncommitted jobs and steps roll back together.
     What finished steps measured is read from their revisions (outcomes.py); the lock is never held while a file is read.
+    `workspace_ids` advances the runs of these workspaces alone (the Web service, which has no limit over all).
     """
+    unfinished = [workspace_analysis_runs.c.state.in_(["queued", "running"])]
+    if workspace_ids is not None:
+        unfinished.append(workspace_analysis_runs.c.workspace_id.in_(list(workspace_ids)))
+    per_workspace, in_all = run_step_limits(settings)
     with store.read() as conn:
         under_way = conn.execute(
             select(workspace_analysis_runs.c.id, workspace_analysis_runs.c.workspace_id, workspace_analysis_runs.c.state)
-            .where(workspace_analysis_runs.c.state.in_(["queued", "running"]))
+            .where(*unfinished)
         ).all()
     if not under_way:
         return False
@@ -265,7 +280,7 @@ def advance_workspace_runs(store, settings):
         active = (
             conn.execute(
                 select(workspace_analysis_runs)
-                .where(workspace_analysis_runs.c.state.in_(["queued", "running"]))
+                .where(*unfinished)
                 .order_by(workspace_analysis_runs.c.created)
             )
             .mappings()
@@ -279,13 +294,13 @@ def advance_workspace_runs(store, settings):
             # One started since `under_way` was read: the results it builds on may have no outcome yet. The next pass
             # takes it.
             if record["id"] in waiting:
-                progressed = _advance_run(store, settings, conn, dict(record), queued) or progressed
+                progressed = _advance_run(store, settings, conn, dict(record), queued, per_workspace, in_all) or progressed
     return progressed
 
 
-def _advance_run(store, settings, conn, run, queued) -> bool:
+def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> bool:
     """Takes what the run's jobs finished, then queues the next steps within the bounds. `queued`: the queued steps of all
-    active runs by workspace, kept up to date here."""
+    active runs by workspace, kept up to date here. The bounds are those of `run_step_limits`."""
     wid = run["workspace_id"]
     workspace = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
     if not store.workspace_is_live(workspace):
@@ -327,7 +342,7 @@ def _advance_run(store, settings, conn, run, queued) -> bool:
                 continue
             if any(value["state"] not in ("reused", "succeeded") for value in preceding):
                 continue
-            if (queued.get(wid, 0) >= RUN_STEPS_PER_WORKSPACE or sum(queued.values()) >= RUN_STEPS_IN_ALL
+            if (queued.get(wid, 0) >= per_workspace or sum(queued.values()) >= in_all
                     or decided >= RUN_STEPS_PER_PASS):
                 continue
             decided += 1
@@ -337,7 +352,7 @@ def _advance_run(store, settings, conn, run, queued) -> bool:
             if fid not in context.fields:
                 # With the images of the steps after it: as many as can still be queued.
                 following = dict.fromkeys(value["field_id"] for value in pending[at:])
-                context.fields.update(rows_by_id(conn, fields, islice(following, RUN_STEPS_PER_WORKSPACE)))
+                context.fields.update(rows_by_id(conn, fields, islice(following, per_workspace)))
             specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
             _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, scale, specification, context,
                         position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}))
