@@ -54,7 +54,7 @@ describe("the studies on which the rules were decided", () => {
     ["zenodo.11517778, days", "{210826|211001|211019}/transversal/data/Y240,SC,6h,{CHX|CHX+MYR|MYR|control},{1|2}.czi", "control* | MYR | CHX | CHX+MYR; 3 runs across groups: 210826, 211001, 211019"],
   ]));
   it("animals: an animal with several groups is one, the same number in two groups is not", () => check([
-    ["S-BIAD1170, patients before and during a therapy", "{Patient 1_Vemurafenib|Patient 1_naive|Patient 2_Vemurafenib-Cobimetinib|Patient 2_naive|Patient 3_Dabrafenib-Trametinib|Patient 3_naive}_staining.tif", "Dabrafenib-Trametinib | naive | Vemurafenib | Vemurafenib-Cobimetinib; 3 animals across groups: Patient 1, Patient 2, Patient 3"],
+    ["S-BIAD1170, patients before and during a therapy", "{Patient 1_Vemurafenib|Patient 1_naive|Patient 2_Vemurafenib-Cobimetinib|Patient 2_naive|Patient 3_Dabrafenib-Trametinib|Patient 3_naive}_staining.tif", "naive* | Dabrafenib-Trametinib | Vemurafenib | Vemurafenib-Cobimetinib; 3 animals across groups: Patient 1, Patient 2, Patient 3"],
     ["zenodo.22810851, two places in each monkey", "Monkey{C|D|F}_binary_images/{Distal to lesion|Proximal to lesion}/region{1|2}.tif", "Distal | Proximal; 3 animals across groups: MonkeyC, MonkeyD, MonkeyF; unread mark: region1 region2"],
     ["S-BIAD3836, fish numbered from 1 in each group", "{negMB_negPPi/Fig3_MBneg-PPineg|negMB_pozPPi/Fig3_MBneg-PPipoz}_Fish-{A1|A2|D4}_{a|b}.czi", "negPPi | pozPPi; 6 animals: Fish-A1, Fish-A2, Fish-D4"],
     ["S-BIAD3762, two words the other way round are told", ["{Control-Case{27|33}|PD-Case{3|7|10|12}}-Tyr39_GFAP_ADAR_dsRNA-20x.ome.tiff", "Control-Case38-Tyr39_GFAP_dsRNA_ADAR-20x.ome.tiff"], "Control* | PD; 7 animals: Case27, Case33, Case38, Case3, Case7, Case10, Case12; unread order: dsRNA_ADAR"],
@@ -73,7 +73,7 @@ describe("the studies on which the rules were decided", () => {
     ["S-BIAD2092, n1 to n3", lines, "WT* | KO1 | KO2 × EtOH | LLOMe; one run; unread mark: n1 n2 n3; offered as 3 runs: n1 n2 n3"],
     ["S-BIAD2388, long numbers are those of mice", "SYCP3_{Nfya_cko_{13508|13510}|cre_{13512|13514}}_cryo_1_2000_20x_08_{1|2|3}.jpg", "cre | Nfya_cko; one run; unread mark: 13508 13510 13512 13514; offered as 4 animals: 13508 13510 13512 13514"],
     ["S-BIAD2502, numbered from 1 in each group beside the name of a tissue", "{Control{1|2|3}|Sham{1|2|3}}_Iba1_40x_cortex_{1|2}.czi", "Control | Sham; one run; unread mark: 1 2 3; offered as 6 animals: 1 2 3"],
-    ["S-BIAD746, numbered folders in the folders of the groups", "{hypoxia|normoxia}/{#2/mito Tracker-2|#3/mito Tracker-3|#4/mito Tracker-4}.tif", "hypoxia | normoxia; one run; unread mark: #2 #3 #4"],
+    ["S-BIAD746, numbered folders in the folders of the groups", "{hypoxia|normoxia}/{#2/mito Tracker-2|#3/mito Tracker-3|#4/mito Tracker-4}.tif", "normoxia* | hypoxia; one run; unread mark: #2 #3 #4"],
     ["zenodo.7005123, letters that differ may be the groups", "U13_{C1|C2|P1|P2|R1|R2}_{1|2}_ACB.tif", "no groups; one run; unread mark: C1 C2 P1 P2 R1 R2; offered as 3 groups: C P R"],
   ]));
 });
@@ -111,7 +111,7 @@ describe("the studies evaluated first, on which the rules were corrected since",
       ["S-BIAD2124: without and with DUBi, of which the archive replaced the plus sign", "HeLaTrex-PARP12_-doxy_NT_{-DUBi|_DUBi|_DUBi__PARPi}_{1|2|3|4}.czi", "HeLaTrex-PARP12_-doxy_NT__DUBi | HeLaTrex-PARP12_-doxy_NT__DUBi__PARPi; one run; unread mark: -DUBi"],
       ["zenodo.5012410: each folder is an embryo; Exp1 and Exp2 are how its file is called", "ShapeCC/{MT2/Exp1|MT3/Exp1|MT4/Exp2|MT5/Exp2|WT2/Exp1|WT3/Exp2|WT4/Exp2|WT5/Exp2}.TIF", "WT* | MT; 2 runs across groups: Exp1, Exp2; unread mark: 2 3 4 5"],
       ["S-BIAD419: before and after in four pigs, two lobes of the lung; a misspelt name is a group of its own", "Pig_{10_LU_ECMO|10_RL_Baseline|11_LL_ECMO|11_RL_Baseline|12_LL_EMO|12_RL_Baseline|13_LL_ECMO|13_RL_Baseline}_END.vsi", "LL_ECMO | LL_EMO | LU_ECMO | RL_Baseline; 4 animals across groups: Pig_10, Pig_11, Pig_12, Pig_13"],
-      ["S-BIAD1162: a misspelt word beside the right one", "{WT|KO}_{non-irradiated|irradiated|irrdiated}_{5447|5446}_kidney.tif", "WT* | KO × irradiated | irrdiated | non-irradiated; one run"],
+      ["S-BIAD1162: a misspelt word beside the right one", "{WT|KO}_{non-irradiated|irradiated|irrdiated}_{5447|5446}_kidney.tif", "non-irradiated* | irradiated | irrdiated × KO | WT; one run"],
     ];
     for (const [study, names, expected] of wrong) expect(told(names), study).toBe(expected);
   });
@@ -119,7 +119,7 @@ describe("the studies evaluated first, on which the rules were corrected since",
 
 describe("the studies of the second evaluation, read once after the rules were frozen", () => {
   it("what is read as it was written down", () => check([
-    ["S-BIAD808, mice numbered from 1 in each group", ["KOCasp1/KOCasp{1|2|3|4|5}.tif", "{PBS/PBS|WT/WT}{1|2|3|4|5}.tif"], "WT* | KOCasp1 | PBS; one run; unread word: KOCasp"],
+    ["S-BIAD808, mice numbered from 1 in each group", ["KOCasp1/KOCasp{1|2|3|4|5}.tif", "{PBS/PBS|WT/WT}{1|2|3|4|5}.tif"], "KOCasp1 | PBS | WT; one run; unread word: KOCasp"],
     ["S-BSST979, mutants of one, two and three genes", ["AV776-spo-11 1|2", "N2 1|3", "TG3319 1|2", "rad-54.L-spo-11-rad-54.B 2|4", "spo-11-rad-54.B 2|3"].map(name => `2021-05-23_${name.replace(" ", "_rbRAD-51_chHTP-3_gpSUN-1S24Pi_gonad_{")}}_fused_bottom_max.tif`),
       "N2 | spo-11-rad-54 | TG3319 | AV776-spo-11 | rad-54.L-spo-11-rad-54; one run"],
     ["S-BIAD1666, chemicals whose names begin with a number", ["NoRNA/ProcessedDataAndMasks/{12CHD/19|12CHD/20|14BD/7|14BD/8|NoDiol/1|NoDiol/3}.png", "polyU_RNA/ProcessedDataAndMasks/{12CHD/12CHD|14BD/14BD|NoDiol/NoDiol}_image{1|2|3}_mask.png"],
@@ -342,7 +342,7 @@ describe("what the plan reads as a colour, a height or a time is no group and no
     ["S-BIAD1261, one day: a folder for each slice", "2019.03.07/{Kontrolle|OGD}/{Hippo|KH} {MMF 10|MMF 12.5|OB} {1|2}/<DAPI|PI>.tif", "MMF 10 | MMF 12.5 | OB × Kontrolle · Hippo | Kontrolle · KH | OGD · Hippo | OGD · KH; one run"],
   ]));
   it("colours that the plan does not decide are told, or kept apart, and never are the groups beside others", () => check([
-    ["S-BIAD1246, a channel written on to a number", ["{con|pal}{1|2}c{1|2|3}.tif", "pal_pk27c3 ({1|2|3}).tif"], "con | pal | pal_pk27; one run; unread mark: c1 c2 c3"],
+    ["S-BIAD1246, a channel written on to a number", ["{con|pal}{1|2}c{1|2|3}.tif", "pal_pk27c3 ({1|2|3}).tif"], "con* | pal | pal_pk27; one run; unread mark: c1 c2 c3"],
     ["zenodo.20747680", ["{yAT2487-24h-2|yAT2487-expo-6|yAT3110-expo-4}_{w1GFP-Cam-c-Mos|w2Trans-Cam-C-Mos}.TIF", "yAT2487-7days-4_{w1Trans-Cam-C-Mos|w2GFP-Cam-c-Mos}.TIF"], "yAT2487-24h-2 | yAT2487-7days-4 | yAT2487-expo-6 | yAT3110-expo-4 × w1Trans | w2GFP | w1GFP | w2Trans; one run"],
     ["zenodo.5059552", ["Control_A488", "Control_A647", "shTRF1_A488", "shTRF1_A647"].flatMap(name => ["WF1", "WF2"].map(field => `HeLaL_${name.split("_")[0]}/HeLaL_${name}_${field}/HeLaL_${name}_${field}_MMStack_Pos0.ome.tif`)), "Control* | shTRF1 × A488 | A647; one run; unread mark: 1 2"],
   ]));
@@ -367,7 +367,7 @@ describe("names as people write them every day, here in Japan", () => {
     ["letters that count", "{1a|1b|2a|2b}_{WT|KO}.tif", "WT* | KO; one run; unread mark: 1a 1b 2a 2b"],
   ]));
   it("a word for a person that takes turns with another word is a group, and its numbers are told and offered as persons", () => check([
-    ["one image each", `{${normal}|${patient}}{1|2|3}.tif`, `${patient} | ${normal}; one run; unread mark: 1 2 3`], ["several images each", `{${normal}|${patient}}{1|2|3}_{1|2}.tif`, `${patient} | ${normal}; one run; unread mark: 1 2 3; offered as 6 animals: 1 2 3`],
+    ["one image each", `{${normal}|${patient}}{1|2|3}.tif`, `${normal}* | ${patient}; one run; unread mark: 1 2 3`], ["several images each", `{${normal}|${patient}}{1|2|3}_{1|2}.tif`, `${normal}* | ${patient}; one run; unread mark: 1 2 3; offered as 6 animals: 1 2 3`],
     ["folders", "{control|patient} {1|2|3}/{a|b}.tif", "control* | patient; one run; unread mark: 1 2 3; offered as 6 animals: 1 2 3"],
     ["FISH is a method", "{FISH|IF}_{1|2|3}.tif", "FISH | IF; one run"], ["two words for animals", "{mouse|rat}{1|2}.tif", "no groups; 4 animals: mouse1, mouse2, rat1, rat2"], ["the persons of all images", `${patient}{1|2|3}_{${control}|${drug}}.tif`, `${control}* | ${drug}; 3 animals across groups: ${patient}1, ${patient}2, ${patient}3`],
     ["one number in common is not enough", `{${normal}1|${patient}1|${patient}2}_{1|2}.tif`, `no groups; one run; unread word: ${normal}; unread unit: ${patient}1 ${patient}2; unread mark: 1`],
@@ -423,9 +423,10 @@ describe("what may not change a reading", () => {
     for (const [id, {unit}] of mice.fields) expect(later.fields.get(id)!.unit).toEqual(unit);
   });
   it("thousands of names are read at once", () => {
-    const many = fieldsOf(`Rep{1|2|3}/{HeLa|A549}_{DMSO|10nM|100nM|1uM}/{${Array.from({length: 200}, (_, at) => String(at + 1).padStart(3, "0")).join("|")}}.tif`), started = performance.now(), reading = readExperiment(many);
+    const many = fieldsOf(`Rep{1|2|3}/{HeLa|A549}_{DMSO|10nM|100nM|1uM}/{${Array.from({length: 200}, (_, at) => String(at + 1).padStart(3, "0")).join("|")}}.tif`), started = process.cpuUsage(), reading = readExperiment(many), {user, system} = process.cpuUsage(started);
     expect(many.length).toBe(4800);
     expect(reading).toMatchObject({groups: ["DMSO", "10nM", "100nM", "1uM"], control: 0, second: ["A549", "HeLa"], units: {kind: "run", matched: true, count: 3}});
-    expect(performance.now() - started).toBeLessThan(4000);
-  });
+    // Time of the processor: other work on the same machine does not count.
+    expect((user + system) / 1000).toBeLessThan(4000);
+  }, 60_000);
 });

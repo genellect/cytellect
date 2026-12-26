@@ -116,8 +116,30 @@ describe("names that mean a control", () => {
   it("knows the usual ones as a whole label or a word of it", () => {
     for (const label of ["Untreated", "DMSO", "WT", "Control", "siControl", "未処理", "対照", "DMSO 0.1%", "wild type"]) expect(controlGroup([label, "ActD"])).toBe(label);
   });
+  it("knows what is healthy, and what was not done to a sample", () => {
+    for (const label of ["Healthy", "Normal", "normal chow", "Normal glucose", "Normoxia", "unaffected", "non-diseased", "Nondiabetic", "non-tumor", "untransfected", "non-targeting siRNA", "Non targeting", "siNT", "not infected", "uninjected", "non-irradiated",
+      "naive", "Na\u00efve", "PBS", "健常", "健常者", "正常", "正常組織", "無刺激", "未刺激", "未感染", "未感染細胞"]) expect(controlGroup([label, "ActD"]), label).toBe(label);
+    expect(controlGroup(["CRISPR", "DMD", "Healthy"])).toBe("Healthy");
+    // Short forms count only alone: SPT5-CTR is a piece of a protein.
+    expect(controlGroup(["Con", "Pal"])).toBe("Con");
+    expect(controlGroup(["ctr", "HB1"])).toBe("ctr");
+    expect(controlGroup(["SPT5-CTR", "SPT5"])).toBeNull();
+  });
+  it("takes none of them from another word, nor what often means something else", () => {
+    for (const label of ["normalized", "abnormal", "unhealthy", "not normal", "hypoxia", "HC", "basal", "blank", "conA", "infected", "nonpermissive"]) expect(controlGroup([label, "ActD"]), label).toBeNull();
+    // Stem cells and T cells are naive or not: none of them is the control.
+    expect(controlGroup(["naive", "primed"])).toBeNull();
+    expect(controlGroup(["Naive T", "Memory T", "Effector T"])).toBeNull();
+  });
   it("guesses nothing from two such names, none, or a positive control", () => {
     expect(controlGroup(["DMSO", "Untreated"])).toBeNull();
+    expect(controlGroup(["Healthy", "Untreated", "Drug"])).toBeNull();
+    // The control of one other group is not that of all.
+    expect(controlGroup(["naive lymph node", "immunized lymph node", "liver", "lung", "spleen"])).toBeNull();
+    expect(controlGroup(["naive lymph node", "immunized lymph node"])).toBe("naive lymph node");
+    expect(controlGroup(["HR siNC", "HR siMYC", "HR", "sorted"])).toBe("HR siNC");
+    // A name that is nothing but a control goes before one that has the word in it.
+    expect(controlGroup(["Healthy control", "Untreated", "Drug"])).toBe("Untreated");
     expect(controlGroup(["siA", "siB"])).toBeNull();
     expect(controlGroup(["positive control", "ActD"])).toBeNull();
   });

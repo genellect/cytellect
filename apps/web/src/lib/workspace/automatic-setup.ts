@@ -10,7 +10,7 @@
  *    called the control and the groups are shown in their order. */
 import {applySuggestions, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
 import type {ChannelAssignment} from "./api-adapter";
-import {CONTROL_WORDS} from "./channel-words";
+import {isControlWord, isState} from "./channel-words";
 import {emptyDesign, type ExperimentDesign} from "./experiment-design";
 import {stainOf} from "./grouping";
 
@@ -109,18 +109,25 @@ export function groupingItem(design: ExperimentDesign | null, fields: readonly S
   return {suggestions, groups: suggestedGroups(suggestions), runs: new Set(suggestions.map(value => value.runLabel)).size, fields: suggestions.length, controlChoice: choice};
 }
 
-/** Labels that mean a control group as a whole: `NT` and `NC` count only alone, as they are also initials of other things. A
- * word of CONTROL_WORDS counts as one word of the label as well. */
-const CONTROL_LABELS = new Set(["nt", "nc", "wild type", "wild-type", "non treated", "non-treated", "not treated", "no treatment", "negative control"]);
+/** Labels that mean a control group as a whole: these count only alone, as they are also initials and pieces of other things (NT, NC;
+ * SPT5-CTR). A word that means a control (channel-words.ts) counts as one word of the label as well. */
+const CONTROL_LABELS = new Set(["nt", "nc", "con", "ctr", "cntrl", "cntl", "no treatment", "negative control"]);
+/** `non-treated`, `not treated` and `wild type` as one word. */
+const joined = (text: string) => text.replace(/(?<!\p{L})no[nt][\s_-]+(?=\p{L})/gu, "non").replace(/(?<!\p{L})wild[\s_-]+type(?!\p{L})/gu, "wildtype");
 
 /** The one group whose name means a control, or null when none or several do: then nothing is guessed. */
 export function controlGroup(labels: readonly string[]): string | null {
-  const folded = labels.map(label => ({label, text: label.normalize("NFKC").trim().toLowerCase()}));
-  const whole = folded.filter(item => CONTROL_WORDS.has(item.text) || CONTROL_LABELS.has(item.text));
+  const folded = labels.map(label => {const text = joined(label.normalize("NFKC").trim().toLowerCase());return {label, text, words: text.split(/[^\p{L}\p{N}]+/u)};});
+  // Beside primed stem cells or memory T cells, naive ones are another kind of cell and no control.
+  const kinds = folded.some(({words}) => words.some(word => /^(?:primed|memory|effector)$/.test(word))), means = (word: string) => isControlWord(word) && !(kinds && /^na[i\u00ef]ve$/.test(word));
+  const whole = folded.filter(({text}) => means(text) || CONTROL_LABELS.has(text));
   if (whole.length) return whole.length === 1 ? whole[0].label : null;
-  const named = folded.filter(item => {const words = item.text.split(/[^\p{L}\p{N}]+/u);
-    return words.some(word => CONTROL_WORDS.has(word)) && !words.includes("positive");});
-  return named.length === 1 ? named[0].label : null;
+  const named = folded.filter(({words}) => words.some(means) && !words.includes("positive"));
+  if (named.length !== 1) return null;
+  // The state of a sample is compared with the same sample: a naive lymph node is the control of the immunized one, and not of a liver or
+  // a lung. Where no other group has the sample (normal chow, high fat diet), the state is all there is to go by.
+  const [{label, words}] = named, sample = words.filter(word => /\p{L}/u.test(word) && !means(word)), others = folded.filter(own => own.label !== label), alike = others.filter(own => own.words.some(word => sample.includes(word)));
+  return words.every(word => !means(word) || isState(word)) && alike.length && alike.length * 2 < others.length ? null : label;
 }
 
 /** The design with the suggested runs and groups. Without a name that means a control, the groups keep their order and

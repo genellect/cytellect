@@ -99,9 +99,19 @@ export const isProcessing = (text: string) => PROCESSING.test(plain(text));
  * in the image. */
 export const CARRIER = /^(?:cells|mice|rats|animals|embryos|larvae|worms|flies|fish|pups|clones|colonies|organoids|spheroids|tumou?rs|tissues?|blood|beads|lines?|strains?|groups?|cages?|light|leds?|flowers?|petals?|leaf|leaves|seeds?|fruits?)$/i;
 
-/** Words that mean a control group (also for the runs and groups that folder names give, automatic-setup.ts). */
-export const CONTROL_WORDS: ReadonlySet<string> = new Set(["untreated", "dmso", "vehicle", "control", "ctrl", "ctl", "cont", "wt", "wildtype", "mock", "sicontrol", "sictrl", "sinc",
-  "shcontrol", "shctrl", "scramble", "scrambled", "scr", "siscr", "shscr", "sicon", "sham", "saline", "uninfected", "unstimulated", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生\u578b", "コントロール"]);
+/** What was not done to a sample, or what it has not (untreated, nontargeting, noncancer): beside those to which it was, it is the control. */
+const NOT_SO = ["treated", "infected", "stimulated", "transfected", "transduced", "injected", "injured", "irradiated", "induced", "exposed", "affected", "diseased", "diabetic", "cancer", "tumor", "tumour", "targeting"];
+/** Words for a sample as it is without a disease or a lack. */
+const STATES = ["healthy", "normal", "normoxia", "normoxic", "naive", "na\u00efve", "\u5065常", "正常"];
+/** Words that mean a control group (also for the runs and groups that folder names give, automatic-setup.ts): only those that hardly ever
+ * mean anything else. HC is the healthy control, the hippocampus and hydrocortisone. */
+const CONTROL_WORDS: ReadonlySet<string> = new Set([...STATES, "control", "ctrl", "ctl", "cont", "wt", "wildtype", "dmso", "vehicle", "solvent", "saline", "pbs", "mock", "sham", "scramble", "scrambled", "scr",
+  ...["si", "sh", "sg"].flatMap(kind => ["control", "ctrl", "con", "nc", "nt", "neg", "scr"].map(own => kind + own)), ...NOT_SO.flatMap(word => [`un${word}`, `non${word}`]),
+  "対照", "コントロール", "野生\u578b", "未処理", "無処理", "無\u523a\u6fc0", "未\u523a\u6fc0", "未感染", "非感染", "未投与", "非投与", "無\u6dfb加", "溶媒", "生理\u98df\u5869水", "\u507d手術"]);
+/** The word without that for a group, a person, a tissue or a cell written on to it (対照群, 正常細胞). */
+const bare = (word: string) => CONTROL_WORDS.has(word) ? word : word.replace(/(?:群|者|組\u7e54|細胞)$/, "");
+export const isControlWord = (word: string) => CONTROL_WORDS.has(bare(word));
+export const isState = (word: string) => STATES.includes(bare(word));
 /** Words of a control of the staining or the experiment: beside a stain they say what was done, not another colour. */
 const STAIN_CONTROLS = /^(?:unstained|nostain|secondary|2nd|noprimary|isotype|igg|negative|neg|positive|pos|only|alone|single|un?treated|treated|ko|kd|knock(?:out|down|in)|sirna|shrna|crispr|oe|overexpress(?:ion|ed|ing)|mutant|mut|tg|transgenic|het|hom|vehicle)$/;
-export const isControl = (text: string) => CONTROL_WORDS.has(text.normalize("NFKC").toLowerCase()) || STAIN_CONTROLS.test(plain(text));
+export const isControl = (text: string) => isControlWord(text.normalize("NFKC").toLowerCase()) || STAIN_CONTROLS.test(plain(text));

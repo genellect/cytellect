@@ -282,6 +282,10 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
 - Words, doses and times that differ are groups, called as they are written, the control first and amounts by their size.
   Those that vary beside the groups (cell lines, genotypes, days) are a further difference and are never put together
   with the first.
+- The control is the one group whose name means one: `control`, `WT`, `DMSO`, `PBS`, `mock`, `healthy`, `normal`, `normoxia`,
+  `naive`, what was not done to it (`untreated`, `non-irradiated`), 「対照」, 「健常」, 「未刺激」 and others (`channel-words.ts`).
+  `NT`, `NC`, `Con` and `Ctr` count only as the whole name of a group. Where two groups mean one, none is chosen. Words that
+  often mean something else are left out (`HC`, `basal`, `blank`), and so is `naive` beside primed or memory cells.
 - A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」), a day on which several groups were taken, or a numbered
   folder that holds the same groups as the next. An animal is what the names call one (`mouse12`, `donor2`, 「3 匹目」); it
   holds several groups only where they are written inside it, and the same number in two groups is two animals.
@@ -327,10 +331,11 @@ together and the mark that tells them apart is among the unread.
 |---|---|---|---|
 | First evaluation, 75 of 54 studies | 36 / 9 / 28 / 2 | 64 / 5 / 5 / 1 | 63 / 11 / 1 / 0 |
 | Second evaluation, 67 of 30 other studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 / 0 |
-| All 142 with the code of today, on the fields of the plan | 73 / 27 / 41 / 1 | 132 / 9 / 1 / 0 | 122 / 19 / 1 / 0 |
+| All 142 with the code of today, on the fields of the plan | 73 / 27 / 41 / 1 | 132 / 9 / 1 / 0 | 126 / 15 / 1 / 0 |
 
 The corrections helped the names on which they were made and not the new ones: the rules of the first evaluation read 36
-of the 67 right, the corrected ones 34. What a new study brings are other ways of writing. Examples of every kind stand in
+of the 67 right, the corrected ones 34. What a new study brings are other ways of writing. The last row is no test of new
+names: rules and the words for a control were completed on these studies as well. Examples of every kind stand in
 `experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word. Where every
 image has a number of its own that is said (`Td066_0D`, `Td071_3D`), the mark beside it is not (0D and 3D, a side, a
 slide). And a number that is a dose in some names and a slice in others (`MMF 1 1`, `MMF 1`) may be said as one and the
