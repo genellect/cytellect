@@ -1820,5 +1820,35 @@
     "source": "https://bbbc.broadinstitute.org/BBBC013 ; https://bbbc.broadinstitute.org/BBBC039 ; https://github.com/broadinstitute/cellpainting-gallery ; https://zenodo.org/records/6643470 ; https://zenodo.org/records/6643490",
     "license": "CC-BY-3.0 ; CC-BY-4.0 ; CC0-1.0",
     "note": "Outlines Cytellect detected on these public images (scripts/baseline.py); the adjacent manifest.json lists the fields and the SHA-256 of every image"
+  },
+  "fixtures/public/formats/line-scan.czi": {
+    "sha256": "6889961b43efebc586175fbb41be39c10e6e60de15158fc7fd782ce4bdd20404",
+    "source": "https://zenodo.org/records/19047136",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/formats/retina.lif": {
+    "sha256": "a0bd69d4f8f6fb6ef5d44f808ef06d256ac82a7da1443a5b7402ef9942cc3bc8",
+    "source": "https://zenodo.org/records/7688944",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/formats/hippocampus.nd2": {
+    "sha256": "173861a52eb344c446b36205ed44605d87d78ba8cee7e27485601a7553f46526",
+    "source": "https://zenodo.org/records/13821490",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/formats/spleen.oib": {
+    "sha256": "bdccc5f194069c8fd43c92e4d0d01048c19eb2e729dd788fa8df72589305b125",
+    "source": "https://zenodo.org/records/4598136",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/formats/septin.lsm": {
+    "sha256": "b0ae270e16610fe73f8bf7843004066d5a02f61cf95606bac6c854674b5f3577",
+    "source": "https://zenodo.org/records/4633301",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/formats/chchd10.czi": {
+    "sha256": "6124cdbba6174dd878398587a035dadbf79a872c3cefe2f305ec0889bbcdf3fc",
+    "source": "https://zenodo.org/records/7779321",
+    "license": "CC-BY-4.0"
   }
 }

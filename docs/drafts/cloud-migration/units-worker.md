@@ -75,7 +75,7 @@ class Files(Protocol):
 **完了の条件**
 - 既存の試験がすべて合格し、`result_root` が残っていない。
 - 保存した輪郭から測り直した値が、E1 の基準と一致する（EQ-02）。
-- 合流の前に、ブランチで `gh workflow run ci.yml --ref <ブランチ>` と `gh workflow run windows-msix.yml --ref <ブランチ>` を動かし、Fiji と Windows のジョブが成功する。合流すると、Windows 版へ自動で配布されるため。
+- マージの前に、ブランチで `gh workflow run ci.yml --ref <ブランチ>` と `gh workflow run windows-msix.yml --ref <ブランチ>` を動かし、Fiji と Windows のジョブが成功する。マージすると、Windows 版へ自動で配布されるため。
 
 **戻し方** RB-1。直した新しい版を出す。DB と保存の形は変えないので、前のコードに戻しても、保存済みのデータはそのまま読める。
 

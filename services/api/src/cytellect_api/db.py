@@ -48,6 +48,8 @@ workspaces = Table(
     # When the screen last asked to start this workspace's analysis engine ahead of a run (#317, SP-10); the worker
     # clears it when it takes the request (Store.take_engine_warm_request).
     Column("engine_warm_requested", Float),
+    # Another way than the usual one to read the files of a form: {form: reading choice} (imports.py).
+    Column("readings", JSON),
 )
 # One installation-wide row. Once manual retention is recorded, a later TTL start
 # is refused even if the marker file beside the database is lost.
@@ -127,7 +129,39 @@ fields = Table(
     Column("client_upload_id", String),
     Column("upload_fingerprint", String),
     Column("display_name", String),
+    # The import that made it (imports.py), and how it was read and which picture it is there.
+    Column("import_id", String, index=True),
+    Column("import_key", String),
     Index("uq_fields_workspace_client_upload_id", "workspace_id", "client_upload_id", unique=True),
+)
+# Fields that others took the place of when their files were read in another way. In a table of their own, so that no list
+# of a workspace's fields can count a picture twice; results that were saved with them still find them (Store.field).
+replaced_fields = Table(
+    "replaced_fields",
+    meta,
+    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns),
+    Column("replaced_by", String),
+    Index("ix_replaced_fields_import_id", "import_id"),
+)
+# The files that a researcher chose together, and what was read from them. A job of kind "import" does the reading; its
+# `revision_id` is the import. `revised` counts what was asked for (the first reading, more files, another way to read): a
+# reading that ends finds there whether more was asked meanwhile.
+imports = Table(
+    "imports",
+    meta,
+    Column("id", String, primary_key=True),
+    Column("workspace_id", String, nullable=False, index=True),
+    Column("client_import_id", String, nullable=False),
+    Column("fingerprint", String, nullable=False),
+    Column("created", Float, nullable=False),
+    Column("files", JSON, nullable=False),
+    Column("plan", JSON),
+    Column("choices", JSON, nullable=False),
+    Column("receiving", Boolean, default=True, nullable=False),
+    Column("revised", Integer, default=0, nullable=False),
+    Column("progress", JSON, nullable=False),
+    Column("found", JSON, nullable=False),
+    Index("uq_imports_client_id", "workspace_id", "client_import_id", unique=True),
 )
 revisions = Table(
     "revisions",
@@ -230,6 +264,15 @@ events = Table(
     Column("created", Float, nullable=False),
     Column("data", JSON, nullable=False),
 )
+
+
+# The columns of a field that a revision keeps as they were. A column added later is no part of the conditions of an
+# analysis, its export or its hash (docs/drafts/cloud-migration/contracts.md, section 3.3).
+SNAPSHOT_COLUMNS = ("id", "workspace_id", "metadata", "image_info", "synthetic", "client_upload_id", "upload_fingerprint", "display_name")
+
+
+def field_snapshot(row) -> dict:
+    return {name: row[name] for name in SNAPSHOT_COLUMNS}
 
 
 def uid():
@@ -336,8 +379,9 @@ DIRECT_JOBS_WAITING = 10
 def direct_jobs_waiting(conn):
     """The queued and running jobs a direct request waits behind. A step of a workspace run is not counted: the run
     bounds its queued steps on its own (`workspace_runs.RUN_STEPS_PER_WORKSPACE`, `RUN_STEPS_IN_ALL`), and the claim
-    keeps a slot for direct requests, so a run never refuses a correction, a statistic or a figure (#317 A1)."""
-    live = conn.execute(select(jobs.c.payload).where(jobs.c.state.in_(["queued", "running"]))).all()
+    keeps a slot for direct requests, so a run never refuses a correction, a statistic or a figure (#317 A1). Nor does an
+    import."""
+    live = conn.execute(select(jobs.c.payload).where(jobs.c.state.in_(["queued", "running"]), jobs.c.kind != "import")).all()
     return sum(1 for (payload,) in live if run_step(payload) is None)
 
 
@@ -505,6 +549,10 @@ class Store:
         with self._statement() as conn:
             return conn.execute(select(table).filter_by(**filters)).mappings().first()
 
+    def field(self, fid):
+        """A field by its id, also one that a later reading of its files took the place of."""
+        return self.one(fields, id=fid) or self.one(replaced_fields, id=fid)
+
     def rows(self, table, **filters):
         with self._statement() as conn:
             return list(conn.execute(select(table).filter_by(**filters)).mappings())
@@ -530,27 +578,12 @@ class Store:
         """
         now = time.time()
         with self.transaction() as c:
-            expired = (
-                c.execute(select(jobs).where(jobs.c.state == "running", jobs.c.lease_until < now))
-                .mappings()
-                .all()
-            )
-            for job in expired:
-                state = "queued" if job["attempts"] < 2 else "failed"
-                c.execute(
-                    update(jobs)
-                    .where(jobs.c.id == job["id"])
-                    .values(
-                        state=state, lease=None, error="worker_interrupted" if state == "failed" else None
-                    )
-                )
-                if state == "failed" and job["kind"] == "analysis":
-                    c.execute(
-                        update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed")
-                    )
-            # At most `capacity` live scientific tasks across multiple accidental worker processes.
+            self._recover_leases(c, now)
+            # At most `capacity` live scientific tasks across multiple accidental worker processes. The reading of an
+            # import runs beside them (claim_import).
             live = c.execute(
-                select(jobs.c.payload).where(jobs.c.lease_until > now, jobs.c.state.in_(["running", "cancelled"]))
+                select(jobs.c.payload).where(jobs.c.lease_until > now, jobs.c.state.in_(["running", "cancelled"]),
+                                             jobs.c.kind != "import")
             ).all()
             if len(live) >= capacity:
                 return None
@@ -561,7 +594,8 @@ class Store:
                     select(jobs)
                     .join(workspaces, jobs.c.workspace_id == workspaces.c.id)
                     .where(
-                        jobs.c.state == "queued", workspaces.c.deleted.is_(False), ~self.workspace_expired_filter(now)
+                        jobs.c.state == "queued", workspaces.c.deleted.is_(False), ~self.workspace_expired_filter(now),
+                        jobs.c.kind != "import"
                     )
                     .order_by(jobs.c.created)
                 )
@@ -592,6 +626,53 @@ class Store:
                     update(revisions).where(revisions.c.id == job["revision_id"]).values(state="running")
                 )
             return {**dict(job), "lease": lease, "attempts": job["attempts"] + 1}
+
+    def claim_import(self):
+        """Lease the next import: its files are read beside the analyses, so that neither waits for the other. In one
+        workspace one at a time, because the colours of a new field are named by those of the fields before it."""
+        now = time.time()
+        waiting = jobs.c.state.in_(["queued", "running"]) & ((jobs.c.state == "queued") | (jobs.c.lease_until < now))
+        with self._statement() as c:
+            if c.execute(select(jobs.c.id).where(jobs.c.kind == "import", waiting).limit(1)).first() is None:
+                return None  # asked often, so that a researcher does not wait: the database is locked for no reason
+        with self.transaction() as c:
+            self._recover_leases(c, now)
+            busy = select(jobs.c.workspace_id).where(jobs.c.kind == "import", jobs.c.lease_until > now)
+            job = (
+                c.execute(
+                    select(jobs)
+                    .join(workspaces, jobs.c.workspace_id == workspaces.c.id)
+                    .where(jobs.c.kind == "import", jobs.c.state == "queued", workspaces.c.deleted.is_(False),
+                           ~self.workspace_expired_filter(now), jobs.c.workspace_id.not_in(busy))
+                    .order_by(jobs.c.created)
+                )
+                .mappings()
+                .first()
+            )
+            if job is None:
+                return None
+            lease = uid()
+            c.execute(update(jobs).where(jobs.c.id == job["id"])
+                      .values(state="running", lease=lease, lease_until=now + 60, attempts=job["attempts"] + 1))
+            return {**dict(job), "lease": lease, "attempts": job["attempts"] + 1}
+
+    @staticmethod
+    def _recover_leases(c, now):
+        """Queue again, or fail, the jobs whose worker went away. An import goes on from the fields that it has, so it may
+        be started more often."""
+        for job in c.execute(select(jobs).where(jobs.c.state == "running", jobs.c.lease_until < now)).mappings().all():
+            state = "queued" if job["attempts"] < (10 if job["kind"] == "import" else 2) else "failed"
+            c.execute(
+                update(jobs)
+                .where(jobs.c.id == job["id"])
+                .values(
+                    state=state, lease=None, error="worker_interrupted" if state == "failed" else None
+                )
+            )
+            if state == "failed" and job["kind"] == "analysis":
+                c.execute(
+                    update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed")
+                )
 
     # A request older than this is dropped: the researcher has had time to start the run, which warms the engine.
     ENGINE_WARM_REQUEST_SECONDS = 120
@@ -671,11 +752,11 @@ class Store:
             # An already completed artifact stays immutable; only the running
             # attempt is rejected when another tab changed its selected inputs.
             if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
-                from .workspace_selection import selection_at
+                from .workspace_selection import same_selection, selection_at
 
                 source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
                 adoption = source["config"].get("workspace_selection") if source else None
-                if adoption and selection_at(c, job["workspace_id"]) != adoption:
+                if adoption and not same_selection(selection_at(c, job["workspace_id"]), adoption):
                     state, error, result_dir = "failed", "workspace_selection_changed", None
             result = c.execute(
                 update(jobs)

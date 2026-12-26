@@ -53,6 +53,7 @@ from .db import (
     Store,
     digest,
     direct_jobs_waiting,
+    field_snapshot,
     fields,
     invitations,
     jobs,
@@ -66,6 +67,7 @@ from .descriptive import register_descriptive_routes
 from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
 from .figure_render import register_figure_render_routes
+from .imports import register_import_routes
 from .intake import register_intake_routes
 from .nucleus_tables import register_nucleus_table_routes
 from .openapi import register_contract_schemas
@@ -226,7 +228,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return jid
 
     def field_record(fid, who):
-        f = store.one(fields, id=fid)
+        f = store.field(fid)
         if not f:
             raise HTTPException(404, "field_not_found")
         workspace(f["workspace_id"], who)
@@ -611,7 +613,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         rid = uid()
         config = body.model_dump()
         config["field_ids"] = [f["id"] for f in selected]
-        config["field_snapshot"] = {f["id"]: dict(f) for f in selected}
+        config["field_snapshot"] = {f["id"]: field_snapshot(f) for f in selected}
         if parent is not None and "plan_resolution" not in body.model_fields_set:
             inherit_plan_resolution(config, parent["config"])
         bind_revision_plan(config, selected_workspace["analysis_plan"],
@@ -1212,5 +1214,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_app_update_routes(api, settings, owner)
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
+    register_import_routes(api, store, settings, owner, workspace, touch)
     register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult)
     return api

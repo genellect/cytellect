@@ -2,7 +2,7 @@
 
 [実装計画](plan.md)の作業のうち、DB、仕事の受け渡し、費用の台帳、定期処理、削除、研究室ごとの枠と区切りの仕様。1 つの節が 1 つの PR になる。進め方の決まりは[計画 §4](plan.md#4-進め方の決まり)、名前・値・形は[契約](contracts.md)、試験の番号は[試験](tests.md)、環境の操作は[手順書](runbooks.md)にある。
 
-行番号は `757d2f60`。ずれていたら、書いてある関数か文で探す。「合流前の確認」と書いた作業は、[手順書 §13](runbooks.md#13-合流の前に-fiji-と-windows-の試験を動かす)と、基準（E1）との比較（EQ-02）を、合流の前に済ませる。
+行番号は `757d2f60`。ずれていたら、書いてある関数か文で探す。「マージ前の確認」と書いた作業は、[手順書 §13](runbooks.md#13-マージの前に-fiji-と-windows-の試験を動かす)と、基準（E1）との比較（EQ-02）を、マージの前に済ませる。
 
 ### K2-1 取引の中のファイルと 2 本目の接続をなくす
 
@@ -78,7 +78,7 @@
 - 版の番号 `"0014"` を直接書いた 4 つ（`test_analysis_spec.py:162`、`test_channel_assignments.py:105`、`test_lifecycle.py:248`、`test_region_upload_idempotency.py:315`）は `schema_head()` と比べる。列を消して古い DB を作る 2 つ（`test_analysis_spec.py:145`、`test_channel_assignments.py:89`）は、`command.upgrade(migrations(), "0005")` と `"0004"` で作る形（`tests/older_database.py`）に替える。古い DB から上げる試験は、この 4 つと、`tests/test_outcomes.py` の 3 つ（`test_every_earlier_database_…`、`test_a_run_under_way_…`、`test_results_of_an_earlier_release_…`）。
 - 命令：`uv run pytest tests/test_store_connections.py tests/test_outcomes.py tests/test_lifecycle.py tests/test_workspace_runs.py`、続けて `python3 scripts/dev.py check`。
 
-**完了の条件** 見張りを付けた全試験で、挙がるものがない。合流前の確認を済ませた。
+**完了の条件** 見張りを付けた全試験で、挙がるものがない。マージ前の確認を済ませた。
 
 **戻し方** RB-1。直した新しい版を出す（PC 版は前の版に戻せない）。
 
@@ -144,13 +144,13 @@
       CYTELLECT_TEST_DATABASE_URL: postgresql+psycopg://cytellect@localhost:5432/cytellect_test
     ```
 
-    依存は `uv sync --locked --dev --extra cloud` で入れる。任意の依存 `cloud` の部品（`psycopg`、`boto3`、`modal`、`sentry-sdk`）が要る試験のファイルは、以後のどの作業でも、先頭で `pytest.importorskip("<部品>")` を呼ぶ。`python-tests` と、合流の後に動く `windows-tests` は、この依存を入れずに全部の試験を集めるため。呼ばないと、合流の後に Windows のジョブが落ち、PC 版の配布が止まる。必須チェックの名前は増やさず、`python` ジョブの `needs`、`RESULTS`、`case` の 2 行に足す。その形を確かめている `tests/test_release_workflow.py` の `test_the_python_check_passes_only_when_every_part_passed`（引数の表と 264、265 行）と、`docs/ci.md` のジョブの表も、同じ PR で直す。
+    依存は `uv sync --locked --dev --extra cloud` で入れる。任意の依存 `cloud` の部品（`psycopg`、`boto3`、`modal`、`sentry-sdk`）が要る試験のファイルは、以後のどの作業でも、先頭で `pytest.importorskip("<部品>")` を呼ぶ。`python-tests` と、マージの後に動く `windows-tests` は、この依存を入れずに全部の試験を集めるため。呼ばないと、マージの後に Windows のジョブが落ち、PC 版の配布が止まる。必須チェックの名前は増やさず、`python` ジョブの `needs`、`RESULTS`、`case` の 2 行に足す。その形を確かめている `tests/test_release_workflow.py` の `test_the_python_check_passes_only_when_every_part_passed`（引数の表と 264、265 行）と、`docs/ci.md` のジョブの表も、同じ PR で直す。
 
 **手順** (1) 並び順、`position`、索引、時刻、移行（SQLite のまま合格する）。(2) 依存とエンジン。(3) 試験のしくみと印。(4) CI。(5) `cytellect cloud migrate`。
 
 **試験** DB-01（CI の 2 つのジョブ）。DB-06：`tests/test_row_order.py` で、5 枚を登録し、1 枚目と 3 枚目の画素の大きさを直しても、`region-fields` と `selection` の順が変わらない。同じファイルで、複数の行を返す `select` に並び順があることを構文木で確かめる（集合と辞書にするだけの所は、一覧で許す）。`tests/test_postgres.py`（PostgreSQL だけ）：ロックの待ちが 503 になる、`read()` では書けない、2 GiB を超える `bytes`、NaN は null、NUL は 422、`migrate` を 2 回。`tests/test_local_bundle.py`：`uv export --locked --no-dev --no-emit-project --no-header` に `psycopg` がない。`tests/test_cloud_boundary.py`：SQLite の `create_app` と作業プロセスを読み込んでも、`cytellect_api.cloud` と `psycopg` が `sys.modules` にない。
 
-**完了の条件** 2 つのエンジンで、同じ試験が同じ結果になる（DB-01、DB-06）。K2-3 の試験が PostgreSQL でも合格する。合流前の確認を済ませた。
+**完了の条件** 2 つのエンジンで、同じ試験が同じ結果になる（DB-01、DB-06）。K2-3 の試験が PostgreSQL でも合格する。マージ前の確認を済ませた。
 
 **戻し方** PC 版は RB-1。クラウドは RB-3 と RB-4（前の版のコードに戻し、足した列は残す。`position` が空の行は、並びの最後に出る）。
 
@@ -287,7 +287,7 @@
 
 **試験** `tests/test_cloud_job_queue.py`（両方のエンジン）：54 件を 8 個と 24 個の呼び手が渡しても 54 回で、同時に動くのは 9 件まで（DB-02 のクラウド版）。40 件を待たせた研究室がいても、後から来た研究室の 3 件が次の 3 台に入り、直接の仕事はその前に入る。GPU と CPU の台を別に数える。始めない台では、5 回の後は失敗にならず `workers` で待ち、定期処理だけが 1 件ずつ試し、`start` が 1 つ届くと残りも渡る。消えた台は 2 回で `worker_interrupted`（時刻を引数で進める）。取り消した台は、応えるか期限が切れるまで数える。`tests/test_cloud_dispatch.py`：`spawn` の失敗、時間切れ、202 の後に 1 回だけ呼ぶこと、`dispatch` が失敗しても 202 のままであること。命令は `uv run pytest tests/test_cloud_job_queue.py tests/test_cloud_dispatch.py`。
 
-**完了の条件** 2 つの呼び手で全部の仕事を 1 回ずつ終え、ほかの研究室を待たせない。`api/cloud/` を読み込まない PC 版で、いまの `tests/test_analysis_sessions.py` と `tests/test_workspace_runs.py` が変わらず合格する。合流前の確認を済ませた。
+**完了の条件** 2 つの呼び手で全部の仕事を 1 回ずつ終え、ほかの研究室を待たせない。`api/cloud/` を読み込まない PC 版で、いまの `tests/test_analysis_sessions.py` と `tests/test_workspace_runs.py` が変わらず合格する。マージ前の確認を済ませた。
 
 **戻し方** RB-11。`CYTELLECT_DISPATCH_MODE=off` で渡すのを止め、直してから戻す。待っている仕事は残る。
 
@@ -432,7 +432,7 @@
 
 **試験** `tests/test_cloud_trash.py`（SQLite と、オブジェクトの代わりの手元のフォルダー）：動いている間に消して戻した解析を、もう一度実行できる、消すと 404、期限の前は残る、4 つの段のそれぞれで止めて続きから終わる、終わった後にどの表にも番号がない（`purges` を除く。表は `meta.tables` から数え、足し忘れを見つける）。消す、戻す、消す、の後に古い DB へ戻し、`replay-deletions` で最後の状態になる。OS-07 は検証環境で行い、13 日目に戻して、すべてのファイルのハッシュ値を比べる。命令は `uv run pytest tests/test_cloud_trash.py tests/test_lifecycle.py tests/test_workspace_retention.py`。
 
-**完了の条件** 期限の後に、ファイルも記録も残らない（消した番号と時刻の控えを除く）。途中で止まっても、続きから消せる。合流前の確認を済ませた。
+**完了の条件** 期限の後に、ファイルも記録も残らない（消した番号と時刻の控えを除く）。途中で止まっても、続きから消せる。マージ前の確認を済ませた。
 
 **戻し方** RB-10。`purge` のスイッチ（K16-2）を切ると、消す処理が止まる。
 
@@ -527,7 +527,7 @@
 
 **試験** `tests/test_statement_counts.py`：6 枚と 12 枚で同じ操作をし、文の数が変わらない（最後の 1 行だけは 1 枚につき 3 以下）。表の上限を超えない。CI の両方のエンジンで動く。まとめて読む前と後で、応答と失敗のコードが同じことは、いまの `tests/test_workspace_runs.py`、`tests/test_workspace_selection.py`、`tests/test_region_cohorts.py` が確かめる。命令は `uv run pytest tests/test_statement_counts.py`。
 
-**完了の条件** 100 枚の解析でも、1 回の操作の文の数が上限以内。負荷の試験（W24）で、ロックの待ちが 0.5 秒以内（95%）。超えたら、解析ごとのロックに分ける作業を別に起こす。合流前の確認を済ませた。
+**完了の条件** 100 枚の解析でも、1 回の操作の文の数が上限以内。負荷の試験（W24）で、ロックの待ちが 0.5 秒以内（95%）。超えたら、解析ごとのロックに分ける作業を別に起こす。マージ前の確認を済ませた。
 
 **戻し方** RB-5（PC 版は RB-1）。
 

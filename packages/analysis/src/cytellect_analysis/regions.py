@@ -95,11 +95,11 @@ CHANNEL_SPEC: TypeAdapter[ChannelSpecType] = TypeAdapter(ChannelSpecType)
 
 
 class CalibrationProposal(RegionModel):
-    """The pixel size the file records (OME PhysicalSizeX/Y). It is the field's Calibration2D (source ``file``) unless
+    """The pixel size the file records (pixel_size.py). It is the field's Calibration2D (source ``file``) unless
     the researcher enters another; it is kept so that the file's own value stays known."""
     pixel_size_x_um: Positive
     pixel_size_y_um: Positive
-    source: Literal["ome_metadata"] = "ome_metadata"
+    source: Literal["ome_metadata", "imagej_metadata", "metamorph_metadata"] = "ome_metadata"
 
 
 def _absent(value) -> bool:
