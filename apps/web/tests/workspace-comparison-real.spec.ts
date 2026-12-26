@@ -73,7 +73,8 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await panel.locator("details").filter({has:page.getByText("実験情報", {exact:true})}).getByRole("button").first().click();
   await page.getByRole("button", {name:"元の結果へ戻る", exact:true}).click();
   await expect(panel.locator('input[aria-label$=" condition"]').first()).toHaveValue("A");
-  expect(writes.filter(value => value.endsWith("/review"))).toHaveLength(0);
+  // The distribution may have been described meanwhile, on a slow computer; the groups are compared once a pair is chosen.
+  expect(writes.filter(value => value.endsWith("/common-statistics"))).toHaveLength(0);
   await panel.getByLabel("A / B", {exact:true}).check();
   // Nothing is confirmed (genellect/cytellect#337): the typed groups and units are described at once.
   await expect(panel.getByRole("checkbox", {name:/確認/})).toHaveCount(0);
