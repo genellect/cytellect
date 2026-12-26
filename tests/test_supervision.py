@@ -245,39 +245,68 @@ def remaining(folder):
 
 
 RUN = ("output/f1/engine/nuclei-copy.npy", "output/f1/engine/1/nuclear.tif", "output/f1/engine/1/engine-result.json",
-       "output/f2/labels.npy", "output/f2/engine/cellpose-raw-labels.npy", "scratch/f1/seen-dna.npy", "scratch/f2.table.json")
+       "output/f2/labels.npy", "output/f2/engine/cellpose-raw-labels.npy", "scratch/f1/seen-dna.npy", "scratch/f2.table.json", "request.json")
+EXPORT = ("output/analysis.zip", "output/bundle/measurements.json", "output/bundle/raw/f1/ome.tif", "output/bundle/masks/f1/labels.npy", "request.json")
+RECORD = {"output/f1/engine/1/engine-result.json"}
 
 
-def test_a_job_that_is_stopped_leaves_no_planes(tmp_path, monkeypatch):
+def of_kind(store, job, kind):
+    with store.transaction() as conn:
+        conn.execute(update(jobs).values(kind=kind))
+    return {**job, "kind": kind}
+
+
+@pytest.mark.parametrize("kind,files,left", [("analysis", RUN, RECORD), ("export", EXPORT, set()), ("publication-package", EXPORT, set())])
+def test_a_job_that_is_stopped_leaves_no_large_files(tmp_path, monkeypatch, kind, files, left):
     store, settings, job = queued(tmp_path)
     sleeping_process(monkeypatch)
     attempt = store.safe_path("runs", job["lease"])
 
     def heartbeat(_):
-        written(attempt, *RUN)
+        written(attempt, *files)
+        (attempt / "output/measurements.json").write_bytes(b" " * 2 ** 21)
         return False
 
     monkeypatch.setattr(store, "heartbeat", heartbeat)
-    assert execute(store, settings, job)
+    assert execute(store, settings, of_kind(store, job, kind))
     assert store.one(jobs, id=job["id"])["error"] == "job_cancelled_or_lease_lost"
-    assert remaining(attempt) == {"output/f1/engine/1/engine-result.json"} and not (attempt / "scratch").exists()
+    assert remaining(attempt) == left and not (attempt / "scratch").exists()
 
 
+@pytest.mark.parametrize("published", [True, False])
+def test_a_result_that_came_too_late_is_removed_and_a_published_one_stays(tmp_path, monkeypatch, published):
+    """The computer slept, or the workspace was deleted meanwhile: the job was done, and nobody took it."""
+    store, settings, job = queued(tmp_path)
+    original, attempt, finish = subprocess.Popen, store.safe_path("runs", job["lease"]), store.finish
+    code = "import json,pathlib,sys; (pathlib.Path(sys.argv[1]).parent/'status.json').write_text(json.dumps({'error':None}))"
+
+    def launch(args, **kwargs):
+        written(attempt, *EXPORT)
+        return original([sys.executable, "-c", code, args[-2]], **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(store, "finish", lambda *args: finish(*args) if published else False)
+    assert execute(store, settings, of_kind(store, job, "export")) == published
+    assert remaining(attempt) - {"status.json"} == (set(EXPORT) - {"request.json"} if published else set())
+
+
+@pytest.mark.parametrize("kind,files,left", [("analysis", RUN, RECORD), ("export", EXPORT, set())])
 @pytest.mark.parametrize("state", ["ended", "running", "saved", "unknown", "import"])
-def test_what_a_killed_worker_left_is_removed_when_nothing_needs_it(tmp_path, state):
-    """The computer was switched off in the middle of an analysis: nobody was there to clean up."""
+def test_what_a_killed_worker_left_is_removed_when_nothing_needs_it(tmp_path, state, kind, files, left):
+    """The computer was switched off in the middle of a job: nobody was there to clean up."""
     store, _, job = queued(tmp_path)
     attempt, output = store.safe_path("runs", job["lease"]), f"runs/{job['lease']}/output"
-    written(attempt, *RUN)
+    written(attempt, *files)
     with store.transaction() as conn:
         if state != "unknown":
             conn.execute(attempts.insert().values(id=job["lease"], workspace_id=job["workspace_id"], job_id=job["id"], created=time.time()))
         conn.execute(update(jobs).values(lease_until=time.time() + (60 if state == "running" else -1),
-                                         kind="import" if state == "import" else "analysis"))
-        if state == "saved":  # a file of the scratch folder was still open when the analysis succeeded
-            conn.execute(update(revisions).values(result_dir=output, state="succeeded"))
+                                         kind="import" if state == "import" else kind))
+        if state == "saved":  # the worker ended right after the job had succeeded
+            table = revisions if kind == "analysis" else jobs
+            conn.execute(update(table).values(result_dir=output, state="succeeded"))
     (cleanup if state == "ended" else forget_stopped_runs)(store)  # the worker does it every minute
-    left = {"ended": {"output/f1/engine/1/engine-result.json"}, "saved": {name for name in RUN if name.startswith("output")}}
-    assert remaining(attempt) == left.get(state, set(RUN))
+    expected = {"ended": left, "saved": {name for name in files if name.startswith("output")}}.get(state, set(files))
+    assert remaining(attempt) == expected
     forget_stopped_runs(store)
-    assert remaining(attempt) == left.get(state, set(RUN))
+    assert remaining(attempt) == expected

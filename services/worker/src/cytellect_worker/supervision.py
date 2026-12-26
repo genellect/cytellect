@@ -400,10 +400,12 @@ def execute(store, settings, job, session=None):
         except Exception:
             stopped = False
             error = "worker_process_stop_failed"
+        refused = False
         try:
             if stopped:
                 committed = store.finish(job, relative if error is None else None,
                                          error or ("worker_process_start_failed" if process is None else None), outcome)
+                refused = not committed  # another attempt has the job, or the workspace is gone
         except Exception:
             # Keep the failed/unknown attempt unpublished. DB lease recovery retries
             # it later; a database outage must not leave the child computing.
@@ -413,8 +415,8 @@ def execute(store, settings, job, session=None):
                 descriptor.unlink(missing_ok=True)
             except OSError:
                 pass  # Still private; workspace expiry cleanup removes the attempt.
-            if stopped and error is not None:
-                forget_run(attempt)
+            if stopped and (error is not None or refused):
+                forget_run(attempt, job["kind"])
             if stopped:
                 try:
                     with store.transaction() as conn:
