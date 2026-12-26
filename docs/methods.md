@@ -1090,43 +1090,43 @@ from this decision. For three units, then for two, then for one, the first of th
 
 1. At least so many units hold both groups: these units alone are compared, within each unit. The difference is the mean of the
    differences in the units, which anybody can calculate by hand.
-2. Other groups join the two (`through`), each beside them in other units: A beside the control on three days, B beside it on three
-   others. Least squares for value = group + unit gives the difference, from so many values in both groups that stand beside
-   another group of the model. Not for one value, nor for the methods that the researcher chooses.
+2. A third group joins the two (`through`): A beside the control on three days, B beside it on three others. The changes from the
+   control to A are compared with those from the control to B. The third group is the one that most units of both hold as well, of
+   equal ones the first of the figure; it is not near zero, and in every one of these units it was at least half taken like the
+   other, with the same number of bits. Not for one value, nor for tests of ranks.
 3. Both groups have so many values: all of them are compared as independent. Where the settings of the microscope forbid this, the
    next smaller number is tried.
 
-A further group never changes which values two others are compared with; it can only join two that could not be compared within
-units, and say with them how much values spread. Asking for P values from two units (`p_from: 2`) adds P values and changes
-nothing else but the adjustment for their number. Units that hold only one of two groups are not used for their difference,
-however many they are: if the control has later, brighter experiments, comparing all values side by side can turn an increase
+A further group can only join two that could not be compared within units; it changes neither the values nor the P value of any other
+difference. Asking for P values from two units (`p_from: 2`) adds P values and changes nothing else but the
+adjustment for their number. Units that hold only one of two groups are not used for their difference, however many they are: if the control has later, brighter experiments, comparing all values side by side can turn an increase
 into a decrease.
 
 **The scale** is one on which values spread alike at every level, and is the same for the difference, its interval and its test
 (`method_settings.scale`): the natural logarithm for amounts (brightness, size, shape, number, density), so that a difference is
 a ratio; the arcsine of the square root for proportions; log2 ratios as they are. A group is **near zero** if one of its values is
-not above zero, or is below a tenth of the mean of the group: ratios to it say nothing. It is compared by the plain values, with the
-spread of the two groups alone, and counts for no other comparison. Two groups that are far apart, but not near zero, are compared
-on the logarithm however large the ratio is.
+not above zero, or is below a tenth of the mean of the group: ratios to it say nothing. It is compared by the plain values. Two
+groups that are far apart, but not near zero, are compared on the logarithm however large the ratio is.
 
-**The spread** (`method_settings.residual_groups`) is that of the two groups and of every other one that has two values or more, is
-not near zero, was not mostly taken otherwise than its experiment (below), and whose mean is within a factor of ten of both means
-compared (amounts only). Within units it is what least squares leaves of value = group + unit. As independent, other groups count
-only where no unit of the figure holds two groups, because values of one experiment move together.
+**The test** of a difference rests on the spread of its own values, never on that of other groups:
 
-| Groups that count | Within units | As independent |
+| Values compared | Difference of two groups | All groups together |
 |---|---|---|
-| the two alone | paired t test | Welch t test |
-| with others | analysis of variance with the units as blocks, t tests with its residual | one-way analysis of variance, t tests with its residual |
+| within units | paired t test | analysis of variance with the units as blocks, over the units that hold all groups, with the Greenhouse–Geisser correction |
+| through a third group | Welch t test between the changes from that group to one and to the other | none |
+| as independent | Welch t test | analysis of variance of Brown and Forsythe, with Mehrotra's degrees of freedom |
+
+These are the tests that statistics programs give when equal spreads are not assumed, so every P value can be calculated again from
+the two groups by a t test that everybody knows. Why no common spread is used is explained below.
 
 - A P value needs three units in both groups, or two when the researcher asks (`p_value.from_two` says that this would add one).
   The differences that the request names, every group against its control, or the two groups there are, are tested. P values are
   Holm-adjusted for their number; intervals are not.
 - All groups with three units (fewer than three such groups: with two) are also tested together, if every two of them are compared
-  in the same way and on the same scale, and every spread holds all of them. Otherwise there is no such test, and nothing is said:
+  in the same way and on the same scale, and within units if enough units hold all of them. Otherwise there is no such test, and nothing is said:
   nobody asked whether the control of one cell line equals the drug of another.
-- The researcher can ask for a spread of its own for every group (`separate-variance`: paired and Welch t tests, Welch's analysis of
-  variance) or for ranks (Wilcoxon, Mann–Whitney, Kruskal–Wallis, and Friedman over the units that hold all groups).
+- The researcher can ask for tests of ranks (`method: rank`: Wilcoxon, Mann–Whitney, Kruskal–Wallis, and Friedman over the units that
+  hold all groups).
 - A difference without a P value has its reason in `method_settings.withheld` (taken differently) or `untested` (too few units, or
   values or changes that are all the same), and takes the P value of no other with it.
 
@@ -1162,11 +1162,11 @@ counts the same, and in it every image. The shares are fractions, so half is hal
 | alike in every unit, whatever differs from unit to unit, also the number of bits | compared within the units that hold both |
 | at least half alike in one of the units compared, or over all independent values | compared, and named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`) |
 | less than half alike in every unit compared, or over all independent values | not compared: no P value, no size (`settings_differ`, `pixel_sizes_differ`) |
-| with different numbers of bits in a unit compared, or anywhere among independent values | not compared (`storage_differs`) |
+| with different numbers of bits within a unit | not compared (`storage_differs`) |
+| with different numbers of bits in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
 
-A group that was in some unit mostly taken otherwise than more than half of that unit counts for the spread of no other comparison
-and joins no others. `acquisition.differences` names the groups of the differences that were asked for. Correction for background
+`acquisition.differences` names the groups of the differences that were asked for. Correction for background
 and exposure is not part of this version.
 
 **The threshold of a positive nucleus** can be set by the researcher, by the distribution of the images or by a control
@@ -1185,59 +1185,105 @@ nothing where these do not fit, and the legend has the rest; it becomes wider th
 for (a plate of wells). More than 12 experiments or animals are joined by lines and not told apart by colours. More than three
 differences are in the legend and the table, without brackets.
 
-**What the tests find.** `scripts/simulate_group_tests.py` sends 20,000 studies for each line through the code of the product. The
-values of one experiment share a factor (SD 0.3 of the logarithm), each value has one of its own (SD 0.12), and the noise of the
-background is 2 where the control is 100. The rates are those of P < 0.05 before the adjustment; "not there" should be 5%.
+**Why every difference has its own spread.** Three experiments say little about how much values spread, and the other groups of a
+figure could say more. The first draft of this version therefore used the spread common to all groups, as the classical analysis of
+variance does. This finds more differences where all groups spread alike, and invents differences where they do not: a common spread
+is too small for the groups that spread most. Nobody can see from three values whether groups spread alike, so the ways were compared
+by simulation (`scripts/simulate_group_tests.py`, 20,000 studies for each line). The values of one experiment share a factor (SD 0.3 of
+the logarithm), each value has one of its own (SD 0.12), and the noise of the background is 2 where the control is 100. The rates are
+those of P < 0.05 before the adjustment.
 
-| Three experiments that hold all groups; the two compared at | Others at | +40% found: common spread / the two alone | Not there: common spread / the two alone |
+| Four groups, three experiments that hold all of them | The two alone (used) | The larger of both spreads | Common, unless an F test finds that the two spread more | Shrunk towards the common one | Common |
+|---|---|---|---|---|---|
+| +40% found, all spread alike | 46% | 52% | 77% | 72% | 80% |
+| no difference, all alike | 5.1% | 2.8% | 5.0% | 3.5% | 5.2% |
+| no difference, one of the two 3 times as wide | 5.1% | 5.9% | **12.6%** | **9.6%** | **13.8%** |
+| no difference, one of the two 10 times as wide | 5.2% | 5.7% | **18.4%** | **14.7%** | **20.6%** |
+| no difference, both 3 times as wide | 5.0% | 5.2% | **11.5%** | **9.0%** | **13.4%** |
+| no difference, one of six groups 3 times as wide | 5.1% | 6.5% | **14.9%** | **9.0%** | **17.8%** |
+| no difference, both at a fifth of the others | 4.8% | 3.7% | 6.6% | 4.7% | 7.1% |
+| +40% found, 40 figures with spreads of any size, 3 / 4 experiments | 43% / 63% | 42% / 58% | 57% / 69% | 54% / 67% | 60% / 71% |
+
+Every way that finds clearly more also finds clearly more that is not there. A test for equal spreads before the comparison does not
+help, because with three values it rarely sees the difference ([Zimmerman 2004](https://doi.org/10.1348/000711004849222)). The larger
+of both spreads keeps the error near 5% and gains six points, but only where all groups spread alike; where they do not, it finds
+less than the two alone, because one restless group hides the differences of all others. So the simplest way is used: the two alone.
+It is also what is recommended for differences within experiments ([Maxwell 1980](https://doi.org/10.3102/10769986005003269),
+[Boik 1981](https://doi.org/10.1007/bf02293733)) and between independent groups ([Ruxton 2006](https://doi.org/10.1093/beheco/ark016)).
+**The price:** with three experiments and groups that spread alike, a difference of 40% is found in 46% of the studies instead of 80%.
+A fourth experiment brings it to 74%, a fifth to 90%.
+
+What the calculation of the product finds:
+
+| The two compared, beside two others at 100 | Experiments | +40% found | Not there |
 |---|---|---|---|
-| 100 | 100, 100 | 81% / 46% | 5.1% / 5.2% |
-| 100 | 100, 1000 | 77% / 46% | 5.1% / 5.2% |
-| 100 | 100, 3000 | 72% / 46% | 5.1% / 5.2% |
-| 100 | 1000, 1000 | 66% / 46% | 4.7% / 5.2% |
-| 100 | 1, 1 (near zero, not counted) | 46% / 46% | 5.2% / 5.2% |
-| 33 | 100, 100 | 76% / 41% | **6.1%** / 5.1% |
-| 20 | 100, 100 | 70% / 34% | **7.2%** / 5.0% |
-| 10 | 100, 100 | 31% / 20% | 4.4% / 4.4% |
-| 100, four experiments | 100, 100 | 94% / 74% | 4.9% / 4.9% |
-| 100, every value an experiment of its own | 100, 100 | 20% / 12% | 4.9% / 3.6% |
+| both at 100 | 3 | 46.4% | 5.2% |
+| both at 100 | 4 | 74.1% | 4.9% |
+| both at 100 | 5 | 89.9% | 5.1% |
+| both at 100 | 3, each group its own | 12.2% | 3.6% |
+| both at 100 | 4, each group its own | 20.7% | 4.2% |
+| both at 100 | 5, each group its own | 28.8% | 4.2% |
+| both at 33 | 3 | 40.8% | 5.1% |
+| both at 20 | 3 | 33.7% | 5.0% |
+| both at 10 | 3 | 19.6% | 4.4% |
 
-**Where the error is above 5%.** The common spread is what lets three experiments find a difference, and it has a price. It is too
-small for groups that spread more than the others, and too large for those that spread less. A difference that is not there is found
-in 6 to 7 of 100 studies when the two groups are three to five times as dim as the others, because the noise of the background
-counts for more there. Where one group spreads much wider, four groups at one level and without any difference:
-
-| Spreads wider | Within experiments: common / the two alone | As independent: common / the two alone |
+| No difference, three experiments; spreads wider | Within units: difference / all groups | As independent: difference / all groups |
 |---|---|---|
-| one of the two, 3 times | **13.4%** / 5.2% | **7.2%** / 3.8% |
-| one of the two, 10 times | **20.9%** / 5.2% | **9.6%** / 4.2% |
-| another group, 3 times | 1.1% / 5.2% | 3.4% / 3.6% |
-| another group, 10 times | 0.1% / 5.0% | 2.4% / 3.4% |
+| none | 5.2% / 0.9% | 3.6% / 2.6% |
+| one of the two, 3 times | 5.2% / 2.5% | 3.8% / 2.8% |
+| one of the two, 10 times | 5.2% / 5.0% | 4.2% / 3.6% |
+| both, 3 times | 5.2% / 1.7% | 3.5% / 2.9% |
+| another, 3 times | 5.2% / 2.5% | 3.6% / 2.8% |
+| another, 10 times | 5.0% / 4.9% | 3.4% / 3.7% |
+| one of six, 10 times | 5.2% / 4.8% | 4.2% / 3.2% |
 
-`separate-variance` keeps to 5% in all of these cases, and finds fewer of the differences that are there. With equal spreads the
-default keeps to it as a whole: with every group against the control, any difference is found after the adjustment in 3.8 to 4.2% of
-the studies without one (three to six groups), and the test of all groups finds one in 4.9 to 5.1%.
+The test of all groups uses the corrections of [Greenhouse and Geisser 1959](https://doi.org/10.1007/bf02289823) within units, and of
+[Brown and Forsythe 1974](https://doi.org/10.1080/00401706.1974.10489158) with the degrees of freedom of
+[Mehrotra 1997](https://doi.org/10.1080/03610919708813431) as independent. Without them it found up to 19 or 20% where one of six groups
+spreads ten times as wide. With three experiments they are careful where all groups spread alike.
+
+The highest rates in any shape that was tried, always with values that share no experiment and do not differ between days, one group ten
+times as wide and three experiments: 5.8% for a difference, and for the test of all groups 6.9% with four groups and 7.8% with six.
+
+| No difference anywhere; groups × experiments | Any difference from the control after the adjustment | All groups together |
+|---|---|---|
+| 3 × 3 | 4.9% | 1.9% |
+| 4 × 3 | 5.0% | 0.9% |
+| 6 × 3 | 5.0% | 0.2% |
+| 4 × 4 | 4.5% | 1.5% |
+| 3 × 3, each group its own | 2.9% | 3.0% |
+| 4 × 3, each group its own | 2.5% | 2.6% |
+| 6 × 3, each group its own | 2.3% | 2.2% |
+| 4 × 4, each group its own | 3.2% | 3.2% |
 
 | Two groups, however far apart (control at 100) | Three experiments | Four |
 |---|---|---|
-| 11 or 30 times as bright, or down to 15% | 99.9 to 100% | 100% |
-| down to 8% / to 3% | 99.5% / 94% | 100% / 99.5% |
-| nothing but background | 83% | 99% |
-| no difference, both at 100 / 10 / 3 / 0 | 5.2% / 4.4% / 4.6% / 5.1% | 4.9% / 4.3% / 4.5% / 5.0% |
+| 11 times as bright | 100.0% | 100.0% |
+| 30 times | 100.0% | 100.0% |
+| a knock-down to 15% | 99.9% | 100.0% |
+| to 8% | 99.5% | 100.0% |
+| to 3% | 94.3% | 99.5% |
+| a knock-out (nothing but background) | 82.6% | 98.8% |
+| no difference, both at 100 | 5.2% | 4.9% |
+| no difference, both at 10 | 4.4% | 4.3% |
+| no difference, both at 3 | 4.6% | 4.5% |
+| no difference, both at the background | 5.1% | 5.0% |
 
 | Experiments of the control / A / B | Compared | +40% found | Not there |
 |---|---|---|---|
-| 1–6 / 1–3 / none | A with the control | 46% | 4.8% |
-| 1–6 / 1–3 / 1–6 | A with the control | 83% | 4.7% |
-| 1–6 / 1–3 / 4–6 | A with the control | 72% | 5.0% |
-| 1–6 / 1–3 / 4–6 | A with B, through the control | 45% | 4.9% |
-| 1–6 / 1–3 / 3–6 | A with B, through the control | 64% | 5.0% |
+| 1–6 / 1–3 | A with the control | 45.9% | 4.8% |
+| 1–6 / 1–3 / B 1–6 | A with the control | 45.9% | 4.8% |
+| 1–6 / 1–3 / B 4–6 | A with the control | 45.9% | 4.8% |
+| 1–6 / 1–3 / B 4–6 | A with B | 35.6% | 3.5% |
+| 1–6 / 1–3 / B 3–6 | A with B | 46.6% | 3.0% |
 
-| Proportions of 400 cells | Arcsine (default) | Plain proportions |
+| Proportions of 400 cells, three experiments | Arcsine (used) | Plain proportions |
 |---|---|---|
-| 2% and 5%, beside 40%: found | 56% | 3.8% |
-| 20% and 30%, beside 25%: found | 90% | 89% |
-| no difference, 2% beside 40% / 40% beside 2% / all 30% | 1.0% / 3.6% / 5.0% | 0.0% / 4.6% / 5.0% |
+| 2% and 5%: found | 49.6% | 41.0% |
+| 20% and 30%: found | 53.8% | 50.8% |
+| 2% and 2%: not there | 5.1% | 4.2% |
+| 40% and 40%: not there | 4.9% | 4.8% |
+| 98% and 98%: not there | 5.1% | 4.2% |
 
 **Known limits.** Settings that no file records cannot be judged: groups with other settings are then compared like all others,
 and only groups without a record beside groups that have one are named. Three differences of three groups that rest on different

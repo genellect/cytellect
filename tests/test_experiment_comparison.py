@@ -136,8 +136,7 @@ def test_an_experiment_that_lost_a_group_still_counts_for_the_others():
 
 
 def test_what_other_groups_do_changes_no_p_value():
-    """A group that varies ten times as much as the control, and others that hardly vary: with their spread the difference, which
-    is not there, would have P = 0.01."""
+    """The others move with the control and hardly vary: with their spread the difference would have P = 0.0001 instead of 0.04."""
     rows = {"DMSO": [100, 131, 90, 118], "wide": [180, 152, 155, 280], "x": [101, 130, 91, 117], "y": [99, 132, 90, 119], "z": [100, 130, 89, 118]}
     for shared, test in ((True, stats.ttest_rel), (False, lambda a, b: stats.ttest_ind(a, b, equal_var=False))):
         alone, beside = (compare({name: rows[name] for name in names}, shared, contrasts=[("wide", "DMSO")], scale="log")["comparisons"] for names in (("DMSO", "wide"), rows))
