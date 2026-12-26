@@ -90,9 +90,9 @@ def test_two_batches_meet_only_through_the_control(respect):
     taken = Taken({(unit.group, unit.unit): [unit.unit] for unit in units}, {respect: [{unit.unit: int(unit.unit[-1]) < 3 for unit in units}]})
     found = compare_units(units, list(values), contrasts=[("A", "DMSO"), ("B", "DMSO"), ("B", "A")], taken=taken, scale="log")
     ratios = {"A": np.log(values["A"]) - np.log(days[:3]), "B": np.log(values["B"][3:]) - np.log(days[3:])}
-    assert [(row["n_a"], row["n_b"], row["test"]) for row in found["comparisons"]] == [(3, 3, "block-anova-t")] * 3 and found["taken"] == []
+    assert [(row["n_a"], row["n_b"], row["test"]) for row in found["comparisons"]] == [(3, 3, "paired-t"), (3, 3, "paired-t"), (3, 3, "joined-welch-t")] and found["taken"] == []
     assert [row["estimate"] for row in found["comparisons"]] == pytest.approx([ratios["A"].mean(), ratios["B"].mean(), ratios["B"].mean() - ratios["A"].mean()])
-    assert found["differences"]["B", "A"].own.through == ("DMSO",) and found["omnibus"]["conditions"] == ["DMSO", "A", "B"]
+    assert found["differences"]["B", "A"].own.through == "DMSO" and (found["omnibus"], found["omnibus_state"]) == (None, "units_needed")
     alone = compare_units([unit for unit in units if unit.group != "DMSO"], ["A", "B"], contrasts=[("B", "A")], taken=taken, scale="log")
     assert (alone["comparisons"], alone["reason"], [(item["code"], item["conditions"], item["others"]) for item in alone["taken"]]) == ([], respect, [(respect, ["B"], ["A"])])
 
@@ -140,26 +140,14 @@ def test_no_sentence_denies_a_p_value_that_is_there():
         assert "Without a P value, because the images of C are not all stored with the same number of bits as those of DMSO" in sentences
 
 
-def test_whose_spread_a_test_rests_on_is_said():
-    """The marker is much dimmer in B and B2 than in the control. Between A and either side lies less than a factor of ten, between
-    the sides more, so every difference has the spread of its own neighbours. With other settings A2 counts for nobody."""
-    values = {"DMSO": [1000, 1150, 900], "D2": [1100, 1200, 950], "A": [300, 350, 255], "B": [50, 58, 44], "B2": [55, 60, 46]}
-    images = [image for group, own in values.items() for image in runs(group, own)]
-    for more, whose in (([], "the groups within a factor of ten of both"), (runs("A2", [280, 330, 250], gain=400), "the groups comparable to both (named in Methods)")):
-        result = compared([*images, *more], contrasts=[["A", "DMSO"], ["B", "A"]])
-        assert [row["method_settings"]["residual_groups"] for row in result["comparisons"]] == [["DMSO", "D2", "A"], ["A", "B", "B2"]]
-        legend, methods = told(result)
-        assert any(f"t tests with the common spread of {whose}, on the logarithms" in sentence for sentence in legend)
-        assert [spread for line in methods for spread in re.findall(r"spread of (\w+, \w+ and \w+)", line)] == ["DMSO, D2 and A", "A, B and B2"]
-
-
 def test_why_a_value_is_pale_is_true_for_a_test_of_all_groups_alone():
-    """R5 holds A and B and counts for them; R6 holds A alone."""
+    """R5 holds A and B, but not C, and R6 A alone: the test of all groups rests on the others."""
     result = compared([*runs("A", [200, 215, 190, 230, 210, 250]), *runs("B", [240, 262, 231, 270, 255]), *runs("C", [300, 311, 280, 322])])
-    assert (result["spec"]["omnibus"], result["omnibus"]["group_sizes"], result["comparisons"]) == ("block-anova", [5, 5, 4], [])
+    assert (result["spec"]["omnibus"], result["omnibus"]["group_sizes"], result["comparisons"]) == ("block-anova", [4, 4, 4], [])
     legend, methods = told(result)
     assert "Drawn pale and not compared, because no group that they are compared with has a value in the same experiment: R6 (A)" in legend
-    assert "The groups were compared within the experiments (analysis of variance with the experiments as blocks with the common spread of all groups" in methods[2]
+    assert "Drawn pale and not compared, because the test of all groups uses only the experiments that hold all of them: R5 (A); R5 (B)" in legend
+    assert "The groups were compared within the experiments (analysis of variance with the experiments as blocks and the Greenhouse–Geisser correction on the logarithms of the values)" in methods[2]
 
 
 def test_images_of_one_culture_are_one_value_when_only_some_name_the_experiment():
@@ -195,11 +183,14 @@ def test_too_few_experiments_are_said_before_the_settings(runs_of, codes):
 
 
 def test_the_group_whose_equal_values_leave_no_test_is_named():
-    """With a spread for every group all of them can be tested together only when each has one."""
-    images = [*runs("Mock", (380, 375, 370)), *runs("Mock", (385, 390, 395)), *runs("A", (120, 150, 190), first=4), *runs("B", (300, 220, 270), first=7)]
-    result = compared(images, method="separate-variance")
-    assert noted(result) == [("no_variation", ["Mock"])] and told(result)[0][0] == "No P value is given because the values of Mock are the same in every experiment"
-    assert compared(images)["p_value"]["shown"]
+    """Groups without any spread cannot be tested together; one that has none beside others can."""
+    flat = [*runs("Mock", (380, 375, 370)), *runs("Mock", (385, 390, 395))]
+    others = [*runs("A", (120, 150, 190), first=4), *runs("B", (300, 220, 270), first=7)]
+    assert compared([*flat, *others])["p_value"]["shown"]
+    result = compared([*flat, *(Image(group, f"R{run}", value + sign * step) for group, first, value in (("A", 4, 200), ("B", 7, 300)) for run in range(first, first + 3)
+                                for step in (5 * (run - first + 1) + .5 * (group == "B"),) for sign in (-1, 1))])
+    assert noted(result) == [("no_variation", ["Mock", "A", "B"])]
+    assert told(result)[0][0] == "No P value is given because the values of Mock, A and B are the same in every experiment"
 
 
 def test_a_line_never_leaves_the_values_of_its_group():
@@ -244,8 +235,8 @@ PAIR = rf"{ONE} versus {ONE}"
 NAMES, RUNS, PAIRS = (rf"({one}(?:(?:, | and ){one})*{end})" for one, end in ((ONE, ""), (RUN, ""), (PAIR, r"(?: and \d others)?")))
 SIZE = r"([+−]?[\d.,]+)(%| times as high| a\.u\.?|)"
 TESTS = {"welch-t": "Welch's t test", "paired-t": "paired t test", "mann-whitney-u": "Mann–Whitney U test", "wilcoxon": "Wilcoxon signed-rank test",
-         "anova-t": "one-way analysis of variance and t tests", "block-anova-t": "analysis of variance with the experiments as blocks and t tests",
-         "anova": "one-way analysis of variance", "block-anova": "analysis of variance with the experiments as blocks", "welch-anova": "Welch's analysis of variance",
+         "joined-welch-t": "Welch's t test of the changes from the group that joins the two", "brown-forsythe": "Brown–Forsythe analysis of variance",
+         "block-anova": "analysis of variance with the experiments as blocks and the Greenhouse–Geisser correction",
          "kruskal-wallis": "Kruskal–Wallis test", "friedman": "Friedman test"}
 SCALES = {"log": "the logarithms of the values", "plain": "the values"}
 
@@ -280,7 +271,7 @@ def random_images(rng):
 def random_request(rng, names):
     roll, pairs = rng.random(), [list(pair) for pair in itertools.permutations(names, 2) if pair[0] > pair[1]]
     return {**({"control": names[0]} if roll < .6 else {"contrasts": [pair for pair in pairs if rng.random() < .5]} if roll < .85 else {}),
-            "method": str(rng.choice(["automatic", "automatic", "separate-variance", "rank"])), "p_from": int(rng.choice([3, 3, 2]))}
+            "method": str(rng.choice(["automatic", "automatic", "automatic", "rank"])), "p_from": int(rng.choice([3, 3, 2]))}
 
 
 def pairs_in(listed):
@@ -365,7 +356,7 @@ class Raw:
             self.p_value(parts.pop(0), own.holm if len(self.given) > 1 else own.p)
             counts = tuple(len(self.right.full[group]) for group in (a, b))
             if own.through:
-                assert self.names(re.fullmatch(rf"compared through {NAMES}, because too few experiments hold both", parts.pop())[1]) == list(own.through) and len(self.held[a] & self.held[b]) < 3
+                assert self.names(re.fullmatch(rf"compared through {NAMES}, because too few experiments hold both", parts.pop())[1]) == [own.through] and len(self.held[a] & self.held[b]) < 3
                 self.said["through"].append((a, b))
             elif counts != (len(own.first), len(own.second)):
                 assert parts.pop() == (f"n = {len(own.first)} experiments that hold both" if own.within else f"n = {len(own.first)} and {len(own.second)}")
@@ -378,20 +369,10 @@ class Raw:
             assert float(written.removeprefix("P = ")) == pytest.approx(right, rel=.051 if right < .1 else 0, abs=.00501 if right >= .1 else 0) and right >= .001 - 1e-9
 
     def tests(self, listed, holm):
-        """The name of the test of every difference, whose spread it rests on, and the scale."""
+        """The name of the test of every difference, and the scale."""
         assert (len(self.given) > 1) == bool(holm)
-        spreads = {tuple(own.spread) for own in self.given.values() if own.test.endswith("anova-t")}
-        whole, right = self.together, {}
-        # Methods name the groups of every spread; the legend says the factor of ten only where nothing else kept a group out.
-        by_level = all({*own.spread} == {group for group in self.groups if group in pair or all(self.rules.near(self.rules.level[group], np.mean([unit.value for unit in side])) for side in (own.first, own.second))}
-                       for pair, own in self.given.items() if own.test.endswith("anova-t"))
-        several = "the groups within a factor of ten of both" if by_level else "the groups comparable to both (named in Methods)"
-        self.said["within ten" if by_level else "comparable"] += [spreads] if len(spreads) > 1 else []
-        for pair, own in self.given.items() if self.given else [((), whole)]:
-            spread = own.spread if "anova" in own.test else []
-            whose = "all groups" if spread == self.groups else " and ".join(filter(None, (", ".join(spread[:-1]), *spread[-1:]))) if len(spreads) < 2 else several
-            right[pair] = TESTS[own.test] + (f" with the common spread of {whose}," if spread else "") + (
-                "" if own.test in ("mann-whitney-u", "kruskal-wallis", "friedman") else f" on {SCALES[own.scale if self.given else 'log']}")
+        right = {pair: TESTS[own.test] + ("" if own.test in ("mann-whitney-u", "kruskal-wallis", "friedman") else f" on {SCALES[own.scale if self.given else 'log']}")
+                 for pair, own in (self.given or {(): self.together}).items()}
         if len({*right.values()}) == 1:
             assert listed == next(iter(right.values()))
             return
@@ -406,7 +387,7 @@ class Raw:
 
     def all_together(self, listed, p, test):
         assert (self.groups if listed == "All groups" else self.names(listed)) == self.together.groups
-        assert (test is None) == any(own.test == self.together.test + "-t" for own in self.given.values()) and test in (None, TESTS[self.together.test])
+        assert test == TESTS[self.together.test]
         if self.result["spec"]["method"] != "rank":
             self.p_value(p, self.together.p)
         self.said["together"].append(p)
@@ -427,12 +408,12 @@ class Raw:
             names, group = re.fullmatch(rf"((?:R\d|{ONE} \d)(?:(?:, | and )(?:R\d|{ONE} \d))*) \(({ONE})\)", part).groups()
             for name in re.findall(rf"R\d|{ONE} \d", names):
                 assert (group, name) in self.pale
-                partners = {other for pair, own in self.all.items() if group in pair and own.why is None for other in (*pair, *own.through)} | {*(self.together.core if group in self.together.core else ())}
+                partners = {other for pair, own in self.all.items() if group in pair and own.why is None for other in (*pair, own.through or group)} | {*(self.together.core if group in self.together.core else ())}
                 assert partners - {group}
                 if reason.startswith("no group"):
                     assert not any(name in self.held[other] for other in partners - {group}), (group, name)
                 else:
-                    assert self.together.test == "friedman" and reason.startswith("a ") == (self.together.groups is None) and any(name not in self.held[other] for other in self.together.core)
+                    assert self.together.test in ("friedman", "block-anova") and reason.startswith("a ") == (self.together.groups is None) and any(name not in self.held[other] for other in self.together.core)
                 self.said["pale"].append((group, name))
 
     # Why something has no P value.
@@ -472,7 +453,7 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (rf"[Tt]he image files of {NAMES} record no settings of the microscope, those of {NAMES} do", lambda raw, *own: raw.taken("not_recorded", *own)),
     (rf"({ONE}) versus ({ONE}): {SIZE}(?: \(95% CI ([^ ]+) to ([^ ]+)\))?(.*)", Raw.difference),
     (r"Tests?: (.+?)(; P values adjusted for the number of comparisons \(Holm\), confidence intervals not adjusted)?$", Raw.tests),
-    (rf"(All groups|{NAMES[1:-1]}) together: (P [=<] [\d.e-]+)(?: \((.+)\))?", Raw.all_together),
+    (rf"(All groups|{NAMES[1:-1]}) together: (P [=<] [\d.e-]+) \((.+)\)", Raw.all_together),
     (rf"In the figure the means of ({ONE}) and ({ONE}) stand the other way round, because (?:the difference is calculated from (the logarithms of the values), and the lines are plain means|the two also have (values in different experiments))", Raw.other_way),
     (r"Drawn pale and not compared, because (no group that they are compared with has a value in the same experiment|(?:the|a) test of all groups uses only the experiments that hold all of them): (.+)", Raw.pale_values),
     (rf"((?:{ONE} has \d experiments?(?:, | and )?)+), and a P value needs (\d)", Raw.lacking),
@@ -511,7 +492,7 @@ def check_saved(raw, result):
     for pair, own in raw.all.items():
         change, (kind, right) = changes[pair]["change"], size(own)
         assert (changes[pair]["mean_a"], changes[pair]["mean_b"]) == pytest.approx([np.mean([unit.value for unit in side]) for side in (own.first, own.second)])
-        assert (change is None) == (own.why is not None) and changes[pair]["through"] == list(own.through)
+        assert (change is None) == (own.why is not None) and changes[pair]["through"] == ([own.through] if own.through else [])
         if change is not None:
             right = right if pair in raw.given else [right[0], None, None]
             assert change["kind"] == kind and [change["value"], change["low"], change["high"]] == [None if value is None else pytest.approx(value, rel=1e-7, abs=1e-7) for value in right]
@@ -546,8 +527,8 @@ def check_all(images, result):
     # Methods say the same; and the first sentence of the legend that the numbers do.
     assert {sentence for sentence in legend if not re.match(rf"{PAIR}|Tests?:|.+ together:|No P value is given", sentence)} <= {*methods}
     check(raw, re.search(r"(?:The groups were compared|No hypothesis test was calculated).*", methods[2])[0])
-    for a, b, freedom, spread in re.findall(rf"^({ONE}) versus ({ONE}): .+? \(([\d.e+]+) degrees of freedom\)(?:, spread of {NAMES})?", "\n".join(methods), re.MULTILINE):
-        assert float(freedom) == pytest.approx(raw.given[a, b].freedom, rel=.006) and (not spread or raw.names(spread) == raw.given[a, b].spread)
+    for a, b, freedom in re.findall(rf"^({ONE}) versus ({ONE}): .+? \(([\d.e+]+) degrees of freedom\)", "\n".join(methods), re.MULTILINE):
+        assert float(freedom) == pytest.approx(raw.given[a, b].freedom, rel=.006)
     if first := text.headline(result, "Brightness"):
         (pair, own), = raw.given.items()
         assert ("did not differ clearly" in first) == (own.p >= .05) and (" higher " in first or "times as large" in first or own.estimate < 0 or own.p >= .05 or "differed between" in first)
@@ -580,4 +561,4 @@ def test_every_sentence_is_true_of_the_raw_images(monkeypatch):
             raise AssertionError("\n".join([f"experiment {number} of seed {SEED}: {error!r}", str(asked), *map(str, images), *told(result)[0]])) from error
     # Every kind of sentence was there to be judged.
     assert all(seen[code] > 2 for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded", "pale", "other way", "through", "together",
-                                           "lacking", "too few hold both", "difference", "first sentence", "none chosen", "comparable", "by experiments", "by the scale")), seen
+                                           "lacking", "too few hold both", "difference", "first sentence", "none chosen", "by experiments", "by the scale")), seen

@@ -6,12 +6,10 @@ differences with their size as it is read (``change``). It says what was done, n
 from __future__ import annotations
 
 import json
-import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from typing import Any
 
-from .experiment_comparison import NEAR
 from .figure_style import p_stars, p_text, signed
 from .group_comparison_contracts import metric_scale
 
@@ -19,11 +17,11 @@ from .group_comparison_contracts import metric_scale
 WORDS = {"run": ("experiment", "experiments", "Experiment"), "animal": ("animal", "animals", "Animal")}
 TESTS = {
     "welch-t": "Welch's t test", "paired-t": "paired t test", "mann-whitney-u": "Mann–Whitney U test", "wilcoxon": "Wilcoxon signed-rank test",
-    "anova-t": "one-way analysis of variance and t tests", "block-anova-t": "analysis of variance with the {units} as blocks and t tests",
-    "anova": "one-way analysis of variance", "block-anova": "analysis of variance with the {units} as blocks", "welch-anova": "Welch's analysis of variance",
+    "joined-welch-t": "Welch's t test of the changes from the group that joins the two", "brown-forsythe": "Brown–Forsythe analysis of variance",
+    "block-anova": "analysis of variance with the {units} as blocks and the Greenhouse–Geisser correction",
     "kruskal-wallis": "Kruskal–Wallis test", "friedman": "Friedman test"}
 # The tests within experiments (or animals).
-WITHIN = frozenset({"paired-t", "wilcoxon", "block-anova-t", "block-anova", "friedman"})
+WITHIN = frozenset({"paired-t", "wilcoxon", "joined-welch-t", "block-anova", "friedman"})
 SCALES = {"log": "the logarithms of the values", "arcsine": "the arcsines of the square roots of the values", "plain": "the values"}
 VALUES = {
     "nucleus_count": "the mean number of nuclei per image", "nucleus_density_per_mm2": "all its nuclei divided by the whole area imaged",
@@ -206,36 +204,12 @@ def _pale(result: dict[str, Any]) -> list[str]:
 
 # ---- The tests ----
 
-def _spreads(result: dict[str, Any]) -> set[tuple[str, ...]]:
-    """The sets of groups whose common spread the t tests rest on."""
-    return {tuple(row["method_settings"]["residual_groups"]) for row in result["comparisons"] if row["test"].endswith("anova-t")}
-
-
-def _by_level(result: dict[str, Any]) -> bool:
-    """Whether every common spread is that of all groups within a factor of ten of both, and nothing else kept a group out."""
-    values = defaultdict[str, list[float]](list)
-    for unit in result["unit_summary"]:
-        values[unit["condition"]].append(unit["value"])
-    for row in result["comparisons"]:
-        levels, settings = (row["mean_a"], row["mean_b"]), row["method_settings"]
-        if row["test"].endswith("anova-t") and (settings["scale"] != "log" or any(
-                max(*levels, level) <= NEAR * min(*levels, level) for group, own in values.items()
-                if group not in settings["residual_groups"] for level in [math.fsum(own) / len(own)])):
-            return False
-    return True
-
-
 def _tests(result: dict[str, Any]) -> list[str]:
-    """The names of the tests, whose spread they rest on, and the scale; with their differences, where there are several."""
-    rows, everybody, spreads = result["comparisons"], {row["condition"] for row in result["means"]}, _spreads(result)
-    several = "the groups within a factor of ten of both" if _by_level(result) else "the groups comparable to both (named in Methods)"
+    """The names of the tests and the scale; with their differences, where there are several."""
     told: dict[str, list[str]] = defaultdict(list)
-    for row in rows or [{**result["omnibus"], "test": result["spec"]["omnibus"], "group_a": "", "group_b": ""}]:
-        settings = row["method_settings"]
-        spread = {*settings.get("residual_groups", ())} if "anova" in row["test"] else set()
-        whose = "all groups" if spread == everybody else _listed(settings.get("residual_groups", [""])) if len(spreads) < 2 else several
-        told[TESTS[row["test"]].format(units=words(result)[1]) + (f" with the common spread of {whose}," if spread else "")
-             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") else f" on {SCALES[settings['scale']]}")].append(_pair(row))
+    for row in result["comparisons"] or [{**result["omnibus"], "test": result["spec"]["omnibus"], "group_a": "", "group_b": ""}]:
+        told[TESTS[row["test"]].format(units=words(result)[1])
+             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") else f" on {SCALES[row['method_settings']['scale']]}")].append(_pair(row))
     return [*told] if len(told) == 1 else [f"{name} ({_listed(own)})" for name, own in told.items()]
 
 
@@ -252,8 +226,7 @@ def _behind(result: dict[str, Any], row: dict[str, Any]) -> str:
 def _overall(result: dict[str, Any]) -> list[str]:
     if not (omnibus := result["omnibus"]):
         return []
-    groups, name = omnibus["conditions"], result["spec"]["omnibus"]
-    told = "" if any(row["test"] == name + "-t" for row in result["comparisons"]) else f" ({TESTS[name].format(units=words(result)[1])})"
+    groups, told = omnibus["conditions"], f" ({TESTS[result['spec']['omnibus']].format(units=words(result)[1])})"
     return [f"{'All groups' if len(groups) == len(result['spec']['conditions']) else _listed(groups)} together: {p_text(omnibus['p_value'])}{told}"]
 
 
@@ -384,12 +357,11 @@ def methods(result: dict[str, Any], sources: list[str]) -> str:
         settings = omnibus["method_settings"]
         freedom = settings.get("degrees_of_freedom_denominator")
         lines.append(f"{_overall(result)[0].split(':')[0]}: {omnibus['method']}, statistic {_number(omnibus['statistic'])}"
-                     + (f" ({settings['degrees_of_freedom_numerator']} and {freedom:.3g} degrees of freedom)" if freedom is not None else "")
+                     + (f" ({settings['degrees_of_freedom_numerator']:.3g} and {freedom:.3g} degrees of freedom)" if freedom is not None else "")
                      + f", n = {_listed(map(str, omnibus['group_sizes']))}, {p_text(omnibus['p_value'])}.")
     for row in rows:
         lines.append(f"{_pair(row)}: {row['method']}, statistic {_number(row['statistic'])}"
                      + (f" ({row['degrees_of_freedom']:.3g} degrees of freedom)" if row.get("degrees_of_freedom") else "")
-                     + (f", spread of {_listed(row['method_settings']['residual_groups'])}" if len(_spreads(result)) > 1 and row["test"].endswith("anova-t") else "")
                      + f", {_behind(result, row) or 'n = ' + str(row['n_a']) + ' and ' + str(row['n_b'])}; {_size(result, row)}; {p_text(row['p_value'])}"
                      + (f", adjusted for {len(rows)} comparisons (Holm) {p_text(row['p_holm'])}" if len(rows) > 1 else "") + ".")
     lines += [f"Without a P value, because {clause}." for clause in (*_untested(result), *_how_taken(result, MOSTLY))]
@@ -409,13 +381,11 @@ def _how(result: dict[str, Any]) -> str:
     # A ratio, or beside a group near zero the plain difference: how a percentage came about.
     said = {(row["change"]["kind"], row["method_settings"]["scale"] == "log" or metric_scale(result["metric"]) == "log2") for row in rows}
     return " ".join(filter(None, (
-        f"Within the {several}, a difference is the mean over those that hold both groups." if any(row["test"] in WITHIN for row in rows) else "",
+        f"Within the {several}, a difference is the mean over those that hold both groups." if any(row["test"] in ("paired-t", "wilcoxon") for row in rows) else "",
         "Percentages are ratios of geometric means." if ("percent", True) in said else "",
         "Beside a group near zero a percentage is the plain difference in percent of the other group." if ("percent", False) in said else "",
         "Percentage points are carried back from the scale of the test at the mean of the second group." if any(kind == "points" for kind, _ in said) else "",
         f"P values were asked for from two {several} per group; with two, only very large differences are found." if spec["p_from"] == 2
         and any(min(row["n_a"], row["n_b"]) == 2 for row in rows) else "",
-        f"The test follows from the number of groups and from whether the {several} hold several of them"
-        + (", and groups share a spread while their means are within a factor of ten" if metric_scale(result["metric"]) in ("ratio", "difference") else "")
-        + "; no P value chose it." if spec["method"] == "automatic"
-        else "The researcher chose " + ("tests with a spread of its own for every group." if spec["method"] == "separate-variance" else "tests of ranks."))))
+        f"The test follows from whether the {several} hold several of the groups; no P value chose it." if spec["method"] == "automatic"
+        else "The researcher chose tests of ranks.")))

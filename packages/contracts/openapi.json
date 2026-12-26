@@ -16466,7 +16466,6 @@
             "type": "string",
             "enum": [
               "automatic",
-              "separate-variance",
               "rank"
             ],
             "title": "Method",
@@ -16511,8 +16510,7 @@
                 "enum": [
                   "welch-t",
                   "paired-t",
-                  "anova-t",
-                  "block-anova-t",
+                  "joined-welch-t",
                   "mann-whitney-u",
                   "wilcoxon",
                   "none"
@@ -16529,9 +16527,8 @@
               {
                 "type": "string",
                 "enum": [
-                  "anova",
+                  "brown-forsythe",
                   "block-anova",
-                  "welch-anova",
                   "kruskal-wallis",
                   "friedman"
                 ]

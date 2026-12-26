@@ -1,52 +1,20 @@
 """What docs/methods.md, "Group comparison 3.0.0", says of an experiment, worked out a second time for the tests of it.
 
-Nothing of the product is used: least squares are those of numpy on a design matrix that is written out, the tests those of SciPy
-and statsmodels. The product solves the same equations by hand and with other sums, so a fault in one does not repeat in the other."""
+Nothing of the product is used: the t tests are those of SciPy, the test of all groups that of statsmodels, or within experiments the
+one that follows from the covariances of orthonormal contrasts. The product adds the same up by hand, so a fault in one does not
+repeat in the other."""
 from collections import Counter
 from fractions import Fraction
 from itertools import combinations, product
 from types import SimpleNamespace
 
 import numpy as np
-from scipy import stats
+from scipy import linalg, stats
 from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.oneway import anova_oneway
 
 CHANGES = {"log": np.log, "arcsine": lambda values: np.arcsin(np.sqrt(values)), "plain": np.asarray}
 BITS, OTHERS = "storage_differs", ("settings_differ", "pixel_sizes_differ")
-
-
-def telling(rows):
-    """Values (group, run, number) whose run holds another group, of groups with two such values."""
-    while True:
-        groups = Counter(group for group, *_ in rows)
-        left = [row for row in rows if groups[row[0]] > 1]
-        held = Counter(run for _, run, _ in left)
-        left = [row for row in left if held[row[1]] > 1]
-        if len(left) == len(rows):
-            return rows
-        rows = left
-
-
-def fitted(rows):
-    """number = group + run: the columns of the groups, the matrix, the effects, what is left, and its degrees of freedom."""
-    groups, held = sorted({group for group, *_ in rows}), sorted({str(run) for _, run, _ in rows})
-    matrix = np.array([[group == own for own in groups] + [str(run) == own for own in held] for group, run, _ in rows], float)
-    numbers = np.array([number for *_, number in rows])
-    effects, _, rank, _ = np.linalg.lstsq(matrix, numbers, rcond=None)
-    left = numbers - matrix @ effects
-    return SimpleNamespace(groups=groups, matrix=matrix, effects=effects, left=float(left @ left), freedom=len(rows) - int(rank), level=np.abs(numbers).max())
-
-
-def reach(rows, start):
-    """The groups that shared runs join with this one, also through others."""
-    found = {start} & {group for group, *_ in rows}
-    while True:
-        runs = {run for group, run, _ in rows if group in found}
-        more = {group for group, run, _ in rows if run in runs}
-        if more == found:
-            return found
-        found = more
 
 
 def exact(numbers, within):
@@ -61,22 +29,31 @@ def exact(numbers, within):
     return min(1.0, 2 * min(np.mean(sums <= own + 1e-9), np.mean(sums >= own - 1e-9)))
 
 
+def blocks(numbers):
+    """All groups together within experiments: the F test with Greenhouse and Geisser's epsilon, from the covariances of orthonormal
+    contrasts between the groups."""
+    contrasts = linalg.helmert(len(numbers)) @ np.asarray(numbers)
+    runs, spread = contrasts.shape[1], np.atleast_2d(np.cov(contrasts))
+    statistic, epsilon = runs * np.sum(contrasts.mean(axis=1) ** 2) / np.trace(spread), np.trace(spread) ** 2 / np.sum(np.linalg.eigvalsh(spread) ** 2)
+    return SimpleNamespace(statistic=statistic, pvalue=stats.f.sf(statistic, epsilon, epsilon * (runs - 1)))
+
+
 def near_zero(values):
     return min(values) <= 0 or min(values) < np.mean(values) / 10
 
 
 class Rules:
     """``units``: values with ``group``, ``unit``, ``value`` and ``block`` (the run, or None). ``images``: {(group, unit): images}.
-    ``ways``: for every respect the ways in which images can differ, each {image: what it was taken with}."""
+    ``ways``: for every respect the ways in which images can differ, each {image: what it was taken with}. ``raw``: whether the values
+    are brightnesses as the file holds them."""
 
-    def __init__(self, units, groups, *, scale, method="automatic", least=3, images=None, ways=None):
+    def __init__(self, units, groups, *, scale, method="automatic", least=3, images=None, ways=None, raw=True):
         self.scale, self.method, self.least, self.images, self.ways = scale, method, least, images or {}, ways or {}
+        self.raw = raw
         self.of = {group: own for group in groups if (own := [unit for unit in units if unit.group == group])}
-        self.level = {group: np.mean([unit.value for unit in own]) for group, own in self.of.items()}
         self.zero = {group for group, own in self.of.items() if scale == "log" and near_zero([unit.value for unit in own])}
         held = Counter(unit.block for unit in units if unit.block is not None)
         self.shared = {run for run, count in held.items() if count > 1}
-        self.odd = self._odd([unit for own in self.of.values() for unit in own])
         self.pairs = {}
 
     # ---- How the images were taken ----
@@ -95,6 +72,10 @@ class Rules:
 
     def parts(self, code, own):
         """``alike`` for every run of a comparison, or under the name "" for all its values."""
+        if code == BITS and not own.within and not self.raw:
+            # Only within an experiment have the values to come from files with the same bits.
+            both = [*own.first, *own.second]
+            return {"": min(self.alike(code, [unit for unit in both if unit is one or None is not unit.block == one.block], []) for one in both)}
         return ({a.block: self.alike(code, [a], [b]) for a, b in zip(own.first, own.second, strict=True)} if own.within
                 else {"": self.alike(code, own.first, own.second)})
 
@@ -106,32 +87,7 @@ class Rules:
                 return code
         return None
 
-    def _odd(self, units):
-        """The groups that were in some run mostly taken otherwise than more than half of it (where no run holds two groups: than
-        more than half of all values), or that have a record where no way has more than half."""
-        found = set()
-        places = [[unit for unit in units if unit.block == run] for run in {unit.block for unit in units}] if self.shared else [units]
-        for own in places:
-            for way in (way for code in (BITS, *OTHERS) for way in self.ways.get(code, ())):
-                whole = self.shares(own, way)
-                most = [kind for kind, part in whole.items() if part > Fraction(1, 2)]
-                if len(whole) > 1:
-                    found |= {unit.group for unit in own if (part := self.shares([unit], way)) and (not most or part.get(most[0], 0) < Fraction(1, 2))}
-        return found
-
     # ---- What is compared with what ----
-
-    def near(self, *levels):
-        return self.scale != "log" or max(levels) <= 10 * min(levels)
-
-    def common(self, a, b, levels):
-        """The groups whose spread counts for the two: the two themselves, and every other that is near both."""
-        return [group for group, own in self.of.items() if group in (a, b) or self.method == "automatic" and self.near(*levels) and len(own) > 1
-                and group not in self.zero | self.odd and self.near(self.level[group], levels[0]) and self.near(self.level[group], levels[1])]
-
-    def rows(self, spread, scale, within):
-        return telling([(unit.group, unit.block if within else "all", float(CHANGES[scale](unit.value))) for group in spread for unit in self.of[group]
-                        if not within or unit.block in self.shared])
 
     def pair(self, a, b):
         if (a, b) not in self.pairs:
@@ -144,12 +100,10 @@ class Rules:
         for enough in (3, 2, 1):
             if len(both) >= enough:
                 return self.direct([runs[0][run] for run in both], [runs[1][run] for run in both], True)
-            if enough > 1 and self.method == "automatic" and self.shared and not {a, b} & (self.zero | self.odd):
-                spread = self.common(a, b, (self.level[a], self.level[b]))
-                rows = self.rows(spread, self.scale, True)
-                own = [[run for group, run, _ in rows if group == name] for name in (a, b)]
-                if len(spread) > 2 and b in reach(rows, a) and min(map(len, own)) >= enough:
-                    return self.through(a, b, spread, rows, own)
+            if enough > 1 and self.method == "automatic" and not {a, b} & self.zero:
+                joined = [own for third in self.of if third not in self.zero | {a, b} and (own := self.joined(a, b, third, enough))]
+                if joined:
+                    return self.tested(sorted(joined, key=lambda own: (-min(map(len, own.numbers)), -sum(map(len, own.numbers))))[0])
             if min(len(self.of[a]), len(self.of[b])) >= enough:
                 found = self.direct(self.of[a], self.of[b], False)
                 if found.why is None:
@@ -161,26 +115,25 @@ class Rules:
         a, b = first[0].group, second[0].group
         scale = "plain" if {a, b} & self.zero else self.scale
         numbers = [CHANGES[scale]([unit.value for unit in own]) for own in (first, second)]
-        # As independent others count only where no run of the figure holds two groups; near zero nobody else does.
-        shared = not {a, b} & self.zero and (within or not self.shared)
-        spread = self.common(a, b, [np.mean([unit.value for unit in own]) for own in (first, second)]) if shared else [a, b]
-        own = SimpleNamespace(a=a, b=b, first=first, second=second, within=within, scale=scale, through=(), numbers=numbers,
-                              spread=[group for group in self.of if group in spread], common=spread, estimate=float(np.mean(numbers[0]) - np.mean(numbers[1])))
+        own = SimpleNamespace(a=a, b=b, first=first, second=second, within=within, scale=scale, through=None, numbers=numbers, estimate=float(np.mean(numbers[0]) - np.mean(numbers[1])))
         own.why = self.refused(own)
-        return self.tested(own, 2 / len(first) if within else 1 / len(first) + 1 / len(second))
+        return self.tested(own)
 
-    def through(self, a, b, spread, rows, runs):
-        fit, joined = fitted(rows), reach(rows, a)
-        contrast = np.zeros(fit.matrix.shape[1])
-        contrast[fit.groups.index(a)], contrast[fit.groups.index(b)] = 1, -1
-        beside = {group: {run for own, run, _ in rows if own == group} for group in spread}
-        third = [group for group in spread if group in joined - {a, b}]
-        own = SimpleNamespace(a=a, b=b, within=True, scale=self.scale, spread=spread, common=spread, why=None, estimate=float(contrast @ fit.effects),
-                              through=tuple([group for group in third if beside[group] & beside[a] and beside[group] & beside[b]] or third),
-                              **{side: [unit for unit in self.of[group] if unit.block in own] for side, group, own in zip(("first", "second"), (a, b), runs, strict=True)})
-        return self.tested(own, float(contrast @ np.linalg.pinv(fit.matrix.T @ fit.matrix) @ contrast))
+    def joined(self, a, b, third, enough):
+        """Both groups by their changes from a third one, in all the runs that each shares with it: taken at least half alike in every
+        one of these runs, with the same bits."""
+        by, sides, numbers = {unit.block: unit for unit in self.of[third]}, [], []
+        for group in (a, b):
+            side = [unit for unit in self.of[group] if unit.block is not None and unit.block in by]
+            beside = SimpleNamespace(first=side, second=[by[unit.block] for unit in side], within=True)
+            if len(side) < enough or any(min(self.parts(code, beside).values()) < limit for code, limit in ((BITS, 1), *((other, Fraction(1, 2)) for other in OTHERS))):
+                return None
+            sides.append(side)
+            numbers.append(np.array([float(CHANGES[self.scale](unit.value) - CHANGES[self.scale](by[unit.block].value)) for unit in side]))
+        return SimpleNamespace(a=a, b=b, first=sides[0], second=sides[1], within=True, scale=self.scale, through=third, numbers=numbers, why=None,
+                               estimate=float(np.mean(numbers[0]) - np.mean(numbers[1])))
 
-    def tested(self, own, factor):
+    def tested(self, own):
         """Adds the test: ``p`` is None where the two are not compared, or nothing is left to test the difference against."""
         own.test = own.p = own.statistic = own.freedom = own.low = own.high = None
         own.size = min(len(own.first), len(own.second))
@@ -191,21 +144,12 @@ class Rules:
             if not own.within or np.any(own.numbers[0] != own.numbers[1]):
                 own.p = float(exact(own.numbers, own.within))
             return own
-        if own.within or len(own.spread) > 2:
-            rows = self.rows(own.spread, own.scale, own.within)
-            fit = fitted(rows)
-            own.spread = [group for group in own.spread if group in fit.groups]
-            own.test = ("block-anova-t" if own.within else "anova-t") if len(own.spread) > 2 else "paired-t"
-            if fit.freedom < 1 or fit.left < len(rows) * (1e-11 * fit.level) ** 2:
-                return own
-            own.freedom, error = fit.freedom, np.sqrt(factor * fit.left / fit.freedom)
-            own.statistic, half = own.estimate / error, stats.t.ppf(.975, fit.freedom) * error
-            own.p, own.low, own.high = 2 * stats.t.sf(abs(own.statistic), fit.freedom), own.estimate - half, own.estimate + half
-        else:
-            own.test = "welch-t"
-            if max(np.ptp(numbers) for numbers in own.numbers) > 1e-11 * max(np.abs(numbers).max() for numbers in own.numbers):
-                test = stats.ttest_ind(*own.numbers, equal_var=False)
-                own.p, own.statistic, own.freedom, (own.low, own.high) = float(test.pvalue), float(test.statistic), float(test.df), test.confidence_interval()
+        paired = own.within and not own.through
+        own.test = "paired-t" if paired else "joined-welch-t" if own.through else "welch-t"
+        level = max(abs(CHANGES[own.scale](unit.value)) for unit in (*own.first, *own.second))
+        if max(np.ptp(numbers) for numbers in ([own.numbers[0] - own.numbers[1]] if paired else own.numbers)) > 1e-11 * level:
+            test = stats.ttest_rel(*own.numbers) if paired else stats.ttest_ind(*own.numbers, equal_var=False)
+            own.p, own.statistic, own.freedom, (own.low, own.high) = float(test.pvalue), float(test.statistic), float(test.df), test.confidence_interval()
         return own
 
     # ---- All groups, and all differences ----
@@ -213,40 +157,28 @@ class Rules:
     def together(self):
         """The test of all groups: ``groups`` and ``p`` (of ranks: the ``statistic``), None where the question does not arise or the groups are not all compared
         in one way; ``values``: those that it rests on."""
-        nothing = SimpleNamespace(groups=None, core=(), spread=[], p=None, statistic=None, values=set(), test=None)
+        nothing = SimpleNamespace(groups=None, core=(), p=None, statistic=None, values=set(), test=None)
         core = next((own for enough in (3, 2) if len(own := [group for group, units in self.of.items() if len(units) >= enough]) > 2), None)
         if core is None:
             return nothing
         pairs = [self.pair(a, b) for a, b in combinations(core, 2)]
         within = pairs[0].within
-        if any(own.why or own.within != within or own.scale != self.scale for own in pairs) or within and self.method == "separate-variance":
+        if any(own.why or own.within != within or own.scale != self.scale for own in pairs):
             return nothing
-        units, change, p, statistic, spread = {group: self.of[group] for group in core}, CHANGES[self.scale], None, None, []
-        if self.method == "automatic":
-            spreads = [{*own.common} for own in pairs]
-            if not all({*core} <= spread for spread in spreads):
-                return nothing
-            rows = self.rows([group for group in self.of if group in set.intersection(*spreads)], self.scale, within)
-            if not {*core} <= reach(rows, core[0]):
-                return nothing
-            told = {(group, run) for group, run, _ in rows}
-            units = {group: [unit for unit in own if not within or (group, unit.block) in told] for group, own in units.items()}
-            whole, one = fitted(rows), fitted([("one" if group in core else group, run, number) for group, run, number in rows])
-            test, spread = "block-anova" if within else "anova", [group for group in self.of if group in whole.groups]
-            if whole.freedom > 0 and whole.left > len(rows) * (1e-11 * whole.level) ** 2:
-                p = float(stats.f.sf(max(0, one.left - whole.left) / (len(core) - 1) / (whole.left / whole.freedom), len(core) - 1, whole.freedom))
-        else:
-            if within:
-                full = set.intersection(*({unit.block for unit in own} - {None} for own in units.values()))
-                units = {group: sorted((unit for unit in own if unit.block in full), key=lambda unit: str(unit.block)) for group, own in units.items()}
-            numbers = [change([unit.value for unit in own]) for own in units.values()]
-            test = ("friedman" if within else "kruskal-wallis") if self.method == "rank" else "welch-anova"
-            if min(map(len, numbers)) > 1 and (min(map(np.ptp, numbers)) > 1e-9 if test == "welch-anova" else np.ptp(np.concatenate(numbers)) > 1e-9):
-                own = (anova_oneway(numbers, use_var="unequal", welch_correction=True) if test == "welch-anova"
-                       else (stats.friedmanchisquare if within else stats.kruskal)(*numbers))
+        units, p, statistic = {group: self.of[group] for group in core}, None, None
+        if within:
+            full = set.intersection(*({unit.block for unit in own} - {None} for own in units.values()))
+            units = {group: sorted((unit for unit in own if unit.block in full), key=lambda unit: str(unit.block)) for group, own in units.items()}
+        numbers = [CHANGES[self.scale]([unit.value for unit in own]) for own in units.values()]
+        test = ("friedman" if within else "kruskal-wallis") if self.method == "rank" else "block-anova" if within else "brown-forsythe"
+        if min(map(len, numbers)) > 1:
+            # Within runs the changes between the groups have to spread, as independent the values of any group.
+            spread = np.ptp(np.array(numbers) - np.array(numbers).mean(axis=0), axis=1).max() if within else max(map(np.ptp, numbers))
+            if spread > 1e-9 if self.method == "automatic" else np.ptp(np.concatenate(numbers)) > 1e-9:
+                own = (blocks(numbers) if within else anova_oneway(numbers, use_var="bf")) if self.method == "automatic" else (stats.friedmanchisquare if within else stats.kruskal)(*numbers)
                 p, statistic = float(own.pvalue), float(own.statistic)
         given = p is not None and min(map(len, units.values())) >= self.least
-        return SimpleNamespace(groups=core if given else None, core=core, spread=spread, p=p if given else None, statistic=statistic, test=test,
+        return SimpleNamespace(groups=core if given else None, core=core, p=p if given else None, statistic=statistic, test=test,
                                values={unit for own in units.values() for unit in own})
 
     def answer(self, wanted):

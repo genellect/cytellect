@@ -59,6 +59,8 @@ PER_IMAGE = frozenset({"nucleus_count", "positive_count"})
 UNIT_WORDS = {"run": "independent experiment", "animal": "animal"}
 # The one experiment of a group that nothing divides, beside groups whose experiments are named.
 UNNAMED = "not named"
+# Numbers as the file holds them: those of 8 and of 16 bits have no common unit.
+BRIGHTNESS = frozenset({"mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected"})
 # The scale on which the values of a measure spread alike at every level, by what kind of number it is.
 SCALE = {"ratio": "log", "difference": "log", "fraction": "arcsine", "log2": "plain"}
 # How a difference that was not tested because of how its images were taken stands in the acquisition record.
@@ -193,7 +195,7 @@ def _taken(sources, snapshot, selected, request) -> tuple[dict[str, Any], Taken]
     elif samples_space(metric) or metric in IN_PIXELS:
         ways[PIXELS] = [*pixel_size_ways(infos)]
         recorded[PIXELS] = set(record["pixel_sizes"]["known_field_ids"])
-    return record, Taken(images, ways, recorded)
+    return record, Taken(images, ways, recorded, raw=metric in BRIGHTNESS)
 
 
 def _how_taken(record, found) -> list[dict[str, Any]]:
@@ -274,7 +276,7 @@ def analyze_experiment_comparison(report, config, request, observed):
     if any(row["reason"] == "calibration_unknown" for row in missing):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
     changes = {(a, b): {"group_a": a, "group_b": b, "mean_a": mean(unit.value for unit in own.own.first), "mean_b": mean(unit.value for unit in own.own.second),
-                        "change": _change(own, metric), "through": list(own.own.through)} for (a, b), own in found["differences"].items()}
+                        "change": _change(own, metric), "through": [own.own.through] if own.own.through else []} for (a, b), own in found["differences"].items()}
     comparisons = [{**own.row, **changes[pair]} for pair, own in found["differences"].items() if own.row]
     untested = {pair: own for pair, own in found["differences"].items() if own.state and own.state not in WITHHELD}
     lacking = {item["condition"] for item in found["left_out"]}

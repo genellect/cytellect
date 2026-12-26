@@ -6088,7 +6088,7 @@ export interface components {
              * @default automatic
              * @enum {string}
              */
-            method: "automatic" | "separate-variance" | "rank";
+            method: "automatic" | "rank";
             /**
              * P From
              * @default 3
@@ -6099,9 +6099,9 @@ export interface components {
             design?: components["schemas"]["ComparedDesign"] | null;
             comparison_family?: components["schemas"]["ComparisonFamily"] | null;
             /** Test */
-            test?: ("welch-t" | "paired-t" | "anova-t" | "block-anova-t" | "mann-whitney-u" | "wilcoxon" | "none") | null;
+            test?: ("welch-t" | "paired-t" | "joined-welch-t" | "mann-whitney-u" | "wilcoxon" | "none") | null;
             /** Omnibus */
-            omnibus?: ("anova" | "block-anova" | "welch-anova" | "kruskal-wallis" | "friedman") | null;
+            omnibus?: ("brown-forsythe" | "block-anova" | "kruskal-wallis" | "friedman") | null;
             /**
              * Aggregation
              * @default unit-mean-of-observations-v1

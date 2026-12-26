@@ -152,7 +152,7 @@ class ComparedDesign(RegionModel):
     runs: Literal["separate"] = "separate"
 
 
-ComparedTest = Literal["welch-t", "paired-t", "anova-t", "block-anova-t", "mann-whitney-u", "wilcoxon", "none"]
+ComparedTest = Literal["welch-t", "paired-t", "joined-welch-t", "mann-whitney-u", "wilcoxon", "none"]
 
 
 class RegionComparisonRequestV3(RegionModel):
@@ -170,15 +170,15 @@ class RegionComparisonRequestV3(RegionModel):
     # The differences a − b wanted as [a, b]; absent: every group against the control.
     contrasts: Annotated[list[Annotated[list[Condition], Field(min_length=2, max_length=2)]], Field(max_length=100)] | None = None
     unit: Literal["run", "animal"] = "run"
-    # "separate-variance": Welch's tests, or paired tests each with its own spread; "rank": tests of ranks.
-    method: Literal["automatic", "separate-variance", "rank"] = "automatic"
+    # "automatic": t tests, each with the spread of the values that it compares; "rank": tests of ranks.
+    method: Literal["automatic", "rank"] = "automatic"
     # The fewest experiments or animals a tested group has; 2 when the researcher asked for the p value from two.
     p_from: Literal[2, 3] = 3
     plot: CommonComparisonPlot = Field(default_factory=CommonComparisonPlot)
     design: ComparedDesign | None = None
     comparison_family: ComparisonFamily | None = None
     test: ComparedTest | None = None
-    omnibus: Literal["anova", "block-anova", "welch-anova", "kruskal-wallis", "friedman"] | None = None
+    omnibus: Literal["brown-forsythe", "block-anova", "kruskal-wallis", "friedman"] | None = None
     aggregation: Literal["unit-mean-of-observations-v1"] = "unit-mean-of-observations-v1"
 
     @model_validator(mode="after")
@@ -245,7 +245,7 @@ class ComparedChange(RegionModel):
     mean_b: FiniteFloat
     # None where the images of the two were mostly taken differently: the values cannot be compared.
     change: ChangeSize | None
-    # The groups that join the two, where too few experiments hold both.
+    # The third group that joins the two, where too few experiments hold both; else empty.
     through: list[str] = Field(default_factory=list)
 
 
