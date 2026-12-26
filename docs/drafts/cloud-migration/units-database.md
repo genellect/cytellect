@@ -255,7 +255,7 @@
 
 **変えるもの**
 
-- 新しい `api/cloud/job_queue.py`（DB だけ）と `api/cloud/dispatch.py`（渡す）。渡す票は `api/cloud/tickets.py`（K12-2）の `make` で作る。K12-2 が先に入っていなければ、票の部分だけを先に作る。移行 `0018_job_queue`（[契約 §3.3](contracts.md#33-移行)）。
+- 新しい `api/cloud/job_queue.py`（DB だけ）と `api/cloud/dispatch.py`（渡す）。渡す票は `api/cloud/tickets.py`（K12-2）の `make` で作る。K12-2 が先に入っていなければ、票の部分だけを先に作る。移行 `0019_job_queue`（[契約 §3.3](contracts.md#33-移行)）。
 - `api/db.py`：`jobs` の列、表 `usage_ledger` と `service_flags`、`Store.finish()` の中身を `finish_in(conn, job, …)` に分ける、`direct_jobs_waiting(conn, workspace_id)`。
 - `api/workspace_runs.py`：`advance_workspace_runs(store, settings, workspace_ids=None)` と、上限の関数。
 - `api/config.py`：`dispatch_mode`、`cpu_containers`、`gpu_containers`。`api/cloud/app.py`：202 の後の `dispatch`。
@@ -427,7 +427,7 @@
 
 **いまの動き** `DELETE /v1/workspaces/{wid}`（`app.py:345`）は `deleted` を真にし、作業プロセスの `cleanup` が数秒で消す。「消すまで残す」設定を `localhost` 以外で断る決まり（`config.py:126`）は、クラウドでは K7 が外してある。`touch`（`app.py:196`）は、この設定では何も書かない。
 
-**変えるもの** 移行 `0020_trash`、`api/db.py`、`api/app.py`（`delete_workspace`、`touch`）、新しい `api/cloud/trash.py` と `api/cloud/deletions.py`、`api/cloud/cli.py`。
+**変えるもの** 移行 `0021_trash`、`api/db.py`、`api/app.py`（`delete_workspace`、`touch`）、新しい `api/cloud/trash.py` と `api/cloud/deletions.py`、`api/cloud/cli.py`。
 
 **仕様**
 
@@ -440,7 +440,7 @@
    |---|---|---|
    | 行がない | `purge_after` が過ぎ、`lease_until` が残る仕事がないことを確かめ、行を作る | `waiting` |
    | `waiting` | DB の外に `purge` の記録を書く | `objects` |
-   | `objects` | 取引の外で `store.files.delete_workspace(wid, 試行の番号)`。`labs/<研究室>/<解析>/` の下のすべてと、その解析の `fields.storage` が指す、この外の `key`（圧縮の前の `incoming/…`）を消す。消した数を足す | `rows` |
+   | `objects` | 取引の外で `store.files.delete_workspace(wid, 試行の番号)`。`labs/<研究室>/<解析>/` の下のすべてと、その解析の `fields.storage`、`replaced_fields.storage`、`imports.storage` が指す、この外の `key`（圧縮の前の `incoming/…`）を消す。消した数を足す | `rows` |
    | `rows` | 1 つの取引で、解析の行がある 13 の表と `uploads` の行を消し、`usage_ledger` の `workspace_id` と `job_id` を空にし、`workspaces` の行も消す | `done` |
 
    - どこで止まっても、次の夜に同じ `state` から続ける。各段は、2 回行っても同じ結果になる。1 つの解析の失敗は、記録して次の解析へ進む。
@@ -472,13 +472,13 @@
 1. `cytellect cloud nightly`（Cloud Run のジョブ `cytellect-nightly`、毎日 3:00 日本時間）。順に、(1) ゴミ箱を空にする、(2) 掃除、(3) DB の書き出し、(4) 画像のバックアップ。(3) と (4) は K19 が足す。1 つが失敗しても次へ進み、最後に、失敗があれば終了コード 1。段ごとに `event = "nightly_step"`、`code`、`count`、`bytes`、`seconds` を記録する。
 2. スイッチ（`service_flags`）。`purge`（なければ有効）と `sweep_delete`（なければ無効）。変えるのは `cytellect cloud flag <名前> <true|false> --reason <文>` だけ（`updated_by` は `cli`）。値は処理の始めに読むので、次の夜から効く。
 3. 掃除の順。
-   1. `read()` で、使っている場所の集まりを作る：`fields.storage` と `numerical_tables.storage` のすべての `key`、`revisions` と `jobs` の `result_dir`、`jobs.payload.gpu_result_dir`、`lease_until` が残る試行の `runs/<試行>/`。ゴミ箱の中の解析は、行があるので使っている側に入る。
-   2. `labs/` を端から読む。`fields/` と `tables/` の下は 1 つずつの名前で、`runs/` の下は試行の場所で比べ、集まりになく、書かれてから 14 日を過ぎたものを候補にする。決めた形でない名前は候補にせず、`unknown` として数だけを記録する。
+   1. `read()` で、使っている場所の集まりを作る：`fields.storage`、`replaced_fields.storage`、`imports.storage`、`numerical_tables.storage` のすべての `key`、`revisions` と `jobs` の `result_dir`、`jobs.payload.gpu_result_dir`、`lease_until` が残る試行の `runs/<試行>/`。ゴミ箱の中の解析は、行があるので使っている側に入る。
+   2. `labs/` を端から読む。`fields/`、`imports/`、`tables/` の下は 1 つずつの名前で、`runs/` の下は試行の場所で比べ、集まりになく、書かれてから 14 日を過ぎたものを候補にする。決めた形でない名前は候補にせず、`unknown` として数だけを記録する。
    3. 消す直前に、候補の場所をもう一度 DB で確かめる。1 つでも使っていれば、消さずに失敗で終わる（`sweep_in_use`）。
    4. 候補のオブジェクトの数か大きさが、全体の 1%（全体が 1,000 個より少ない間は 10 個）を超えたら、消さない（`sweep_limit`）。`sweep_delete` が無効の間は、数と理由を記録するだけで、失敗にしない。有効な時は失敗にする。候補が正しいと番号で確かめたら、オーナーの許可を得て `cytellect cloud nightly --only sweep --accept <候補の数>` を動かす。数が同じ時だけ、1 回に限り、上限を超えて消す。
    5. `sweep_delete` が有効な時だけ、1,000 個ずつ消す。無効なら、数と大きさだけを記録する。
 4. 始めの 14 日は `sweep_delete` を無効のまま毎晩動かす。14 日続けて `sweep_in_use` が 0 で、候補の中身が、失敗した試行と登録されなかった画像だけだと番号で確かめたら、オーナーに記録を示して有効にする。
-5. `incoming/` は、書かれてから 48 時間を過ぎ、どの `fields.storage` の `key` でもないものを毎晩消す（削除の防止は付いていない）。消す直前に、その名前を DB でもう一度確かめる。登録した元画像は、圧縮が終わって `storage` から外れるまで、何日たっても消さない。受付の期限（W13）は 24 時間以内なので、送っている途中のものも消えない。この掃除は `sweep_delete` に従わず、いつも行う。その解析に動いている仕事がある時は、次の夜に回す。`uploads` の `reserved` で期限の過ぎた行は `expired` にする。
+5. `incoming/` は、書かれてから 48 時間を過ぎ、`fields.storage`、`replaced_fields.storage`、`imports.storage` のどの `key` でもないものを毎晩消す（削除の防止は付いていない）。消す直前に、その名前を DB でもう一度確かめる。登録した元画像は、圧縮が終わって `storage` から外れるまで、何日たっても消さない。受付の期限（W13）は 24 時間以内なので、送っている途中のものも消えない。この掃除は `sweep_delete` に従わず、いつも行う。その解析に動いている仕事がある時は、次の夜に回す。`uploads` の `reserved` で期限の過ぎた行は `expired` にする。
 6. DB の外の最後の記録と、いまの状態が違う解析には、足りない記録（ゴミ箱の中なら `trash`、戻してあるなら `restore`）を書く。
 
 **試験** `tests/test_cloud_nightly.py`：使っているファイル、14 日より新しい候補、形の違う名前は消えない。1% と 10 個の境で止まる。`--accept` は、数が違えば消さない。確かめ直しの間に行が増えたら止まる。段の 1 つが失敗しても、残りが動く。OS-06 は検証環境で 14 日。OS-08 は、削除の防止を付けない試験専用の置き場所を使い、`nightly --now <時刻>`（`staging` だけで使える）で 31 日進め、本体、DB、バックアップを番号で探す。消した控え（`purges` と `ledger/deletions/`）は探す対象から除く。命令は `uv run pytest tests/test_cloud_nightly.py`。
@@ -562,7 +562,7 @@
 
 **いまの動き** 上限は 1 つの解析につき 100 枚と 2 GiB（`config.py:101`、`102`）。研究室の合計は、どこにも数えていない。
 
-**変えるもの** 移行 `0022_lab_limits`、`api/cloud/limits.py`（新しい）、`api/cloud/job_queue.py`、`api/workspace_runs.py`、W13 の受付、`api/cloud/cli.py`。
+**変えるもの** 移行 `0023_lab_limits`、`api/cloud/limits.py`（新しい）、`api/cloud/job_queue.py`、`api/workspace_runs.py`、W13 の受付、`api/cloud/cli.py`。
 
 **仕様**
 
@@ -629,7 +629,7 @@
 
 **いまの動き** 研究室の区切りは、窓口が `workspaces.owner` を比べることだけで守っている（`app.py:177`）。番号の列があるのは `workspaces` と `jobs` だけ。
 
-**変えるもの** 移行 `0023_lab_columns`、`api/db.py`、`api/cloud/postgres.py`、W06 の確認の層、`api/cloud/` の中で全部の研究室を扱う所（`dispatch`、定期処理、台の窓口、夜間の処理）。
+**変えるもの** 移行 `0024_lab_columns`、`api/db.py`、`api/cloud/postgres.py`、W06 の確認の層、`api/cloud/` の中で全部の研究室を扱う所（`dispatch`、定期処理、台の窓口、夜間の処理）。
 
 **仕様**
 
@@ -656,11 +656,11 @@
 
 **目的** DB が、行ごとに研究室の番号を確かめ、違う研究室の行を見せず、書かせない。
 
-**変えるもの** 移行 `0024_row_security`、`api/cloud/app.py`（`/v1/ready`）、`api/cloud/cli.py`（`check` に 3 つの確認を足す）、`tests/test_row_security.py`、手順書（役割の作り方と、制限を外す SQL）。
+**変えるもの** 移行 `0025_row_security`、`api/cloud/app.py`（`/v1/ready`）、`api/cloud/cli.py`（`check` に 3 つの確認を足す）、`tests/test_row_security.py`、手順書（役割の作り方と、制限を外す SQL）。
 
 **仕様**
 
-1. 移行 `0024_row_security`（PostgreSQL だけ。SQLite では何もしない）。`workspaces` を含む 14 の表と、`uploads`、`usage_ledger`、`lab_usage`、`lab_limits`、`purges` に行う。
+1. 移行 `0025_row_security`（PostgreSQL だけ。SQLite では何もしない）。`workspaces` を含む 14 の表と、`uploads`、`usage_ledger`、`lab_usage`、`lab_limits`、`purges` に行う。
 
    ```sql
    ALTER TABLE t ALTER COLUMN lab_id SET NOT NULL;      -- usage_ledger と purges を含む

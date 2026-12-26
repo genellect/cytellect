@@ -12,7 +12,7 @@ import pytest
 
 SERVICES = Path(__file__).resolve().parents[1] / "services"
 SOURCES = {"api": SERVICES / "api/src/cytellect_api", "worker": SERVICES / "worker/src/cytellect_worker"}
-WINDOW = {"api/files.py", "api/db.py"}
+WINDOW = {"api/files.py", "api/db.py", "api/cloud/files.py"}
 # These work with the data folder itself: the settings name it, and the others are what runs the PC version around the service.
 AROUND_THE_SERVICE = {"api/config.py", "api/app_update.py", "api/cloud_account.py", "api/desktop.py", "api/local.py",
                       "api/local_storage.py"}

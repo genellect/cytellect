@@ -1,6 +1,7 @@
 """Display receipts correspond to exact pixels, never authoritative measurements."""
 import io
 import json
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,7 @@ import tifffile
 from cytellect_analysis.display_contracts import PREVIEW_DISPLAY_HEADER, PreviewDisplayMetadata
 from cytellect_analysis.images import read_tiff, reduced_picture, render_preview, render_preview_with_display
 from cytellect_api.db import workspaces
+from cytellect_api.regions import drawing
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -17,6 +19,21 @@ from test_api_worker import HEADERS, authenticated
 from test_region_api import tiff_bytes
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.int16, np.uint32, np.int32, np.float32])
+def test_drawing_takes_no_more_memory_than_is_counted_for_it(tmp_path, dtype):
+    """In a container of the Web service it waits until so much is free. The values are those of a public image, spread wide where the type
+    has room for it."""
+    plane = tifffile.imread(PUBLIC / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif").astype(np.uint16)
+    np.save(tmp_path / "plane.npy", (plane >> 8 if dtype is np.uint8 else plane >> 1 if dtype is np.int16 else plane * (1 if dtype is np.uint16 else 70_001.0)).astype(dtype))
+    tracemalloc.start()
+    try:
+        render_preview_with_display({"c": np.load(tmp_path / "plane.npy")}, "c", 0, 100, 1, field_id="f", composite=False)
+        taken = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert taken <= drawing(tmp_path / "plane.npy", plane.shape) <= 2 * taken + 1024**2
 
 
 def pixels(png):
