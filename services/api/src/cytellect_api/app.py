@@ -70,6 +70,7 @@ from .descriptive import register_descriptive_routes
 from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
 from .figure_render import register_figure_render_routes
+from .files import STORAGE_FAULTS
 from .intake import register_intake_routes
 from .nucleus_tables import register_nucleus_table_routes
 from .openapi import register_contract_schemas
@@ -752,6 +753,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             ledger = compartment_ledger(rev["config"], read_json(result_file(store, rev, "measurements.json")),
                                         read_json(result_file(store, rev, "provenance.json")),
                                         None if field_id is None else [field_id])
+        except STORAGE_FAULTS:
+            raise
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         return {"policy": MISSING_POLICY, "fields": ledger}
@@ -822,6 +825,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             alternate = revision(alternate_id, who)
             try:
                 validate_region_revision(store, rev, alternate)
+            except STORAGE_FAULTS:
+                raise
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from None
         with store.transaction() as c:
@@ -1209,6 +1214,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             except (ValueError, KeyError, TypeError, OSError, RecursionError):
                 raise HTTPException(404, "artifact_not_found") from None
             if (not files.has(saved, name)
+            except STORAGE_FAULTS:
+                raise
                     or files.record(saved, name) != {"bytes": artifact.bytes, "sha256": artifact.sha256}):
                 raise HTTPException(404, "artifact_not_found")
             media = allowed.get(name) or {"svg": "image/svg+xml", "pdf": "application/pdf", "png": "image/png"}[name.rsplit(".", 1)[-1]]

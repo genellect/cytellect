@@ -15,6 +15,7 @@ from sqlalchemy import func, select, update
 
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
 from .db import CommitUnanswered, fields, next_position, uid, workspaces
+from .files import STORAGE_FAULTS
 from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
 
 
@@ -182,7 +183,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             draft.keep()
             return result
-        except (CommitUnanswered, HTTPException):
+        except (CommitUnanswered, HTTPException, *STORAGE_FAULTS):
             raise
         except RegionReadError as exc:
             raise HTTPException(422, exc.code) from None

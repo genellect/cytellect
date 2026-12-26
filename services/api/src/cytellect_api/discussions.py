@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from sqlalchemy import select, update
 
 from .db import jobs, result_discussions, workspaces
+from .files import STORAGE_FAULTS
 from .proposals import ProposalServiceError, effective_settings, post_to_service, service_url, while_busy
 
 
@@ -116,6 +117,8 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
             if error.status_code == 404 and error.detail == "artifact_not_found":
                 return DiscussionHistory(current=current)
             raise
+        except STORAGE_FAULTS:
+            raise
         except (FileNotFoundError, ValueError):
             return DiscussionHistory(current=current)
         with store.read() as conn:
@@ -132,6 +135,8 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
                           "state": row["source_state"], "result_dir": row["source_dir"]}
                 if _comparison_identity(_saved_result(store, source)) != identity:
                     continue
+            except STORAGE_FAULTS:
+                raise  # Not the one before it: that would be called the last one.
             except (HTTPException, OSError, ValueError):
                 continue
             return DiscussionHistory(current=current, previous=DiscussionView(job_id=row["job_id"], created=row["created"],

@@ -25,6 +25,7 @@ from .acquisition import read_missing_records
 from .analysis_spec import saved_experiment
 from .channel_assignments import apply_channel_assignments, effective_assignments
 from .db import fields, jobs, revisions, row_order, uid, workspace_selections, workspaces
+from .files import STORAGE_FAULTS
 from .regions import is_region
 from .results import require_result, result_file
 from .storage import read_json
@@ -139,6 +140,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                 provenance_file = (result_file(store, saved, "provenance.json")
                                    if config["recipe"].get("source") == "fiji_nuclear_compartment" else None)
                 provenance = read_json(provenance_file) if provenance_file is not None else None
+            except STORAGE_FAULTS:
+                raise
             except (ValueError, OSError):
                 raise HTTPException(409, "cohort_source_invalid") from None
             if provenance is not None:
