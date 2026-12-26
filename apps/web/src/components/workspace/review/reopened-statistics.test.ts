@@ -83,4 +83,19 @@ describe("an analysis that is opened again", () => {
     await open();
     expect(host.textContent).not.toContain(EARLIER);expect(shown().figure).toBe("saved");
   });
+  it("follows a change of another part that is drawn together with its own save", async () => {
+    // Nothing saved yet: leaving the settings saves them.
+    api.request.mockImplementation(async (path: string) => {if (path === "/v1/workspaces/w/jobs") return [];throw new Error(`not in this API: ${path}`);});
+    const saved: unknown[] = [];
+    const design = (value: string) => ({statistics: {method: {kind: "comparison", test: null, omnibus: null, association: null, x: null, y: null}, metric: "mean", channel_id: "c1", design: value, conditions: ["A", "B"], comparisons: [["A", "B"]]}});
+    const pairing = () => [...host.querySelectorAll("label")].find(value => value.textContent!.startsWith("対応対応なし"))!.querySelector("select")!;
+    const save = {onSaveDraft: async (draft: object) => {saved.push(draft);return {...draft};}};
+    await open(items => items.slice(0, 2), {...save, initialSpec: design("independent")});
+    expect(pairing().value).toBe("independent");
+    await act(async () => {pairing().focus();pairing().blur();});
+    expect(saved).toHaveLength(1);
+    // The screen never drew the specification it saved: the next one it gets is already that of the other part.
+    await open(items => items.slice(0, 2), {...save, initialSpec: design("paired")});
+    expect(pairing().value).toBe("paired");
+  });
 });

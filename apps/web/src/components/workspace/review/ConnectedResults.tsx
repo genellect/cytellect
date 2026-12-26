@@ -229,7 +229,12 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const [history,setHistory]=useState<Saved[]>([]),[historyLoaded,setHistoryLoaded]=useState(false);
   // One entry per saved result, with its latest figure: a setting redrawn on its own is not another saved figure.
   const savedResults=history.filter((entry,index)=>history.findIndex(other=>other.job===entry.job)===index);
-  const receivedSpec=useRef(""),savedDraft=useRef(""),skipOwnSpec=useRef(false);
+  const receivedSpec=useRef(""),savedDraft=useRef("");
+  // What this panel saves itself: the specification it brings is known by being that one. A mark for 「the next one is mine」
+  // would take a later one (an undone answer) for its own when the screen draws both at once, on a slow computer.
+  const ownSpec=useRef<{saving:boolean;saved:unknown}>({saving:false,saved:null});
+  async function saveOwn(draft:Parameters<NonNullable<typeof onSaveDraft>>[0]){ownSpec.current={saving:true,saved:null};let saved:unknown=null;
+    try{saved=await onSaveDraft?.(draft);}finally{ownSpec.current={saving:false,saved};}}
   const [selectedSeries,setSelectedSeries]=useState("");
   const [pointSource,setPointSource]=useState<{job:string;source:FigureSource}|null>(null);
   const [held,setSaved]=useState<Saved|null>(null),[busy,setBusy]=useState(""),[error,setError]=useState("");
@@ -359,7 +364,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!initialSpec)return;const key=JSON.stringify(initialSpec);if(receivedSpec.current===key)return;receivedSpec.current=key;
     // The specification this panel saved itself is not applied again, but its statistics part is the one now received:
     // a later save of something else (the measure asked for, #317 B6) must not read as a changed analysis (DM-04).
-    if(skipOwnSpec.current){skipOwnSpec.current=false;receivedStatistics.current=JSON.stringify(initialSpec.statistics??null);return;}
+    if(ownSpec.current.saving||ownSpec.current.saved===initialSpec){receivedStatistics.current=JSON.stringify(initialSpec.statistics??null);return;}
     const stat=initialSpec.statistics,figure=initialSpec.figure;
     // A saved specification changes for many reasons (settings, measurement policy): only a changed statistics part
     // replaces the analysis, so a measurement or a background setting never brings back an earlier metric (DM-04).
@@ -439,7 +444,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   async function persist(){if(unsupportedAxes)throw new Error("保存した相関案の横軸と縦軸には同じ測定領域を指定してください。解析案を作り直してください。");if(!onSaveDraft)return;const display={...plot(),kind:operation==="association"?"scatter" as const:operation==="comparison"&&figureKind==="distribution"&&!demo?comparisonKind():figureKind};
     const canonicalMetric=metric==="log2_nucleoplasm_over_nucleolus"?"ncl_log2_nucleoplasm_over_nucleoli":metric;
     const value={statistics:{method:{kind:operation==="distribution"?"descriptive":operation,test:operation==="comparison"?(rank?(paired?"wilcoxon":"mann-whitney-u"):(paired?"paired-t":"welch-t")):null,omnibus:operation==="comparison"&&!paired&&conditions.length>=3?(rank?"kruskal-wallis":"welch-anova"):null,association:operation==="association"?(rank?"spearman":"pearson"):null,x:operation==="association"?{metric:xMetric,channel:xChannel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null,y:operation==="association"?{metric:canonicalMetric,channel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null},metric:canonicalMetric,channel_id:channel,design:paired?"paired":"independent",unit_definition:unit,pairing_basis:pairing,conditions,comparisons:contrasts,field_metadata:fields,x_metric:xMetric,x_channel_id:xChannel},figure:{metric:canonicalMetric,channel_id:channel,plot:display,...(compositionBy?{composition_by:compositionBy}:{})}};
-    const key=JSON.stringify(value);if(savedDraft.current===key)return;skipOwnSpec.current=true;try{await onSaveDraft(value);savedDraft.current=key;}catch(cause){skipOwnSpec.current=false;throw cause;}
+    const key=JSON.stringify(value);if(savedDraft.current===key)return;await saveOwn(value);savedDraft.current=key;
   }
 
   /** On a saved result opened again the settings are not saved (they are another calculation's), but a composition chosen
@@ -448,7 +453,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     const draft=initialSpec?.figure,saved=draft as SavedFigureDraft|null|undefined;
     if(demo||!onSaveDraft||compositionBy!=="researcher"||saved?.composition_by==="researcher"&&saved.plot?.presentation?.composition===composition)return;
     const shown=draft?.plot??{...plot(),kind:figureKind},presentation=(shown as {presentation?:Presentation|null}).presentation??plot().presentation;
-    skipOwnSpec.current=true;try{await onSaveDraft({figure:{...draft,plot:{...shown,presentation:{version:"1.0.0",...presentation,composition}},composition_by:"researcher"}});savedDraft.current="";}catch(cause){skipOwnSpec.current=false;throw cause;}
+    await saveOwn({figure:{...draft,plot:{...shown,presentation:{version:"1.0.0",...presentation,composition}},composition_by:"researcher"}});savedDraft.current="";
   }
   async function waitJob(id:string) {
     const started=Date.now();
