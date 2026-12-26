@@ -13,6 +13,7 @@ The definitions and the images that they were tried on: docs/methods.md, "How br
 from __future__ import annotations
 
 import statistics
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, Literal
 
@@ -124,6 +125,22 @@ class BrightnessDecision(RegionModel):
     settings_left: list[SettingLeft]
     # Whether the same number means the same in all images: none of their recorded settings is left.
     comparable: bool
+
+
+def taken_alike(decision: BrightnessDecision) -> dict[str, int]:
+    """The images in classes that were taken with the same settings, the largest class as 0: by ``settings_left``, so that what
+    was corrected for divides nothing, and the comparison of the groups looks at the same settings. A setting that a file does
+    not record says nothing: its image goes to the largest class that it does not contradict."""
+    ways = [{fid: index for index, value in enumerate(own.values) for fid in value.field_ids} for own in decision.settings_left]
+    known = {fid: tuple(way.get(fid) for way in ways) for fid in decision.images}
+    classes = sorted(Counter(known.values()).items(), key=lambda own: (-own[1], [-1 if value is None else value for value in own[0]]))
+    whole = [key for key, _ in classes if None not in key]
+
+    def of(key: tuple[int | None, ...]) -> tuple[int | None, ...]:
+        return key if None not in key else next((other for other in whole if all(a is None or a == b for a, b in zip(key, other, strict=True))), key)
+    held = Counter(of(key) for key in known.values())
+    places = {key: index for index, key in enumerate(sorted(held, key=lambda key: (-held[key], [-1 if value is None else value for value in key])))}
+    return {fid: places[of(key)] for fid, key in known.items()}
 
 
 def settings_of(image_info: Mapping[str, Any], channel_id: str, storage: str | None = None) -> ImageSettings:

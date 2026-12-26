@@ -1,4 +1,4 @@
-"""Positive and negative nuclei by the brightness inside the nucleus (positive-nuclei/1.0.0).
+"""Positive and negative nuclei by their brightness (positive-nuclei/1.0.0 and 1.1.0).
 
 The limit is found for every experiment from all of its nuclei, those of all its groups together, by one rule:
 
@@ -19,6 +19,9 @@ Rule 3 takes the only population for the negative one. Where nearly every nucleu
 wrong, and nothing in the values tells it: the result says that the nuclei do not divide (``divided``), and a control without
 the first antibody, or the shift, sets it right.
 
+1.1.0 (``decide_positive_alike``) is the same rule for each class of images that were taken with the same settings: one limit
+for images of another gain or laser fits none of them. Saved figures keep 1.0.0.
+
 Values are those of the comparison (brightness.py). Every number that the screen draws and that a saved figure needs is in the
 result; ``is_positive`` classifies by the limits that are written there and calculates none. Definitions, and the images that
 the rule was tried on: docs/methods.md, "Positive nuclei 1.0.0".
@@ -29,11 +32,20 @@ import math
 import statistics
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from scipy import ndimage, stats
 
-from .positive_nuclei_contracts import AxisTick, BrightnessAxis, PositiveDecision, PositiveUnit, Source
+from .positive_nuclei_contracts import (
+    AxisTick,
+    BrightnessAxis,
+    PositiveDecision,
+    PositiveDecisionAlike,
+    PositiveUnit,
+    PositiveUnitAlike,
+    Source,
+)
 
 # Nuclei of one kind differ in brightness by about a half: the width, on the scale of the logarithm, that their distribution
 # is smoothed with (times 1.06 / n^(1/5), Scott's rule). The middle of one kind is looked for with twice that width: its top is
@@ -171,18 +183,24 @@ def _borrowed(own: Populations, divided: Sequence[Populations], controls: Sequen
     return (limit, name) if own.middle > limit or limit >= alone[0] else alone
 
 
-def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *, above_background: bool, comparable: bool = True,
-                    control: str | None = None, shift: float = 0.0) -> PositiveDecision:
-    """The limit of every experiment. ``values``: the brightness of its nuclei by experiment (or animal) and group.
+@dataclass(frozen=True)
+class _Found:
+    """What the rule says of one experiment, before the slider."""
+    conditions: list[str]
+    nuclei: Values
+    limit: float
+    source: Source
+    zero: float
+    divided: bool
 
-    ``above_background`` and ``comparable``: ``BrightnessDecision.basis`` and ``.comparable`` (brightness.py); without the second
-    a brightness of one experiment says nothing of another. ``control``: the group without the first antibody. No limit lies
-    below its upper end, and its nuclei are not counted. ``shift``: what the slider says, 0 where it stands at first."""
+
+def _found(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *, above_background: bool, comparable: bool, control: str | None) -> tuple[dict[str, _Found], bool]:
+    """The limit of every experiment, and whether they have one together; nothing where there is no nucleus to judge."""
     kept = {unit: {group: np.asarray(those, dtype=np.float64) for group, those in own.items() if len(those)} for unit, own in values.items()}
     controls = {unit: populations(own[control]) for unit, own in kept.items() if control is not None and control in own}
     held = {unit: there for unit, own in kept.items() if (there := {group: those for group, those in own.items() if group != control})}
     if not held:
-        raise ValueError("positive_nuclei_values_invalid")
+        return {}, False
     nuclei = {unit: np.concatenate(list(own.values())) for unit, own in held.items()}
     seen = {unit: populations(own) for unit, own in nuclei.items()}
     # Groups that never share an experiment (animals of two genotypes) can only be compared by one limit.
@@ -197,20 +215,52 @@ def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]]
         # Populations of the nuclei and not of the days: the middle nuclei of all experiments lie on one side of the limit.
         if whole.limit is not None and len({float(np.median(own)) > whole.limit for own in nuclei.values()}) == 1:
             divided, name = [whole], "all_units"
-    found: dict[str, tuple[float, Source]] = {}
+    found = {}
     for unit, own in seen.items():
         beside = [controls[unit]] if unit in controls else list(controls.values()) if comparable else []
         limit, source = _borrowed(own, divided, beside, comparable, name) if own.limit is None and divided else _alone(own, beside)
-        found[unit] = limit, "all_units" if together and source == "own" else source
-    # Where the brightness is counted from: the background, or without one the darkest nuclei.
-    darkest = {unit: float(np.quantile(every if together else own, DARKEST)) for unit, own in nuclei.items()}
-    zeros = {unit: min(dark, 0.0) if above_background else dark for unit, dark in darkest.items()}
-    limits = {unit: _written(zeros[unit] + (limit - zeros[unit]) * 2 ** shift, zeros[unit]) for unit, (limit, _) in found.items()}
-    axis, place = _axis(nuclei, [limit for limit, _ in found.values()])  # it stays where it is while the slider moves
-    units = [PositiveUnit(unit=unit, conditions=list(held[unit]), nuclei=own.size, positive=int((own > limits[unit]).sum()), limit=limits[unit], found=found[unit][0], zero=zeros[unit],
-                          found_from=found[unit][1], divided=seen[unit].limit is not None, counts=np.histogram(own, axis.edges)[0].tolist(),
-                          limit_at=place(limits[unit])) for unit, own in nuclei.items()]
-    return PositiveDecision(shift=shift, one_limit=together, units=units, axis=axis)
+        # Where the brightness is counted from: the background, or without one the darkest nuclei.
+        dark = float(np.quantile(every if together else nuclei[unit], DARKEST))
+        found[unit] = _Found(list(held[unit]), nuclei[unit], limit, "all_units" if together and source == "own" else source,
+                             min(dark, 0.0) if above_background else dark, own.limit is not None)
+    return found, together
+
+
+def _shown(name: str, own: _Found, shift: float, axis: BrightnessAxis, place: Callable[[float], float]) -> dict[str, Any]:
+    """One experiment as the result writes it, with the slider at ``shift``."""
+    limit = _written(own.zero + (own.limit - own.zero) * 2 ** shift, own.zero)
+    return {"unit": name, "conditions": own.conditions, "nuclei": own.nuclei.size, "positive": int((own.nuclei > limit).sum()), "limit": limit, "found": own.limit,
+            "zero": own.zero, "found_from": own.source, "divided": own.divided, "counts": np.histogram(own.nuclei, axis.edges)[0].tolist(), "limit_at": place(limit)}
+
+
+def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *, above_background: bool, comparable: bool = True,
+                    control: str | None = None, shift: float = 0.0) -> PositiveDecision:
+    """The limit of every experiment (1.0.0). ``values``: the brightness of its nuclei by experiment (or animal) and group.
+
+    ``above_background`` and ``comparable``: ``BrightnessDecision.basis`` and ``.comparable`` (brightness.py); without the second
+    a brightness of one experiment says nothing of another. ``control``: the group without the first antibody. No limit lies
+    below its upper end, and its nuclei are not counted. ``shift``: what the slider says, 0 where it stands at first."""
+    found, together = _found(values, above_background=above_background, comparable=comparable, control=control)
+    if not found:
+        raise ValueError("positive_nuclei_values_invalid")
+    axis, place = _axis({unit: own.nuclei for unit, own in found.items()}, [own.limit for own in found.values()])  # it stays where it is while the slider moves
+    return PositiveDecision(shift=shift, one_limit=together, units=[PositiveUnit(**_shown(unit, own, shift, axis, place)) for unit, own in found.items()], axis=axis)
+
+
+def decide_positive_alike(values: Mapping[int, Mapping[str, Mapping[str, Sequence[float] | Values]]], *, above_background: bool,
+                          control: str | None = None, shift: float = 0.0) -> PositiveDecisionAlike:
+    """The limit of every experiment for each class of settings that its images were taken with (1.1.0).
+
+    ``values``: the brightness by class (brightness.taken_alike), experiment and group. Every class is judged by the rule of 1.0.0
+    as if there were no other: a brightness means the same in all of its images, and nothing in those of another class. With one
+    class the limits are those of 1.0.0."""
+    classes = {settings: _found(those, above_background=above_background, comparable=True, control=control) for settings, those in sorted(values.items())}
+    found = {(settings, unit): own for settings, (units, _) in classes.items() for unit, own in units.items()}
+    if not found:
+        raise ValueError("positive_nuclei_values_invalid")
+    axis, place = _axis({f"{settings} {unit}": own.nuclei for (settings, unit), own in found.items()}, [own.limit for own in found.values()])
+    return PositiveDecisionAlike(shift=shift, one_limit=any(together for _, together in classes.values()), axis=axis,
+                                 units=[PositiveUnitAlike(settings=settings, **_shown(unit, own, shift, axis, place)) for (settings, unit), own in found.items()])
 
 
 def _written(value: float, zero: float) -> float:

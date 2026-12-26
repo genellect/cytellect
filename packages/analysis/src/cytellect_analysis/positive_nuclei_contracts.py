@@ -12,6 +12,7 @@ from .contracts import StrictModel
 from .regions import Id, RegionModel
 
 VERSION: Literal["positive-nuclei/1.0.0"] = "positive-nuclei/1.0.0"
+VERSION_ALIKE: Literal["positive-nuclei/1.1.0"] = "positive-nuclei/1.1.0"
 Source = Literal["own", "other_units", "all_units", "control", "negatives"]
 # How far the slider goes: a limit 1,000 times lower or higher than the one that was found.
 Shift = Annotated[FiniteFloat, Field(ge=-10, le=10)]
@@ -61,6 +62,12 @@ class BrightnessAxis(RegionModel):
     ticks: list[AxisTick]
 
 
+class PositiveUnitAlike(PositiveUnit):
+    """The limit of the images of one experiment or animal that were taken with the same settings."""
+    # The class of settings (brightness.taken_alike): 0 is the one that most images have.
+    settings: Annotated[int, Field(ge=0)]
+
+
 class PositiveDecision(RegionModel):
     version: Literal["positive-nuclei/1.0.0"] = VERSION
     shift: FiniteFloat
@@ -68,3 +75,10 @@ class PositiveDecision(RegionModel):
     one_limit: bool
     units: Annotated[list[PositiveUnit], Field(min_length=1)]
     axis: BrightnessAxis
+
+
+class PositiveDecisionAlike(PositiveDecision):
+    """Of positive-nuclei/1.1.0: an experiment has a limit for each class of settings that its images were taken with."""
+    version: Literal["positive-nuclei/1.1.0"] = VERSION_ALIKE  # type: ignore[assignment]
+    # "one_limit": within a class.
+    units: Annotated[list[PositiveUnitAlike], Field(min_length=1)]  # type: ignore[assignment]
