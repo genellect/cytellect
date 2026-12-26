@@ -9,6 +9,7 @@ written over.
 import contextlib
 import re
 import secrets
+import time
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Literal
@@ -104,7 +105,8 @@ def _asked(broken: type[StorageError] = StorageError) -> Iterator[None]:
         yield
     except ClientError as error:
         code = str(error.response.get("Error", {}).get("Code", ""))
-        if code in ("PreconditionFailed", "412"):
+        # Where objects are kept from being changed for a time, that is looked at first (contracts.md, section 5.1).
+        if code in ("PreconditionFailed", "412", "ObjectLockedByBucketPolicy"):
             raise ObjectExists("stored_file_exists") from None
         if code in ("NoSuchKey", "404"):  # Without a text where the storage was only asked for the head. Not NoSuchBucket.
             raise FileNotFoundError("stored_file_missing") from None
@@ -137,8 +139,16 @@ class Objects:
     def put(self, key: str, data: bytes | Path, *, content_type: str = "application/octet-stream", disposition: str | None = None) -> None:
         """Write an object, from memory or from a file, which is read as it is sent. ObjectExists where the name is taken."""
         more = {} if disposition is None else {"ContentDisposition": disposition}
-        with (data.open("rb") if isinstance(data, Path) else contextlib.nullcontext(data)) as body, _asked():
-            self._client.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, IfNoneMatch="*", **more)
+        for last in (False, True):
+            try:
+                with (data.open("rb") if isinstance(data, Path) else contextlib.nullcontext(data)) as body, _asked():
+                    self._client.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=content_type, IfNoneMatch="*", **more)
+                return
+            except StorageError as refused:
+                # One name can be written once a second. This one was, a moment ago: by the same request, whose answer was lost.
+                if last or str(refused) != "TooManyRequests":
+                    raise
+            time.sleep(1)
 
     def stream(self, key: str) -> Generator[bytes, None, None]:
         """An object in pieces of 1 MiB, asked for when the first is taken. FileNotFoundError where there is none."""
