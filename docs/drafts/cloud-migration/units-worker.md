@@ -279,7 +279,7 @@ class Objects:                                            # boto3 は作る時�
 **いまの動き** 作業のフォルダー（`runs/<試行>/output`）を、そのまま結果にする（`worker/supervision.py` の `execute`）。2048 × 2048 画素、3 チャンネルの公開画像では、1 枚あたり、元画像 25 MB、配列 25 MB、解析の結果 74 MB になる。
 
 **変えるもの**
-- 新規 `api/cloud/outputs.py`、`api/cloud/links.py`（新しい窓口）。変更 `api/cloud/files.py`（`draft`、`publish_run`、`delete_workspace`、`send`、`link`、`expired`）、`api/cloud/cache.py`（`take`、`forget`）、`api/files.py`（`expired`、`STORAGE_FAULTS`）、`api/app.py` の `job_file`、`api/figure_render.py`、`api/views.py`（`FileLink`）、`web/lib/api.ts`（`.zip` の保存と、断られた理由。文は W09-2 が書いた）、`docs/security.md`（書き出しの期限）。
+- 新規 `api/cloud/outputs.py`、`api/cloud/links.py`（新しい窓口）。変更 `api/cloud/files.py`（`draft`、`publish_run`、`delete_workspace`、`send`、`link`、`expired`）、`api/cloud/cache.py`（`take`、`forget`）、`api/files.py`（`expired`、`STORAGE_FAULTS`）、`api/app.py` の `job_file`、`api/figure_render.py`、`api/regions.py`（RGB の元画像も、`taking` の中で描く）、`api/views.py`（`FileLink`）、`web/lib/api.ts`（`.zip` の保存と、断られた理由。文は W09-2 が書いた）、`docs/security.md`（書き出しの期限）。
 - 画像と表を登録する 3 か所（`api/regions.py`、`api/region_ome.py`、`api/app.py`）は、`draft.publish()` が返した `storage` を、行に入れる（`local` では `null`）。
 - 新規 `tests/test_cloud_outputs.py`、`tests/test_cloud_publish.py`。変更 `tests/conftest.py`、`tests/web_service.py`（結果を保管先に置いた Web サービス `Service`）、`tests/test_files.py`。
 

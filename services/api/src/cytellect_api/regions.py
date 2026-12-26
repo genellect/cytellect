@@ -156,6 +156,20 @@ def drawing(path, shape):
     return pixels * (13 if path.stat().st_size < 3 * pixels else 32) + 1024**2
 
 
+def drawing_colours(series):
+    """How many bytes of memory drawing_original() takes at most (tests/test_region_original_preview.py measures it): a file in tiles is
+    there as it was read, unpacked and put together at the same time."""
+    return 4 * math.prod(series.shape) + 1024**2
+
+
+def drawing_original(series):
+    """The pixels of an RGB original as they are, as (rows, columns, colours), and their PNG."""
+    rgb = np.moveaxis(read_pixels(series), series.axes.index("S"), -1)
+    output = io.BytesIO()
+    Image.fromarray(rgb).save(output, format="PNG")
+    return rgb.shape, output.getvalue()
+
+
 def outlines(store, path):
     """The outlines of a saved label image. How much memory they take depends on how long they are, which nobody knows before."""
     with store.files.taking(None):
@@ -371,16 +385,15 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                         # Premultiplied/unspecified alpha cannot be represented as
                         # unchanged straight-alpha PNG samples without guessing.
                         raise HTTPException(422, "unsupported_original_rgb_alpha")
-                    rgb = np.moveaxis(read_pixels(series), series.axes.index("S"), -1)
-                    output = io.BytesIO()
-                    Image.fromarray(rgb).save(output, format="PNG")
+                    with store.files.taking(drawing_colours(series)):
+                        shape, png = drawing_original(series)
                     original_display = OriginalRgbPreviewMetadata(
                         field_id=fid, requested_channel=channel_id,
                         source_axes="YXS" if series.axes == "YXS" else "SYX", source_shape=series.shape,
-                        rendered_shape=rgb.shape, color_mode="RGBA" if rgb.shape[2] == 4 else "RGB",
-                        alpha_preserved=rgb.shape[2] == 4, source_file_sha256=recorded.sha256,
+                        rendered_shape=shape, color_mode="RGBA" if shape[2] == 4 else "RGB",
+                        alpha_preserved=shape[2] == 4, source_file_sha256=recorded.sha256,
                     )
-                    return Response(output.getvalue(), media_type="image/png", headers={
+                    return Response(png, media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
         path = store.files.field(f["workspace_id"], fid, f"channel-{channel_id}.npy")

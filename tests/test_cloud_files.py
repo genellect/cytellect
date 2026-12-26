@@ -611,6 +611,43 @@ def test_a_workspace_is_opened_within_the_limits_and_shows_the_pictures_of_a_pc(
     assert files._cache._size <= most and files._cache._memory == files._cache._coming == 0
 
 
+def test_the_pictures_of_rgb_originals_wait_for_memory_as_well(tmp_path, storage, monkeypatch):
+    """They are drawn from the file itself, and nothing of them is kept. There is memory for two of them at a time."""
+    client, app, _ = authenticated(tmp_path / "pc")
+    client.headers.update(HEADERS)
+    wid, stream = client.post("/v1/workspaces", json={"title": "images"}).json()["id"], io.BytesIO()
+    rgb = np.stack([(plane >> 4).clip(0, 255).astype(np.uint8) for plane in (*PLANES, PLANES[0])], -1)
+    tifffile.imwrite(stream, rgb, photometric="rgb")
+    colours = {"input_mode": "display-rgb", "channels": [{"channel_id": "c1", "label": "c1", "identity_confirmed": True}]}
+    images = [client.post(f"/v1/workspaces/{wid}/region-fields", data={"specification": json.dumps(colours)},
+                          files={"ch0": ("rgb.tif", stream.getvalue(), "image/tiff")}).json()["id"] for _ in range(8)]
+    moved(app.state.store, tmp_path / "service", storage).engine.dispose()
+    one, draw, taken = 4 * rgb.size + 1024**2, regions.drawing_original, []
+    monkeypatch.setattr(cache, "AT_ONCE", 2 * one)
+    service = create_app(Settings(tmp_path / "service", app_origin="https://app.example", runtime="cloud", environment="staging", code_revision="0" * 40,
+                                  **storage.settings))
+    reader = TestClient(service, base_url="https://app.example", cookies={service.state.settings.cookie_name: client.cookies["cytellect_dev"]})
+    counts, drawn_now = service.state.store.files._cache, []
+
+    def drawing(series):
+        drawn_now.append(series)
+        try:
+            taken.append((len(drawn_now), counts._memory))
+            time.sleep(0.01)
+            return draw(series)
+        finally:
+            drawn_now.pop()
+
+    monkeypatch.setattr(regions, "drawing_original", drawing)
+    with ThreadPoolExecutor(8) as threads:
+        answers = list(threads.map(lambda image: reader.get(f"/v1/region-fields/{image}/preview", params={"channel_id": "c1"}), images))
+    monkeypatch.setattr(regions, "drawing_original", draw)
+    for image, answer in zip(images, answers, strict=True):
+        assert (answer.status_code, answer.content) == (200, client.get(f"/v1/region-fields/{image}/preview", params={"channel_id": "c1"}).content)
+    assert len(taken) == 8 and all(at_once <= 2 and at_once * one <= memory <= 2 * one for at_once, memory in taken)
+    assert counts._memory == 0
+
+
 def test_the_outlines_of_one_image_are_made_at_a_time(web, monkeypatch):
     """How much memory they take depends on how long they are."""
     together, most = set(), []

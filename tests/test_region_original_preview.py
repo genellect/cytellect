@@ -2,6 +2,8 @@
 import hashlib
 import io
 import json
+import tracemalloc
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,10 +13,42 @@ from cytellect_analysis.display_contracts import (
     OriginalRgbPreviewMetadata,
     RegionPreviewDisplayMetadata,
 )
+from cytellect_analysis.images import open_tiff, read_pixels
 from cytellect_api.db import workspaces
+from cytellect_api.regions import drawing_colours, drawing_original
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_api_worker import HEADERS, authenticated
+
+PLANE = Path(__file__).resolve().parents[1] / "fixtures/public/nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif"
+
+
+@pytest.mark.parametrize("colours", [3, 4])
+@pytest.mark.parametrize("form", ["strips", "tiles", "planes"])
+def test_drawing_an_original_takes_no_more_memory_than_is_counted_for_it(tmp_path, colours, form):
+    """In a container of the Web service it waits until so much is free. The values are those of a public image, shifted for each colour."""
+    grey = (tifffile.imread(PLANE) >> 4).clip(0, 255).astype(np.uint8)
+    rgb = np.stack([np.roll(grey, 97 * colour, 1) for colour in range(colours)], -1)
+    options = {"strips": {}, "tiles": {"tile": (128, 128), "compression": "zlib"}, "planes": {"planarconfig": "separate"}}[form]
+    tifffile.imwrite(tmp_path / "rgb.tif", np.moveaxis(rgb, -1, 0) if form == "planes" else rgb, photometric="rgb",
+                     extrasamples=[2] * (colours - 3), **options)
+
+    def taken(calculate):
+        tracemalloc.start()
+        try:
+            return calculate(), tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    with open_tiff(tmp_path / "rgb.tif") as tif:
+        series = tif.series[0]
+        reading = taken(lambda: read_pixels(series).shape)[1]
+        (shape, png), all_of_it = taken(lambda: drawing_original(series))
+        counted = drawing_colours(series)
+    assert shape == rgb.shape and np.array_equal(np.asarray(Image.open(io.BytesIO(png))), rgb)
+    # Pillow has its own copy, of four bytes for each pixel, which Python does not count.
+    most = max(reading, all_of_it, rgb.nbytes + 4 * grey.size)
+    assert most <= counted <= 3 * most + 1024**2
 
 
 def upload_rgb(client, *, planar=False, alpha=False):
