@@ -5,7 +5,6 @@ import argparse
 import json
 import math
 import re
-import shutil
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -51,6 +50,7 @@ from .region_measurement_v2 import measure_regions_versioned
 from .regions import SATURATION_RULE, SaturationRecord, _array_hash
 from .roi import write_rois
 from .saturation import Limit, saturated_pixels, saved_limits
+from .steps import copy_file, copy_stream
 
 FORMAT = "cytellect-region-reproducibility/1"
 METHODS_VERSION = "1.1.0"
@@ -666,7 +666,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             raise ValueError("region_bundle_mask_pixels_mismatch")
         folder = _safe_path(content, f"masks/{fid}")
         folder.mkdir(parents=True)
-        shutil.copyfile(source, folder / "labels.npy")
+        copy_file(source, folder / "labels.npy")
         _write_label_tiff(folder / "labels.tif", labels)
         write_rois(labels, folder / "regions-rois.zip")
         for cid, where in _saturated_planes(fid, report, config, dependencies, outline_files or {}).items():
@@ -690,7 +690,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             if source.stat().st_size != expected[name]["bytes"] or sha256(source) != expected[name]["sha256"]:
                 raise ValueError("region_raw_input_mismatch")
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+            copy_file(source, target)
             raw_manifest.append({"path": f"raw/{name}", "sha256": expected[name]["sha256"]})
     for index, calculated in enumerate(descriptions):
         folder = content / "statistics" / str(index)
@@ -739,7 +739,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             entry.external_attr = 0o600 << 16
             with path.open("rb") as source_stream, archive.open(
                     entry, "w", force_zip64=path.stat().st_size > ZIP_WITHOUT_LARGE_FILES) as archive_target:
-                shutil.copyfileobj(source_stream, archive_target, length=1024 * 1024)
+                copy_stream(source_stream, archive_target)
     return archive_path
 
 

@@ -1,9 +1,19 @@
 """Every long calculation says that it goes on: after each step of it, not after its end."""
+import zipfile
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from cytellect_analysis import cellpose_engine, engine, field_bands, measurement, nuclear_parts, steps
+from cytellect_analysis import (
+    cellpose_engine,
+    engine,
+    field_bands,
+    images,
+    measurement,
+    nuclear_parts,
+    roi,
+    steps,
+)
 from cytellect_analysis.measurement import region_values
 from cytellect_api.storage import read_json
 from cytellect_worker import child
@@ -78,6 +88,23 @@ def test_every_run_of_the_engine_is_a_step(tmp_path, monkeypatch, session):
     monkeypatch.setattr(engine, "_session", Session() if session else None)
     engine._execute_bridge(tmp_path, tmp_path, tmp_path, tmp_path)
     assert ran == ["session" if session else "run"] and len(given) == 1
+
+
+def test_every_piece_of_a_file_is_a_step(tmp_path, monkeypatch):
+    """An export of 45 GB of images takes an hour for its ZIP alone, on a quick computer."""
+    file = tmp_path / "ome.tif"
+    file.write_bytes(np.random.default_rng(0).bytes(3 * steps.PIECE_BYTES + 5))
+    given = counted(monkeypatch, images)
+    images.sha256(file)
+    assert len(given) == 4
+    given = counted(monkeypatch, steps)
+    steps.copy_file(file, tmp_path / "copy.tif")
+    with zipfile.ZipFile(tmp_path / "all.zip", "w") as archive, archive.open("ome.tif", "w") as target, file.open("rb") as source:
+        steps.copy_stream(source, target)
+    assert len(given) == 8 and (tmp_path / "copy.tif").read_bytes() == zipfile.ZipFile(tmp_path / "all.zip").read("ome.tif") == file.read_bytes()
+    given = counted(monkeypatch, roi)
+    roi.write_rois(np.eye(9, dtype=np.uint32), tmp_path / "rois.zip")
+    assert len(given) == 9
 
 
 def test_parts_and_tiles_are_steps(tmp_path, monkeypatch):

@@ -8,7 +8,7 @@ import numpy as np
 import psutil
 import pytest
 import tifffile
-from cytellect_analysis import engine, field_bands, nuclear_parts
+from cytellect_analysis import engine, field_bands, nuclear_parts, steps
 from cytellect_analysis.compartment_engine import detect_compartments
 from cytellect_analysis.masks import apply_compartment_edit, apply_label_edit
 from cytellect_analysis.ncl_objects import NclObjectDetector, detect_ncl_objects
@@ -356,6 +356,15 @@ def test_an_imported_image_of_any_type_is_exported_and_replayed(tmp_path, monkey
     np.testing.assert_array_equal(tifffile.imread(in_bands / "bundle/masks/f1/labels.tif"),
                                   tifffile.imread(output / "bundle/masks/f1/labels.tif"))
     assert (in_bands / "bundle/regions.csv").read_bytes() == (output / "bundle/regions.csv").read_bytes()
+    # A long export says that it goes on: at every piece of what it copies, and again of what it puts into the ZIP.
+    given, piece = [], 1000
+    monkeypatch.setattr(steps, "PIECE_BYTES", piece)
+    monkeypatch.setattr(steps, "step_done", lambda: given.append(1))
+    in_steps = store.safe_path("export-in-steps")
+    regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, in_steps)
+    sizes = {path.relative_to(in_steps / "bundle").as_posix(): path.stat().st_size for path in (in_steps / "bundle").rglob("*") if path.is_file()}
+    assert len(given) >= (sum(sizes.values()) + sizes["raw/f1/ome.tif"] + sizes["masks/f1/labels.npy"]) // piece > 1000
+    assert (in_steps / "analysis.zip").read_bytes()[:4] == (output / "analysis.zip").read_bytes()[:4] == b"PK\x03\x04"
     changed = shutil.copytree(output / "bundle/raw", tmp_path / "originals")
     tifffile.imwrite(changed / "f1/ome.tif", planes + 1)
     with pytest.raises(ValueError, match="region_replay_input_mismatch"):

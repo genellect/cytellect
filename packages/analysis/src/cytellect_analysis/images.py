@@ -21,6 +21,7 @@ from .plane_pictures import (
     means_of_squares,
     reduction,
 )
+from .steps import step_done
 
 MAX_SIDE = 4096
 # Far beyond what is written for one field: the pages of a file with those nested in them, their tags, and the bytes of the
@@ -232,6 +233,7 @@ def sha256(path: Path) -> str:
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(chunk)
+            step_done()
     return h.hexdigest()
 
 def read_tiff(path: Path, *, legacy=False, channel_indices=None, every_channel=False, max_channels=3) -> np.ndarray:
