@@ -73,7 +73,8 @@ const decode = (text: string) => new TextDecoder().decode(Uint8Array.from(atob(t
 function nextPath(value: string | null, origin: string): string {
   if (!value || value.length > 1000 || !URL.canParse(value, origin)) return "/";
   const to = new URL(value, origin);
-  if (to.origin !== origin) return "/";
+  // Measured as it goes into the cookie: a character can take nine there.
+  if (to.origin !== origin || to.search.length > 1000) return "/";
   // Begun beside a screen whose session had ended: the page there closes its tab.
   if (to.pathname + to.search === "/login/?done") return "/login/?done";
   if (to.pathname === "/workspace/") return `/workspace/${to.search}`;
@@ -127,13 +128,19 @@ const go = (location: string, cookies: string[]) =>
 const backToLogin = (next: string, what: Record<string, string>, cookies: string[] = []) =>
   go(`/login/?${new URLSearchParams({ next })}#${new URLSearchParams(what)}`, cookies);
 
+/** Sign-ins under way that a browser keeps beside a new one. */
+const ATTEMPTS = 4;
+/** The rest of them go: a browser sends its oldest cookies first. */
+const outdated = (request: Request) =>
+  [...(request.headers.get("cookie") ?? "").matchAll(/(?:^|; *)__Host-cytellect-google-([\w-]{43})=/g)].slice(0, -ATTEMPTS).map(([, state]) => attemptCookie(state, "", 0));
+
 /** Sends the browser to Google. */
-async function toGoogle(url: URL, relay: Relay): Promise<Response> {
+async function toGoogle(url: URL, request: Request, relay: Relay): Promise<Response> {
   const next = nextPath(url.searchParams.get("next"), url.origin);
   const begun = await relay.googleStart().catch(() => ({ failed: "account_cloud_unavailable" }));
   if ("failed" in begun) return backToLogin(next, { failed: begun.failed });
   const { state, nonce, verifier } = begun.attempt;
-  return go(begun.address, [attemptCookie(state, `${nonce}.${verifier}.${encode(next)}`, 600)]);
+  return go(begun.address, [...outdated(request), attemptCookie(state, `${nonce}.${verifier}.${encode(next)}`, 600)]);
 }
 
 /**
@@ -167,7 +174,7 @@ async function fromGoogle(url: URL, request: Request, relay: Relay, ctx: Context
 
 /** The sign-in, which the relay answers. The cookie changes only as written here; while the relay does not answer, it stays. */
 async function signIn(name: SignIn, request: Request, url: URL, relay: Relay, ctx: Context): Promise<Response> {
-  if (name === "google/start") return toGoogle(url, relay);
+  if (name === "google/start") return toGoogle(url, request, relay);
   if (name === "google/callback") return fromGoogle(url, request, relay, ctx);
   const value = session(request);
   if (name === "me") {

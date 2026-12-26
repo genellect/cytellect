@@ -1258,7 +1258,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **仕様**
 - 表 `user_identities (provider TEXT CHECK (provider = 'google'), subject TEXT, user_id TEXT REFERENCES users (id), created_at INTEGER, PRIMARY KEY (provider, subject), UNIQUE (provider, user_id))`。人を見分けるのは、Google の `sub` だけ。メールアドレスでは見分けない（[Google の説明](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)）。
-- 流れ：`GET /v1/auth/web/google/start?next=` が、`state`、`nonce`、PKCE（戻りの `code` を横取りされても使えなくするしくみ。S256）を作り、10 分の Cookie `__Host-cytellect-google-<state>`（`HttpOnly`、`SameSite=Lax`。2 つのタブで始めても、どちらも入れる）に入れて、Google へ移す。求める範囲は `openid email` だけ。共用の PC で前の人のまま入らないように、いつもアカウントを選ばせる（`prompt=select_account`）。`GET /v1/auth/web/google/callback` は、`state` を比べ、`code` を中継サービスへ渡す。中継サービスが Google とトークンを交換し、署名（Google の公開鍵、RS256）、`iss`、`aud`、`exp`、`nonce` を確かめる。
+- 流れ：`GET /v1/auth/web/google/start?next=` が、`state`、`nonce`、PKCE（戻りの `code` を横取りされても使えなくするしくみ。S256）を作り、10 分の Cookie `__Host-cytellect-google-<state>`（`HttpOnly`、`SameSite=Lax`。2 つのタブで始めても、どちらも入れる。新しいものから 5 つまで残す）に入れて、Google へ移す。求める範囲は `openid email` だけ。共用の PC で前の人のまま入らないように、いつもアカウントを選ばせる（`prompt=select_account`）。`GET /v1/auth/web/google/callback` は、`state` を比べ、`code` を中継サービスへ渡す。中継サービスが Google とトークンを交換し、署名（Google の公開鍵、RS256）、`iss`、`aud`、`exp`、`nonce` を確かめる。
 - 戻りの答えは、転送ではなく、200 の小さなページで Cookie を書き、そのページから `next` へ移る。Google から続く転送では、`SameSite=Strict` の Cookie が次の依頼に付かないため。入れなかった時の戻り方は [W09-1](#w09-1-ログイン最初の画面アカウント)。
 - ログインすると、同じブラウザーの前のログイン状態を終わらせる（中継サービスの `end(hash)`）。Google からの戻りには `Strict` の Cookie が付かないため、ログイン状態のハッシュを、`Lax` の Cookie `__Host-cytellect-here` に置く。ハッシュでは、だれも入れない。やめた時と入れなかった時は、前のログイン状態を残す。
 - `next` は、画面の住所（`/workspace/` と `/account/`、その問い合わせ文字列、`/login/?done`）だけを受ける。ほかは `/` にする。

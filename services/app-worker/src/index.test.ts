@@ -510,7 +510,7 @@ describe("the sign-in", () => {
     for (const [asked, next] of [["", "/"], ["?next=%2Fworkspace%2F%3Fid%3D1%26a%3D%E6%A0%B8", "/workspace/?id=1&a=%E6%A0%B8"],
       ["?next=%2Faccount%2F%3Fnext%3D%252Fworkspace%252F", "/account/?next=%2Fworkspace%2F"], ["?next=%2Flogin%2F%3Fdone", "/login/?done"],
       ...["https://evil.example", "https://evil.example/workspace/", "//evil.example", "//evil.example/workspace/", "/\\evil.example", "/\t/evil.example/workspace/", "/a b", "/login/", "/login/?done&next=x", "/workspace/more", "/v1/auth/web/google/start",
-        "http://[", "javascript:alert(1)", `/workspace/?${"a".repeat(1000)}`].map((other) => [`?next=${encodeURIComponent(other)}`, "/"])]) {
+        "http://[", "javascript:alert(1)", `/workspace/?${"a".repeat(1000)}`, `/workspace/?${"核".repeat(300)}`].map((other) => [`?next=${encodeURIComponent(other)}`, "/"])]) {
       const answer = await t.ask(`/v1/auth/web/google/start${asked}`);
       expect([asked, answer.status, answer.headers.get("location"), answer.headers.getSetCookie()]).toEqual([asked, 302, AT_GOOGLE, [attempt(underWay(next))]]);
       expect(answer.headers.get("cache-control")).toBe("no-store");
@@ -519,6 +519,14 @@ describe("the sign-in", () => {
       const closed = await (await entry({ relay: { googleStart } })).ask("/v1/auth/web/google/start?next=%2Faccount%2F");
       expect([closed.status, closed.headers.get("location")]).toEqual([302, "/login/?next=%2Faccount%2F#failed=account_cloud_unavailable"]);
     }
+  });
+
+  it("keeps the newest few sign-ins under way, however many were begun", async () => {
+    const t = await entry(), states = Array.from({ length: 9 }, (_, n) => String(n).repeat(43));
+    const start = (given: string[]) => t.ask("/v1/auth/web/google/start", { headers: { cookie: ["other=1", ...given.map((state) => `__Host-cytellect-google-${state}=${underWay()}`)].join("; ") } });
+    // A browser sends the oldest first.
+    expect((await start(states)).headers.getSetCookie()).toEqual([...states.slice(0, 5).map((state) => attempt("", 0, state)), attempt(underWay())]);
+    expect((await start(states.slice(5))).headers.getSetCookie()).toEqual([attempt(underWay())]);
   });
 
   it("signs in the browser that began, with a page that leads on", async () => {
