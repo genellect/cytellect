@@ -36,7 +36,7 @@
 
 ## 2. 設定（環境変数）
 
-`cloud` のときに必須の値がなければ、起動を失敗させる（コード `cloud_setting_missing` と変数の名前だけを出し、値は出さない）。値のうち、金額、住所、アカウント、プロジェクトの名前は公開しない（[計画 §3](plan.md#3-公開しない値)）。
+`cloud` のときに必須の値がなければ、起動を失敗させる（コード `cloud_setting_missing` と変数の名前だけを出し、値は出さない）。`CYTELLECT_ENVIRONMENT` は Web サービスだけが持つ。これがあるのに `CYTELLECT_RUNTIME` が `cloud` でなければ、API も `cytellect cloud` のコマンドも始めない。値のうち、金額、住所、アカウント、プロジェクトの名前は公開しない（[計画 §3](plan.md#3-公開しない値)）。
 
 ### 2.1 API、解析の台、夜間の処理
 
@@ -45,7 +45,7 @@
 | `CYTELLECT_RUNTIME` | API、台 | `local` | 実行の形 |
 | `CYTELLECT_FAST_PATHS` | API、台 | 空 | 新しい計算の道すじ（§1）。クラウドは `measurement,engine-start,corrections` |
 | `CYTELLECT_ENVIRONMENT` | API、台、入口 | — | `staging` か `production`。オブジェクト、票、身元の書類の宛先に含める |
-| `CYTELLECT_APP_ORIGIN` | API | — | 既存。画面の住所（`https://` で始まる）。送り元の確認に使う |
+| `CYTELLECT_APP_ORIGIN` | API | — | 既存。画面の住所。ブラウザーが送る形で書く（`https://` で始まり、小文字で、`:443` を付けない）。送り元の確認に使う |
 | `CYTELLECT_CODE_REVISION` | API、台 | — | 既存。40 桁の Git のコミット。イメージを作る時に入れる。版（§10）に使う |
 | `CYTELLECT_DATABASE_URL` | API | — | `postgresql+psycopg://…`。取引ごとの中継（プーラー）の住所 |
 | `CYTELLECT_DATABASE_DIRECT_URL` | 移行、夜間の書き出し | — | 中継を通さない住所。API には渡さない |
@@ -60,7 +60,7 @@
 | `CYTELLECT_CPU_CONTAINERS` / `CYTELLECT_GPU_CONTAINERS` | API、台を置く時 | `9` / `4` | 同時に動かす台の上限。GPU が `0` なら、GPU を使う検出を受け付けない |
 | `CYTELLECT_BUDGET_USD` | API | — | 用途ごとの月の枠（JSON：`{"production": …}`）。値は別紙 |
 | `CYTELLECT_LAB_LIMITS` | API | — | 段階 4 から。研究室ごとの枠の既定の値（JSON：`images_per_month`、`storage_bytes`、`concurrent_jobs`）。値は別紙 |
-| `CYTELLECT_WORKSPACE_RETENTION_MODE` | API | `ttl` | 既存。`production` では `manual`（消すまで残す）だけを受け付ける。`staging` では `ttl` だけ（§1.1） |
+| `CYTELLECT_WORKSPACE_RETENTION_MODE` | API、移行 | `ttl` | 既存。`production` では `manual`（消すまで残す）だけを受け付ける。`staging` では `ttl` だけ（§1.1）。移行が同じ値を DB に記録する（§3.3） |
 | `CYTELLECT_RETENTION_SECONDS` | API | `86400` | 既存。`ttl` の時に、最後に使ってから消すまでの秒数。`staging` では `2592000`（30 日） |
 | `CYTELLECT_TRASH_DAYS` | API、夜間 | `14` | 消した解析を戻せる日数。14 より小さい値は断る |
 | `CYTELLECT_BACKUP_BUCKET` | 夜間 | — | バックアップの置き場所。API と台には渡さない |
@@ -91,7 +91,7 @@
 | `LAB_PROPOSAL_USD_MONTH`、`LAB_HOURLY_REQUESTS` | 中継サービス | 研究室ごとの AI の月の枠（値は別紙）と、1 時間の回数（空なら 240） |
 | `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | 段階 4 から（W17、W29） |
 
-金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
+金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、`CYTELLECT_IDENTITY_KEYS` は W06-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
 
 ## 3. DB
 
@@ -126,7 +126,8 @@
 ### 3.3 移行
 
 - 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（`0017` は取り込みが使い、2026-12-25 に、後の番号を 1 つずつずらした）。
-- `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は起動時に版を比べ、DB が古ければ `/v1/ready` を 503 にする。
+- `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は `/v1/ready` のたびに版を比べ、DB が古ければ 503 にする。
+- `cytellect cloud migrate` は、その環境の保存の決まり（`CYTELLECT_WORKSPACE_RETENTION_MODE`）も `retention_policy` に記録する。記録済みの決まりと違えば、何も変えずに失敗する。記録と違う決まりの API は、DB に 1 行も書けず、503 `service_read_only` を返す（残すと決めた解析を消さず、別の環境の DB に新しい解析を置かないように）。
 
 | 番号 | 作業 | 中身 |
 |---|---|---|
@@ -170,6 +171,7 @@ class Files(Protocol):
     def field_has(self, wid: str, fid: str, name: str) -> bool: ...
     def table(self, wid: str, tid: str, name: str) -> Path: ...  # 数値の表のファイル
     def work(self, *parts: str) -> Path: ...                     # 公開しない作業場所
+    def free(self) -> int | None: ...                            # まだ保存できるバイト数。分からない所では None
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> ContextManager[Draft]: ...   # received は cloud だけ（送られた元画像の名前）
@@ -335,7 +337,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 - ヘッダー `X-Cytellect-Identity`。JWS の短い形（`EdDSA`、Ed25519）。
 - 中身：`iss` = `cytellect-relay`、`aud` = `cytellect-api:<環境>`、`sub` = 利用者の番号、`lab` = 研究室の番号、`role` = `owner` / `admin` / `member`、`iat`、`exp`（`iat` + 300 秒）。利用を終えた研究室だけは、`access` = `read` を足す（W07-3）。項目がなければ制限しない。名前とメールアドレスは入れない。
-- API（`api/cloud/identity.py`）は、`alg` が `EdDSA` であること、`kid` が `CYTELLECT_IDENTITY_KEYS` にあること、署名、`iss`、`aud`、期限（ずれは 30 秒まで）を確かめる。1 つでも違えば 401 `session_required`。署名は既存の依存 `cryptography` で確かめる。
+- API（`api/cloud/identity.py`）は、`alg` が `EdDSA` であること、`kid` が `CYTELLECT_IDENTITY_KEYS` にあること、署名、`iss`、`aud`、期限（ずれは 30 秒まで）を確かめる。1 つでも違えば 401 `session_required`。どれが違ったかは示さず、Cookie も見ない。署名は既存の依存 `cryptography` で確かめる。
+- 中継サービスが書いた書類の見本が `fixtures/identity-statement.json` にあり、中継サービス、入口、API の試験が同じものを使う。形を変える時は、新しい形も読める API を先に公開し、その後で中継サービスを替える。
 - 鍵の交換：新しい公開鍵を `CYTELLECT_IDENTITY_KEYS` に足す → 中継サービスの署名を新しい鍵に替える → 10 分後に古い公開鍵を消す。
 
 ### 7.4 API の中の持ち主
@@ -477,7 +480,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 
 | コマンド | 作る作業 | すること |
 |---|---|---|
-| `migrate` | K2-2 | 移行を 1 回当てる。最新なら何もしない |
+| `migrate` | K2-2、K7 | 移行を 1 回当て、保存の決まりを記録する。最新なら何もしない |
 | `check [--skip-workers]` | W20-1（K5-1、K12-3、K17-2 が足す） | その環境の設定で動くかを確かめる |
 | `nightly [--only <段>] [--accept <数>]` | K16-2（K19 が足す） | 夜間の処理。`--accept` は、掃除の上限を 1 回だけ超える時 |
 | `flag <名前> <true か false> --reason <文>` | K20-1 と、先に必要になった作業 | スイッチを変える |

@@ -15,8 +15,9 @@ Cytellect 独自のコードと、自作の画像・図・動画・3D 素材は�
 | Windows 版（インストーラー `Cytellect-Setup-<版>.exe`） | ZIP の内容に加え、Python 3.14、lock の依存パッケージ（wheel）、uv、Fiji（JDK とプラグインを含む）の公式の配布物を改変せずに同梱する。`licenses/THIRD_PARTY_BUNDLED.txt` と `licenses/bundled-components.json` に、各コンポーネントのライセンス、同梱したファイルの SHA-256、ソースの所在を書き、wheel に入っているライセンス本文を `licenses/wheels/` に置く。ソースの提供が必要なコンポーネントは、同梱した版ちょうどのソースを、同じリリースの資産 `Cytellect-<版>-gpl-sources.zip` に収める。ソースを取得できない 42 個は、上流のソースの所在だけを記す（[GPL などの対応するソース](#gpl-などの対応するソース)）。インストーラー自体にソースは入れない。これらはインストール先の `licenses/` に入り、ビルドの受領記録（`Cytellect-Setup-<版>.json`）にも一覧とハッシュを記録する。Fiji・JDK・各 jar・Python のライセンス本文は、導入後の `runtimes/` にそのまま残る |
 | Docker 版 | 利用者の環境でビルドする。計算ワーカーのイメージには、ビルド時に取得した Fiji、Cellpose の実行環境、`cpsam_v2` の重みが入る |
 | GPU イメージ（GHCR） | Cellpose の実行環境、`cpsam_v2` の重み、`engines/cellpose`（`LICENSE.cellpose.txt` を含む） |
+| Web サービスの API のイメージ（`cytellect-cloud-api` と、試験を足した `cytellect-cloud-check`。GHCR で公開する。準備中） | Debian 12、Python 3.12、lock の依存パッケージと、任意の依存 `cloud`（PostgreSQL のドライバー `psycopg`、LGPL-3.0）の公式の配布物を、改変せずに含む。Fiji、Cellpose、学習済みの重みは含めない。`/app/THIRD_PARTY_NOTICES.txt` に、すべての部品の版、ライセンス、その版ちょうどのソースの場所を書く。パッケージが中に持つ C のライブラリは、ライセンスと、それが求める場合のソースの場所を書く（[下の節](#web-サービスの-api-のイメージ)） |
 
-イメージや配布物を配る場合は、実際に組み立てた内容に対して著作権・ライセンスの表示を保持する。GPL・LGPL のコンポーネントを含む場合は、それらが求める対応するソースと再リンクの手段を用意する（Windows 版のインストーラーは次の節のとおり）。
+イメージや配布物を配る場合は、実際に組み立てた内容に対して著作権・ライセンスの表示を保持する。GPL・LGPL のコンポーネントを含む場合は、それらが求める対応するソースと再リンクの手段を用意する（Windows 版のインストーラーは次の節、Web サービスの API のイメージはその後の節のとおり）。
 
 ### GPL などの対応するソース
 
@@ -73,6 +74,42 @@ CI でインストーラーを試すだけのビルド（`ci.yml` の `windows-i
 | `jogl-all-2.6.0-natives-windows-amd64.jar` | 判定できない | ライセンスを判定できない | <https://github.com/jogamp/jogl/tree/v2.6.0>（v2.6.0） |
 | `xerbla-0.8.jar` | 判定できない | ライセンスを判定できない | <https://maven.scijava.org/content/groups/public/org/netlib/xerbla/0.8/>（版 0.8）、<https://www.netlib.org/java/f2j/> |
 | `blosc1.dll` | 判定できない | ライセンスを判定できない | <https://github.com/Blosc/c-blosc/tree/v1.18.1>（v1.18.1） |
+
+### Web サービスの API のイメージ
+
+`/app/THIRD_PARTY_NOTICES.txt` は、[`scripts/image_notices.py`](../scripts/image_notices.py) が、イメージの組み立ての中で、入っているものから作る。手で保つのは、パッケージが中に持つライブラリのうち、配布元が書いていない分だけ（[下の表](#パッケージが中に持つライブラリ)）。
+
+| 部品 | ライセンスの本文 | ソースの場所 |
+|---|---|---|
+| Cytellect | `/app/LICENSE` | 組み立てたコミットの GitHub のページ |
+| 書体 Liberation Sans（OFL-1.1）と、公開画像 BBBC013 の 1 枚（CC BY 3.0）。`cytellect_analysis` の中 | 隣の `LiberationSans-LICENSE.txt` と `NOTICE.json` | [公開ファイルの登録簿](../fixtures/public/allowlist.json)にある配布元 |
+| Python のパッケージ | パッケージの中（`*.dist-info`、`licenses`） | `uv.lock` にあるソースの書庫（PyPI、SHA-256 付き）。`psycopg-binary` は書庫がないので、上流の同じ版のタグ |
+| Python のパッケージが中に持つ C のライブラリ | 配布元が付けているもの。付いていない分は[下の表](#パッケージが中に持つライブラリ) | 提供が要るものは[下の表](#パッケージが中に持つライブラリ) |
+| Python 3.12 | `/usr/local/lib/python3.12/LICENSE.txt` | python.org の同じ版 |
+| Debian のパッケージ | `/usr/share/doc/<名前>/copyright` と `/usr/share/common-licenses` | snapshot.debian.org の、ソースの同じ版 |
+
+次のどれかがあれば、組み立てが止まる：ライセンスの本文がない部品、ライセンスを配布元も一覧も書いていないライブラリ、ソースの提供が要るのに場所が分からない部品。要るかどうかは、Windows 版のインストーラーと同じ規則（`scripts/corresponding_source.py`）で決める。`psycopg`、`psycopg-binary` と、LGPL のライブラリは、呼ぶだけで、イメージの `/opt/venv` の中で差し替えられる。Python のモジュールを差し替える時は、隣の `__pycache__` も消す（先にコンパイルしたものが、そのまま使われるため）。
+
+#### パッケージが中に持つライブラリ
+
+`imagecodecs`、`numpy`、`pillow`、`scipy` は、中に持つライブラリのライセンスを、自分のファイルに書いている。`psycopg-binary` は書いていない（[公式の説明](https://www.psycopg.org/psycopg3/docs/basic/install.html#binary-installation)にあるのは、必要なライブラリをすべて含むことと、libpq の版の調べ方だけ）。足りない分は、[`scripts/image_notices.py`](../scripts/image_notices.py) が補う。
+
+| ライブラリ | ライセンス | 本文 | 同じ版のソース |
+|---|---|---|---|
+| `psycopg-binary` の libpq | PostgreSQL | 一覧の終わり（[`scripts/image_licenses`](../scripts/image_licenses/libpq.txt)） | 提供は要らない |
+| 同じく libldap、liblber | OLDAP-2.8 | 一覧の終わり | 提供は要らない |
+| 同じく libsasl2 | BSD-Attribution-HPND-disclaimer | 一覧の終わり | 提供は要らない |
+| 同じく OpenSSL の 2 つ | Apache-2.0 | `/usr/share/common-licenses` | 提供は要らない |
+| 同じく Kerberos の 4 つと libcom_err | MIT | Debian の同じライブラリの `copyright` | 提供は要らない |
+| 同じく libkeyutils（`dfe70bd6`） | LGPL-2.1-or-later | Debian の同じライブラリの `copyright` | CentOS 7 のソースのパッケージ `keyutils-1.5.8-3.el7` |
+| 同じく libcrypt（`bc2db45e`） | LGPL-2.1-or-later | Debian の同じライブラリの `copyright` | libxcrypt 4.5.2 |
+| `numpy` と `scipy` の libquadmath（`2284e583`） | LGPL-2.1-or-later | 配布元が付けたもの | AlmaLinux 8.10 のソースのパッケージ `gcc-8.5.0-28.el8_10.alma.1` |
+| `scipy` の libquadmath（`96973f99`） | LGPL-2.1-or-later | 配布元が付けたもの | CentOS 7 のソースのパッケージ `gcc-4.8.5-44.el7` |
+
+wheel を作る道具（auditwheel）は、ライブラリの名前に、元のファイルの SHA-256 の最初の 8 文字を入れる（表の括弧の中）。ソースの場所は、この名前ごとに書いてある。違うファイルが入れば名前が変わり、組み立てが `image_source_unknown` で止まる。元の調べ方（上の 4 つは、2026-12-26 にこの方法で確かめた）：
+
+- Linux のパッケージから来たもの：wheel の `*.dist-info/sboms/auditwheel.cdx.json` に、名前と版があることが多い。そのパッケージ（RPM）の中のファイルの SHA-256 が、名前の 8 文字で始まれば、同じ版のソースのパッケージが元のソース。
+- wheel を作る土台のイメージ（`quay.io/pypa/manylinux2014_x86_64`）が自分で作ったもの（libcrypt）：イメージの履歴に、版、配布元、ソースの SHA-256 がある。そのイメージのライブラリと、機械語の部分（`.text`）が同じなら、それが元のソース。
 
 ### Fiji と核の検出
 
@@ -186,8 +223,9 @@ Cytellect's own code and our own images, figures, videos and 3D assets are licen
 | Windows installer (`Cytellect-Setup-<version>.exe`) | The ZIP contents plus unmodified official distributions of Python 3.14, the locked Python packages (wheels), uv and Fiji with its JDK and plugins. `licenses/THIRD_PARTY_BUNDLED.txt` and `licenses/bundled-components.json` list each component's license, the SHA-256 of the bundled file and where its source is; the license texts inside the wheels are placed in `licenses/wheels/`. For every component whose license requires source, the source of exactly the bundled version is attached to the same release as `Cytellect-<version>-gpl-sources.zip`; for the 42 whose source cannot be fetched, only the upstream source location is given ([corresponding source](#corresponding-source-for-gpl-and-similar-licenses)). The installer itself carries no source. These files are installed under `licenses/` and listed with hashes in the build receipt (`Cytellect-Setup-<version>.json`). The Fiji, JDK, jar and Python license texts stay in the installed `runtimes/` |
 | Docker release | Built on the user's machine. The worker image contains Fiji, the Cellpose runtime and the `cpsam_v2` weights obtained at build time |
 | GPU image (GHCR) | The Cellpose runtime, the `cpsam_v2` weights and `engines/cellpose` (including `LICENSE.cellpose.txt`) |
+| Images of the Web service's API (`cytellect-cloud-api`, and `cytellect-cloud-check` with the tests added; public on GHCR; in preparation) | Unmodified official distributions of Debian 12, Python 3.12, the locked Python packages and the optional extra `cloud` (the PostgreSQL driver `psycopg`, LGPL-3.0). No Fiji, Cellpose or pretrained weights. `/app/THIRD_PARTY_NOTICES.txt` lists every component with its version, license and the place of the source of exactly that version; the C libraries inside the packages with their license, and with the place of the source where it requires one ([below](#images-of-the-web-services-api)) |
 
-When distributing an image or package, retain the copyright and license notices of what was actually assembled, and provide corresponding source and relinking materials where included GPL/LGPL components require them (for the Windows installer, as in the next section).
+When distributing an image or package, retain the copyright and license notices of what was actually assembled, and provide corresponding source and relinking materials where included GPL/LGPL components require them (for the Windows installer, as in the next section; for the images of the Web service's API, as in the one after it).
 
 ### Corresponding source for GPL and similar licenses
 
@@ -244,6 +282,42 @@ Remaining risk: for these 42 components the release holds no source of the bundl
 | `jogl-all-2.6.0-natives-windows-amd64.jar` | undetermined | license undetermined | <https://github.com/jogamp/jogl/tree/v2.6.0> (v2.6.0) |
 | `xerbla-0.8.jar` | undetermined | license undetermined | <https://maven.scijava.org/content/groups/public/org/netlib/xerbla/0.8/> (version 0.8), <https://www.netlib.org/java/f2j/> |
 | `blosc1.dll` | undetermined | license undetermined | <https://github.com/Blosc/c-blosc/tree/v1.18.1> (v1.18.1) |
+
+### Images of the Web service's API
+
+[`scripts/image_notices.py`](../scripts/image_notices.py) writes `/app/THIRD_PARTY_NOTICES.txt` while an image is built, from what is installed in it. Only what the publishers do not say of the libraries inside their packages is kept by hand ([below](#libraries-inside-the-packages)).
+
+| Component | License text | Place of the source |
+|---|---|---|
+| Cytellect | `/app/LICENSE` | The page of the built commit on GitHub |
+| The typeface Liberation Sans (OFL-1.1) and one public image of BBBC013 (CC BY 3.0), inside `cytellect_analysis` | `LiberationSans-LICENSE.txt` and `NOTICE.json` beside them | The origin in the [register of public files](../fixtures/public/allowlist.json) |
+| Python packages | Inside the package (`*.dist-info`, `licenses`) | The source archive in `uv.lock` (PyPI, with its SHA-256). `psycopg-binary` has none: the upstream tag of the same version |
+| C libraries inside Python packages | What the publisher includes; for the others see [below](#libraries-inside-the-packages) | For those whose license requires it, [below](#libraries-inside-the-packages) |
+| Python 3.12 | `/usr/local/lib/python3.12/LICENSE.txt` | The same version at python.org |
+| Debian packages | `/usr/share/doc/<name>/copyright` and `/usr/share/common-licenses` | The same version of the source at snapshot.debian.org |
+
+The build stops at a component without a license text, at a library whose license neither its publisher nor the list names, and at a component whose license requires source while no place of it is known. The rules are those of the Windows installer (`scripts/corresponding_source.py`). `psycopg`, `psycopg-binary` and the LGPL libraries are only called and can be replaced in `/opt/venv` of the image. Whoever replaces a module of Python removes the folder `__pycache__` beside it as well: Python would go on with what it compiled before.
+
+#### Libraries inside the packages
+
+`imagecodecs`, `numpy`, `pillow` and `scipy` have the licenses of the libraries inside them among their own files. `psycopg-binary` does not (its [documentation](https://www.psycopg.org/psycopg3/docs/basic/install.html#binary-installation) says that it holds all the libraries it needs and how to ask for the version of libpq). [`scripts/image_notices.py`](../scripts/image_notices.py) adds what is missing.
+
+| Library | License | Text | Source of the same version |
+|---|---|---|---|
+| libpq of `psycopg-binary` | PostgreSQL | At the end of the list ([`scripts/image_licenses`](../scripts/image_licenses/libpq.txt)) | Not required |
+| Its libldap and liblber | OLDAP-2.8 | At the end of the list | Not required |
+| Its libsasl2 | BSD-Attribution-HPND-disclaimer | At the end of the list | Not required |
+| Its two libraries of OpenSSL | Apache-2.0 | `/usr/share/common-licenses` | Not required |
+| Its four libraries of Kerberos, and libcom_err | MIT | `copyright` of Debian's package of the same library | Not required |
+| Its libkeyutils (`dfe70bd6`) | LGPL-2.1-or-later | `copyright` of Debian's package of the same library | The source package `keyutils-1.5.8-3.el7` of CentOS 7 |
+| Its libcrypt (`bc2db45e`) | LGPL-2.1-or-later | `copyright` of Debian's package of the same library | libxcrypt 4.5.2 |
+| libquadmath of `numpy` and `scipy` (`2284e583`) | LGPL-2.1-or-later | What the publisher includes | The source package `gcc-8.5.0-28.el8_10.alma.1` of AlmaLinux 8.10 |
+| libquadmath of `scipy` (`96973f99`) | LGPL-2.1-or-later | What the publisher includes | The source package `gcc-4.8.5-44.el7` of CentOS 7 |
+
+The tool that makes the wheels (auditwheel) puts the first 8 characters of the SHA-256 of the original file into the name of a library (in brackets above). The places of the sources are written down by these names. Another file has another name, and the build stops with `image_source_unknown`. How to find the origin (the four above were confirmed in this way on 2026-12-26):
+
+- From a Linux package: `*.dist-info/sboms/auditwheel.cdx.json` in the wheel often has its name and version. Where the SHA-256 of the file in that package (RPM) begins with the 8 characters of the name, the source package of the same version is the source.
+- Built by the image in which the wheels are made (`quay.io/pypa/manylinux2014_x86_64`), as libcrypt: the history of the image has the version, the origin and the SHA-256 of the source. Where the machine code (`.text`) of the library in that image is the same, this is the source.
 
 ### Fiji and nuclear detection
 

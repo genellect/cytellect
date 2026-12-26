@@ -162,7 +162,7 @@ class ImportView(BaseModel):
 
 def import_folder(store, wid: str, iid: str, *more: str):
     """Short, because Windows takes about 260 characters for a path and the files keep their own names below it."""
-    return store.safe_path("workspaces", wid, "imports", iid[:8], *more)
+    return store.files.work("workspaces", wid, "imports", iid[:8], *more)
 
 
 def import_file(store, record, number: int) -> Path:
@@ -354,7 +354,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 for number in numbers]
 
     def require_room(needed: int) -> None:
-        if shutil.disk_usage(store.root).free - needed < RESERVE_BYTES:
+        if (free := store.files.free()) is not None and free - needed < RESERVE_BYTES:
             raise HTTPException(413, "disk_full")
 
     @api.post("/v1/workspaces/{wid}/imports", status_code=202, response_model=ImportView)

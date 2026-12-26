@@ -462,7 +462,7 @@ class Pass:
         self.rows.append(row)
 
     def _folder(self, fid: str) -> Path:
-        return self.store.safe_path("workspaces", self.record["workspace_id"], "fields", fid)
+        return self.store.files.work("workspaces", self.record["workspace_id"], "fields", fid)
 
     def _note(self, fid: str) -> Path:
         return self.attempt / "made" / fid
@@ -743,7 +743,7 @@ def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], read
 
     def one(wide: bool = False, again: str = "") -> Pass:
         nonlocal reader
-        if shutil.disk_usage(store.root).free < RESERVE_BYTES:
+        if (free := store.files.free()) is not None and free < RESERVE_BYTES:
             raise DiskFull
         reading, own, reader = Pass(store, settings, job, attempt, ends, carried), reader, None
         reading.run(own, wide, again)
@@ -776,7 +776,7 @@ def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], read
 
 def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, reader: Reader | None = None) -> None:
     """Run a job of kind "import" to its end, and say in the database how it ended."""
-    attempt, error = store.safe_path("runs", job["lease"]), "import_failed"
+    attempt, error = store.files.work("runs", job["lease"]), "import_failed"
     try:
         with store.transaction() as conn:
             conn.execute(attempts.insert().values(id=job["lease"], workspace_id=job["workspace_id"], job_id=job["id"], created=time.time()))
@@ -811,7 +811,7 @@ def without_rows(store, wid: str, attempt: Path) -> None:
         with store.read() as conn:
             known = {one for some in in_pieces(names) for one in conn.execute(select(fields.c.id).where(fields.c.id.in_(some))).scalars()}
         for name in set(names) - known:
-            shutil.rmtree(store.safe_path("workspaces", wid, "fields", name), ignore_errors=True)
+            shutil.rmtree(store.files.work("workspaces", wid, "fields", name), ignore_errors=True)
 
 
 def import_loop(store, settings, stopped, poll_seconds=0.1) -> None:
@@ -843,7 +843,7 @@ def import_loop(store, settings, stopped, poll_seconds=0.1) -> None:
 def forget_attempts(store) -> None:
     """Delete what a worker left that was killed while it read an import: the files that it had unpacked, and those of images that did
     not come."""
-    left = {path.name for path in store.safe_path("runs").iterdir() if path.is_dir()}
+    left = {path.name for path in store.files.work("runs").iterdir() if path.is_dir()}
     with store.read() as conn:
         now = store.now(conn)
         live = (jobs.c.lease == attempts.c.id) & (jobs.c.lease_until > now)
@@ -851,5 +851,5 @@ def forget_attempts(store) -> None:
                              .where(jobs.c.kind == "import", ~live).order_by(attempts.c.created, attempts.c.id)).all()
     for name, wid in ended:
         if name in left:
-            without_rows(store, wid, store.safe_path("runs", name))
-            shutil.rmtree(store.safe_path("runs", name), ignore_errors=True)
+            without_rows(store, wid, store.files.work("runs", name))
+            shutil.rmtree(store.files.work("runs", name), ignore_errors=True)
