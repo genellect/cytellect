@@ -495,8 +495,9 @@ not advertise a download until a concrete release artifact is available.
 
 ## Web service build
 
-`build:cloud` exports the screens of the Web service only: the analysis screen, at `/` and `/workspace/`. The landing
-page, the demo, the planner, the download page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
+`build:cloud` exports the screens of the Web service only: the analyses at `/`, the analysis screen at `/workspace/`, and the
+sign-in and the account ([below](#entry-screens-of-the-web-service)). The landing page, the demo, the planner, the download
+page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
 on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
 update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
@@ -570,3 +571,44 @@ reasons in this table stop it before it touches anything.
 
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
 version is placed then loads the next screen whole, and needs files of its own version only for what it shows.
+
+### Entry screens of the Web service
+
+`components/workspace/entry/` holds what someone sees before an analysis is open:
+
+| Screen | Address | Shows |
+|---|---|---|
+| Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes ([sources](oss.md#website-components-and-media)) |
+| No laboratory | the same, with `#unknown=<address>` | That the account is not registered. Nobody is created and nobody is told |
+| Start | `/` while there is no analysis, and `/workspace/` | The whole page takes a folder or images and hands them to the analysis screen |
+| Analyses | `/` | A card for each, the newest first, with its figure or, before there is one, its first image |
+| Account | `/account/?next=<path>` | Address, laboratory, role, what goes to the AI, sign-out |
+
+The screens know one thing about how people sign in: `signInAddress(next)` in `lib/web-account.ts`, the address that the button
+opens. The service returns to `next`, or to `/login/` with the reason behind a `#`, which reaches no server and no log and which
+the screen takes out of the address at once. The service's side of it comes with unit W29 of the
+[plan](drafts/cloud-migration/plan.md).
+
+A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it
+was opened for:
+
+- A sign-in or sign-out in one tab reaches the others, and a tab that comes into view asks who is signed in. When it is somebody
+  else, what the tab shows is dropped before the new person's screen opens. After 「戻る」, too, a page comes back empty first.
+- Each request names the tab's person and laboratory in `X-Cytellect-Account`. The entry answers 409 `account_changed` when the
+  session is another one's, and asks the API nothing.
+- What the browser kept of the work, such as the names of chosen images, is deleted at a sign-out and before somebody else's
+  screen opens. Whether previews go to the AI is each person's own choice and stays.
+
+When a session ends during the work, the analysis stays on the screen below a notice with the button 「ログイン」.
+
+To work on these screens with everything behind them:
+
+```sh
+pnpm --filter @cytellect/web build:cloud
+uv run python scripts/cloud_stack.py      # http://localhost:8970; sign in at http://localhost:8972, which stands in for Google
+pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
+```
+
+`cloud_stack.py` joins the screens, the entry, the relay and the API, with two invented laboratories. It needs no account and no
+network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's `Secure`
+cookie without HTTPS.
