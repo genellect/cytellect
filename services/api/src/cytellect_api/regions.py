@@ -21,6 +21,7 @@ from cytellect_analysis.gfp_gate import (
 )
 from cytellect_analysis.images import (
     REDUCED_SIDES,
+    beside_pixels,
     open_tiff,
     read_pixels,
     render_preview_with_display,
@@ -159,7 +160,7 @@ def drawing(path, shape):
 def drawing_colours(series):
     """How many bytes of memory drawing_original() takes at most (tests/test_region_original_preview.py measures it): a file in tiles is
     there as it was read, unpacked and put together at the same time."""
-    return 4 * math.prod(series.shape) + 1024**2
+    return 4 * math.prod(series.shape) + beside_pixels(series) + 1024**2
 
 
 def drawing_original(series):

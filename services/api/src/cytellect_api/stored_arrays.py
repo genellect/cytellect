@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from cytellect_analysis.images import beside_pixels, open_tiff
 
 from .files import ReaderChanged
 from .region_inputs import RegionReadError, read_label_tiff, read_region_channel
@@ -83,11 +84,16 @@ READERS: dict[int | None, Callable[[Mapping[str, Any], str, Path], Iterable[np.n
 READER = 1  # of an image that is registered now
 
 
-def rebuilding(info: Mapping[str, Any], original: str) -> int:
+def rebuilding(info: Mapping[str, Any], original: str, source: Path) -> int:
     """How many bytes of memory rebuild_arrays() takes at most (tests/test_stored_arrays.py measures it). The reader has the pixels of
-    a file up to three times, and unpacks them besides: most where they cannot be packed well, and lie in a single strip."""
+    a file up to three times, and unpacks them besides: most where they cannot be packed well, and lie in a single strip. Tiles can be larger than the image."""
+    try:
+        with open_tiff(source) as tif:
+            beside = sum(map(beside_pixels, tif.series))
+    except Exception:
+        beside = 0  # Nothing of it is unpacked, and rebuild_arrays() says why.
     times = 3 if original == "labels.tif" else 14 if info.get("input_mode") == "display-rgb" else 4
-    return times * sum(recorded_array(info, name)["bytes"] for name in arrays_of(info, original)) + 1024**2
+    return times * sum(recorded_array(info, name)["bytes"] for name in arrays_of(info, original)) + beside + 1024**2
 
 
 def rebuild_arrays(info: Mapping[str, Any], original: str, source: Path, targets: Mapping[str, Path], reader: int | None) -> None:

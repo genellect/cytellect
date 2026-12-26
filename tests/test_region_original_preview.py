@@ -24,12 +24,13 @@ PLANE = Path(__file__).resolve().parents[1] / "fixtures/public/nuclear-scale/ds6
 
 
 @pytest.mark.parametrize("colours", [3, 4])
-@pytest.mark.parametrize("form", ["strips", "tiles", "planes"])
+@pytest.mark.parametrize("form", ["strips", "tiles", "planes", "one large tile", "large tiles"])
 def test_drawing_an_original_takes_no_more_memory_than_is_counted_for_it(tmp_path, colours, form):
     """In a container of the Web service it waits until so much is free. The values are those of a public image, shifted for each colour."""
     grey = (tifffile.imread(PLANE) >> 4).clip(0, 255).astype(np.uint8)
     rgb = np.stack([np.roll(grey, 97 * colour, 1) for colour in range(colours)], -1)
-    options = {"strips": {}, "tiles": {"tile": (128, 128), "compression": "zlib"}, "planes": {"planarconfig": "separate"}}[form]
+    options = {"strips": {}, "tiles": {"tile": (128, 128), "compression": "zlib"}, "planes": {"planarconfig": "separate"},
+               "one large tile": {"tile": (2048, 2048), "compression": "zlib"}, "large tiles": {"tile": (400, 400), "compression": "zlib"}}[form]
     tifffile.imwrite(tmp_path / "rgb.tif", np.moveaxis(rgb, -1, 0) if form == "planes" else rgb, photometric="rgb",
                      extrasamples=[2] * (colours - 3), **options)
 
@@ -48,7 +49,7 @@ def test_drawing_an_original_takes_no_more_memory_than_is_counted_for_it(tmp_pat
     assert shape == rgb.shape and np.array_equal(np.asarray(Image.open(io.BytesIO(png))), rgb)
     # Pillow has its own copy, of four bytes for each pixel, which Python does not count.
     most = max(reading, all_of_it, rgb.nbytes + 4 * grey.size)
-    assert most <= counted <= 3 * most + 1024**2
+    assert most <= counted <= 4 * most + 1024**2
 
 
 def upload_rgb(client, *, planar=False, alpha=False):

@@ -62,10 +62,10 @@ class Held(Path):
 
 @dataclass(frozen=True)
 class Work:
-    """How files come into the folder, one or several together: their sizes, how they are written, and how much memory that takes.
-    `write` is told where to put each of them that is not there."""
+    """How files come into the folder, one or several together: their sizes, how they are written, and how much memory that takes
+    (asked, where it is a function, when the files of the works before this one are there). `write` is told where to put each of them that is not there."""
     files: Mapping[Path, int]
-    memory: int
+    memory: int | Callable[[], int]
     write: Callable[[Mapping[Path, Path]], None]
 
 
@@ -193,7 +193,8 @@ class Cache:
             return True
 
         def write(number: int, targets: Mapping[Path, Path]) -> None:
-            with self.memory(works[number].memory):
+            taken = works[number].memory
+            with self.memory(taken() if callable(taken) else taken):
                 works[number].write(targets)
 
         with self._waits(paths):
