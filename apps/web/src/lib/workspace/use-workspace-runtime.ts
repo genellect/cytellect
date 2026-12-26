@@ -264,7 +264,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // The measure the researcher asked for (#317 B6) while it is not saved yet (undefined: the saved one stands). It is
   // saved with the next write of the analysis settings, and survives a reload of the saved state until then.
   let requestedChoice:RequestedMetric|null|undefined;
-  let closed=false,epoch=0,stopped=false,activeRunId:string|null=null,opened:string|undefined;
+  let closed=false,epoch=0,loads=0,stopped=false,activeRunId:string|null=null,opened:string|undefined;
   const runRequests=new Map<string,string>();
   let currentTargets=new Map<string,RuntimeTargets>(),registered=new Map<string,ImportedField>();
   const omeFiles=new Map<string,File>();
@@ -1129,15 +1129,19 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const runtime={
     adapter,subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},getSnapshot:()=>state,
     async load(id?:string){closed=false;opened=id;
+      // Another opening may start, or the screen may close, while this one reads: only the last one goes on and reports. One
+      // left behind has no workspace to work on, and would say that the opening was over: what waits for it would start.
+      const own=++loads,left=()=>closed||own!==loads;
       // Another workspace: the answers held for the previous one are neither applied nor continued here.
       if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;}
       publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[]}:{})});
       if(savingMeasure)await measureSaved();
       // What is shown first loads first: a two-group design opens side by side on the first run's field
       // of each group (V-01), both together; any other design on its first field. The others follow.
-      try{const design=await openingDesign(id),pair=openingPair(design),opening=pair.length>1?pair:undefined;await refresh(id,true,opening?undefined:1,opening,design);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
+      try{const design=await openingDesign(id),pair=openingPair(design),opening=pair.length>1?pair:undefined;await refresh(id,true,opening?undefined:1,opening,design);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
+      if(left())return;
       try{
-        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});saveDeferredRequest();}},
+        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());if(left())return;}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){if(left())return;publish({error:message(error)});throw error;}finally{if(!left()){publish({busy:false,loading:false,operation:""});saveDeferredRequest();}}},
     reload(){return exclusive("保存結果を再読み込み中",reloadSaved);},
     /** Reads the workspace again when another tab changed its images, stains or settings since; says whether it did. It never
      * interrupts: with an operation running, the next look finds the change. */

@@ -1152,6 +1152,18 @@ describe("the kind of request (#284 W7)",()=>{
     await expect(context.runtime.applySetup({nuclear:[],shared:[{fieldId:"gone",from:"f1"}],design:null})).rejects.toThrow();
     expect(saved).toHaveLength(1);
   });
+  it("leaves the opening to the last one that started: one left behind reports nothing, not even its end",async()=>{
+    const {runtime,loadPreview}=fixture(),read=loadPreview.getMockImplementation()!,open:Array<()=>void>=[];
+    loadPreview.mockImplementation(async()=>{await new Promise<void>(resolve=>{open.push(resolve);});return read();});
+    const seen:Array<[boolean,string]>=[];
+    const first=runtime.load("w");await vi.waitFor(()=>expect(open).toHaveLength(1));
+    runtime.dispose();const second=runtime.load("w");await vi.waitFor(()=>expect(open).toHaveLength(2));
+    const stop=runtime.subscribe(()=>{const {loading,error}=runtime.getSnapshot();seen.push([loading,error]);});
+    open[0]();await first;
+    expect(runtime.getSnapshot()).toMatchObject({loading:true,busy:true,error:""});expect(seen.every(([loading,error])=>loading&&!error)).toBe(true);
+    open[1]();for(const next of open.slice(2))next();await second;stop();
+    expect(runtime.getSnapshot()).toMatchObject({loading:false,busy:false,error:"",data:{workspaceId:"w"}});
+  });
   it("reads the workspace again when another tab changed it, and only then",async()=>{
     const {runtime,adapter,loadPreview,assignments}=fixture();
     expect(await runtime.lookAgain()).toBe(false);
