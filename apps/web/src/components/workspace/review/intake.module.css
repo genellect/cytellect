@@ -23,6 +23,7 @@
 .list{flex:1;min-height:0;overflow:auto;margin:12px;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:6px;font-size:14px}
 .listHeader{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:8px}
 .listHeader p{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.listCount{display:flex;flex-wrap:wrap;align-items:center;gap:4px 0}
 .list.list button{font:inherit;font-size:13px;padding:5px 10px;border-radius:5px;border:1px solid var(--line);background:#fff;cursor:pointer}
 .list.list button:disabled{opacity:.5;cursor:default}
 .table{width:100%;border-collapse:collapse}
@@ -30,7 +31,8 @@
 .list .table th,.list .table td{text-align:left;white-space:normal;padding:6px 8px;border-top:1px solid var(--line);border-bottom:0;vertical-align:middle}
 .list .table thead th{border-top:0;font-size:12px;font-weight:500;color:#66717f}
 .list .table th:first-child,.list .table td:first-child{width:56px}
-.table tbody th{font-weight:500;overflow-wrap:anywhere}
+/* The names of the rows scroll with them; the workspace's tables keep every heading at the top. */
+.list .table tbody th{position:static;font-weight:500;overflow-wrap:anywhere}
 .table small{display:block;font-size:12px;color:#66717f;font-weight:400}
 .table tr[data-state="読み取れない"] td:nth-child(4){color:#9a3412}
 /* A row without a picture (not an image, or not chosen again yet) shows a quiet light square: a black one reads as a
@@ -51,9 +53,13 @@ img.thumb{background:#0b0f16;box-shadow:none}
 /* Three columns are too narrow for the captions here: one picture a row, its caption beside it. */
 @media(max-width:840px){.samples{grid-template-columns:minmax(0,1fr)}.samples li{flex-direction:row;align-items:center}
 .samples img{width:76px;flex:none}.start .sampleSource{align-self:flex-start}}
+/* Where the columns are narrow the actions of a row stand below each other, and the list does not scroll sideways. */
+@media(max-width:1050px){.list .table td.rowActions{white-space:normal}.rowActions button{white-space:nowrap}}
 @media(max-width:620px){.start{padding:12px;place-items:start center}.startPanel{padding:24px 16px 16px}
 .list .table thead{display:none}.list .table,.list .table tbody{display:block}
 .list .table tr{display:grid;grid-template-columns:44px minmax(0,1fr);gap:2px 10px;padding:8px 0;border-top:1px solid var(--line)}
 .list .table th,.list .table td{display:block;grid-column:2;border:0;padding:0;width:auto}
 .list .table td:first-child{grid-column:1;grid-row:1/span 4;width:auto}
-.list .table td.rowActions{text-align:left;white-space:normal;margin-top:4px}}
+/* As high as the action that joins rows (field-marks.module.css), which stands at its end over no text. */
+.list .table td.rowActions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px;margin-top:4px}
+.rowActions button+button{margin-left:0}}

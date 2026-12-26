@@ -5,13 +5,15 @@ const file = (path: string, extra = {}) => ({ path, size: 1, ...extra });
 
 describe("groupFiles", () => {
   it("does not invent a second field from a channel-range composite with all source planes", () => {
-    const files = [file("batch/sample_c1-4.tif"), ...[1,2,3,4].map(id => file(`batch/sample_c${id}.tif`))];
+    // Its header or its pixels say that it holds several colours: a name alone leaves no image out (cloud unit F8).
+    const files = [file("batch/sample_c1-4.tif", {colours: 4}), ...[1,2,3,4].map(id => file(`batch/sample_c${id}.tif`))];
     const grouping = groupFiles(files);
     expect(grouping.fields).toHaveLength(1);
     expect(Object.keys(grouping.fields[0].files)).toEqual(["c1","c2","c3","c4"]);
     expect(grouping.issues).toEqual([{kind:"channel_range_reference",path:"batch/sample_c1-4.tif",channels:["c1","c2","c3","c4"]}]);
     expect(grouping.channels.every(channel => channel.stain === null)).toBe(true);
     expect(groupFiles(files,"single").fields).toHaveLength(5);
+    expect(groupFiles(files.map(({path}) => file(path))).fields).toHaveLength(5);
   });
   it("keeps a lone range image without claiming it is c1 or dropping it", () => {
     const grouping = groupFiles([file("sample_c1-4.tif")]);

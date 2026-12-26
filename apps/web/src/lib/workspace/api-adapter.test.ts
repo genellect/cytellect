@@ -144,6 +144,8 @@ describe("real workspace transport boundaries", () => {
   it("records inference and an explicit nuclear-role choice without inventing confirmations or a stain", () => {
     expect(channelSpecification({...channel, role: null, evidence: "filename"})).toMatchObject({identity_source: "filename", stain: null});
     expect(channelSpecification(channel)).not.toHaveProperty("identity_confirmed");
+    // Without a known stain a channel is called by the text of its file name, never by a stain of its own.
+    expect(channelSpecification({token: "h2ax-1x2y3z", label: "\u03b3H2AX", stain: null, role: null, evidence: "filename"})).toMatchObject({channel_id: "h2ax-1x2y3z", label: "\u03b3H2AX", stain: null});
     expect(nuclearRecipe(channel)).toMatchObject({version: "1.7.0", nuclear_role_source: "user_selected_role", defining_channel_id: "channel2"});
     expect(nuclearRecipe(channel)).not.toHaveProperty("nuclear_stain_confirmed");
     expect(() => nuclearRecipe({...channel, role: null})).toThrow();

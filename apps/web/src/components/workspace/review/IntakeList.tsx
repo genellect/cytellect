@@ -1,12 +1,14 @@
 "use client";
 import {useRef, type ReactNode} from "react";
+import type {ChosenFiles} from "@/lib/workspace/intake-list";
+import {MarkedName, SplitField, UndoFields, useFieldMarks} from "./FieldMarks";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import {intakeReason} from "@/lib/workspace/intake-record";
 import {breakdown, listedFields, matchingFields, type IntakeItem} from "@/lib/workspace/intake-list";
 import styles from "./intake.module.css";
 
 interface Props {
-  items: IntakeItem[];
+  items: ChosenFiles;
   /** Registered fields with their size, for the mask candidates' size match. */
   registered: ReadonlyArray<{name: string; shape: readonly number[]}>;
   /** Registration or an analysis holds the runtime: choosing and judging go on, adding waits. */
@@ -39,9 +41,10 @@ export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore,
   const fields = listedFields(items), others = items.filter(item => !["追加待ち", "読み込み中"].includes(item.state) || !item.file);
   const loading = items.some(item => item.state === "読み込み中"), addable = fields.some(field => !field.conflicts.length) || items.some(item => item.state === "読み取れない" && item.file);
   const choose = (id: string) => {replacing.current = id;input.current?.click();};
+  const marks = useFieldMarks(items);
   return <section className={styles.list} aria-label="取り込みの一覧">
     <header className={styles.listHeader}>
-      <p role="status">{breakdown(items) || "選択中のファイル：なし"}</p>
+      <div className={styles.listCount}><p role="status">{breakdown(items) || "選択中のファイル：なし"}</p><UndoFields marks={marks}/></div>
       <div className={styles.listActions}>
         {items.length > 0 && <>
           <button type="button" className={styles.primary} disabled={busy || loading || !addable} onClick={() => onAdd(false)}>追加</button>
@@ -57,15 +60,17 @@ export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore,
       <tbody>
         {fields.map(field => <tr key={field.key}>
           <td>{field.thumbnail ? <img className={styles.thumb} src={field.thumbnail} alt=""/> : <span className={styles.thumb} aria-hidden="true"/>}</td>
-          <th scope="row">{field.name}{field.target && <small>{targetLabel(field.target)}</small>}</th>
-          <td>{channelText(field.channels)}</td>
+          <th scope="row"><MarkedName marks={marks} field={field}/>{field.target && <small>{targetLabel(field.target)}</small>}</th>
+          <td>{channelText(field.colours)}</td>
           <td>{field.loading ? "読み込み中" : field.conflicts.length ? "要確認" : "追加待ち"}
-            {field.conflicts.map(conflict => <small key={conflict.channel}>同じチャンネルに {conflict.items.length} 枚 · {conflict.channel}：{conflict.items.map(item => item.name).join("、")}</small>)}
+            {field.conflicts.map(conflict => <small key={conflict.channel}>同じチャンネルに {conflict.items.length} 枚 · {conflict.name}：{conflict.items.map(item => item.name).join("、")}</small>)}
             {field.repeated && !field.conflicts.length && <small>同じ名前 · 別の視野として追加</small>}
-            {field.separate && !field.conflicts.length && <small>別の撮影として追加</small>}</td>
+            {field.separate && !field.conflicts.length && <small>別の撮影として追加</small>}
+            {field.composites.length > 0 && <small>合成画像 · 対象外：{field.composites.map(item => shortName(item.name)).join("、")}</small>}</td>
           <td className={styles.rowActions}>
             {field.conflicts.flatMap(conflict => conflict.items.map(item => <button key={item.id} type="button" aria-label={`${item.name} を使用`} title={`${item.name} を使用`}
               onClick={() => onRemove(conflict.items.filter(other => other.id !== item.id).map(other => other.id))}>{shortName(item.name)} を使用</button>))}
+            <SplitField marks={marks} field={field}/>
             <button type="button" className={styles.remove} aria-label={`${field.name} を一覧から外す`} onClick={() => onRemove(field.items.map(item => item.id))}>×</button></td>
         </tr>)}
         {others.map(item => <tr key={item.id} data-state={item.state}>

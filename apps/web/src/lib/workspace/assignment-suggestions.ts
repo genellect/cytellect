@@ -2,16 +2,29 @@
  * applies it; it never decides a stain or a biological role. Rules, in order:
  *  1. A folder-relative path (a folder choice or a drop) with two folders above the file: run = outer, group = inner
  *     (Rep1/未処理/… → run Rep1, group 未処理). With one folder: group = that folder, run = the design's only run.
+ *     A folder that says the colour (Hoechst/, GFP/) is another one for each file of the field: it is neither.
  *  2. A design with one run and one group (1 画面): that run and group.
  *  Otherwise no suggestion: the row asks for its own choice. */
 import {addRun, assignFields, labelProblem, renameGroup, updateRun, type ExperimentDesign} from "./experiment-design";
+import {folderChannel} from "./name-reading";
 
-export interface FieldPaths {id: string; label: string; paths: string[]}
+/** `channels`: what the channels of the field are called. */
+export interface FieldPaths {id: string; label: string; paths: string[]; channels?: readonly string[]}
 /** `source`: fixed rules (folders, a one-screen design) or an AI answer (#284 W7). Absent means the rules. */
 export interface Suggestion {fieldId: string; runLabel: string; groupLabel: string; source?: "rules" | "ai"}
 
 const folders = (path: string) => path.replaceAll("\\", "/").split("/").filter(Boolean).slice(0, -1);
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** The folders that all files of a field are in, from the outermost. For a field of one image the folder that says its colour
+ * is none of them (GFP/1.tif in GFP). */
+function commonFolders({paths, channels = []}: FieldPaths): string[] {
+  if (paths.length === 1 && channels.length === 1) return folders(paths[0]).filter(folder => {const own = folderChannel(folder);return !own || !same(own.stain ?? own.label ?? own.token, channels[0]);});
+  const all = paths.map(folders).filter(value => value.length > 0), [first = []] = all;
+  // Files that lie as deep as each other may differ in the middle (Rep1/GFP/対照); else only what they begin with counts.
+  if (all.every(value => value.length === first.length)) return first.filter((folder, index) => all.every(value => value[index] === folder));
+  const end = first.findIndex((folder, index) => all.some(value => value[index] !== folder));
+  return end < 0 ? first : first.slice(0, end);
+}
 
 export function suggestAssignments(design: ExperimentDesign | null, fields: readonly FieldPaths[]): Suggestion[] {
   const runs = design?.runs ?? [], groups = design?.groups ?? [];
@@ -19,9 +32,9 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
   // A folder name the design cannot hold as a label (too long, a separator) gives no suggestion: it is never shortened.
   const push = (value: Suggestion) => {if (!labelProblem(value.runLabel) && !labelProblem(value.groupLabel)) result.push(value);};
   for (const field of fields) {
-    const parts = field.paths.map(folders).find(value => value.length > 0);
-    if (parts && parts.length >= 2) push({fieldId: field.id, runLabel: parts.at(-2)!, groupLabel: parts.at(-1)!});
-    else if (parts && parts.length === 1 && runs.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: parts[0]});
+    const parts = commonFolders(field);
+    if (parts.length >= 2) push({fieldId: field.id, runLabel: parts.at(-2)!, groupLabel: parts.at(-1)!});
+    else if (parts.length === 1 && runs.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: parts[0]});
     else if (runs.length === 1 && groups.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: groups[0].label});
   }
   return result;

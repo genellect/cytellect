@@ -6,7 +6,7 @@ import {ErrorText} from "./showcase-ui";
 
 export type WorkspaceBackgrounds = Record<string,Record<string,{polygon:Point[];confirmed:true}>>;
 export interface ConnectedBackgroundProps {
-  fieldId:string;fieldLabel:string;channels:Array<{id:string;stain:string|null;role?:string}>;
+  fieldId:string;fieldLabel:string;channels:Array<{id:string;label?:string;stain:string|null;role?:string}>;
   backgrounds:WorkspaceBackgrounds;confirmedChannelIds:string[];disabled?:boolean;drawing?:boolean;
   onDraw:(channels:string[])=>void;
   onRemove:(channels:string[])=>Promise<void>;
@@ -23,7 +23,7 @@ export function ConnectedBackground({fieldId,fieldLabel,channels,backgrounds,con
   return <section aria-label="背景ROI" style={{display:"grid",gap:10}}>
     <strong>背景ROI · {fieldLabel}</strong>
     <fieldset disabled={disabled||drawing||busy}><legend>同じ背景領域を使うチャンネル</legend>
-      {available.map(channel=><label key={channel.id} style={{display:"block"}}><input type="checkbox" checked={selected.includes(channel.id)} onChange={event=>setChosen(previous=>{const current=previous??available.map(item=>item.id);return event.target.checked?[...current,channel.id]:current.filter(id=>id!==channel.id);})}/>{channel.id} · {channel.stain??"染色未設定"}{backgrounds[fieldId]?.[channel.id]&&confirmedChannelIds.includes(channel.id)?" · 保存済み":""}</label>)}
+      {available.map(channel=><label key={channel.id} style={{display:"block"}}><input type="checkbox" checked={selected.includes(channel.id)} onChange={event=>setChosen(previous=>{const current=previous??available.map(item=>item.id);return event.target.checked?[...current,channel.id]:current.filter(id=>id!==channel.id);})}/>{channel.stain?channel.id:channel.label||channel.id} · {channel.stain??"染色未設定"}{backgrounds[fieldId]?.[channel.id]&&confirmedChannelIds.includes(channel.id)?" · 保存済み":""}</label>)}
     </fieldset>
     <button type="button" disabled={disabled||drawing||busy||!selected.length} onClick={()=>onDraw(selected)}>{drawing?"背景ROIを描画中…":"背景ROIを描画"}</button>
     <small>細胞と検出領域を含まない範囲を囲みます。選択したチャンネルとともに保存します。</small>

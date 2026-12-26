@@ -142,13 +142,14 @@ will make with their channels (追加待ち, 読み込み中 while judged), a ma
 (寸法の一致), a copy with what it copies (同一内容, 別の撮影として追加), an unreadable file with its reason (差し替え),
 and a file that is not a TIFF (対象外). One line adds up the parts
 (「受け取り：8 · 画像：4（2 視野） · マスクの候補：1 · …」). Choices accumulate across selections, so another stain chosen
-later joins its field; 直前の選択を取り消し takes back the last choice only, and × removes one row. The list groups
+later can be joined to its field ([by hand](#which-files-are-one-field): each selection is read by itself).
+直前の選択を取り消し takes back the last choice only, and × removes one row. The list groups
 the images as registration will: file names chosen again in a later selection with other content (the same names in
 another condition's folder) are their own field with their stains together (「同じ名前 · 別の視野として追加」), and two
 files of different content for one channel of a field are shown in that field's row (要確認, both names) with
 「… を使用」 to keep one; that field waits in the list while the others are added. A field goes to one run and
-group: a stain chosen without a cell joins the cell its field was chosen in, and stains of one field chosen in two
-cells are two fields. An OME-TIFF with its own metadata is a field of its own, and the stains of a copy kept as a
+group: a stain chosen without a cell goes to the cell of the field it is joined with, and stains of one field chosen in
+two cells are two fields. An OME-TIFF with its own metadata is a field of its own, and the stains of a copy kept as a
 separate acquisition stay one field. A 32-bit float or signed 16-bit
 image is 読み取れない (「8/16-bit 以外の画像」), not a mask candidate, and counts as a missing image. 追加 registers
 the fields (W1) and records the unreadable files as rows with stage `inspect` (at the record's limit of 100 rows the
@@ -201,6 +202,61 @@ refuses it as `region_comparison_saturated_signal`): pairs with such a group are
 comparison, and an association, which analyses every group, is withheld, each with its reason.
 With a GFP nucleus filter the analysed nuclei are known only to the API, which then decides.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
+
+### Which files are one field
+
+Most microscopes write one file per colour. Which of the chosen files are the colours of one field is read from their names
+(`name-reading.ts`, requirement U02). Names written alike are laid over each other, and the part that changes while the rest
+stays the same is the colour when it reads as one: a dye, a filter, a fluorescent protein or a kind of light, a number after
+a channel's marker (`ch01`, `c1`, `w2`), or a word that stands in a dye's place (`A01_DAPI`, `A01_EdU`). Parts that change
+together count as one (`w1` and its GUID, a folder of each stain and its number). Conditions, wells, positions, planes and
+times never join files, nor does a number alone (`WT_1`, `WT_2`).
+
+Files that stay apart are seen and joined with one action. Two samples in one field are seen by nobody. So apart is the
+answer wherever these rules do not decide:
+
+- **A selection is read by itself.** Each time files or a folder are chosen, they are compared with each other and with
+  nothing chosen before or after: the same names chosen twice may be two stains or two conditions. The name of a file that
+  cannot be read, of a copy or of a file taken out of the list still says how the others of its selection are named, so one
+  broken file takes nothing apart, here or in another selection.
+- **A name says its colour once.** A sample may be called like a stain: GFP cells, an NCL knock-out, control 1 as `C1`. Where
+  two parts of a name could each be the colour, the files stay apart, whatever the parts are written with, unless one of
+  them is plainly the channel (`ch00`, `A01_s1_w1`): it is the colour, and the other stays in the name of the field. A dye
+  says more than what samples are called after too, which is a protein, a structure, a plain colour, a letter with a number;
+  and where some files have a dye, any other text in its place may be a colour (`S6` beside `DAPI`). What is the sample in one
+  name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is no image of GFP. Two stains of the title
+  (`DAPI-GFP_A01_GFP`) name no image. A colour written twice is taken out twice only where it is the same in every file
+  (`Cy3 - Cy3`).
+- **A number belongs to the word it counts** (`slide 1 GFP`, `exp 5`), and a folder is a colour only with its whole name
+  (`GFP`, `1_DAPI`). `HeLa GFP`, `WT_DAPI`, `DAPI 2` and `GFP+` are samples.
+- **Only files that hold one colour each are put together.** An OME-TIFF is a field of its own, and so is an RGB image whose
+  pixels show several colours; one that shows a single hue is a channel saved in its display colour, as many microscopes
+  export it (`rgbColours`, read in the browser; the header of an RGB file does not tell). By a letter and a number (`A01_c1`)
+  files are joined only when the others of the set make it plain: counted from the first, with the same rest of the name and
+  the same partners in every field, one colour in each file, one width and height in each field. A name that is nothing else
+  (`C1.tif`), or stands among wells (`A01`, `C01`), says no colour.
+- **A merged picture is one only when it shows several colours.** With a name that says so as well (`merge`, or a list of the
+  pictures beside it: `c1-2`, `DAPI-GFP`) it stands in the row of its field (「合成画像 · 対象外：…」), is not registered and
+  leaves the list with that field. By its name alone no image is left out, and a merged picture whose field is not there, or
+  was refused, stays in the list as an image of its own.
+- **A channel is called as its files are.** Without a known stain that is the text of the file name (Cy3, EdU); a filter's name
+  says nothing about what was stained. A stain stays known with the number of its dye, its laser line or its antibody
+  (`Hoechst 33342`, `DAPI 405`, `NCL-Alexa488`, `anti-NCL`). A label passes only to files that write the same text another
+  way: the numbers of an OME-TIFF's channels are its own. A folder that says the colour is not suggested as a run or a group.
+
+What the names leave open the researcher shows once, in the list (`shown-fields.ts`). They mark the rows that are the colours
+of one field and press 「1 つの視野にまとめる」, which stands in the row marked last. The part in which these names differ is then
+the colour for the other files of the same selection; rows of two selections (a folder for each stain, with the same names)
+join these two, name by name. Files chosen later stay apart until they are joined as well. Where the names give no such part,
+only the marked rows are joined. A join loses nothing that is known: the stains the names say stay. Rows that differ only by
+their folder or selection get a channel each, the same for every image of that folder or selection, also for one that has no
+partner. Two files that say the same channel become two (`GFP`, `GFP 2`), so no image has to be given up. 「分ける」 takes its own
+row apart, and with it the fields of its selection made in the same way; 「元に戻す」 beside the count takes back the last of these.
+
+Rows of one name stand side by side, so the images of two folders are found at once. Only a row that another one can go with
+has a mark, and files of two cells are never joined. What was shown is kept for this tab beside the names and goes with the
+last file of its selections. Registration receives the fields and channels as the list shows them; files added later never
+change them.
 
 ## Data boundary
 

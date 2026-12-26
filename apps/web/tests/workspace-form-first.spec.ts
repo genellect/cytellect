@@ -63,11 +63,16 @@ test("images come first, accumulate across choices, and go to the group the rese
   await page.goto("/workspace");
   await loaded;
   await expect(page.getByRole("heading",{name:"画像を追加",exact:true,level:1})).toBeVisible();
-  // A second choice adds to the first instead of replacing it (#284 input 3); both stains join one field.
+  // A second choice adds to the first instead of replacing it (#284 input 3). It is read by itself (cloud unit F8), so its
+  // stain joins the field once the researcher says so.
   await page.getByTestId("file-input").setInputFiles([{name:"A01_c1.tif",mimeType:"image/tiff",buffer:Buffer.from([1,2,3])}]);
   const list=page.getByRole("region",{name:"取り込みの一覧"});
   await expect(list.getByRole("status")).toHaveText("受け取り：1 · 画像：1（1 視野）");
   await page.getByTestId("file-input").setInputFiles([{name:"A01_c2.tif",mimeType:"image/tiff",buffer:Buffer.from([4,5,6])}]);
+  await expect(list.getByRole("status")).toHaveText("受け取り：2 · 画像：2（2 視野）");
+  await expect(list.getByRole("row").filter({hasText:"同じ名前 · 別の視野として追加"})).toHaveCount(1);
+  for(const row of await list.getByRole("checkbox",{name:"A01"}).all())await row.check();
+  await list.getByRole("button",{name:"1 つの視野にまとめる",exact:true}).click();
   await expect(list.getByRole("status")).toHaveText("受け取り：2 · 画像：2（1 視野）");
   await expect(list.getByRole("row").filter({hasText:"C1 · C2"})).toContainText("追加待ち");
   expect(uploads).toBe(0);

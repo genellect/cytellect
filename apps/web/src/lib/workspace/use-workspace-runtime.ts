@@ -9,7 +9,9 @@ import {automaticBackground, createApiAdapter, nuclearRecipe, rawMeasurement, ty
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import {intakePath} from "./dropped-files";
-import {groupFiles, isSupportedImage, type AddedFile, type ChannelDefinition, type Grouping} from "./grouping";
+import {channelName, groupFiles, isSupportedImage, type AddedFile, type ChannelDefinition, type Grouping} from "./grouping";
+import {readNames,unread,type Placement} from "./name-reading";
+import {fieldsOf} from "./shown-fields";
 import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
@@ -139,6 +141,11 @@ const message = (error:unknown) => error instanceof ApiError ? errorMessage(erro
 const shownPath = (path:string) => path.replace(/^import-[0-9a-f-]+\/(?:image-[0-9a-f-]+\/)?/,"");
 const shownIssue = (issue:Grouping["issues"][number]):Grouping["issues"][number] => ({...issue,
   ..."path" in issue?{path:shownPath(issue.path)}:{},..."paths" in issue?{paths:issue.paths.map(shownPath)}:{},..."field" in issue?{field:shownPath(issue.field)}:{}});
+/** The notes on the fields of this session, with the names the researcher knows. Copies and conflicts are listed by themselves. */
+function shownIssues(grouping:Grouping):Grouping["issues"]{
+  const called=new Map(grouping.channels.map(channel=>[channel.token,channelName(channel)]));
+  return grouping.issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(issue=>shownIssue(issue.kind==="missing_channel"?{...issue,token:called.get(issue.token)??issue.token}:issue));
+}
 const fingerprint = (value:unknown):string => JSON.stringify(value,(_,item) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
 // The API stores an absent nucleolar parent as null (RegionCompartmentRecipe); the client omits it.
 const comparableRecipe = (recipe:Recipe) => {const {nucleolar_revision_id,...rest}=recipe as Recipe&{nucleolar_revision_id?:string|null};return nucleolar_revision_id==null?rest:recipe;};
@@ -827,15 +834,25 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     for(let index=added.length-1;index>=0;index--)if(!sentPaths.has(added[index].path))added.splice(index,1);
     for(const key of [...uploadKeys.keys()])if(!uploaded.has(key))uploadKeys.delete(key);
   }
-  async function intake(list:File[],mode:"automatic"|"single",target:IntakeTarget|null,options:{entry?:string;separate?:boolean}={}):Promise<IntakeOutcome>{
+  /** The field and the colour that the names of one addition give its files, when the list before adding did not. */
+  function placesFor(names:readonly string[],mode:"automatic"|"single",entry?:string):Map<string,Placement>{
+    if(mode==="single")return new Map(names.map(name=>[name,unread(name)]));
+    const read=readNames(names),base=(name:string)=>name.split("/").at(-1)!,same=(a:readonly string[],b:readonly string[])=>a.map(base).sort().join("\u0000")===b.map(base).sort().join("\u0000");
+    // The files of a saved row are one field, also when the researcher joined them and their names alone do not say so.
+    const row=entry?adapter.selection()?.entries.find(value=>value.id===entry)?.intake?.names:undefined;
+    if(!row||names.length<2||!same(row,names)||new Set([...read.values()].map(value=>value.key)).size<2)return read;
+    const files=names.map(name=>({id:name,round:1,name,facts:{}}));
+    return new Map([...fieldsOf(files,[],[{kind:"join",files}])].map(([name,{place}])=>[name,place]));
+  }
+  async function intake(list:File[],mode:"automatic"|"single",target:IntakeTarget|null,options:{entry?:string;separate?:boolean;places?:ReadonlyMap<File,Placement>}={}):Promise<IntakeOutcome>{
     try{return await intakeOnce(list,mode,target,options);}
     catch(error){
       dropUnsent();
-      publish({importIssues:groupFiles(added,mode).issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(shownIssue)});
+      publish({importIssues:shownIssues(groupFiles(added,mode))});
       throw error;
     }
   }
-  async function intakeOnce(list:File[],mode:"automatic"|"single",target:IntakeTarget|null,options:{entry?:string;separate?:boolean}):Promise<IntakeOutcome>{
+  async function intakeOnce(list:File[],mode:"automatic"|"single",target:IntakeTarget|null,options:{entry?:string;separate?:boolean;places?:ReadonlyMap<File,Placement>}):Promise<IntakeOutcome>{
     stopped=false;const outcome=emptyOutcome();let halted=false,warmedAt:number|null=null;
     if(!registered.size&&definitionUntouched())definitionOpen=true;
     // The engine asked for at the first registered field may have gone idle in a long addition: ask again at its end,
@@ -852,6 +869,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     for(const [path,sha256] of hashes)if(!replacing.has(path))known.set(sha256,shownPath(path));
     for(const file of list){
       const originalPath=intakePath(file);if(!isSupportedImage(originalPath)){outcome.skipped.push({name:originalPath});continue;}
+      // A merged picture is shown beside its field in the list and is not added: nothing of it is kept here.
+      if(options.places?.get(file)?.composite)continue;
       let path=`${batch}/${originalPath}`;
       if(files.has(path))path=`${batch}/image-${crypto.randomUUID()}/${originalPath}`;
       let sha256:string|undefined;
@@ -868,6 +887,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       files.set(path,file);
     }
     if(!fresh.length&&!freshOme.length){if(!outcome.duplicates.length)outcome.empty="no_images";publish({intake:outcome});return outcome;}
+    const read=placesFor([...new Set(fresh.map(file=>shownPath(file.path)))],mode,options.entry);
+    // Every file keeps the field and the colour it has now: a later addition never changes the fields of this one. A
+    // second file of the same name lies in a folder of its own (above), and so does its field, unless it was joined.
+    for(const file of fresh){const name=shownPath(file.path),own=options.places?.get(files.get(file.path)!);
+      file.place=own?{...own,key:`${batch}/${own.key}`}:{...read.get(name)!,key:`${file.path.slice(0,-name.length)}${read.get(name)!.key}`};}
     added.push(...fresh);let grouping=groupFiles(added,mode);
     // A name conflict holds its own field only (unsent, no row); the other fields are registered (#284 control B).
     for(const issue of grouping.issues){if(issue.kind!=="duplicate_channel")continue;
@@ -875,7 +899,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const paths=[...new Set([...issue.paths,...Object.values(field.files).map(file=>file.path)])];
       outcome.held.push({names:paths.map(shownPath),reason:"duplicate_channel"});dropImport(field.key,paths);}
     if(outcome.held.length)grouping=groupFiles(added,mode);
-    publish({importIssues:grouping.issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(shownIssue)});
+    publish({importIssues:shownIssues(grouping)});
     const batchFields=grouping.fields.filter(field=>!uploaded.has(field.key)&&(!options.entry||field.key.startsWith(`${batch}/`)));
     const batchOme=[...omeFiles.keys()].filter(key=>!uploaded.has(key)&&(!options.entry||freshOme.includes(key)));
     if(options.entry&&batchFields.length+batchOme.length!==1){for(const field of batchFields)dropImport(field.key,Object.values(field.files).map(file=>file.path));for(const key of batchOme)dropImport(key,[key]);
@@ -916,7 +940,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         await showImported(saved,key);
       };
       for(const field of batchFields){if(stopped||closed){halted=true;break;}
-        const present=grouping.channels.filter(channel=>field.files[channel.token]),paths=Object.values(field.files).map(file=>file.path);
+        // A channel keeps the name it was first registered under when later files only write it another way (Cy3, CY3): the
+        // statistics compare fields by it. The numbers of an OME file (c1) are its own and name no channel of other files.
+        const written=(text:string)=>text.normalize("NFKC").toLowerCase().replace(/[\s_-]+/g,"");
+        const called=new Map([...registered.values()].flatMap(value=>value.image_info.channels.filter(channel=>channel.identity_source!=="ome_metadata").map(channel=>[channel.channel_id,channel.label] as const)));
+        const present=grouping.channels.filter(channel=>field.files[channel.token]).map(channel=>{const label=called.get(channel.token);return label&&written(label)===written(channel.label??channel.token)?{...channel,label}:channel;}),paths=Object.values(field.files).map(file=>file.path);
         const modes=new Set(present.map(channel=>field.files[channel.token].inputMode||"native"));
         const refusal=paths.some(path=>oversized.has(path))||paths.reduce((sum,path)=>sum+(files.get(path)?.size??0),0)>FIELD_FILE_LIMIT?"field_upload_limit":present.length>4?"field_channel_limit":modes.size>1?"field_input_modes_mixed":null;
         await send(field.key,paths,refusal,entry=>adapter.upload(workspace(),field,present,files,entry));}
@@ -938,7 +966,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     warmAgain();
     await refresh(workspace());proposeDefinition();await applyTargets();await refresh(workspace());
     // Refused, held and copied files have left the record: the grouping notes describe what remains.
-    publish({intake:outcome,importIssues:groupFiles(added,mode).issues.filter(issue=>issue.kind!=="duplicate_content"&&issue.kind!=="duplicate_channel").map(shownIssue)});
+    publish({intake:outcome,importIssues:shownIssues(groupFiles(added,mode))});
     return outcome;
   }
   async function reloadSaved(){await refresh(workspace(),true);if(await placeAfterRestart())await refresh(workspace());await recoverRun();}
@@ -1053,14 +1081,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     shownRecipe(field:string,target:ReviewTarget){return (candidate(field,target)??currentTargets.get(field)?.[target])?.recipe;},canUndo(field:string,target:ReviewTarget){return history(field,target).undo.length>0;},canRedo(field:string,target:ReviewTarget){return history(field,target).redo.length>0;},stop(){stopped=true;++stops;if(activeRunId)void adapter.cancelWorkspaceRun(workspace(),activeRunId).catch(error=>publish({error:message(error)}));},
     /** Registers the images item by item (#284). A refused image, a name conflict or a copy never stops the others,
      * and the images go to `target` (a run and group) once they are fields, whatever the caller does next. */
-    importFiles(list:FileList|File[],mode:"automatic"|"single"="automatic",target?:IntakeTarget|null){return exclusive("画像を登録中",()=>intake(Array.from(list),mode,target??null));},
+    /** `places`: the fields and colours of the list before adding, so what it shows is what is registered. */
+    importFiles(list:FileList|File[],mode:"automatic"|"single"="automatic",target?:IntakeTarget|null,places?:ReadonlyMap<File,Placement>){return exclusive("画像を登録中",()=>intake(Array.from(list),mode,target??null,{places}));},
     /** Sends the images again for one saved row (the same row and upload key): the row is resolved, not duplicated. */
     replaceImport(entry:string,list:FileList|File[]){return exclusive("画像を差し替え中",async()=>{
       const row=adapter.selection()?.entries.find(value=>value.id===entry&&!value.field_id);if(!row)throw new Error("差し替えには、保存状態の再読み込みが必要です。");
       return intake(Array.from(list),"automatic",row.intake?.target??null,{entry});
     });},
     /** Registers a copy the researcher recorded as a separate acquisition (from the list before adding, #284 W5). */
-    importSeparately(list:File[],target?:IntakeTarget|null){return exclusive("別の撮影として追加中",()=>intake(list,"automatic",target??null,{separate:true}));},
+    importSeparately(list:File[],target?:IntakeTarget|null,places?:ReadonlyMap<File,Placement>){return exclusive("別の撮影として追加中",()=>intake(list,"automatic",target??null,{separate:true,places}));},
     /** True when 実行を中止 was pressed during the last addition or run: a 追加 of several additions ends there. */
     stopRequested(){return stopped;},
     /** Shows the result of one 追加 as a whole, when it took several calls of registration (the list before adding). */

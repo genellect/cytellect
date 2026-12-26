@@ -37,6 +37,21 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     // A folder name the design cannot hold as a label is not shortened into a suggestion.
     expect(suggestAssignments(null, [{id: "y", label: "y", paths: ["Rep1/" + "長".repeat(30) + "/y.tif"]}])).toEqual([]);
   });
+  it("a folder that says the colour is neither a run nor a group", () => {
+    const suggest = (...paths: string[]) => suggestAssignments(null, [{id: "f", label: "f", paths}]).map(({runLabel, groupLabel}) => [runLabel, groupLabel]);
+    expect(suggest("Rep1/対照/DAPI/01.tif", "Rep1/対照/GFP/01.tif")).toEqual([["Rep1", "対照"]]);
+    expect(suggest("DAPI/Rep1/対照/01.tif", "GFP/Rep1/対照/01.tif")).toEqual([["Rep1", "対照"]]);
+    // Only the plate is left: without a design there is no run for it.
+    expect(suggest("plate/20585-Hoechst/A01_w1.tif", "plate/20585-ERSyto/A01_w2.tif")).toEqual([]);
+    expect(suggest("Rep1/対照/01.tif", "Rep1/対照/GFP/01.tif")).toEqual([["Rep1", "対照"]]);
+    // The folder of a single image says its colour when the image is called after it; a sample may be called like a stain.
+    const one = (path: string, ...channels: string[]) => suggestAssignments(null, [{id: "f", label: "f", paths: [path], channels}]).map(({runLabel, groupLabel}) => [runLabel, groupLabel]);
+    expect(one("Rep1/対照/GFP/01.tif", "GFP")).toEqual([["Rep1", "対照"]]);
+    expect(one("Rep1/対照/1_Hoechst 33342/01.tif", "Hoechst33342")).toEqual([["Rep1", "対照"]]);
+    expect(one("Rep1/GFP/01_DAPI.tif", "DAPI")).toEqual([["Rep1", "GFP"]]);
+    expect(one("Rep1/C1/01.tif", "c1")).toEqual([["Rep1", "C1"]]);
+    expect(one("Rep1/GFP/01.tif", "DAPI", "GFP")).toEqual([["Rep1", "GFP"]]);
+  });
   it("names the design's only, still empty run after the folders instead of adding another", () => {
     const {design} = applySuggestions(addRun(emptyDesign("pair"), {label: "2026-11-26"}), suggestAssignments(null, ds6a), "未処理");
     expect(design.runs?.map(run => run.label)).toEqual(["Rep1"]);

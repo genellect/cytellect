@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 from cytellect_api.app import create_app
+from cytellect_api.channel_assignments import apply_channel_assignments
 from cytellect_api.db import Store, fields, revisions, schema_head, workspace_channel_assignments
 from cytellect_worker.main import cleanup
 from fastapi.testclient import TestClient
@@ -85,6 +86,18 @@ def test_additional_import_uses_corrected_identity_and_retention_removes_assignm
     client.delete(f"/v1/workspaces/{wid}", headers=HEADERS)
     cleanup(app.state.store)
     assert app.state.store.one(workspace_channel_assignments, workspace_id=wid) is None
+
+
+def test_a_channel_without_a_stain_keeps_the_text_of_its_file_name():
+    channels = [{"channel_id": "h2ax-je50lh", "label": "γH2AX", "stain": None, "identity_source": "filename"},
+                {"channel_id": "c1", "label": "GFP", "stain": "GFP", "identity_source": "filename"}]
+    saved = [{"channel_id": value["channel_id"], "stain": None, "role": "measure"} for value in channels]
+    snapshot = {"version": 1, "global_field_ids": ["f"], "groups": [], "assignments": saved}
+    row = {"id": "f", "image_info": {"channels": channels}}
+    shown = apply_channel_assignments(None, "w", [row], assignment_snapshot=snapshot)[0]["image_info"]["channels"]
+    # Saving its role does not turn the name into an identifier; a stain that was taken away is not named again.
+    assert [(value["label"], value["stain"]) for value in shown] == [("γH2AX", None), ("c1", None)]
+    assert [value["label"] for value in channels] == ["γH2AX", "GFP"]
 
 
 def test_upgrade_from_previous_schema(tmp_path):

@@ -84,7 +84,9 @@ def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignme
             entry = assigned.get(channel["channel_id"])
             if entry is None:
                 continue
-            channel.update(stain=entry["stain"], label=entry["stain"] or channel["channel_id"])
+            # Without a stain a channel is called by the text of its file name; a stain that was taken away is not named again.
+            own = channel["channel_id"] if channel.get("stain") else channel.get("label") or channel["channel_id"]
+            channel.update(stain=entry["stain"], label=entry["stain"] or own)
             channel.pop("identity_confirmed", None)
             channel["identity_source"] = "user_entered" if entry["stain"] is not None else "unresolved"
             if include_roles:

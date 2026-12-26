@@ -2,7 +2,7 @@ import {deflateSync, inflateSync} from "node:zlib";
 // @ts-expect-error The package brings no types.
 import {JSDOM} from "jsdom";
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {inspectInBrowser} from "./tiff-header";
+import {inspectInBrowser, rgbColours} from "./tiff-header";
 
 /** The answers are compared with the API's in tests/test_browser_intake.py. Here: whatever stands in a header, the reader
  * ends, reads and unpacks no more than it needs, and leaves the page time. All files are synthetic. */
@@ -91,6 +91,25 @@ describe("the judgement of a chosen TIFF in the browser", () => {
     expect(await inspectInBrowser(new Blob([whole]), "native")).toMatchObject({role: "image", shape: [5, 6]});
   });
 
+  it("tells an RGB image that shows one channel in its display colour from one that shows several", async () => {
+    // 40 × 25 pixels, each of the colour named for it.
+    const image = (colourOf: (index: number) => readonly number[], ...more: Entry[]) => {
+      const strip = Uint8Array.from(Array.from({length: 1000}, (_, index) => colourOf(index)).flat()), packed = more.some(([code, , value]) => code === 259 && value === 8) ? new Uint8Array(deflateSync(strip)) : strip;
+      return new Blob([tiff([{entries: [[256, 4, 40], [257, 4, 25], [258, 3, 8, 8, 8], [262, 3, 2], [277, 3, 3], [278, 4, 25], [284, 3, 1], ...more], strip: packed}])]);
+    };
+    const level = (index: number) => index % 200;
+    // Blue, magenta or grey, from dark to bright; also packed, and with a white scale bar and a red mark drawn on it.
+    expect(await rgbColours(image(index => [0, 0, level(index)]))).toBe(1);
+    expect(await rgbColours(image(index => [level(index), 0, level(index)], [259, 3, 8]))).toBe(1);
+    expect(await rgbColours(image(index => [level(index), level(index), level(index)]))).toBe(1);
+    expect(await rgbColours(image(index => index < 60 ? [255, 255, 255] : index < 70 ? [200, 0, 0] : [0, 0, level(index)]))).toBe(1);
+    // Two channels laid over each other.
+    expect(await rgbColours(image(index => index % 2 ? [level(index), 0, 0] : [0, 0, level(index)]))).toBe(3);
+    // Pixels that this reader does not open, and a file that is broken: not known.
+    expect(await rgbColours(image(index => [0, 0, level(index)], [259, 3, 7]))).toBeNull();
+    expect(await rgbColours(new Blob([Uint8Array.of(1, 2, 3)]))).toBeNull();
+    expect(await rgbColours(new Blob([tiff([gray(4, 4)])]))).toBeNull();
+  });
   it("ends at pages that lead back to an earlier one, and leaves them to registration", async () => {
     const small = () => gray(4, 4), other = () => gray(6, 5);
     const judged = async (pages: Page[]) => {

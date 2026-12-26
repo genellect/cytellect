@@ -1,0 +1,19 @@
+/* The rows of the list of chosen files as the colours of one field (F8). The workspace styles labels and the list its
+   buttons with rules of their own: the classes here are written three times, so they win by weight and not by the order
+   in which the files load (#347). */
+/* The name gives way before the action takes a line of its own: the rows below, which may be marked next, stay in place. */
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
+/* The whole name is the target of the mark. */
+.mark.mark.mark{display:flex;flex:1 1 12em;flex-direction:row;align-items:center;gap:9px;min-width:0;max-width:max-content;min-height:28px;margin:0;font:inherit;color:inherit;cursor:pointer}
+.mark.mark.mark span{min-width:0;overflow-wrap:anywhere}
+.mark.mark.mark input{flex:none;width:16px;height:16px;margin:0;accent-color:#2563eb;cursor:inherit}
+.name:focus{outline:none}
+.name:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:2px}
+.join.join.join{flex:none;border-color:#2563eb;background:#eef4ff;color:#174a9c;font-weight:600;white-space:nowrap}
+.join.join.join:hover{background:#dfeaff}
+/* Every row of several colours has it: quiet until the row is looked at. */
+.split.split.split{border-color:transparent;background:none;color:#5c6675}
+.split.split.split:hover,.split.split.split:focus-visible{border-color:var(--line);background:#fff;color:#20252b}
+.undo.undo.undo{margin-left:10px;white-space:nowrap}
+/* A phone shows a row as a block whose last line holds its actions: this one stands at the end of that line. */
+@media(max-width:620px){.mark.mark.mark{min-height:36px}tr:has(.join){position:relative}.join.join.join{position:absolute;right:0;bottom:8px}}

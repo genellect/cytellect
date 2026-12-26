@@ -78,7 +78,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
   if(!draft)return <section className={styles.choice} aria-label="実験デザイン">
     <h1>実験デザイン</h1>
     <p>実験デザインに合わせて画面の数を選びます。1 画面は後から 2 画面に拡張できます。</p>
-    {(()=>{const proposed=mergeSuggestions(suggestAssignments(null,fields.map(field=>({id:field.id,label:field.label,paths:field.paths??[]}))),aiSuggestions,fields.map(field=>field.id));const groups=suggestedGroups(proposed),runs=new Set(proposed.map(value=>value.runLabel));
+    {(()=>{const proposed=mergeSuggestions(suggestAssignments(null,fields.map(field=>({id:field.id,label:field.label,paths:field.paths??[],channels:field.channels}))),aiSuggestions,fields.map(field=>field.id));const groups=suggestedGroups(proposed),runs=new Set(proposed.map(value=>value.runLabel));
       return groups.length>0&&<p className={styles.pending} role="status">{proposed.some(value=>value.source==="ai")?"割付の案":"フォルダーからの案"}：{groups.length} 群（{groups.join("、")}） · 実験回 {runs.size}</p>;})()}
     <div className={styles.choices}>
       <button className={styles.choiceCard} disabled={busy||readOnly} onClick={()=>choose("single")}><strong>1 画面</strong><span>1 群の記述</span><small>核の大きさや数の分布を実験回ごとに示します。検定はしません。</small></button>
