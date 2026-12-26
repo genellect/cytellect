@@ -89,7 +89,7 @@
 | `MAIL_ENDPOINT` | 中継サービス（手元と CI だけ） | メールの代わりの受け口。`http://127.0.0.1:<番号>/` か `http://localhost:<番号>/` だけを使い、ほかの値は無視する |
 | `HOSTED_API_TOKEN_SHA256` | 中継サービス | API の鍵（`CYTELLECT_PROPOSAL_TOKEN`）の SHA-256。鍵を替える間だけ、カンマで 2 つ書ける。空なら、API からの依頼を断る |
 | `LAB_PROPOSAL_USD_MONTH`、`LAB_HOURLY_REQUESTS` | 中継サービス | 研究室ごとの AI の月の枠（値は別紙）と、1 時間の回数（空なら 240） |
-| `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | 段階 4 から（W17、W29） |
+| `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | `RUN_NOTICES` は段階 4 から（W17）、ほかの 2 つは段階 1 から（W29） |
 
 金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、`CYTELLECT_IDENTITY_KEYS` は W06-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
 
@@ -143,7 +143,7 @@
 | `0024_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
 | その後 | W17、W19、K18、W26 | 足す列と表は、それぞれの作業に書いた |
 
-中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_lab_invitations`（W11-1）、`0009_run_notices`（W17）、`0010_identities`（W29）、`0011_terms`（W25-2）の順に足す。
+中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_identities`（W29）、`0009_lab_invitations`（W11-1）、`0010_run_notices`（W17）、`0011_terms`（W25-2）の順に足す。
 
 版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
 
@@ -371,7 +371,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `GET /v1/usage` | W12 | 画面 |
 | `POST /v1/workspaces/imports` | W19 | 画面 |
 | `POST /v1/internal/ai/run` | K18 | Cloud Tasks |
-| `/v1/auth/web/{code,verify,logout,me}`、`{usage}`（W07-2）、`{members}`（W11-1）、`{settings}`（W17）、`{google/start,google/callback,google/unlink}`（W29）、`{terms}`（W25-2） | W05、W09 と、かっこの作業 | 画面（入口が中継サービスへ渡す） |
+| `/v1/auth/web/{logout,me}`、`{google/start,google/callback}`（W29。前の `code` と `verify` はなくなる）、`{usage}`（W07-2）、`{members}`（W11-1）、`{settings}`（W17）、`{terms}`（W25-2） | W05、W09 と、かっこの作業 | 画面（入口が中継サービスへ渡す） |
 | `/v1/admin/labs` | W05-2 | 中継サービスの管理の画面 |
 | `GET /v1/billing/invoices`、`GET /v1/billing/invoices/{id}` | W26 | 画面（代表と管理だけ） |
 | `POST /v1/service/summary`（K20-2）、`POST /v1/service/notices`（W17）、`GET /v1/service/usage`（W26） | かっこの作業 | API（中継サービスの公開の住所で受ける） |
@@ -394,6 +394,8 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 - 依頼の本文の上限は 32 MiB（Cloud Run の上限）。画像は、保管先へ直接送る。
 - 外から来た `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Forwarded-*` は消してから、入口が付け直す。
 - `/v1/*` の応答は `Cache-Control: private` か `no-store` のままにし、共用のキャッシュに置かない。
+- ログインが終わったと言えるのは、中継サービスだけ。API が書類を断った時（401）は、入口が書類を取り直し、本文のない依頼だけを 1 回やり直す。だめなら 503 `busy_try_again`。画面がログインを求めるのは、401 を受けた時だけ。
+- 画面は、自分のタブを開いた人を `X-Cytellect-Account: <人の番号>.<研究室の番号>` で名乗る。身元の書類と違えば、入口が 409 `account_changed` で断る（ほかのタブで、別の人がログインした時）。画面は、すぐ中身を捨てて、いまの人の画面を開き直す。このヘッダーは API へ渡さない。
 
 ### 8.3 失敗のコード
 
@@ -402,6 +404,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | コード | 状態 | 画面の文 |
 |---|---|---|
 | `session_required` | 401 | ログインの期限が切れました。ログインし直してください。 |
+| `account_changed` | 409 | ほかの人がログインしました。画面を開き直してください。 |
 | `workspace_not_found` | 404 | 解析が見つかりません。 |
 | `busy_try_again` | 503 | 混み合っています。少し待ってから、もう一度試してください。 |
 | `analysis_paused` | 503 | 点検のため、新しい解析を止めています。保存した結果は見られます。 |
