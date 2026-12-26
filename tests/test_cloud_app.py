@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -22,12 +23,13 @@ import httpx
 import postgres_store
 import pytest
 import statements
+from alembic.script import ScriptDirectory
 from cytellect_api import cli, config
 from cytellect_api.app import create_app
 from cytellect_api.cloud import app as cloud_app
 from cytellect_api.cloud.cli import OtherRetention, prepare_database
 from cytellect_api.config import Settings
-from cytellect_api.db import Store, schema_head, sessions
+from cytellect_api.db import Store, migrations, schema_head, sessions
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -42,6 +44,7 @@ ADDRESS = "postgresql+psycopg://service:a-password@db.invalid/cytellect"
 VERIFIED = ADDRESS + "?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt"
 RETENTION = {"staging": "ttl", "production": "manual"}
 NUMBER = "10000000-0000-4000-8000-000000000001"
+TICKETS = "A" * 43  # The base64url of 32 bytes.
 
 
 def configured(environment, folder):
@@ -50,7 +53,9 @@ def configured(environment, folder):
     return {"CYTELLECT_RUNTIME": "cloud", "CYTELLECT_ENVIRONMENT": environment, "CYTELLECT_APP_ORIGIN": ORIGIN,
             "CYTELLECT_DATABASE_URL": address, "CYTELLECT_DATABASE_DIRECT_URL": address + "&application_name=direct",
             "CYTELLECT_DATA_DIR": str(folder / "data"), "CYTELLECT_WORKSPACE_RETENTION_MODE": RETENTION[environment],
-            "CYTELLECT_CODE_REVISION": COMMIT, "CYTELLECT_IDENTITY_KEYS": statements.KEYS,
+            "CYTELLECT_OBJECT_ENDPOINT": "https://storage.example", "CYTELLECT_OBJECT_BUCKET": "bucket-1",
+            "CYTELLECT_OBJECT_ACCESS_KEY_ID": "an-id", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY": "a-password",
+            "CYTELLECT_CODE_REVISION": COMMIT, "CYTELLECT_IDENTITY_KEYS": statements.KEYS, "CYTELLECT_TICKET_KEY": TICKETS,
             **({"CYTELLECT_RETENTION_SECONDS": "2592000"} if environment == "staging" else {})}
 
 
@@ -136,6 +141,19 @@ def test_the_service_starts_with_all_its_settings(run, tmp_path, monkeypatch, en
     settings = Settings.from_env()
     assert (settings.runtime, settings.environment, settings.code_revision) == ("cloud", environment, COMMIT)
     assert (settings.app_origin, settings.database_url) == (ORIGIN, values["CYTELLECT_DATABASE_URL"])
+    assert (settings.object_endpoint, settings.object_bucket, settings.object_region) == ("https://storage.example", "bucket-1", "auto")
+    assert (settings.object_access_key_id, settings.object_secret_access_key) == ("an-id", "a-password")
+    assert settings.file_cache_bytes == 256 * 1024**2
+    monkeypatch.setenv("CYTELLECT_OBJECT_REGION", "apac")
+    monkeypatch.setenv("CYTELLECT_FILE_CACHE_BYTES", "1000")
+    assert (Settings.from_env().object_region, Settings.from_env().file_cache_bytes) == ("apac", 1000)
+    assert (settings.dispatch_mode, settings.cpu_containers, settings.gpu_containers, settings.ticket_key) == ("push", 9, 4, TICKETS)
+    for mode, cpu, gpu in (("pull", "27", "0"), ("off", "1", "12"), ("push", "999", "")):
+        for name, value in (("DISPATCH_MODE", mode), ("CPU_CONTAINERS", cpu), ("GPU_CONTAINERS", gpu)):
+            monkeypatch.setenv(f"CYTELLECT_{name}", value)
+        chosen = Settings.from_env()
+        assert (chosen.dispatch_mode, chosen.cpu_containers, chosen.gpu_containers) == (mode, int(cpu), int(gpu or 4))
+    assert not {"an-id", "a-password"} & set(re.findall(r"[a-z-]+", repr(settings))) and TICKETS not in repr(settings)
     assert settings.identity_keys == statements.KEYS
     assert settings.retention_policy == {"staging": {"retention_mode": "ttl", "retention_hours": 720},
                                          "production": {"retention_mode": "manual", "retention_hours": None}}[environment]
@@ -170,10 +188,21 @@ def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(run, tmp_p
         ADDRESS, f"{ADDRESS}?sslmode=require", f"{ADDRESS}?sslmode=verify-full", f"{ADDRESS}?sslmode=verify-full&sslrootcert=system",
         VERIFIED.replace("verify-full", "verify-ca"), f"{VERIFIED}&sslmode=disable", VERIFIED.replace("+psycopg", ""))),
     pytest.param("production", "CYTELLECT_DATA_DIR", str(ROOT / "data"), id="data-in-the-checkout"),
+    *(("production", "CYTELLECT_OBJECT_ENDPOINT", value) for value in (
+        "http://storage.example", "storage.example", "https://storage.example/", "https://storage.example/bucket-1",
+        "https://someone@storage.example", "https://storage.example?a=b")),
+    *(("production", "CYTELLECT_OBJECT_BUCKET", value) for value in (
+        "b", "Bucket", "bucket.example", "bucket/labs", "-bucket", "bucket-", "a bucket", "b" * 64)),
+    *(("production", name, value) for name in ("CYTELLECT_OBJECT_ACCESS_KEY_ID", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY")
+      for value in ("a-password\n", "a password", "パスワード")),
     ("production", "CYTELLECT_WORKSPACE_RETENTION_MODE", "ttl"),
     ("staging", "CYTELLECT_WORKSPACE_RETENTION_MODE", "manual"),
     ("staging", "CYTELLECT_RETENTION_SECONDS", "86400"),
     *(("production", "CYTELLECT_CODE_REVISION", value) for value in ("main", COMMIT[:-1], COMMIT + "0", COMMIT.upper())),
+    *(("production", "CYTELLECT_TICKET_KEY", value) for value in ("a-secret", TICKETS[:-1], TICKETS + "A", TICKETS[:-1] + "+")),
+    *(("staging", "CYTELLECT_DISPATCH_MODE", value) for value in ("on", "Push", "push ")),
+    *(("staging", "CYTELLECT_CPU_CONTAINERS", value) for value in ("0", "-1", "9.5", "09", "nine", "1000")),
+    *(("staging", "CYTELLECT_GPU_CONTAINERS", value) for value in ("-1", "4 ", "many")),
     # test_cloud_identity.py has the other key sets that are refused.
     *(("production", "CYTELLECT_IDENTITY_KEYS", value) for value in ("a-secret", "{}", '{"keys": []}')),
     *(("production", name, value) for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER") for value in ("true", "True")),
@@ -237,6 +266,7 @@ def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeyp
 # images, refuse with the same words and calculate alike; an answer that asked for the environment could differ.
 READS_THE_ENVIRONMENT = {
     "services/api/src/cytellect_api/config.py": "checks the settings that the service needs",
+    "services/api/src/cytellect_api/cloud/dispatch.py": "a ticket of one environment opens nothing in the other",
     "services/api/src/cytellect_api/cloud/app.py": "tells the layer that reads the statements",
     "services/api/src/cytellect_api/cloud/identity.py": "a statement for one environment opens nothing in the other",
 }
@@ -342,9 +372,12 @@ def test_ready_answers_from_the_database_as_it_is_now(tmp_path):
 
 
 def test_the_numbers_of_the_migrations_can_be_compared_as_they_are_written():
-    names = [path.name for path in sorted((ROOT / "services/api/src/cytellect_api/migrations/versions").glob("0*.py"))]
-    assert [name.split("_")[0] for name in names] == [f"{number:04}" for number in range(1, len(names) + 1)]
-    assert names[-1].startswith(f"{schema_head()}_")
+    """Each has four digits and a higher one than that before it, in the names of the files and in the chain. A number can be free
+    for a while: that of a change that is not merged yet."""
+    names = [path.name.split("_")[0] for path in sorted((ROOT / "services/api/src/cytellect_api/migrations/versions").glob("*.py"))]
+    chain = [script.revision for script in ScriptDirectory.from_config(migrations()).walk_revisions()][::-1]
+    assert names == chain == sorted(set(chain)) and all(re.fullmatch("[0-9]{4}", number) for number in chain)
+    assert chain[0] == "0001" and chain[-1] == schema_head()
 
 
 @pytest.mark.parametrize("error", [
