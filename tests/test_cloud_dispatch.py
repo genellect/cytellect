@@ -38,7 +38,7 @@ from cytellect_api.db import (
 from fake_containers import KEY, MANUAL, Containers, analysis, cloud, job, read, step, workspace
 from sqlalchemy import update
 from test_cloud_app import service, signed_in
-from test_cloud_job_queue import CELLS
+from test_cloud_job_queue import CELLS, cancel
 from test_concurrent_actions import IMAGES, together, upload
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -338,6 +338,24 @@ def test_the_containers_of_a_dispatcher_that_stops_do_their_jobs(store, settings
 
 
 # The three ways to hand over
+
+def test_the_places_of_a_run_that_is_cancelled_at_once_go_to_the_next_laboratory(store, settings):
+    """Its containers are on their way by then. Each of them is refused, and what waits for its place must not wait for the maintenance."""
+    here, there = workspace(store, "a"), workspace(store, "b")
+    given_up = [step(store, here, field) for field in range(9)]
+    provider = Provider()
+    assert dispatch(store, settings, provider) == 9
+    kept = [step(store, there, field) for field in range(3)]
+    for jid in given_up:
+        cancel(store, jid)
+    assert dispatch(store, settings, provider) == 0  # Until they answer, nobody knows whether they work.
+    containers = Containers(store, settings)
+    for pool, ticket in provider.calls:
+        containers.spawn(pool, ticket)
+    containers.wait()
+    assert len(containers.refused) == 9 and sorted(containers.ended) == sorted((jid, "main", True) for jid in kept)
+    assert {state(store, jid, "state", "lease_until") for jid in given_up} == {("cancelled", 0)}
+
 
 def test_nothing_changes_while_it_is_off_or_nothing_starts_containers(store, settings, monkeypatch):
     jid, provider = job(store, workspace(store)), Provider()

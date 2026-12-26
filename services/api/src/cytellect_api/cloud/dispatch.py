@@ -5,6 +5,9 @@ A job is given away in one transaction, its container is asked for outside of an
 one. Whoever stops in between leaves a job that nobody starts: the queue takes it back when its time is over (job_queue.expire). A
 container that is asked for twice, or that comes too late, is refused when it shows its ticket (job_queue.start). So nothing here is
 needed for a job to run once, only for it to run soon.
+
+dispatch() is called before an answer that says that a job was queued (cloud/app.py), when a container ends or is refused, which leaves
+its place to the next job, and by the maintenance.
 """
 
 import logging

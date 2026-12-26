@@ -297,7 +297,7 @@
    3. 取引の外で、最大 8 本を並行して `spawner.spawn(pool, ticket) -> call_id` を呼ぶ（1 件 10 秒で打ち切る。失敗したら、1 秒後に 1 回だけやり直す）。`Spawner` は `Protocol` にし、本物は K12-3 が作って `api.state.spawner` に入れる。空の間は、何もしない。
    4. 取引 1 つで `call_id` を書き、失敗した分を `give_back` する。
    - `pull` では 2 から 4 の代わりに、`pool` ごとに `min(空き, 待っている仕事)` 台（`wanted`）を `spawner.wake(pool, 数)` で起こす。`off` では何もしない。
-9. 呼ぶ場所。仕事を足す窓口は 21 個あり、すべて 202 を返す。202 を返すほかの窓口は `/v1/app/update`（PC 版だけ）しかない（窓口を足す時は、試験 `test_every_route_that_queues_a_job_says_so_with_202` が確かめる）。そこで `api/cloud/app.py` の 1 か所で、応答が 202 の時に、返す前に `dispatch` を呼ぶ。`workspace_ids` は、道が `/v1/workspaces/{wid}/runs` ならその解析、ほかは空。失敗したら 1 秒後に 1 回だけやり直し、それでも失敗なら記録して 202 を返す（仕事は DB にあり、次の `finish` か定期処理が渡す）。ほかの 2 か所は `finish`（その解析だけを進める）と定期処理（全部）。
+9. 呼ぶ場所。仕事を足す窓口は 21 個あり、すべて 202 を返す。202 を返すほかの窓口は `/v1/app/update`（PC 版だけ）しかない（窓口を足す時は、試験 `test_every_route_that_queues_a_job_says_so_with_202` が確かめる）。そこで `api/cloud/app.py` の 1 か所で、応答が 202 の時に、返す前に `dispatch` を呼ぶ。`workspace_ids` は、道が `/v1/workspaces/{wid}/runs` ならその解析、ほかは空。失敗したら 1 秒後に 1 回だけやり直し、それでも失敗なら記録して 202 を返す（仕事は DB にあり、次の `finish` か定期処理が渡す）。ほかは、`finish`（その解析だけを進める）、断った `start`（どの解析も進めない）、定期処理（全部）。
 10. 上限。クラウドでは、実行の工程は 1 つの解析につき `cpu_containers + gpu_containers` まで待たせ、全体の上限は置かない。`direct_jobs_waiting` は、同じ研究室の仕事だけを数える（`lab_id` が空なら、いまと同じく全部）。`originals-compress` は数えない。
 
 **2 つの呼び手** 書き込みの取引は、サービス全体で 1 つずつ動く。取引の中で読んだことは、書く時にも正しいので、同じ仕事を 2 つの呼び手が選ぶことはない。残るのは、取引と取引の間に起きること。どれも、試行の番号（`lease`）、`started`、`lease_until` の 3 つだけで見分ける。
@@ -313,7 +313,7 @@
 | どの台も始まらない | 5 回で、失敗にせず待たせる。定期処理が `pool` ごとに 1 件ずつ試し、1 台が始まれば、残りも渡る | `test_when_no_container_starts_the_jobs_wait_and_are_tried_one_at_a_time` |
 | 始まった台が消える、止まらない | 240 秒の後に戻す。止まらない台は、1 回の上限と 60 秒まで。2 回目で失敗 | `test_a_job_whose_containers_vanish_runs_twice_and_then_has_failed`、`test_a_container_that_hangs_does_not_keep_its_job` |
 | 古い試行が、後から `heartbeat` か `finish` を送る | 断る。新しい試行の結果は変わらない | `test_a_word_from_an_older_attempt_changes_nothing`、`test_an_end_that_comes_too_late_is_refused` |
-| 渡す前、始まる前、動いている間に取り消す | 台は、応えるか期限が切れるまで数える。始まる前なら、最初の応えで空く | `test_a_cancelled_job_keeps_its_container_until_that_one_answers` |
+| 渡す前、始まる前、動いている間に取り消す | 台は、応えるか期限が切れるまで数える。始まる前なら、最初の応えで空き、その場で次の仕事に渡る | `test_a_cancelled_job_keeps_its_container_until_that_one_answers`、`test_the_places_of_a_run_that_is_cancelled_at_once_go_to_the_next_laboratory` |
 
 **試験** `uv run pytest tests/test_cloud_job_queue.py tests/test_cloud_dispatch.py`。両方のエンジンで動く。台の代わりは `tests/fake_containers.py`（票を見せて仕事を終えるスレッド。何も計算しない）で、K6-2、K12-2、K23 の試験も使える。時刻は引数で進める。上の表のほかに、次を確かめる。
 - 54 件を 8 個と 24 個の呼び手が渡しても 54 回で、同時に動くのは 9 件まで（DB-02 のクラウド版。段階の判定では、`CYTELLECT_TEST_STAGE=1` で 5 回ずつ）。
@@ -321,7 +321,7 @@
 - 1 つの研究室の中の順番は、`Store.claim()` と同じ。
 - `spawn` の失敗、202 の前に 1 回だけ渡すこと、`dispatch` が失敗しても 202 のままであること。
 
-守りを 1 つずつ外した写しで動かすと、131 通りのすべてで、どれかの試験が落ちる（ロック、上の 3 つの見分け、台の数え方、順番、期限、回数、印、設定、列）。
+守りを 1 つずつ外した写しで動かすと、132 通りのすべてで、どれかの試験が落ちる（ロック、上の 3 つの見分け、台の数え方、順番、期限、回数、印、設定、列）。
 
 **完了の条件** 2 つの呼び手で全部の仕事を 1 回ずつ終え、ほかの研究室を待たせない。`api/cloud/` を読み込まない PC 版で、いまの `tests/test_analysis_sessions.py` と `tests/test_workspace_runs.py` が変わらず合格する。マージ前の確認を済ませた。
 

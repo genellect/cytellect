@@ -60,7 +60,7 @@ def read(ticket):
 
 
 class Containers:
-    """Each call of spawn() is a container that works for `seconds`, and then lets the next jobs be handed over."""
+    """Each call of spawn() is a container that works for `seconds`. When it ends or is refused, the next jobs are handed over."""
 
     def __init__(self, store, settings, seconds=0.0):
         self.store, self.settings, self.seconds = store, settings, seconds
@@ -83,6 +83,7 @@ class Containers:
                 row = job_queue.start(conn, *mine, "a version", self.store.now(conn))
             if row is None:
                 self.refused.append(claims)
+                dispatch(self.store, self.settings, self)
                 return
             time.sleep(self.seconds)
             revision = self.store.one(revisions, id=row["revision_id"])

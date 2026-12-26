@@ -416,10 +416,10 @@ class Objects:                                            # boto3 は作る時�
 **仕様**
 - 票は[契約 §6.3](contracts.md)の形。中身に `use`（`start`、`session`、`claim`）を足し、窓口ごとに違う票だけを受け付ける。`tickets.make(key, claims)` と `tickets.read(key, text, *, use, environment, now)`。署名は `hmac.compare_digest` で比べ、形、署名、`use`、`env`、期限のどれが違っても `ticket_invalid` だけを返す。
 - 状態を変えるのは、K6-1 の `job_queue` の関数だけ。窓口は、`store.transaction()` を開いてそれを呼び、`now` には `store.now(conn)` を渡す。
-- `start`：依頼の `worker` に、台が 1 回の実行ごとに作る乱数 `nonce` を足す。(1) 1 つの取引で `job_queue.start(...)` を呼び、返った行があれば、`job_attempts.worker` に `image`、`version`、`cpu`、`gpu`、`nonce` を書く。返らなければ、同じ試行が動いていて `nonce` が同じ時だけ、同じ応答を返す（応答だけが失われた時のやり直し）。それ以外は 409。(2) 取引を閉じてから `job_bundle` を作り、ファイルごとの GET の住所を付ける。束を作れなければ、その失敗のコードで仕事を終わらせ、409 を返す。応答には[契約 §6.4](contracts.md)の項目のほかに `absent` を入れる。`files` の `channel-<id>.npy` は、保管していなければ入れない。
+- `start`：依頼の `worker` に、台が 1 回の実行ごとに作る乱数 `nonce` を足す。(1) 1 つの取引で `job_queue.start(...)` を呼び、返った行があれば、`job_attempts.worker` に `image`、`version`、`cpu`、`gpu`、`nonce` を書く。返らなければ、同じ試行が動いていて `nonce` が同じ時だけ、同じ応答を返す（応答だけが失われた時のやり直し）。それ以外は、`dispatch(store, settings, spawner)` を呼んでから 409（始まる前に取り消された仕事の台が空くため。[契約 §6.2](contracts.md#62-渡す順番と台数)）。(2) 取引を閉じてから `job_bundle` を作り、ファイルごとの GET の住所を付ける。束を作れなければ、その失敗のコードで仕事を終わらせ、409 を返す。応答には[契約 §6.4](contracts.md)の項目のほかに `absent` を入れる。`files` の `channel-<id>.npy` は、保管していなければ入れない。
 - `heartbeat`：`job_queue.heartbeat(...)` が真なら `{"continue": true}`。偽でも、`lease` が同じで仕事が取り消されていれば `{"continue": false}`、ほかは 409。
 - `outputs`：取引の中で `declare()`（K5-2）を呼び、取引の外で、ファイルごとの PUT の住所を作って返す。住所に、`If-None-Match: *` と `Content-Type` を含める。`.zip` には `Content-Disposition: attachment; filename="cytellect.zip"` も含める（研究室や解析の名前を入れない）。
-- `finish`：(1) 取引の外で、`missing()` で確かめる。足りなければ `error` を `output_missing` に替える。`outcome` は、形（K2-1）と、画像の番号が版の `field_ids` にあることを確かめる。(2) 1 つの取引で `job_queue.finish(…, seconds=<台が伝えた秒数>)` を呼ぶ。台帳の `settle` は、この関数の中だけで行う（K6-2）。GPU の工程の次へ進めること、取り消された仕事の台を空けることは、`job_queue.finish` が行う。(3) `dispatch(store, settings, spawner, [解析の番号])` を呼ぶ。
+- `finish`：(1) 取引の外で、`missing()` で確かめる。足りなければ `error` を `output_missing` に替える。`outcome` は、形（K2-1）と、画像の番号が版の `field_ids` にあることを確かめる。(2) 1 つの取引で `job_queue.finish(…, seconds=<台が伝えた秒数>)` を呼ぶ。台帳の `settle` は、この関数の中だけで行う（K6-2）。GPU の工程の次へ進めること、取り消された仕事の台を空けることは、`job_queue.finish` が行う。(3) `dispatch(store, settings, spawner, [解析の番号])` を呼ぶ。`job_queue.finish` が `False` の時も呼ぶ（取り消された仕事の台が空く）。
   - 同じ試行がもう確定しているか、`payload.gpu_result_dir` がその試行を指していれば、記録を変えずに (3) だけを行い、`{"accepted": true}`（確定した直後に API が止まっても、次の工程が 10 分待たないように）。
   - `error` が `worker_interrupted` か `storage_unavailable` の時は、失敗として確定しない（後のほうは、回数を数えず、`waiting = "storage"` を付ける。[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。`job_queue.finish`（K6-1）が、240 秒を待たずに、期限切れと同じ決まり（合計 2 回まで）で待ち行列へ戻す。台帳は、実際の秒数で `settle` する。
 - 記録：`start` は `event = "job_started"`、`finish` は `job_finished` か `job_failed` を残す（`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`seconds`）。
@@ -431,7 +431,7 @@ class Objects:                                            # boto3 は作る時�
 **手順** 票、4 つの窓口（`start`、`heartbeat`、`outputs`、`finish`）、`runner.py` の順。`claim` の窓口は K12-3 で足す。
 
 **試験**（CI）
-- `tests/test_cloud_worker_routes.py`：`test_the_same_request_twice_gives_one_result_and_one_ledger_row`（JB-01。4 つの窓口それぞれを 2 回ずつ）、`test_a_used_or_replaced_ticket_is_refused`、`test_a_changed_signature_environment_or_use_is_refused`、`test_an_undeclared_output_is_refused`、`test_a_missing_output_fails_the_job`、`test_an_interrupted_attempt_goes_back_to_the_queue_at_once`。
+- `tests/test_cloud_worker_routes.py`：`test_the_same_request_twice_gives_one_result_and_one_ledger_row`（JB-01。4 つの窓口それぞれを 2 回ずつ）、`test_a_used_or_replaced_ticket_is_refused`、`test_a_changed_signature_environment_or_use_is_refused`、`test_an_undeclared_output_is_refused`、`test_a_missing_output_fails_the_job`、`test_an_interrupted_attempt_goes_back_to_the_queue_at_once`、`test_the_place_of_a_cancelled_job_goes_to_the_next_one`（始まる前と、動いている間に取り消した時）。
 - `tests/test_cloud_runner.py`：`fake_s3` と手元の HTTP サーバーで、解析 4 種、統計、図、書き出し、論文用のまとめを、1 つの `runner` に続けて渡す。手元の試作では 8 件すべてが終わり、受け渡しに足した時間は、保管先が同じ計算機にある時で 1 件 0.2 秒以内だった。途中で応答を 1 回落としても、結果は 1 つ。
 
 **完了の条件** JB-01 に合格する。`runner` を動かすのに、保管先の鍵も DB の住所も要らない。
