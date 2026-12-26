@@ -139,7 +139,7 @@ enabled = false
 - **ID トークン**は、鍵で署名した JWT を `https://oauth2.googleapis.com/token` で 1 時間のトークンに替え、切れる 5 分前まで使う。同時に何件来ても、替えるのは 1 回にする。`API_ORIGIN` が `http://127.0.0.1:<番号>` か `http://localhost:<番号>` の時だけ、トークンを付けない（手元と CI の試験のため）。
 - **同時の依頼**：トークン、書類、`/v1/ready` の答えは、最初の依頼が取りに行き、ほかの依頼は一緒に待つ。画面を閉じて依頼が切れると、その依頼が始めた通信も消え、待っている依頼が終わらなくなる（手元の `workerd` で確かめた）。取りに行く処理は `waitUntil` に渡して続けさせ、待つのは 30 秒までにする。
 - **応答**：`Set-Cookie`、`Server`、`Via`、`Alt-Svc`、`X-Cloud-Trace-Context` を消す。`Cache-Control` に `no-store` か `private` がなければ `no-store` にする。`fetch` には `cache: "no-store"` を付ける。
-- **失敗**：API の断りは JSON なので、そのまま返す。JSON でない 401 と 403 は Cloud Run の断りなので、トークンを捨て、本文のない依頼だけを 1 回やり直し、だめなら 503 `busy_try_again`。JSON でない 429 と 5xx、つながらない時も 503 `busy_try_again`。
+- **失敗**：API の断りは JSON なので、そのまま返す。API の 401 は、書類を断ったという意味なので、返さない（W09-1 で足した）：書類を捨てて中継サービスから取り直し、本文のない依頼だけを 1 回やり直す。中継サービスがログインの終わりを告げれば 401、それでも断られるか、本文のある依頼なら 503 `busy_try_again`（次の依頼は、新しい書類で通る）。JSON でない 401 と 403 は Cloud Run の断りなので、トークンを捨て、本文のない依頼だけを 1 回やり直し、だめなら 503 `busy_try_again`。JSON でない 429 と 5xx、つながらない時も 503 `busy_try_again`。
 - **鍵が使えない時**：`GOOGLE_SERVICE_ACCOUNT_KEY` が空か `{}` なら、API に何も送らず、ログインの窓口を除くすべての `/v1/*` が 503 `busy_try_again` になる（`API_ORIGIN` が `https://` の住所でない時も同じ）。ログインと画面のファイルは動く。事故の時に、[手順書](runbooks.md)がこれを使って入口を閉じる。
 - 依頼の本文、Cookie、書類、トークンを記録に書かない。入口の記録は W22 で足す。
 
@@ -154,7 +154,7 @@ enabled = false
 - Cloud Run の断りは 1 回だけやり直す。API の 404 はそのまま返る。Cookie がなければ、API にも中継サービスにも届かない。
 - 鍵が `{}`、空、JSON でない時は、`/v1/ready` を含む API の道が 503 になり、外への通信が 0 回。ログインの窓口は答える。
 - 台の窓口では `Authorization: Bearer v1.…` が API に届き、`/v1/workspaces` では届かない。
-- 中継サービスの失敗では、ログアウトしない。中継サービスの答えごとに、Cookie を書く、消す、触らないのどれか。ログアウトの後に、前の書類を使わない。`/v1/ready` は 10 秒に 1 回だけ API に届く。振り分けの表の全部の行。
+- 中継サービスの失敗と、API が書類を断った時に、ログアウトしない。中継サービスの答えごとに、Cookie を書く、消す、触らないのどれか。ログアウトの後に、前の書類を使わない。`/v1/ready` は 10 秒に 1 回だけ API に届く。振り分けの表の全部の行。
 - 中継サービスの本物の `WebSessions` につなぎ、コードの送信からログアウトまでを通す。
 - TN-12：検証環境で、API の住所をトークンなしで呼ぶ（W20-1 の `cloud_check.py closed`）。
 - コマンド：`pnpm --filter @cytellect/app-worker check`、`pnpm --filter @cytellect/app-worker test`
@@ -553,13 +553,15 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 - 自分のサーバーで動かす版は、招待コードの欄を出す（`web/components/workspace/WorkspaceAccess.tsx:31-46`、`:84-90`）。
 
 **変えるもの**
-- `web/lib/web-account.ts`（新規）：`/v1/auth/web/*` の呼び出し、失敗の文、ログインの後の行き先。`web/lib/web-account.test.ts`（新規）。
-- `web/components/workspace/WebLogin.tsx`、`WebAccountScreen.tsx`、`web-login.module.css`（新規）、`web/app/login/page.cloud.tsx`、`web/app/account/page.cloud.tsx`（新規）。
+- `web/lib/web-account.ts`、`web-account.test.ts`（新規）：`/v1/auth/web/*` の呼び出し、失敗の文、ログインの後の行き先、誰がログインしているか（`useSignedIn`、`SignedIn`）。
+- `web/components/workspace/WebLogin.tsx`、`WebAccountScreen.tsx`、`web-login.module.css`、`sign-in-cells.webp`、`web/app/login/page.cloud.tsx`、`web/app/account/page.cloud.tsx`（新規）。`fixtures/public/allowlist.json`（画像の出典）、画面のフォント（「山」「田」が入る）。
 - `web/components/workspace/WorkspaceAccess.tsx`：`cloud` では `/v1/session` の代わりに `me` を読む。401 なら `/login/?next=<いまの道>` へ移る。招待コードの欄は出さない。
-- `web/components/workspace/review/ConnectedWorkspace.tsx:925`：`cloud` では、右上に「アカウント」（`/account/`）、検証環境では左上の名前の横に「検証環境」を出す。
+- `web/components/workspace/review/ConnectedWorkspace.tsx`：`cloud` では、右上に「アカウント」（`/account/`）、検証環境では左上の名前の横に「検証環境」を出す。
+- `web/components/workspace/review/ContactLink.tsx`、`web/lib/contact.ts`（新規）：文の横の「お問い合わせ」。住所だけを別のファイルに置く（ログインの画面が、解析の画面の大きな部品を読み込まないように）。
 - `apps/web/scripts/build-cloud.mjs`：残す一覧に `login` と `account`。
+- `services/app-worker/src/index.ts`：API が書類を断った時の動き（[W03-1](#w03-1-入口の-worker) の「失敗」）。
 - `scripts/cloud_stack.py`（新規）：画面、入口、中継サービス、API を手元でつなぐ。
-- `apps/web/playwright.cloud.config.ts`、`apps/web/cloud-tests/login.spec.ts`（新規）、`apps/web/package.json` の `test:cloud`、`.github/workflows/ci.yml` の `web`（W02 の `build:cloud` の後）、`tests/test_dev_commands.py` の `CI_ONLY`。Web サービスの画面の試験は、このフォルダーに集める（W23 も同じ所に足す）。
+- `apps/web/playwright.cloud.config.ts`、`apps/web/cloud-tests/login.spec.ts`（新規）、`apps/web/package.json` の `test:cloud` と `axe-core`（アクセシビリティの検査。lockfile に前からある版）、`.github/workflows/ci.yml` の `web`（W02 の `build:cloud` の後）、`tests/test_dev_commands.py` の `CI_ONLY`、`scripts/ci_changes.py`。Web サービスの画面の試験は、このフォルダーに集める（W23 も同じ所に足す）。
 
 **仕様**
 
@@ -568,45 +570,54 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | 段（`code` か `verify` の答え） | 見出し | 文 | 操作 |
 |---|---|---|---|
 | メール | ログイン | メールアドレスに、6 桁の番号を送ります。パスワードは使いません。 | 欄「メールアドレス」、「次へ」（送信中は「送信中…」） |
-| 番号（`code_sent`） | 番号の入力 | {メールアドレス} に届いた 6 桁の番号を入力してください。 | 大きな 1 つの欄「6 桁の番号」。6 桁目が入ったら、押さなくても進む。「ログイン」（「確認中…」）。畳んだ「番号が届かない時」の中に「迷惑メールのフォルダーを確認してください。」、「もう一度送る」（60 秒の間は「送りました（{n} 秒後にもう一度）」）、「メールアドレスを直す」 |
+| 番号（`code_sent`） | 番号の入力 | {メールアドレス} に届いた番号を入力してください。（送り直した後は「{メールアドレス} に、新しい番号を送りました。」） | 大きな 1 つの欄「6 桁の番号」。6 桁目が入ったら、押さなくても進む。「ログイン」（「確認中…」）。畳んだ「番号が届かない時」の中に「迷惑メールのフォルダーを確認してください。」、「もう一度送る」（60 秒の間は「もう一度送る（{n} 秒後）」）、「メールアドレスを直す」 |
+| 番号が使えない（`account_code_expired`、`account_code_attempts_exhausted`） | 番号の入力 | 失敗の文だけ | 「もう一度送る」、「メールアドレスを直す」。欄は出さない |
 | 申請（`lab_required`） | 利用の申請 | {メールアドレス} は、はじめての利用です。研究室の名前を入れて申請してください。 | 欄「研究室の名前」（下に「例：山田研究室」）、「申請」、「メールアドレスを直す」 |
-| 受付（`pending_approval`） | 申請を受け付けました | 承認されると、{メールアドレス} にメールが届きます。この画面は閉じてかまいません。 | — |
-| 利用できない（`revoked`） | 利用できません | {メールアドレス} では、Cytellect を利用できません。 | 「お問い合わせ」（`web/lib/site.ts:20` の `CONTACT_URL`） |
+| 受付（`pending_approval`） | 申請を受け付けました | 承認されると、{メールアドレス} にメールが届きます。この画面は閉じてかまいません。 | 「メールアドレスを直す」 |
+| 利用できない（`revoked`） | 利用できません | {メールアドレス} では、Cytellect を利用できません。 | 「お問い合わせ」（`CONTACT_URL`） |
 
 | 失敗 | 文 |
 |---|---|
 | `account_email_invalid` | メールアドレスを確認してください。例：name@example.ac.jp |
 | `account_lab_invalid` | 研究室の名前を確認してください。80 文字までです。 |
-| `account_rate_limited` | 続けて試した回数が上限に達しました。{約 n 分後}に、もう一度試してください。 |
-| `account_code_invalid` | 番号が違います。あと {n} 回試せます。 |
-| `account_code_expired`、`account_code_attempts_exhausted` | 番号の期限が切れました。／まちがいが続いたため、この番号は使えません。どちらも「もう一度送ってください。」を続け、「もう一度送る」を主なボタンにする |
+| `account_rate_limited` | 続けて試した回数が上限に達しました。{約 n 秒後、分後、時間後}に、もう一度試してください。 |
+| 6 桁に足りないまま押した時 | 6 桁の番号を入力してください。 |
+| `account_code_invalid` | 番号が違います。あと {n} 回試せます。（欄を空にする） |
+| `account_code_expired` | 番号の期限が切れました。もう一度送ってください。 |
+| `account_code_attempts_exhausted` | まちがいが続いたため、この番号は使えません。もう一度送ってください。 |
 | `account_mail_failed` | メールを送れませんでした。少し待ってから、もう一度試してください。 |
 | `account_cloud_unavailable` | ログインを一時的に受け付けていません。少し待ってから、もう一度試してください。 |
-| つながらない | サーバーに接続できません。通信の状態を確認してください。 |
+| つながらない。答えが JSON でない（院内や学内のネットワークのログインの画面など） | サーバーに接続できません。通信の状態を確認してください。 |
 
-- 見た目：左に 1 列の欄（幅 416 px まで）、右に、LP で使っている登録済みの公開画像の蛍光画像を大きく置く（飾り。読み上げに出さない）。スマートフォンでは、画像を上の帯にする。画面とメールで、言葉を「番号」にそろえる（PC 版は「コード」のまま）。
+- 番号を送ってから 60 秒たたないうちに、同じメールアドレスをもう一度入れた人は、断らずに番号の段へ進める（前の番号が使える。中継サービスの答えは、待つ時間が 60 秒までの 429）。
+- 番号を待つ間のメールアドレスは、そのタブにだけ 10 分残す（`sessionStorage`）。スマートフォンでは、メールを見て戻ると画面が読み直されることがあるため。
+- 欄は、日本語の入力のままの全角の文字、間の空白、メールの 1 行をそのまま貼り付けたものも読む。
+- 見た目：左に 1 列の欄（幅 416 px まで）、右に、LP で使っている登録済みの公開画像（4DN、核と核小体）を大きく置く（飾り。読み上げに出さない）。画像の出典は、画像の右下に小さく出す。スマートフォンでは、画像を上の帯に、出典を画面の終わりにする。押す所の青は、解析の画面と同じ。画面とメールで、言葉を「番号」にそろえる（PC 版は「コード」のまま）。
 - WCAG 2.2 の AA：段が変わったら、欄か見出しへフォーカスを移す。欄は `autocomplete="email"`、`one-time-code`、`organization`。貼り付けられる。失敗は、欄のすぐ下に `role="alert"` で出し、欄に `aria-invalid` を付ける。キーボードだけで操作でき、押す所の高さは 44 px 以上。幅 320 px でも横に動かさずに読める。
-- アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「解析の保存：最後に使ってから 30 日」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
+- アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「解析の保存：最後に使ってから 30 日」を足す。見出し「AI への送信」の下に、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）と、畳んだ「送信内容」（いまの `AI_SCOPE` と `DISCUSSION_SCOPE`）。ボタン「ログアウト」。右上の「解析に戻る」は、来た時の解析を開く（`/account/?next=…`）。
 - ログインの後の行き先 `next` は、この住所の道だけを受ける（`/` で始まり、`//` と `/\` で始まらず、空白を含まない）。`/login` で始まる値と、ほかの値は `/` にする。
-- 画面を開くたびに `me` を 1 回読む。ログイン状態の期限（最後に使ってから 90 日）は中継サービスが延ばし、Cookie は書き直さない。
+- 画面を開くたびに `me` を 1 回読む。ブラウザーの「戻る」が前のままの画面を出した時も読む（共用の PC で、ログアウトした後に、前の人の画像を見せない）。ログイン状態の期限（最後に使ってから 90 日）は中継サービスが延ばし、Cookie は書き直さない。
 - W09-2 が残した文を、`cloud` の時だけ替える：
-  - `web/lib/workspace/api-adapter.ts` の `waitJob` の「作業の保存期限を確認してください」（Web サービスに保存期限はない）：「処理が見つかりません。画面を再読み込みしてください。」
+  - `web/lib/workspace/api-adapter.ts` の `waitJob` の「作業の保存期限を確認してください」：「処理が見つかりません。画面を再読み込みしてください。」
   - AI へ送り直す時の「課金される場合があります」（`web/lib/api.ts` の 3 つ、`DiscussionPanel.tsx`、`ConnectedWorkspace.tsx` の「AIへの再送の確認」）：研究者に請求は届かないので、「今月の枠を使う場合があります」
   - 「お問い合わせください」で終わる文：解析の画面でも、文の横に `CONTACT_URL` へのリンク「お問い合わせ」を出す
-- `scripts/cloud_stack.py` は、メールの代わりの受け口、`cloud` の API、`wrangler dev`（入口と中継サービス。中継サービスの D1 は手元のファイル）を動かし、`http://localhost:8970` を開けるようにする。鍵は起動のたびに作る。研究室 2 つと人 3 人を入れる。API は `Settings(…, runtime="cloud")` を直接作って動かす（K7 が必須にした値のうち、`https://` の住所と PostgreSQL は、手元では使わない）。DB は SQLite、保管先は K5-1 の `tests/fake_s3.py`（K5-1 がまだなら、保管先なしで作り、W14-2 で足す）。
+- `scripts/cloud_stack.py` は、メールの代わりの受け口、`cloud` の API、`wrangler dev`（入口と中継サービス）を動かし、`http://localhost:8970` を開けるようにする。この計算機の外へは、何も頼まない（ネットワークを切った中でも動く）。DB は、中継サービスの D1 も API の SQLite も、始めるたびに作り、終わると消える一時的なフォルダーに置く。鍵も始めるたびに作る。研究室 2 つと人 3 人を入れる。API は `Settings(…, runtime="cloud")` を直接作って動かす（K7 が必須にした値のうち、`https://` の住所と PostgreSQL は、手元では使わない）。保管先はまだない（K5-1 の `tests/fake_s3.py` を、W14-2 で足す）。オーナーの管理ページも出さない。
+- `test:cloud` は、`cloud_stack.py` が動いていなければ自分で始め、終わると止める。中継サービスの制限は手元でも働く：1 つのメールアドレスに送れる番号は、1 時間に 6 回まで。画面の試験を足す時は、ログインを 1 回にして、その状態（Playwright の `storageState`）を使い回す。
 
 **手順** 1. `web-account.ts` と試験。2. 2 つの画面と `WorkspaceAccess`。3. `cloud_stack.py` を作り、実際の画面で通す。4. CI に足す。5. 画面の確認（`cytellect-screen-check`）。
 
 **試験**
-- `web/lib/web-account.test.ts`：失敗の文の表の全部の行。`next` に `//example.org`、`/\example.org`、`https:…`、`/login/` を入れると `/` になる。
-- `apps/web/cloud-tests/login.spec.ts`：`cloud_stack.py` の上で、`/workspace/?id=abc` を開くとログインへ移る、番号を 1 回間違える、入ると同じ住所へ戻る、アカウントに研究室と役割が出る、ログアウトで Cookie が消える、知らないメールアドレスは研究室の名前を聞かれ、申請を受け付けた画面になる。5 つの段を、アクセシビリティの検査（axe）に通す。
-- コマンド：`pnpm --filter @cytellect/web test`、`uv run python scripts/cloud_stack.py`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/login.spec.ts`
+- `web/lib/web-account.test.ts`：失敗の文の表の全部の行。`next` に `//example.org`、`/\example.org`、`https:…`、`/login/`、タブや改行を含むものを入れると `/` になる。JSON でない 200 は「つながらない」になる。
+- `web/lib/cloud-messages.test.ts` に追加：お問い合わせを求める文の横にだけ、リンクが出る。「課金」が Web サービスの画面に出ない。ほかの版の文は前のまま。
+- `services/app-worker/src/index.test.ts` に追加：断られた書類を捨て、取り直して 1 回だけ送り直す。2 回目も断られたら 503。同時の 5 件で、取り直しは 1 回。
+- `apps/web/cloud-tests/login.spec.ts`：`cloud_stack.py` の上で、キーボードだけを使い、`/workspace/?id=abc` を開くとログインへ移る、番号を 1 回間違える、画面を読み直しても番号の段のまま、入ると同じ住所へ戻る、アカウントに研究室と役割が出る、ログアウトで Cookie が消える。知らないメールアドレスは研究室の名前を聞かれ、申請を受け付けた画面になり、オーナーにメールが届く。番号は、日本語の入力のままでも、メールの 1 行を貼り付けても読める。つながらない時は、入れた番号が残る。使えなくなった番号は、60 秒の後に、ボタン 1 つで送り直せる。段ごとに、幅 1440 px と 320 px で、アクセシビリティの検査（axe）、押す所の高さ、横にはみ出さないことを確かめる。
+- コマンド：`pnpm --filter @cytellect/web test`、`pnpm --filter @cytellect/web build:cloud`、`pnpm --filter @cytellect/web test:cloud`。動いている `cloud_stack.py` を使う時は `CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/login.spec.ts`
 
 **完了の条件** 申請、承認、ログイン、ログアウトを、実際の画面で通した。キーボードだけで操作できる。オーナーが画面を見て、この形でよいと答えた。
 
 **戻し方** RB-5。
 
-**注意** `Secure` の Cookie は、`http://localhost` では Chromium が受け取る（試作で確かめた）。`http://127.0.0.1` やほかのブラウザーでは確かめていないので、手元の試験は `localhost` と Chromium に限る。
+**注意** `Secure` の Cookie は、`http://localhost` では Chromium が受け取る。`http://127.0.0.1` やほかのブラウザーでは確かめていないので、手元の試験は `localhost` と Chromium に限る。
 
 ### W09-2 Web サービスの文言
 

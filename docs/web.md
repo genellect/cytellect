@@ -494,8 +494,9 @@ not advertise a download until a concrete release artifact is available.
 
 ## Web service build
 
-`build:cloud` exports the screens of the Web service only: the analysis screen, at `/` and `/workspace/`. The landing
-page, the demo, the planner, the download page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
+`build:cloud` exports the screens of the Web service only: the analysis screen, at `/` and `/workspace/`, and the
+[sign-in and the account](#sign-in-and-account). The landing page, the demo, the planner, the download page, the privacy
+policy and `/legacy` are not in it. The screens call `/v1`
 on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
 update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
@@ -569,3 +570,31 @@ reasons in this table stop it before it touches anything.
 
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
 version is placed then loads the next screen whole, and needs files of its own version only for what it shows.
+
+### Sign-in and account
+
+`/login/` asks for one thing at a time: an e-mail address, the number mailed to it and, of someone new, the name of their
+laboratory, with which they apply. The number goes off with its sixth digit, however it comes: typed, in full-width digits,
+or pasted with the line of the mail around it. `LoginForm` (`WebLogin.tsx`) can stand in a window too: it tells its caller
+who has signed in and leaves the rest to it. `/account/` shows the laboratory, the role and what goes to the AI, and signs out.
+
+The analysis screen asks the relay who is signed in each time it opens, also when the browser's back button brings it back as
+it was left. Whoever is not signed in goes to `/login/?next=<path>` and returns to that path afterwards; anything that is not
+a path of this address counts as `/`. The session is a cookie that no script reads. Until the number is used, the tab keeps the
+address it was sent to (`sessionStorage`, ten minutes): a phone may load the page anew on the way back from the mail.
+
+`lib/web-account.ts` has the requests, the text for each failure and these rules. It does not load `lib/api.ts`, the client of
+the analysis, so the sign-in stays small. Where a text of the service asks to be written to, `ContactLink` stands beside it.
+
+To work on these screens, and on any other of the Web service, with everything behind them:
+
+```sh
+pnpm --filter @cytellect/web build:cloud
+uv run python scripts/cloud_stack.py      # http://localhost:8970; the mails with the numbers are printed here
+pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
+```
+
+`cloud_stack.py` joins the screens, the entry, the relay and the API, with two invented laboratories. It needs no account and
+no network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's
+`Secure` cookie without HTTPS. The relay's limits hold here as well, for example six numbers an hour for one address: a new
+browser test signs in once and hands the state on (Playwright's `storageState`).
