@@ -228,7 +228,7 @@ def test_red_green_and_blue_are_one_colour_when_they_hold_one(root):
 
 
 def test_a_colour_picture_loses_nothing_by_itself():
-    """Rule 7: one colour only where red, green and blue say the same at every pixel, however dark or sparse a second one is."""
+    """Rule 8: one colour only where red, green and blue say the same at every pixel, however dark or sparse a second one is."""
     grey, nothing = numbers(200, 200, kind=np.uint8, top=250), np.zeros((200, 200), np.uint8)
     assert hue_of(grey, grey, grey)[0] == "equal"
     few = nothing.copy()

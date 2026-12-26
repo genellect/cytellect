@@ -14,7 +14,7 @@ import time
 import zipfile
 from bisect import bisect_left
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from pathlib import Path, PurePosixPath
@@ -96,6 +96,15 @@ class Together:
         """What the plan says of the files, in one word: read by other words, a picture is another one. Not by another name."""
         said = [_words_of(one) for one in (*(self.plan.files if self.plan else ()), *self.lost, *filter(None, [self.said]))]
         return digest_of(json.dumps([said, self.apart], sort_keys=True)) if any(said) else ""
+
+    def of(self, marks: Collection[str], first: bool, apart: Sequence[str]) -> Together:
+        """Those of its files that hold one of several images: a file of a plan that has another size is one of its own. The ``first`` one
+        has the files that gave nothing, too. ``apart``: the names of the others, which do not fit."""
+        if self.plan is None:
+            return self
+        own = [index for index, file in enumerate(self.files) if file.id in marks]
+        return replace(self, files=[self.files[index] for index in own], plan=self.plan.model_copy(update={"files": [self.plan.files[index] for index in own]}),
+                       lost=self.lost if first else [], apart=[*dict.fromkeys([*self.apart, *apart])])
 
     def kept(self) -> dict[str, Any] | None:
         """What an image has to know to be read again, whatever is planned for other files by then. None when its file says it all."""

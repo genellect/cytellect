@@ -202,11 +202,12 @@ class Images:
             image.heirs.append(new)
             new.takes = True
 
-    def settle(self, aside: Callable[[Image], bool], covered: Callable[[Part], bool]) -> None:
+    def settle(self, aside: Callable[[Image], bool], covered: Callable[[Part], bool], only: str = "") -> None:
         """Which images leave, and which new ones come. One whose files were arranged anew leaves when all that it is made of is shown
         by others, or was set aside (``covered``); one that is not used any more, when there is a reason for that (``aside``); every
-        other one when what takes its place comes. Where an image has to stay, what would show a part of it once more does not come."""
-        waiting = [image for image in self.all if image.gone or image.asked]
+        other one when what takes its place comes. Where an image has to stay, what would show a part of it once more does not come.
+        ``only``: those of which this was asked."""
+        waiting = [image for image in self.all if (image.gone or image.asked) and (not only or image.asked == only)]
         while True:
             stuck = [image for image in waiting if not image.stays and not (
                 any(new.is_in for new in image.heirs) if image.gone else aside(image) if image.asked == "back"
