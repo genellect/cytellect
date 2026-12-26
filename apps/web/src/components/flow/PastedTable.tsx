@@ -1,6 +1,6 @@
 "use client";
-import {useEffect, useId, useRef, useState} from "react";
-import {columnName, type Said} from "@/lib/flow/by-table";
+import {useEffect, useId, useRef, useState, type ReactNode} from "react";
+import {columnName, withUse, type Said} from "@/lib/flow/by-table";
 import type {Experiment} from "@/lib/flow/experiment";
 import {readOtherwise, type Use} from "@/lib/flow/table";
 import type {PastedTable} from "@/lib/flow/use-table";
@@ -20,41 +20,57 @@ interface Props {
   nameOf: (image: string) => string;
   onSelect: (images: readonly string[]) => void;
   onChange: (next: Experiment) => void;
+  /** How much of the panel the note takes, as soon as it stands there and whenever that changes. */
+  onHeight: (height: number) => void;
 }
 /** Whether something stands below the first row: what was put together, what one number unites, or what n may count. */
-const further = ({mixed, joined, several, counts}: Said) => mixed.length > 0 || joined.length > 0 || several.length > 0 || counts !== null;
-/** As high as the rows mostly are, with the room around them. */
-export const heightOfNote = (said: Said | null) => said && further(said) ? 98 : 56;
+const further = ({lines, several, divides}: Said) => lines.length > 0 || several.length > 0 || divides.length > 1;
+/** As many differences as are read at one glance; the others stand behind one press, but a single one, which takes no more room than it. */
+const SHOWN = 3, shownOf = (count: number) => count > SHOWN + 1 ? SHOWN : count;
+/** The frame of the note. Its rows are as many as the differences need at this width: the images below it get what is left. */
+function Note({more, onHeight, children}: {more: boolean; onHeight: (height: number) => void; children: ReactNode}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => onHeight(element.offsetHeight));
+    observer.observe(element);
+    return () => {observer.disconnect();onHeight(0);};
+  }, [onHeight]);
+  return <div className={styles.box} ref={box}><div className={styles.note} data-further={more || undefined}>{children}</div></div>;
+}
 /** What the pasted table was understood to say, in one row; below it, what stands together although the table or the names tell it apart,
  * with one press to divide by it. What every column was taken for is changed behind 「列の使い方」. */
-export function PastedTableLine({pasted, said, nameOf, onSelect, onChange}: Props) {
-  const [open, setOpen] = useState(false), id = useId(), {made} = pasted;
+export function PastedTableLine({pasted, said, nameOf, onSelect, onChange, onHeight}: Props) {
+  const [open, setOpen] = useState(false), [all, setAll] = useState(false), id = useId(), {made} = pasted;
   const close = <button type="button" className={styles.close} aria-label="表の知らせを閉じる" title="閉じる" onClick={pasted.close}><span aria-hidden="true">×</span></button>;
-  if (pasted.waiting) return <div className={styles.note}><p role="status">表：画像の読み取りを待っている</p></div>;
-  if (pasted.nothing) return <div className={styles.note}><p role="status">表の中に、画像の名前や番号が見つからない</p>{close}</div>;
-  if (pasted.choices.length) return <div className={styles.note}><p role="status"><strong>表の番号：名前のどの数字か</strong></p>
-    {pasted.choices.map(({image, cell, take}, at) => <button type="button" key={at} className={flow.button} onClick={take}>「{nameOf(image)}」は {cell}</button>)}{close}</div>;
+  const note = (inside: ReactNode, more = false) => <Note more={more} onHeight={onHeight}>{inside}</Note>;
+  if (pasted.waiting) return note(<p role="status">表：画像の読み取りを待っている</p>);
+  if (pasted.nothing) return note(<><p role="status">表の中に、画像の名前や番号が見つからない</p>{close}</>);
+  if (pasted.choices.length) return note(<><p role="status"><strong>表の番号：名前のどの数字か</strong></p>
+    {pasted.choices.map(({image, cell, take}, at) => <button type="button" key={at} className={flow.button} onClick={take}>「{nameOf(image)}」は {cell}</button>)}{close}</>);
   if (!made || !said) return null;
-  const named = (all: readonly string[]) => all.slice(0, NAMES).map(nameOf).join("\n"), {table, uses} = made, {counts} = said;
-  const some = (label: string, all: readonly string[]) => all.length > 0 && <button type="button" className={styles.some} title={named(all)} aria-label={`${label} ${all.length} 枚を選ぶ`} onClick={() => onSelect(all)}>{label} {all.length} 枚</button>;
-  const use = (column: number, own: Use) => {
-    // Another column finds the images: the table is read anew by it.
-    if (own === "image" && !table.columns[column].key) pasted.find({column});
-    else pasted.use(uses.map((before, at) => at === column ? own : (own === "run" || own === "animal") && (before === "run" || before === "animal") ? table.columns[at].key ? "image" : "none" : before));
-  };
+  const named = (images: readonly string[]) => images.slice(0, NAMES).map(nameOf).join("\n"), {table, uses} = made, unitName = (kind: "animal" | "run") => kind === "animal" ? "個体" : "実験回";
+  const some = (label: string, images: readonly string[]) => images.length > 0 && <button type="button" className={styles.some} title={named(images)} aria-label={`${label} ${images.length} 枚を選ぶ`} onClick={() => onSelect(images)}>{label} {images.length} 枚</button>;
+  // Another column finds the images: the table is read anew by it.
+  const use = (column: number, own: Use) => own === "image" && !table.columns[column].key ? pasted.find({column}) : pasted.use(withUse(made, column, own));
+  const press = (text: string, does: string, take: () => Experiment) => <button type="button" className={does === "で分ける" ? flow.button : `${flow.button} ${styles.other}`} aria-label={`${text} ${does}`} onClick={() => onChange(take())}>{does}</button>;
+  /** One difference by its values, with what it can be. Left alone it stays put together, and is told. */
+  const shown = all ? said.lines : said.lines.slice(0, shownOf(said.lines.length)), rest = said.lines.length - shownOf(said.lines.length), first = shown.findIndex(({kind}) => kind === "mixed");
+  const line = (own: Said["lines"][number], at: number) => <li key={`${own.kind} ${own.text} ${at}`}>
+    {own.kind === "joined" ? <span>同じ番号は同じ{unitName(said.kind)}：</span> : at === first && <span>{said.grouped ? "1 つの群にまとめた" : "分けていない"}：</span>}
+    <strong>{own.text}</strong>{own.take && press(own.text, own.kind === "joined" ? `で別の${unitName(said.kind)}にする` : "で分ける", own.take)}{own.count && press(own.text, `を${unitName(own.count.as)}にする`, own.count.take)}</li>;
   return <>
-    <div className={styles.note} data-further={further(said) || undefined}>
+    {note(<>
       <p role="status"><strong>{said.text}</strong>{some("表にない画像", said.lost)}{some("群が空の画像", said.blank)}{some("行が食い違う画像", said.torn)}</p>
       <button type="button" className={flow.button} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>列の使い方<span className={flow.arrow} aria-hidden="true"/></button>{close}
       {further(said) && <div className={styles.mixed} role="group" aria-label="まとめた違い">
-        {said.mixed.length > 0 && <span>{said.grouped ? "1 つの群にまとめた" : "分けていない"}：</span>}
-        {said.mixed.map(({text, take}, at) => take ? <button type="button" key={at} className={flow.button} onClick={() => onChange(take())}>{text} で分ける</button> : <strong key={at}>{text}</strong>)}
-        {said.joined.length > 0 && <span>同じ番号は同じ{said.kind === "animal" ? "個体" : "実験回"}：</span>}
-        {said.joined.map(({text, take}, at) => <button type="button" key={at} className={flow.button} onClick={() => onChange(take())}>{text} で別の{said.kind === "animal" ? "個体" : "実験回"}にする</button>)}
+        {shown.length > 0 && <ul>{shown.map(line)}</ul>}
+        {rest > 0 && <button type="button" className={flow.button} aria-expanded={all} onClick={() => setAll(!all)}>ほか {rest} 件<span className={flow.arrow} aria-hidden="true"/></button>}
+        {said.divides.length > 1 && <div className={styles.divides}><span>分けたもの：</span>{said.divides.map(({text, take}) => <span key={text}><strong>{text}</strong>{press(text, "で分けない", take)}</span>)}</div>}
         {said.several.length > 0 && <span>1 枚の中で違う：{said.several.join("、")}</span>}
-        {counts && <button type="button" className={flow.button} onClick={() => use(counts.column, counts.as)}>{columnName(table, counts.column)} を{counts.as === "animal" ? "個体" : "実験回"}にする</button>}
       </div>}
-    </div>
+    </>, further(said))}
     {open && <div className={styles.uses} id={id}>
       {(table.other || table.without > 0) && <div className={styles.offers}>
         {table.other && <button type="button" className={flow.button} onClick={() => pasted.find({table: readOtherwise(table)})}>名前の別の番号で探す</button>}

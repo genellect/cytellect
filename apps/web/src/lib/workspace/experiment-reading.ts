@@ -491,6 +491,60 @@ export function readExperiment(fields: readonly NamedField[]): ExperimentReading
   forgetNames();
   return reading;
 }
+/** What the names say at one place: the drug in all of them, the dose in all of them. */
+export interface Said {
+  kind: "word" | "amount" | "side" | "number" | "animal" | "run";
+  /** The word in front of a number that stands alone (`conc` 5); empty for all others. */
+  before: string;
+  /** What every field has there, as it is written; a field without it is left out. */
+  of: ReadonlyMap<string, string>;
+}
+const SAID: Readonly<Record<Said["kind"], number>> = {word: 0, amount: 1, side: 2, number: 3, animal: 4, run: 5};
+/**
+ * The names taken apart, place by place: `mel_Erastin_conc_5` is a drug and a dose, and not one text. Each place is one factor with its own
+ * values. The same word at two places, in the folder and again in the file, is one. Nothing is decided here about what they mean, and no
+ * field is left out because its name is odd.
+ */
+export function placesOf(fields: readonly NamedField[]): Said[] {
+  const all = namesOf(fields), names = new Names(all.map(({path}) => path)), keys = new Map<string, string>();
+  /** A text as texts are compared, worked out once: every place is held against every other. */
+  const key = (text: string) => {const known = keys.get(text) ?? alias(text).replace(/[\s_.-]/g, "");keys.set(text, known);return known;};
+  /** `from`, `to`: the places among those of its level that it holds. */
+  type Place = Omit<Said, "of"> & {level: number; from: number; to: number; of: Array<string | null>};
+  let found: Place[] = names.levels.flatMap(level => columnsOf(names, level).flatMap(({at, kind, marks, last, ids}): Place[] => {
+    if (!varies(ids) || last) return [];
+    const words = marks.map((mark, field) => mark && /(\p{L}{2,})[\s_.-]*$/u.exec(names.at(level, field).slice(0, mark.start))?.[1]), given = words.filter(own => own != null), [first] = given;
+    const before = kind === "number" && first && given.length >= 0.9 * marks.filter(Boolean).length && given.every(own => key(own) === key(first)) ? first : "";
+    return [{kind, before, level, from: at, to: at, of: marks.map(mark => mark?.text ?? null)}];
+  }));
+  // Two places that never contradict each other, and that most fields with the one have in the other as well, say the same.
+  const same = (a: ReadonlyArray<string | null>, b: ReadonlyArray<string | null>) => {
+    let one = 0, other = 0, both = 0, equal = 0;
+    a.forEach((own, field) => {const beside = b[field];if (own !== null) one++;if (beside !== null) other++;if (own !== null && beside !== null) {both++;if (key(own) === key(beside)) equal++;}});
+    return both > 0 && both >= 0.5 * Math.min(one, other) && equal >= 0.95 * both;
+  };
+  // Two neighbours that no field has both of, and nearly every field has one of, are one place: `5A`, `6A` beside `Wt`, `dN`.
+  const instead = (a: Place, b: Place) => a.level === b.level && b.from - a.to === 1 && !a.before && !b.before && !a.of.some((own, field) => own !== null && b.of[field] !== null) && a.of.filter((own, field) => own !== null || b.of[field] !== null).length >= 0.95 * a.of.length;
+  for (const alike of [instead, (a: Place, b: Place) => same(a.of, b.of)]) for (let again = true; again;) {
+    again = false;
+    for (let a = 0; a < found.length && !again; a++) for (let b = a + 1; b < found.length && !again; b++) if (alike(found[a], found[b])) {
+      const [one, other] = [found[a], found[b]], kind = SAID[one.kind] <= SAID[other.kind] ? one.kind : other.kind, joined: Place = {...one, kind, before: one.before || other.before, to: one.level === other.level ? Math.max(one.to, other.to) : one.to, of: one.of.map((text, field) => text ?? other.of[field])};
+      found = found.flatMap((own, at) => at === a ? [joined] : at === b ? [] : [own]);again = true;
+    }
+  }
+  // How a picture was made (`crop`, `mask`) has no place among the words, but tells apart what it is written on.
+  const made = names.levels.flatMap(level => {const own = all.map((_, field) => [...new Set(names.marks(names.at(level, field)).filter(({says}) => says === "none").map(({text}) => text))]), shared = new Set(own[0]?.filter(text => own.every(texts => texts.includes(text)))), of = own.map(texts => texts.filter(text => !shared.has(text)).join(" ") || null);return varies(numbered(of)) ? [{kind: "word" as const, before: "", of}] : [];});
+  // What the names call an animal or a run is one, and no word among the others.
+  const living = (["animal", "run"] as const).flatMap(kind => {const told = names.outermost(kind);return varies(keysOf(told)) ? [{kind, before: "", of: told.map(own => own?.text ?? null)}] : [];});
+  forgetNames();
+  return [...found, ...made.filter(({of}) => !found.some(own => same(own.of, of))), ...living].map(({kind, before, of}) => {
+    // Written in several ways, it is called as most of them are.
+    const ways = new Map<string, Map<string, number>>();
+    for (const text of of) if (text !== null) {const own = ways.get(key(text)) ?? new Map<string, number>();own.set(text, (own.get(text) ?? 0) + 1);ways.set(key(text), own);}
+    const called = new Map([...ways].map(([own, texts]) => [own, [...texts].sort((a, b) => b[1] - a[1])[0][0]]));
+    return {kind, before, of: new Map(of.flatMap((text, field) => text === null ? [] : [[all[field].id, called.get(key(text))!] as const]))};
+  });
+}
 /** The reading of the fields without the odd ones: these have no group, and the words that only they have are said. */
 function beside(all: readonly Named[], odd: Odd): ExperimentReading {
   const reading = read(all.filter((_, field) => !odd.has(field))), alone = [...odd].map(([field, text]) => [all[field].id, text] as const), marks = [...new Set(alone.map(([, text]) => text))].filter(Boolean);

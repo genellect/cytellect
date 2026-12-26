@@ -1,4 +1,4 @@
-import {readExperiment, type ExperimentReading, type Proposal} from "../workspace/experiment-reading";
+import {placesOf, readExperiment, type ExperimentReading, type Proposal, type Said} from "../workspace/experiment-reading";
 import {idFor, nameOf, type Experiment, type ImagePlace, type Label} from "./experiment";
 
 /**
@@ -15,12 +15,14 @@ export function namesOf(paths: readonly string[], picture: string | null | undef
 export interface NamedImage {id: string; paths: readonly string[]}
 /** The names that were read last: images come one by one, and their names were read before they came. */
 let last: {names: string; reading: ExperimentReading} | null = null;
+/** The names of images as they are read, with every place in them taken for itself (`places`), which a table asks for alone. */
+export interface NamesRead extends ExperimentReading {places: () => Said[]}
 /** What the names tell. They are compared with each other, so all are read together. */
-export function readNames(images: readonly NamedImage[]): ExperimentReading {
+export function readNames(images: readonly NamedImage[]): NamesRead {
   const written = new Map(images.map(({id, paths}) => [id, JSON.stringify(paths)])), all = [...new Set(written.values())].sort(), names = all.join("\n");
   if (last?.names !== names) last = {names, reading: readExperiment(all.map(own => {const paths = JSON.parse(own) as string[];return {id: own, key: paths[0].replace(/\.[^./]+$/, ""), paths};}))};
   const {reading} = last, ofImages = <T,>(values: ReadonlyMap<string, T>) => new Map(images.flatMap(({id}) => {const value = values.get(written.get(id)!);return value ? [[id, value] as const] : [];}));
-  return {...reading, fields: ofImages(reading.fields), unread: reading.unread.map(own => ({...own, of: ofImages(own.of)})), proposal: reading.proposal && {...reading.proposal, units: ofImages(reading.proposal.units)}};
+  return {...reading, places: () => placesOf(images), fields: ofImages(reading.fields), unread: reading.unread.map(own => ({...own, of: ofImages(own.of)})), proposal: reading.proposal && {...reading.proposal, units: ofImages(reading.proposal.units)}};
 }
 
 export interface Offer {

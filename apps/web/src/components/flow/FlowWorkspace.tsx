@@ -29,7 +29,7 @@ import {Guard} from "./Guard";
 import {ImagesPanel, standing, type ImageView} from "./ImagesPanel";
 import {Menu} from "./Menu";
 import {OpenedImage} from "./OpenedImage";
-import {heightOfNote, PASTE, PasteAgain, PastedTableLine} from "./PastedTable";
+import {PASTE, PasteAgain, PastedTableLine} from "./PastedTable";
 import {ReadingMenu} from "./ReadingMenu";
 import {Stains} from "./Stains";
 import {Thumbnail} from "./Thumbnail";
@@ -161,8 +161,8 @@ export function FlowWorkspace() {
   const place = useEffectEvent(() => keep(experiment)), unsaved = known && !r.loading && !coming && experiment !== saved;
   useEffect(() => {if (unsaved) place();}, [unsaved]);
   // The researcher's own table divides the images that are here, whatever their names say; what the names say is saved before it.
-  const mine = useMemo(() => {const own = new Set(used.map(({id: at}) => at));return images.filter(({id: at}) => own.has(at));}, [images, used]), pasted = useTable({experiment, images: mine, ready: known && !coming && !r.loading && !unsaved, change}), noted = pasted.waiting || pasted.nothing || pasted.choices.length > 0 || !!pasted.made;
-  const said = useMemo(() => pasted.made && saidOf(experiment, pasted.made, mine.map(({id: own}) => own)), [pasted.made, experiment, mine]), [pasting, setPasting] = useState(false);
+  const mine = useMemo(() => {const own = new Set(used.map(({id: at}) => at));return images.filter(({id: at}) => own.has(at));}, [images, used]), pasted = useTable({experiment, images: mine, ready: known && !coming && !r.loading && !unsaved, change});
+  const said = useMemo(() => pasted.made && saidOf(experiment, pasted.made, mine.map(({id: own}) => own)), [pasted.made, experiment, mine]), [pasting, setPasting] = useState(false), [noteHeight, setNoteHeight] = useState(0);
 
   // Which colour shows the nuclei is read from the names of the stains; then the nuclei are found, and the outlines are used as they are.
   const setup = r.loading ? null : automaticSetup(setupFields, null), undecided = undecidedNuclei(setupFields)[0], nuclearSetup = setup?.nuclear.length ? JSON.stringify(setup.nuclear) : "";
@@ -296,13 +296,13 @@ export function FlowWorkspace() {
           </div>
           {undecided && first && !coming && <div className={styles.ask}><p>核が写っている画像を選ぶと、測り始める</p><div>{undecided.channels.map(({id: own, label}) => <button type="button" key={own} onClick={() => soon(() => r.applySetup({nuclear: [{fieldId: undecided.fieldId, channel: own}], design: null}))}>
             <Thumbnail field={first.id} width={first.width} height={first.height} stains={[{id: own, color: "#ffffff"}]} size={168}/><span>{label}</span></button>)}</div></div>}
-          {known && <PastedTableLine pasted={pasted} said={said} nameOf={own => fields.find(({id: at}) => at === own)?.label ?? ""} onSelect={own => setSelected(new Set(own))} onChange={change}/>}
+          {known && <PastedTableLine pasted={pasted} said={said} nameOf={own => fields.find(({id: at}) => at === own)?.label ?? ""} onSelect={own => setSelected(new Set(own))} onChange={change} onHeight={setNoteHeight}/>}
           {pasting && <PasteAgain onPaste={pasted.paste} onClose={() => setPasting(false)}/>}
           {offer && <p className={styles.offer}><button type="button" className={styles.button} onClick={() => change(offer.take(experiment))}>{offer.text}</button></p>}
           {help.above}
           <div className={styles.all}>
           {/* Where they stand is known when the saved experiment is read; before that they would only jump. */}
-          {known && <ImagesPanel experiment={experiment} fields={used} view={view} stains={shownStains} height={Math.max(260, height - (offer ? 128 : 84) - (noted ? heightOfNote(said) : 0) - help.height)} opened={opened} selected={selected} onOpen={own => show(own)} onSelect={setSelected} onChange={change} beside={help.beside}/>}
+          {known && <ImagesPanel experiment={experiment} fields={used} view={view} stains={shownStains} height={Math.max(260, height - (offer ? 128 : 84) - noteHeight - help.height)} opened={opened} selected={selected} onOpen={own => show(own)} onSelect={setSelected} onChange={change} beside={help.beside}/>}
           {report}
           {out.length > 0 && <details className={styles.out}><summary>外した画像 {out.length} 枚</summary><ul>{out.map(({id: own, label, width, height: tall}) => <li key={own}><Thumbnail field={own} width={width} height={tall} stains={shownStains} size={64}/><span title={label}>{label}</span>
             <button type="button" className={styles.button} onClick={() => leaveOut([own], false)}>戻す</button></li>)}</ul></details>}

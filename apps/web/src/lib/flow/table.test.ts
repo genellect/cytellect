@@ -14,7 +14,7 @@ const cells = (table: string) => ({...cellsOf(table)!, merged: null});
 function told(table: Table | null, uses?: readonly Use[]) {
   if (!table) return null;
   const own = divide(table, uses), after = divided(EMPTY, table, uses && {uses}), said = saidOf(after, dividedBy(after)!, [...table.found.keys()]), place = new Map([...own.places].map(([id, {group, level, unit}]) => [id, [group === null ? null : own.groups[group], level === null ? null : own.levels[level], unit === null ? null : own.units?.labels.get(unit)].filter(part => part !== null).join(" · ")]));
-  return {by: table.by, uses: table.uses.join(" "), groups: own.groups, control: own.control === null ? null : own.groups[own.control], kind: own.units?.kind ?? null, units: own.units?.labels.size ?? 0, place, torn: own.torn, mixed: said.mixed.map(({text}) => text), joined: said.joined.map(({text}) => text), counts: said.counts && table.columns[said.counts.column].header, without: table.without, choice: table.other !== null};
+  return {by: table.by, uses: table.uses.join(" "), groups: own.groups, control: own.control === null ? null : own.groups[own.control], kind: own.units?.kind ?? null, units: own.units?.labels.size ?? 0, place, torn: own.torn, mixed: said.mixed.map(({text}) => text), joined: said.joined.map(({text}) => text), counts: said.lines.find(({kind}) => kind === "count")?.text ?? null, without: table.without, choice: table.other !== null};
 }
 const read = (table: string, paths: readonly string[]) => told(readTable(cells(table), imagesOf(paths)));
 const placed = (own: ReturnType<typeof told>, paths: readonly string[]) => paths.map(path => own?.place.get(path) ?? null);
@@ -175,7 +175,7 @@ describe("what the columns are", () => {
   const ten = Array.from({length: 10}, (_, at) => at + 1), paths = ten.map(at => `img_${String(at).padStart(3, "0")}.tif`), name = (at: number) => `img_${String(at).padStart(3, "0")}`;
   it("comments, sizes and what is the same everywhere are no groups, and a difference within the groups is said", () => {
     const own = read(lines(["Image", "Condition", "Medium", "Comments", "Size (kb)", "Antibody"], ...ten.map(at => [name(at), at % 2 ? "Control" : "Drug", "DMEM", at === 3 ? "blurry" : "", 1000 + at * 7, at < 6 ? "p53" : "p21"])), paths);
-    expect(own).toMatchObject({uses: "image group none none none none", groups: ["Control", "Drug"], control: "Control", mixed: ["blurry・なし", "p21・p53"]});
+    expect(own).toMatchObject({uses: "image group none none none none", groups: ["Control", "Drug"], control: "Control", mixed: ["p21・p53", "blurry・なし"]});
   });
   it("a difference is told whatever stands above it, and what everybody has is not", () => {
     const with_ = (header: string, cell: (at: number) => string | number, more: readonly string[] = []) => read(lines(["Image", "Time", header, ...more], ...ten.map(at => [name(at), at < 6 ? "4 h" : "21 h", cell(at), ...more.map(() => Math.ceil(at / 2))])), paths)!.mixed;

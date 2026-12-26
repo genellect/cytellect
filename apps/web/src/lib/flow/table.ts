@@ -12,7 +12,7 @@ import type {Cells} from "./cells";
 import {belowTitles, expanded, form, oneByOne, sideBySide, withoutKey} from "./table-forms";
 import {dayIn, findImages, Images, type Found, type NamedImage} from "./table-key";
 import {listOfPlates} from "./table-plate";
-import {isCount, isEmpty, isGrade, isHome, isHowMany, isImage, isIndependent, isLiving, isMinus, isName, isPictureDay, meaningOf, needsHeader, withHeader, type Meaning} from "./table-words";
+import {areConditions, areTechniques, BORN, isCount, isEmpty, isGrade, isHome, isHowMany, isImage, isIndependent, isLiving, isMinus, isName, isPictureDay, isSample, meaningOf, needsHeader, withHeader, type Meaning} from "./table-words";
 
 /** What a column is taken for. */
 export type Use = "image" | "group" | "second" | "run" | "animal" | "none";
@@ -137,7 +137,6 @@ function apart(a: readonly number[], b: readonly number[]): boolean {
 
 /** Words of one factor: how likely it is the one that is compared. A treatment with its control comes first, then a genotype
  * with a wild type, words, doses; times last. */
-const BORN = /^(?:wt|wildtype|wild type|ko|knockout|het|hets|hom|homo|mut|mutant|tg|transgenic|null|\+\/\+|-\/-|\+\/-|\u91ce\u751f\u578b)\b/i;
 function rankOf(columns: readonly number[], said: readonly Said[], headers: readonly TableColumn[]): number {
   const values = [...new Set(columns.flatMap(column => said[column].texts.filter(Boolean)))], control = controlOf(values), kinds = new Set(columns.map(column => headers[column].meaning));
   if (kinds.size === 1 && kinds.has("time")) return 5;
@@ -187,13 +186,17 @@ function usesOf(headers: readonly TableColumn[], said: readonly Said[], size: nu
   // Numbers are the names of groups only under a word that says so (`Group` 1, `Clone` 7); below `infiltrating cells` they were counted.
   // The cells that were measured, 01-01 to 12-04, are none either.
   const numbered = (column: number) => onlyCounts(headers[column], said[column]);
-  let conditions = named("group", "time", "dose").filter(column => !unique(column) && !said[column].measured && !stained(column) && !numbered(column));
+  // The kind of the file, or of the experiment, tells how a picture was made. It divides beside a condition, and is none.
+  const made = (column: number) => headers[column].meaning !== "group" && areTechniques(given(column));
+  // Numbers and codes of samples are what n counts, and no groups.
+  const sampled = (column: number) => headers[column].meaning === "sample" && isSample(headers[column].header) && !areConditions(given(column)) && given(column).every(cell => !/\s\p{L}{2,}/u.test(cell.trim()) && (isName(cell) || isCount(cell)));
+  let conditions = named("group", "time", "dose").filter(column => !unique(column) && !said[column].measured && !stained(column) && !numbered(column) && !made(column));
   // Without a header that says it: a column of words, and only then one that names a place or a trait.
-  if (!conditions.length) conditions = columns.filter(column => speaks(column) && !headers[column].key && words(column) && !stained(column) && says(column) && !areNumbers(column) && !dated(column));
+  if (!conditions.length) conditions = columns.filter(column => speaks(column) && !headers[column].key && words(column) && !stained(column) && says(column) && !areNumbers(column) && !dated(column) && !made(column) && !(sampled(column) && named("group", "time", "dose").length));
   const guessed = conditions.length > 1 && conditions.every(column => headers[column].meaning === null);
-  if (!conditions.length) conditions = named("region", "trait").filter(words).slice(0, 1);
+  if (!conditions.length) conditions = named("region", "trait").filter(column => words(column) && !made(column)).slice(0, 1);
   // A number alone, in a table that has nothing else (No., group 1 to 3).
-  if (!conditions.length) {const left = columns.filter(column => speaks(column) && !headers[column].key && headers[column].meaning === null && !unique(column) && !said[column].measured);if (left.length === 1) conditions = left;}
+  if (!conditions.length) {const left = columns.filter(column => speaks(column) && !headers[column].key && headers[column].meaning === null && !unique(column) && !said[column].measured && !made(column));if (left.length === 1) conditions = left;}
   // A number that begins anew in every experiment (group 1 has PBS in one and an infection in the next) is no group where words say it.
   const plain = joint(size, ...conditions.filter(column => !said[column].numeric).map(column => said[column].ids));
   conditions = conditions.filter(column => !(said[column].numeric && varies(plain) && !follows(plain, said[column].ids) && columns.some(other => !conditions.includes(other) && speaks(other) && !unique(other) && !follows(plain, said[other].ids) && follows(plain, joint(size, said[other].ids, said[column].ids)))));
@@ -231,7 +234,8 @@ function usesOf(headers: readonly TableColumn[], said: readonly Said[], size: nu
   // `Fish1` and `Mouse 2` are animals under any word. Of a cage and its mice the mice are counted.
   const [animal] = columns.filter(column => speaks(column) && free(column) && (headers[column].meaning === "animal" ? single(column) : ["run", "sample", null].includes(headers[column].meaning) && given(column).every(isLiving))).sort((a, b) => Number(isHome(headers[a].header)) - Number(isHome(headers[b].header)) || said[b].distinct - said[a].distinct);
   if (animal !== undefined) {uses[animal] = "animal";return uses;}
-  const counted = (column: number) => given(column).filter(isCount).length > 0.8 * given(column).length;
+  // A replicate that was done again (`3 redo` beside 3) is another one.
+  const counted = (column: number) => given(column).filter(cell => isCount(cell) || /^\d+[\s_-]+\p{L}+$/u.test(cell.trim())).length > 0.8 * given(column).length;
   const runs = named("run").filter(column => free(column) && !unique(column) && counted(column) && !isPictureDay(headers[column].header)), group = first ? one(first) : joint(size);
   // A day on which several groups were done is a run. Where most days have one group only, nobody knows what they are.
   const several = (column: number) => {const days = [...holders(said[column].ids)].filter(([value]) => value > 0);return days.filter(([, images]) => new Set(images.map(image => group[image])).size > 1).length >= 0.5 * days.length;};
@@ -255,6 +259,9 @@ function usesOf(headers: readonly TableColumn[], said: readonly Said[], size: nu
   // The number of an animal stands in the names, and each has several images.
   const keys = columns.filter(column => headers[column].key), [key] = keys;
   if (keys.length === 1 && covers && by !== "well" && by !== "day" && uses[key] === "image" && !["below", "note", "stain", "value"].includes(headers[key].meaning ?? "") && !isImage(headers[key].header) && (headers[key].header === "" || headers[key].meaning !== null || given(key).every(isLiving))) uses[key] = "animal";
+  // Samples with several images each, or numbered anew in every group.
+  const [sample] = uses.includes("animal") ? [] : columns.filter(column => speaks(column) && free(column) && !unique(column) && sampled(column) && !(said[column].numeric && isHowMany(headers[column].header))).sort((a, b) => said[b].distinct - said[a].distinct);
+  if (sample !== undefined) uses[sample] = "animal";
   return uses;
 }
 

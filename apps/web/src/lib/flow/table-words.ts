@@ -4,7 +4,8 @@
  *
  * Some characters are written as escapes: the bundled font covers the words of the screen, and these are only compared.
  */
-import {isColour} from "../workspace/experiment-marks";
+import {isColour, isControl} from "../workspace/experiment-marks";
+import {wordKind} from "../workspace/channel-words";
 
 /** `group`: what was done to the cells, or what they are. `time`, `dose`: the same as an amount. `run`, `animal`: what n counts.
  * `sample`: it may hold one of these, or a dish. `below`: a part of a run or an animal, or the image itself (a well, a section, a
@@ -86,6 +87,8 @@ export const isIndependent = (header: string) => / (?:bio(?:l|logical)?|biol?rep
 /** Whether a header names the images themselves (`Image_ID`, `File name`): what their number counts is no animal. */
 export const isImage = (header: string) => / (?:images?|img|pictures?|photos?|files?|file ?names?|nombre foto|foto|bild|datei) /.test(words(header)) || /\u753b\u50cf|\u5199\u771f|\u30d5\u30a1\u30a4\u30eb/.test(header);
 
+/** Whether a header names samples, and not the codes or numbers of anything else (`Catalog number`). */
+export const isSample = (header: string) => / (?:bio)?(?:samples?|specimens?) /.test(words(header)) || /\u8a66\u6599|\u691c\u4f53|\u30b5\u30f3\u30d7\u30eb/.test(header);
 /** Where several animals live or were born together: it is told beside their number, and is no animal itself. */
 export const isHome = (header: string) => / (?:cages?|litters?|tanks?) /.test(words(header)) || /\u30b1\u30fc\u30b8|\u540c\u8179/.test(header);
 /** The day on which pictures were taken says nothing about the day of the experiment. */
@@ -127,3 +130,18 @@ export function withHeader(cell: string, header: string): string {
 }
 /** A cell that counts something, whatever word stands beside its number: `3`, `IF6`, `batch 2`, `B`. `double KO experiment` is a kind. */
 export const isCount = (cell: string) => /^(?:\p{L}{0,6}[\s_.#-]*\d+(?:[\s_./-]\d+)*\p{L}?|\p{L}|[IVX]{1,4})$/u.test(cell.normalize("NFKC").replace(/\(.*\)\s*$/, "").replace(/(?:bio(?:logical)?|rep(?:licate|eat)?s?|exp(?:eriment)?s?|batch|run|trial|passage|number|no|nr|\u5b9f\u9a13|\u56de\u76ee|\u56de|\u76ee|\u7b2c)/giu, "").replace(/^[\s_.:#'-]+|[\s_.:#'-]+$/g, ""));
+
+/** Words of the wild type and what it is compared with. */
+export const BORN = /^(?:wt|wildtype|wild type|ko|knockout|het|hets|hom|homo|mut|mutant|tg|transgenic|null|\+\/\+|-\/-|\+\/-|\u91ce\u751f\u578b)\b/i;
+/** A time or an amount of what was given; a wavelength, a distance, an exposure and a magnification are none. */
+const GIVEN = /^[<>~\u2264\u2265]?\s*\d+(?:[.,]\d+)?\s*(?:h|hrs?|hours?|min|mins|minutes?|d|days?|dpi|dpf|hpi|hpf|wks?|weeks?|months?|[fpnu\u03bc\u00b5m]M|[npu\u03bc\u00b5m]g(?:\s*\/\s*(?:m?l|kg))?|%|gy|\u6642\u9593|\u65e5|\u5206)$/;
+/** Whether values are surely those of a condition: one of them is a control or a wild type, or all are times or doses. */
+export function areConditions(values: readonly string[]): boolean {
+  const own = values.map(value => value.normalize("NFKC").trim());
+  return own.length > 1 && (own.some(value => BORN.test(value) || isControl(value)) || own.filter(value => GIVEN.test(value)).length >= 0.6 * own.length);
+}
+/** How a picture was made or saved: the kind of the file, the method, the microscope. */
+const TECHNIQUE = /(?<![a-z])(?:tiff?s?|czi|lif|nd2|oib|jpe?g|png|svs|ndpi|raw|z[ -]?stacks?|stacks?|(?:max(?:imum)? )?(?:intensity )?projections?|deconvol\w*|merged?|masks?|segment\w*|screen ?shots?|images?|imaging|movies?|videos?|time[ -]?(?:lapse|series)|live|frap|if|ihc|ish|h&e|confocal|wide ?field|bright ?field|fluorescence|electron|tem|sem|microscop\w*|channels?|thumbnails?|previews?|rendered)(?![a-z])/i;
+export const areTechniques = (values: readonly string[]): boolean => values.length > 0 && values.filter(value => TECHNIQUE.test(value.normalize("NFKC").replaceAll("_", " "))).length > 0.6 * values.length;
+/** Whether values only say what a picture shows or where it was printed: dyes, colours, figures. */
+export const areMarks = (values: readonly string[]): boolean => values.length > 0 && values.filter(value => ["dye", "light", "colour"].includes(wordKind(value) ?? "") || isColour(value) || /^(?:suppl?\w*[ .]*)?(?:fig(?:ure)?s?|panel)[ .]?s?\d*/i.test(value.trim())).length >= 0.5 * values.length;

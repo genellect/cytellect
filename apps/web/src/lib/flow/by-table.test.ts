@@ -1,16 +1,16 @@
 import {describe, expect, it} from "vitest";
-import {readExperiment} from "../workspace/experiment-reading";
+import {placesOf} from "../workspace/experiment-reading";
 import {divided, dividedAnew, dividedBy, knownBefore, saidOf} from "./by-table";
 import {cellsOf} from "./cells";
 import {EMPTY, gridOf, rename, type Experiment} from "./experiment";
 import {fromReading} from "./from-reading";
+import {readNames} from "./image-names";
 import {readTable, type Table} from "./table";
-import {wordByWord} from "./table-mixed";
 
 const images = (paths: readonly string[]) => paths.map(path => ({id: path, paths: [path]}));
 const lines = (...rows: ReadonlyArray<readonly (string | number)[]>) => rows.map(row => row.join("\t")).join("\n");
 const table = (text: string, paths: readonly string[]): Table => readTable({...cellsOf(text)!, merged: null}, images(paths))!;
-const reading = (paths: readonly string[]) => readExperiment(paths.map(path => ({id: path, key: path.replace(/\.\w+$/, ""), paths: [path]})));
+const reading = (paths: readonly string[]) => readNames(images(paths));
 /** What stands on the screen: the groups with the control, the further difference, and for each image where it stands. */
 const shown = (own: Experiment) => ({groups: own.groups.map(({id, label}) => `${label}${id === own.control_group_id ? " *" : ""}`), levels: own.second?.levels.map(({label}) => label) ?? null, units: `${own.unit} ${own.units?.length ?? 0}`,
   places: Object.fromEntries(Object.entries(own.fields ?? {}).map(([id, {group_id, level_id, unit_id}]) => [id, [own.groups.find(group => group.id === group_id)?.label, own.second?.levels.find(level => level.id === level_id)?.label, own.units?.find(unit => unit.id === unit_id)?.label].map(label => label ?? "-").join(" ")]))});
@@ -66,13 +66,13 @@ describe("the experiment that a table tells", () => {
 /** An experiment as the names give it, and as the table divides it then. */
 const pasted = (text: string, paths: readonly string[], before = fromReading(reading(paths))) => divided(before, table(text, paths), knownBefore(before, reading(paths)));
 /** What the screen says of it. */
-const said = (own: Experiment, paths: readonly string[]) => {const made = dividedBy(own)!, {mixed, joined, counts, ...rest} = saidOf(own, made, paths);return {...rest, mixed: mixed.map(({text}) => text), joined: joined.map(({text}) => text), counts: counts && `${made.table.columns[counts.column].header}: ${counts.as}`};};
+const said = (own: Experiment, paths: readonly string[]) => {const made = dividedBy(own)!, {mixed, joined, lines, divides, ...rest} = saidOf(own, made, paths), [counts] = lines.filter(({kind}) => kind === "count");return {...rest, mixed: mixed.map(({text}) => text), joined: joined.map(({text}) => text), counts: counts ? `${counts.text}: ${counts.count!.as}` : null, divides: divides.map(({text}) => text)};};
 /** The number of images with nothing but their numbers beside each other. */
 const some = (count: number) => Array.from({length: count}, (_, at) => `scan_${String(at + 1).padStart(3, "0")}.nd2`);
 
 describe("the line about the table", () => {
   it("says what was found, and what found no partner", () => {
-    expect(said(divided(EMPTY, table(DOSES, NAMES)), NAMES)).toEqual({text: "表から分けた：6 枚すべて。群 3、実験回 2（群で共通）", grouped: true, origin: null, lost: [], torn: [], blank: [], mixed: [], joined: [], kind: "run", several: [], counts: null});
+    expect(said(divided(EMPTY, table(DOSES, NAMES)), NAMES)).toEqual({text: "表から分けた：6 枚すべて。群 3、実験回 2（群で共通）", grouped: true, origin: null, lost: [], torn: [], blank: [], mixed: [], joined: [], kind: "run", several: [], counts: null, divides: ["Treatment", "Dose (nM)"]});
     expect(said(divided(EMPTY, table(DOSES.split("\n").slice(0, 5).join("\n"), NAMES)), NAMES)).toMatchObject({text: "表から分けた：6 枚のうち 4 枚。群 3、実験回 2（群で共通）", lost: NAMES.slice(4)});
     expect(said(divided(EMPTY, table(lines(["Image", "Comment"], ...NAMES.map((name, at) => [name, at === 2 ? "blurry" : ""])), NAMES)), NAMES)).toMatchObject({text: "表を読んだ：6 枚すべて。群の列がない", grouped: false, mixed: ["blurry・なし"]});
   });
@@ -86,9 +86,9 @@ describe("the line about the table", () => {
     // Which layer an image shows, the table cannot say; the names can.
     expect(said(pasted(text, paths), paths)).toMatchObject({text: "表から分けた：6 枚すべて。群 2、個体 3", mixed: expect.arrayContaining(["Dec・YS"]), several: ["decidua・yolk sac"]});
   });
-  it("tells a column in which the images of one group differ, and the samples that n could count", () => {
+  it("tells a column in which the images of one group differ, and counts samples with several images each", () => {
     const paths = some(16), text = lines(["Image", "Group", "Sample", "Antibody"], ...paths.map((name, at) => [name, at < 8 ? "WT" : "KO", `S${Math.floor(at / 4)}`, at % 2 ? "p53" : "p21"])), own = divided(EMPTY, table(text, paths));
-    expect(said(own, paths)).toMatchObject({text: "表から分けた：16 枚すべて。群 2", mixed: ["p21・p53"], counts: "Sample: animal"});
+    expect(said(own, paths)).toMatchObject({text: "表から分けた：16 枚すべて。群 2、個体 4", mixed: ["p21・p53"], counts: null});
     // One press divides by it.
     expect(shown(saidOf(own, dividedBy(own)!, paths).mixed[0].take!())).toMatchObject({groups: ["WT *", "KO"], levels: ["p21", "p53"]});
   });
@@ -121,12 +121,10 @@ describe("what the names tell beside a table", () => {
     expect(named(["m1", "m2", "m3", "m4"].flatMap(mouse => [5, 10, 50].flatMap(dose => [1, 2].map(at => `${mouse}_${dose}_${at}.tif`))))).toEqual(["5・10・50"]);
   });
   it("is told of conditions that most images have in words of their own", () => {
-    // S-BIAD609: the antibody, the stain and the treatment, in more ways than can divide the images.
+    // The figure, the antibody and the treatment make more ways together than can divide the images.
     const markers = Array.from({length: 11}, (_, at) => `Mark${String.fromCharCode(65 + at)}`), given = ["SPF", "ABX", "GF", "PBS", "Butyrate"], own = markers.flatMap((marker, at) => given.map(food => `Figure ${at % 5 + 1}/${marker} DAPI/${food}.tif`));
     const tell = said(pasted(lines(["Files", "Genotype"], ...own.map((path, at) => [path, at % 2 ? "WT" : "KO"])), own), own).mixed;
-    const words = wordByWord(new Map(own.map(path => [path, path.replace(/^Figure \d\//, "").replace(/\.tif$/, "").replace("/", " ")])));
-    expect(words.map(told => new Set(told.values()).size)).toEqual([5, 11, 55]);
-    expect(wordByWord(new Map(own.slice(0, 20).map(path => [path, path])))).toHaveLength(1);
+    expect(placesOf(images(own)).map(({of}) => new Set(of.values()).size)).toEqual([5, 11, 5]);
     expect(tell).toContainEqual(expect.stringMatching(/^(?:SPF|ABX|GF|PBS|Butyrate)(?:・(?:SPF|ABX|GF|PBS|Butyrate)){4}$/));
   });
 });

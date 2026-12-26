@@ -380,23 +380,39 @@ change. A table that comes while images are still read divides them when all are
 | Groups and a further difference | Columns that go together are one difference (a drug and its dose), those that are crossed are two. A treatment comes before a genotype, a time last |
 | What n counts | Animals and people before runs. Numbers that begin anew (1, 2, 3 under one day, cage or group and again under the next) are other animals; those that have a name (m101), stand in rows below each other, or are two tissues or sides of one body or the cells of a donor are the same. No run is made of a replicate on one plate, of the day on which the pictures were taken, or of a day on which only one group was done |
 
+What the names, or the words of a cell, surely say divides beside the columns (`conditionsIn` in `by-table.ts`): one of their values is a
+wild type or a control, or they are times or doses; nearly every image has one, every value has several images, and it differs within most
+of the groups. What only repeats the name of the group divides nothing. A column that says how a picture was made or saved (`Z-stack, tif`,
+`FRAP`, `Screenshot`) is never the group. n is counted from numbers of samples as well, anew in every group, and from what names or cells call
+an animal (`mouse718`); a column with another value for every image is never offered for it.
+
 **Whatever was put together is said by its values** (`table-mixed.ts`). A mean hides what it unites, and a wrong division without a word is
-the worst fault. So every difference among the images of one group that the table or the names know either divides them or is told in
-the second row, with one press that divides by it:
+the worst fault. So every difference among the images of one group that the table or the names know either divides them or is told below
+the first row. It is left out only when **one** difference that is told, with all its values, says the same; never because several of them together
+would. Names and sentences are taken apart place by place (`placesOf` in `experiment-reading.ts`): `mel_Erastin_conc_5` is a drug and a
+dose, each told with its own values.
+
+Each line has what the difference can be: 「で分ける」 makes groups of it, 「を実験回にする」 or 「を個体にする」 makes it what n counts, and left alone it
+stays told. What divides the images already is taken back with 「で分けない」 where there is more than one of it. First stands what may change n, then what may
+change the groups: conditions, words that nearly every image has, then numbers, remarks, words of a few images, and what has more values than can be
+read. Three lines are shown, the others behind 「ほか N 件」; a single further one is shown as well.
 
 | The row says | When |
 |---|---|
-| 「1 つの群にまとめた：DMSO・Wort・BrefA で分ける」 | A column, or a word, a day or a number of the names, differs within a group. Six values are written out, of more the first three and how many there are |
-| 「同じ番号は同じ個体：HSF2BP・BRME1 で別の個体にする」 | Nothing but its number says that two images show one animal (or one run), and the numbers are counted from 1 under both values |
+| 「1 つの群にまとめた：DMSO・Wort・BrefA」 | A column, or a place in the names or in the words of a cell, differs within a group. Six values are written out, of more the first three and how many there are |
+| 「同じ番号は同じ個体：HSF2BP・BRME1」 | Nothing but its number says that two images show one animal (or one run), the numbers are counted from 1 under both values, and it is told nowhere else |
+| 「Sample を個体にする」 | A column, or a place in the names, may say what n counts, and nothing else does |
+| 「分けたもの：Compound、4min・30min」 | Two or more things divide the images |
 | 「群で共通」, 「名前の日付」 behind the number of animals or runs | The same ones stand in several groups; the table does not say them, and the names do |
 | 「1 枚の中で違う：…」 | The table says several things of single images, so that it can divide none of them |
 | 「表にない画像」, 「群が空の画像」, 「行が食い違う画像」 | With a click that chooses them |
 
 A difference goes without a word for five reasons alone, and `silentOf` is the only place that gives one: the column names the image, the
-animal or the run, says a place (a well, a section), or was measured. Numbers of the names that only count (1, 2, 3) are those of the
+animal or the run, says a place (a well, a section), or was measured. Numbers of the names that only count (1, 2, 3; s1, s2) are those of the
 pictures. `invariant.test.ts` tests the rule and not the code that follows it: it compares the cells and the names themselves with what
 the screen says, for 33 headings with 13 kinds of values each, for folders and names, and for the public tables below, whose silent columns
-were looked at and written down by hand with their reasons (`silent` in `tables.json`). 「列の使い方」 shows what every column was taken for,
+were looked at and written down by hand with their reasons (`silent` in `tables.json`). It has one case for every kind of error that the
+measurements below found, in words of its own. 「列の使い方」 shows what every column was taken for,
 and changes it in one step.
 
 What a table says goes before what the names had said; images that it does not name stay where they are. Its groups are put in
@@ -413,11 +429,17 @@ look at once were drawn before anything was read, and their right answers were w
 | First look: 100 opened, 34 usable | 12 | 12 | 3 | **7** |
 | Second look, after the repair: 51 opened, 35 usable | 19 | 12 | 0 | **4** |
 | Third look, by somebody who had not written the reader: 57 usable | 17 | 25 | 8 | **7** |
+| Fourth look, by somebody else again, with stricter rules fixed before: 33 usable | 9 | 18 together, and 1 table not found | | **5** |
 
-The causes of the errors were repaired after each look. After the third the rule above took the place of single repairs. That none of these
-tables is read with a silent error now says nothing about a table that nobody has seen: at the last honest measurement it was about one in eight. The commonest reason for 「partly」 is a stain,
+The causes of the errors were repaired after each look. After the third the rule above took the place of single repairs; after the fourth, names
+and sentences are taken apart, and a difference is left out only when one other says the same. All 202 studies have been seen now, so what
+follows says nothing about a table that nobody has seen: at the last honest measurement about one in seven was wrong without a word. By the rules of the
+fourth look, judged by a program alike before and after that repair, 98 of the 202 were right and 106 are. What matters to a researcher
+is the way from there to the right division: it takes at most two presses in 153 studies. In a third of the others the table lacks
+images, whose groups are given by hand. Of about 1,350 differences that are told, one in five is a condition; in ten or so
+studies a condition stands behind 「ほか N 件」. The commonest reason for 「partly」 is a stain,
 a tissue or an antibody that differs within the groups, which is told and not used; then n that the table does not say. One table is still
-read wrongly to everybody's eyes: S-BIAD1207 writes the numbers of samples where the name of the group belongs. `tables.test.ts` keeps 21
+read wrongly to everybody's eyes: S-BIAD1207 writes the numbers of samples where the name of the group belongs. `tables.test.ts` keeps 24
 of these tables, cut down to a few images of each group, so that a change of the words or rules does not alter them unnoticed.
 
 **Checked** by `tests/flow.spec.ts` and `tests/flow-table.spec.ts` against an imitated service, by the unit tests beside the code, and on public images with

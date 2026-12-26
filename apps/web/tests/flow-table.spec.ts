@@ -45,7 +45,7 @@ test("what the columns were taken for is seen, and changed in one step",async({p
   // IF6 and IF7 do not begin anew in every group: they are the same two in all of them.
   await use("Experiment").selectOption("個体");
   await expect(page.getByText("表から分けた：9 枚すべて。群 3、個体 2")).toBeVisible();await expect.poll(()=>saved.experiment()?.unit).toBe("animal");
-  await use("hiPSC line").selectOption("使わない");await expect(page.getByText("表から分けた：9 枚すべて。個体 2")).toBeVisible();await expect.poll(()=>heads(page)).toEqual([]);
+  await use("hiPSC line").selectOption("使わない");await expect(page.getByText("表から分けた：9 枚すべて。群の列がない、個体 2")).toBeVisible();await expect.poll(()=>heads(page)).toEqual([]);
   // One step at a time, also with the column uses that are shown.
   await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(use("hiPSC line")).toHaveValue("group");await expect.poll(()=>heads(page)).toEqual(["CRISPR","DMD","Healthy"]);
   await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(use("Experiment")).toHaveValue("run");
@@ -101,7 +101,8 @@ test("a table that comes while the images are read divides them when all are her
   await paste(page,[["Image","Genotype"],...names.map((name,at)=>[name,at%2?"KO":"WT"])].map(row=>row.join("\t")).join("\n"));
   await expect(page.getByText("表：画像の読み取りを待っている")).toBeVisible();await expect.poll(()=>heads(page)).toEqual(["DMSO","ActD_5nM","ActD_50nM"]);
   saved.release();
-  await expect(page.getByText(/^表から分けた：12 枚すべて。群 2/)).toBeVisible();await expect.poll(()=>heads(page)).toEqual(["WT","KO"]);
+  // The names know a drug with its control and doses, and the table a genotype: no mean unites the three.
+  await expect(page.getByText(/^表から分けた：12 枚すべて。群 2、もう 1 つの違い 3/)).toBeVisible();await expect.poll(()=>heads(page)).toEqual(["WT","KO","WT","KO","WT","KO"]);
   await expect.poll(()=>saved.experiment()?.groups.map(({label})=>label)).toEqual(["WT","KO"]);
   expect(saved.unexpected).toEqual([]);
 });
@@ -149,5 +150,25 @@ test("a plate of 384 wells is swept and walked like a small one",async({page,con
   await plate.getByRole("columnheader",{name:/^1 列/}).click();await plate.getByRole("columnheader",{name:/^2 列/}).click({modifiers:["Shift"]});await expect(page.getByText("32 枚を選択")).toBeVisible();
   await well("A1").click();await page.keyboard.press("End");await expect(plate.locator(":focus")).toHaveAccessibleName(/^A24、/);await page.keyboard.press("ControlOrMeta+End");await expect(plate.locator(":focus")).toHaveAccessibleName(/^P24、/);
   await page.keyboard.press("Space");await expect(page.getByText("2 枚を選択")).toBeVisible();
+  expect(saved.unexpected).toEqual([]);
+});
+
+test("what was put together is told below each other, and one press divides by it or counts it",async({page,context})=>{
+  // The names say a construct, a phase and a day, and the table a buffer and a vendor beside the group.
+  const rows=["Aurora","Plk"].flatMap(gene=>["5A","dN"].flatMap(kind=>["prophase","anaphase"].flatMap(phase=>["d1","d2","d3"].map(day=>[gene,kind,phase,day])))),names=rows.map(row=>`fixed/${row.join("_")}.tif`);
+  const saved=await service(context,page,false,"",names);await page.goto("/workspace?view=flow&id=w");await expect(page.locator("[data-image]").first()).toBeVisible();
+  await paste(page,[["Image","Group","Buffer","Vendor"],...names.map((name,at)=>[name,at%2?"Drug":"DMSO",at%3?"low":"high",at%5?"Abc":"Def"])].map(row=>row.join("\t")).join("\n"));
+  const told=page.getByRole("group",{name:"まとめた違い"}),lines=told.getByRole("listitem");
+  await expect.poll(()=>heads(page)).toEqual(["DMSO","Drug"]);await expect(lines).toHaveCount(3);
+  // The images begin below the note, however many rows it has.
+  const below=async()=>{const note=(await told.boundingBox())!,first=(await page.locator("[data-image]").first().boundingBox())!;return first.y>=note.y+note.height;};
+  expect(await below()).toBe(true);
+  const more=told.getByRole("button",{name:/^ほか \d+ 件$/}),count=3+Number(/\d+/.exec(await more.innerText())![0]);await more.click();await expect(lines).toHaveCount(count);expect(await below()).toBe(true);
+  for(const text of ["5A・dN","d1・d2・d3"])await expect(told.getByRole("button",{name:`${text} で分ける`})).toBeVisible();
+  await told.getByRole("button",{name:"5A・dN で分ける"}).click();await expect.poll(()=>saved.experiment()?.second?.levels.map(({label})=>label).toSorted()).toEqual(["5A","dN"]);
+  await expect(told.getByRole("button",{name:"5A・dN で分ける"})).toHaveCount(0);await expect(told.getByRole("button",{name:"Group で分けない"})).toBeVisible();
+  await told.getByRole("button",{name:"5A・dN で分けない"}).click();await expect.poll(()=>saved.experiment()?.second??null).toBeNull();
+  await told.getByRole("button",{name:"d1・d2・d3 を実験回にする"}).click();await expect(page.getByText(/^表から分けた：24 枚すべて。群 2、実験回 3/)).toBeVisible();await expect.poll(()=>saved.experiment()?.units?.map(({label})=>label)).toEqual(["d1","d2","d3"]);
+  await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(page.getByText("表から分けた：24 枚すべて。群 2",{exact:true})).toBeVisible();
   expect(saved.unexpected).toEqual([]);
 });

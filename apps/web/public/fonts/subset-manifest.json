@@ -1184,7 +1184,9 @@
     "apps/web/src/lib/flow/pictures.ts",
     "apps/web/src/lib/flow/save-figure.ts",
     "apps/web/src/lib/flow/settle.ts",
+    "apps/web/src/lib/flow/table-forms.ts",
     "apps/web/src/lib/flow/table-key.ts",
+    "apps/web/src/lib/flow/table-mixed.ts",
     "apps/web/src/lib/flow/table-plate.ts",
     "apps/web/src/lib/flow/table-words.ts",
     "apps/web/src/lib/flow/table.ts",
@@ -1291,6 +1293,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "db480995cde5794cfe15bae5c5c4ca5c788fba847cdc19863a207c4ea4956454",
+  "sources_sha256": "6fed4f834a9594d8bb757e1905ca02c6fee6ca7c327cd211c0212164add81798",
   "output_sha256": "196d3872c1caea203578820894887c4ad0bade5fabb7d6e991957d784621c77e"
 }
