@@ -10,7 +10,8 @@ raise n. ``compare_units`` makes one record of every comparison (``Compared``); 
    compared by the plain values.
 3. Every difference is judged by the spread of its own values: a paired t test of the changes within the experiments, or a Welch
    t test. Beside joining two others, a further group changes no P value but by the adjustment for their number.
-4. A P value needs three experiments, or two when this is asked for. Asking adds P values and changes nothing else.
+4. No proportion and no number of cells is taken for more precise than chance in counting allows (counting_error.py).
+5. A P value needs three experiments, or two when this is asked for. Asking adds P values and changes nothing else.
 
 So a further group can join two others; it never changes which values are compared. Definitions and simulations: docs/methods.md,
 "Group comparison 3.0.0". Sums are exact, and numbers are kept with twelve digits, because the last digits of logarithms and of
@@ -27,6 +28,7 @@ from typing import Any
 import scipy
 from scipy import stats
 
+from . import counting_error as counting
 from .common_unit_inference import compare_common_units, friedman_common_blocks, omnibus_common_units
 from .experiment_comparison_images import Taken, differences
 from .unit_inference import apply_holm
@@ -56,6 +58,8 @@ class Unit:
     value: float
     # The experiment or animal, when it can hold other groups as well (cells of one culture divided, two sides of one mouse).
     block: str | None = None
+    # Of a proportion or a number of cells: the positive cells, or the cells, and what they are counted over.
+    counted: counting.Count | None = None
 
 
 @dataclass(frozen=True)
@@ -68,7 +72,7 @@ class Compared:
     scale: str
     # The values of a third group that joins the two where too few experiments hold both: those beside the first, and beside the second.
     beside: tuple[Sequence[Unit], Sequence[Unit]] | None = None
-    # The respect in which the two were mostly taken differently, so that they are not compared.
+    # The respect in which the two were taken differently, so that they are not compared.
     why: str | None = None
 
     @property
@@ -185,6 +189,40 @@ def _settings(**kwargs) -> dict[str, Any]:
             "selection": "by the shape of the experiment; no pretest and no choice by p value", **kwargs}
 
 
+def _chance(own: Compared) -> tuple[float, float] | None:
+    """What chance in counting alone does to a difference (``counting.difference``), or None where nothing was counted. The two groups
+    have one rate in common: within the experiments one in each; a third group has its own."""
+    units = [*own.first, *own.second, *(unit for side in own.beside or () for unit in side)]
+    if any(unit.counted is None or not unit.counted[1] for unit in units):
+        return None
+    count = {unit: unit.counted for unit in units if unit.counted is not None}
+    if own.within and not own.beside:
+        rates = [counting.common((count[a], count[b])) for a, b in zip(own.first, own.second, strict=True)]
+        sides = [(own.first, rates), (own.second, rates)]
+    else:
+        both = counting.common(count[unit] for unit in (*own.first, *own.second))
+        sides = [(own.first, [both] * len(own.first)), (own.second, [both] * len(own.second))]
+        if own.beside:
+            third = counting.common(count[unit] for side in own.beside for unit in side)
+            sides += [(side, [third] * len(side)) for side in own.beside[::-1]]
+    return counting.difference([((-1) ** place / len(side), rate, count[unit]) for place, (side, rates) in enumerate(sides) for unit, rate in zip(side, rates, strict=True)], own.scale)
+
+
+def _not_below_chance(own: Compared, row: dict[str, Any]) -> dict[str, Any]:
+    """The answer of a test with a P value not smaller, and an interval not narrower, than chance in counting the cells allows."""
+    if (chance := _chance(own)) is None:
+        return row
+    estimate, floor = _estimate(own), counting.p_value(_estimate(own), *chance)
+    if row["ci_low"] is not None:
+        half = counting.half_width(*chance)
+        if half > (row["ci_high"] - row["ci_low"]) / 2:
+            row.update(ci_low=kept(estimate - half), ci_high=kept(estimate + half))
+    # Which of the two gave the P value.
+    row["method_settings"]["chance_in_counting"] = "gives the P value" if floor > row["p_value"] else "would give a smaller P value"
+    row["p_value"] = max(row["p_value"], kept(floor))
+    return row
+
+
 def _t_test(own: Compared) -> dict[str, Any] | None:
     """The t test of a difference with the spread of its own values, or None where they do not spread."""
     samples = own.samples()
@@ -253,13 +291,13 @@ def _omnibus(method: str, statistic: float, between: float, freedom: float) -> d
 def _together(figure: _Figure, least: int) -> tuple[dict[str, Any] | None, str | None, str | None, list[Unit]]:
     """One test of all groups with three values or more (where fewer than three groups have as many, of those with two), its name,
     why there is none, and its values: within experiments those of the experiments that hold all of them. There is none, and nothing
-    to say, where the groups are not all compared in one way."""
+    to say, where the groups are not all compared in one way, or some through a third."""
     core = next((own for enough in (UNITS_FOR_P, 2) if len(own := [group for group, units in figure.of.items() if len(units) >= enough]) > 2), [])
     pairs = [figure.compared(a, b) for a, b in combinations(core, 2)]
     if not pairs or any(own.why for own in pairs):
         return None, None, next((own.why for own in pairs if own.why), TOO_FEW), []
     within = pairs[0].within
-    if any(own.within != within or own.scale != figure.scale for own in pairs):
+    if any(own.within != within or own.beside or own.scale != figure.scale for own in pairs):
         return None, None, None, []
     test = {"rank": ("kruskal-wallis", "friedman")}.get(figure.method, ("brown-forsythe", "block-anova"))[within]
     values = {group: figure.of[group] for group in core}
@@ -279,6 +317,12 @@ def _together(figure: _Figure, least: int) -> tuple[dict[str, Any] | None, str |
                 raise
     state = None if found is not None and size >= least else TOO_FEW if size < least else NO_VARIATION
     if found is not None:
+        counts = [[unit.counted for unit in own if unit.counted is not None and unit.counted[1]] for own in values.values()]
+        if [*map(len, counts)] == [*map(len, numbers)]:
+            rates = [counting.common(run) for run in zip(*counts, strict=True)] if within else [counting.common(count for own in counts for count in own)] * max(map(len, counts))
+            floor = counting.p_value_together([(mean(own), [*zip(rates, count, strict=False)]) for own, count in zip(numbers, counts, strict=True)], figure.scale)
+            found["method_settings"]["chance_in_counting"] = "gives the P value" if floor > found["p_value"] else "would give a smaller P value"
+            found["p_value"] = max(found["p_value"], floor)
         found.update(p_value=kept(found["p_value"]), group_sizes=list(map(len, numbers)), conditions=core)
         found["method_settings"]["scale"] = figure.scale
     return found, test, state, [unit for own in values.values() for unit in own]
@@ -319,6 +363,7 @@ def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Se
     for a, b in wanted:
         own = figure.compared(a, b)
         row = None if own.why or own.size < 2 else _rank_test(own) if method == "rank" else _t_test(own)
+        row = row and _not_below_chance(own, row)
         state = own.why or (TOO_FEW if own.size < least else NO_VARIATION if row is None else None)
         from_two = from_two or row is not None and state == TOO_FEW
         found[a, b] = Difference(own, None if own.why else kept(_estimate(own)), None if state or row is None else

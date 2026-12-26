@@ -14,6 +14,7 @@ from .experiment_comparison_text import (
     numbers,
     over_units,
     unit_value_words,
+    within_units,
     words,
 )
 from .experiment_comparison_text import left_out as cut_by_edge
@@ -143,8 +144,8 @@ def _run_value(spec, counts, order, nouns: str) -> str:
     return f"the mean of its samples, each sample the mean of its fields{field}"
 
 
-def _counts(counts, order, nouns: str, unit_word: str) -> str:
-    """n and what it is made of: runs, then the observations and fields behind them."""
+def _counts(counts, order, nouns: str, unit_word: str, *, one: bool = False) -> str:
+    """n and what it is made of: runs, then the observations and fields behind them; ``one``: a single one has no plural."""
     rows = [(c, counts[c]) for c in order if c in counts]
 
     def each(key: str, noun: str) -> str:
@@ -152,7 +153,7 @@ def _counts(counts, order, nouns: str, unit_word: str) -> str:
         if any(value is None for value in values):
             return ""
         if len(set(values)) == 1:
-            return f"{values[0]:,} {noun} per condition"
+            return f"{values[0]:,} {noun[:-1] if one and values[0] == 1 else noun} per condition"
         return _join([f"{value:,} ({c})" for (c, _), value in zip(rows, values, strict=True)]) + f" {noun}"
 
     units = each("experimental_units", unit_word)
@@ -241,13 +242,15 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
         lines[-1] = "b, " + sentence[0].upper() + sentence[1:] + "."
     else:
         lines.append(sentence[0].upper() + sentence[1:] + ".")
-    n = _counts(counts, order, nouns, unit_word)
+    n = _counts(counts, order, nouns, unit_word, one=pooled)
     if n:
         lines.append(n)
     lines.extend(_selection_sentence(canonical))
     groups = drawn.summary
     if groups and any(g.get("ci_low") is not None for g in groups):
-        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}.")
+        # Bars that overlap widely beside a small P value are no contradiction where the comparison is one within experiments.
+        between = f"; they also hold the differences between {unit_word}, and the P values do not" if pooled and within_units(canonical) else ""
+        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{between}.")
     lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in drawn.annotations.legend)
     if pooled:
         lines.extend(acquisition_sentences(canonical))

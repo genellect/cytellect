@@ -38,6 +38,20 @@ def blocks(numbers):
     return SimpleNamespace(statistic=statistic, pvalue=stats.f.sf(statistic, epsilon, epsilon * (runs - 1)))
 
 
+def moments(rate, whole, scale):
+    """How far values counted over ``whole`` lie from their rate on average, and their variance, by summing all that can happen."""
+    if scale == "plain":
+        return 0.0, rate / whole
+    law = stats.binom(int(whole), rate) if scale == "arcsine" else stats.poisson(rate * whole)
+    if law.var() == 0:
+        return 0.0, 0.0
+    events = np.arange(int(max(scale == "log", law.mean() - 14 * law.std() - 40)), int(law.mean() + 14 * law.std() + 40))
+    events = events[events <= whole] if scale == "arcsine" else events
+    values, chances = CHANGES[scale](events / whole) - CHANGES[scale](rate), law.pmf(events)
+    middle = np.average(values, weights=chances)
+    return float(middle), float(np.average((values - middle) ** 2, weights=chances))
+
+
 def near_zero(values):
     return min(values) <= 0 or min(values) < np.mean(values) / 10
 
@@ -58,34 +72,52 @@ class Rules:
 
     # ---- How the images were taken ----
 
-    def shares(self, units, way):
-        """The part of some values that was taken in each way: every value counts the same, and in it every image with a record."""
-        known = [own for unit in units if (own := [way[image] for image in self.images[unit.group, unit.unit] if image in way])]
-        return {kind: sum(Fraction(own.count(kind), len(own)) for own in known) / len(known) for kind in {kind for own in known for kind in own}}
+    def kinds(self, codes, units):
+        """What the images of every value were taken with, all settings together: {combination: part of its images}, None without any
+        record. A combination of which a file records only some settings is the most frequent full one that it does not contradict."""
+        ways = [way for code in codes for way in self.ways.get(code, ())]
+        taken = {image: tuple(way.get(image) for way in ways) for unit in units for image in self.images.get((unit.group, unit.unit), ())}
+        full = Counter(key for key in taken.values() if None not in key)
+        ranked = sorted(full, key=lambda key: [-full[key], *map(repr, key)])
+        found = []
+        for unit in units:
+            keys = [taken[image] for image in self.images.get((unit.group, unit.unit), ()) if {*taken[image]} - {None}]
+            keys = [next((other for other in ranked if all(value in (None, of) for value, of in zip(key, other, strict=True))), key) for key in keys]
+            found.append({key: Fraction(keys.count(key), len(keys)) for key in keys} or None)
+        return found
 
-    def alike(self, code, first, second):
-        """What part of two sets of values was taken alike, in the way in which it is smallest. Numbers of bits are the same or not."""
-        if code == BITS:
-            return min((int(len(self.shares([*first, *second], way)) < 2) for way in self.ways.get(code, ())), default=1)
-        both = [(self.shares(first, way), self.shares(second, way)) for way in self.ways.get(code, ())]
-        return min((sum(min(part, b.get(kind, 0)) for kind, part in a.items()) for a, b in both if a and b), default=1)
+    def bits(self, own):
+        """Whether the files have the same bits in every run, and for brightnesses in all of them."""
+        units = [*own.first, *own.second]
+        places = [units] if self.raw and not own.within else [[unit for unit in units if unit is one or None is not unit.block == one.block] for one in units]
+        return all(len({key for kind in self.kinds([BITS], place) if kind for key in kind}) < 2 for place in places)
 
-    def parts(self, code, own):
-        """``alike`` for every run of a comparison, or under the name "" for all its values."""
-        if code == BITS and not own.within and not self.raw:
-            # Only within an experiment have the values to come from files with the same bits.
-            both = [*own.first, *own.second]
-            return {"": min(self.alike(code, [unit for unit in both if unit is one or None is not unit.block == one.block], []) for one in both)}
-        return ({a.block: self.alike(code, [a], [b]) for a, b in zip(own.first, own.second, strict=True)} if own.within
-                else {"": self.alike(code, own.first, own.second)})
+    def apart(self, codes, own):
+        """The runs, of those that hold both, whose two values were not taken with the same settings."""
+        return {a.block for a, b in zip(own.first, own.second, strict=True) if None not in (found := self.kinds(codes, [a, b])) and found[0] != found[1]}
+
+    def surplus(self, own):
+        """As independent: how many values of a group were taken in ways in which fewer of the other were, and whether all were. Of the
+        group with more values that were not taken as most of all were."""
+        kinds = [None if kind is None else tuple(sorted(kind.items(), key=repr)) for kind in self.kinds(OTHERS, [*own.first, *own.second])]
+        a, b = ([kind for kind in side if kind is not None] for side in (kinds[:len(own.first)], kinds[len(own.first):]))
+        if not a or not b:
+            return 0, False
+        most, found = max((a + b).count(kind) for kind in a + b), []
+        for usual in {kind for kind in a + b if (a + b).count(kind) == most}:
+            one, two = sorted((a, b), key=lambda own: (Fraction(len(own) - own.count(usual), len(own)), len(own)), reverse=True)
+            found.append(sum(max(Fraction(0), one.count(kind) - Fraction(len(one) * two.count(kind), len(two))) for kind in {*one}))
+        return max(found), not {*a} & {*b}
 
     def refused(self, own):
-        """Other bits in any run that is compared; or less than half taken alike in every one of them."""
-        for code in (BITS, *OTHERS):
-            parts = self.parts(code, own).values()
-            if min(parts) < 1 if code == BITS else max(parts) < Fraction(1, 2):
-                return code
-        return None
+        """Other bits; or other settings in more than one of the runs compared (as independent: of the values), or in all of them."""
+        if not self.bits(own):
+            return BITS
+        count, every = (len(runs := self.apart(OTHERS, own)), len(runs) == len(own.first)) if own.within else self.surplus(own)
+        if count <= 1 and not every:
+            return None
+        named = [code for code in OTHERS if (self.apart([code], own) if own.within else len({repr(sorted(kind.items(), key=repr)) for kind in self.kinds([code], [*own.first, *own.second]) if kind}) > 1)]
+        return [*named, *(code for code in OTHERS if self.ways.get(code))][0]
 
     # ---- What is compared with what ----
 
@@ -120,17 +152,18 @@ class Rules:
         return self.tested(own)
 
     def joined(self, a, b, third, enough):
-        """Both groups by their changes from a third one, in all the runs that each shares with it: taken at least half alike in every
-        one of these runs, with the same bits."""
+        """Both groups by their changes from a third one, in all the runs that each shares with it, if both were taken alike in
+        every one of these runs."""
         by, sides, numbers = {unit.block: unit for unit in self.of[third]}, [], []
         for group in (a, b):
             side = [unit for unit in self.of[group] if unit.block is not None and unit.block in by]
             beside = SimpleNamespace(first=side, second=[by[unit.block] for unit in side], within=True)
-            if len(side) < enough or any(min(self.parts(code, beside).values()) < limit for code, limit in ((BITS, 1), *((other, Fraction(1, 2)) for other in OTHERS))):
+            if len(side) < enough or not self.bits(beside) or self.apart(OTHERS, beside):
                 return None
             sides.append(side)
             numbers.append(np.array([float(CHANGES[self.scale](unit.value) - CHANGES[self.scale](by[unit.block].value)) for unit in side]))
-        return SimpleNamespace(a=a, b=b, first=sides[0], second=sides[1], within=True, scale=self.scale, through=third, numbers=numbers, why=None,
+        beside = [[by[unit.block] for unit in side] for side in sides]
+        return SimpleNamespace(a=a, b=b, beside=beside, first=sides[0], second=sides[1], within=True, scale=self.scale, through=third, numbers=numbers, why=None,
                                estimate=float(np.mean(numbers[0]) - np.mean(numbers[1])))
 
     def tested(self, own):
@@ -143,13 +176,37 @@ class Rules:
             own.test = "wilcoxon" if own.within else "mann-whitney-u"
             if not own.within or np.any(own.numbers[0] != own.numbers[1]):
                 own.p = float(exact(own.numbers, own.within))
-            return own
+            return self.counted(own)
         paired = own.within and not own.through
         own.test = "paired-t" if paired else "joined-welch-t" if own.through else "welch-t"
         level = max(abs(CHANGES[own.scale](unit.value)) for unit in (*own.first, *own.second))
         if max(np.ptp(numbers) for numbers in ([own.numbers[0] - own.numbers[1]] if paired else own.numbers)) > 1e-11 * level:
             test = stats.ttest_rel(*own.numbers) if paired else stats.ttest_ind(*own.numbers, equal_var=False)
             own.p, own.statistic, own.freedom, (own.low, own.high) = float(test.pvalue), float(test.statistic), float(test.df), test.confidence_interval()
+        return self.counted(own)
+
+    def counted(self, own):
+        """P not smaller, and the interval not wider on neither side, than chance in counting the cells gives where the two groups have one
+        rate: within runs one in each, else one in all, and a third group its own."""
+        units = [*own.first, *own.second, *(unit for side in getattr(own, "beside", ()) for unit in side)]
+        if own.p is None or any(getattr(unit, "counted", None) is None for unit in units):
+            return own
+        def rate(some):
+            return sum(unit.counted[0] for unit in some) / sum(unit.counted[1] for unit in some)
+        away, variance = 0.0, 0.0
+        for sign, side, other in ((1, own.first, own.second), (-1, own.second, own.first)):
+            for place, unit in enumerate(side):
+                off, spread = moments(rate([unit, other[place]] if own.within and not own.through else [*own.first, *own.second]), unit.counted[1], own.scale)
+                away, variance = away + sign * off / len(side), variance + spread / len(side) ** 2
+        for sign, side in zip((-1, 1), own.beside, strict=True) if own.through else ():
+            for unit in side:
+                off, spread = moments(rate([*own.beside[0], *own.beside[1]]), unit.counted[1], own.scale)
+                away, variance = away + sign * off / len(side), variance + spread / len(side) ** 2
+        normal = stats.norm(0, variance ** .5 or 1e-300)
+        own.p = max(own.p, float(min(1, 2 * normal.sf(max(0, abs(own.estimate) - abs(away))))))
+        if own.low is not None:
+            half = abs(away) + normal.ppf(.975)
+            own.low, own.high = min(own.low, own.estimate - half), max(own.high, own.estimate + half)
         return own
 
     # ---- All groups, and all differences ----
@@ -163,7 +220,7 @@ class Rules:
             return nothing
         pairs = [self.pair(a, b) for a, b in combinations(core, 2)]
         within = pairs[0].within
-        if any(own.why or own.within != within or own.scale != self.scale for own in pairs):
+        if any(own.why or own.through or own.within != within or own.scale != self.scale for own in pairs):
             return nothing
         units, p, statistic = {group: self.of[group] for group in core}, None, None
         if within:
@@ -177,9 +234,26 @@ class Rules:
             if spread > 1e-9 if self.method == "automatic" else np.ptp(np.concatenate(numbers)) > 1e-9:
                 own = (blocks(numbers) if within else anova_oneway(numbers, use_var="bf")) if self.method == "automatic" else (stats.friedmanchisquare if within else stats.kruskal)(*numbers)
                 p, statistic = float(own.pvalue), float(own.statistic)
+                p = max(p, self.counted_together([*units.values()], numbers, within))
         given = p is not None and min(map(len, units.values())) >= self.least
         return SimpleNamespace(groups=core if given else None, core=core, p=p if given else None, statistic=statistic, test=test,
                                values={unit for own in units.values() for unit in own})
+
+    def counted_together(self, groups, numbers, within):
+        """The chi-squared test of one rate for all groups (in each run, or in all values), with the errors of counting alone."""
+        if any(getattr(unit, "counted", None) is None for own in groups for unit in own):
+            return 0.0
+        away, variance = np.zeros(len(groups)), np.zeros(len(groups))
+        for place, own in enumerate(groups):
+            for index, unit in enumerate(own):
+                like = [other[index] for other in groups] if within else [unit for other in groups for unit in other]
+                off, spread = moments(sum(one.counted[0] for one in like) / sum(one.counted[1] for one in like), unit.counted[1], self.scale)
+                away[place], variance[place] = away[place] + off / len(own), variance[place] + spread / len(own) ** 2
+        if not variance.all():
+            return 1.0
+        middles = np.array([np.mean(own) for own in numbers])
+        beyond = np.maximum(0, np.abs(middles - np.average(middles, weights=1 / variance)) - np.abs(away))
+        return float(stats.chi2.sf(np.sum(beyond ** 2 / variance), len(groups) - 1))
 
     def answer(self, wanted):
         """Every wanted difference with its P value where it has one (``holm``: adjusted for their number), the test of all, and

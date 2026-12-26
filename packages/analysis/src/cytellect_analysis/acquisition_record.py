@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, FiniteFloat
@@ -170,6 +171,22 @@ def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterab
                     else "same" if channels and complete == set(records) else "partial")
     return {"version": VERSION, "state": state, "channel_ids": channels, "field_count": len(records),
             "recorded_field_ids": sorted(complete) if channels else [], "differences": differences}
+
+
+def taken_alike(images: Iterable[str], ways: Sequence[Mapping[str, Hashable]]) -> dict[str, int]:
+    """The images in classes that were taken with the same combination of settings, the largest class as 0. ``ways``: for every
+    setting its value in the images that record it. Looked at one by one, settings can seem half alike although no two images
+    were taken alike. A setting that a file does not record says nothing: its image goes to the largest class among these images
+    that it does not contradict. An image that records none of them is absent."""
+    recorded = {fid: tuple(way.get(fid) for way in ways) for fid in sorted(set(images))}
+    known = {fid: key for fid, key in recorded.items() if any(value is not None for value in key)}
+    held = Counter(known.values())
+    order = sorted(held, key=lambda key: (-held[key], tuple(map(repr, key))))
+    whole = [key for key in order if None not in key]
+    of = {key: key if None not in key else next((other for other in whole if all(a is None or a == b for a, b in zip(key, other, strict=True))), key) for key in order}
+    classes = Counter(of[key] for key in known.values())
+    places = {key: index for index, key in enumerate(sorted(classes, key=lambda key: (-classes[key], tuple(map(repr, key)))))}
+    return {fid: places[of[key]] for fid, key in known.items()}
 
 
 def records_setting(info: Mapping[str, Any], channel_id: str) -> bool:

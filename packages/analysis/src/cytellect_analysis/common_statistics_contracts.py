@@ -209,7 +209,7 @@ class ComparisonNote(RegionModel):
     """One line beside the figure. The screen writes the words; the facts are here.
 
     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
-    ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than
+    ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
     part differs, and they are compared.
@@ -243,7 +243,7 @@ class ComparedChange(RegionModel):
     group_b: str
     mean_a: FiniteFloat
     mean_b: FiniteFloat
-    # None where the images of the two were mostly taken differently: the values cannot be compared.
+    # None where the images of the two were taken differently: the values cannot be compared.
     change: ChangeSize | None
     # The third group that joins the two, where too few experiments hold both; else empty.
     through: list[str] = Field(default_factory=list)

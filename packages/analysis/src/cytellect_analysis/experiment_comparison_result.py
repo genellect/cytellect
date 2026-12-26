@@ -56,6 +56,7 @@ CUT_BY_EDGE = frozenset({"area_px", "area_um2", "integrated", "integrated_correc
 # but an area in µm². And counts of a whole image, which depend on how much of the sample the image shows.
 IN_PIXELS = frozenset(COMPARTMENT_METRICS) - {LOG2, "nucleolar_area_um2"}
 PER_IMAGE = frozenset({"nucleus_count", "positive_count"})
+COUNTED = PER_IMAGE | {"nucleus_density_per_mm2", "positive_fraction"}
 UNIT_WORDS = {"run": "independent experiment", "animal": "animal"}
 # The one experiment of a group that nothing divides, beside groups whose experiments are named.
 UNNAMED = "not named"
@@ -263,7 +264,13 @@ def analyze_experiment_comparison(report, config, request, observed):
     images, unit_ledger, selected, ledger, missing, selection_counts = _ledgers(
         snapshot, observations, report, request, sources, None if gate is None else gate["control_field_ids"], kind)
     fields, summary = _values(selected)
-    units = [Unit(row["condition"], row["experimental_unit"], row["value"], row["pair"]) for row in summary]
+    # Proportions and numbers of cells are known only as well as so many cells let them be.
+    counts: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0, 0.0])
+    for row in selected if request.selection.metric in COUNTED else ():
+        for place, part in enumerate(("part", "whole")):
+            counts[row["condition"], row["experimental_unit"]][place] += row[part]
+    units = [Unit(row["condition"], row["experimental_unit"], row["value"], row["pair"], (own[0], own[1]) if (own := counts.get((row["condition"], row["experimental_unit"]))) else None)
+             for row in summary]
     groups, wanted = request.conditions, _wanted(request)
     acquisition, taken = _taken(sources, snapshot, selected, request)
     # What is compared with what is decided here, once; everything below reads it.

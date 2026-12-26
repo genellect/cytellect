@@ -10,6 +10,8 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from .acquisition_record import taken_alike
+
 if TYPE_CHECKING:
     from .experiment_comparison import Compared, Unit
 
@@ -18,6 +20,9 @@ Way = Mapping[str, Any]
 # The respects that matter, in the order in which one is named.
 STORAGE, SETTINGS, PIXELS = "storage_differs", "settings_differ", "pixel_sizes_differ"
 MATTERS = (STORAGE, SETTINGS, PIXELS)
+# So many of the experiments that are compared can have their groups taken differently: with one a difference of the settings
+# alone gives P < 0.05 in at most 5 of 100 studies, with two in 9, with three in 20 to 33, however many experiments there are.
+OTHERWISE = 1
 # These are only said. Other days are often those of other experiments, which the values already are.
 DAYS, UNKNOWN = "days_differ", "not_recorded"
 
@@ -34,6 +39,23 @@ def common(first: Mapping[Any, Fraction], second: Mapping[Any, Fraction]) -> Fra
     return sum((min(share, second.get(value, Fraction())) for value, share in first.items()), Fraction()) if first and second else Fraction(1)
 
 
+Kind = frozenset[tuple[Any, Fraction]]
+
+
+def otherwise(first: Sequence[Kind], second: Sequence[Kind]) -> tuple[Fraction, bool]:
+    """How many values of two groups were taken in ways that the other group does not hold as often, and whether any part of them was
+    taken alike. They are counted in the group that has more values in other ways than the usual one."""
+    if not first or not second:
+        return Fraction(), True
+    held = Counter((*first, *second))
+    parts = [{kind: Fraction(count, len(own)) for kind, count in Counter(own).items()} for own in (first, second)]
+    # Of equally usual ways the one that leaves more.
+    sizes = [max((1 - part.get(usual, Fraction()), len(own)) for part, own in zip(parts, (first, second), strict=True))[1]
+             for usual, count in held.items() if count == max(held.values())]
+    alike = common(*parts)
+    return (1 - alike) * max(sizes), alike > 0
+
+
 class Taken:
     """What the files record about the images behind the values."""
 
@@ -46,46 +68,55 @@ class Taken:
         # A way in which no two images differ says nothing.
         self.ways = {code: [way for way in own if len(set(way.values())) > 1] for code, own in (ways or {}).items()}
 
-    def _over(self, code: str, units: Iterable[Unit]) -> list[dict[Any, Fraction]]:
-        """What part of some values was taken in each way, for all ways of a respect. Every value counts alike, whatever its
-        number of images."""
-        found = []
-        for way in self.ways.get(code, ()):
-            known = [part for unit in units if (part := shares(self.images[unit.group, unit.unit], way))]
-            whole = defaultdict[Any, Fraction](Fraction)
-            for part in known:
-                for value, share in part.items():
-                    whole[value] += share / len(known)
-            found.append(dict(whole))
-        return found
+    def _kinds(self, codes: Collection[str], units: Sequence[Unit]) -> list[Kind]:
+        """How every value was taken, in all settings of these respects together: the parts of its images in each class of
+        images taken alike, among those of these values; empty where nothing is recorded."""
+        images = {unit: self.images.get((unit.group, unit.unit), ()) for unit in units}
+        classes = taken_alike((fid for own in images.values() for fid in own), [way for code in codes for way in self.ways.get(code, ())])
+        return [frozenset(shares(images[unit], classes).items()) for unit in units]
 
-    def alike(self, code: str, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> dict[str, Fraction]:
-        """The part of two groups that was taken alike, in the way in which it is smallest: for each experiment that holds both
-        (``within``), or under the name "" for all their values. Brightnesses of 8 and of 16 bits have nothing in common at all; a
-        proportion, a number or a ratio only has to come from one kind of file within each experiment."""
-        sides = [(str(a.block), [a], [b]) for a, b in zip(first, second, strict=True)] if within else [("", [*first], [*second])]
-        if code == STORAGE and not within and not self.raw:
-            places = defaultdict[Any, list["Unit"]](list)
-            for unit in (*first, *second):
-                places[(unit.block,) if unit.block is not None else (unit.group, unit.unit)].append(unit)
-            return {"": Fraction(all(len(part) < 2 for own in places.values() for part in self._over(code, own)))}
-        return {name: Fraction(all(len(part) < 2 for part in self._over(code, [*a, *b]))) if code == STORAGE else
-                min((common(*pair) for pair in zip(self._over(code, a), self._over(code, b), strict=True)), default=Fraction(1)) for name, a, b in sides}
+    def same_bits(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> bool:
+        """Whether all values come from one kind of file in every experiment; as independent values brightnesses in all of them,
+        because 8 and 16 bits have no common unit."""
+        places = defaultdict[Any, list["Unit"]](list)
+        for unit in (*first, *second):
+            places[None if self.raw and not within else (unit.block,) if unit.block is not None else (unit.group, unit.unit)].append(unit)
+        return all(len({kind for kinds in self._kinds([STORAGE], own) for kind, _ in kinds}) < 2 for own in places.values())
+
+    def apart(self, codes: Collection[str], first: Sequence[Unit], second: Sequence[Unit]) -> list[str]:
+        """The experiments, of those that hold both groups, in which these were not taken alike."""
+        return [str(a.block) for a, b in zip(first, second, strict=True) if len({kind for kind in self._kinds(codes, [a, b]) if kind}) > 1]
 
     def why_not(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> str | None:
-        """Why two groups cannot be compared: other numbers of bits (``alike``), or less than half of the images taken alike in every
-        experiment that holds both (as independent: in all). None where they can."""
-        for code in MATTERS:
-            if self.ways.get(code):
-                parts = self.alike(code, first, second, within).values()
-                if min(parts) < 1 if code == STORAGE else max(parts) < Fraction(1, 2):
-                    return code
-        return None
+        """Why two groups cannot be compared: other numbers of bits, or more than one experiment whose groups were taken
+        differently, or no other. None where they can."""
+        if self.ways.get(STORAGE) and not self.same_bits(first, second, within):
+            return STORAGE
+        both = SETTINGS, PIXELS
+        if not any(map(self.ways.get, both)):
+            return None
+        if within:
+            count: Fraction | int = len(self.apart(both, first, second))
+            refused = count > OTHERWISE or count == len(first)
+        else:
+            kinds = self._kinds(both, [*first, *second])
+            count, some = otherwise([kind for kind in kinds[:len(first)] if kind], [kind for kind in kinds[len(first):] if kind])
+            refused = count > OTHERWISE or not some
+        # Named is the respect in which they differ, or the first where only the combinations do.
+        return next((code for code in both if self.ways.get(code) and (self.apart([code], first, second) if within else len(set(self._kinds([code], [*first, *second])) - {frozenset()}) > 1)),
+                    next(filter(self.ways.get, both))) if refused else None
+
+    def days(self, units: Sequence[Unit]) -> bool:
+        """Whether two groups have a day in common, or no known one."""
+        way, days = self.ways[DAYS][0], defaultdict[str, set[Any]](set)
+        for unit in units:
+            days[unit.group].update(way[fid] for fid in self.images[unit.group, unit.unit] if fid in way)
+        known = [own for own in days.values() if own]
+        return len(known) < 2 or bool(set.intersection(*known))
 
     def joins(self, group: Sequence[Unit], third: Sequence[Unit]) -> bool:
-        """Whether a third group can join this one to another: at least half taken alike in every experiment, with the same bits."""
-        return all(part >= Fraction(1, 2) for code in MATTERS if self.ways.get(code)
-                   for part in self.alike(code, group, third, True).values())
+        """Whether a third group can join this one to another: taken alike in every experiment."""
+        return self.same_bits(group, third, True) and not self.apart((SETTINGS, PIXELS), group, third)
 
 
 def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callable[[str, str], Compared], wanted: Sequence[tuple[str, str]]) -> list[dict[str, Any]]:
@@ -99,12 +130,16 @@ def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callab
             own = compared(a, b)
             if own.beside:
                 continue  # Each of them stands beside the group that joins them, taken alike.
-            parts = taken.alike(code, own.first, own.second, own.within)
-            some = tuple(sorted(name for name, part in parts.items() if part < 1))
-            if own.why == code or code == DAYS and not any(parts.values()):
-                against[code, (), a].append(b)
-            elif code in (SETTINGS, PIXELS) and (some if own.within else any(len(whole) > 1 for whole in taken._over(code, [*own.first, *own.second]))):
-                against[code + ("_in_units" if code == SETTINGS and own.within else "_in_part"), some if own.within else (), a].append(b)
+            if code == DAYS:
+                days = [taken.days(side) for side in ([[a, b] for a, b in zip(own.first, own.second, strict=True)] if own.within else [[*own.first, *own.second]])]
+                if not any(days):
+                    against[code, (), a].append(b)
+                continue
+            some = tuple(sorted(taken.apart([code], own.first, own.second))) if own.within and code != STORAGE else ()
+            if own.why == code:
+                against[code, some, a].append(b)
+            elif code != STORAGE and (some if own.within else len({kind for kind in taken._kinds([code], [*own.first, *own.second]) if kind}) > 1):
+                against[code + ("_in_units" if code == SETTINGS and own.within else "_in_part"), some, a].append(b)
         # Groups that differ in the same way from the same others share a sentence.
         for (name, units, group), others in against.items():
             items[name, units, tuple(others)].append(group)
