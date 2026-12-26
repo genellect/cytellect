@@ -953,6 +953,58 @@ def _lost(at: dict[str, int]) -> np.ndarray:
     raise MissingPlane("no_reader_for_its_pixels")
 
 
+class _Streams:
+    """The files within an OIB, which is an OLE file: sectors, tables that say which one follows each, and a list of the streams. Of
+    each stream as much is read as is there. ``names``: what a text of its own calls them: "a.oif.files/s_C001.tif"."""
+
+    def __init__(self, path: Path):
+        self.file, self.all, self.names, self._under = _Ending(path), dict[str, tuple[int, int]](), dict[str, str](), list[int]()
+        head = self.file.read(512)
+        self._side, self._each = 1 << head[30], 1 << head[32]
+        self._follows, self._small = _following(self.file, head)
+        listed, self._least = struct.unpack_from("<I4xI", head, 48)
+        content = b"".join(self._read(self._side * (1 + number), self._side, b"\0") for number in self._chain(self._follows, listed))
+        for at in range(0, len(content), 128):
+            length, kind, start, size = struct.unpack_from("<HB49xII", content, at + 64)
+            if kind == 5:  # the sectors in which the small ones lie
+                self._under = self._chain(self._follows, start)
+            elif kind == 2:
+                self.all[content[at:at + max(min(length, 64) - 2, 0)].decode("utf-16-le", "replace")] = start, size
+
+    @staticmethod
+    def _chain(table: np.ndarray, number: int) -> list[int]:
+        found = []
+        while number < len(table):
+            found.append(number)
+            number = int(table[number])
+        return found
+
+    def _read(self, place: int, length: int, gap: bytes) -> bytes:
+        self.file.seek(place)
+        part = self.file.read(length)
+        return part.ljust(length, gap) if gap else part
+
+    def read(self, stream: str, gap: bytes = b"") -> bytes:
+        """What is there of it. ``gap``: stands for each byte that is not."""
+        start, size = self.all[stream]
+        each, places = self._side, [self._side * (1 + number) for number in self._chain(self._follows, start)]
+        if size < self._least:
+            each, over = self._each, self._side // self._each
+            places = [self._side * (1 + self._under[number // over]) + number % over * each if number // over < len(self._under) else self.file.size
+                      for number in self._chain(self._small, start)]
+        content = b"".join(self._read(place, min(each, size - index * each), gap) for index, place in enumerate(places) if index * each < size)
+        return content.ljust(size, gap) if gap else content
+
+    def files(self) -> Iterator[str]:
+        return iter(self.names)
+
+    def open_file(self, name: str) -> io.BytesIO:
+        return io.BytesIO(self.read(self.names[name]))
+
+    def close(self) -> None:
+        self.file.close()
+
+
 class _Oib(ImageFile):
     """The files of FV1000: one file (OIB), or a text file and a folder of the same name (OIF)."""
     library = "oiffile"
@@ -963,16 +1015,11 @@ class _Oib(ImageFile):
         parts = sorted(one for one in own.rglob("*") if one.is_file()) if own else []
         if any(_beside(str(one.relative_to(path.parent)), path, folder or path.parent) is None for one in parts):
             raise ValueError("a_file_of_it_lies_elsewhere")
-        if not own:
-            with path.open("rb") as stream:
-                _following(stream, stream.read(512))
-        self._file, self._last, self.pictures = OifFile(path), ("", np.empty(0)), []
+        self._last, self.pictures = ("", np.empty(0)), []
         self.format, self.files = "OIF" if own else "OIB", tuple(map(str, parts))
-        self._stream: _Ending | None = None  # of the sectors
-        self._small = 0  # how long a plane at least is, when it is not known whether the sectors of the shorter ones are there
-        self._nameless = False  # whether some of the names of its planes are lost
-        if not own:
-            self._by_sectors(path, _Ending(path))
+        self._nameless = self._unnamed = False  # whether some of the names of its planes are lost, or all of them
+        self._streams = None if own else _Streams(path)
+        self._file: Any = OifFile(path) if self._streams is None else self._by_streams(path, self._streams, object.__new__(OifFile))
         planes = [name for series in self._file.series for name in series]
         # Its planes are files of about one length. The one that lies last, or the shortest one, tells whether one breaks off.
         for name in ([min(planes, key=self._length)] if own else reversed(planes) if _ends_short(path) else ()):
@@ -989,59 +1036,44 @@ class _Oib(ImageFile):
             beside = "reference" if len(self._file.series) > 1 and all(re.search(r"-R\d+\.tif$", name, re.I) for name in files.values()) else None
             self.pictures += self._series(path, series, files, number, beside)
 
-    def _by_sectors(self, path: Path, stream: _Ending) -> None:
-        """Lets the library read the sectors of an OIB through a file that knows its end: it would put those that are left
-        together as if none were missing. What is short lies in one stream, that of the small sectors."""
-        system: Any = self._file.filesystem
-        parts = system.com
-        parts._fh.close()
-        parts._fh = self._stream = stream
+    def _by_streams(self, path: Path, streams: _Streams, file: Any) -> Any:
+        """An OIB as the library shows one. By itself it does not begin when a part of the file is lost, as the settings and the names
+        are first: they lie behind the planes."""
+        said, self._nameless = self._told(streams, "OibInfo.txt", "OibSaveInfo")
+        said = said.get("OibSaveInfo", {})
+        streams.names = {str(name): stream for stream, name in said.items() if stream in streams.all}
+        file._series, file.filesystem = None, streams
+        file.mainfile, self.cut = self._told(streams, streams.names.get(said.get(said.get("MainFileName")), ""))
+        if self._nameless or self.cut:
+            streams.file.ends_with_zeros(path)
+        if self._nameless and not any(name.lower().endswith(".tif") for name in streams.names):
+            forms = list[Any]()
+            for stream in sorted(streams.all):
+                with suppress(Exception), tifffile.TiffFile(io.BytesIO(streams.read(stream))) as tif:
+                    forms.append((tif.pages.first.shape, tif.pages.first.dtype))
+                    streams.names[f"s{'x' * forms.index(forms[-1])}_Z{forms.count(forms[-1]):03}.tif"] = stream
+            self._unnamed = bool(forms)
+        file._files_flat = {name.rpartition("/")[2]: name for name in streams.names}
+        return file
 
-        def small() -> bytes:
-            parts._ministream = b"".join(parts._sec_chain(parts._dirs[0].sector_start))[:parts._dirs[0].stream_size]
-            return parts._ministream
-        try:
-            stream.whole(small)
-        except CutOff:
-            self._small = parts.mini_stream_cutoff_size
-            small()  # what is there, without the bytes that were put behind the end to see whether they are needed
-        # The text that names the streams. Nobody misses a plane whose name is lost with the end of the file.
-        names, self._nameless = self._told("OibInfo.txt")
-        streams = {name.rpartition("/")[2]: name for name in parts.files()}
-        if self._nameless:
-            system._files = {str(name): streams[key] for key, name in names.get("OibSaveInfo", {}).items() if key in streams}
-            self._file._files_flat, self._file._series = {name.rpartition("/")[2]: name for name in system._files}, None
-        if system.mainfile in system._files:
-            settings, less = self._told(system._files[system.mainfile])
-            self._file.mainfile = settings if less else self._file.mainfile
-
-    def _told(self, name: str) -> tuple[Any, bool]:
-        """The settings in a text of an OIB, by the lines that are there, and whether some are lost. The library puts together what is
-        left of a text: the begin of one line, and the end of another one behind the sector that is not there."""
+    @staticmethod
+    def _told(streams: _Streams, stream: str, only: str = "") -> tuple[Mapping[str, Any], bool]:
+        """The settings in a text of an OIB, by the lines that are there, and whether some are lost. ``only``: the one part that it has.
+        What follows a gap may belong to any part, up to where the next one begins."""
         from oiffile import SettingsFile
-        parts: Any = self._file.filesystem.com  # type: ignore[attr-defined]
-        stream, side, each, entry = self._stream, parts.sec_size, parts.short_sec_size, parts._files[name]
-        assert stream is not None
-
-        def chain(table: Sequence[int], number: int) -> list[int]:
-            found = []
-            while number < len(table):
-                found.append(number)
-                number = int(table[number])
-            return found
-        if entry.stream_size < parts.mini_stream_cutoff_size:
-            under = chain(parts._fat, parts._dirs[0].sector_start)  # the sectors in which the small ones lie
-            places = [side * (1 + under[number * each // side]) + number * each % side for number in chain(parts._minifat, entry.sector_start) if number * each // side < len(under)]
-        else:
-            each, places = side, [side * (1 + number) for number in chain(parts._fat, entry.sector_start)]
-        content = b""
-        for place in places:
-            stream.seek(place)
-            content += stream.read(each).ljust(each, b"\xff")
-        content = content[:entry.stream_size].ljust(entry.stream_size, b"\xff")
-        lines = content.decode("utf-16" if content.startswith(b"\xff\xfe") else "utf-8", "replace").splitlines(keepends=True)
-        kept = [line for line in lines if not re.search("[\0\uffff\ufffd]", line)]
-        return SettingsFile(io.BytesIO("".join(kept).encode("utf-16")), name), len(kept) < len(lines)
+        if stream not in streams.all:
+            return {}, True
+        content, whole = streams.read(stream, b"\xff"), len(streams.read(stream)) >= streams.all[stream][1]
+        text = content.decode("utf-16" if content.startswith(b"\xff\xfe") else "utf-8" if content.startswith(b"[") else "utf-16-le", "replace")
+        if whole and "\0\0" not in text:  # what is there, and somebody has written
+            return SettingsFile(io.BytesIO(content), stream), False
+        kept, known = [f"[{only}]"] if only else [], bool(only)
+        for line in text.splitlines():
+            broken = re.search("[\0\uffff\ufffd]", line)
+            known = bool(only) or not broken and (known or line.startswith("["))
+            if known and not broken:
+                kept.append(line)
+        return SettingsFile(io.BytesIO("\r\n".join(kept).encode("utf-16")), stream) if kept else {}, True
 
     def _series(self, path: Path, series: Any, files: Mapping[Any, str], number: int, beside: str | None) -> list[Picture]:
         main, first = self._file.mainfile, self._any(files.values())
@@ -1051,7 +1083,8 @@ class _Oib(ImageFile):
         axes, sizes = str(series.axes), dict(zip(series.axes, series.shape, strict=True))
         if self._nameless and beside is None:
             # The settings say how many planes there are, and the names that are left which of them these are: "s_C001Z002.tif".
-            meant = [(one.get("AxisCode"), int(_positive(one.get("MaxSize")) or 0)) for index in range(2, 9) if (one := main.get(f"Axis {index} Parameters Common"))]
+            meant = [(one.get("AxisCode"), int(_positive(one.get("MaxSize")) or 0)) for index in range(2, 9)
+                     if not self._unnamed and (one := main.get(f"Axis {index} Parameters Common"))]
             called = {name: {axis: int(place) - 1 for axis, place in re.findall(r"([A-Z])(\d{3,})", name.rpartition("/")[2])} for name in files.values()}
             sizes = {axis: length for axis, length in meant if length and axis != rows}
             for places in called.values():
@@ -1062,7 +1095,7 @@ class _Oib(ImageFile):
         reference, common = main.get("Reference Image Parameter", {}), main.get("Acquisition Parameters Common", {})
         micro = {"um", "µm", "\u03bcm"}
         step = {axis: main.get(f"Axis {index} Parameters Common", {}) for index, axis in ((3, "Z"), (4, "T"))}
-        step = {axis: one if one.get("AxisCode") == axis else {} for axis, one in step.items()}
+        step = {axis: one if one.get("AxisCode") == axis and not self._unnamed else {} for axis, one in step.items()}
         # Images that follow each other without a pause have no interval, only the time that all of them took.
         lasted = (_number(step["T"].get("EndPosition")) or 0) - (_number(step["T"].get("StartPosition")) or 0)
         lens = self._settings(next(iter(files.values())))
@@ -1077,8 +1110,9 @@ class _Oib(ImageFile):
         return _arranged(Picture(
             name=_text(str(main.get("File Info", {}).get("DataName", "")).removesuffix(".oif").removesuffix(".oib")) or path.stem, sizes={},
             dtype=np.dtype(first.dtype).newbyteorder("="),
-            channels=tuple(self._channel(main[key]) for key in sorted((key for key in main if re.fullmatch(r"Channel \d+ Parameters", key)),
-                                                                     key=lambda key: int(key.split()[1]))),
+            channels=() if self._unnamed else tuple(self._channel(main[key]) for key in sorted(
+                (key for key in main if re.fullmatch(r"Channel \d+ Parameters", key)), key=lambda key: int(key.split()[1]))),
+            unnamed="Z" if self._unnamed and len(files) > 1 else "",
             bits=int(_positive(reference.get("ValidBitCounts")) or 0) or None, series=number, beside=beside,
             pixel_size_um=_pair(_positive(reference.get("WidthConvertValue")) if reference.get("WidthUnit") in micro else None,
                                 _positive(reference.get("HeightConvertValue")) if reference.get("HeightUnit") in micro else None),
@@ -1107,8 +1141,10 @@ class _Oib(ImageFile):
         from oiffile import SettingsFile
         beside = re.sub(r"\.tif$", ".pty", name, flags=re.I)
         with _tolerant():
-            if self._stream is not None:
-                return self._told(self._file.filesystem._files[beside])[0].get("Acquisition Parameters Common", {})  # type: ignore[attr-defined]
+            if self._streams is not None:
+                settings, less = self._told(self._streams, self._streams.names[beside])
+                self.cut = self.cut or less
+                return settings.get("Acquisition Parameters Common", {})
             with self._file.open_file(beside) as stream:
                 return SettingsFile(stream, name=name).get("Acquisition Parameters Common", {})
         return {}
@@ -1125,14 +1161,14 @@ class _Oib(ImageFile):
             with self._file.open_file(name) as stream:
                 size = stream.seek(0, os.SEEK_END)
                 stream.seek(0)
-                if size < max(self._small, 16):
+                if size < 16:
                     raise CutOff("ends_before_this_plane")
                 with tifffile.TiffFile(stream) as tif:
                     if not tif.pages:
                         raise CutOff("ends_before_this_plane")
                     return _Plane(tif.pages.first, size).read()
         if self._last[0] != name:
-            self._last = name, unpacked() if self._stream is None else self._stream.whole(unpacked)
+            self._last = name, unpacked() if self._streams is None else self._streams.file.whole(unpacked)
         return self._last[1]
 
     def close(self) -> None:
@@ -2968,17 +3004,18 @@ def _ends_short(path: Path) -> bool:
     return False
 
 
-def _following(stream: Any, head: bytes) -> tuple[int, np.ndarray]:
-    """How long a sector of an OLE file is, and which one follows each of them. ``Endless`` when some of them follow each other
-    in a ring: whoever reads those would not come to an end."""
+def _following(stream: Any, head: bytes) -> tuple[np.ndarray, np.ndarray]:
+    """Which sector of an OLE file follows each of them, and the same for the small ones. ``Endless`` when some of them follow each
+    other in a ring: whoever reads those would not come to an end."""
     free, sector = 0xFFFFFFFA, 1 << head[30]
 
     def row(number: int) -> np.ndarray:
-        """What a sector of a table says. One that is not there names no other."""
+        """What a sector of a table says. One that is not there names no other, and none is followed by the first one: a zero was
+        left where nobody has written."""
         stream.seek((number + 1) * sector)
         part, entries = stream.read(sector), np.full(sector // 4, 0xFFFFFFFE, "<u4")
         entries[:len(part) // 4] = np.frombuffer(part, "<u4", len(part) // 4)
-        return entries
+        return np.where(entries == 0, 0xFFFFFFFF, entries)
     named, following, seen = [np.frombuffer(head, "<u4", 109, 76)], int.from_bytes(head[68:72], "little"), set[int]()
     while following < free:  # a long file has more tables than its head can name
         if following in seen:
@@ -2987,22 +3024,21 @@ def _following(stream: Any, head: bytes) -> tuple[int, np.ndarray]:
         entries = row(following)
         named, following = [*named, entries[:-1]], int(entries[-1])
     tables = np.concatenate(named)
-    tables = tables[tables < free][:os.fstat(stream.fileno()).st_size // sector + 1]  # each of them is a sector itself
+    tables = tables[tables < free][:stream.seek(0, os.SEEK_END) // sector + 1]  # each of them is a sector itself
     follows = _ending(np.concatenate([row(int(table)) for table in tables] or [np.zeros(0, "<u4")]))
     # The same for the small sectors, which have a table of their own.
     table, small = int.from_bytes(head[60:64], "little"), list[np.ndarray]()
     while table < min(free, len(follows)):
         small.append(row(table))
         table = int(follows[table])
-    _ending(np.concatenate(small or [np.zeros(0, "<u4")]))
-    return sector, follows
+    return follows, _ending(np.concatenate(small or [np.zeros(0, "<u4")]))
 
 
 def _last_sector(stream: Any, head: bytes) -> int:
     """Where the last sector of an OLE file begins that is in use."""
-    sector, following = _following(stream, head)
-    used = np.flatnonzero((following != 0xFFFFFFFF) & (following != 0))  # nothing follows, or nobody has written it
-    return (int(used[-1]) + 1) * sector if len(used) else 0
+    following, _ = _following(stream, head)
+    used = np.flatnonzero(following != 0xFFFFFFFF)
+    return (int(used[-1]) + 1 << head[30]) if len(used) else 0
 
 
 def _ending(following: np.ndarray) -> np.ndarray:

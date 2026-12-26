@@ -13,6 +13,7 @@ import struct
 import time
 import tracemalloc
 import zlib
+from collections import Counter
 from contextlib import suppress
 from pathlib import Path
 
@@ -438,9 +439,9 @@ def test_an_olympus_file_that_ends_before_its_list_is_read_by_its_blocks(tmp_pat
 
 
 def olympus(path, planes, turned=False):
-    """An OIB of FV1000: an OLE file in which each plane, the settings and the text that names them are streams of sectors, the text
-    behind the others. ``turned``: a sector from the middle of the text lies at the end of the file. Else the lines with the names
-    lie far from each other, so that each sector that is lost takes one or none."""
+    """An OIB of FV1000: an OLE file in which each plane, the settings and the text that names them are streams of sectors, in this
+    order. ``turned``: a sector from the middle of the text lies at the end of the file. Else the lines with the names lie far from
+    each other, so that each sector that is lost takes one or none."""
     colours, heights, rows, columns = planes.shape
     names = [f"s_C00{c + 1}Z0{z + 1:02}.tif" for c in range(colours) for z in range(heights)]
     space = "; " + "-" * 420 + "\r\n"
@@ -450,11 +451,11 @@ def olympus(path, planes, turned=False):
         f'[Channel {index + 1} Parameters]\r\nCH Name="CHS{index + 1}"\r\nDyeName="{dye}"\r\n' for index, dye in enumerate(("DAPI", "EGFP", "Cy5")[:colours])) + space * 10)
     text = "[OibSaveInfo]\r\nVersion=2.0.0.0\r\nName=COFAImages\r\nMainFileName=Stream00000\r\nStream00000=a.oif\r\nStorage00001=a.oif.files\r\n" + space * (6 if turned else 1) + "".join(
         f"Stream{index + 1:05}=Storage00001/{name}\r\n{'' if turned else space}" for index, name in enumerate(names))
-    streams = [("Stream00000", settings.encode("utf-16"))]
+    streams = []
     for index, plane in enumerate(planes.reshape(-1, rows, columns)):
         tifffile.imwrite(into := io.BytesIO(), plane, metadata=None)
         streams.append((f"Stream{index + 1:05}", into.getvalue()))
-    streams.append(("OibInfo.txt", text.encode("utf-16")))
+    streams += [("Stream00000", settings.encode("utf-16")), ("OibInfo.txt", text.encode("utf-16"))]
     free, ends, side = 0xFFFFFFFF, 0xFFFFFFFE, 512
     listed = -(-(len(streams) + 1) // 4)  # sectors of the list of the streams
     body = listed + sum(-(-len(content) // side) for _, content in streams)
@@ -510,14 +511,51 @@ def test_an_olympus_file_that_lost_some_names_says_how_many_planes_it_had(tmp_pa
     assert came < many
 
 
+def test_an_olympus_file_that_ends_anywhere_gives_every_plane_that_is_whole(tmp_path):
+    """Its names are lost first, then its settings, and then plane after plane. A plane whose name alone is lost is missing at its
+    place. When all of them are, the planes come in their order, and nobody says what they are."""
+    draw, planes, seen = random.Random(20261226), numbers(2, 5, 50, 60), Counter()
+    olympus(tmp_path / "a.oib", planes)
+    whole, flat = (tmp_path / "a.oib").read_bytes(), planes.reshape(-1, 50, 60)
+    ends, name = [whole.index(plane.tobytes()) + plane.nbytes for plane in flat], "s_C001Z001.tif\r".encode("utf-16-le")
+    names = whole.index(name) + len(name)
+    for turn in range(90):
+        left = whole[:draw.choice([draw.randrange(4000, len(whole)), draw.randrange(ends[-1], len(whole)), draw.choice(ends) + draw.choice([-1, 0, 1])])]
+        zeros = turn % 3 == 0
+        (tmp_path / "b.oib").write_bytes(left.ljust(len(whole), b"\0") if zeros else left)
+        there = [end <= len(left.rstrip(b"\0") if zeros else left) for end in ends]
+        if not any(there):
+            assert refused(tmp_path / "b.oib") == "cut_off"
+            continue
+        with open_images(tmp_path / "b.oib") as file:
+            picture = file.pictures[0]
+            named, stains = not picture.unnamed and picture.planes > 1, {channel.dye for channel in picture.channels}
+            assert len(file.pictures) == 1 and stains <= {"DAPI", "EGFP", None} and (named or stains == {None})
+            came = 0
+            for c, z in np.ndindex(picture.sizes["C"], picture.sizes["Z"]):
+                index = c * 5 + z if named else z
+                with suppress(CutOff):
+                    assert np.array_equal(file.plane(picture, c=c, z=z), flat[index]), (turn, c, z)
+                    assert there[index]
+                    came += 1
+            assert named is (len(left) >= names) or sum(there) == 1, turn
+            assert 0 < came <= 10 and stains == {"DAPI", "EGFP"} and file.cut is (came < 10) if named else came == sum(there) and file.cut, turn
+            seen[named, came == 10] += 1
+    assert min(seen.values()) > 2 and len(seen) == 4, seen
+
+
 def test_an_olympus_file_whose_small_sectors_follow_themselves_is_told_at_once(general, tmp_path):  # noqa: F811
-    """As when the table that says what follows them was never written."""
-    content = bytearray((FORMATS / "spleen.oib").read_bytes())
-    table = (1 + struct.unpack_from("<I", content, 60)[0]) * (1 << content[30])
-    content[table:table + 512] = bytes(512)
-    (tmp_path / "a.oib").write_bytes(content)
+    """They hold the names of the planes. When the table that says what follows them was never written, the planes are there without."""
+    whole = (FORMATS / "spleen.oib").read_bytes()
+    table = (1 + struct.unpack_from("<I", whole, 60)[0]) * (1 << whole[30])
+    for name, entries in (("ring", range(128)), ("unwritten", [0] * 128)):
+        (tmp_path / f"{name}.oib").write_bytes(whole[:table] + struct.pack("<128I", *entries) + whole[table + 512:])
     begun = time.monotonic()
-    assert refused(tmp_path / "a.oib") in ("damaged", "cut_off") and time.monotonic() - begun < 10
+    assert refused(tmp_path / "ring.oib") == "damaged"
+    with open_images(FORMATS / "spleen.oib") as right, open_images(tmp_path / "unwritten.oib") as file:
+        assert file.cut and file.pictures[0].unnamed == "Z" and [channel.dye for channel in file.pictures[0].channels] == [None]
+        assert all(np.array_equal(file.plane(file.pictures[0], z=index), right.plane(right.pictures[0], c=index)) for index in range(2))
+    assert time.monotonic() - begun < 10
 
 
 def test_a_picture_of_which_some_tiles_are_lost_is_not_whole(tmp_path):
