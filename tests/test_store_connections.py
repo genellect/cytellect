@@ -242,6 +242,7 @@ import shutil
 
 import pytest
 from cytellect_api.db import Store, workspaces
+from cytellect_api.files import Draft
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -271,7 +272,14 @@ FORBIDDEN = {
     "Store.files.get": lambda root, store: store.files.get("kept", "file"),
     "Store.files.has": lambda root, store: store.files.has("missing"),
     "Store.files.field_has": lambda root, store: store.files.field_has("w", "f", "missing"),
+    "Store.files.preview": lambda root, store: store.files.preview("w", "f", ("k.png",), lambda: (b"",), 0),
+    "Store.files.taking": lambda root, store: store.files.taking(None),
     "Store.files.work": lambda root, store: store.files.work("runs"),
+    "Store.files.draft": lambda root, store: store.files.draft("w", "fields", "f"),
+    "Store.files.publish_run": lambda root, store: store.files.publish_run({}, root / "kept"),
+    "Store.files.delete_workspace": lambda root, store: store.files.delete_workspace("w", ()),
+    "Draft.publish": lambda root, store: Draft(root / "kept").publish(),
+    "Draft.keep": lambda root, store: Draft(root / "kept").keep(),
     "a second connection": lambda root, store: store.engine.connect().close(),
 }
 

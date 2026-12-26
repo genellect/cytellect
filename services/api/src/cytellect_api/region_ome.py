@@ -1,7 +1,6 @@
 """Generic OME import using the same bounded, complete-plane TIFF decoder."""
 import hashlib
 import json
-import shutil
 from typing import Annotated
 
 import numpy as np
@@ -114,9 +113,12 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 await ome.close()
                 raise HTTPException(422, "invalid_region_field_specification") from None
         fid = uid()
-        folder = store.safe_path("workspaces", wid, "fields", fid)
-        folder.mkdir(parents=True)
-        keep = False
+        with store.files.draft(wid, "fields", fid) as draft:
+            return await save_ome(draft, wid, fid, ome, client_upload_id, display_name)
+
+    async def save_ome(draft, wid, fid, ome, client_upload_id, display_name):
+        """Write the file into the draft, read it and add its row. A request sent again gets the field it made."""
+        folder = draft.folder
         total = 0
         try:
             path = folder / "ome.tif"
@@ -161,6 +163,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 "inputs": inputs, "channel_arrays": arrays, "labels_array": None,
                 "calibration": file_calibration(pixel_size), "calibration_proposal": pixel_size, "input_mode": "native",
                 "acquisition": ome_record(path, [channel.channel_id for channel in spec.channels])})
+            draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 prior = existing(conn)
@@ -177,18 +180,13 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                     upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=record["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
-            keep = True
+            draft.keep()
             return result
-        except CommitUnanswered:
-            keep = True
-            raise
-        except HTTPException:
+        except (CommitUnanswered, HTTPException):
             raise
         except RegionReadError as exc:
             raise HTTPException(422, exc.code) from None
         except Exception:
             raise HTTPException(422, GENERIC_OME_CODE) from None
         finally:
-            if not keep:
-                shutil.rmtree(folder)
             await ome.close()

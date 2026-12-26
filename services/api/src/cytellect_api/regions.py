@@ -3,8 +3,7 @@
 import hashlib
 import io
 import json
-import secrets
-import shutil
+import math
 from typing import Annotated, Literal
 
 import numpy as np
@@ -149,6 +148,19 @@ class GfpGateRequest(BaseModel):
 PREVIEW_RENDERER = "grayscale-png/2"
 
 
+def drawing(path, shape):
+    """How many bytes of memory a preview of this plane takes at most while it is drawn (tests/test_preview_display.py measures it):
+    more for each pixel where its values are not looked up in a table."""
+    pixels = math.prod(shape)
+    return pixels * (13 if path.stat().st_size < 3 * pixels else 32) + 1024**2
+
+
+def outlines(store, path):
+    """The outlines of a saved label image. How much memory they take depends on how long they are, which nobody knows before."""
+    with store.files.taking(None):
+        return contours(np.load(path, allow_pickle=False))
+
+
 def register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision):
     Owner = Annotated[str, Depends(owner)]
@@ -184,13 +196,16 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files)):
             raise HTTPException(422, "region_channel_file_count_mismatch")
         fid = uid()
-        folder = store.safe_path("workspaces", wid, "fields", fid)
-        folder.mkdir(parents=True)
+        with store.files.draft(wid, "fields", fid) as draft:
+            return await save_region_field(draft, wid, fid, spec, channel_files, labels)
+
+    async def save_region_field(draft, wid, fid, spec, channel_files, labels):
+        """Write what was sent into the draft, read it and add its row. A request sent again gets the field it made."""
+        folder = draft.folder
         uploads = {f"ch{i}": f for i, f in enumerate(channel_files) if f is not None}
         if labels is not None:
             uploads["labels"] = labels
         total = 0
-        keep_folder = False
         fingerprint = None
 
         def existing_upload(conn):
@@ -283,6 +298,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                    "inputs": inputs, "channel_arrays": arrays, "labels_array": label_info,
                                    "calibration": spec.calibration or file_calibration(recorded),
                                    "calibration_proposal": recorded, "input_mode": spec.input_mode})
+            draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 # Decode outside the write lock, then recheck within the same
@@ -307,12 +323,9 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                              display_name=spec.display_name, position=next_position(conn, wid)))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
-            keep_folder = True
+            draft.keep()
             return result
-        except CommitUnanswered:
-            keep_folder = True
-            raise
-        except HTTPException:
+        except (CommitUnanswered, HTTPException):
             raise
         except RegionReadError as exc:
             raise HTTPException(422, exc.code) from None
@@ -322,8 +335,6 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         except Exception:
             raise HTTPException(422, GENERIC_IMAGE_CODE) from None
         finally:
-            if not keep_folder:
-                shutil.rmtree(folder)
             for file in uploads.values():
                 await file.close()
 
@@ -372,32 +383,19 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
         path = store.files.field(f["workspace_id"], fid, f"channel-{channel_id}.npy")
-        # Rendered previews are kept next to the field's own planes (#317 A7): reopening a workspace with large
-        # images rendered each plane again. The key holds the plane's identity, the display settings and the
-        # renderer's version; the folder goes with the field when the workspace is deleted.
+        # Rendered previews are kept. The key holds the plane's identity, the display settings and the renderer's version.
         key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, channel_id, low, high, gain, path.stat().st_size,
                                          path.stat().st_mtime_ns, *([size] if size != "full" else [])]).encode("ascii")).hexdigest()[:32]
-        cache = store.files.work("workspaces", f["workspace_id"], "fields", fid, "previews")
-        png_path, display_path = cache / f"{key}.png", cache / f"{key}.json"
-        if png_path.is_file() and display_path.is_file():
-            png, header = png_path.read_bytes(), display_path.read_text(encoding="ascii")
-        else:
+
+        def draw():
             pixels = np.load(path, allow_pickle=False)
             png, display = render_preview_with_display(
                 {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False, side=REDUCED_SIDES.get(size),
             )
-            header = json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":"))
-            cache.mkdir(exist_ok=True)
-            for target, content in ((display_path, header.encode("ascii")), (png_path, png)):
-                # Each request writes its own file: two requests for the same preview must not rename a file the
-                # other is still writing.
-                partial = target.with_name(f"{target.name}.{secrets.token_hex(8)}.partial")
-                try:
-                    partial.write_bytes(content)
-                    partial.replace(target)
-                finally:
-                    partial.unlink(missing_ok=True)
-        return Response(png, media_type="image/png", headers={PREVIEW_DISPLAY_HEADER: header})
+            return json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":")).encode("ascii"), png
+
+        header, png = store.files.preview(f["workspace_id"], fid, (f"{key}.json", f"{key}.png"), draw, drawing(path, info.shape))
+        return Response(png, media_type="image/png", headers={PREVIEW_DISPLAY_HEADER: header.decode("ascii")})
 
     @api.post("/v1/workspaces/{wid}/region-analyses", status_code=202)
     def start(wid: str, body: RegionAnalysisRequest, who: Owner):
@@ -492,7 +490,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if not store.files.has(rev["result_dir"], field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
         report = read_json(result_file(store, rev, "measurements.json"))
-        return {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+        return {"regions": outlines(store, result_file(store, rev, field_id, "labels.npy")),
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
     @api.get("/v1/revisions/{rid}/region-result")
@@ -508,7 +506,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         validate_region_report_policy(typed, rev["config"])
         masks = None
         if store.files.has(rev["result_dir"], field_id, "labels.npy"):
-            masks = {"regions": contours(np.load(result_file(store, rev, field_id, "labels.npy"), allow_pickle=False)),
+            masks = {"regions": outlines(store, result_file(store, rev, field_id, "labels.npy")),
                      "metadata": report.get("field_masks", {}).get(field_id)}
         config = rev["config"]
         return {"report": json.loads(typed.model_dump_json()), "masks": masks,
