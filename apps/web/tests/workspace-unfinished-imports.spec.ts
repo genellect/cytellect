@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {expect,test,type BrowserContext,type Page,type Request} from "@playwright/test";
 import type {ImportedField,WorkspaceSelection} from "../src/lib/workspace/api-adapter";
@@ -17,6 +18,7 @@ async function serve(page:Page,context:BrowserContext,options:{existing?:boolean
   const state={fields:[] as ImportedField[],selection:{version:0,entries:[]} as WorkspaceSelection,
     specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},created:!!options.existing,unexpected:[] as string[],pageErrors:[] as string[],warms:[] as string[]};
   page.on("pageerror",error=>state.pageErrors.push(error.message));
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();

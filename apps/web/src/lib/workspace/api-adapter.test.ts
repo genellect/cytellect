@@ -60,7 +60,7 @@ describe("real workspace transport boundaries", () => {
       expect(await (form.get("ome") as File).arrayBuffer()).toEqual(await file.arrayBuffer());
       return {id:"f1",workspace_id:"w1",metadata:{},image_info:{shape:[2,2],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]}};
     });
-    await adapter.registerImport("w1","ome-import");
+    await adapter.registerImports("w1", [{id: "ome-import"}]);
     const saved=await adapter.uploadOme("w1",file,"ome-import");
     expect(saved.image_info.channels[0].stain).toBe("DAPI");
     expect(adapter.selection()?.entries).toEqual([{id:"f1",field_id:"f1",revision_id:"r1",exclusion_reason:null}]);
@@ -68,7 +68,7 @@ describe("real workspace transport boundaries", () => {
   it("retains confirmed ROI policy and coordinates when excluding a measured region",async()=>{
     const backgrounds={f1:{channel2:{polygon:[[0,0],[2,0],[2,2]] as Array<[number,number]>,confirmed:true as const}}};
     const provenance=[{channel:{channel_id:"channel2"},background_mask_sha256:"a".repeat(64),background_pixel_count:3,background_median:7}];
-    const {adapter,post}=fake(async path=>path.endsWith("/jobs")?[{id:"j1",state:"succeeded"}]:path.includes("region-masks")?result.masks:path==="/v1/revisions/r1"?{config:{backgrounds,confirmed_channel_ids:["channel2"]}}:{revision_id:"r1",protocol_version:"1.0.0",field_tables:{f1:{rows:[],channel_provenance:provenance}},field_failures:[],exclusions:[]});
+    const {adapter,post}=fake(async path=>path==="/v1/jobs/j1"?{id:"j1",state:"succeeded"}:path.includes("region-masks")?result.masks:path==="/v1/revisions/r1"?{config:{backgrounds,confirmed_channel_ids:["channel2"]}}:{revision_id:"r1",protocol_version:"1.0.0",field_tables:{f1:{rows:[],channel_provenance:provenance}},field_failures:[],exclusions:[]});
     const saved=await adapter.readResult("r1","f1",nuclearRecipe(channel));
     expect(saved.measurement).toBeNull();expect(saved.backgrounds).toEqual(backgrounds);
     // The background the values were corrected by, for the statistics to tell a redrawn ROI apart (#257 NS-04).
@@ -97,7 +97,7 @@ describe("real workspace transport boundaries", () => {
     expect(waits).toEqual([500, undefined, 500]);
   });
   it("reads a preview candidate without changing the adoption ledger", async () => {
-    const {adapter,post}=fake(async path=>path.endsWith("/jobs")?[{id:"j1",state:"succeeded"}]:path.includes("region-masks")?result.masks:{revision_id:"r1",field_tables:{f1:{rows:[]}},field_failures:[],exclusions:[]});
+    const {adapter,post}=fake(async path=>path==="/v1/jobs/j1"?{id:"j1",state:"succeeded"}:path.includes("region-masks")?result.masks:{revision_id:"r1",field_tables:{f1:{rows:[]}},field_failures:[],exclusions:[]});
     const candidate=await adapter.run("w1","f1",nuclearRecipe(channel),undefined,undefined,{adopt:false});
     expect(candidate.revision).toBe("r1");expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith("/v1/workspaces/w1/region-analyses",expect.anything());
@@ -113,7 +113,7 @@ describe("real workspace transport boundaries", () => {
   it("saves the listed field name with the upload, only as a valid label", async () => {
     let specification: Record<string, unknown> = {};
     const {adapter} = fake(async (_path, options) => {specification = JSON.parse(String((options?.body as FormData).get("specification"))); return {id: "f1", workspace_id: "w1", image_info: {shape: [2, 2], channels: []}, metadata: {}};});
-    await adapter.registerImport("w1", "pending");
+    await adapter.registerImports("w1", [{id: "pending"}]);
     await adapter.upload("w1", {key: "import-batch/plate/A01", files: {channel2: {path: "plane.tif", size: 1}}, candidates: {}}, [channel], new Map([["plane.tif", new File(["x"], "plane.tif")]]), "pending");
     expect(specification.display_name).toBe("A01");
     expect(displayNameOf("import-batch/ B02 ")).toEqual({display_name: "B02"});
@@ -123,9 +123,33 @@ describe("real workspace transport boundaries", () => {
   });
   it("merges a deduplicated upload without changing the existing adopted revision", async () => {
     const {adapter} = fake(async () => ({id: "f1", workspace_id: "w1", image_info: {shape: [2, 2], channels: []}, metadata: {}}));
-    await adapter.registerImport("w1", "pending");
+    await adapter.registerImports("w1", [{id: "pending"}]);
     await adapter.upload("w1", {key: "incoming", files: {channel2: {path: "plane.tif", size: 1}}, candidates: {}}, [channel], new Map([["plane.tif", new File(["x"], "plane.tif")]]), "pending");
     expect(adapter.selection()!.entries).toEqual([{id: "f1", field_id: "f1", revision_id: "r1", exclusion_reason: null}]);
+  });
+  it("writes the rows of the next images together, and joins what was uploaded with the next write (I07)", async () => {
+    let made = 0;const {adapter, post} = fake(async () => ({id: `new${++made}`, workspace_id: "w1", image_info: {shape: [2, 2], channels: []}, metadata: {}}));
+    const file = new File(["x"], "plane.tif"), send = (id: string) => adapter.upload("w1", {key: id, files: {channel2: {path: "plane.tif", size: 1}}, candidates: {}}, [channel], new Map([["plane.tif", file]]), id);
+    const rows = (names: string[]) => names.map(id => ({id, intake: {names: [`${id}.tif`], state: "pending" as const}}));
+    await adapter.registerImports("w1", rows(["a", "b", "c"]));
+    expect(post).toHaveBeenCalledTimes(1);expect(adapter.selection()!.entries).toHaveLength(4);
+    await send("a");await send("b");
+    // Held here at once, and not written for each image.
+    expect(post).toHaveBeenCalledTimes(1);expect(adapter.selection()!.entries[1]).toMatchObject({id: "a", field_id: "new1", intake: {names: ["a.tif"], state: "registered"}});
+    // c was not sent after all: its row goes with the write that joins the other two.
+    await adapter.saveImports("w1", ["c"]);
+    expect(post).toHaveBeenCalledTimes(2);expect(vi.mocked(post).mock.calls[1][1]).toMatchObject({version: 1, entries: [{id: "f1"}, {id: "a", field_id: "new1"}, {id: "b", field_id: "new2"}]});
+    await adapter.saveImports("w1");await adapter.registerImports("w1", []);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+  it("asks a followed run for what changed, and keeps the other steps as they were read", async () => {
+    const step = (field_id: string, state: string) => ({field_id, target: "nuclei", state}), answers = [
+      {id: "run", state: "running", sequence: 4, steps: [step("f1", "succeeded"), step("f2", "queued"), step("f3", "pending")]},
+      {id: "run", state: "succeeded", sequence: 6, steps: [step("f3", "succeeded"), step("f2", "failed")]}];
+    const paths: string[] = [], request = vi.fn(async (path: string) => {paths.push(path);return answers.shift();}) as unknown as Transport["request"];
+    const run = await createApiAdapter({request, wait: async () => {}}).waitWorkspaceRun("w1", "run");
+    expect(paths).toEqual(["/v1/workspaces/w1/runs/run?results=true", "/v1/workspaces/w1/runs/run?results=true&since=4"]);
+    expect(run.steps.map(value => [value.field_id, value.state])).toEqual([["f1", "succeeded"], ["f2", "failed"], ["f3", "succeeded"]]);expect(run.state).toBe("succeeded");
   });
   it("explicitly recovers an orphan field without adopting old results or failed slots", async () => {
     const {adapter, post} = fake(async () => ({}));
@@ -149,13 +173,13 @@ describe("real workspace transport boundaries", () => {
     expect(() => nuclearRecipe({...channel, role: null})).toThrow();
   });
   it("does not substitute another revision's measurements or retry a failed run silently", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "other", field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "other", field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []});
     await expect(adapter.run("w1", "f1", nuclearRecipe(channel))).rejects.toThrow("解析版");
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith("/v1/workspaces/w1/region-analyses", expect.objectContaining({measurement: {version: "1.1.0", mode: "raw_intensity"}, backgrounds: {}}));
   });
   it("sends the automatic background policy only when asked and keeps it as a separate run", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "other", field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "other", field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []});
     await expect(adapter.run("w1", "f1", nuclearRecipe(channel), undefined, automaticBackground)).rejects.toThrow("解析版");
     expect(post).toHaveBeenCalledWith("/v1/workspaces/w1/region-analyses", expect.objectContaining({measurement: {version: "1.2.0", mode: "automatic_background"}, backgrounds: {}}));
   });
@@ -163,7 +187,7 @@ describe("real workspace transport boundaries", () => {
     const square: Array<[number, number]> = [[0, 0], [2, 0], [2, 2]];
     const recipe = nuclearRecipe(channel);
     for (const [operation, region, merged] of [["split", 4, []], ["merge", undefined, [3, 5]]] as const) {
-      const {adapter, post} = fake(async () => ({revision_id: "other", field_failures: [], field_tables: {}, exclusions: []}));
+      const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "other", field_failures: [], field_tables: {}, exclusions: []});
       await expect(adapter.editMask("w1", result, recipe, operation, [...square], region, [...merged])).rejects.toThrow();
       expect(post).toHaveBeenCalledWith("/v1/revisions/r1/region-edits", expect.objectContaining(operation === "split" ? {operation, ids: [4], polygon: square} : {operation, ids: [3, 5], polygon: []}));
     }
@@ -182,19 +206,19 @@ describe("real workspace transport boundaries", () => {
     expect(polling.post).toHaveBeenCalledTimes(1);
   });
   it("creates a new job when the defining channel changes", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "different", field_failures: [], field_tables: {}});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "different", field_failures: [], field_tables: {}});
     await expect(adapter.run("w1", "f1", nuclearRecipe(channel))).rejects.toThrow("解析版");
     await expect(adapter.run("w1", "f1", {...nuclearRecipe(channel), defining_channel_id: "channel3"})).rejects.toThrow("解析版");
     expect(post).toHaveBeenCalledTimes(2);
   });
   it("retains the exact mask version and parent for a delete", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : path.includes("region-masks") ? result.masks : {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : path.includes("region-masks") ? result.masks : {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []});
     await adapter.correct("w1", result, "delete", 7, nuclearRecipe(channel));
     expect(post).toHaveBeenNthCalledWith(1, "/v1/workspaces/w1/current", {revision_id: "r1"});
     expect(post).toHaveBeenNthCalledWith(2, "/v1/revisions/r1/region-edits", expect.objectContaining({ids: [7], expected_mask_revision_id: "m1"}));
   });
   it("styles only the saved measurement revision and never marks it reviewed", async () => {
-    const {adapter, post, request} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "r1"});
+    const {adapter, post, request} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : {revision_id: "r1"});
     const choice = {channel: "channel2", metric: "mean", width: 178, height: 76, label: "Raw intensity"};
     await adapter.figure("w1", result, choice);
     expect(post).toHaveBeenCalledTimes(1);
@@ -207,7 +231,7 @@ describe("real workspace transport boundaries", () => {
     expect(figureIdentity("r1", choice)).not.toBe(figureIdentity("r1", {...choice, channel: "channel1"}));
   });
   it("keeps positive-region identity in graph and delete requests", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : path.includes("region-masks") ? result.masks : {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []});
+    const {adapter, post} = fake(async path => path === "/v1/jobs/j1" ? {id: "j1", state: "succeeded"} : path.includes("region-masks") ? result.masks : {revision_id: "r1", field_tables: {f1: {rows: []}}, field_failures: [], exclusions: []});
     const recipe = {...nuclearRecipe(channel), version: "1.3.0" as const, source: "fiji_positive_regions" as const, region_set_id: "gfp_positive", label: "GFP陽性領域"};
     await adapter.correct("w1", {...result, regionSet: "gfp_positive"}, "delete", 7, recipe);
     expect(post).toHaveBeenCalledWith("/v1/revisions/r1/region-edits", expect.objectContaining({region_set_id: "gfp_positive"}));

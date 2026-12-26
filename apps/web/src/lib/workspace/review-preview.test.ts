@@ -1,9 +1,10 @@
 import {beforeEach, describe, expect, it, vi} from "vitest";
-const calls = vi.hoisted(() => ({request: vi.fn(), post: vi.fn(), preview: vi.fn(), revoke: vi.fn(), create: vi.fn()}));
-vi.mock("../api", () => ({API: "http://localhost:8000", CLOUD_MODE: false, request: calls.request, post: calls.post,
+const calls = vi.hoisted(() => ({request: vi.fn(), post: vi.fn(), preview: vi.fn(), revoke: vi.fn(), create: vi.fn(), demo: false}));
+vi.mock("../showcase", () => ({showcaseActive: () => calls.demo}));
+vi.mock("../api", () => ({API: "http://localhost:8000", CLOUD_MODE: false, get API_CONFIGURED() {return !calls.demo;}, request: calls.request, post: calls.post,
   fetchBlob: vi.fn(), fetchPrivateResponse: calls.preview, errorCodeMessage: (value: string) => value,
   ApiError: class extends Error {constructor(public code: string, public status: number) {super(code);}}}));
-import {loadReviewPreview, releaseReviewPreview} from "./review-preview";
+import {loadReviewPreview, readListImage, releaseReviewPreview} from "./review-preview";
 
 const nuclear = {id: "region-2d", version: "1.7.0", source: "stardist_nuclear", defining_channel_id: "c4", region_set_id: "nuclei", label: "Nuclei"};
 const revisions = [
@@ -13,21 +14,28 @@ const revisions = [
 ];
 const registered = {id: "f1", workspace_id: "latest", metadata: {}, image_info: {shape: [80, 120],
   channels: [{channel_id: "c4", label: "c4", stain: null}]}};
+/** What `adopted-results` says of a revision's field, without its regions. */
+const summary = (revision_id: string, recipe: object, field_id = "f1", regions = 1) => ({field_id, revision_id, recipe, measurement: null, protocol_version: "3.0.0", exclusions: [], backgrounds: {}, confirmed_channel_ids: [],
+  mask_revision_id: "mask1", regions, channels: ["c4"], saturated: [], channel_provenance: [], stains: {c4: null}, failure: null});
+/** The results the fields use, as the recorded demo reads them (the revisions) and as a workspace does (their summaries). */
+function adopted(records: typeof revisions) {
+  fixtures["/v1/workspaces/latest/revisions"] = records;
+  fixtures["/v1/workspaces/latest/adopted-results"] = records.filter(record => record.id !== "unadopted").map(record => summary(record.id, record.config.recipe));
+}
 let fixtures: Record<string, unknown>;
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.clearAllMocks(); calls.demo = false;
   fixtures = {
     "/v1/session": {authenticated: true},
     "/v1/workspaces": [{id: "old", created: 1, expires: 9e10}, {id: "latest", created: 2, expires: 9e10}, {id: "deleted", created: 3, expires: 9e10, deleted: true}],
     "/v1/workspaces/latest": {id: "latest", title: "Saved workspace"},
     "/v1/workspaces/latest/region-fields": [registered],
-    "/v1/workspaces/latest/revisions": revisions,
-    "/v1/workspaces/latest/jobs": [],
     "/v1/workspaces/latest/selection": {version: 1, entries: [{id: "f1", field_id: "f1", revision_id: "bright", exclusion_reason: null, target_revisions: {nuclei: "n1", gfp: "bright"}}]},
     "/v1/workspaces/latest/channel-assignments": {version: 0, assignments: []},
     "/v1/revisions/n1/region-result?field_id=f1": {report: {revision_id: "n1", field_tables: {f1: {rows: [{region_id: 17, channel_id: "c4", mean: 20, area_px: 4}]}}, field_failures: [], exclusions: []},
       masks: {regions: [{id: 17, points: [[2, 2], [4, 2], [4, 4]]}], metadata: {mask_revision_id: "mask1"}}, config: {recipe: nuclear, measurement: null, backgrounds: {}, confirmed_channel_ids: []}},
   };
+  adopted(revisions);
   calls.request.mockImplementation(async (path: string, options?: RequestInit) => {
     if (options?.method && options.method !== "GET") throw new Error("mutation forbidden");
     if (!(path in fixtures)) throw new Error("unregistered fixture");
@@ -38,19 +46,30 @@ beforeEach(() => {
   vi.stubGlobal("URL", Object.assign(URL, {createObjectURL: calls.create, revokeObjectURL: calls.revoke}));
 });
 
-describe("stage-one read-only review loader", () => {
+describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one read-only review loader: %s", (_, demo) => {
+  beforeEach(() => {calls.demo = demo;});
+  it("asks for the reads its data has", async () => {
+    await loadReviewPreview("latest");
+    const asked = calls.request.mock.calls.map(([path]) => String(path));
+    expect(asked.includes("/v1/workspaces/latest/revisions")).toBe(demo);
+    expect(asked.includes("/v1/workspaces/latest/adopted-results")).toBe(!demo);
+  });
   it("labels a field with its saved registration name, and numbers older unnamed fields", async () => {
     fixtures["/v1/workspaces/latest/region-fields"] = [{...registered, display_name: "A01"}, {...registered, id: "f2", display_name: null}];
     const data = await loadReviewPreview("latest");
     expect(data.fields.map(field => field.label)).toEqual(["A01", "視野 2"]);
   });
-  it("loads only the requested new field preview during sequential intake", async () => {
+  it("reads the image of the requested field alone", async () => {
     fixtures["/v1/workspaces/latest/region-fields"] = [registered, {...registered,id:"f2"}];
     const data = await loadReviewPreview("latest",["f2"]);
-    expect(data.fields.map(field=>field.id)).toEqual(["f2"]);
+    expect(data.fields.map(field=>field.id)).toEqual(demo ? ["f2"] : ["f1", "f2"]);
     expect(calls.preview).toHaveBeenCalledTimes(1);
     expect(calls.preview.mock.calls[0][0]).toContain("/f2/preview");
     expect(calls.request.mock.calls.some(([path])=>String(path).includes("/n1/region-"))).toBe(false);
+  });
+  it("asks for the small image of a list, which the recording does not have", async () => {
+    expect(await readListImage("f 1", "c4")).toBe("blob:test-preview");
+    expect(calls.preview.mock.calls).toEqual([[`/v1/region-fields/f%201/preview?channel_id=c4&gain=1${demo ? "" : "&size=small"}`]]);
   });
   it("loads newest live workspace and only adopted biological masks without inferring a cell or c4 stain", async () => {
     const data = await loadReviewPreview();
@@ -92,14 +111,54 @@ describe("stage-one read-only review loader", () => {
     expect(calls.request.mock.calls.some(([path]) => String(path).startsWith("/v1/revisions/"))).toBe(false);
   });
   it("loads only the explicit manual cell region set as cells", async () => {
-    fixtures["/v1/workspaces/latest/revisions"] = [{id:"n1",state:"succeeded",created:1,config:{field_ids:["f1"],recipe:{...nuclear,version:"1.0.0",source:"manual",region_set_id:"cell"}}}];
+    adopted([{id:"n1",state:"succeeded",created:1,config:{field_ids:["f1"],recipe:{...nuclear,version:"1.0.0",source:"manual",region_set_id:"cell"}}}]);
     fixtures["/v1/workspaces/latest/selection"] = {version:2,entries:[{id:"f1",field_id:"f1",revision_id:"n1",target_revisions:{cell:"n1"}}]};
     const data=await loadReviewPreview("latest");expect(Object.keys(data.fields[0].results)).toEqual(["cell"]);expect(data.fields[0].nuclearChannelId).toBeUndefined();
-    fixtures["/v1/workspaces/latest/revisions"] = [{id:"n1",state:"succeeded",created:1,config:{field_ids:["f1"],recipe:{...nuclear,source:"fiji_positive_regions",region_set_id:"cell"}}}];
+    adopted([{id:"n1",state:"succeeded",created:1,config:{field_ids:["f1"],recipe:{...nuclear,source:"fiji_positive_regions",region_set_id:"cell"}}}]);
     expect((await loadReviewPreview("latest")).fields[0].results).toEqual({});
-  });  it("reports an empty account without creating a workspace", async () => {
+  });
+  it("reports an empty account without creating a workspace", async () => {
     fixtures["/v1/workspaces"] = [];
     await expect(loadReviewPreview()).rejects.toThrow("no_saved_workspace");
     expect(calls.post).not.toHaveBeenCalled();
+  });
+});
+describe("a workspace of many fields", () => {
+  const ids = Array.from({length: 150}, (_, index) => `f${index + 1}`);
+  beforeEach(() => {
+    fixtures["/v1/workspaces/latest/region-fields"] = ids.map((id, index) => ({...registered, id, display_name: `A${String(ids.length - index).padStart(3, "0")}`}));
+    fixtures["/v1/workspaces/latest/adopted-results"] = ids.map((id, index) => summary(`n-${id}`, nuclear, id, index));
+    fixtures["/v1/workspaces/latest/selection"] = {version: 1, entries: ids.map(id => ({id, field_id: id, revision_id: `n-${id}`, exclusion_reason: null, target_revisions: {nuclei: `n-${id}`}}))};
+    for (const id of ids) fixtures[`/v1/revisions/n-${id}/region-result?field_id=${id}`] = {report: {revision_id: `n-${id}`, field_tables: {[id]: {rows: [{region_id: 17, channel_id: "c4", mean: 20, area_px: 4}]}}, field_failures: [], exclusions: []},
+      masks: {regions: [{id: 17, points: [[2, 2], [4, 2], [4, 4]]}], metadata: {mask_revision_id: "mask1"}}, config: {recipe: nuclear, measurement: null, backgrounds: {}, confirmed_channel_ids: []}};
+  });
+  const read = () => calls.request.mock.calls.map(([path]) => String(path)).filter(path => path.includes("/region-result"));
+  it("lists every field at once and reads the image and the regions of the one on screen", async () => {
+    const data = await loadReviewPreview("latest", undefined, {shown: new Set(["f7"])});
+    expect(data.fields).toHaveLength(150);
+    expect(read()).toEqual(["/v1/revisions/n-f7/region-result?field_id=f7"]);
+    expect(calls.preview.mock.calls.map(([path]) => path)).toEqual(["/v1/region-fields/f7/preview?channel_id=c4&gain=1"]);
+    const [shown, other] = ["f7", "f99"].map(id => data.fields.find(field => field.id === id)!);
+    expect(shown.results.nuclei?.masks.regions).toHaveLength(1);expect(shown.results.nuclei?.summary).toBeUndefined();
+    // Of the others the list knows how many regions they have, and their images are read when they come on the screen.
+    expect(other.results.nuclei).toMatchObject({revision: "n-f99", rows: [], masks: {regions: [], metadata: {mask_revision_id: "mask1"}}, summary: {regions: 98, channels: ["c4"], saturated: []}});
+    expect(other.previews).toEqual({});expect(other.nuclearChannelId).toBe("c4");expect(other.error).toBeUndefined();
+    // However many fields there are, the workspace is read with the same requests.
+    expect(calls.request).toHaveBeenCalledTimes(8);
+  });
+  it("opens on the field the list shows first, by its name", async () => {
+    await loadReviewPreview("latest");
+    expect(read()).toEqual(["/v1/revisions/n-f150/region-result?field_id=f150"]);
+  });
+  it("keeps the images it has when it is read again", async () => {
+    const first = await loadReviewPreview("latest", undefined, {shown: new Set(["f7"])});calls.preview.mockClear();
+    const again = await loadReviewPreview("latest", undefined, {shown: new Set(["f8"]), reuse: first});
+    expect(calls.preview.mock.calls.map(([path]) => path)).toEqual(["/v1/region-fields/f8/preview?channel_id=c4&gain=1"]);
+    expect(again.fields.find(field => field.id === "f7")!.previews).toEqual(first.fields.find(field => field.id === "f7")!.previews);
+  });
+  it("says so when a field's summary has no result to show", async () => {
+    (fixtures["/v1/workspaces/latest/adopted-results"] as Array<{failure: string | null}>)[3].failure = "region_field_analysis_failed";
+    const data = await loadReviewPreview("latest", undefined, {shown: new Set(["f7"])});
+    expect(data.fields.find(field => field.id === "f4")).toMatchObject({results: {}, error: "採用した領域または測定値を読み込めません。"});
   });
 });

@@ -29,6 +29,15 @@ describe("intake list before adding (#284 W5)", () => {
     // A text file and a copy are never sent to be judged.
     expect(inspect).toHaveBeenCalledTimes(6);
   });
+  it("is told of the judgements of many files together, and of the last one at once (I07)", async () => {
+    const list = createIntakeList({inspect: async value => judge(value), known: () => new Map(), storage: null}), told: number[] = [];
+    list.subscribe(() => told.push(list.getSnapshot().items.filter(item => item.state === "追加待ち").length));
+    list.add(Array.from({length: 400}, (_, index) => new File([new Uint8Array([index % 256, index >> 8])], `view${String(index).padStart(3, "0")}_c1.tif`)));
+    await vi.waitFor(() => expect(told.at(-1)).toBe(400), {timeout: 20000, interval: 5});
+    expect(listedFields(list.getSnapshot().items)).toHaveLength(400);
+    // 合成の 2 バイトのファイル judged in moments: the list was drawn a few times, not once for each of them.
+    expect(told.length).toBeLessThan(100);
+  }, 30000);
   it("keeps the first choice when another is added, takes back only the last one, and joins a later stain to its field", async () => {
     const list = createIntakeList({inspect: async value => judge(value), known: () => new Map(), storage: null});
     list.add([file("BBBC007-a9-C01.tif", 1), file("BBBC007-f9620-C01.tif", 5), file("BBBC007-f9620-C02.tif", 7), file("BBBC007-a9-C02.tif", 3)]);

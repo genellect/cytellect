@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {expect,test} from "@playwright/test";
 import type {ImportedField,WorkspaceSelection} from "../src/lib/workspace/api-adapter";
@@ -15,6 +16,7 @@ test("images come first, accumulate across choices, and go to the group the rese
   let created=false,uploads=0;
   const unexpected:string[]=[],pageErrors:string[]=[];
   page.on("pageerror",error=>pageErrors.push(error.message));
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
 
