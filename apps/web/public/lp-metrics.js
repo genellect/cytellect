@@ -21,6 +21,7 @@
     demo_experiment: "demo_step_click", demo_image: "demo_step_click", demo_statistics: "demo_step_click", demo_figure: "demo_step_click",
     demo_download: "demo_download_click", demo_guide: "demo_guide_click",
     consult: "consult_click", contact: "contact_click", install_guide: "install_guide_click",
+    scroll: "scroll",
   };
   window.dataLayer = [];
   function gtag() { window.dataLayer.push(arguments); }

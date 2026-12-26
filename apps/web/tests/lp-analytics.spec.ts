@@ -4,8 +4,10 @@ const origin = "https://cytellect.app";
 test.beforeEach(() => test.skip(process.env.CYTELLECT_EXPECT_UNCONFIGURED !== "1", "Public build only"));
 test.afterEach(async ({ page }) => { await page.waitForLoadState("networkidle"); await page.unrouteAll({ behavior: "wait" }); });
 
-async function isolatedSite(page: Page, baseURL: string, blocked = false) {
+async function isolatedSite(page: Page, baseURL: string, { blocked = false, automated = false } = {}) {
   const tags: string[] = [];
+  // Automated browsers are never measured; the other tests stand in for a person's browser.
+  if (!automated) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false }));
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route(`${origin}/**`, async route => {
     const response = await route.fetch({ url: route.request().url().replace(origin, baseURL.replace(/\/$/, "")) });
@@ -141,8 +143,59 @@ test("the analysis workspace and other routes, standalone frame, localhost and p
   expect(tags).toEqual([]);
 });
 
+test("an automated browser never loads Google", async ({page, baseURL}) => {
+  const tags = await isolatedSite(page, baseURL!, { automated: true });
+  for (const path of ["/", "/demo", "/plan", "/download"]) {
+    await page.goto(origin + path);
+    await expect(page.locator(`[data-cytellect-public-page="${path}"]`)).toHaveCount(1);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator('iframe[src="/lp-metrics.html"]')).toHaveCount(0);
+  }
+  expect(tags).toEqual([]);
+});
+
+test("?measure=off leaves this browser out of the count until ?measure=on", async ({page, baseURL}) => {
+  const tags = await isolatedSite(page, baseURL!);
+  const notices: string[] = [];
+  page.on("dialog", dialog => { notices.push(dialog.message()); void dialog.accept(); });
+  await page.goto(origin + "/?measure=off");
+  await expect.poll(() => notices).toEqual(["このブラウザーを計測から外しました。"]);
+  for (const path of ["/", "/demo", "/download"]) {
+    await page.goto(origin + path);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator('iframe[src="/lp-metrics.html"]')).toHaveCount(0);
+  }
+  expect(tags).toEqual([]);
+  await page.goto(origin + "/?measure=on");
+  await expect.poll(async () => JSON.stringify(await commands(page))).toContain('"page_view"');
+  expect(notices).toEqual(["このブラウザーを計測から外しました。", "このブラウザーを計測に戻しました。"]);
+  expect(JSON.stringify(await commands(page))).not.toContain("measure=");
+});
+
+test("reading the LP to 90% is sent once; the demo sends no scroll", async ({page, baseURL}) => {
+  await isolatedSite(page, baseURL!);
+  const scrolls = async () => (await commands(page)).filter(row => row[1] === "scroll");
+  await page.goto(origin + "/");
+  await expect.poll(async () => JSON.stringify(await commands(page))).toContain('"page_view"');
+  const to = (share: number) => page.evaluate(value => window.scrollTo({ top: document.documentElement.scrollHeight * value - innerHeight, behavior: "instant" }), share);
+  await to(0.5);
+  await page.waitForTimeout(500);
+  expect(await scrolls()).toEqual([]);
+  // Lazy content can lengthen the page, so keep going to the current end.
+  await expect.poll(async () => { await to(1); return (await scrolls()).length; }).toBe(1);
+  await to(0.2);
+  await to(1);
+  await page.waitForTimeout(500);
+  expect(await scrolls()).toHaveLength(1);
+  await page.goto(origin + "/demo");
+  await expect.poll(async () => JSON.stringify(await commands(page))).toContain('"page_view"');
+  await page.mouse.wheel(0, 5000);
+  await page.waitForTimeout(500);
+  expect(await scrolls()).toEqual([]);
+});
+
 test("blocking Google leaves navigation usable", async ({page, baseURL}) => {
-  await isolatedSite(page, baseURL!, true);
+  await isolatedSite(page, baseURL!, { blocked: true });
   await page.goto(origin + "/");
   await page.locator('[data-lp-event="demo_image"]').click();
   await expect(page).toHaveURL(url => url.origin === origin && url.pathname === "/demo" && url.searchParams.get("step") === "image" && /^[0-9a-f-]{36}$/.test(url.searchParams.get("id") ?? ""));
