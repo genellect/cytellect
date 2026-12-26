@@ -255,50 +255,73 @@
 
 **変えるもの**
 
-- 新しい `api/cloud/job_queue.py`（DB だけ）と `api/cloud/dispatch.py`（渡す）。渡す票は `api/cloud/tickets.py`（K12-2）の `make` で作る。K12-2 が先に入っていなければ、票の部分だけを先に作る。移行 `0019_job_queue`（[契約 §3.3](contracts.md#33-移行)）。
+- 新しい `api/cloud/job_queue.py`（DB だけ）と `api/cloud/dispatch.py`（渡す）。渡す票は `api/cloud/tickets.py` の `make`（票を読むほうは K12-2 が足す）。移行 `0019_job_queue`（[契約 §3.3](contracts.md#33-移行)）。
 - `api/db.py`：`jobs` の列、表 `usage_ledger` と `service_flags`、`Store.finish()` の中身を `finish_in(conn, job, …)` に分ける、`direct_jobs_waiting(conn, workspace_id)`。
-- `api/workspace_runs.py`：`advance_workspace_runs(store, settings, workspace_ids=None)` と、上限の関数。
-- `api/config.py`：`dispatch_mode`、`cpu_containers`、`gpu_containers`。`api/cloud/app.py`：202 の後の `dispatch`。
+- `api/workspace_runs.py`：`advance_workspace_runs(store, settings, workspace_ids=None)` と、上限の関数 `run_step_limits(settings)`。
+- `api/config.py`：`dispatch_mode`、`cpu_containers`、`gpu_containers`、`ticket_key`。`api/cloud/app.py`：202 を返す前の `dispatch`。
 
 **仕様**
 
 1. `job_queue` の関数。どれも、開いている書き込みの取引の中で呼び、`now` は `store.now(conn)`。
 
    ```python
-   def claim(conn, now, *, containers: dict[str, int], limit: int | None = None, probe: bool = False) -> list[Handed]
+   def claim(conn, now, *, containers: Mapping[str, int], limit: int | None = None, probe: bool = False) -> list[Handed]
+   def wanted(conn, now, *, containers, probe: bool = False) -> dict[str, int]   # pull の時：いま起こす台の数。何も渡さない
    def give_back(conn, handed: Sequence[Handed]) -> None                    # 渡せなかった。queued に戻す
    def start(conn, job_id, attempt, stage, version, now) -> Mapping | None  # None なら 409 ticket_superseded
    def heartbeat(conn, job_id, attempt, now) -> bool
-   def finish(store, conn, job, attempt, stage, *, result_dir, error, outcome, seconds, now) -> bool
-   def expire(conn, now) -> int
-   # Handed: {"job", "attempt", "stage", "pool", "run_seconds", "expires"}
+   def finish(store, conn, job_id, attempt, stage, *, result_dir, error, outcome, seconds, now) -> bool
+   def expire(conn, now) -> int                                             # 待ち行列へ戻した数
+   # Handed: job、attempt、stage、pool、run_seconds、expires
    ```
 
 2. `claim` の順。
    1. `expire`。
-   2. 工程の決まっていない仕事（`state = queued`、`stage` が空）に、`lab_id`（解析から）、`stage`、`pool` を書く。仕事を足す側（`app.py:213`、`region_enqueue.py:42`）は変えない。
+   2. 待っている仕事（`state = queued`）を読む。消した解析と、期限の過ぎた解析の仕事は渡さない（`retention_policy` が `manual` の DB では、期限を見ない）。工程の決まっていない仕事（`stage` が空）には、`lab_id`（解析から）、`stage`、`pool` を書く。仕事を足す側（`app.py:213`、`region_enqueue.py:42`）は変えない。
    3. `service_flags` の `accept_analysis` が `false` なら、種類が `analysis` の仕事を渡さない（`config.cohort_sources` があるものは除く。[契約 §6.2](contracts.md#62-渡す順番と台数)）。
-   4. 空きは、`pool` ごとの台の数から、使っている台の数を引く。使っている台は、`running` と、`lease_until` が 0 より大きい `cancelled`（止まったと、まだ言ってきていない台）。
-   5. 渡す順に 1 件ずつ選び、選ぶたびに空きと研究室の数を直す。解析の実行に属さない仕事は `(0, created, id)`、実行の工程は `(1, その研究室の動いている工程の数, 実行の created, field, step)`、元画像の圧縮（`originals-compress`、K5-3）は `(2, created, id)` の小さい順。圧縮は、ほかの仕事が 1 件でも渡せるうちは選ばない。PC 版にある「1 台を直接の仕事に空けておく」決まりは使わない。直接の仕事は次に空いた台に入り、1 工程は 10 秒ほどで終わる。
+   4. 空きは、`pool` ごとの台の数から、使っている台の数を引く。使っている台は、`lease_until` が 0 より大きい `running` と `cancelled`（止まったと、まだ言ってきていない台）。渡してから台がいなくなるまで `lease_until` を 0 より大きくしておき、いなくなった時に、必ず 0 にする。
+   5. 渡す順に 1 件ずつ選び、選ぶたびに空きと研究室の数を直す。解析の実行に属さない仕事は `(0, created, id)`、実行の工程は `(1, その研究室が使っている台の数, 実行の created, field, step, id)`、元画像の圧縮（`originals-compress`、K5-3）は `(2, created, id)` の小さい順。使っている台の数は 4 と同じ数え方で、仕事の種類と `pool` を問わない。直接の仕事で 8 台を使っている研究室が、工程でも先に選ばれることのないようにするため。圧縮は、ほかの仕事が 1 件でも渡せるうちは選ばない。PC 版にある「1 台を直接の仕事に空けておく」決まりは使わない。直接の仕事は次に空いた台に入り、1 工程は 10 秒ほどで終わる。
    6. 行を[契約 §6.1](contracts.md#61-状態と期限) の「渡す」の値にし、解析なら版も `running` にする。
 3. GPU の工程が要るか：`recipe.detector.engine` が `cellpose-sam` で始まり、`nucleolar_revision_id` も `cohort_sources` もなく、`field_ids` のうち 1 枚でも、元の版（`reuse_revision`）の `outcome.masks` にない時。輪郭の直し、測り直し、比較の組み立てでは GPU を使わない。
-   `give_back` は、`lease` がその試行で `started` が空の行だけを `queued` に戻し、`attempts` と `dispatches` を 1 ずつ減らし、`waiting = "workers"` を付ける。時間切れで数えた台が先に始めていたら、何もしない。
+   `give_back` は、`lease` がその試行で `started` が空の行だけを `queued` に戻し、`attempts` と `dispatches` を 1 ずつ減らし、`waiting = "workers"` を付ける。時間切れで数えた台が先に始めていたら、何もしない。その間に取り消された仕事は、`lease_until = 0` にして台を空ける。
 4. `run_seconds(kind, stage, config)`：GPU の工程と、`field_ids` が 1 枚の `analysis` は 180、ほかは 540。
 5. 期限切れ（`lease_until < now`）は契約の表のとおり。`waiting` が `workers` か `storage` の仕事は、`probe` が真の時（定期処理）だけ、`pool` ごとに 1 件を候補に入れる。印を外す時は、[契約 §6.2](contracts.md#62-渡す順番と台数)のとおり、`start` と `finish` の取引の中で行う。加えて、`cancelled` は `lease_until = 0` にして台を空ける。失敗にした解析は、版も `failed` にする。
-6. `finish`：GPU の工程が成功したら、`stage = main`、`pool = cpu`、`state = queued`、`attempts = 0`、`started`、`lease`、`call_id` は空、`lease_until = 0` にし、結果の場所を `payload.gpu_result_dir` に書く。それ以外は `finish_in` で確定し、同じ取引で `lease_until = 0` にする。取り消された仕事は、`lease` が一致すれば `lease_until = 0` にするだけで、`False` を返す。
-7. `start` は、`job_attempts` の行（`id` = 試行）も書く。いまの画面は、この行で「実行中」と始めた時刻を出す（`run_view`、`workspace_runs.py:61`）。渡しただけの仕事は「待ち」のまま見える。取り消された仕事に同じ `lease` の票が来たら、`lease_until = 0` にしてから `None` を返す（始める前に取り消した台を、280 秒待たずに空けるため）。
+6. `finish`：行は、関数の中で読む（呼ぶ側が読んだ行は、古いことがある）。
+   - GPU の工程が成功したら、`stage = main`、`pool = cpu`、`state = queued`、`attempts = 0`、`started`、`lease`、`call_id` は空、`lease_until = 0` にし、結果の場所を `payload.gpu_result_dir` に書く。
+   - `error` が `worker_interrupted` なら、期限切れと同じ決まりで、その場で戻す（合計 2 回まで）。`storage_unavailable` なら、回数を数えずに戻し、`waiting = "storage"` を付ける（[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。
+   - それ以外は `finish_in` で確定し、同じ取引で `lease_until = 0` にする。取り消された仕事は、`lease` が一致すれば `lease_until = 0` にするだけで、`False` を返す。期限に遅れた `finish` は、何も変えずに `False`（戻すのは `expire` だけ）。
+7. `start` は、`job_attempts` の行（`id` = 試行）も書く。いまの画面は、この行で「実行中」と始めた時刻を出す（`run_view`、`workspace_runs.py:61`）。渡しただけの仕事は「待ち」のまま見える。始まる前に取り消された仕事に、同じ `lease` の票が来たら、`lease_until = 0` にしてから `None` を返す（280 秒待たずに空けるため）。
 8. `dispatch(store, settings, spawner, workspace_ids=(), probe=False) -> int`。`probe` は、そのまま `claim` に渡す。
    1. `advance_workspace_runs`（`workspace_ids` だけ。`None` は全部、空なら進めない）。
    2. 取引 1 つで `claim`。
-   3. 取引の外で、最大 8 本を並行して `spawner.spawn(pool, ticket) -> call_id` を呼ぶ（1 件 10 秒で打ち切る。失敗したら、1 秒後に 1 回だけやり直す）。`Spawner` は `Protocol` にし、本物は K12 が作る。
+   3. 取引の外で、最大 8 本を並行して `spawner.spawn(pool, ticket) -> call_id` を呼ぶ（1 件 10 秒で打ち切る。失敗したら、1 秒後に 1 回だけやり直す）。`Spawner` は `Protocol` にし、本物は K12-3 が作って `api.state.spawner` に入れる。空の間は、何もしない。
    4. 取引 1 つで `call_id` を書き、失敗した分を `give_back` する。
-   - `pull` では 2 から 4 の代わりに、`pool` ごとに `min(空き, 待っている仕事)` 台を `spawner.wake(pool, 数)` で起こす。`off` では何もしない。
-9. 呼ぶ場所。仕事を足す窓口は 21 個あり、すべて 202 を返す。202 を返すほかの窓口は `/v1/app/update`（PC 版だけ）しかない。そこで `api/cloud/app.py` の 1 か所で、応答が 202 の時に、返す前に `dispatch` を呼ぶ。`workspace_ids` は、道が `/v1/workspaces/{wid}/runs` ならその解析、ほかは空。失敗したら 1 秒後に 1 回だけやり直し、それでも失敗なら記録して 202 を返す（仕事は DB にあり、次の `finish` か定期処理が渡す）。ほかの 2 か所は `finish`（その解析だけを進める）と定期処理（全部）。
+   - `pull` では 2 から 4 の代わりに、`pool` ごとに `min(空き, 待っている仕事)` 台（`wanted`）を `spawner.wake(pool, 数)` で起こす。`off` では何もしない。
+9. 呼ぶ場所。仕事を足す窓口は 21 個あり、すべて 202 を返す。202 を返すほかの窓口は `/v1/app/update`（PC 版だけ）しかない（窓口を足す時は、試験 `test_every_route_that_queues_a_job_says_so_with_202` が確かめる）。そこで `api/cloud/app.py` の 1 か所で、応答が 202 の時に、返す前に `dispatch` を呼ぶ。`workspace_ids` は、道が `/v1/workspaces/{wid}/runs` ならその解析、ほかは空。失敗したら 1 秒後に 1 回だけやり直し、それでも失敗なら記録して 202 を返す（仕事は DB にあり、次の `finish` か定期処理が渡す）。ほかの 2 か所は `finish`（その解析だけを進める）と定期処理（全部）。
 10. 上限。クラウドでは、実行の工程は 1 つの解析につき `cpu_containers + gpu_containers` まで待たせ、全体の上限は置かない。`direct_jobs_waiting` は、同じ研究室の仕事だけを数える（`lab_id` が空なら、いまと同じく全部）。`originals-compress` は数えない。
 
-**手順** (1) 移行と列。(2) `job_queue` と試験。(3) `finish_in`、`advance_workspace_runs` の引数、上限。(4) `dispatch` を、偽の `Spawner` で。(5) 202 の後の呼び出し。
+**2 つの呼び手** 書き込みの取引は、サービス全体で 1 つずつ動く。取引の中で読んだことは、書く時にも正しいので、同じ仕事を 2 つの呼び手が選ぶことはない。残るのは、取引と取引の間に起きること。どれも、試行の番号（`lease`）、`started`、`lease_until` の 3 つだけで見分ける。
 
-**試験** `tests/test_cloud_job_queue.py`（両方のエンジン）：54 件を 8 個と 24 個の呼び手が渡しても 54 回で、同時に動くのは 9 件まで（DB-02 のクラウド版）。40 件を待たせた研究室がいても、後から来た研究室の 3 件が次の 3 台に入り、直接の仕事はその前に入る。GPU と CPU の台を別に数える。始めない台では、5 回の後は失敗にならず `workers` で待ち、定期処理だけが 1 件ずつ試し、`start` が 1 つ届くと残りも渡る。消えた台は 2 回で `worker_interrupted`（時刻を引数で進める）。取り消した台は、応えるか期限が切れるまで数える。`tests/test_cloud_dispatch.py`：`spawn` の失敗、時間切れ、202 の後に 1 回だけ呼ぶこと、`dispatch` が失敗しても 202 のままであること。命令は `uv run pytest tests/test_cloud_job_queue.py tests/test_cloud_dispatch.py`。
+| 起きること | どうなるか | 試験（`test_cloud_job_queue.py`、`test_cloud_dispatch.py`） |
+|---|---|---|
+| 何人もが同時に渡す | 後の呼び手は、前の呼び手が渡した仕事を `running` と見る | `test_54_jobs_are_handed_over_54_times`、`test_two_callers_do_every_job_once` |
+| 渡した後、台を頼む前か途中で、呼び手が止まる | 頼まれた台は仕事をする。残りは 280 秒の後に戻る。回数は数えない | `test_a_job_without_a_container_waits_again_and_no_run_is_counted`、`test_the_containers_of_a_dispatcher_that_stops_do_their_jobs` |
+| `COMMIT` の答えが届かない（渡す時、結果を書く時） | 残っていれば上と同じ。残っていなければ、やり直しが渡す | `test_a_lost_answer_of_the_database_loses_no_job_and_repeats_none` |
+| 頼む返事が遅いか、来ない | 10 秒で打ち切り、もう 1 回だけ頼む。それでもだめなら戻す。台が先に始めていれば、そのまま続く | `test_a_provider_that_says_nothing_is_given_up`、`test_a_job_that_could_not_be_handed_over_is_given_back` |
+| 同じ票が 2 回届く | 始められるのは 1 台だけ。ほかは、何も変えずに断る | `test_a_ticket_that_is_shown_twice_starts_one_container` |
+| 票が期限の後に届く。その間に、別の試行に替わった | 断る。新しい試行は、そのまま | `test_a_container_that_comes_too_late_is_refused_before_anybody_else_has_asked` |
+| どの台も始まらない | 5 回で、失敗にせず待たせる。定期処理が `pool` ごとに 1 件ずつ試し、1 台が始まれば、残りも渡る | `test_when_no_container_starts_the_jobs_wait_and_are_tried_one_at_a_time` |
+| 始まった台が消える、止まらない | 240 秒の後に戻す。止まらない台は、1 回の上限と 60 秒まで。2 回目で失敗 | `test_a_job_whose_containers_vanish_runs_twice_and_then_has_failed`、`test_a_container_that_hangs_does_not_keep_its_job` |
+| 古い試行が、後から `heartbeat` か `finish` を送る | 断る。新しい試行の結果は変わらない | `test_a_word_from_an_older_attempt_changes_nothing`、`test_an_end_that_comes_too_late_is_refused` |
+| 渡す前、始まる前、動いている間に取り消す | 台は、応えるか期限が切れるまで数える。始まる前なら、最初の応えで空く | `test_a_cancelled_job_keeps_its_container_until_that_one_answers` |
+
+**試験** `uv run pytest tests/test_cloud_job_queue.py tests/test_cloud_dispatch.py`。両方のエンジンで動く。台の代わりは `tests/fake_containers.py`（票を見せて仕事を終えるスレッド。何も計算しない）で、K6-2、K12-2、K23 の試験も使える。時刻は引数で進める。上の表のほかに、次を確かめる。
+- 54 件を 8 個と 24 個の呼び手が渡しても 54 回で、同時に動くのは 9 件まで（DB-02 のクラウド版。段階の判定では、`CYTELLECT_TEST_STAGE=1` で 5 回ずつ）。
+- 40 件を待たせた研究室がいても、後から来た研究室の 3 件が次の 3 台に入り、直接の仕事はその前に入る。両方が多くを待たせている間は、台を半分ずつ使う。
+- 1 つの研究室の中の順番は、`Store.claim()` と同じ。
+- `spawn` の失敗、202 の前に 1 回だけ渡すこと、`dispatch` が失敗しても 202 のままであること。
+
+守りを 1 つずつ外した写しで動かすと、131 通りのすべてで、どれかの試験が落ちる（ロック、上の 3 つの見分け、台の数え方、順番、期限、回数、印、設定、列）。
 
 **完了の条件** 2 つの呼び手で全部の仕事を 1 回ずつ終え、ほかの研究室を待たせない。`api/cloud/` を読み込まない PC 版で、いまの `tests/test_analysis_sessions.py` と `tests/test_workspace_runs.py` が変わらず合格する。マージ前の確認を済ませた。
 

@@ -411,7 +411,7 @@ class Objects:                                            # boto3 は作る時�
 
 **いまの動き** 作業プロセスは DB と同じ計算機にあり、`Store.heartbeat` と `Store.finish` を直接呼ぶ。
 
-**変えるもの** 新規 `api/cloud/tickets.py`（K6-1 の `dispatch` も、渡す票をここで作る）、`api/cloud/worker_routes.py`（K7 の `install` が登録）、`worker/cloud/runner.py`、`tests/test_cloud_worker_routes.py`、`tests/test_cloud_runner.py`。変更 `worker/errors.py`（`RUN_ERRORS`）、`web/lib/cloud-messages.ts`（新しいコードの文）。
+**変えるもの** `api/cloud/tickets.py` の `read`（`make` は K6-1 が作った）、新規 `api/cloud/worker_routes.py`（K7 の `install` が登録）、`worker/cloud/runner.py`、`tests/test_cloud_worker_routes.py`、`tests/test_cloud_runner.py`。変更 `worker/errors.py`（`RUN_ERRORS`）、`web/lib/cloud-messages.ts`（新しいコードの文）。
 
 **仕様**
 - 票は[契約 §6.3](contracts.md)の形。中身に `use`（`start`、`session`、`claim`）を足し、窓口ごとに違う票だけを受け付ける。`tickets.make(key, claims)` と `tickets.read(key, text, *, use, environment, now)`。署名は `hmac.compare_digest` で比べ、形、署名、`use`、`env`、期限のどれが違っても `ticket_invalid` だけを返す。
@@ -421,7 +421,7 @@ class Objects:                                            # boto3 は作る時�
 - `outputs`：取引の中で `declare()`（K5-2）を呼び、取引の外で、ファイルごとの PUT の住所を作って返す。住所に、`If-None-Match: *` と `Content-Type` を含める。`.zip` には `Content-Disposition: attachment; filename="cytellect.zip"` も含める（研究室や解析の名前を入れない）。
 - `finish`：(1) 取引の外で、`missing()` で確かめる。足りなければ `error` を `output_missing` に替える。`outcome` は、形（K2-1）と、画像の番号が版の `field_ids` にあることを確かめる。(2) 1 つの取引で `job_queue.finish(…, seconds=<台が伝えた秒数>)` を呼ぶ。台帳の `settle` は、この関数の中だけで行う（K6-2）。GPU の工程の次へ進めること、取り消された仕事の台を空けることは、`job_queue.finish` が行う。(3) `dispatch(store, settings, spawner, [解析の番号])` を呼ぶ。
   - 同じ試行がもう確定しているか、`payload.gpu_result_dir` がその試行を指していれば、記録を変えずに (3) だけを行い、`{"accepted": true}`（確定した直後に API が止まっても、次の工程が 10 分待たないように）。
-  - `error` が `worker_interrupted` か `storage_unavailable` の時は、失敗として確定しない（後のほうは、回数を数えず、`waiting = "storage"` を付ける。[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。実際の秒数で `settle` し、`lease_until` を過去にして `job_queue.expire` を呼ぶ。240 秒を待たずに、期限切れと同じ決まり（合計 2 回まで）で待ち行列へ戻る。
+  - `error` が `worker_interrupted` か `storage_unavailable` の時は、失敗として確定しない（後のほうは、回数を数えず、`waiting = "storage"` を付ける。[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。`job_queue.finish`（K6-1）が、240 秒を待たずに、期限切れと同じ決まり（合計 2 回まで）で待ち行列へ戻す。台帳は、実際の秒数で `settle` する。
 - 記録：`start` は `event = "job_started"`、`finish` は `job_finished` か `job_failed` を残す（`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`seconds`）。
 - `error` は、`ERROR_CODES`、`SAFE_ERRORS`、`worker/errors.py` に足す `RUN_ERRORS` にあるものだけを受け取り、ほかは `analysis_failed` に替える。`RUN_ERRORS` は、`job_time_limit`、`job_memory_limit`、`job_resource_monitor_failed`、`worker_process_failed`、`worker_process_start_failed`、`worker_process_stop_failed`、`worker_supervision_failed`、`worker_interrupted`、`job_cancelled`、`storage_unavailable`、`output_not_allowed`、`output_missing`、`compression_failed`。`outputs` が断る時は 422 `output_not_allowed` を返し、台は `finish(error="output_not_allowed")` で終える。台から来た文は、記録にも残さない。
 - 窓口の本文の上限は 8 MiB。応答の `rows` は、版の条件と採用の記録だけなので、100 枚の解析でも数 MB に収まる。
@@ -467,7 +467,7 @@ class Objects:                                            # boto3 は作る時�
 - 台が落ちた時：Modal は `retries=0` でも、同じ入力を何度でも届け直す。使い終わった票は `start` が断るので、計算は増えない。`@modal.enter` と `run` は、`runner` が起きない時も断られた時も例外を出さず、入力を普通に終える（例外にすると、Modal が台を起こし続ける）。始まらなかった仕事は、280 秒で待ち行列に戻る。5 回続いたら、失敗にせず、理由を付けて待たせる（[契約 §6.2](contracts.md#62-渡す順番と台数)）。
 - `api/cloud/spawner.py`：K6-1 の `Protocol` `Spawner` を実装する。`spawn(pool, ticket) -> call_id`、`wake(pool, n) -> None`。台に渡す `base` は、作る時に `CYTELLECT_APP_ORIGIN`（入口の住所）から取る。`ModalSpawner` は `modal.Cls.from_name("cytellect-analysis", …)` の `run.spawn(...)` と `pull.spawn(...)` を使い、`modal` は最初に渡す時に読み込む（約 2 秒かかる）。`LocalSpawner` は同じ計算機で `runner` を動かし、試験と手元の確認に使う。
 - 渡し方：最初は `push`。検証環境で公開画像 54 枚を流し、台ごとに、1 件の `finish` から次の `start` までの時間と、`spawn` の失敗を数える。中央値が 1.0 秒以内で、失敗が 1% 以下なら `push` のままにする。どちらかを超えたら `pull` にする。
-- `pull`：`wake(pool, n)` が、15 分で切れる `claim` の票で、クラスのメソッド `pull(ticket, base)` を `n` 回渡す。台は、`claim` と、その仕事の実行をくり返す。`claim` の窓口は、1 つの取引で `job_queue.claim(…, containers={その pool: 数}, limit=1)` と `job_queue.start` を行い、`start` と同じ応答を返す。同じ `nonce` で始めた仕事がまだ動いていれば、新しい仕事を取らずに、同じ応答を返す（応答だけが失われた時のやり直し）。仕事がなければ 204。台は、204 か、始めてから 600 秒を過ぎた所で終わる。`pull` にする時は、`timeout` を 1,200 秒に替える（最後に取った 540 秒の仕事が終わるように）。続けて取る台は `finish` に `"next": true` を付け、API はその時だけ、`dispatch` の代わりに `advance_workspace_runs` だけを呼ぶ（同じ仕事のために、もう 1 台を起こさない）。
+- `pull`：`wake(pool, n)` が、15 分で切れる `claim` の票で、クラスのメソッド `pull(ticket, base)` を `n` 回渡す。台は、`claim` と、その仕事の実行をくり返す。`claim` の窓口は、1 つの取引で `job_queue.claim(…, containers={その pool: 数}, limit=1)` と `job_queue.start` を行い、`start` と同じ応答を返す。印（`waiting`）の付いた仕事は `probe` が真の時だけ渡るので、定期処理が起こした台の `claim` には、それを伝える（票の中身に足す）。伝えないと、`pull` では、保管先につながった後も `storage` の仕事が試されない。同じ `nonce` で始めた仕事がまだ動いていれば、新しい仕事を取らずに、同じ応答を返す（応答だけが失われた時のやり直し）。仕事がなければ 204。台は、204 か、始めてから 600 秒を過ぎた所で終わる。`pull` にする時は、`timeout` を 1,200 秒に替える（最後に取った 540 秒の仕事が終わるように）。続けて取る台は `finish` に `"next": true` を付け、API はその時だけ、`dispatch` の代わりに `advance_workspace_runs` だけを呼ぶ（同じ仕事のために、もう 1 台を起こさない）。
 
 **手順** `cloud-worker` の段、`spawner.py`、`modal_analysis.py`、検証環境での測定、必要なら `claim` の順。
 
