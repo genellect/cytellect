@@ -43,7 +43,7 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 | `cloud flag read_only true --reason=<文>` | 見るだけにする。`false` で戻す | K20-1 |
 | `cloud flag purge false --reason=<文>` | 夜間の、ゴミ箱を空にする処理を止める（次の夜から）。`sweep_delete` は使われないファイルを消す処理、`originals_compress` は元画像の圧縮 | K16-2、K5-3 |
 | `cloud flag workers_on_cloudrun true --reason=<文>` | 解析を、Modal の代わりに予備の台で動かす（段階 4 から）。`false` で戻す | K21 |
-| `cloud check` | 鍵や設定を替えた後の確認 | W20-1 |
+| `cloud check` | 鍵や設定を替えた後の確認。新しい値で API が起動できるか、API とジョブの 2 つの住所が同じ DB につながり、書けるか | W20-1 |
 | `cloud ledger --month=<YYYY-MM>` | 台帳の合計を、CPU と GPU、研究室ごとに見る（月は協定世界時） | K6-2 |
 | `cloud limits show`、`cloud limits set --lab=<番号> --images=<数>` | 研究室ごとの枠（段階 4 から） | W07-1 |
 | `cloud close-lab --lab=<番号> --confirm`、`cloud purge-report --lab=<番号>` | 利用を終えた研究室の解析を消す、消した記録を出す（段階 4 から） | W07-3 |
@@ -412,7 +412,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 - A. 入口の鍵：`gcloud iam service-accounts keys create "$W/front.json" --iam-account="cytellect-front@$PROJECT.iam.gserviceaccount.com"`、`services/app-worker` で `pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY --name <入口の Worker の名前> < "$W/front.json"`、`page` を確かめる、`gcloud iam service-accounts keys delete <古い番号> --iam-account=…`。
 - B. 身元の書類：「検証環境を用意する」の 14 で新しい組を作る。公開の側を、いまの一覧に足して `change cytellect-api CYTELLECT_IDENTITY_KEYS`、`restart`。次に、中継サービスの `IDENTITY_SIGNING_KEY` を替える。10 分待ち（漏れた疑いの時は待たずに）、古い公開の側を消して、もう一度 `change` と `restart`。
 - C. 票：`cloud flag accept_analysis false --reason=key` で新しい解析を止め、動いている解析が終わるのを待つ（最長 15 分。急ぐ時は待たない。動いていた解析は、やり直しになる）。`change cytellect-api CYTELLECT_TICKET_KEY`、`restart`、`cloud flag accept_analysis true --reason=key`。
-- D. DB。API の役割は、新しい名前の役割を `pscale role create` で作り、`change`、`restart`。`page` と、解析の一覧が開くことを確かめてから、古い役割を `pscale role delete` で消す。ジョブの既定の役割は、`pscale role reset-default cytellect main` で新しいパスワードにし、すぐ `change cytellect-jobs CYTELLECT_DATABASE_DIRECT_URL`、`cloud check`。替えた時から古いパスワードは使えないので、公開の途中と、夜間の処理の時間（3 時から 4 時）を避ける。Supabase では、画面でパスワードを替える（その間、つながっている依頼は切れる）。
+- D. DB。API の役割は、新しい名前の役割を `pscale role create` で作り、`change`、`cloud check`（新しい住所と権限を、API に渡る前に確かめる）、`restart`。`page` と、解析の一覧が開くことを確かめてから、古い役割を `pscale role delete` で消す。ジョブの既定の役割は、`pscale role reset-default cytellect main` で新しいパスワードにし、すぐ `change cytellect-jobs CYTELLECT_DATABASE_DIRECT_URL`、`cloud check`。替えた時から古いパスワードは使えないので、公開の途中と、夜間の処理の時間（3 時から 4 時）を避ける。Supabase では、画面でパスワードを替える（その間、つながっている依頼は切れる）。
 - E. 画面か CLI で新しい鍵を作り、`change`（組の鍵は 2 回続けて）、最後に `restart` を 1 回。確かめてから、古い鍵を消す。Modal は `modal workspace service-users create` で新しいサービスユーザーを作り、替えた後に古いほうを `delete`。
 - F. 新しい鍵を作り、`gh secret set <名前> --env cloud-<環境>`。検証環境は `gh workflow run cloud-staging.yml` で確かめる。古い鍵を消す。
 - G. 提供元で新しい鍵を作り、`pnpm cf secret put <名前> --config wrangler.enabled.json`（`docs/proposal-deployment.md`）。古い鍵を消す。

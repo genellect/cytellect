@@ -19,6 +19,8 @@ from cytellect_api.cloud import start
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, events
 from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from test_cloud_app import COMMIT, HEADERS, ORIGIN, configured
 
@@ -149,21 +151,49 @@ def test_the_service_ends_when_it_is_asked_to_and_does_not_name_its_server(tmp_p
 
 # `cytellect cloud check`
 
+PASSED = '{"settings": "ok", "database": "ok", "direct_database": "ok"}\n'
+
+
 @pytest.fixture
 def check(tmp_path, monkeypatch, capsys):
-    """Runs `cytellect cloud check` as the API of production, on the database of the tests."""
-    def run(*arguments, **settings):
+    """Runs `cytellect cloud check` as a job of production, on the database of the tests. Both addresses lead there."""
+    direct = postgres_store.address(tmp_path) if postgres_store.URL else "not asked"
+    monkeypatch.setattr(commands, "is_cloud_database", lambda *_: True)  # That of the tests has no certificate.
+
+    def run(*arguments, direct_url=direct, **settings):
         chosen = Settings(tmp_path, **{"app_origin": ORIGIN, "workspace_retention_mode": "manual", "runtime": "cloud",
                                        "environment": "production", "code_revision": COMMIT, **settings})
         monkeypatch.setattr(Settings, "from_env", classmethod(lambda cls: chosen))
+        monkeypatch.setattr(commands, "runtime_from_env", lambda: "cloud")
+        monkeypatch.setenv(commands.DIRECT_URL, direct_url)
         code = commands.main(["check", *arguments])
         return code, *capsys.readouterr()
     return run
 
 
 def test_check_passes_and_leaves_nothing_in_the_database(check, tmp_path):
-    assert check() == (0, '{"settings": "ok", "database": "ok"}\n', "")
+    assert check() == (0, PASSED, "")
     assert Store(tmp_path, workspace_retention_mode="manual").rows(events) == []
+
+
+def test_check_finds_a_setting_with_which_the_api_does_not_start(check, monkeypatch):
+    """It is the start itself, so what a later version checks there is asked here as well."""
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", "measurment,engine-start")
+    assert check() == (1, "", "cloud_check_failed: settings: fast_path_unknown\n")
+    monkeypatch.delenv("CYTELLECT_FAST_PATHS")
+    monkeypatch.setattr("cytellect_api.cloud.app.REMOVED_ROUTES", (("GET", "/v1/another-name"),))
+    assert check() == (1, "", "cloud_check_failed: settings: cloud_route_missing\n")
+
+
+@pytest.mark.parametrize(("address", "reason"), [
+    (None, "missing"), ("", "missing"), ("nothing", "invalid"), ("postgresql+psycopg://jobs:a-password@db.invalid/cytellect", "invalid"),
+    ("postgresql+psycopg://jobs:a-password@db.invalid/cytellect?sslmode=prefer", "invalid")])
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_check_needs_the_address_of_the_jobs_as_migrate_does(command, tmp_path, environment, address, reason):
+    values = {name: value for name, value in configured(environment, tmp_path).items() if name != commands.DIRECT_URL}
+    values |= {} if address is None else {commands.DIRECT_URL: address}
+    for arguments in (["cloud", "migrate"], ["cloud", "check"]):
+        assert command(values, *arguments) == (2, "", f"cloud_setting_{reason}: CYTELLECT_DATABASE_DIRECT_URL\n", [])
 
 
 def test_check_finds_a_database_that_takes_no_row(check, tmp_path):
@@ -187,6 +217,64 @@ def test_check_finds_a_database_of_an_earlier_version(check, tmp_path):
     assert check() == (1, "", "cloud_check_failed: database: schema_outdated\n")
 
 
+@pytest.fixture
+def a_role(tmp_path):
+    """Makes a role of the tests' database that may read all and has these rights: the address with it."""
+    schema, made = postgres_store.schema_of(tmp_path), []
+
+    def make(*rights):
+        role = f"{schema}_{len(made)}"
+        made.append(role)
+        with postgres_store.owner().begin() as conn:
+            conn.exec_driver_sql(f"CREATE ROLE {role}; GRANT pg_read_all_data TO {role}; SET LOCAL search_path TO {schema}")
+            for right in rights:
+                conn.exec_driver_sql(f"GRANT {right} TO {role}")
+        url = make_url(postgres_store.address(tmp_path)).update_query_dict({"options": f"-csearch_path={schema} -crole={role}"})
+        return url.render_as_string(hide_password=False)
+
+    yield make
+    with postgres_store.owner().begin() as conn:
+        for role in made:
+            conn.exec_driver_sql(f"DROP OWNED BY {role}; DROP ROLE {role}")
+
+
+@postgres_store.on_postgres
+def test_check_finds_a_role_that_may_not_change_every_table(check, tmp_path, a_role):
+    """A new table, for one, that nobody opened to the role of the API."""
+    Store(tmp_path, workspace_retention_mode="manual")  # The tables.
+    assert check(database_url=a_role("pg_write_all_data")) == (0, PASSED, "")
+    some = a_role("INSERT ON workspaces, events", "UPDATE, DELETE ON workspaces")
+    assert check(database_url=some) == (1, "", "cloud_check_failed: database: database_rights_missing\n")
+    assert check(direct_url=some) == (1, "", "cloud_check_failed: direct_database: database_rights_missing\n")
+
+
+@postgres_store.on_postgres
+def test_check_asks_at_the_address_of_the_jobs_as_well(check, tmp_path):
+    """The runbook uses it right after that address was changed (docs/drafts/cloud-migration/runbooks.md, §4 D)."""
+    url = make_url(postgres_store.address(tmp_path))
+    for changed, reason in ((url.set(database="no_such_database"), "database_unreachable"), (url.set(host="127.0.0.1", port=9), "database_unreachable"),
+                            (make_url(postgres_store.URL).update_query_dict({"options": "-csearch_path=pg_temp"}), "schema_outdated")):
+        assert check(direct_url=changed.render_as_string(hide_password=False)) == (
+            1, "", f"cloud_check_failed: direct_database: {reason}\n")
+
+
+@postgres_store.on_postgres
+def test_check_finds_two_addresses_of_different_databases(check, tmp_path):
+    """Such as that of a restored copy, where a release would then change the one and the API use the other."""
+    copy = f"{postgres_store.schema_of(tmp_path)}_copy"
+    engine = create_engine(postgres_store.URL, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        conn.exec_driver_sql(f"CREATE DATABASE {copy}")
+    try:
+        url = make_url(postgres_store.URL).set(database=copy).render_as_string(hide_password=False)
+        assert commands.migrate(url, "manual")["before"] is None
+        assert check(direct_url=url) == (1, "", "cloud_check_failed: direct_database: other_database\n")
+    finally:
+        with engine.connect() as conn:
+            conn.exec_driver_sql(f"DROP DATABASE {copy} WITH (FORCE)")
+        engine.dispose()
+
+
 def test_check_shows_no_address_of_a_database_that_does_not_answer(check, tmp_path):
     """Port 9 of this computer answers nobody."""
     pytest.importorskip("psycopg")
@@ -200,9 +288,10 @@ class Refused(Exception):
 
 @pytest.mark.parametrize(("error", "reason"), [
     (commands.NotReady("schema_outdated"), "schema_outdated"),
-    (HTTPException(503, "busy_try_again"), "busy_try_again"),
+    (HTTPException(503, "service_read_only"), "service_read_only"),
     (OperationalError("INSERT", {"token": "a-password"}, Refused("a-password")), "OperationalError 42501"),
     (ConnectionError("https://a-password@storage.invalid"), "ConnectionError"),
+    (ValueError("a_code_of_ours: a-password"), "a_code_of_ours"), (ValueError("not a_code: a-password"), "ValueError"),
 ])
 def test_check_ends_at_the_first_part_that_fails_and_names_it(check, monkeypatch, error, reason):
     asked = []
@@ -217,12 +306,26 @@ def test_check_ends_at_the_first_part_that_fails_and_names_it(check, monkeypatch
     monkeypatch.setattr(commands, "CHECKS", (part("database"), part("storage", error), part("workers")))
     assert check() == (1, "", f"cloud_check_failed: storage: {reason}\n")
     assert asked == [("database", "production"), ("storage", "production")]
-    # The containers of the analysis are placed after the API: only their part can be left out.
-    monkeypatch.setattr(commands, "CHECKS", (part("database"), part("workers", error)))
+    # The containers of the analysis are placed after the API: their part alone can be left out.
+    monkeypatch.setattr(commands, "CHECKS", (part("database"), part("storage"), part("workers", error)))
     assert check() == (1, "", f"cloud_check_failed: workers: {reason}\n")
-    assert check("--skip-workers") == (0, '{"settings": "ok", "database": "ok"}\n', "")
-    monkeypatch.setattr(commands, "CHECKS", (part("database", error), part("workers")))
-    assert check("--skip-workers") == (1, "", f"cloud_check_failed: database: {reason}\n")
+    assert check("--skip-workers") == (0, '{"database": "ok", "storage": "ok"}\n', "")
+    monkeypatch.setattr(commands, "CHECKS", (part("database"), part("storage", error), part("workers")))
+    assert check("--skip-workers") == (1, "", f"cloud_check_failed: storage: {reason}\n")
+
+
+def test_check_waits_for_another_writer(check, monkeypatch):
+    """Who holds the lock of all writers for longer than one try waits. That is no fault of the settings."""
+    answers = [HTTPException(503, "busy_try_again")] * 2 + [None]
+
+    def ask(_settings):
+        if error := answers.pop(0):
+            raise error
+
+    monkeypatch.setattr(commands, "CHECKS", (("database", ask),))
+    assert check() == (0, '{"database": "ok"}\n', "") and answers == []
+    answers[:] = [HTTPException(503, "busy_try_again")] * 4
+    assert check() == (1, "", "cloud_check_failed: database: busy_try_again\n") and len(answers) == 1
 
 
 def test_check_is_a_command_of_the_service_alone(command, tmp_path):

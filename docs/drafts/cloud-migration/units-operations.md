@@ -184,7 +184,7 @@
 |---|---|---|
 | `cytellect serve --host 0.0.0.0 --port 8080` | いまのコマンド、K7 | API を動かす。`cloud` の時だけ、`log_config=None`、`server_header=False`、`timeout_graceful_shutdown=8`（Cloud Run は停止の合図から 10 秒で切る）を足す。8 秒で打ち切れるのは、非同期の依頼だけ。同期の依頼は、終わるか、Cloud Run が切るまで続く |
 | `cytellect cloud migrate` | K2-2、K7 | 移行を 1 回当て、保存の決まりを記録する。最新なら何もしない |
-| `cytellect cloud check` | この作業 | 新しいイメージが、その環境の設定で動くかを確かめる。順番は、必須の値、DB の版と保存の決まりと書き込み（取引の中で 1 行足して取り消す）、保管先（`incoming/` に 1 つ書き、読み、消す）、解析の台の関数があるか。解析は動かさない。すべて通れば `{"settings": "ok", "database": "ok"}` の形で出す。落ちたら、そこで止め、`cloud_check_failed: database: schema_outdated` のように所と理由だけを出し、終了コード 1 で終わる。保管先は K5-1、台（名前は `workers`）は K12-3 が、`CHECKS` に 1 つずつ足す。`--skip-workers` は、台の確認だけを飛ばす（台は API より後に置くので、初めて置く時と、関数を足す版では、まだないため） |
+| `cytellect cloud check` | この作業 | 新しいイメージが、その環境の設定で動くかを確かめる。ジョブで動かすので、API の値のほかに `CYTELLECT_DATABASE_DIRECT_URL` も要る。順番は、必須の値、API の起動（`serve` と同じ `create_app` を 1 回呼ぶ。起動の時に確かめることは、後から増えても、ここで見つかる）、API の住所の DB（版、保存の決まり、すべての表を読んで変えられる役割か、書き込み。取引の中で 1 行足して取り消す）、ジョブの住所の DB（同じ確認と、API と同じ DB につながるか）、保管先（`incoming/` に 1 つ書き、読み、消す）、解析の台の関数があるか。解析は動かさない。すべて通れば `{"settings": "ok", "database": "ok", "direct_database": "ok"}` の形で出す。落ちたら、そこで止め、`cloud_check_failed: database: schema_outdated` のように所と理由だけを出し、終了コード 1 で終わる。ほかの書き込みが順番待ちの鍵を長く持っている時（`busy_try_again`）は、3 回まで試す。保管先は K5-1、台（名前は `workers`）は K12-3 が、`CHECKS` に 1 つずつ足す。`--skip-workers` は、台の確認だけを飛ばす（台は API より後に置くので、初めて置く時と、関数を足す版では、まだないため） |
 | `nightly`、`flag`、`ledger`、`limits`、`replay-deletions`、`restore-…`、`verify` | K16-2、K20-1、K6-2、W07-1、K16-1、K19-2 | [手順書](runbooks.md#0-読み方)の表 |
 
 秘密の値は、1 つの環境変数 `CYTELLECT_SECRETS` に JSON で入れて渡す（`{"CYTELLECT_DATABASE_URL": "…"}`）。ジョブだけが使う値は `CYTELLECT_JOB_SECRETS`。`prepare()` が、中の名前を環境変数へ移し、元の 2 つを消す。別に設定した値があれば、そちらを使う。JSON として読めないもの、名前が `CYTELLECT_` か `MODAL_` で始まらないもの、文字列でない値は、`cloud_secrets_invalid: CYTELLECT_SECRETS` で起動を止める（終了コード 2）。中の名前も値も出さない。同じ名前が 2 回あれば（1 つの中でも、2 つにまたがっても）、どちらの値か決められないので、`cloud_secrets_name_twice: <名前>` で止める。値は出さない。1 つにまとめる理由は 2 つある。鍵の番号と鍵のように、組で替える値が食い違わない。保管する版の数が、無料の範囲（6 版）に収まる。
@@ -222,7 +222,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 5. [手順書](runbooks.md#1-検証環境を用意する)で環境を作り、手で 1 回置く（担当はオーナー）。
 
 **試験**（データは使わない）
-- `tests/test_cloud_cli.py`：壊れた JSON で止まり、値を出さない。`cloud` の `serve` が応え、応答に `Server` のヘッダーがなく、終わらない依頼があっても、停止の合図で終わる。`check` が、落ちた所の名前だけを出し、DB に何も残さない。`local` の時に `cytellect_api.cloud` を読み込まないことは、`tests/test_cloud_boundary.py` が確かめる。
+- `tests/test_cloud_cli.py`：壊れた JSON と、2 回ある名前で止まり、値を出さない。`cloud` の `serve` が応え、応答に `Server` のヘッダーがなく、本文の届かない依頼があっても、停止の合図で終わる。`check` が、API の起動が断る設定、2 つの DB の住所、足りない権限を見つけ、落ちた所の名前だけを出し、DB に何も残さない（住所と権限の試験は、PostgreSQL だけ）。`local` の時に `cytellect_api.cloud` を読み込まないことは、`tests/test_cloud_boundary.py` が確かめる。
 - `tests/test_cloud_release.py`：コードが求める設定のそれぞれに、置き場所が 1 つだけあり、ほかの設定は渡さない。3 ファイルの値とイメージの設定で、K7 の確認が通る（両方の環境）。入口の設定は、環境で 2 つの名前だけが違う。足りない値は名前だけを出す。表の数字（最大 3、同時 40、900 秒、1 GiB）を固定する。ファイルに、プロジェクト、メール、`run.app` の住所、32 桁の番号がない。鍵は、手順書の表にある。
 - `tests/test_cloud_check.py`：手元の小さなサーバーで、版の違いと、開いた API を見つける。
 - `tests/test_cloud_image.py`（Docker がある時だけ）：組み立てたイメージを、`api.json` の設定と大きさで、通信なし、読み取り専用で動かす。`/v1/health` が返り、停止の合図で終わる。解析のエンジン、開発の道具、書き換えられるファイルがない。一覧に、入っている部品がすべてある。CI の `cloud-image` が、PR と手動の実行で動かし、必須チェックの `python` がその結果を待つ。`main` への push では動かさない。PC 版は、`main` の `Verify` に失敗が 1 つもない時だけ配布されるので、PC 版にないイメージの失敗で止めないため。
