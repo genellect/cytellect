@@ -192,6 +192,16 @@ describe("files that are chosen again", () => {
     void again.imports.complete(again.item().key, choose(["A08_DAPI.tif", "image 6"], ["A08_GFP.tif", "image 7"]));await world.rest();
     expect(there().slice(0, 3)).toEqual(now);expect(there().slice(3).map(([, ...said]) => said)).toEqual([["A08", 2]]);
   });
+  it("have their image whole after the page was read again, also when others are chosen with them", async () => {
+    const world = createWorld({plan: planOf}), first = await opened(world), there = () => world.service.fields().map(({name, files}) => [name, files.length]).sort();
+    world.faults.set("A06_GFP.tif", {code: "internal_error", status: 500});
+    void first.imports.add(first.choose(["A06_DAPI.tif", "image 1"], ["A06_GFP.tif", "image 2"]));await world.rest();expect(there()).toEqual([["A06", 1]]);
+    world.close(first.window);world.faults.clear();
+    // The new page does not know what the first one said of these two; the new files need a plan of their own.
+    const {imports, item, choose} = await opened(world);
+    void imports.complete(item().key, choose(["A06_GFP.tif", "image 2"], ["A07_DAPI.tif", "image 3"], ["A07_GFP.tif", "image 4"]));await world.rest();
+    expect(there()).toEqual([["A06", 2], ["A07", 2]]);
+  });
   it("and called like a file that is there are read by themselves: the plan would mean that one", async () => {
     const {world, window, imports, item, choose} = await opened(), there = () => world.service.fields().map(({id, name, files}) => [id, name, files.length]);
     void imports.add(choose(["A06_c1.tif", "image 1", 1], ["a.tif", "image 2", 1]));await world.rest();
@@ -353,6 +363,13 @@ describe("stopping", () => {
     void imports.resume(item().key);await until(world, () => world.pending().some(({what}) => what.endsWith("/start")));
     void imports.cancel();await world.rest();const before = asked("POST").length;
     void imports.refresh();await world.rest();expect(asked("POST")).toHaveLength(before);
+  });
+  it("does not look like reading again when the list is looked at meanwhile", async () => {
+    const {world, window, imports, item, choose, line} = await opened(), stages: string[] = [];
+    void imports.add(choose(["a.tif", "image 1"], ["b.tif", "image 2"], ["c.tif", "image 3"]));await until(world, () => paths(window).length === 1 && line().startsWith("画像を読み取り中"));
+    void imports.cancel();await world.settle();expect(item().stage).toBe("stopping");
+    imports.subscribe(() => stages.push(item().stage));void imports.refresh();await world.rest();
+    expect(new Set(stages)).toEqual(new Set(["stopping", "stopped"]));
   });
   it("leaves files behind that go on with those that are added later", async () => {
     const {world, window, imports, item, choose} = await opened();
