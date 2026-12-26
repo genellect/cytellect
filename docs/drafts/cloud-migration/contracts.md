@@ -136,7 +136,7 @@
 | `0016_cloud_base` | K2-2 | `workspaces.bytes` を 64 ビットに（PostgreSQL だけ）。`workspaces` に `lab_id`、`created_by`、`updated`。`fields` に `position`（既存の行は登録した順に埋める）。索引：`jobs(state, created)`、`jobs(revision_id)`、`workspace_analysis_runs(state)`、`workspaces(deleted, expires)`、`workspaces(lab_id)`、`sessions(expires)` |
 | `0017_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`）と `replaced_fields`（読み方を変えて置き換わった視野）。`fields` に `import_id`、`import_key` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
 | `0018_field_storage` | K5-1 | `fields.storage`、`replaced_fields.storage`、`numerical_tables.storage`（JSON。ファイルの名前から置き場所を引く。[§5.1](#51-名前)）、`imports.storage`（JSON。選んだファイルの番号から引く）、`job_attempts.outputs`（JSON。残したファイルの名前と置き場所）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
-| `0019_job_queue` | K6-1 | `jobs` に `lab_id`、`pool`、`stage`、`dispatches`、`started`、`call_id`、`version`、`waiting`。表 `usage_ledger`、`service_flags` |
+| `0019_job_queue` | K6-1 | `jobs` に、仕事を作る時に書く `lab_id`、`pool`、`stage`、`images`、`run_created`、`run_field`、`run_step` と、渡す間に書く `dispatches`、`handed`、`started`、`call_id`、`version`、`waiting`（[§6.2](#62-渡す順番と台数)）。表 `usage_ledger`、`service_flags` |
 | `0020_uploads` | W13 | 表 `uploads` |
 | `0021_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
 | `0022_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
@@ -285,11 +285,14 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ### 6.2 渡す順番と台数
 
 - `dispatch()` は、解析を待ち行列に入れた依頼の最後、`finish` の最後、断った `start` の最後、定期処理の 4 か所で呼ぶ。始まる前に取り消された仕事の台は、`start` を断った時に空く。そこで渡さないと、ほかの研究室の仕事が、次の `finish` か定期処理まで待つ。Cloud Run は応答を返した後に計算を続けないので、応答の前に終える。
+- 渡す間は、書き込みの順番を全員が待つ。そこで、`claim`、`heartbeat`、期限切れの処理は、決まった列だけを読み、版の条件（`revisions.config`）と `jobs.payload` を読まない。だれかの条件の大きさや中の文に、ほかの人の仕事が左右されないようにするため。
+  - 渡すのに要ることは、仕事を作る時に 1 回だけ調べて、`jobs` の列に書く：研究室 `lab_id`、台の種類 `pool`、工程 `stage`、測る画像の数 `images`（保存した結果だけを使う仕事は空）、実行の中の場所 `run_created`、`run_field`、`run_step`（実行の工程だけ）。
+  - 仕事を作るのは `api/db.py` の `add_job` だけ。渡す処理が新しく何かを知る必要ができたら、`job_queue.facts` と列を足す。その時は、前の版が作り、公開の間に待っている仕事（足した列が空）も進むようにする。
 - 1 回の取引で、空いている台の数だけ `claim` し、取引を閉じてから、並行して `spawn` する。`spawn` は、失敗したら 1 秒後に 1 回だけやり直す。それでも失敗した分は、`queued` へ戻し（`attempts` と `dispatches` を 1 ずつ減らす）、`waiting = "workers"` を付ける。
 - 台の数は、`pool` ごとに、`running` と、期限の残る `cancelled`（まだ止まったと知らせてこない台）の数で数える。`cpu` は `CYTELLECT_CPU_CONTAINERS`、`gpu` は `CYTELLECT_GPU_CONTAINERS` まで。
 - 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から（台を使っている仕事を、種類と `pool` を問わずに数える）。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。(3) 元画像の圧縮（`originals-compress`）は、待っているほかの仕事を渡し終えた後にだけ渡す。
 - `service_flags.accept_analysis` が偽なら、`claim` は、種類が `analysis` の仕事を渡さない。ただし `config.cohort_sources` がある `analysis`（比べるために、保存した結果をまとめる仕事）は統計の一部として、停止の間も受け付けて渡す。統計、図、書き出し、元画像の圧縮は渡し続ける。受け付けと表示も続ける。
-- 外の会社の不調では、解析を失敗にせず、待たせる。台が始まらない仕事には `waiting = "workers"`、保管先につながらない仕事には `waiting = "storage"` を付ける。この 2 つが付いた仕事は、ふだんの `claim` では渡さず、定期処理が `pool` ごとに 1 件だけ渡して試す。`workers` はどれかの `start` が届いた時、`storage` はどれかの `finish` が成功した時に、同じ `pool` の残りからも印を外し、`dispatches` を 0 にする。
+- 外の会社の不調では、解析を失敗にせず、待たせる。台が始まらない仕事には `waiting = "workers"`、保管先につながらない仕事には `waiting = "storage"` を付ける。この 2 つが付いた仕事は、ふだんの `claim` では渡さず、定期処理が `pool` ごとに 1 件だけ渡して試す。試すのは、前に渡した時刻（`handed`）がいちばん古いもの。毎回別の仕事になるので、その仕事だけの理由でだめなものが 1 つあっても、ほかの仕事は待ち続けない。`workers` はどれかの `start` が届いた時、`storage` はどれかの `finish` が成功した時に、同じ `pool` の残りからも印を外し、`dispatches` を 0 にする。
 - `jobs.waiting` の値は、`budget`（サービス全体の月の枠）、`paused`（停止中）、`lab_images`（研究室の枠。W07-1）、`workers`、`storage`。渡した時に空にする。
 
 ### 6.3 票
