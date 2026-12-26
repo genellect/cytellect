@@ -1272,13 +1272,20 @@ def none_of(file: File, problem: NoPicture, index: bool = False) -> dict[str, An
 
 def write_copy(path: Path, planes: Sequence[Path], picture: Picture, kind: np.dtype) -> bytes:
     """The colours of a field as our own OME-TIFF, and its record. A small one is not packed: that would take longer than all else
-    that is done with it."""
+    that is done with it. ``kind``: the one type of all of them, which holds the values of each."""
     import tifffile
+
+    def fitting(plane: Path) -> np.ndarray:
+        given = np.load(plane, mmap_mode="r")
+        kept = given.astype(kind, copy=False)
+        if given.dtype != kind and not np.array_equal(kept, given, equal_nan=kind.kind == "f" == given.dtype.kind):
+            raise ValueError("values_do_not_fit_their_type")  # they would come out as others
+        return kept
     sizes = {**picture.sizes, "Z": 1, "T": 1}
     size = math.prod(sizes[axis] for axis in "CYX") * kind.itemsize
     packed = size > PACKED_ABOVE
     document = readers._document(picture, sizes, kind)
-    tifffile.imwrite(path, (np.load(plane, mmap_mode="r") for plane in planes), shape=(sizes["C"], sizes["Y"], sizes["X"]), dtype=kind,
+    tifffile.imwrite(path, map(fitting, planes), shape=(sizes["C"], sizes["Y"], sizes["X"]), dtype=kind,
                      photometric="minisblack", description=document, metadata=None, software="Cytellect", bigtiff=size > 2 ** 31,
                      compression="zlib" if packed else None, compressionargs={"level": 1} if packed else None, predictor=packed and kind.kind != "f")
     return document

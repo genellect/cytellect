@@ -1070,7 +1070,9 @@ def test_what_a_record_says_of_the_lens_the_steps_and_the_light(tmp_path):
             return file.pictures[0]
     assert (told().magnification, told().z_step_um, told().moments_s) == (100, 3.18, ())
     assert told(lens="Apo LWD 25x DIC N2").magnification == 25 and told(lens="C2 CF 160").magnification is None
-    assert [told(light).channels[0].transmitted for light in ("TD", "TD1", "Phase", "Phase contrast", "S-phase", "DAPI", "TDP-43")] == [True, True, True, True, False, False, False]
+    names = {"TD": True, "TD1": True, "TLD": True, "T-PMT": True, "ESID": True, "HoffmanModulation": True, "Phase": True, "Phase contrast": True, "Transmitted light": True,
+             "S-phase": False, "DAPI": False, "TDP-43": False, "TLD1": False, "BFP": False, "Dicer": False, "at PMT 2": False}
+    assert {light: told(light).channels[0].transmitted for light in names} == names
 
 
 def test_a_record_without_moments_keeps_its_interval(tmp_path):

@@ -43,7 +43,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property, partial
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 import numpy as np
@@ -53,7 +53,6 @@ from .pixel_size import plausible_size, tiff_pixel_size
 
 Read = Callable[[dict[str, int]], np.ndarray]  # gives a plane by its place along the axes of the file
 METRES_TO_UM = 1e6
-AXES = "CZTYX"
 RED_GREEN_BLUE = ("Red", "Green", "Blue")
 
 
@@ -194,8 +193,10 @@ def _times(name: Any) -> float | None:
     return _positive(found[1]) if found else None
 
 
-# Light through the sample, as microscopes name it: "TD" is the detector behind the sample. "S-phase" is none.
-TRANSMITTED = re.compile(r"Bright ?field|\bDIC\b|^Phase$|\bPhase ?contrast|Transmitted|\b(?:TL|BF|TD\d?)\b", re.I | re.M)
+# Light through the sample, as microscopes and researchers name it: "TD" and "TLD" are detectors behind the sample. "S-phase" is
+# none, and neither are "TDP-43" and "TLD1". Of several words each has a line of its own.
+TRANSMITTED = re.compile(r"(?<![a-z0-9])(?:(?:td\d?|tl\d?|bf|dic|dpc|esid)(?![a-z])|tld(?![a-z0-9]))|nomarski|hoffman|(?<![a-z])t[ -]?pmt|bright[ -]?field|tr?ansmi(?:tted|ssion)"
+                         r"|^trans\.?$|phase[ -]?contrast|^phase$", re.I | re.M)
 
 
 def _wavelength(value: Any, nm: float = 1.0) -> float | None:
@@ -769,7 +770,7 @@ class _Czi(ImageFile):
 
     @staticmethod
     def _channel(setting: Mapping[str, Any], shown: Mapping[str, Any]) -> Channel:
-        contrast = " ".join(str(setting.get(name)) for name in ("ContrastMethod", "AcquisitionMode", "IlluminationType"))
+        contrast = "\n".join(str(setting.get(name)) for name in ("ContrastMethod", "AcquisitionMode", "IlluminationType"))
         stain = _text(setting.get("Fluor"))
         # A confocal microscope writes "Other" for the detector behind the sample, which has no dye and no emission.
         behind = setting.get("ContrastMethod") == "Other" and not stain and not setting.get("EmissionWavelength")
@@ -777,7 +778,7 @@ class _Czi(ImageFile):
         kept = _number(_first(setting.get("LightSourcesSettings"), "Attenuation"))
         return Channel(name=_text(shown.get("Name") or setting.get("Name") or setting.get("Id")), dye=_dye(shown.get("DyeName")) or _dye(stain), excitation_nm=_wavelength(lit),
                        emission_nm=_wavelength(setting.get("EmissionWavelength")),
-                       transmitted=behind or bool(re.search(r"Bright ?field|DIC|Phase|Transmitted", contrast, re.I)),
+                       transmitted=behind or bool(TRANSMITTED.search(contrast)),
                        exposure_ms=_positive(setting.get("ExposureTime"), 1e-6),  # it counts in nanoseconds
                        gain=_number(_first(setting.get("DetectorSettings"), "Voltage", "Gain")),
                        laser_percent=_positive(1 - kept, 100) if kept is not None else None)
@@ -905,7 +906,7 @@ class _Lif(ImageFile):
     def _channel(name: str, node: Any, more: Channel) -> Channel:
         dye = None if re.fullmatch(r"Ch\d+|Red|Green|Blue|", name) else _text(name)
         return replace(more, name=_text(node.get("LUTName")), dye=dye or more.dye,
-                       transmitted=more.transmitted or bool(re.search(r"\bTLD|Transmi|Bright|\bBF\b|DIC|Phase", name, re.I)))
+                       transmitted=more.transmitted or bool(TRANSMITTED.search(name)))
 
     @staticmethod
     def _step(places: Any) -> float | None:
@@ -958,7 +959,7 @@ class _Oib(ImageFile):
 
     def __init__(self, path: Path, folder: Path | None = None):
         from oiffile import OifFile
-        own = _folder_of(path)
+        own = folder_of(path)
         parts = sorted(one for one in own.rglob("*") if one.is_file()) if own else []
         if any(_beside(str(one.relative_to(path.parent)), path, folder or path.parent) is None for one in parts):
             raise ValueError("a_file_of_it_lies_elsewhere")
@@ -3083,11 +3084,12 @@ def _nikon_frames(path: Path, kind: np.dtype, together: int, place: Callable[[Ma
 
 
 # Files that hold little themselves: their images lie in a folder beside them, and only the general reader finds it.
-BESIDE_FOLDER = {".vsi": "_{stem}_", ".oif": "{name}.files", ".mrxs": "{stem}"}
+FOLDERS = {".vsi": "_{stem}_", ".oif": "{name}.files", ".mrxs": "{stem}"}
 
 
-def _folder_of(path: Path) -> Path | None:
-    name = BESIDE_FOLDER.get(path.suffix.lower())
+def folder_of[Place: PurePath](path: Place) -> Place | None:
+    """The folder whose files belong to this one, whether it names them or not."""
+    name = FOLDERS.get(path.suffix.lower())
     return path.parent / name.format(stem=path.stem, name=path.name) if name else None
 
 
@@ -3095,7 +3097,7 @@ def _around(path: Path) -> Path:
     """The folder in which a file lies with all that belongs to it: for a part of a set the one of its main file."""
     for folder in path.parents:
         for name in (folder.name.removesuffix(".files"), f"{folder.name[1:-1]}.vsi", f"{folder.name}.mrxs"):
-            if name and _folder_of(owner := folder.parent / name) == folder and owner.is_file():
+            if name and folder_of(owner := folder.parent / name) == folder and owner.is_file():
                 return folder.parent
     return path.parent
 
@@ -3108,7 +3110,7 @@ def _readers(path: Path) -> list[Callable[[Path, Path], ImageFile]]:
     if head[:4] in TIFFS:
         with suppress(ValueError):  # what is wrong with it its reader says
             general = [] if _Pages(path).back else general
-    if _folder_of(path) is not None:
+    if folder_of(path) is not None:
         return [_Oib, *general] if path.suffix.lower() == ".oif" else general
     if head[:4] in TIFFS:
         return [_Tiff, *general]
@@ -3201,7 +3203,7 @@ def open_images(path: Path, within: Path | None = None) -> Iterator[ImageFile]:
     which the file lies; a file whose names lead elsewhere gives what it holds itself, and those names as ``absent``."""
     path, tried = Path(path).absolute(), dict[str, str]()  # the general reader works in a folder of its own
     within = Path(within).absolute() if within is not None else _around(path)
-    folder = _folder_of(path)
+    folder = folder_of(path)
     if folder is not None and not (folder.is_dir() and any(one.is_file() for one in folder.rglob("*"))):
         raise NoPicture(absent=(folder.name,), why="companions_missing")
     if not path.stat().st_size:
@@ -3263,22 +3265,6 @@ def storable(plane: np.ndarray) -> np.ndarray:
     return plane.astype(small)
 
 
-def write_ome_tiff(path: Path, planes: Iterable[np.ndarray], picture: Picture, dtype: np.dtype) -> None:
-    """One plane of each colour, with the values given, and what the file records about them, as an OME-TIFF."""
-    import tifffile
-    sizes, dtype = {**picture.sizes, "Z": 1, "T": 1}, np.dtype(dtype)
-
-    def fitting(plane: np.ndarray) -> np.ndarray:
-        kept = plane.astype(dtype, copy=False)
-        if not np.array_equal(kept, plane, equal_nan=dtype.kind == "f"):
-            raise ValueError("values_do_not_fit_their_type")  # they would come out as others
-        return kept
-
-    tifffile.imwrite(path, map(fitting, planes), shape=(sizes["C"], sizes["Y"], sizes["X"]), dtype=dtype, photometric="minisblack", compression="zlib",
-                     predictor=dtype.kind != "f", description=_document(picture, sizes, dtype), metadata=None, software="Cytellect",
-                     bigtiff=math.prod(sizes[axis] for axis in "CYX") * dtype.itemsize > 2 ** 31)
-
-
 def _document(picture: Picture, sizes: Mapping[str, int], dtype: np.dtype) -> bytes:
     from xml.etree import ElementTree
 
@@ -3317,15 +3303,3 @@ def _document(picture: Picture, sizes: Mapping[str, int], dtype: np.dtype) -> by
         if channel.exposure_ms is not None:
             ElementTree.SubElement(pixels, "Plane", TheC=str(index), TheZ="0", TheT="0", ExposureTime=str(channel.exposure_ms), ExposureTimeUnit="ms")
     return b'<?xml version="1.0" encoding="UTF-8"?>' + ElementTree.tostring(root, encoding="utf-8")
-
-
-def projected(file: ImageFile, picture: Picture, c: int, t: int = 0, heights: Iterable[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """The largest value along Z, and the mean, plane by plane: a stack never has to fit into memory."""
-    heights = list(range(picture.sizes["Z"]) if heights is None else heights)
-    largest = file.plane(picture, c=c, z=heights[0], t=t).copy()
-    total = largest.astype(np.float64)
-    for z in heights[1:]:
-        plane = file.plane(picture, c=c, z=z, t=t)
-        np.maximum(largest, plane, out=largest)
-        total += plane
-    return largest, total / len(heights)

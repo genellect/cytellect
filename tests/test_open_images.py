@@ -27,7 +27,8 @@ import pytest
 import tifffile
 from cytellect_analysis import open_images as reading
 from cytellect_analysis.images import read_tiff
-from cytellect_analysis.open_images import MissingPlane, NoPicture, open_images, storable, write_ome_tiff
+from cytellect_analysis.importing import write_copy
+from cytellect_analysis.open_images import MissingPlane, NoPicture, open_images, storable
 from PIL import Image
 from test_open_tiff import PIXELS, page, tiff
 
@@ -56,6 +57,14 @@ def general():
 
 def sizes(picture):
     return tuple(picture.sizes[axis] for axis in "CZTYX")
+
+
+def kept_as(path, planes, picture, kind):
+    """The planes as the import keeps them: an array of each, and our own OME-TIFF of all."""
+    arrays = [path.with_name(f"channel-{index}.npy") for index in range(len(planes))]
+    for array, plane in zip(arrays, planes, strict=True):
+        np.save(array, plane)
+    write_copy(path, arrays, picture, np.dtype(kind))
 
 
 def every_plane(file, picture):
@@ -249,7 +258,7 @@ def test_every_type_of_value_is_kept(tmp_path, kind):
         read = file.plane(file.pictures[0])
         assert np.array_equal(read, plane) and (read.dtype == plane.dtype or kind == "?")
         # What is kept of it for the analysis holds the same values.
-        write_ome_tiff(tmp_path / "b.ome.tif", [storable(read)], file.pictures[0], storable(read).dtype)
+        kept_as(tmp_path / "b.ome.tif", [storable(read)], file.pictures[0], storable(read).dtype)
         assert np.array_equal(tifffile.imread(tmp_path / "b.ome.tif"), plane)
 
 
@@ -343,8 +352,8 @@ def test_a_value_is_never_written_as_another_one(tmp_path):
     with open_images(described(tmp_path / "a.ome.tif", pixels({}), numbers(1, 10, 12))) as file:
         picture = replace(file.pictures[0], sizes={"C": 2, "Z": 1, "T": 1, "Y": 1, "X": 2}, channels=file.pictures[0].channels * 2)
     with pytest.raises(ValueError, match="do_not_fit"):
-        write_ome_tiff(tmp_path / "b.ome.tif", map(storable, colours), picture, storable(colours[0]).dtype)
-    write_ome_tiff(tmp_path / "b.ome.tif", colours, picture, np.dtype(np.float64))
+        kept_as(tmp_path / "b.ome.tif", [storable(colour) for colour in colours], picture, storable(colours[0]).dtype)
+    kept_as(tmp_path / "b.ome.tif", colours, picture, np.float64)
     assert tifffile.imread(tmp_path / "b.ome.tif").tolist() == [[[1, 70000]], [[-5, 3]]]
 
 
@@ -1470,7 +1479,7 @@ def test_what_is_kept_for_the_analysis_is_read_by_the_rest_of_the_product(tmp_pa
     with open_images(FORMATS / "spleen.oib") as file:
         picture = file.pictures[0]
         planes = [file.plane(picture, c=index) for index in range(2)]
-        write_ome_tiff(tmp_path / "ome.tif", planes, picture, planes[0].dtype)
+        kept_as(tmp_path / "ome.tif", planes, picture, planes[0].dtype)
     assert np.array_equal(read_tiff(tmp_path / "ome.tif", channel_indices=[0, 1]), np.stack(planes))
     with open_images(tmp_path / "ome.tif") as file:
         again = file.pictures[0]
