@@ -18,6 +18,7 @@ import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,ty
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
 import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,saturatedGroups,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
+import {ContactLink} from "./ContactLink";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AutomaticBackground} from "./AutomaticBackground";
 import {Elapsed} from "./Elapsed";
@@ -786,7 +787,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
               :`p 値：あり（n = ${runCount} 回）`}/>}
           {!demo&&exploratory&&<p className={styles.figureHint}>検定には、陰性対照に基づくしきい値が必要です。</p>}
         </>}
-        {compartment&&currentLedger?.error&&<p role="alert">{currentLedger.error}</p>}
+        {compartment&&currentLedger?.error&&<p role="alert">{currentLedger.error}<ContactLink text={currentLedger.error}/></p>}
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
         {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}

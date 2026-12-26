@@ -10,8 +10,8 @@ const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const MIB = 1024 * 1024;
 /** Everything the Web service serves, by the names Next and `public/` give it. */
 const SERVED = ["404.html", "404/index.html", "__next.__PAGE__.txt", "__next._full.txt", "__next._tree.txt",
-  "_next/static/chunks/a.js", "_not-found/index.html", "fonts/InterVariable.woff2", "icon.svg", "index.html", "index.txt",
-  "robots.txt", "samples/bbbc007-a9-dna.webp", "sitemap.xml", "workspace/__next._tree.txt", "workspace/index.html"];
+  "_next/static/chunks/a.js", "_not-found/index.html", "account/index.html", "fonts/InterVariable.woff2", "icon.svg", "index.html",
+  "index.txt", "login/index.html", "robots.txt", "samples/bbbc007-a9-dna.webp", "sitemap.xml", "workspace/__next._tree.txt", "workspace/index.html"];
 const PUBLIC_SITE = ["showcase/seed.zip", "showcase/snapshot/journal.json", "marketing/hero-film.mp4",
   "lp-metrics.css", "lp-metrics.html", "lp-metrics.js"];
 

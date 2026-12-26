@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** What the Web service serves. A new screen (`page.cloud.tsx`) is added here with its folder. */
-const KEPT = new Set(["_next", "fonts", "samples", "workspace", "404", "_not-found",
+const KEPT = new Set(["_next", "fonts", "samples", "workspace", "login", "account", "404", "_not-found",
   "index.html", "404.html", "index.txt", "icon.svg", "robots.txt", "sitemap.xml"]);
 /** Next's own files for the first screen, for example `__next._tree.txt`. */
 const FLIGHT = /^__next\..+\.txt$/;

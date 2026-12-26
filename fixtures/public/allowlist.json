@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "2f36376aa657622eafc675de5f5c9d83e976802eb99651b5780b301d4d4b311b",
+    "sha256": "bd1353375a1d515a385ef17320bbda8c8fbc020ef19db78099f73094b7d3316e",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "ac2d5daaf9e55932a4185769fd7646d0c91bcecc8b18220e8e05b16d26d10396",
+    "sha256": "40b44e19ac3908bbbc566c4933c3d507e46e41c8e87bce8ae0633fc24dcda575",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -76,6 +76,11 @@
   },
   "apps/web/public/marketing/hero-microscopy.mp4": {
     "sha256": "0757d235736968f1dedff2276375764653eb2620fbe858fce841e50ff89ca083",
+    "source": "https://data.4dnucleome.org/files-microscopy/4DNFI7FAWT6C/",
+    "license": "4DN open data usage policy: freely download, analyze and publish results"
+  },
+  "apps/web/src/components/workspace/sign-in-cells.webp": {
+    "sha256": "b72368bd5d0c6ecf9e51cc6d473ee947b953ea226c728b0b4f50ad5199485ea1",
     "source": "https://data.4dnucleome.org/files-microscopy/4DNFI7FAWT6C/",
     "license": "4DN open data usage policy: freely download, analyze and publish results"
   },

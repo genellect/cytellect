@@ -5,6 +5,7 @@ import {ApiError} from "../../../lib/api";
 import {isShowcaseNotice, isShowcaseNoticeCode, showcaseTransport, type ProposalExample, type RecordedStatistic, type ShowcaseDataset, type ShowcaseScene} from "../../../lib/showcase";
 import {TERMS} from "../../../lib/showcase/terms";
 import type {ShowcaseState} from "../../../lib/showcase/transport";
+import {ContactLink} from "./ContactLink";
 import styles from "./showcase.module.css";
 
 export type DemoStep = "image" | "statistics" | "figure";
@@ -38,7 +39,7 @@ export function isShowcaseNoticeError(error: unknown) {
 }
 export function ErrorText({text, className}: {text: string; className?: string}) {
   if (isShowcaseNotice(text)) return <p className={styles.notice} role="status">{text}</p>;
-  return <p className={className} role="alert">{text}</p>;
+  return <p className={className} role="alert">{text}<ContactLink text={text}/></p>;
 }
 
 const idle: ShowcaseState = {engine: "idle", reason: null};

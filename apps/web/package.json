@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:cloud": "playwright test --config playwright.cloud.config.ts",
     "contracts": "node scripts/contracts.mjs",
     "build:local": "node scripts/build-local.mjs",
     "build:cloud": "node scripts/build-cloud.mjs"
@@ -29,6 +30,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@types/three": "0.185.4",
+    "axe-core": "4.13.0",
     "eslint": "9.39.5",
     "eslint-config-next": "16.4.6",
     "jsdom": "31.0.1",

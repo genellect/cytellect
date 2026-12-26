@@ -147,10 +147,13 @@ function pass(answer: Response): Response {
   return new Response(answer.body, { status: answer.status, headers });
 }
 
+/** Only without a body can a request be sent again: a body goes through as it arrives, and is gone then. */
+const isEmpty = ({ method, body, headers }: Request) =>
+  method === "GET" || method === "HEAD" || body === null || headers.get("content-length") === "0";
+
 /** Asks the API for `path`. `own` are the headers the entry adds to those it lets through. */
 async function forward(request: Request, path: string, own: Record<string, string>, { origin, account }: Api, ctx: Context) {
-  const { method, body } = request;
-  const empty = method === "GET" || method === "HEAD" || body === null || request.headers.get("content-length") === "0";
+  const { method, body } = request, empty = isEmpty(request);
   const headers = new Headers();
   for (const name of PASSED) {
     const value = request.headers.get(name);
@@ -175,8 +178,31 @@ async function forward(request: Request, path: string, own: Record<string, strin
     if (account && token) forgetToken(account, origin, token);
     return null;
   };
-  // A body that has been sent cannot be sent again.
   return await send() ?? (empty ? await send() : null) ?? busy();
+}
+
+/**
+ * Asks the API for someone with a session. When the API refuses the relay's statement, for example while the relay's key is
+ * being replaced, the fault is the service's: only the relay says that a session has ended. The statement is dropped, and the
+ * request sent once more with a new one. The API asks who it is before it does anything, so nothing is done twice.
+ */
+async function forwardAs(value: string, request: Request, path: string, relay: Relay, target: Api, ctx: Context): Promise<Response> {
+  /** Null when the API has refused the statement. */
+  const send = async (statement: string): Promise<Response | null> => {
+    const answer = await forward(request, path, { "x-cytellect-identity": statement }, target, ctx);
+    if (answer.status !== 401) return answer;
+    await answer.body?.cancel();
+    // A newer one that another request has fetched meanwhile stays.
+    statements.forget(value, statement);
+    return null;
+  };
+  const statement = await identity(relay, value, ctx);
+  if (!statement) return refuse(401, "session_required");
+  const answer = await send(statement);
+  if (answer) return answer;
+  const renewed = await identity(relay, value, ctx);
+  if (!renewed) return refuse(401, "session_required");
+  return (isEmpty(request) ? await send(renewed) : null) ?? busy();
 }
 
 interface Ready { status: number; body: string; headers: Record<string, string> }
@@ -212,8 +238,8 @@ async function handle(request: Request, env: Env, ctx: Context): Promise<Respons
     case "ready": return ready(target, ctx);
     case "worker": return forward(request, path, { authorization: chosen.ticket }, target, ctx);
     case "api": {
-      const value = session(request), statement = value && await identity(env.RELAY, value, ctx);
-      return statement ? forward(request, path, { "x-cytellect-identity": statement }, target, ctx) : refuse(401, "session_required");
+      const value = session(request);
+      return value ? forwardAs(value, request, path, env.RELAY, target, ctx) : refuse(401, "session_required");
     }
   }
 }
