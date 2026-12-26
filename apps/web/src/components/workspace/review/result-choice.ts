@@ -170,6 +170,17 @@ export function changedSources(saved: SavedResultLike["source_fields"], current:
   });
 }
 
+/** One image as the comparison takes it: left out of the analysis, measured now, or measured with values that could not be read. */
+export interface ComparedImage {fieldId: string; excluded?: boolean; result?: unknown; unread?: boolean}
+/** Whether the images of a result are not those of the analysis any more: one was added (measured or not yet), left out, or
+ * has lost the measurement the result read. `ignored`: images that only set a threshold and may stand in either list. */
+export function otherImages(saved: readonly string[], images: readonly ComparedImage[], ignored: readonly string[] = []): boolean {
+  if (!saved.length) return false;
+  const of = new Set(saved), now = new Map(images.filter(image => !image.excluded).map(image => [image.fieldId, image]));
+  return [...now.keys()].some(id => !of.has(id) && !ignored.includes(id))
+    || saved.some(id => {const image = now.get(id);return !ignored.includes(id) && (!image || !image.result && !image.unread);});
+}
+
 /** The fields a saved result was calculated from; an association keeps them per axis (both axes are measured on the
  * same fields). */
 export const resultSourceFields = (result: SavedResultLike) => result.source_fields ?? result.y_source?.source_fields ?? result.x_source?.source_fields;
@@ -191,6 +202,8 @@ export function fieldAssignment(metadata: SavedAssignmentLike | null | undefined
   const values = ASSIGNMENT.map(key => {const value: unknown = metadata?.[key]; return typeof value === "string" ? value.trim() || null : value ?? null;});
   return values.some(value => value !== null) ? JSON.stringify(values) : "";
 }
+/** The assignment of an image that the design places in no group and no run: known, unlike "". */
+export const UNPLACED = "unplaced";
 const ASSIGNMENT = ["condition", "experimental_unit", "sample", "acquisition_date", "pair"] as const;
 export type SavedAssignmentLike = Partial<Record<(typeof ASSIGNMENT)[number], string | null>>;
 /** The regions of a field excluded in its measured table, in ascending order. Undefined when the table is not loaded or
@@ -235,7 +248,7 @@ const pairKey = (pairs: string[][]) => JSON.stringify(pairs.map(pair => JSON.str
  * Whether what a saved result was calculated from has changed since in what its measurement does not show
  * (genellect/cytellect#257 NS-04): a nucleus excluded or included again in 画像 (the regions' mask revision is kept), a
  * field assigned to another group, run or pair in 実験, or other pairs of groups compared. Only what both the result
- * and the current choice record is compared: an older result without the record, a table or design not loaded yet, or
+ * and the current choice record is compared (an image the design places nowhere is known to be `UNPLACED`): an older result without the record, a table or design not loaded yet, or
  * pairs not chosen yet are no evidence of a change. A distribution does not read the assignment.
  */
 export function changedInputs(operation: ResultOperation, result: SavedResultLike, current: CurrentSource[], contrasts: string[][]): boolean {
@@ -247,7 +260,7 @@ export function changedInputs(operation: ResultOperation, result: SavedResultLik
     if (typeof saved === "number" ? saved !== now.length : JSON.stringify([...new Set(saved)].sort((a, b) => a - b)) !== JSON.stringify(now)) return true;
   }
   if (operation !== "distribution") for (const field of resultSourceFields(result) ?? []) {
-    const saved = fieldAssignment(field.metadata), now = chosen.get(field.field_id)?.assignment;
+    const saved = fieldAssignment(field.metadata) || (field.metadata && "condition" in field.metadata ? UNPLACED : ""), now = chosen.get(field.field_id)?.assignment;
     if (saved && now && saved !== now) return true;
   }
   const pairs = result.spec?.comparison_family?.contrasts;

@@ -304,6 +304,13 @@ review route `/workspace-review` (the workspace without its session gate) redire
   neither, never adopting; while outlines can be adopted it waits for them, as measuring other fields first would change
   what their run was made from. Groups and runs typed in 統計 without a design are compared the same way. The demo keeps
   the screen and the requests of its recording.
+- Production only, a result belongs to the images it was calculated from. Once an image is added or left out, a group, run or
+  pair changes, or an outline or a measurement does, the earlier result stays in view, marked
+  「この結果は、変える前のもの」 (「この図は、変える前のもの」 in グラフ), and that of the present images is calculated and
+  takes its place as soon as every image is measured. Nothing is asked, and no earlier result is deleted: it stays under
+  保存した図 and 保存した比較 and is drawn, copied and saved from its own record, with its own images and groups. The same
+  holds when an analysis is opened again. A tab that the researcher comes back to reads the workspace again when another tab
+  changed it.
 - Demo only: the AI composer also offers the recorded instructions (`snapshot/proposal-examples.json`)
   as examples. The header shows a デモ badge with the image source and limits (`snapshot/dataset.json`)
   and a ダウンロード link. Image, folder, drag-and-drop and CSV intake open a dialog that points to the

@@ -1139,6 +1139,17 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       try{
         if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});saveDeferredRequest();}},
     reload(){return exclusive("保存結果を再読み込み中",reloadSaved);},
+    /** Reads the workspace again when another tab changed its images, stains or settings since; says whether it did. It never
+     * interrupts: with an operation running, the next look finds the change. */
+    async lookAgain():Promise<boolean>{
+      const id=state.data?.workspaceId,free=()=>!state.busy&&!savingMeasure&&!closed&&state.data?.workspaceId===id;
+      if(!id||!free())return false;
+      const version=state.assignments.version,saved=specification.version;
+      const [same,assignments,recorded]=await Promise.all([adapter.isSelectionCurrent(id),adapter.getChannelAssignments(id),readSpecification(id)]);
+      // What this tab saved meanwhile is no change of another one.
+      if(!free()||state.assignments.version!==version||specification.version!==saved||same&&assignments.version===version&&recorded.version===saved)return false;
+      await exclusive("保存結果を再読み込み中",reloadSaved);return true;
+    },
     /** The local service answers again (#284 W9): re-read the rows and fields. A row whose upload reached the API shows as
      * registered (the API joins it by the row's ID), a row still "pending" keeps its names, and recorded targets are placed.
      * Nothing is sent again here; sending a row again uses the same row ID, so the API returns the same field. */

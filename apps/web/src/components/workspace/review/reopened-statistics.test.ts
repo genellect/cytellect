@@ -38,17 +38,19 @@ beforeEach(() => {
 afterEach(() => {act(() => root.unmount());host.remove();});
 
 const wait = (ms: number) => act(async () => {await new Promise(resolve => setTimeout(resolve, ms));});
-/** Opens the analysis on 統計 with its saved settings. */
-async function open() {
-  const items = FIELDS.map(id => ({fieldId: id, label: id.toUpperCase(), result: {regionSet: "nuclei", revision: `r-${id}`, field: id, rows: [{region_id: 1, channel_id: "c1", area_px: 10, mean: 5, median: 5, integrated: 50, storage_limit_fraction: 0}],
+/** Opens the analysis on 統計 with its saved settings; `change` makes its present images other than those of the result. */
+type Item = {fieldId: string; label: string; excluded?: boolean; result?: object};
+async function open(change: (items: Item[]) => Item[] = value => value, rest: object = {}) {
+  const items: Item[] = FIELDS.map(id => ({fieldId: id, label: id.toUpperCase(), result: {regionSet: "nuclei", revision: `r-${id}`, field: id, rows: [{region_id: 1, channel_id: "c1", area_px: 10, mean: 5, median: 5, integrated: 50, storage_limit_fraction: 0}],
     masks: {regions: [], metadata: {mask_revision_id: `r-${id}`}}, exclusions: [], protocol: "3.0.0", measurement: {version: "1.1.0", mode: "raw_intensity"}}}));
   const initialSpec = {statistics: {method: {kind: "comparison", test: "welch-t", omnibus: null, association: null, x: null, y: null}, metric: "mean", channel_id: "c1", design: "independent", unit_definition: "", pairing_basis: "", conditions: ["A", "B"], comparisons: [["A", "B"]],
     field_metadata: Object.fromEntries(FIELDS.map(id => [id, metadata(PLACES[id])]))}};
   await act(async () => {root.render(createElement(ConnectedResults, {adapter: {selectRevisions: async () => ({version: 1, entries: []}), comparisonSelection: async () => null}, workspace: "w", selection: {version: 1, entries: []}, target: "nuclei", metric: "mean", channel: "c1",
-    mode: "statistics", shown: true, onSource: () => undefined, onSaveDraft: async () => undefined, items, initialSpec} as never));});
+    mode: "statistics", shown: true, onSource: () => undefined, onSaveDraft: async () => undefined, items: change(items), initialSpec, ...rest} as never));});
   await wait(900);
 }
 /** The saved comparison is on screen (with its p value or without), and nothing waits for 「計算」. */
+const EARLIER = "この結果は、変える前のもの";
 const shown = () => ({figure: host.querySelector("[data-calculate]") ? "none" : "saved", p: host.textContent!.includes("Welch t-test")});
 
 describe("an analysis that is opened again", () => {
@@ -61,5 +63,24 @@ describe("an analysis that is opened again", () => {
     await open();
     await act(async () => [...host.querySelectorAll("button")].find(value => value.textContent === "別々に用意した")!.click());await wait(900);
     expect(shown()).toEqual({figure: "saved", p: true});expect(posts).toEqual([]);
+  });
+  it("says of the images it belongs to when one was added, and calculates that of the present ones as soon as they are measured", async () => {
+    await open(items => [...items, {fieldId: "f5", label: "F5"}]);
+    expect(host.textContent).toContain(EARLIER);expect(shown().figure).toBe("saved");expect(posts).toEqual([]);
+    expect([...host.querySelectorAll("details")].at(-1)!.textContent).toBe("元の視野（保存時の解析版）F1F2F3F4");
+  });
+  it("calculates again without an image that was left out; the earlier result stays, and says so, until then and when that fails", async () => {
+    await open(items => items.map(item => item.fieldId === "f2" ? {...item, excluded: true} : item));
+    expect(posts).toHaveLength(1);
+    expect(host.textContent).toContain(EARLIER);expect(shown().figure).toBe("saved");
+    // The next thing to do is offered beside it: to calculate again.
+    expect([...host.querySelectorAll("button")].some(value => value.textContent === "計算" && !value.disabled)).toBe(true);
+  });
+  it("shows no result while the images are still being read: whose it is, is not known yet", async () => {
+    await open(items => items.slice(0, 1), {loading: true});
+    expect(host.textContent).toContain("読み込み中…");expect(host.textContent).not.toContain(EARLIER);
+    expect(host.querySelector("img")).toBeNull();expect(posts).toEqual([]);
+    await open();
+    expect(host.textContent).not.toContain(EARLIER);expect(shown().figure).toBe("saved");
   });
 });

@@ -1152,6 +1152,20 @@ describe("the kind of request (#284 W7)",()=>{
     await expect(context.runtime.applySetup({nuclear:[],shared:[{fieldId:"gone",from:"f1"}],design:null})).rejects.toThrow();
     expect(saved).toHaveLength(1);
   });
+  it("reads the workspace again when another tab changed it, and only then",async()=>{
+    const {runtime,adapter,loadPreview,assignments}=fixture();
+    expect(await runtime.lookAgain()).toBe(false);
+    await runtime.load("w");const read=()=>loadPreview.mock.calls.length,before=read();
+    expect(await runtime.lookAgain()).toBe(false);expect(read()).toBe(before);
+    adapter.isSelectionCurrent.mockResolvedValueOnce(false);
+    expect(await runtime.lookAgain()).toBe(true);expect(read()).toBe(before+1);
+    adapter.getChannelAssignments.mockResolvedValueOnce({...assignments,version:2});
+    expect(await runtime.lookAgain()).toBe(true);expect(read()).toBe(before+2);
+    // Another operation started meanwhile is not interrupted; the next look finds the change.
+    let answer:(value:boolean)=>void=()=>undefined;adapter.isSelectionCurrent.mockImplementationOnce(()=>new Promise(resolve=>{answer=resolve;}));
+    const looking=runtime.lookAgain(),running=runtime.saveSettings();
+    answer(false);expect(await looking).toBe(false);await running;
+  });
   it("waits for the researcher's choice when an answer names several nuclear stains",async()=>{
     const context=fixture();let role:"nuclear"|null=null;
     const channels=()=>[{id:"c4",label:"DRAQ",stain:"DRAQ",role},{id:"c5",label:"DAPI",stain:"DAPI",role:role?"measure" as const:null}];
