@@ -19,7 +19,6 @@ per-field descriptions consume only the nuclei the researcher chose to keep.
 """
 from __future__ import annotations
 
-import json
 import math
 from collections import Counter, defaultdict
 from typing import Any
@@ -34,9 +33,10 @@ from .gfp_gate import (
     control_thresholds,
     exploratory_thresholds,
 )
-from .region_measurement_v2 import region_table_from_json, require_region_metric
+from .region_measurement_v2 import require_region_metric
 from .region_metadata import image_content
 from .saturation import saturated, unknown_among
+from .saved_report import table_parts
 
 FILTER_VERSION = "1.0.0"
 GATE_KEYS = ("gfp_mean", "gfp_gate_threshold", "gfp_gate_reason", "gfp_positive", "gfp_control_field")
@@ -110,6 +110,19 @@ def _channel(image_info, channel_id):
     return next((item for item in (image_info or {}).get("channels", []) if item.get("channel_id") == channel_id), None)
 
 
+def _nuclear_tables(sources, measured_fields, error_prefix):
+    """The table of the nuclei of every field, a part of its regions at a time."""
+    for fid in sorted(measured_fields):
+        entry = sources.get(fid)
+        if not isinstance(entry, dict):
+            raise ValueError(f"{error_prefix}_nuclear_source_unbound")
+        try:
+            for part in table_parts(entry["table"]):
+                yield fid, entry, part
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"{error_prefix}_nuclear_source_invalid") from None
+
+
 def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, channel_id=None,
                   value_key="gfp_mean", saturation_key="gfp_saturated", error_prefix="gfp_gate",
                   include_excluded=False):
@@ -121,14 +134,7 @@ def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, channel_id=None,
     rows: dict[tuple[str, int], dict[str, Any]] = {}
     excluded_fields: set[str] = set()
     records: dict[str, dict[str, Any]] = {}
-    for fid in sorted(measured_fields):
-        entry = sources.get(fid)
-        if not isinstance(entry, dict):
-            raise ValueError(f"{error_prefix}_nuclear_source_unbound")
-        try:
-            table = region_table_from_json(json.dumps(entry["table"]))
-        except (KeyError, TypeError, ValueError):
-            raise ValueError(f"{error_prefix}_nuclear_source_invalid") from None
+    for fid, entry, table in _nuclear_tables(sources, measured_fields, error_prefix):
         if (table.field_id != fid or table.region_set.mask_revision_id != entry.get("mask_revision_id")
                 or table.mask_sha256 != entry.get("mask_sha256")
                 or image_content(entry.get("image_info") or {}) != image_content(snapshot[fid].get("image_info") or {})

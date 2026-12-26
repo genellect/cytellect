@@ -405,7 +405,7 @@ def require_region_metric(measurement: MeasurementPolicy | None, metric: str) ->
         raise ValueError("region_metric_not_measured")
 
 
-def region_table_from_json(value: str) -> RegionMeasurementTableType:
+def region_table_from_json(value: str | bytes) -> RegionMeasurementTableType:
     return _TABLE.validate_json(value, strict=True)
 
 

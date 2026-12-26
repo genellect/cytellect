@@ -60,6 +60,7 @@ from cytellect_analysis.region_policy import measurement_protocol
 from cytellect_analysis.regions import _array_hash, plane_hash
 from cytellect_analysis.saturation import limits_of
 from cytellect_analysis.saved_files import statistics_files
+from cytellect_analysis.saved_report import read_report
 from cytellect_analysis.signal_engine import detect_positive_regions
 from cytellect_api.db import jobs, revisions
 from cytellect_api.mask_dependencies import can_rebind_compartment
@@ -71,7 +72,7 @@ from .report_files import checked_outlines, write_report, write_table
 
 # Rows of a table (regions x colours) beside which the JVM of the detections, two gigabytes, may stay in memory; and what a row
 # needs while the table of its field is made and written.
-ROWS_BESIDE_THE_ENGINE, ROW_BYTES = 200_000, 2_100
+ROWS_BESIDE_THE_ENGINE, ROW_BYTES = 200_000, 2_300
 REGION_FIELD_ERRORS = {
     "cellpose_adapter_missing", "cellpose_runtime_missing", "cellpose_model_missing",
     "cellpose_adapter_integrity_failed", "cellpose_model_integrity_failed", "cellpose_input_invalid",
@@ -727,7 +728,7 @@ def run_region_export(store, job, output):
     from .region_export_sources import bundle_file, collect_dependencies
 
     files = store.files
-    report = read_json(files.get(revision["result_dir"], "measurements.json"))
+    report = read_report(files.get(revision["result_dir"], "measurements.json"))
     raw = []
     include_raw = bool(job["payload"].get("include_raw", False))
     if include_raw:

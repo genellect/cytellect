@@ -8,10 +8,10 @@ analysis (`Store.finish`). Exclusions are not copied: a report repeats its revis
 import threading
 import time
 
+from cytellect_analysis.saved_report import read_report
 from sqlalchemy import and_, or_, select, update
 
 from .db import revisions
-from .storage import read_json
 
 VERSION = 1
 # Waits before a report that another program holds for a moment (a virus scanner on Windows) is read again.
@@ -35,7 +35,7 @@ def attempt_outcome(job, output) -> dict | None:
     if job["kind"] != "analysis":
         return None
     try:
-        return analysis_outcome(read_json(output / "measurements.json"))
+        return analysis_outcome(read_report(output / "measurements.json"))
     except Exception:  # Whatever is wrong with the report, a finished analysis does not fail here.
         return None
 
@@ -80,7 +80,7 @@ def _missing(store, workspace_ids, starting):
 def _read(store, result_dir, waits=READ_AGAIN_SECONDS) -> dict:
     for wait in (*waits, None):
         try:
-            return analysis_outcome(read_json(store.files.get(result_dir, "measurements.json")))
+            return analysis_outcome(read_report(store.files.get(result_dir, "measurements.json")))
         except FileNotFoundError:
             break
         except OSError:

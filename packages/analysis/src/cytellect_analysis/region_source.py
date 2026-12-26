@@ -3,10 +3,10 @@ loading them (genellect/cytellect#347): the first request of a session waited ab
 from __future__ import annotations
 
 import hashlib
-import json
 
 from .descriptive import region_report_measurement_policy
 from .region_policy import MEASUREMENT_POLICY
+from .saved_report import json_pieces
 
 
 def source_fingerprint(report, config):
@@ -15,8 +15,10 @@ def source_fingerprint(report, config):
         "recipe", "field_ids", "field_snapshot", "backgrounds", "exclusions", "review_record")}
     if measurement is not None:
         source["measurement"] = measurement.model_dump(mode="json")
-    return hashlib.sha256(json.dumps({"report": report, "source": source}, sort_keys=True,
-                                    separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+    digest = hashlib.sha256()
+    for piece in json_pieces({"report": report, "source": source}, level=None):
+        digest.update(piece.encode())
+    return digest.hexdigest()
 
 
 def _measurement_policy(report, config):

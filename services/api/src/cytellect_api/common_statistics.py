@@ -7,6 +7,7 @@ from cytellect_analysis.common_statistics_contracts import (
     RegionAssociationResult,
     RegionComparisonResultV2,
 )
+from cytellect_analysis.saved_report import read_report
 from fastapi import Depends, HTTPException
 from pydantic import Field, TypeAdapter
 
@@ -52,7 +53,7 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
         require_gate_source(rev, getattr(body, "selection", None))
         require_gate_source(rev, getattr(body, "x_selection", None))
         require_gate_source(rev, getattr(body, "y_selection", None))
-        report = read_json(result_file(store, rev, "measurements.json"))
+        report = read_report(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
             raise HTTPException(409, "review_required")
         config = {**rev["config"], "review_record": rev["review_record"] or {}}

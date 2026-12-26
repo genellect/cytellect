@@ -44,6 +44,7 @@ from cytellect_analysis.region_contracts import (
     validate_region_report_policy,
 )
 from cytellect_analysis.region_metadata import region_metadata_child_config
+from cytellect_analysis.saved_report import read_report
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
@@ -517,7 +518,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         require_result(store, rev)
         if not store.files.has(rev["result_dir"], field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
-        report = read_json(result_file(store, rev, "measurements.json"))
+        report = read_report(result_file(store, rev, "measurements.json"))
         return {"regions": outlines_of(result_file(store, rev, field_id, "labels.npy")),
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
@@ -553,7 +554,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if not store.files.has(parent["result_dir"], body.field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
         if body.expected_mask_revision_id is not None:
-            metadata = read_json(result_file(store, parent, "measurements.json")).get("field_masks", {}).get(body.field_id, {})
+            metadata = read_report(result_file(store, parent, "measurements.json")).get("field_masks", {}).get(body.field_id, {})
             if metadata.get("mask_revision_id") != body.expected_mask_revision_id:
                 raise HTTPException(409, "stale_region_mask")
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
@@ -569,7 +570,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if body.field_ids is not None and set(body.field_ids) != set(parent["config"]["field_ids"]):
             raise HTTPException(409, "field_selection_requires_new_analysis")
         selected = list(parent["config"]["field_snapshot"].values())
-        validate_request(body, selected, read_json(result_file(store, parent, "measurements.json")).get("field_masks", {}))
+        validate_request(body, selected, read_report(result_file(store, parent, "measurements.json")).get("field_masks", {}))
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         # Returning to v1 removes the v2 policy instead of retaining it through
         # an update of the old revision dictionary. Other v1 defaults stay exact.

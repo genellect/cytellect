@@ -9,8 +9,8 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from cytellect_analysis.region_measurement_v2 import RegionMeasurementTableType
+from cytellect_analysis.saved_report import check_report, read_report
 from cytellect_api.storage import clean
 
 _text = json.JSONEncoder(ensure_ascii=False, indent=2, allow_nan=False).encode  # as write_json writes
@@ -50,7 +50,6 @@ def _first(lines):
 
 def checked_outlines(path: Path, config: dict) -> dict:
     """A saved report that was checked as a whole, for its outlines only: which fields have a table, without what the tables hold."""
-    text = path.read_text(encoding="utf-8")
-    validate_region_report_policy(region_report_from_json(text), config)
-    report = json.loads(text)
+    report = read_report(path)
+    check_report(report, config)
     return {**report, "field_tables": dict.fromkeys(report["field_tables"])}

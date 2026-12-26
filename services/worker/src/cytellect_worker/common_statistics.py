@@ -9,6 +9,7 @@ from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonRequestV2,
 )
 from cytellect_analysis.gfp_selection import gate_of
+from cytellect_analysis.saved_report import read_report
 from cytellect_api.db import revisions
 from cytellect_api.storage import read_json, write_json
 from cytellect_api.workspace_selection import same_selection, selection_at
@@ -45,7 +46,7 @@ def run_common_statistics(store, job, output):
     # One declared stratum per comparison, under the design saved now (experiment design 1.1.0).
     with store.read() as conn:
         check_source_strata(saved_experiment(conn, rev["workspace_id"]), rev["config"])
-    report = read_json(store.files.get(rev["result_dir"], "measurements.json"))
+    report = read_report(store.files.get(rev["result_dir"], "measurements.json"))
     if report["field_failures"]:
         raise ValueError("review_required")
     config = {**rev["config"], "review_record": rev["review_record"] or {}}

@@ -69,7 +69,7 @@ def count_reads(monkeypatch, *failures):
             reads.append(parts)
             raise
 
-    monkeypatch.setattr(outcomes, "read_json", read)
+    monkeypatch.setattr(outcomes, "read_report", read)
     monkeypatch.setattr(LocalFiles, "get", ask)
     return reads
 
@@ -337,7 +337,7 @@ def test_the_workers_slots_read_a_report_once_between_them(tmp_path, monkeypatch
         together.wait(10)
         advance_workspace_runs(store, settings)
 
-    monkeypatch.setattr(outcomes, "read_json", slow)
+    monkeypatch.setattr(outcomes, "read_report", slow)
     with ThreadPoolExecutor(4) as slots:
         list(slots.map(slot, range(4)))
     assert len(reads) == 1 and view()["state"] == "succeeded"

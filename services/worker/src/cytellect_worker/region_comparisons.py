@@ -2,9 +2,10 @@
 import math
 
 from cytellect_analysis.region_comparison_contracts import RegionComparisonRequest
+from cytellect_analysis.saved_report import read_report
 from cytellect_analysis.statistical_methods import CURRENT_METHODS_TEMPLATE
 from cytellect_api.db import revisions
-from cytellect_api.storage import read_json, write_json
+from cytellect_api.storage import write_json
 
 
 def run_region_comparison(store, job, output):
@@ -26,7 +27,7 @@ def run_region_comparison(store, job, output):
         design = saved_experiment(conn, rev["workspace_id"])
     refuse_legacy_comparison(design)
     check_source_strata(design, rev["config"])
-    report = read_json(store.files.get(rev["result_dir"], "measurements.json"))
+    report = read_report(store.files.get(rev["result_dir"], "measurements.json"))
     if report["field_failures"]:
         raise ValueError("review_required")
     config = {**rev["config"], "review_record": rev["review_record"] or {}}

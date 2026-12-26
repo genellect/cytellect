@@ -42,14 +42,13 @@ from .region_contracts import (
     RegionSignalRecipe,
     ScaledNuclearRecipe,
     SizedNuclearRecipe,
-    region_report_from_json,
     scientific_specification,
-    validate_region_report_policy,
 )
 from .region_measurement_v2 import measure_regions_versioned
 from .regions import SATURATION_RULE, SaturationRecord, _array_hash
 from .roi import write_rois
 from .saturation import Limit, saturated_pixels, saved_limits
+from .saved_report import check_report, json_pieces, read_report
 from .steps import copy_file, copy_stream
 
 FORMAT = "cytellect-region-reproducibility/1"
@@ -69,8 +68,9 @@ def bundle_format(policy):
 
 def _json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8")
+    with path.open("w", encoding="utf-8") as stream:
+        stream.writelines(json_pieces(value))
+        stream.write("\n")
 
 
 def _safe_path(root: Path, relative: str) -> Path:
@@ -290,8 +290,12 @@ def _saturation_lines(report):
 
 
 def region_methods(config, report, provenance):
+    check_report(report, config)
+    return _region_methods(config, report, provenance)
+
+
+def _region_methods(config, report, provenance):
     request = _request(config)
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
     area_only = request.measurement is not None and request.measurement.mode == "area_only"
     raw_only = request.measurement is not None and request.measurement.mode == "raw_intensity"
     nuclear = isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe))
@@ -462,19 +466,23 @@ def _intensity_source(info):
 
 def _long_rows(report, config):
     exclusions = {(item["field_id"], item.get("region_id")): item["reason"] for item in report["exclusions"]}
-    rows = []
-    for fid, table in sorted(report["field_tables"].items()):
+    for fid in sorted(report["field_tables"]):
+        table = report["field_tables"][fid]
         channels = {item["channel"]["channel_id"]: item["channel"] for item in table["channel_provenance"]}
         metadata = config["field_snapshot"][fid]["metadata"]
         for row in table["rows"]:
             channel = channels[row["channel_id"]]
             reason = exclusions.get((fid, None)) or exclusions.get((fid, row["region_id"]))
-            rows.append({**row, "region_label": table["region_set"]["label"],
-                         "channel_label": channel["label"], "stain": channel["stain"],
-                         "input_mode": config["field_snapshot"][fid]["image_info"].get("input_mode", "native"),
-                         "intensity_source": _intensity_source(config["field_snapshot"][fid]["image_info"]),
-                         **metadata, "excluded": bool(reason), "exclusion_reason": reason})
-    return rows
+            yield {**row, "region_label": table["region_set"]["label"],
+                   "channel_label": channel["label"], "stain": channel["stain"],
+                   "input_mode": config["field_snapshot"][fid]["image_info"].get("input_mode", "native"),
+                   "intensity_source": _intensity_source(config["field_snapshot"][fid]["image_info"]),
+                   **metadata, "excluded": bool(reason), "exclusion_reason": reason}
+
+
+def _write_long_rows(path: Path, report, config) -> None:
+    columns = dict.fromkeys(key for row in _long_rows(report, config) for key in row)
+    write_csv(path, _long_rows(report, config), columns=list(columns))
 
 
 def uses_compartment_summary(spec):
@@ -608,7 +616,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
     nuclear-features/1.0.0 values of nuclear shape or signal results (worker ``load_nuclear_features``). ``outline_files``: field ->
     channel -> the plane with the largest values along Z, for channels that are sums; it shows their saturated pixels."""
     request = _request(config)
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
+    check_report(report, config)
     if report.get("analysis_kind") != "region-2d" or report.get("recipe") != request.recipe.model_dump(mode="json"):
         raise ValueError("region_bundle_report_mismatch")
     mask_files = dict(mask_files)
@@ -652,7 +660,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             for kind in ("nuclear", "nucleolar"):
                 if kind in entry:
                     save_plane(folder / f"{kind}.npy", entry[kind + "_labels"], np.uint32)
-    write_csv(content / "regions.csv", _long_rows(report, config))
+    _write_long_rows(content / "regions.csv", report, config)
     write_csv(content / "field-outcomes.csv", [{"field_id": fid, "outcome": status}
                                                 for fid, status in report["field_outcomes"].items()])
     for fid, source in sorted(mask_files.items()):
@@ -707,7 +715,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
     if omitted_statistics:
         # Recorded, not silently dropped: these saved results cannot be replayed from this bundle.
         _json(content / "statistics-omitted.json", list(omitted_statistics))
-    methods = region_methods(config, report, provenance)
+    methods = _region_methods(config, report, provenance)
     (content / "methods.md").write_text(methods, encoding="utf-8")
     (destination / "methods.md").write_text(methods, encoding="utf-8")
     (content / "replay.py").write_text(
@@ -804,8 +812,8 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
     record = json.loads((bundle_dir / "revision.json").read_text(encoding="utf-8"))
     config = record["config"]
     request = _request(config)
-    report = json.loads((bundle_dir / "measurements.json").read_text(encoding="utf-8"))
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
+    report = read_report(bundle_dir / "measurements.json")
+    check_report(report, config)
     dependencies = {}
     for fid in report["field_tables"]:
         folder = _safe_path(bundle_dir, f"dependencies/{fid}")
@@ -866,7 +874,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
             dependencies[fid] = replay_field(dependencies[fid], fid, channels, labels, table, saturated)
     reproduced = {**report, "field_tables": tables}
     _json(output_dir / "measurements.json", reproduced)
-    write_csv(output_dir / "regions.csv", _long_rows(reproduced, config))
+    _write_long_rows(output_dir / "regions.csv", reproduced, config)
     descriptions_match = True
     comparisons_match = True
     has_comparisons = False

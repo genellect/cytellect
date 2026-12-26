@@ -1,9 +1,8 @@
 """Collect owned, hash-bound dependency masks without including original images."""
 import numpy as np
 from cytellect_analysis.images import sha256
-from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
+from cytellect_analysis.saved_report import read_report
 from cytellect_api.db import revisions
-from cytellect_api.storage import read_json
 
 from .compartment_sources import load_compartment_summaries
 
@@ -18,12 +17,14 @@ def bundle_file(find, output, *parts):
 
 
 def collect_dependencies(store, revision, report, provenance):
+    """The bundle checks the reports of the parents before it uses them."""
     if revision["config"].get("recipe", {}).get("source") not in {"fiji_nuclear_compartment", "cellpose_cell"}:
         return {}
     recipe = revision["config"]["recipe"]
     summaries = (load_compartment_summaries(store, revision, report)
                  if recipe.get("compartment") == "nucleoplasm" and recipe.get("nucleolar_revision_id") else {})
     dependencies = {}
+    parents: dict[str, tuple[dict, str]] = {}  # one analysis made the nuclei of all fields: its report is read once
     for fid in report["field_tables"]:
         identities = provenance["fields"][fid]
         entry = {}
@@ -37,9 +38,10 @@ def collect_dependencies(store, revision, report, provenance):
             if (not source or source["workspace_id"] != revision["workspace_id"]
                     or source["state"] != "succeeded" or not source["result_dir"]):
                 raise ValueError("region_bundle_parent_identity_mismatch")
-            path = store.files.get(source["result_dir"], "measurements.json")
-            source_report = read_json(path)
-            validate_region_report_policy(region_report_from_json(path.read_text(encoding="utf-8")), source["config"])
+            if source["id"] not in parents:
+                path = store.files.get(source["result_dir"], "measurements.json")
+                parents[source["id"]] = read_report(path), sha256(path)
+            source_report, report_sha256 = parents[source["id"]]
             mask = source_report["field_masks"][fid]
             if (mask["mask_sha256"] != identity["mask_sha256"]
                     or mask["mask_revision_id"] != identity["mask_revision_id"]
@@ -48,7 +50,7 @@ def collect_dependencies(store, revision, report, provenance):
                 raise ValueError("region_bundle_parent_identity_mismatch")
             entry[kind] = {"identity": identity}
             if kind == "nuclear":
-                entry[kind].update(config=source["config"], report=source_report, report_sha256=sha256(path))
+                entry[kind].update(config=source["config"], report=source_report, report_sha256=report_sha256)
             entry[kind + "_labels"] = np.load(store.files.get(source["result_dir"], fid, "labels.npy"), allow_pickle=False, mmap_mode="r")
         if fid in summaries:
             entry["summary"] = summaries[fid]
