@@ -2,6 +2,7 @@
 is, a name means one file, an axis keeps its meaning, a value stays what it is, and no number makes anybody count without end. The
 planes hold numbers drawn at random or steps: they check the reading, not a biological image."""
 import io
+import itertools
 import json
 import math
 import os
@@ -410,8 +411,8 @@ def test_an_olympus_file_that_ends_before_its_list_is_read_by_its_blocks(tmp_pat
     planes = numbers(2, 4, 16, 20)
     whole = oir(planes)
     each = 16 * 20 * 2
-    for length in (len(whole), len(whole) - 10, len(whole) - 300, len(whole) - 2 * each, len(whole) // 2):
-        (tmp_path / "a.oir").write_bytes(whole[:length])
+    for length, zeros in itertools.product((len(whole), len(whole) - 10, len(whole) - 300, len(whole) - 2 * each, len(whole) // 2), (False, True)):
+        (tmp_path / "a.oir").write_bytes(whole[:length] + bytes(len(whole) - length if zeros else 0))
         with open_images(tmp_path / "a.oir") as file:
             picture, came = file.pictures[0], 0
             assert file.format == "OIR" and [channel.name for channel in picture.channels] == ["CH1", "CH2"] and not picture.unnamed
@@ -525,6 +526,17 @@ def test_a_picture_of_which_some_tiles_are_lost_is_not_whole(tmp_path):
     struct.pack_into("<q", content, 32 + 52, len(content) + 1000)  # the list lies behind the end
     whole.write_bytes(content)
     assert refused(whole) == "cut_off"
+    # Of several scenes only the one in which the file breaks off is doubtful: here the second colour becomes a scene of its own.
+    with open_images(FORMATS / "chchd10.czi") as file:
+        places, planes = sorted(entry.file_position for entry in file._file.filtered_subblock_directory), every_plane(file, file.pictures[0])[:, 0, 0]
+    for scene, place in enumerate(places):
+        view, colour = (content.index(axis + bytes(3), place + 80, place + 400) for axis in (b"V", b"C"))  # behind the head of the image
+        content[view:view + 8], content[colour + 4:colour + 8] = struct.pack("<4si", b"S", scene), struct.pack("<i", 0)
+    whole.write_bytes(content)
+    with open_images(whole) as file:
+        assert file.cut and len(file.pictures) == 2 and any(np.array_equal(file.plane(file.pictures[0]), plane) for plane in planes)
+        with pytest.raises(CutOff):
+            file.plane(file.pictures[1])
 
 
 @needs_fiji

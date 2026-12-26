@@ -256,9 +256,9 @@ class _Ending(io.BufferedReader):
     it gives zeros behind its end, for a library that would not even begin otherwise."""
     MOST = 1 << 24  # bytes that it goes on with behind its end: whoever reads until a file ends has to come to an end
 
-    def __init__(self, path: Path | str, other: Mapping[int, bytes] | None = None):
+    def __init__(self, path: Path | str, other: Mapping[int, bytes] | None = None, size: int | None = None):
         super().__init__(io.FileIO(path))
-        self.size, self._other, self.short = Path(path).stat().st_size, dict(other or {}), False
+        self.size, self._other, self.short = Path(path).stat().st_size if size is None else size, dict(other or {}), False
         self.reach = max([self.size, *(place + len(content) for place, content in self._other.items())])
         self._follows, self._given = b"", 0
 
@@ -670,6 +670,8 @@ class _Czi(ImageFile):
         tiles = int(_positive(image.get("SizeM")) or 1)
         parts = min(tiles - len({entry.mosaic_index for entry in self._file.filtered_subblock_directory}), 99) if listed else 0
         self.absent = tuple(name for number in range(1, parts + 1) if not (path.parent / (name := f"{path.stem}({number}).czi")).is_file())
+        # When the list is lost, tiles may be. Each scene may have another number of them: the settings say what the largest one is.
+        most = 0 if listed else max(tiles, *(len({entry.mosaic_index for entry in scene.directory_entries}) for scene in self._file.scenes.values()))
         self.pictures = []
         for series, (key, scene) in enumerate(self._file.scenes.items()):
             size, scale, objective, own = scene.mpp or (sides.get("X"), sides.get("Y")), scene.coord_scales, scene.objective or {}, channels
@@ -684,7 +686,7 @@ class _Czi(ImageFile):
                 time_step_s=step, moments_s=self._moments(scene),  # the library would give the step that was planned
                 magnification=_positive(objective.get("NominalMagnification")), numerical_aperture=_positive(objective.get("LensNA")),
                 acquired=_moment(image.get("AcquisitionDateAndTime")) or _moment(_first(record.get("Information", {}).get("Document"), "CreationDate")),
-            ), scene.sizes, self._reader(scene, 0 if listed else tiles if len(self._file.scenes) == 1 else 1), len(scene.directory_entries),
+            ), scene.sizes, self._reader(scene, most, len(self._file.scenes) == 1), len(scene.directory_entries),
                 # The last of four values of a pixel is how much of it shows.
                 colours=scene.sizes.get("S", 1) in (3, 4), samples=range(min(scene.sizes.get("S", 1), 3)))
 
@@ -717,6 +719,7 @@ class _Czi(ImageFile):
             known.update(attachment_directory=())
         # The image that lies last in the file: when that is whole, all of them are.
         last = max(file.filtered_subblock_directory, key=lambda entry: entry.file_position)
+        self._last = last.file_position
         # Nothing that is packed ends with zeros, and where the head of an image should be there are none.
         if int(last.compression) or last.file_position < size and CziSegment(file, last.file_position).sid != "ZISRAWSUBBLOCK":
             self._stream.ends_with_zeros(path)
@@ -779,11 +782,12 @@ class _Czi(ImageFile):
                        gain=_number(_first(setting.get("DetectorSettings"), "Voltage", "Gain")),
                        laser_percent=_positive(1 - kept, 100) if kept is not None else None)
 
-    def _reader(self, scene: Any, tiles: int) -> Read:
+    def _reader(self, scene: Any, tiles: int, alone: bool) -> Read:
         """``tiles``: of how many the picture consists, when the file ends before the list of them: then those that are lost
-        would come out black."""
+        would come out black. ``alone``: there is no other scene. Else it is only asked where the file breaks off, because each
+        scene may have fewer: then nobody knows whether that one is whole."""
         first = dict(zip(scene.dims, scene.start, strict=True))  # a selection names the numbers of the file, not the place in the picture
-        tiles, lost = max(tiles, len({entry.mosaic_index for entry in scene.directory_entries})) if tiles else 0, CutOff if tiles else MissingPlane
+        lost = CutOff if tiles else MissingPlane
         # The library leaves out an axis of one place: the rows of a line that is scanned again and again.
         shape = (scene.sizes.get("Y", 1), scene.sizes.get("X", 1), *([scene.sizes["S"]] if "S" in scene.sizes else []))
 
@@ -791,7 +795,7 @@ class _Czi(ImageFile):
             try:
                 plane = scene(**{axis: first[axis] + index for axis, index in at.items() if axis in first})
                 entries = plane.directory_entries
-                if tiles and len({entry.mosaic_index for entry in entries}) < tiles:
+                if len({entry.mosaic_index for entry in entries}) < tiles and (alone or any(entry.file_position == self._last for entry in entries)):
                     raise lost("missing_tiles")
                 parts = [entry.read_segment_data(self._file) for entry in (entries[:1] if self._begins else entries)]
                 if any(part.SID != "ZISRAWSUBBLOCK" for part in parts):  # the library would leave its place black
@@ -1143,8 +1147,8 @@ class _Oir(ImageFile):
         # A long recording goes on in "x_00001", "x_00002" and so on.
         further = [one.name for one in path.parent.iterdir() if re.fullmatch(re.escape(path.stem) + r"_\d{5}", one.name)]
         self.absent = tuple(sorted(name for name in further if _beside(name, path, folder or path.parent) is None))
-        listed, every = _oir_list(path)
-        self._stream, self._lost = _Ending(path, listed), bool(listed)
+        listed, every, until = _oir_list(path)
+        self._stream, self._lost = _Ending(path, listed, until), bool(listed)
         self._file = OirFile(self._stream, multifile=not self.absent)
         self._block: tuple[Any, np.ndarray] = (None, np.empty(0))  # the plane that was put together last
         # The colours in the order of the settings. They lie in the same order in the file, when those are lost.
@@ -1235,15 +1239,20 @@ class _Oir(ImageFile):
         self._stream.close()
 
 
-def _oir_list(path: Path) -> tuple[dict[int, bytes], bool]:
+def _oir_list(path: Path) -> tuple[dict[int, bytes], bool, int]:
     """What to tell the library when an OIR file ends before the list of its blocks: a list of those that are there, as it
-    would stand behind them (``_Ending``). Each block begins with its length, and the next one follows. And whether these are
-    all: its head says where the list begins."""
+    would stand behind them (``_Ending``). Each block begins with its length, and the next one follows. Whether these are all:
+    its head says where the list begins. And up to where the file was written."""
     size = path.stat().st_size
     with path.open("rb") as stream:
         head = stream.read(96)
-        if len(head) < 96 or struct.unpack_from("<Q", head, 32)[0] <= size:
-            return {}, True
+        if len(head) < 96:
+            return {}, True, size
+        ends, begins = struct.unpack_from("<QQ", head, 32)
+        if ends <= size:
+            if (until := _written(path)) > ends - 64:
+                return {}, True, size
+            size = until  # the list, which lies last, is not all there
         blocks, place = list[int](), 96
         while place + 8 <= size:
             stream.seek(place)
@@ -1254,8 +1263,7 @@ def _oir_list(path: Path) -> tuple[dict[int, bytes], bool]:
                 break
             blocks.append(place)
             place += 8 + behind
-    every = place >= struct.unpack_from("<Q", head, 40)[0] and size >= place
-    return {32: struct.pack("<QQ", size + 4 + 8 * len(blocks), size), size: b"\xff" * 4 + struct.pack(f"<{len(blocks)}Q", *blocks)}, every
+    return {32: struct.pack("<QQ", size + 4 + 8 * len(blocks), size), size: b"\xff" * 4 + struct.pack(f"<{len(blocks)}Q", *blocks)}, begins <= place <= size, size
 
 
 def _beside(name: str, path: Path, folder: Path) -> Path | None:
