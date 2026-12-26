@@ -30,8 +30,19 @@ it("shows the first image before there is a figure, and nothing where neither ca
   api.fetchBlob.mockResolvedValue("png");
   expect(await readFacts("w")).toEqual({groups: 0, images: 2, picture: {kind: "image", blob: "png"}});
   expect(api.fetchBlob.mock.calls).toEqual([["/v1/region-fields/f/preview?channel_id=C%201&gain=1"]]);
-  api.fetchBlob.mockRejectedValue(new Error("gone"));
-  expect((await readFacts("w")).picture).toBeNull();
+  for (const status of [404, 422]) {
+    api.fetchBlob.mockRejectedValue({status});
+    expect((await readFacts("w")).picture).toBeNull();
+  }
+});
+
+it("says of a picture that did not come that it is unread, never that there is none, and shows no other in its place", async () => {
+  answers([job("a", "statistics", "succeeded", 1)]);
+  for (const failure of [{status: 0}, {status: 401}, {status: 429}, {status: 503}, new TypeError("lost")]) {
+    api.fetchBlob.mockReset().mockRejectedValue(failure);
+    expect(await readFacts("w")).toEqual({groups: 0, images: 2, picture: "unread"});
+    expect(api.fetchBlob).toHaveBeenCalledTimes(1);
+  }
 });
 
 it("writes the day and the facts as a card shows them", () => {

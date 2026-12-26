@@ -54,7 +54,8 @@
 .example span span{color:var(--quiet)}
 .dialog{width:min(860px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:28px 32px 32px;border:0;border-radius:16px;background:#fff;color:inherit;overflow:auto}
 .dialog::backdrop{background:#1c233099}
-.dialog h2{font-size:24px;font-weight:650;line-height:1.35}
+.dialog h2{font-size:24px;font-weight:650;line-height:1.35;outline:0}
+.whole{white-space:nowrap}
 .dialog img{display:block;width:100%;height:auto;margin:20px 0 16px}
 .dialog p{color:var(--quiet)}
 .dialog a{display:inline-flex;align-items:center;min-height:44px;color:var(--pressed);text-underline-offset:4px}
@@ -65,12 +66,15 @@
 .head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
 .list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px;padding:0;list-style:none}
 .card{display:block;height:100%;padding:16px;border:1px solid #cfd6df;border-radius:12px;background:#fff;color:inherit;text-decoration:none}
-.shown{display:grid;place-items:center;aspect-ratio:582/428;margin-bottom:12px;border-radius:6px;background:#fff;overflow:hidden}
+.card>.shown{display:grid;place-items:center;aspect-ratio:582/428;margin-bottom:12px;border-radius:6px;background:#fff;overflow:hidden}
 .shown img{display:block;width:100%;height:100%;object-fit:contain}
 .shown[data-kind=image]{background:#0b0e13}
 .shown[data-kind=none]{background:#f5f6f8;color:var(--quiet)}
 .card strong{display:block;font-size:17px;font-weight:600;overflow-wrap:anywhere}
 .card>span{display:block;color:var(--quiet)}
+/* A figure of many groups is more than twice as wide as high: where there are two columns it takes both, as high as the others. */
+.list{container-type:inline-size}
+@container (min-width:656px){.wide{grid-column:span 2}.wide .shown{aspect-ratio:2.92}}
 /* The bundled Japanese typeface holds the characters of the screens. A name can have others, and is set in one face as a whole. */
 .name{font-family:Inter,"Hiragino Sans","Yu Gothic UI",Meiryo,"Noto Sans CJK JP",sans-serif}
 
@@ -91,8 +95,11 @@
 .page .fold p{margin:4px 0 14px;color:var(--quiet)}
 .account .second{min-width:176px;margin-top:40px}
 
-/* Over an open analysis whose session has ended: it stays readable, and one button leads on. */
-.ended{position:fixed;z-index:50;top:60px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 20px;padding:10px 12px 10px 20px;border-radius:12px;box-shadow:0 8px 28px #1c233040;background:#1c2330;color:#fff;font:500 16px/1.6 Inter,"Noto Sans JP",sans-serif}
+/* A screen whose session has ended: it stays usable below one line, which covers nothing of it. */
+.over{display:flex;flex-direction:column;height:100dvh;overflow:auto;background:#fff}
+.over>main{flex:0 1 auto;min-height:0}
+.over>.page{flex:1 0 auto;min-height:0}
+.ended{position:sticky;z-index:50;top:0;flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 20px;padding:8px 16px;background:#1c2330;color:#fff;font:500 16px/1.6 Inter,"Noto Sans JP",sans-serif}
 .ended a{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border-radius:8px;background:#fff;color:#1c2330;font-weight:600;text-decoration:none}
 .ended a:focus-visible{outline:3px solid #8db4ff;outline-offset:3px}
 

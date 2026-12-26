@@ -3,7 +3,8 @@
 import {useState, useSyncExternalStore} from "react";
 import {AI_SCOPE, DISCUSSION_SCOPE, includePreviews, setIncludePreviews, subscribeAiSettings} from "@/lib/workspace/ai-settings";
 import {requestedPath, SignedIn, signInMessage, useSignedIn, webAccount, type Role, type WebAccount} from "@/lib/web-account";
-import {Bar} from "./Parts";
+import {useNoDrop} from "./dropped";
+import {Bar, Session} from "./Parts";
 import styles from "./entry.module.css";
 
 const ROLES: Record<Role, string> = {owner: "代表", admin: "管理", member: "メンバー"};
@@ -32,12 +33,13 @@ function Account({account}: {account: WebAccount}) {
 
 export default function AccountScreen() {
   const {account, error, retry} = useSignedIn();
-  return <SignedIn.Provider value={account}><div className={styles.page}>
+  useNoDrop();
+  return <SignedIn.Provider value={account}><Session><div className={styles.page}>
     <Bar><a className={styles.barLink} href="/" onClick={event => {event.currentTarget.href = requestedPath();}}>解析に戻る</a></Bar>
     <main className={styles.account}>
       <h1>アカウント</h1>
       {account ? <Account account={account}/> : error ? <><p role="alert" className={styles.problem}>{error}</p><button className={styles.second} onClick={retry}>再接続</button></>
         : <p role="status">接続を確認中…</p>}
     </main>
-  </div></SignedIn.Provider>;
+  </div></Session></SignedIn.Provider>;
 }

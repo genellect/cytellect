@@ -4,6 +4,7 @@ import {useEffect, useState} from "react";
 import {CONTACT_URL} from "@/lib/contact";
 import {readReturn, requestedPath, signInAddress, signInMessage, webAccount, type SignInReturn} from "@/lib/web-account";
 import {DYES, EMISSION_BOX} from "./emission";
+import {useNoDrop} from "./dropped";
 import google from "./google-g.svg";
 import {Bar} from "./Parts";
 import styles from "./entry.module.css";
@@ -35,6 +36,7 @@ function Light() {
 
 export default function LoginScreen() {
   const [returned, setReturned] = useState<SignInReturn>(null);
+  useNoDrop();
   useEffect(() => {
     const read = () => {
       const given = readReturn(window.location.hash);

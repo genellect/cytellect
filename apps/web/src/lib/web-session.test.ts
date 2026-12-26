@@ -57,6 +57,25 @@ it("notes the two refusals that are about who is signed in, once, and only on a 
   expect(sessionTrouble.get()).toBe("other");
 });
 
+it("takes the end of a session back once the same person is signed in again, in another tab or as an answer shows", async () => {
+  const first = await tab();
+  first.openFor(A);
+  const end = () => {first.noteRefusal(401, "session_required"); expect(first.sessionTrouble.get()).toBe("ended");}, changes = vi.fn();
+  end();
+  first.sessionTrouble.subscribe(changes);
+  const second = await tab();
+  second.openFor(B);
+  await new Promise(done => setTimeout(done, 50));
+  expect(first.sessionTrouble.get()).toBe("ended");
+  second.openFor(A);
+  await vi.waitFor(() => expect(first.sessionTrouble.get()).toBeNull());
+  end(); first.noteAnswer();
+  expect([first.sessionTrouble.get(), changes.mock.calls.length]).toEqual([null, 3]);
+  // Somebody else's session stays somebody else's.
+  first.noteRefusal(409, "account_changed"); first.noteAnswer();
+  expect(first.sessionTrouble.get()).toBe("other");
+});
+
 it("works where the browser keeps nothing", async () => {
   const {openFor, closeForAll, openedFor} = await tab();
   for (const name of ["getItem", "setItem", "removeItem"] as const) vi.spyOn(Storage.prototype, name).mockImplementation(() => {throw new DOMException("blocked", "SecurityError");});

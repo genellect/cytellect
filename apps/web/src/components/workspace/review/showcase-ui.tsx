@@ -1,7 +1,8 @@
 "use client";
 /** Additions of the public demo (/demo). Production renders none of these: the context defaults to disabled. */
 import {createContext, useContext, useEffect, useRef, useState, useSyncExternalStore} from "react";
-import {ApiError} from "../../../lib/api";
+import {ApiError, CLOUD_MODE} from "../../../lib/api";
+import {SESSION_ENDED} from "../../../lib/cloud-messages";
 import {isShowcaseNotice, isShowcaseNoticeCode, showcaseTransport, type ProposalExample, type RecordedStatistic, type ShowcaseDataset, type ShowcaseScene} from "../../../lib/showcase";
 import {TERMS} from "../../../lib/showcase/terms";
 import type {ShowcaseState} from "../../../lib/showcase/transport";
@@ -39,6 +40,7 @@ export function isShowcaseNoticeError(error: unknown) {
 }
 export function ErrorText({text, className}: {text: string; className?: string}) {
   if (isShowcaseNotice(text)) return <p className={styles.notice} role="status">{text}</p>;
+  if (CLOUD_MODE && text === SESSION_ENDED) return null; // The notice over the screen says it, with the way back in.
   return <p className={className} role="alert">{text}<ContactLink text={text}/></p>;
 }
 

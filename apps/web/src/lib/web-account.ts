@@ -6,7 +6,7 @@
 import {createContext, useEffect, useRef, useState} from "react";
 import {flushSync} from "react-dom";
 import {cloudMessage} from "./cloud-messages";
-import {closeForAll, forgetWork, onSessionChange, openFor, sessionTrouble} from "./web-session";
+import {closeForAll, forgetWork, noteAnswer, noteRefusal, onSessionChange, openFor, sessionTrouble} from "./web-session";
 
 export type Role = "owner" | "admin" | "member";
 export type WebAccount = {state: "allowed"; user: string; email: string; role: Role; lab: {id: string; name: string}; environment: "staging" | "production"};
@@ -53,18 +53,23 @@ export function readReturn(hash: string): SignInReturn {
 }
 
 const MESSAGES: Record<string, string> = {
-  sign_in_expired: "時間がたったため、ログインできませんでした。もう一度試してください。",
   account_rate_limited: "続けて試した回数が上限に達しました。少し待ってから、もう一度試してください。",
   account_cloud_unavailable: "ログインを一時的に受け付けていません。少し待ってから、もう一度試してください。",
   cookies_blocked: "このブラウザーは Cookie を受け取らない設定です。ログインには Cookie が必要です。",
 };
 export function signInMessage(error: unknown): string {
   const code = error instanceof SignInError ? error.code : typeof error === "string" ? error : UNREACHABLE;
-  return MESSAGES[code] ?? cloudMessage(code) ?? "ログインできませんでした。もう一度試してください。";
+  return (Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined) ?? cloudMessage(code) ?? "ログインできませんでした。もう一度試してください。";
 }
 
-/** Where a sign-in leads: a path of this address as it was asked for. Anything else, and the sign-in itself, is the start. */
-export const nextPath = (value: string | null) => value && /^\/(?![/\\])\S*$/.test(value) && !value.startsWith("/login") ? value : "/";
+/** Where a sign-in leads: one of the screens that ask for it, on this address. Anything else is the start. */
+export function nextPath(value: string | null): string {
+  if (!value || !URL.canParse(value, window.location.origin)) return "/";
+  const to = new URL(value, window.location.origin);
+  if (to.origin !== window.location.origin) return "/";
+  if (to.pathname === "/workspace/") return `/workspace/${to.search}`;
+  return to.pathname === "/account/" ? `/account/${to.search}` : "/";
+}
 /** A screen that leads back to `here`, the sign-in or the account. */
 export const withReturn = (screen: "/login/" | "/account/", here: string) => `${screen}?next=${encodeURIComponent(here)}`;
 /** The path that is open, and the `next` it was given. */
@@ -76,7 +81,8 @@ export const SignedIn = createContext<WebAccount | null>(null);
 
 /**
  * Who is signed in, asked each time a screen opens or comes back into view. Whoever is not goes to the sign-in, which leads
- * back here. When somebody else is signed in now, or nobody, what is on the screen goes first: `account` is null from then on.
+ * back here. When somebody else is signed in now, or somebody has signed out, what is on the screen goes first: `account` is
+ * null from then on. A session that has merely ended takes nothing away: the screen may hold work that is nowhere else yet.
  */
 export function useSignedIn() {
   const [account, setAccount] = useState<WebAccount | null>(null);
@@ -95,12 +101,12 @@ export function useSignedIn() {
     const check = (first: boolean) => webAccount.me().then(value => {
       if (!current) return;
       const key = accountKey(value);
-      if (!first && key === shown.current) return;
+      if (!first && key === shown.current) {noteAnswer(); return;}
       if (shown.current && key !== shown.current) {leave("/"); return;}
       shown.current = key; openFor(key); setAccount(value);
     }, (failure: unknown) => {
       if (!current) return;
-      if (failure instanceof SignInError && failure.status === 401) signIn();
+      if (failure instanceof SignInError && failure.status === 401) {if (first) signIn(); else noteRefusal(401, "session_required");}
       // A screen that is open stays while the connection is gone: it is still the same person's.
       else if (first) setError(signInMessage(failure));
     });

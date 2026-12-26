@@ -43,7 +43,7 @@ export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore,
   const fields = listedFields(items), others = items.filter(item => !refused.includes(item) && (!["追加待ち", "読み込み中"].includes(item.state) || !item.file));
   const loading = items.some(item => item.state === "読み込み中"), addable = fields.some(field => !field.conflicts.length) || items.some(item => item.state === "読み取れない" && item.file);
   const choose = (id: string) => {replacing.current = id;input.current?.click();};
-  return <section className={styles.list} aria-label="取り込みの一覧">
+  return <section id="intake-list" tabIndex={-1} className={styles.list} aria-label="取り込みの一覧">
     <header className={styles.listHeader}>
       <p role="status">{breakdown(items) || "選択中のファイル：なし"}</p>
       <div className={styles.listActions}>

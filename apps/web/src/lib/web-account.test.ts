@@ -37,24 +37,24 @@ it("reads how the sign-in came back, and shows only what can be an address of a 
   for (const other of ["", "電話 03-0000-0000 へ連絡してください", "a@b<script>", `${"a".repeat(65)}@example.org`]) {
     expect([other, readReturn(`#unknown=${encodeURIComponent(other)}`)]).toEqual([other, {unknown: ""}]);
   }
-  expect(readReturn("#failed=sign_in_expired")).toEqual({failed: "sign_in_expired"});
+  expect(readReturn("#failed=sign_in_failed")).toEqual({failed: "sign_in_failed"});
   // Whoever gives up at Google knows it.
   for (const none of ["", "#", "#top", "#failed=sign_in_cancelled"]) expect([none, readReturn(none)]).toEqual([none, null]);
 });
 
 it("has a text for each failure, and one for all that it does not know", () => {
   const {signInMessage, SignInError} = library, OTHER = "ログインできませんでした。もう一度試してください。";
-  const texts = ["sign_in_expired", "account_rate_limited", "account_cloud_unavailable", "cookies_blocked", "busy_try_again", "api_unreachable"].map(signInMessage);
+  const texts = ["account_rate_limited", "account_cloud_unavailable", "cookies_blocked", "busy_try_again", "api_unreachable"].map(signInMessage);
   expect(new Set(texts).size).toBe(texts.length);
   expect(texts).not.toContain(OTHER);
-  expect(signInMessage("x")).toBe(OTHER);
+  for (const code of ["x", "constructor", "toString", "__proto__", "sign_in_failed"]) expect([code, signInMessage(code)]).toEqual([code, OTHER]);
   expect(signInMessage(new SignInError("busy_try_again", 503))).toBe(signInMessage("busy_try_again"));
 });
 
-it("leads to a path of this address alone", () => {
+it("leads to the screens that ask for it alone", () => {
   const {nextPath, signInAddress} = library;
-  for (const path of ["/", "/workspace/?id=abc", "/account/?next=%2F"]) expect(nextPath(path)).toBe(path);
-  for (const other of [null, "", "workspace", "//example.org", "/\\example.org", "https://example.org", "/\t/example.org", "/\n/example.org", "/a b", "/login/", "/login/?next=/login/"]) {
+  for (const path of ["/", "/workspace/", "/workspace/?id=abc", "/account/?next=%2F"]) expect(nextPath(path)).toBe(path);
+  for (const other of [null, "", "workspace", "//example.org", "//example.org/workspace/", "/\\example.org/workspace/", "https://example.org/workspace/", "javascript:alert(1)", "http://[", "/workspace/more", "/v1/auth/web/logout", "/\t/example.org/workspace/", "/\n/example.org/workspace/", "/a b", "/login/", "/login/?next=/login/"]) {
     expect([other, nextPath(other)]).toEqual([other, "/"]);
   }
   expect(signInAddress("/workspace/?id=a&b")).toBe("/v1/auth/web/google/start?next=%2Fworkspace%2F%3Fid%3Da%26b");

@@ -13,8 +13,11 @@ export async function listAnalyses(): Promise<Analysis[]> {
   return listed.filter(value => !value.deleted).sort((a, b) => b.created - a.created).map(({id, title, created}) => ({id, title, created}));
 }
 
-/** What a card shows of an analysis beside its name. `picture`: the newest figure, or before there is one, its first image. */
-export interface AnalysisFacts {groups: number; images: number; picture: {kind: "figure" | "image"; blob: Blob} | null}
+/** What a card shows of an analysis beside its name. `picture`: the newest figure, or before there is one, its first image; null
+ * where there is neither, and "unread" when it did not come, so that nobody is told there is none. */
+export interface AnalysisFacts {groups: number; images: number; picture: {kind: "figure" | "image"; blob: Blob} | "unread" | null}
+/** The service has no such picture. An ended session, too many requests and a service or a connection that is down pass. */
+const gone = (failure: unknown) => {const status = (failure as {status?: number} | null)?.status ?? 0; return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);};
 export async function readFacts(id: string): Promise<AnalysisFacts> {
   const read = <T,>(what: string) => request<T>(`/v1/workspaces/${id}/${what}`);
   const [fields, jobs, saved] = await Promise.all([read<ListedField[]>("region-fields"), read<ListedJob[]>("jobs"), read<Saved>("analysis-spec")]);
@@ -22,9 +25,9 @@ export async function readFacts(id: string): Promise<AnalysisFacts> {
   const groups = new Set(Object.values(saved.spec?.experiment?.fields ?? {}).map(field => field.group_id)).size;
   const facts = {groups, images: fields.length};
   const drawn = jobs.filter(job => job.state === "succeeded" && ["statistics", "figure-render", "table-statistics"].includes(job.kind)).sort((a, b) => b.created - a.created)[0];
-  if (drawn) try {return {...facts, picture: {kind: "figure", blob: await fetchBlob(`/v1/jobs/${drawn.id}/files/figure.svg`)}};} catch {}
+  if (drawn) try {return {...facts, picture: {kind: "figure", blob: await fetchBlob(`/v1/jobs/${drawn.id}/files/figure.svg`)}};} catch (failure) {if (!gone(failure)) return {...facts, picture: "unread"};}
   const first = fields[0], channel = first?.image_info.channels[0]?.channel_id;
-  if (channel) try {return {...facts, picture: {kind: "image", blob: await fetchBlob(`/v1/region-fields/${first.id}/preview?channel_id=${encodeURIComponent(channel)}&gain=1`)}};} catch {}
+  if (channel) try {return {...facts, picture: {kind: "image", blob: await fetchBlob(`/v1/region-fields/${first.id}/preview?channel_id=${encodeURIComponent(channel)}&gain=1`)}};} catch (failure) {if (!gone(failure)) return {...facts, picture: "unread"};}
   return {...facts, picture: null};
 }
 
