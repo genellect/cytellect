@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from unittest import mock
 
 import postgres_store
@@ -160,9 +161,13 @@ def check(tmp_path, monkeypatch, capsys):
     direct = postgres_store.address(tmp_path) if postgres_store.URL else "not asked"
     monkeypatch.setattr(commands, "is_cloud_database", lambda *_: True)  # That of the tests has no certificate.
 
+    with monkeypatch.context() as environment:
+        for name, value in configured("production", tmp_path).items():
+            environment.setenv(name, value)
+        production = replace(Settings.from_env(), data_dir=tmp_path, database_url="")  # Whatever a later version needs is in there too.
+
     def run(*arguments, direct_url=direct, **settings):
-        chosen = Settings(tmp_path, **{"app_origin": ORIGIN, "workspace_retention_mode": "manual", "runtime": "cloud",
-                                       "environment": "production", "code_revision": COMMIT, **settings})
+        chosen = replace(production, **settings)
         monkeypatch.setattr(Settings, "from_env", classmethod(lambda cls: chosen))
         monkeypatch.setattr(commands, "runtime_from_env", lambda: "cloud")
         monkeypatch.setenv(commands.DIRECT_URL, direct_url)
