@@ -1095,15 +1095,15 @@ def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monk
     finish_analysis(app, settings)
     assert run(wid, [second], "most", 4, settings, nuclearProbability=0.8)[1] == ["nuclear-size/1.1.0"]
     # What an analysis was asked for is read once, also after the server started again.
-    monkeypatch.setattr(workspace_runs, "_sized_nuclei", {})
     asked = []
-    monkeypatch.setattr(workspace_runs, "rows_by_id", lambda conn, table, ids, *columns:
-                        asked.extend(ids) or rows_by_id(conn, table, ids, *columns))
-    with app.state.store.read() as conn:
+    with monkeypatch.context() as patch, app.state.store.read() as conn:
+        patch.setattr(workspace_runs, "_sized_nuclei", {})
+        patch.setattr(workspace_runs, "rows_by_id", lambda conn, table, ids, *columns:
+                      asked.extend(ids) or rows_by_id(conn, table, ids, *columns))
         assert [workspace_runs.nuclear_scale_of(conn, wid) for _ in range(2)] == ["nuclear-size/1.1.0"] * 2
         assert len(asked) == len(set(asked)) == len(app.state.store.rows(revisions, workspace_id=wid))
         # With no room to keep them, they are read again.
-        monkeypatch.setattr(workspace_runs, "SIZED_NUCLEI_KEPT", 1)
+        patch.setattr(workspace_runs, "SIZED_NUCLEI_KEPT", 1)
         assert workspace_runs.nuclear_scale_of(conn, wid) == "nuclear-size/1.1.0"
     # The next analysis uses the present way, and keeps it when the setting takes the earlier one back into use: also
     # while its first nuclei are still being detected. What was cancelled is not there.
