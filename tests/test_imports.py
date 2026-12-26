@@ -16,6 +16,7 @@ from cytellect_api import imports as module
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, imports, jobs
+from cytellect_api.storage import clean
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 from test_api_worker import HEADERS
@@ -307,7 +308,7 @@ class Steps:
         return self
 
     def _line(self, code, _line):
-        if "cytellect_" not in code.co_filename:
+        if "cytellect_" not in code.co_filename or code is clean.__code__:  # how PostgreSQL writes a document: for SQLite a library does it
             return sys.monitoring.DISABLE
         self.count += 1
 
