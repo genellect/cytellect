@@ -581,6 +581,8 @@ jobs:
           CYTELLECT_REAL_INPUTS: /tmp/cytellect-workspace-inputs
           CYTELLECT_REAL_OUTPUT: /tmp/cytellect-workspace-evidence
           CYTELLECT_REQUIRE_REAL_FIJI: "1"
+          # The comparison of two groups as well, which the installed Windows version is tested with after a merge.
+          CYTELLECT_COMPARISON_REAL: "1"
         run: |
           export CYTELLECT_TEST_PYTHON="$(uv run python -c 'import sys; print(sys.executable)')"
           uv run cytellect serve > /tmp/cytellect-api.log 2>&1 &
