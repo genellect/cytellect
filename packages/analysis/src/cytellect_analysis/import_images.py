@@ -4,6 +4,9 @@
 An image that is there stays as it is until the researcher asks for that image. A picture that is none yet has to say why it should
 be one: not when an image holds the same or shows it. Where a picture takes the place of images, both sides are settled together
 at the end (``settle``), so that the exchange is one step: an image leaves only when all of it is shown by others.
+
+Files that lie together say by their names what belongs together. Between two folders or two imports only the bytes do: a copy of a
+file of an image stands for that image, and what lies beside the copy belongs to it.
 """
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ from typing import Any, Literal
 from .import_seen import Seen, called, called_after, in_words, joined_from, shown_in
 
 type Part = tuple[str, int]  # a file, and the number of the picture in it
-type Shown = tuple[str, str | None, list[str], int]  # why a picture is set aside, for whom by name and by key, and for how many
+type Shown = tuple[str, str | None, list[Image], int]  # why a picture is set aside, for whom, by name and with the images, and for how many
 type Name = tuple[str, tuple[str, ...]]  # a folder, and a name in words
 
 
@@ -36,7 +39,9 @@ class Image:
     stays: bool = False  # it was to leave, and cannot
     out: bool = False  # it was to come, and cannot
     heirs: list[Image] = field(default_factory=list)  # that take its place
+    why: str = "copy"  # what it is to those: a part of the same files, or a tile or a view of them
     takes: bool = False  # it takes the place of others: so it comes with the end of the reading
+    copy_of: Image | None = None  # this is none itself: a copy, and what its name and its folder say here holds for that image
 
     @property
     def key(self) -> str | None:
@@ -48,20 +53,35 @@ class Image:
 
     @property
     def is_in(self) -> bool:
-        return not self.leaves and not self.out
+        return not self.leaves and not self.out and (self.copy_of is None or self.copy_of.is_in)
+
+    @property
+    def itself(self) -> Image:
+        return self.copy_of or self
+
+
+def note[Key](image: Image, index: dict[Key, list[Image]], keys: Iterable[Key]) -> None:
+    for key in keys:
+        index.setdefault(key, []).append(image)
 
 
 class Images:
-    def __init__(self, rows: Iterable[Mapping[str, Any]] = (), others: Iterable[Mapping[str, Any]] = (), use: frozenset[str] = frozenset()):
+    def __init__(self, rows: Iterable[Mapping[str, Any]] = (), others: Iterable[Mapping[str, Any]] = (), use: frozenset[str] = frozenset(),
+                 former: Iterable[Mapping[str, Any]] = (), copies: frozenset[str] = frozenset()):
         """``rows``: the images of this import (told_of in the worker), with those that wait for the end of the reading; ``others``:
-        the other ones of the workspace. ``use``: the keys of the pictures that the researcher uses although they were set aside."""
-        self.use = use
+        the other ones of the workspace. ``use``: the keys of the pictures that the researcher uses although they were set aside.
+        ``former``: images that are gone; an image of another import may have their place. ``copies``: the keys of the pictures that
+        were set aside for images that were there before."""
+        rows, others = [*rows], [*others]
+        self.use, self.copies = use, copies
         self.all = list[Image]()
         self._by_picture = dict[frozenset[Part], list[Image]]()
         self._by_part, self._by_content = dict[Part, list[Image]](), dict[Part, list[Image]]()
-        self._by_mark, self._over = dict[str, list[Image]](), dict[str, list[Image]]()  # over: whose colours an image lays over each other
+        self._by_mark = dict[str, list[Image]]()
         self._by_key, self._folders = dict[str, list[Image]](), set[str]()
-        self._by_home, self._back = dict[str, list[Image]](), dict[str, list[Image]]()
+        self._back, self._copies = dict[str, list[Image]](), dict[str, Image]()
+        # With the copies: by their folder and by their files, and what an image lays over each other by the files of that.
+        self._by_home, self._beside, self._over = (dict[str, list[Image]]() for _ in range(3))
         # By what others may call them, by what they are called after, by how their names begin, and joined ones by the names of their tiles.
         self._called, self._after, self._begins, self._joined = (dict[Name, list[Image]]() for _ in range(4))
         waiting = list[Image]()
@@ -74,32 +94,52 @@ class Images:
                 waiting.append(image)
         for other in others:
             self._known(Image(other["name"], frozenset((digest, number) for digest, number in other["content"]), id=other["id"], fixed=other["used"]))
+        self.sizes = {size for one in (*rows, *others) for size in one["bytes"]}
+        self._digests = {digest for image in self.all for digest, _ in image.content}
+        self._laid = dict[frozenset[Part], tuple[str, Image]]()  # what was set aside for an image, by what is in its files
+        there = {image.id: image for image in self.all}
+        self._left = {frozenset((mark, number) for mark, number in one["parts"]): (one["left_for"]["why"], there[one["left_for"]["id"]]) for one in former if one["left_for"]}
         for image in waiting:
             image.takes = True
             self._take(image)
 
     def _known(self, image: Image) -> None:
-        def note[Key](index: dict[Key, list[Image]], keys: Iterable[Key]) -> None:
-            for key in keys:
-                index.setdefault(key, []).append(image)
-
         self.all.append(image)
-        note(self._by_content, image.content)
+        note(image, self._by_content, image.content)
         if (seen := image.seen) is None:
             return
         self._folders |= {"/".join(names[:count]) for mark in seen.marks if (names := mark.split("/")) for count in range(1, len(names))}
-        note(self._by_key, [seen.key])
-        note(self._by_picture, [frozenset(seen.parts)])
-        note(self._by_part, seen.parts)
-        note(self._by_mark, seen.marks)
-        note(self._over, seen.shows)
-        note(self._by_home, [seen.home])
-        note(self._back, [seen.home] if image.asked == "back" else [])
+        note(image, self._by_key, [seen.key])
+        note(image, self._by_picture, [frozenset(seen.parts)])
+        note(image, self._by_part, seen.parts)
+        note(image, self._by_mark, seen.marks)
+        note(image, self._back, [seen.home] if image.asked == "back" else [])
+        self._lies(image, seen)
+
+    def _lies(self, image: Image, seen: Seen) -> None:
+        """What the names of a picture say, and its folder."""
         words = in_words(seen.title)
-        note(self._called, ((seen.home, name) for name in called(seen)))
-        note(self._after, ((seen.home, name) for name in called_after(seen)))
-        note(self._begins, ((seen.home, words[:count]) for count in range(1, len(words))))
-        note(self._joined, [(seen.home, start)] if (start := joined_from(seen)) else [])
+        note(image, self._beside, seen.marks)
+        note(image, self._over, seen.shows)
+        note(image, self._by_home, [seen.home])
+        note(image, self._called, ((seen.home, name) for name in called(seen)))
+        note(image, self._after, ((seen.home, name) for name in called_after(seen)))
+        note(image, self._begins, ((seen.home, words[:count]) for count in range(1, len(words))))
+        note(image, self._joined, [(seen.home, start)] if (start := joined_from(seen)) else [])
+
+    def laid(self, seen: Seen, why: str, images: Sequence[Image]) -> None:
+        """A picture was set aside for an image. One that the image holds already stands for that image from now on; a copy of any other
+        is to the image what this one is."""
+        if why != "copy":
+            self._laid.update({frozenset(seen.content): (why, image) for image in images[:1] if why not in ("", "instead")})
+        elif seen.key not in self._copies and (image := self._holding(seen)) is not None:
+            self._copies[seen.key] = copy = Image(image.name, image.content, seen, copy_of=image)
+            self._lies(copy, seen)
+
+    def is_copy(self, sizes: Iterable[int], digests: Callable[[], Iterable[str]]) -> bool:
+        """Whether all files with these sizes are copies of files of the images that were there before. What is in them is only asked
+        for when that may be."""
+        return self.sizes.issuperset(sizes) and self._digests.issuperset(digests())
 
     # --- what is there ---
 
@@ -121,8 +161,10 @@ class Images:
         """Whether an image holds a picture of this file, or of one that was packed in it."""
         return any(image.is_in for image in self._by_mark.get(mark, ())) or mark in self._folders
 
-    def has(self, key: str) -> bool:
-        return any(image.is_in for image in self._by_key.get(key, ()))
+    def by_key(self, key: str) -> Image | None:
+        """The image of a picture, or the one that it is a copy of."""
+        found = [*self._by_key.get(key, ()), *(copy.itself for copy in filter(None, [self._copies.get(key)]) if copy.is_in)]
+        return next((image for image in found if image.is_in), None)
 
     def shows(self, part: Part, beside: Image | None = None) -> bool:
         return any(image.is_in and image is not beside for image in self._by_part.get(part, ()))
@@ -138,7 +180,7 @@ class Images:
         for name in called_after(seen):
             yield from self._called.get((seen.home, name), ()) if name else filter(None, [self._alone(seen.home, own)])
         for mark in seen.shows:
-            yield from self._by_mark.get(mark, ())
+            yield from self._beside.get(mark, ())
         for count in range(1, len(title)):
             yield from self._joined.get((seen.home, title[:count]), ())
 
@@ -154,7 +196,7 @@ class Images:
 
     def _shown_by(self, seen: Seen, own: Image | None) -> list[tuple[Image, str]]:
         """The images that a picture shows, each with why it is set aside for it."""
-        there = {id(image): image for image in self._that_it_may_show(seen, own) if image.is_in and image is not own}
+        there = {id(image): image for image in self._that_it_may_show(seen, own) if image.is_in and image.itself is not own}
         alone = self._alone(seen.home, own) if there else None
         return [(image, why) for image in there.values() if image.seen and (why := shown_in(image.seen, seen, image is alone))]
 
@@ -162,23 +204,32 @@ class Images:
         """Why a picture is not used by itself. An image holds the same bytes ("copy"; "" when it is made of the same files, of which
         nothing is said), or shows it. Or it holds or shows what images do that were there before: those stay until the researcher
         chooses ("instead"). ``own``: the image of this picture, when there is one."""
-        content = frozenset(seen.content)
-        for image in self._by_content.get(seen.content[0], ()) if content else ():
-            if image.is_in and image is not own and content <= image.content:
-                same = image.seen is not None and seen.marks <= image.seen.marks
-                return "" if same else "copy", image.name, [image.key] if image.key else [], 1
+        if (image := self._holding(seen, own)) is not None:
+            return "" if image.seen is not None and seen.marks <= image.seen.marks else "copy", image.name, [image], 1
+        for left in filter(None, (self._left.get(frozenset(seen.parts)), self._laid.get(frozenset(seen.content)))) if own is None else ():
+            if left[1].is_in:
+                return left[0], left[1].name, [left[1]], 1
         for image in self._that_may_show(seen, own):
-            if image.seen and image.is_in and image is not own and (why := shown_in(seen, image.seen, self._alone(seen.home, own) is image)):
-                return why, image.name, [image.seen.key], 1
-        found = [image for image, _ in self._shown_by(seen, own) if not image.new or own is not None and own.asked == "back"]
-        found += [image for part in seen.content for image in self._by_content.get(part, ()) if image.is_in and image is not own and not image.content < content]
+            if image.seen and image.is_in and image.itself is not own and (why := shown_in(seen, image.seen, self._alone(seen.home, own) is image)):
+                return why, image.name, [image.itself], 1
+        content, was_aside = frozenset(seen.content), seen.key in self.copies
+        found = [image.itself for image, _ in self._shown_by(seen, own) if not image.itself.new or own is not None and own.asked == "back"]
+        found += [image for part in seen.content for image in self._by_content.get(part, ())
+                  if image.is_in and image is not own and (was_aside and not image.new or not image.content < content)]
         before = [*{id(image): image for image in found}.values()]
-        return ("instead", before[0].name, [image.key for image in before if image.key], len(before)) if before else None
+        return ("instead", before[0].name, before, len(before)) if before else None
+
+    def _holding(self, seen: Seen, own: Image | None = None) -> Image | None:
+        """An image that holds the same bytes, and maybe more."""
+        content = frozenset(seen.content)
+        return next((image for image in self._by_content.get(seen.content[0], ()) if image.is_in and image is not own and content <= image.content), None) if content else None
 
     # --- what changes ---
 
     def add(self, seen: Seen, way: str, lacks: int, passing: bool, used: bool) -> Image:
         """A picture is an image now."""
+        if copy := self._copies.pop(seen.key, None):
+            copy.out = True
         image = Image(seen.name, frozenset(seen.content), seen, way=way, lacks=lacks, passing=passing, fixed=used, new=True)
         self._known(image)
         self._take(image)
@@ -201,7 +252,12 @@ class Images:
         taken([*self._by_picture[frozenset(seen.parts)]])
         taken([image for part in seen.parts for image in self._by_part[part] if image.asked == "change"], gone=False)
         taken([image for part in seen.content for image in self._by_content[part] if image.content < new.content and not image.fixed and image.is_in])
-        taken([image for image, _ in self._shown_by(seen, new) if image.new or new.fixed])
+        for image, why in self._shown_by(seen, new):
+            for own in [one for one in self._by_content[next(iter(image.itself.content))] if one.content == image.itself.content and one.is_in and one is not new]:
+                if (own.new or new.fixed) and not own.fixed:
+                    own.why = why
+                    self._laid[own.content] = why, new  # its file may lie in another folder, which says nothing of this
+                    taken([own])
         taken([image for image in self._back.get(seen.home, ()) if image.seen and shown_in(seen, image.seen, True)], gone=False)
         for image in found.values():
             image.heirs.append(new)

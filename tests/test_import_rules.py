@@ -3,14 +3,15 @@ small random files. In one of them all goes well. In the other one the computer 
 ends, files are held by another program, there is no room for a while, a reading is cancelled. When it is started again, both hold the
 same images with the same values, the same is said of each of them, and the same of every file.
 
-After each step it is looked at besides that no image has left for which nobody has asked, that nothing is there twice, that every file
-is spoken of, and that no file lies on the disk that nobody needs. And an import of the same files made anew says the same of each picture
-that is an image in both.
+After each step it is looked at besides that no image has left for which nobody has asked, that nothing is there twice, not even as a
+joined picture and its tiles, that every file is spoken of, and that no file lies on the disk that nobody needs. And an import of the same
+files made anew says the same of each picture that is an image in both.
 
 The planes are synthetic (合成), numbers drawn at random: only which image is where, and with which values, is looked at. More sequences by
 hand: CYTELLECT_IMPORT_SEQUENCES=100-600 pytest tests/test_import_rules.py
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -101,6 +102,11 @@ class Here:
 type Picture = tuple[int, str]  # the number of an import, and what an image of it is made of
 
 
+def digest_of(content: bytes) -> str:
+    """The name of a file by what is in it, as an image has it (made_of)."""
+    return hashlib.sha256(content).hexdigest()[:16]
+
+
 @dataclass
 class Side:
     """One of the two workspaces. An image is named by its import and its files there: its id is another one in each of them."""
@@ -160,6 +166,7 @@ class Play:
         self.files = list[list[dict]]()  # of each import, by their numbers: path, content, modified, late, out
         self.plans, self.later = list[list[dict]](), dict[int, list]()
         self.one_place, self.replanned = seed % 2 == 0, False
+        self.joined = list[tuple[str, set[str]]]()  # joined pictures and their tiles, by what is in their files
 
     # --- files ---
 
@@ -174,7 +181,7 @@ class Play:
         self.names["set"] += 1
         # Now and then a name that is there already, in the same folder or in another one: two folders may be called alike.
         name = f"s{self.random.randint(1, self.names['set']) if self.random.random() < 0.15 else self.names['set']}"
-        kind = self.random.choice(("one", "colours", "colours", "set", "places", "zip", "again", "joined", "stack", "open", "huge", "same folder", "heights"))
+        kind = self.random.choice(("one", "colours", "colours", "set", "places", "zip", "again", "joined", "joined", "stack", "open", "huge", "same folder", "heights", "copy of a folder"))
         folder = self.random.choice(FOLDERS)
         cursed = "cursed" if self.random.random() < 0.1 else ""  # one that ends the process each time it is opened
         there, plan = [one for one in (self.files[at] if at < len(self.files) else []) if not one["out"]], self.plans[at]
@@ -231,6 +238,8 @@ class Play:
                 found.append((f"{folder}{name}_c{number}.tif", out.getvalue()))
             plan.append({"name": name, "sure": False, "files": [{"path": path, "colour": f"c{number}"} for number, (path, _) in enumerate(found, 1)]})
             return found
+        elif kind == "copy of a folder" and there:
+            return self.chosen_again(at, plan, f"{name} - Copy/")
         elif kind == "again" and any(self.files):
             of_all = [one["content"] for own in self.files for one in own if one["path"].endswith(".tif") and one["content"]]
             found = [(f"{folder}{name}.tif", self.random.choice(of_all or [self.plane()]))]
@@ -243,6 +252,7 @@ class Play:
                 found.append((f"{folder}{name}_{number}.tif", out.getvalue()))
             out = io.BytesIO()
             tifffile.imwrite(out, self.rng.integers(1, 4000, (12, 40)).astype(np.uint16), **shape)
+            self.joined.append((digest_of(out.getvalue()), {digest_of(content) for _, content in found}))
             if self.random.random() < 0.5:
                 self.later[at] = [(f"{folder}{name}_stitched.tif", out.getvalue())]
             else:
@@ -255,6 +265,13 @@ class Play:
             found = [(f"{folder}{name}.tif", out.getvalue())]
         assert there is not None
         return [(path, self.broken(content) if content and self.random.random() < 0.08 else content) for path, content in found]
+
+    def chosen_again(self, of: int, plan: list[dict], folder: str = "") -> list[tuple[str, bytes]]:
+        """The files of an import once more, with what the screen says of them, and maybe with what was still missing."""
+        old = {one["path"]: one["content"] for one in self.files[of] if not one["out"] and one["content"]}
+        files = [*old.items(), *(self.later.get(of, ()) if self.random.random() < 0.5 else ())]
+        plan += [{**one, "files": [{**file, "path": f"{folder}{file['path']}"} for file in one["files"]]} for one in self.plans[of] if {file["path"] for file in one["files"]} <= old.keys()]
+        return [(f"{folder}{path}", content) for path, content in files]
 
     def broken(self, content):
         """Cut off, or of the same length with other bytes in it."""
@@ -327,8 +344,12 @@ class Play:
             if what == "import":  # some of the files of another import again, and some more
                 at = len(self.files)
                 self.plans.append([])
-                old = [one for one in self.random.choice(self.files) if not one["out"] and one["content"]]
-                files = [(one["path"], one["content"]) for one in self.random.sample(old, self.random.randint(0, len(old)))]
+                of = self.random.randrange(at)
+                if self.random.random() < 0.5:
+                    files = self.chosen_again(of, self.plans[at])
+                else:
+                    old = [one for one in self.files[of] if not one["out"] and one["content"]]
+                    files = [(one["path"], one["content"]) for one in self.random.sample(old, self.random.randint(0, len(old)))]
                 files += self.new_files(at) if self.random.random() < 0.6 or not files else []
             else:
                 files = self.later.pop(at) if at in self.later and self.random.random() < 0.6 else self.new_files(at)
@@ -346,7 +367,7 @@ class Play:
         elif what == "use" and view["aside"]:
             chosen = [one for one in view["aside"] if one["used"] or self.random.random() < 0.5]
             self.arrange(at, use=[one["id"] for one in chosen])
-            asked = {key for key in rows if key[0] == at} if any(one["why"] == "instead" and not one["used"] for one in chosen) else set()
+            asked = {*rows} if any(one["why"] == "instead" and not one["used"] for one in chosen) else set()  # also of another import
         elif what == "unuse" and any(one["used"] for one in view["aside"]):
             left = [one["id"] for one in view["aside"] if one["used"] and self.random.random() < 0.4]
             back = {tuple(part) for one in self.record(at)["found"]["aside"] if one["id"] in {other["id"] for other in view["aside"] if other["used"]} - {*left} for part in one["parts"]}
@@ -506,6 +527,7 @@ class Play:
         for side in self.sides:
             self.holds(side)
         self.only_what_was_asked_for(before, asked)
+        self.no_place_is_there_twice(before)
         # (A file that was taken out is remembered by the image that lacks it, and what nobody has started is not read yet.)
         if len(self.files) == 1 and not any(one["out"] for one in self.files[0]) and self.calm.view(0)["state"] == "done":
             self.is_as_anew(calm)
@@ -558,6 +580,30 @@ class Play:
                 continue
             held = {tuple(part) for part in row["made_of"]["content"]}
             assert key in (asked or ()) or any(held < other for other in content), ("nobody has asked for", row["display_name"], sorted(one["display_name"] for one in now.values()))
+
+    def no_place_is_there_twice(self, before):
+        """A joined picture and a tile of it are never both made images, where they lie in one folder, unless the researcher uses one of
+        them beside the other."""
+        with self.calm.bench.store.read() as conn:
+            records = conn.execute(select(imports.c.id, imports.c.seen, imports.c.choices).where(imports.c.workspace_id == self.calm.bench.wid)).mappings().all()
+        used = {(row["id"], key) for row in records for key in row["choices"].get("use", ())}
+        homes = [{one["content"][0][0] for one in pictures if len(one["content"]) == 1} for pictures in self.folders(records)]
+        there = {row["made_of"]["content"][0][0]: (key, row) for key, row in self.calm.rows().items() if len(row["made_of"]["content"]) == 1}
+        for whole, tiles in self.joined:
+            for tile in tiles & there.keys() if whole in there else ():
+                (one, row), (other, whole_) = there[tile], there[whole]
+                chosen = {(each["import_id"], each["import_key"].partition(":")[2]) for each in (row, whole_)} & used
+                assert chosen or one in before and other in before or not any({whole, tile} <= home for home in homes), ("a tile beside its joined picture", row["display_name"], whole_["display_name"])
+
+    @staticmethod
+    def folders(records):
+        """The pictures that lie together, of each folder of each import."""
+        found = dict[tuple[str, str], list[dict]]()
+        for record in records:
+            for one in record["seen"].values():
+                for picture in one.get("pictures", ()):
+                    found.setdefault((record["id"], picture["home"]), []).append(picture)
+        return found.values()
 
     def is_as_anew(self, images):
         """An import of the same files with the same plan and choices, in a workspace of its own: what is an image in both is the same, and

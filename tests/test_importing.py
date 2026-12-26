@@ -77,7 +77,7 @@ def row(field) -> dict:
     """A field as the next reading hears of it."""
     reading = field["image_info"]["reading"]
     return {"id": field["key"], "name": field["name"], "way": field["way"], "made_of": field["made_of"], "asked": "", "new": False, "waits": False,
-            "lacks": sum(len(lost["planes"]) for lost in reading.get("not_read", ())), "passing": field["passing"],
+            "lacks": sum(len(lost["planes"]) for lost in reading.get("not_read", ())), "passing": field["passing"], "bytes": [],
             "colours": [[one["number"], one["channel_id"], one["matched"]] for one in reading["colours"]]}
 
 
@@ -408,7 +408,7 @@ def test_long_work_on_a_file_shows_that_it_goes_on(root, monkeypatch):
         out.writestr("a.bin", content)
     said = []
     look([File("a.zip", root / "a.zip", len(content))], root, lambda _bytes: True, lambda: said.append("unpacked"))
-    assert len(said) == 2 + 3  # each file, and the three pieces of the one inside
+    assert len(said) == 2 + 1 + 3  # each file, and the one inside before it is unpacked, and its three pieces
     reading = Reading("i", [], root, root, lambda _event: None)
     monkeypatch.setattr(reading, "_alive", lambda: said.append("hashed"))
     assert reading._hash(File("a.zip", root / "a.zip", 1)) == hashlib.sha256((root / "a.zip").read_bytes()).hexdigest() and said.count("hashed") == 3
@@ -458,7 +458,7 @@ def test_the_same_file_twice_is_one_field_also_from_another_import(root):
     shutil.copyfile(root / "a" / "x.tif", root / "b" / "y.tif")
     read = Import(root)
     assert list(read.fields) == ["x"] and [(one["path"], one["why"], one["of"]) for one in read.aside] == [("b/y.tif", "copy", "x")]
-    other = Import(root, others=[{"id": "of another import", "name": "Day 1 x", "content": read.fields["x"]["made_of"]["content"], "used": False}])
+    other = Import(root, others=[{"id": "of another import", "name": "Day 1 x", "content": read.fields["x"]["made_of"]["content"], "bytes": [], "used": False}])
     assert not other.fields and [one["of"] for one in other.aside] == ["Day 1 x", "Day 1 x"]
 
 
@@ -698,7 +698,7 @@ def test_the_process_reads_one_import_and_ends(root):
         (root.parent / name).mkdir()
     job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size, "mark": "a.tif", "number": 0, "copy": 0}],
            "out": str(root.parent / "out"), "scratch": str(root.parent / "scratch"), "within": str(root), "plan": {"fields": []}, "use": [], "forms": {}, "single": {}, "known": [],
-           "rows": [], "others": [], "former": [], "seen": {}, "again": "", "coming": {}, "later": [], "lost": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
+           "rows": [], "others": [], "former": [], "copies": [], "seen": {}, "again": "", "coming": {}, "later": [], "lost": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
     out = io.StringIO()
     main(io.StringIO(json.dumps(job) + "\n"), out)
     events = [json.loads(line) for line in out.getvalue().splitlines()]

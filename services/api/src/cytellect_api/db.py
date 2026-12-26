@@ -7,8 +7,9 @@ import secrets
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
+from itertools import batched
 from pathlib import Path, PurePath, PureWindowsPath
 from types import MappingProxyType
 
@@ -311,6 +312,11 @@ def row_order(table):
     if table is fields:
         return FIELD_ORDER
     return (table.c.created, table.c.id) if "created" in table.c else tuple(table.primary_key)
+
+
+def in_pieces(names: Iterable[str], most: int = 5000) -> Iterator[list[str]]:
+    """Names for one statement after the other: a database takes only so many values in one."""
+    yield from map(list, batched(names, most))
 
 
 def next_position(conn, wid) -> int:

@@ -24,7 +24,14 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
@@ -180,8 +187,8 @@ class Reading:
         sets = arranged(looked.files, self.plan, {**self.coming, **{one["number"]: one["path"] for one in looked.without}}, [
             {"marks": {*image.seen.marks, *(image.seen.together or {}).get("files", ())}, "by": image.seen.by, "together": image.seen.together}
             for image in self.images.all if image.seen and image.asked != "change" and not image.gone])
-        order = count()
-        queue = [(self._turn(one), number, next(order), one) for number, one in enumerate(sets)]
+        order, joined = count(), {one.files[0].home for one in sets if STITCHED.search(name_of(one))}
+        queue = [(self._turn(one, joined), number, next(order), one) for number, one in enumerate(sets)]
         heapify(queue)
         first = True
         while queue:
@@ -190,7 +197,7 @@ class Reading:
                 self.images.settle(self._is_aside, self._is_covered, only="change")
             turn, number, _, one = heappop(queue)
             for part in self._read_set(one):
-                heappush(queue, ((1, 4) if part.own else turn, number, next(order), part))
+                heappush(queue, ((1, 6) if part.own else turn, number, next(order), part))
             if self._ended:
                 return
         # What was set aside for a picture that is no image in the end is one itself.
@@ -203,13 +210,22 @@ class Reading:
             manager.__exit__(None, None, None)
         self._tell_all()
 
-    def _turn(self, one: Together) -> tuple[int, int]:
+    def _turn(self, one: Together, joined: Collection[str]) -> tuple[int, int]:
         """When a set has its turn. A file that names others comes first, because what it uses is not opened again, and with it what the
-        researcher wants to be arranged anew: others are compared with that. Then a picture that was joined from tiles. What may only
-        show the same as another one comes after that, and what is not to be used any more last."""
-        asked = {image.asked for file in one.files for image in self.images.of_file(file.id)}
-        kind = 0 if one.index else 5 if "back" in asked else 3 if one.late else 1 if STITCHED.search(name_of(one)) else 2
+        researcher wants to be arranged anew: others are compared with that. Then a picture that was joined from tiles, but after those
+        copies of images that it may show, and before the other files of its folder (``joined``: the folders with such pictures). What may
+        only show the same as another one comes after all these, and what is not to be used any more last."""
+        there = [image for file in one.files for image in self.images.of_file(file.id)]
+        asked, near = {image.asked for image in there}, one.files[0].home in joined
+        kind = (0 if one.index else 7 if "back" in asked else 5 if one.late else 2 if STITCHED.search(name_of(one))
+                else 4 if not near else 1 if there or self._is_copy(one) else 3)
         return 0 if one.index or "change" in asked else 1, kind
+
+    def _is_copy(self, one: Together) -> bool:
+        try:
+            return self.images.is_copy((file.bytes for file in one.files), lambda: (self._hash(file)[:16] for file in one.files))
+        except OSError:  # that is said when it has its turn
+            return False
 
     def _read_set(self, one: Together) -> list[Together]:
         """Look at a set and read what is to be read of it. The sets that it falls into, when it is none."""
@@ -528,7 +544,7 @@ class Reading:
     def _seen(self, one: Together, seen: Seen, hold: Sequence[File], source: Source, files: OpenFiles) -> dict[str, Any]:
         """A picture as it is kept. ``hold``: its files that are read."""
         read = {file.id for file in hold}
-        seen.words, seen.title = one.words, name_of(one)
+        seen.words, seen.title = one.words, name_of(one if one.plan is None else replace(one, files=[*hold]))
         seen.shows = sorted(self._overlays.get(one.files[0].id, ())) if len(one.files) == 1 else []
         seen.content = [(self._hash(self.all[mark])[:16], number) for mark, number in seen.parts if mark in read]
         if seen.samples == seen.colours == 3 and seen.heights == seen.times == 1 and (seen.shows or may_lie_over(seen.names[0])):
@@ -692,11 +708,14 @@ class Reading:
 
     def _aside(self, report: Report, seen: Seen, group: Group | None) -> Shown | None:
         """Why a picture is set aside, whether the researcher uses it all the same or not."""
-        if group is not None and (group.by is None or self.images.has(group.by)):
-            return group.why, group.of, [group.by] if group.by else [], len(group.members)
+        if group is not None and (group.by is None or self.images.by_key(group.by)):
+            return self._of_group(group)
         if seen.key in report.record["regions"]:
             return "regions", None, [], 1
         return self.images.why_not(seen, self.images.of(seen))
+
+    def _of_group(self, group: Group) -> Shown:
+        return group.why, group.of, [image for image in [group.by and self.images.by_key(group.by)] if image], len(group.members)
 
     def _lacking(self, report: Report) -> bool:
         """Whether a picture of a set is to be an image, and is none yet, and did not fail."""
@@ -714,7 +733,7 @@ class Reading:
         said = [self.single.get(image.key or "") for image in others]
         if said and said[0] is not None and all(one == said[0] for one in said):
             whole = all(image.seen and {*image.seen.parts} <= {*seen.parts} for image in others)
-            if whole or own is None and not any(parts == frozenset(seen.parts) for parts, _ in self._former):
+            if whole or own is None and frozenset(seen.parts) not in self._were:
                 return said[0]
         return own
 
@@ -722,7 +741,8 @@ class Reading:
         """Make an image of a picture, or leave the one that is there. When it cannot be read in the way that was chosen, it stays as
         it is, or is read in the usual one: a choice never costs an image."""
         image = self.images.of(seen)
-        if image is None and not self._is_used(seen, group) and self._aside(report, seen, group) is not None:
+        if image is None and not self._is_used(seen, group) and (shown := self._aside(report, seen, group)) is not None:
+            self.images.laid(seen, shown[0], shown[2])
             return
         same = image is None or image.asked != "change" or image.seen is not None and image.seen.words == seen.words
         if image is not None and image.asked == "change" and same:  # arranged as it was: at most its name is another one
@@ -737,7 +757,7 @@ class Reading:
                 if seen.key in self.later:
                     self._waiting.add(report.one.key)
                     return
-                found = self._former.get((frozenset(seen.parts), way))
+                found = self._former.get((True, frozenset(seen.parts), way)) or self._former.get((False, frozenset(seen.content), way))
                 former = found if found and found["words"] == seen.words and {*map(tuple, found["content"])} == {*seen.content} else None
                 made = {"back": former["id"], "lacks": former["lacks"]} if former and former["there"] else self._read(report, seen, choice, way, files, image, former)
                 if made is None:
@@ -761,8 +781,14 @@ class Reading:
                             **{name: made.get(name) for name in ("back", "folder", "image_info", "chosen")}}})
 
     @cached_property
-    def _former(self) -> dict[tuple[frozenset[Part], str], Mapping[str, Any]]:
-        return {(frozenset(map(tuple, one["parts"])), one["way"]): one for one in self.former}
+    def _former(self) -> dict[tuple[bool, frozenset[Part], str], Mapping[str, Any]]:
+        """By their files; those that were images of another import, which had the same files, by what is in them."""
+        return {(one["own"], frozenset((name, number) for name, number in one["parts" if one["own"] else "content"]), one["way"]): one for one in self.former}
+
+    @cached_property
+    def _were(self) -> set[frozenset[Part]]:
+        """What was an image of this import before."""
+        return {parts for own, parts, _ in self._former if own}
 
     # --- what is said of them ---
 
@@ -782,17 +808,17 @@ class Reading:
                 continue
             if image is None and report.failed.get(seen.key) or image is not None and image.is_in and not self._is_used(seen, group):
                 continue
-            if group is not None and (group.by is None or self.images.has(group.by)):
+            if group is not None and (group.by is None or self.images.by_key(group.by)):
                 together_[id(group)] = group
             elif shown := self._aside(report, seen, None):
                 aside += [self._laid([seen], *shown)] if shown[0] else []
-        aside += [self._laid(group.members, group.why, group.of, [group.by] if group.by else [], len(group.members)) for group in together_.values()]
+        aside += [self._laid(group.members, *self._of_group(group)) for group in together_.values()]
         return {"aside": aside, "without": without, "waits": waits}
 
-    def _laid(self, pictures: Sequence[Seen], why: str, of: str | None, instead: Sequence[str], count_: int) -> dict[str, Any]:
-        """Pictures that are set aside. ``instead``: the keys of the images that are used for them."""
+    def _laid(self, pictures: Sequence[Seen], why: str, of: str | None, images: Sequence[Image], count_: int) -> dict[str, Any]:
+        """Pictures that are set aside. ``images``: those that are used for them."""
         first, parts = pictures[0], [part for one in pictures for part in one.parts]
-        return {"id": first.key, "path": first.path, "picture": first.picture, "why": why, "count": count_, "of": of, "instead": [*instead], "parts": parts,
+        return {"id": first.key, "path": first.path, "picture": first.picture, "why": why, "count": count_, "of": of, "instead": [image.key for image in images if image.key], "parts": parts,
                 "numbers": sorted({self.all[mark].number for mark, _ in parts})}
 
     def _without(self, entry: Mapping[str, Any], path: str, seen: Seen | None = None) -> dict[str, Any]:
@@ -823,7 +849,7 @@ class Reading:
         for key in self._waiting - self.reports.keys():  # nothing is known of them but that they took too much
             sets[key] = {"aside": [], "fields": [], "waits": False, "without": [
                 self._without({"why": self.later[mark], "mark": mark}, self.all[mark].path) for mark in self._late[key] if mark in self.later]}
-        gone = [{"id": image.id, "key": image.key, "heirs": [new.key for new in image.heirs if new.is_in], "instead": self._instead(image)}
+        gone = [{"id": image.id, "key": image.key, "heirs": [new.key for new in image.heirs if new.is_in], "why": image.why, "instead": self._instead(image)}
                 for image in self.images.all if image.leaves]
         self.say({"end": True, "sets": sets, "gone": gone, "came": [image.key for image in self.images.all if image.takes and image.is_in],
                   "open": [image.id for image in self.images.all if image.asked and image.stays and self._may_come(image)],
@@ -853,11 +879,11 @@ class Reading:
                     return True
         return bool(self._waiting) and (image.asked == "back" or any(not marks.isdisjoint(self._late.get(key, ())) or key in self.reports for key in self._waiting))
 
-    def _instead(self, image: Image) -> str | None:
-        """The picture that is shown for an image that leaves and that no new one takes the place of."""
+    def _instead(self, image: Image) -> dict[str, str | None] | None:
+        """The image that is shown for one that leaves and that no new one takes the place of."""
         found = self._of_part.get(image.seen.parts[0]) if image.seen else None
         shown = self._aside(*found) if found else image.seen and self.images.why_not(image.seen, image)
-        return shown[2][0] if shown and shown[2] else None
+        return {"id": shown[2][0].id, "key": shown[2][0].key} if shown and shown[2] else None
 
     # --- how a picture is read ---
 
@@ -1388,9 +1414,9 @@ def main(source: TextIO | None = None, target: TextIO | None = None) -> None:
         known.add_field(info)
     files = [File(one["path"], Path(one["place"]), one["bytes"], one["mark"], number=one["number"], copy=one["copy"]) for one in job["files"]]
     try:
-        Reading(job["import_id"], files, Path(job["out"]), Path(job["scratch"]), say, job["plan"], Images(job["rows"], job["others"], frozenset(job["use"])), job["former"],
-                job["forms"], job["single"], known, job["seen"], {int(number): path for number, path in job["coming"].items()}, job["again"], job["later"],
-                job["lost"], Path(job["within"]), job["keep_free"]).run()
+        images = Images(job["rows"], job["others"], frozenset(job["use"]), job["former"], frozenset(job["copies"]))
+        Reading(job["import_id"], files, Path(job["out"]), Path(job["scratch"]), say, job["plan"], images, job["former"], job["forms"], job["single"], known, job["seen"],
+                {int(number): path for number, path in job["coming"].items()}, job["again"], job["later"], job["lost"], Path(job["within"]), job["keep_free"]).run()
     except OSError as problem:
         if problem.errno not in FULL:
             raise
