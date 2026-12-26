@@ -30,6 +30,7 @@ from cytellect_api.db import (
     tables,
     workspaces,
 )
+from cytellect_api.files import ReaderChanged, StorageError, StoredFileDamaged
 from fake_s3 import FakeS3
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, update
@@ -192,6 +193,28 @@ def test_an_export_ends_after_14_days_and_a_figure_does_not(both):
             with space.store.transaction() as conn:
                 conn.execute(update(attempts).values(created=time.time() - days * 86400))
             assert answers(space) == (expected if space is both.web else [200, 200, 200, 202, 200, 200]), days
+
+
+@pytest.mark.parametrize("fault,status,code", [
+    (StorageError("SlowDown"), 503, "busy_try_again"), (StoredFileDamaged(), 500, "stored_file_damaged"), (ReaderChanged(), 500, "image_reader_changed")])
+def test_a_fault_of_the_storage_says_nothing_about_the_result(both, monkeypatch, fault, status, code):
+    """Each of these has an answer of its own for a result that is not there or not right. (Every other place: test_file_access.py.)"""
+    web, rows = both.web, both.web.store.rows
+    [together] = [row for row in rows(revisions) if row["config"].get("cohort_sources")]
+    pages = next(row for row in rows(jobs) if row["result_dir"] and "descriptive-output.json" in web.store.one(attempts, job_id=row["id"])["outputs"])
+    routes = [f"jobs/{pages['id']}/files/figure-001.svg", f"jobs/{both.zips['figure.zip']}/discussion-history", f"revisions/{together['id']}/region-measurements"]
+
+    def silent(_objects, _key):
+        raise fault
+
+    web.forget()
+    with monkeypatch.context() as patch:
+        patch.setattr(Objects, "stream", silent)
+        for route in routes:
+            answer = web.client.get(f"/v1/{route}")
+            assert (answer.status_code, answer.json()) == (status, {"detail": code}), route
+    for route in routes:
+        assert web.client.get(f"/v1/{route}").status_code == 200, route
 
 
 REGISTRATIONS = {

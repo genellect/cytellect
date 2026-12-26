@@ -3,6 +3,9 @@
 Code that builds a path of its own works on a PC and finds nothing in the Web service, which keeps the files in object
 storage. The source of the API and the worker is read for it: for the two methods that turn a name into a path and back, and
 for every use of the data folder itself, whatever is joined to it later.
+
+The storage of the Web service can be silent, and what it gives can be damaged. That says nothing about what a request asks for, so
+no code that reads a saved file may turn it into another answer (STORAGE_FAULTS in cytellect_api/files.py).
 """
 
 import ast
@@ -68,3 +71,64 @@ def test_only_the_window_builds_stored_paths():
 ])
 def test_the_check_finds_a_direct_use(source, names):
     assert [name for _, name in direct_uses(source)] == names
+
+
+# Whoever catches one of these catches a fault of the storage, too.
+WIDE = {"OSError", "ValueError", "Exception", "BaseException"}
+READS = {"store", "files", "draft", "result_file", "find"}  # by which code comes to a saved file
+# These may go on with less, or never see a storage.
+GO_ON = {
+    "api/acquisition.py read_missing_records": "reads it the next time",
+    "api/outcomes.py _read": "says that the result was not readable, and reads it again later",
+    "api/proposals.py draft_proposal": "sends the request without the pictures, and reads nothing else than rows",
+    "api/proposals.py publish": "compares rows",
+    "api/workspace_runs.py advance_workspace_runs": "queues the next analysis from rows",
+    "api/files.py draft": "passes it on after it has tidied up",
+    "api/app.py save_field": "is no route of the Web service",
+    "api/local_storage.py": "is of the PC version",
+    "api/local_worker.py": "is of the PC version",
+}
+
+
+def hidden_faults(source):
+    """The lines where a fault of the storage becomes something else, and the innermost function there."""
+    tree, inside, found = ast.parse(source), {}, []
+    for function in ast.walk(tree):  # From the outside to the inside.
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            inside.update(dict.fromkeys(map(id, ast.walk(function)), function.name))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try) or READS.isdisjoint(
+                name.id for part in node.body for name in ast.walk(part) if isinstance(name, ast.Name)):
+            continue
+        for handler in node.handlers:
+            caught = {name.id for name in ast.walk(handler.type) if isinstance(name, ast.Name)} if handler.type else WIDE
+            if "STORAGE_FAULTS" in caught:
+                if [ast.unparse(line) for line in handler.body] == ["raise"]:
+                    break
+            if caught & WIDE:
+                found.append((handler.lineno, inside.get(id(node), "")))
+                break
+    return found
+
+
+def test_a_fault_of_the_storage_is_not_told_as_something_else():
+    found, used = [], set()
+    for path in sorted(SOURCES["api"].rglob("*.py")):
+        module = f"api/{path.relative_to(SOURCES['api']).as_posix()}"
+        for line, function in hidden_faults(path.read_text(encoding="utf-8")):
+            known = {module, f"{module} {function}"} & GO_ON.keys()
+            used |= known
+            if not known:
+                found.append(f"{module}:{line} in {function}")
+    assert not found, f"Let STORAGE_FAULTS pass before the other errors: {'; '.join(found)}"
+    assert used == GO_ON.keys()  # One that no longer catches them leaves the list.
+
+
+@pytest.mark.parametrize("handlers,lines", [
+    ("except ValueError:\n    pass", [3]), ("except (KeyError, OSError):\n    pass", [3]), ("except:\n    pass", [3]),
+    ("except STORAGE_FAULTS:\n    raise\nexcept ValueError:\n    pass", []), ("except (HTTPException, *STORAGE_FAULTS):\n    raise\nexcept Exception:\n    pass", []),
+    ("except ValueError:\n    pass\nexcept STORAGE_FAULTS:\n    raise", [3]), ("except STORAGE_FAULTS:\n    pass\nexcept ValueError:\n    pass", [5]),
+    ("except FileNotFoundError:\n    pass", []),
+])
+def test_the_check_finds_a_hidden_fault(handlers, lines):
+    assert [line for line, _ in hidden_faults(f"try:\n    store.files.get('a')\n{handlers}")] == lines
