@@ -14,7 +14,7 @@ import time
 import zipfile
 from bisect import bisect_left
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from pathlib import Path, PurePosixPath
@@ -78,7 +78,8 @@ class Together:
     index: bool = False
     # Read after the others, because it may only show what one of them holds.
     late: bool = False
-    lost: list[PlannedFile] = field(default_factory=list)  # files of the plan that hold nothing to read
+    lost: list[PlannedFile] = field(default_factory=list)  # files of the plan that hold nothing to read, or do not fit the others
+    order: list[str | None] = field(default_factory=list)  # the words for the colours as the plan has them, when some are only in ``lost``
     said: PlannedFile | None = None  # what the plan says of one file that is read for itself
     apart: list[str] = field(default_factory=list)  # the names of files that it was to be one field with, and does not fit
     how: str | None = None  # what the pixels said where the names of the files can be read in two ways (FieldReading.how)
@@ -97,20 +98,35 @@ class Together:
         said = [_words_of(one) for one in (*(self.plan.files if self.plan else ()), *self.lost, *filter(None, [self.said]))]
         return digest_of(json.dumps([said, self.apart], sort_keys=True)) if any(said) else ""
 
+    @property
+    def colours(self) -> list[str | None]:
+        """The words of the plan for its colours, in their order, also for those that it lacks."""
+        return self.order or [*dict.fromkeys(one.colour for one in (*(self.plan.files if self.plan else ()), *self.lost))]
+
+    def of(self, marks: Collection[str], first: bool, apart: Sequence[str]) -> Together:
+        """Those of its files that hold one of several images: a file of a plan that has another size is one of its own. The ``first`` one
+        has the files that gave nothing, too, and still lacks what the others hold. ``apart``: the names of those."""
+        if self.plan is None:
+            return self
+        own = [index for index, file in enumerate(self.files) if file.id in marks]
+        others = [said for index, said in enumerate(self.plan.files) if index not in own]
+        return replace(self, files=[self.files[index] for index in own], plan=self.plan.model_copy(update={"files": [self.plan.files[index] for index in own]}),
+                       lost=[*self.lost, *others] if first else [], order=self.colours if first and (self.order or others) else [], apart=[*dict.fromkeys([*self.apart, *apart])])
+
     def kept(self) -> dict[str, Any] | None:
         """What an image has to know to be read again, whatever is planned for other files by then. None when its file says it all."""
         if self.plan is None and self.said is None and not self.own and not self.how:
             return None
         said = self.plan.files if self.plan else [self.said] if self.said else []
         return {"files": [file.id for file in self.files], "plan": self.plan is not None, "said": [_words_of(one) for one in said],
-                "lost": [{"path": one.path, **_words_of(one)} for one in self.lost], "apart": self.apart, "how": self.how, "own": self.own}
+                "lost": [{"path": one.path, **_words_of(one)} for one in self.lost], "order": self.order, "apart": self.apart, "how": self.how, "own": self.own}
 
     @classmethod
     def of_kept(cls, saved: Mapping[str, Any], files: Mapping[str, File]) -> Together:
         """``files``: those that are there, by their marks: one that gave nothing may have been taken out."""
         there = [files[mark] for mark in saved["files"] if mark in files]
         said = [PlannedFile(path=files[mark].path, **words) for mark, words in zip(saved["files"], saved["said"], strict=False) if mark in files]
-        return cls(there, plan=PlannedField(files=said) if saved["plan"] else None, lost=[PlannedFile(**one) for one in saved["lost"]],
+        return cls(there, plan=PlannedField(files=said) if saved["plan"] else None, lost=[PlannedFile(**one) for one in saved["lost"]], order=[*saved["order"]],
                    said=said[0] if said and not saved["plan"] else None, apart=[*saved["apart"]], how=saved["how"], own=saved["own"])
 
 
@@ -306,6 +322,7 @@ def _unpacked(archive: File, scratch: Path, room: Callable[[int], bool], looked:
             return []
         folder = scratch / f"zip-{digest_of(archive.id)}"
         for entry, name, place, closed in zip(entries, names, places(names), locked, strict=True):
+            alive()
             file = File(f"{archive.path}/{name}", folder.joinpath(*place.split("/")), entry.file_size, f"{archive.id}/{place}", number=archive.number,
                         packed=True, copy=archive.copy)
             if closed or (why := skipped(file)):

@@ -169,7 +169,7 @@ ANY_ORDER = {
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
     "imports.py add_import": ["whether one is not a region image"],
     "imports.py delete_import": ["whether there is one", "whether there is one"],
-    "imports.py _without_pixels": ["a set"],
+    "imports.py _without_pixels": ["a set", "a set"],
     "imports.py without_rows": ["a set"],
     "outcomes.py _missing": ["each is written by itself"],
     "region_cohorts.py assemble": ["a set"],

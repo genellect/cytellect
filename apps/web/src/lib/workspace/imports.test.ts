@@ -150,7 +150,7 @@ describe("a connection that ends", () => {
 });
 
 describe("files that are chosen again", () => {
-  it("go on where they stopped, in every import that lacks them; what is new among them is an import of its own", async () => {
+  it("go on where they stopped, in every import that lacks them; what is new among them is an import of its own, with all files of its images", async () => {
     const world = createWorld(), first = await opened(world), sets: Array<Array<[string, string, number?]>> = [[["a.tif", "image 1", 7], ["A06_c1.tif", "image 2", 7]], [["b.tif", "image 3", 8]]];
     for (const set of sets) {void first.imports.add(first.choose(...set));await until(world, () => first.asked("PUT").length === (set === sets[0] ? 1 : 3));}
     world.close(first.window);
@@ -162,7 +162,7 @@ describe("files that are chosen again", () => {
     const {items} = window.state();
     expect(world.service.imports()).toHaveLength(3);expect(named).toEqual([items[1].key, items[0].key, items[2].key]);
     expect(items.map(({stage, left}) => [stage, left])).toEqual([["done", []], ["done", []], ["done", ["memo.docx"]]]);
-    expect(paths(window)).toEqual(["a.tif", "A06_c1.tif", "b.tif", "A06_c2.tif"]);
+    expect(paths(window)).toEqual(["a.tif", "b.tif", "A06_c1.tif"]);expect(world.service.fields().map(({name, files}) => [name, files.length]).sort()).toEqual([["A06", 2], ["a", 1], ["b", 1]]);
     expect(asked("PUT").filter(line => line.includes("/i2/"))).toEqual(["PUT /imports/i2/files/0?offset=0", "PUT /imports/i2/files/0?offset=4"]);
   });
   it("change nothing of the images that are there, whatever the new names would mean beside theirs", async () => {
@@ -216,6 +216,32 @@ describe("files that are chosen again", () => {
     const {window, imports, choose} = await opened(world), named: string[] = [];
     void imports.add(choose(...sets), key => named.push(key));await world.rest();
     expect(window.state().items.map(({stage}) => stage)).toEqual(["done", "done"]);expect(paths(window)).toEqual(["a.tif", "b.tif"]);expect(named).toEqual(window.state().items.map(({key}) => key));
+  });
+  /** One colour of two images was chosen, and one of its files did not arrive; then the page was closed. */
+  async function halfOfOneColour() {
+    const world = createWorld({plan: planOf}), first = await opened(world), folder: Array<[string, string]> = [["A01_DAPI.tif", "image 1"], ["A01_GFP.tif", "image 3"], ["A02_DAPI.tif", "image 2"], ["A02_GFP.tif", "image 4"]];
+    world.faults.set("A02_DAPI.tif", {code: "internal_error", status: 500});
+    void first.imports.add(first.choose(folder[0], folder[2]));await world.rest();world.close(first.window);world.faults.clear();
+    return {...await opened(world), folder, there: () => world.service.fields().map(({name, files}) => [name, files.length]).sort()};
+  }
+  it("are whole images when more colours are chosen now than an import that broke off has, and that one comes to its end, too", async () => {
+    const {world, window, imports, choose, folder, there} = await halfOfOneColour();
+    expect(there()).toEqual([["A01_DAPI", 1]]);
+    void imports.add(choose(...folder));await world.rest();
+    expect(there()).toEqual([["A01", 2], ["A02", 2]]);expect(window.state().items.map(({stage, failed}) => [stage, failed])).toEqual([["done", []], ["done", []]]);
+    // The first import has no image any more: its files are in the larger ones.
+    expect(window.state().items[0].view).toMatchObject({fields: [], aside: [{why: "copy", path: "A01_DAPI.tif"}, {why: "copy", path: "A02_DAPI.tif"}], without_picture: []});
+  });
+  it("go on first where most of them are known, and what lies whole in another import is not brought once more for the others", async () => {
+    const {world, imports, choose, folder, there} = await halfOfOneColour(), lacking = () => world.service.imports().map(({files}) => files.filter(({content, bytes}) => content.length < bytes).map(({path}) => path));
+    // The whole folder breaks off as well.
+    world.faults.set("A02_GFP.tif", {code: "internal_error", status: 500});world.faults.set("A02_DAPI.tif", {code: "internal_error", status: 500});
+    void imports.add(choose(...folder));await world.rest();world.faults.clear();
+    expect(lacking()).toEqual([["A02_DAPI.tif"], ["A02_DAPI.tif", "A02_GFP.tif"]]);
+    void imports.add(choose(...folder));await world.rest();
+    expect(lacking()).toEqual([["A02_DAPI.tif"], []]);expect(there()).toEqual([["A01", 2], ["A02", 2]]);
+    void imports.add(choose(...folder));await world.rest();
+    expect(lacking()).toEqual([[], []]);expect(there()).toEqual([["A01", 2], ["A02", 2]]);
   });
   it("are others when they were changed at another time: images of one camera have one size, and two days one name", async () => {
     const world = createWorld(), first = await opened(world);

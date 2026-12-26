@@ -42,7 +42,7 @@ from test_api_worker import HEADERS
 from test_import_rules import Here
 from test_import_worker import Lab, stack, tiff
 from test_importing import FORMATS, ome_set
-from test_imports import lab, send  # noqa: F401 (lab is a fixture)
+from test_imports import lab, locked_steps, send  # noqa: F401 (lab is a fixture)
 
 RNG = np.random.default_rng(20261226)
 
@@ -54,6 +54,8 @@ def bench(lab, monkeypatch):  # noqa: F811
     monkeypatch.setattr(importing.readers, "_general", None)
     monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     monkeypatch.setattr(worker, "Reader", Here)
+    for name in ("PROGRESS_SECONDS", "FOUND_SECONDS", "SEEN_SECONDS"):  # all is saved after each word of the reading
+        monkeypatch.setattr(worker, name, 0.0)
     client, store, wid = lab
     quiet = TestClient(client.app, raise_server_exceptions=False)  # what fails answers 500, as for the screen
     quiet.cookies.update(client.cookies)
@@ -448,6 +450,25 @@ def test_a_choice_that_is_taken_back_gives_the_same_images_back(bench):
     assert {name: (one[0], one[1]) for name, one in state(bench).items()} == {name: (one[0], "recovered") for name, one in before.items()}
 
 
+def test_an_image_that_comes_back_beside_the_others_has_its_pixels(bench):
+    """One tile is used beside the joined picture: it takes the place of none, and is the image that it was."""
+    view = chosen(bench, [joined(bench, 16, f"well1_{number}.tif") for number in (1, 2)])
+    said(bench, well1_1="control")
+    before = {row["display_name"]: (row["id"], pixels(bench, row), row["metadata"]["condition"]) for row in rows(bench)}
+    view = added(bench, view, [joined(bench, 40, "well1_stitched.tif")])
+    whole = view["aside"][0]["id"]
+    view = arranged(bench, view, use=[whole])
+    assert [row["display_name"] for row in rows(bench)] == ["well1_stitched"]
+    tile = next(one["id"] for one in view["aside"] if one["path"] == "well1_1.tif")
+    view = arranged(bench, view, use=[whole, tile])
+    for _ in range(2):
+        there = {row["display_name"]: (row["id"], pixels(bench, row), row["metadata"]["condition"]) for row in rows(bench)}
+        assert there.keys() == {"well1_stitched", "well1_1"} and there["well1_1"] == before["well1_1"]
+        view = again(bench, view)
+    view = arranged(bench, view, use=[])
+    assert {row["display_name"]: (row["id"], pixels(bench, row), row["metadata"]["condition"]) for row in rows(bench)} == before
+
+
 @pytest.mark.parametrize("meanwhile", ["nothing", "a file is added", "its files are still there"])
 def test_four_images_that_are_joined_and_taken_apart_again_are_the_same_four(bench, meanwhile):
     """The screen joins images by a plan, and one step back sends the plan from before."""
@@ -501,6 +522,28 @@ def test_a_new_plan_and_a_new_name_leave_what_is_there(bench):
     assert state(bench)["day 1 ctrl-1"] == before["ctrl-1"]
 
 
+def test_what_was_asked_for_is_done_when_it_becomes_possible(bench, monkeypatch):
+    """Two images are to be joined, and there is no room for the joined one. It says so, and is done with the next start."""
+    files = [(f"a_{word}.tif", tiff(20, 20)[0]) for word in ("DAPI", "GFP")]
+    plan = {"fields": [{"name": "a", "files": [{"path": path, "colour": path[2:-4], "stain": path[2:-4]} for path, _ in files]}]}
+    view = chosen(bench, files)
+    before = [row["id"] for row in rows(bench)]
+    with monkeypatch.context() as full:
+        full.setattr(importing.Reading, "room", lambda _self, needed: needed < 3000)
+        view = arranged(bench, view, plan=plan, change=("a_DAPI", "a_GFP"))
+        for _ in range(2):
+            assert [row["id"] for row in rows(bench)] == before and [(one["why"], one["kept"]) for one in view["without_picture"]] == [("disk_full", True)]
+            view = again(bench, view)
+    view = again(bench, view)
+    assert [(row["display_name"], len(row["image_info"]["channels"])) for row in rows(bench)] == [("a", 2)] and not view["without_picture"]
+    # What can never be is said, and is not asked for any more: five colours.
+    view = added(bench, view, [(f"b_{number}.tif", tiff(20, 20)[0]) for number in range(5)])
+    plan["fields"].append({"name": "b", "files": [{"path": f"b_{number}.tif", "colour": f"c{number}"} for number in range(5)]})
+    view = arranged(bench, view, plan=plan, change=[f"b_{number}" for number in range(5)])
+    assert len(rows(bench)) == 6 and [(one["why"], one["kept"], one["reason"].split("。")[0]) for one in view["without_picture"]] == [("too_many_colours", True, "5 色の画像")]
+    assert not again(bench, view)["without_picture"] and len(rows(bench)) == 6
+
+
 def test_files_that_are_added_complete_one_image_and_join_no_two(bench):
     contents = {f"a_{word}.tif": tiff(20, 20)[0] for word in ("DAPI", "GFP", "CD8")}
 
@@ -517,6 +560,11 @@ def test_files_that_are_added_complete_one_image_and_join_no_two(bench):
     # A file of another size does not fit: the image is what it was.
     view = added(bench, view, [("a_CD8.tif", tiff(30, 30)[0])], plan=plan("DAPI", "GFP", "CD8"))
     assert [(one["id"] == row["id"], len(one["image_info"]["channels"])) for one in rows(bench)] == [(True, 2), (False, 1)]
+    other = rows(bench)[1]
+    # Each of the two is arranged for itself: the first is taken apart, and the other one stays, with its colour.
+    view = arranged(bench, view, plan={"fields": []}, change=["a"])
+    assert {one["display_name"]: len(one["image_info"]["channels"]) for one in rows(bench)} == {"a_DAPI": 1, "a_GFP": 1, other["display_name"]: 1}
+    assert again(bench, view)["progress"]["fields"] == 3 and next(one for one in rows(bench) if one["id"] == other["id"]) == other
 
 
 @pytest.mark.parametrize("before", ["another import", "the older route", "the same import"])
@@ -543,8 +591,9 @@ def test_a_choice_that_holds_more_takes_the_place_of_what_was_there(bench, befor
     assert [(row["display_name"], len(row["image_info"]["channels"]), row["metadata"]["condition"]) for row in rows(bench)] == [("1", 2, "control"), ("2", 2, "treated"), ("3", 2, "treated")]
     assert left_out(bench) == {"2": "bleached"} and [one["replaces"] for one in view["fields"]] == [[fid] for fid in old]
     if before == "another import":  # its files are not forgotten: they are said to be copies, and reading it again changes nothing
-        now = [row["id"] for row in rows(bench)]
+        now, told = [row["id"] for row in rows(bench)], bench.view(first["id"])
         first = again(bench, first)
+        assert told["aside"] == first["aside"] and not told["fields"]
         assert [row["id"] for row in rows(bench)] == now and not first["fields"] and [(one["why"], one["of"]) for one in first["aside"]] == [("copy", "1"), ("copy", "2"), ("copy", "3")]
 
 
@@ -617,6 +666,67 @@ def test_images_are_exchanged_in_one_step(bench, monkeypatch, ends):
     assert all((folder / row["id"] / "ome.tif").is_file() and pixels(bench, row) for row in rows(bench))
 
 
+def test_an_earlier_way_to_read_gives_the_same_image_with_what_was_said_since(bench):
+    """Its ID and its outlines are its own; the group, the pixel size and the exclusion are those of today."""
+    view = chosen(bench, [("a.tif", stack()[0])])
+    first, = rows(bench)
+    outlined(bench, "a", "r")
+    bench.change({"field_id": first["id"], "reading": {"heights": {"mode": "plane", "first": 1}}})
+    read(bench, view)
+    second, = rows(bench)
+    assert second["id"] != first["id"] and state(bench)["a"][2] == (None, None)
+    said(bench, a="treated")
+    assert bench.client.put(f"/v1/workspaces/{bench.wid}/region-fields/{second['id']}/calibration", headers=HEADERS, json={"pixel_size_x_um": 0.5, "pixel_size_y_um": 0.5}).status_code == 200
+    with bench.store.transaction() as conn:
+        conn.execute(update(workspace_selections).values(entries=[{"id": second["id"], "field_id": second["id"], "revision_id": None, "exclusion_reason": "dust"}]))
+    bench.change({"field_id": second["id"], "reading": None})
+    read(bench, view)
+    now, = rows(bench)
+    assert now["id"] == first["id"] and state(bench)["a"][1:3] == ("treated", ("r", "dust")) and now["image_info"]["calibration"]["pixel_size_x_um"] == 0.5
+
+
+def test_a_way_to_read_that_was_chosen_for_one_image_goes_with_its_parts(bench):
+    """And nothing is read once more for that afterwards."""
+    def plan(*names):
+        return {"fields": [{"name": name, "files": [{"path": f"{name}_{word}.tif", "colour": word, "stain": word} for word in ("DAPI", "GFP")]} for name in names]}
+
+    files = [(f"{name}_{word}.tif", stack()[0]) for name in "ab" for word in ("DAPI", "GFP")]
+    view = chosen(bench, files, plan=plan("a", "b"))
+    bench.change({"field_id": bench.fields()["a"]["id"], "scope": "field", "reading": {"heights": {"mode": "plane", "first": 2}}})
+    read(bench, view)
+    whole = bench.fields()["a"]["id"]
+    # Its parts are images for the first time: they are read as was chosen for it.
+    view = arranged(bench, view, plan=plan("b"), change=["a"])
+    before = {row["display_name"]: (row["id"], row["axis_note"]) for row in rows(bench)}
+    assert {name: note for name, (_, note) in before.items()} == {"a_DAPI": "Z の 3 枚目", "a_GFP": "Z の 3 枚目", "b": "Z 4 枚の合計"}
+    again(bench, view)
+    assert {row["display_name"]: (row["id"], row["axis_note"]) for row in rows(bench)} == before
+    # What is chosen for both of them holds for the whole; and when that is taken back, it is the one that it was.
+    for word in ("DAPI", "GFP"):
+        bench.change({"field_id": bench.fields()[f"a_{word}"]["id"], "scope": "field", "reading": {"heights": {"mode": "plane", "first": 0}}})
+    read(bench, view)
+    view = arranged(bench, view, plan=plan("a", "b"), change=("a_DAPI", "a_GFP"))
+    assert bench.fields()["a"]["axis_note"] == "Z の 1 枚目"
+    bench.change({"field_id": bench.fields()["a"]["id"], "scope": "field", "reading": {"heights": {"mode": "plane", "first": 2}}})
+    read(bench, view)
+    assert bench.fields()["a"]["id"] == whole
+
+
+def test_the_end_of_a_reading_holds_the_others_only_while_it_writes(bench, monkeypatch):
+    """The steps that are taken while nobody else can write do not grow with what has not changed."""
+    found = []
+    for count in (4, 24):
+        bench.wid = bench.client.post("/v1/workspaces", headers=HEADERS, json={"title": str(count)}).json()["id"]
+        view = bench.choose([(f"s{number}.tif", stack(side=12)[0]) for number in range(count)])
+        with locked_steps(monkeypatch) as first:
+            read(bench, view)
+        bench.change({"field_id": rows(bench)[1]["id"], "scope": "field", "reading": {"heights": {"mode": "plane", "first": 1}}})
+        with locked_steps(monkeypatch) as second:
+            read(bench, view)
+        found.append((max(first), max(second)))
+    assert found[1][0] < found[0][0] + 20 and found[1][1] < found[0][1] + 20, found
+
+
 def test_the_progress_goes_on_with_every_image_while_others_wait_for_the_end(bench, monkeypatch):
     view = chosen(bench, [(f"s{number}.tif", stack()[0]) for number in range(5)])
     whole, seen = worker.Pass._heard, []
@@ -677,7 +787,7 @@ def test_a_picture_is_known_again_when_its_file_lists_them_in_another_order(benc
         "plate Well A1": (20, "control"), "plate Well B1": (21, "treated"), "plate Well C1": (22, None), "more": (16, None)}
 
 
-# --- rule 2: reading again gives what reading anew would give ---
+# --- rule 3: nothing is there twice, however often it is read ---
 
 def test_sets_whose_files_name_each_other_are_read_once_however_often(bench, tmp_path):
     planes = ome_set(tmp_path, {f"exp_Pos{number}.ome.tif": (number, 0) for number in range(3)}, 3, ["DAPI"])
@@ -721,7 +831,7 @@ def test_a_plate_with_its_record_is_its_wells(bench, monkeypatch, trouble):
         assert len(rows(bench)) == 4
         said(bench, w0_c0="treated", w0_c1="treated", w1_c0="control")
         view = added(bench, view, [record])
-        assert [row["metadata"]["condition"] for row in rows(bench)] == ["treated", None]  # rule 3: what was said of both files of the well
+        assert [row["metadata"]["condition"] for row in rows(bench)] == ["treated", None]  # rule 4: what was said of both files of the well
     else:
         view = chosen(bench, [record, *files])
     for _ in range(2):
@@ -1051,7 +1161,7 @@ def test_a_joined_picture_that_is_added_later_waits_until_it_is_chosen(bench):
 
 
 def test_names_that_only_begin_alike_belong_to_other_images(bench):
-    """Rule 6. Stitching by registration gives a slightly different size for each well."""
+    """Rule 7. Stitching by registration gives a slightly different size for each well."""
     view = chosen(bench, [joined(bench, 40 - number, f"well{number}_stitched.tif") for number in (1, 2, 10, 11, 12)])
     assert len(rows(bench)) == 5 and not view["aside"]
     view = chosen(bench, [("Mosaic.tif", tiff(60, 60)[0]), ("control cell 1.tif", tiff(20, 20)[0]), ("treated cell 1.tif", tiff(20, 21)[0])])
@@ -1184,7 +1294,7 @@ def test_a_file_that_was_compared_is_not_opened_again(bench, monkeypatch, conten
     assert len(rows(bench)) in (3, 4) and sorted(opened) == sorted(name for name, _ in files)
 
 
-# --- rule 3: what was decided belongs to a picture ---
+# --- rule 4: what was decided belongs to a picture ---
 
 def test_a_picture_that_leaves_gives_nothing_to_another_one_of_its_file(bench):
     view = chosen(bench, [("plate.ome.tif", places(("Well A1", (20, 30)), ("Well B1", (3, 20, 20)), ("Well B1_MaxProj", (20, 20))))])
@@ -1234,7 +1344,7 @@ def test_what_was_decided_goes_to_every_part_and_to_the_whole_only_from_all_of_t
     assert row["id"] == whole["id"] and row["metadata"]["condition"] is None and left_out(bench) == {"a": "bleached"}
 
 
-# --- rule 4: one broken thing costs that thing alone ---
+# --- rule 5: one broken thing costs that thing alone ---
 
 def damaged(content, at=0.5):
     broken = bytearray(content)
@@ -1295,7 +1405,7 @@ def test_heights_of_two_sizes_are_two_images(bench):
     assert all(any("別の視野にした画像" in line for line in row["reading_lines"]) for row in rows(bench))
 
 
-# --- rule 5: a colour is called what is recorded for it ---
+# --- rule 6: a colour is called what is recorded for it ---
 
 def test_words_that_end_in_a_number_are_names(bench):
     def stained(*colours):
@@ -1338,7 +1448,7 @@ def test_the_time_for_a_name_does_not_grow_with_its_length(bench):
     assert time.perf_counter() - begun < 1
 
 
-# --- rule 7: a colour picture loses nothing by itself ---
+# --- rule 8: a colour picture loses nothing by itself ---
 
 def test_a_dark_picture_is_measured_where_it_carries_something(bench):
     """The red colour of a real image (septin.lsm), shown with one setting for a bright and a dark image of an experiment."""
@@ -1405,7 +1515,7 @@ def test_what_was_said_of_one_of_two_images_does_not_hold_for_the_one_that_both_
         assert (now["a"][3], bool(now["a"][5]), now["a"][6]) == (both, both, both) and now["b"][7] == {"c1": "area"}
 
 
-# --- rule 8: nothing in an import ends the worker or an analysis ---
+# --- rule 10: nothing in an import ends the worker or an analysis ---
 
 def started(bench, target="cell", **more):
     """An analysis, of all images if no others are named."""
@@ -1539,7 +1649,7 @@ def test_what_fails_beside_an_import_ends_no_worker(bench, monkeypatch, fails):
             thread.join(20)
 
 
-# --- rule 9: the older routes stay as they are ---
+# --- rule 11: the older routes stay as they are ---
 
 def test_a_recorded_pixel_size_of_one_micrometre_is_one(tmp_path):
     plane = RNG.integers(0, 4000, (64, 64)).astype(np.uint16)

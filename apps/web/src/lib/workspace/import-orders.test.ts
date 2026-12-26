@@ -3,7 +3,7 @@
  * answers get lost, the researcher stops, goes on, changes the reading, takes files out, closes the window or opens another one. Whatever happens, this
  * must be true at the end: nothing runs any more, the screen shows what the service has, and every file is an image or is named with
  * a reason. And at any time: an image whose files had all come stays as it is until it is read in another way, whatever else is
- * chosen; only a file that its import is given can make a larger one of it. IMPORT_ORDERS=<count> tries more of them, IMPORT_ORDER=<number> a single one with all that happens in it.
+ * chosen; only a file that its import is given can make a larger one of it, or a later choice that has all of its files and more. IMPORT_ORDERS=<count> tries more of them, IMPORT_ORDER=<number> a single one with all that happens in it.
  */
 import {expect, it} from "vitest";
 import {planOf} from "./import-plan";
@@ -66,8 +66,14 @@ async function play(seed: number, tell: (world: World) => void) {
     for (const [id, {import: own, key, name, files}] of whole) {
       if (there.has(id)) continue;
       whole.delete(id);
-      // One that was used only because the researcher asked for it leaves when that is taken back.
-      if (service.imports().find(stored => stored.id === own)?.found.aside.some(({set}) => set === key)) continue;
+      // One that was used only because the researcher asked for it leaves when that is taken back, and one whose files are all in a
+      // larger image of another import when that one is there.
+      const from = service.imports().find(stored => stored.id === own), left = from?.found.aside.find(({set}) => set === key);
+      if (left) {
+        const own = files.map(number => String(from!.files[number].content));
+        if (left.why === "copy") expect([name, fields.some(field => own.every(one => field.files.some(number => String(service.imports().find(({id}) => id === field.import)!.files[number].content) === one)))]).toEqual([name, true]);
+        continue;
+      }
       const larger = given.has(own) && fields.some(field => field.import === own && field.files.length > files.length && files.every(number => field.files.includes(number)));
       expect([name, larger]).toEqual([name, true]);
     }
@@ -92,6 +98,13 @@ async function play(seed: number, tell: (world: World) => void) {
   const acts: Array<[number, () => void | Promise<unknown>]> = [
     [3, () => {const own = set();sets.push(own);world.log.push(`chooses ${own.map(([path, content]) => `${path} (${content})`).join(", ")}`);asks(one(windows()).imports.add(files(own), goesOn));}],
     [2, () => {if (sets.length) {const own = one(sets);world.log.push(`chooses again ${own.map(([path]) => path).join(", ")}`);asks(one(windows()).imports.add(files(own), goesOn));}}],
+    [2, () => {if (!sets.length) return;
+      // The files of an earlier choice once more, now with the other colour of each.
+      const first = one(sets), names = new Set(first.map(([path]) => path)), more = first.flatMap(([path]): Array<[string, string, number]> => {
+        const pair = PAIRS.find(pair => pair.some(colour => path.endsWith(`${colour}.tif`))), at = pair?.findIndex(colour => path.endsWith(`${colour}.tif`)) ?? 0, other = pair && path.replace(`${pair[at]}.tif`, `${pair[1 - at]}.tif`);
+        return other && !names.has(other) ? [[other, `image ${++count}`, sets.length + 1]] : [];});
+      if (!more.length) return;
+      const own = [...first, ...more];sets.push(own);world.log.push(`chooses more ${own.map(([path, content]) => `${path} (${content})`).join(", ")}`);asks(one(windows()).imports.add(files(own), goesOn));}],
     [2, () => {const window = one(windows());world.log.push("stops");for (const {key, stage} of window.state().items) if (stage === "sending" || stage === "reading") {halted.add(key);stoppedOnce.add(key);}asks(window.imports.cancel());}],
     [2, () => {const window = one(windows()), own = item(window, ({stage}) => RESTS.includes(stage));if (own) {world.log.push(`goes on with ${own.view?.id}`);goesOn(own.key);asks(window.imports.resume(own.key));}}],
     [1, () => {const window = one(windows()), own = item(window);if (own && sets.length) {world.log.push(`completes ${own.view?.id}`);goesOn(own.key);if (own.view) given.add(own.view.id);asks(window.imports.complete(own.key, files(one(sets))));}}],
@@ -103,7 +116,9 @@ async function play(seed: number, tell: (world: World) => void) {
       const before = JSON.parse(stored.way)[1], plane = {heights: {mode: "plane" as const, first: Math.floor(next() * 3), last: null}};
       for (const {id, form} of world.service.fields()) if (form === field.form) whole.delete(id);
       readAnew.add(field.form);
-      world.log.push(`reads ${field.field_id} in another way`);for (const {key, view} of window.state().items) if (view?.fields.some(({form}) => form === field.form)) goesOn(key);asks(window.imports.read({field_id: field.field_id, scope: "form", reading: chance(0.3) ? null : plane}, before));}],
+      world.log.push(`reads ${field.field_id} in another way`);const was = window.state().items.filter(({key, view}) => view?.fields.some(({form}) => form === field.form) && halted.has(key)).map(({key}) => key);
+      // (Of an image that has just gone into a larger one it is refused.)
+      was.forEach(goesOn);const work = window.imports.read({field_id: field.field_id, scope: "form", reading: chance(0.3) ? null : plane}, before);work.catch(() => {for (const key of was) halted.add(key);});asks(work);}],
     [1, () => {const window = one(windows()), own = item(window, ({view}) => !!view?.without_picture.length);if (own) {const number = one(own.view!.without_picture.flatMap(({numbers}) => numbers));
       world.log.push(`takes ${number} out of ${own.view!.id}`);asks(window.imports.takeOut(own.key, [number]));}}],
     [1, () => {world.held = !world.held;world.log.push(world.held ? "some files cannot be opened" : "all files can be opened");}],
@@ -132,9 +147,10 @@ async function play(seed: number, tell: (world: World) => void) {
     for (const {key, stage, view, failed, left} of window.state().items) {
       const stored = world.service.imports().find(({client}) => client === key), missing = stored?.files.filter(file => !file.out && file.content.length < file.bytes).map(({path}) => path) ?? [];
       if (!stored) {expect(left.length + failed.length).toBeGreaterThan(0);continue;}
-      // Nothing ends but by the researcher's word, and that word reaches the service. Without an image, nothing is left of it.
+      // Nothing ends but by the researcher's word, and that word reaches the service. Without an image, nothing is left of it,
+      // unless its image went into a larger one.
       // (It waits for files when the stop came before the answer to their announcement: this page has let go of them.)
-      if (halted.has(key)) {expect(RESTS).toContain(stage);expect(view!.fields.length > 0 || world.service.finished(stored.id)).toBe(true);continue;}
+      if (halted.has(key)) {expect(RESTS).toContain(stage);expect(view!.fields.length > 0 || view!.aside.some(({why}) => why === "copy") || world.service.finished(stored.id)).toBe(true);continue;}
       expect([stored.id, stage]).toEqual([stored.id, "done"]);
       // Every file that did not arrive is named with the reason why. (Of one that was stopped, the service says that it did not.)
       if (!stoppedOnce.has(key)) expect(failed.map(({path}) => path).sort()).toEqual(missing.sort());
@@ -149,7 +165,7 @@ async function play(seed: number, tell: (world: World) => void) {
   for (const window of windows()) check(world, window);
   checkContent(world, chosen);
   // Going on brings every import to its end: with the files of this page, or with those that are chosen again.
-  const [window] = windows(), before = world.service.imports().length;
+  const [window] = windows();
   for (const own of window.state().items.filter(({stage}) => stage === "stopped")) asks(window.imports.resume(own.key));
   await calm();
   // Files that several imports lack go on in one of them each time.
@@ -158,16 +174,20 @@ async function play(seed: number, tell: (world: World) => void) {
     // (A reason names a file by its path, which two files of one import may share.)
     const alone = stored.filter(({path}) => path === file.path).length === 1, unread = found.without.some(({why, path}) => why === "not_received" && path === file.path);
     return (file.content.length < file.bytes || alone && unread) && own.some(([path, , modified]) => path === file.path && modified === file.modified);})).length;
+  /** Whether each image of a choice has all of its files in one import. (One that was given up, or taken out, is new when it is chosen again.) */
+  const known = (own: Array<[string, string, number]>) => {
+    const planned = planOf(own.map(([path]) => path)).fields?.map(({files}) => files.map(({path}) => path)) ?? [], alone = own.filter(([path]) => !planned.flat().includes(path)).map(([path]) => [path]);
+    return [...planned, ...alone].every(paths => world.service.imports().some(({files}) => paths.every(path => files.some(file => !file.out && file.path === path && file.modified === own.find(([one]) => one === path)![2]))));
+  };
   for (const own of sets) for (let left = lacking(own); left > 0; left--) {
+    const before = known(own) ? world.service.imports().length : null;
     world.log.push(`chooses once more ${own.map(([path]) => path).join(", ")}`);asks(window.imports.add(files(own)));await calm();
-    expect(lacking(own)).toBeLessThan(left);
+    expect(lacking(own)).toBeLessThan(left);if (before !== null) expect(world.service.imports().length).toBe(before);
   }
   world.log.push("the end");stays();
   for (const own of windows()) check(world, own);
   checkContent(world, chosen);
   expect(window.state().items.filter(({stage}) => stage !== "done").map(({key, stage}) => [key, stage])).toEqual([]);
-  // (One that was taken out is new when its folder is chosen again.)
-  if (!world.service.imports().some(({files}) => files.some(({out}) => out))) expect(world.service.imports().length).toBe(before);
   for (const {files: stored} of world.service.imports()) for (const file of stored) if (!file.out) expect([file.path, file.content.length]).toEqual([file.path, file.bytes]);
   expect(errors).toEqual([]);
 }

@@ -112,6 +112,11 @@ class Images:
         """The images that hold a picture of this file, those too that are to leave."""
         return [image for image in self._by_mark.get(mark, ()) if not image.gone or image.stays]
 
+    def sharing(self, seen: Seen) -> list[Image]:
+        """The images whose place a picture would take because both are made of the same files, or some of them."""
+        found = {id(image): image for part in seen.parts for image in self._by_part.get(part, ()) if image.asked == "change" or not image.gone and image.content < frozenset(seen.content)}
+        return [*found.values()]
+
     def made_of(self, mark: str) -> bool:
         """Whether an image holds a picture of this file, or of one that was packed in it."""
         return any(image.is_in for image in self._by_mark.get(mark, ())) or mark in self._folders
@@ -202,11 +207,12 @@ class Images:
             image.heirs.append(new)
             new.takes = True
 
-    def settle(self, aside: Callable[[Image], bool], covered: Callable[[Part], bool]) -> None:
+    def settle(self, aside: Callable[[Image], bool], covered: Callable[[Part], bool], only: str = "") -> None:
         """Which images leave, and which new ones come. One whose files were arranged anew leaves when all that it is made of is shown
         by others, or was set aside (``covered``); one that is not used any more, when there is a reason for that (``aside``); every
-        other one when what takes its place comes. Where an image has to stay, what would show a part of it once more does not come."""
-        waiting = [image for image in self.all if image.gone or image.asked]
+        other one when what takes its place comes. Where an image has to stay, what would show a part of it once more does not come.
+        ``only``: those of which this was asked."""
+        waiting = [image for image in self.all if (image.gone or image.asked) and (not only or image.asked == only)]
         while True:
             stuck = [image for image in waiting if not image.stays and not (
                 any(new.is_in for new in image.heirs) if image.gone else aside(image) if image.asked == "back"

@@ -132,7 +132,7 @@
 |---|---|---|
 | `0015_revision_outcome` | K2-1 | `revisions.outcome`（JSON。測った画像、輪郭の記録、失敗の理由）。結果のファイルを読まずに、実行を先へ進めるため |
 | `0016_cloud_base` | K2-2 | `workspaces.bytes` を 64 ビットに（PostgreSQL だけ）。`workspaces` に `lab_id`、`created_by`、`updated`。`fields` に `position`（既存の行は登録した順に埋める）。索引：`jobs(state, created)`、`jobs(revision_id)`、`workspace_analysis_runs(state)`、`workspaces(deleted, expires)`、`workspaces(lab_id)`、`sessions(expires)` |
-| `0017_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`）と `replaced_fields`（読み方を変えて置き換わった視野）。`fields` に `import_id`、`import_key` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
+| `0017_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`、変更を数える `revised`・`listed`・`version`）と `replaced_fields`（置き換わった視野と、それについて決めてあったこと `said`）。どちらも `storage` を持つ（K5-1 が使う）。`fields` に `import_id`、`import_key`、`import_form`、`import_path` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
 | `0018_field_storage` | K5-1 | `fields.storage` と `numerical_tables.storage`（JSON。ファイル名から置き場所を引く）、`job_attempts.outputs`（JSON。残したファイルの番号と名前）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
 | `0019_job_queue` | K6-1 | `jobs` に `lab_id`、`pool`、`stage`、`dispatches`、`started`、`call_id`、`version`、`waiting`。表 `usage_ledger`、`service_flags` |
 | `0020_uploads` | W13 | 表 `uploads` |
@@ -145,7 +145,7 @@
 
 中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_lab_invitations`（W11-1）、`0009_run_notices`（W17）、`0010_identities`（W29）、`0011_terms`（W25-2）の順に足す。
 
-版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`import_id`、`import_key`、`made_of`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
+版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`import_id`、`import_key`、`import_form`、`import_path`、`made_of`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
 
 新しい列は、値がなくても読めるようにする（`nullable=True` か既定値）。型は、時刻が `Float`（UNIX 秒）、番号が `String`、金額が `Float`（ドル）で、いまの表に合わせる。
 

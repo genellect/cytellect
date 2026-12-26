@@ -486,21 +486,21 @@ class Pass:
             new[fid] = {**row, "image_info": with_facts(row["image_info"], facts[fid]["facts"])} if fid in facts else row
         changed = {fid: one for fid, one in facts.items() if fid in before and fid not in gone and (
             with_facts(before[fid]["image_info"], one["facts"]) != before[fid]["image_info"] or one["name"] != before[fid]["display_name"])}
-        found_, seen = self._found_at_the_end(last), self._seen()
+        found_, seen, elsewhere = self._found_at_the_end(last), self._seen(), self._of_other_imports(gone, heirs, new)
+        shown = {**{picture_key(row): fid for fid, row in before.items() if row["import_id"] == iid and fid not in gone}, **ids}
         for found in came:
             self._put(found)
         with self.store.transaction() as conn:
             self._leased(conn)
-            there = conn.execute(select(fields.c.id, fields.c.position).where(fields.c.workspace_id == wid).order_by(*FIELD_ORDER)).all()
-            old = self._full(conn, [row.id for row in there if row.id in gone])
+            old = self._full(conn, [*gone])
             moves, back = self._moves(came, heirs, old, new)
             rows = {**old, **new}
             for name, sources in moves.made_of.items():
-                rows[name] = {**rows[name], **inherited([rows[one] for one in sources], {**rows[name], "metadata": NOTHING_SAID} if name in back else rows[name])}
+                rows[name] = {**rows[name], **inherited([rows[one] for one in sources], rows[name], again=name in back)}
             for name in back.keys() - moves.made_of.keys():
                 rows[name] = {**rows[name], "metadata": last_said([rows[fid]["metadata"] for fid, names in heirs.items() if name in names and fid in old], rows[name]["metadata"])}
             said = said_of(conn, wid, old)
-            for fid, position in order_of([(row.id, row.position) for row in there] if old or new else [], old, heirs, new).items():
+            for fid, position in order_of(self._standing(conn, old, heirs, new), old, heirs, new).items():
                 if fid in new:
                     rows[fid] = {**rows[fid], "position": position}
                 else:
@@ -509,7 +509,7 @@ class Pass:
                 conn.execute(delete(replaced_fields).where(replaced_fields.c.id.in_([*new])))
                 conn.execute(fields.insert(), [rows[fid] for fid in new])
             if old:
-                now, instead = self.store.now(conn), {fid: next(iter(heirs[fid]), None) or self._shown(gone[fid]["instead"], ids) for fid in old}
+                now, instead = self.store.now(conn), {fid: next(iter(heirs[fid]), None) or shown.get(gone[fid]["instead"]) for fid in old}
                 conn.execute(replaced_fields.insert(), [{**row, "replaced_by": instead[fid], "replaced_at": now, "said": said[fid]} for fid, row in old.items()])
                 conn.execute(delete(fields).where(fields.c.id.in_([*old])))
             if old or back:
@@ -517,9 +517,11 @@ class Pass:
             for fid, row in self._full(conn, [*changed]).items():
                 conn.execute(update(fields).where(fields.c.id == fid).values(
                     display_name=changed[fid]["name"], image_info=with_facts(row["image_info"], changed[fid]["facts"])))
+            for other, found in elsewhere.items():
+                conn.execute(update(imports).where(imports.c.id == other).values(found=found))
             now_ = conn.execute(select(imports.c.revised, imports.c.choices, imports.c.version).where(imports.c.id == iid)).one()
             more = now_.revised != self.record["revised"] or self._forms(conn) != self.forms
-            choices = self._choices(now_.choices, old, new, moves, last or not told["waiting"])
+            choices = self._choices(now_.choices, came, old, new, moves, last)
             conn.execute(update(imports).where(imports.c.id == iid).values(
                 found=found_, seen=seen, progress=self._progress(conn, now=False), choices=choices,
                 version=now_.version + (choices.get("use") != now_.choices.get("use"))))
@@ -531,6 +533,17 @@ class Pass:
         self._without_pixels({*old, *(fid for fid in self.former if fid not in new and self._folder(fid).is_dir())})
         self.carried.made = {}  # for the next reading they are images that are there
         return more
+
+    def _standing(self, conn, old: Mapping[str, Mapping[str, Any]], heirs: Mapping[str, list[str]], new: Collection[str]) -> list[tuple[str, int | None]]:
+        """The images whose places have to be known: those that leave, when one new one stands for each of them, else all of the workspace."""
+        first = dict[str, str]()
+        for fid in old:
+            for name in heirs[fid]:
+                first.setdefault(name, fid)
+        if len({*first.values()}) == len(first) == len(new) and all(row["position"] is not None for row in old.values()):
+            return [(fid, row["position"]) for fid, row in old.items()]
+        rows = conn.execute(select(fields.c.id, fields.c.position).where(fields.c.workspace_id == self.record["workspace_id"]).order_by(*FIELD_ORDER))
+        return [(row.id, row.position) for row in rows]
 
     def _full(self, conn, ids: list[str]) -> dict[str, dict[str, Any]]:
         """Images as they are now: the researcher may have said something of them since the reading began."""
@@ -549,28 +562,47 @@ class Pass:
                 back[found["id"]] = self._back(found, former, bool(leaves) and all(parts <= parts_of(new[found["id"]]) for parts in leaves))
         return Moves({fid: [name for name in heirs[fid] if name not in back or back[name].same] for fid in old}), back
 
-    @staticmethod
-    def _shown(key: str | None, ids: Mapping[str, str]) -> str | None:
-        return ids.get(key) if key else None
+    def _of_other_imports(self, gone: Collection[str], heirs: Mapping[str, list[str]], new: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+        """What other imports of the workspace say now of files whose image leaves for one of this import, which holds the same and more. Only
+        one import of a workspace is read at a time: nobody else writes this."""
+        left = {row["id"]: row for row in self.rows if row["id"] in gone and row["import_id"] not in (None, self.record["id"]) and heirs.get(row["id"])}
+        if not left:
+            return {}
+        with self.store.read() as conn:
+            saved = conn.execute(select(imports.c.id, imports.c.files, imports.c.found).where(imports.c.id.in_({row["import_id"] for row in left.values()}))
+                                 .order_by(imports.c.id)).mappings().all()
+        found = {}
+        for record in saved:
+            numbers = {file["place"]: number for number, file in enumerate(record["files"])}
+            copies = [{"id": picture_key(row), "path": row["import_path"], "picture": row["made_of"].get("picture"), "why": "copy", "count": 1,
+                       "of": new[heirs[fid][0]]["display_name"], "instead": [], "parts": row["made_of"]["parts"], "set": f"{fid} left",
+                       "numbers": sorted({numbers[place] for place, _ in row["made_of"]["parts"] if place in numbers})}
+                      for fid, row in left.items() if row["import_id"] == record["id"]]
+            found[record["id"]] = {**record["found"], "aside": [*record["found"].get("aside", ()), *copies]}
+        return found
 
-    def _choices(self, choices: Mapping[str, Any], old: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]], moves: Moves, done: bool) -> dict[str, Any]:
-        """What was chosen for single pictures, by the pictures that there are now. What was asked for once is done."""
+    def _choices(self, choices: Mapping[str, Any], came: Iterable[Mapping[str, Any]], old: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]],
+                 moves: Moves, last: bool) -> dict[str, Any]:
+        """What was chosen for single pictures, by the pictures that there are now. What was asked for once is done with the last reading,
+        except what may be possible another time."""
         keys = {fid: picture_key(row) for fid, row in (*old.items(), *new.items()) if row["import_id"] == self.record["id"]}
-        single, use = choices.get("fields", {}), set(choices.get("use", ()))
-        moved_ = moves.decided({fid: single.get(keys[fid]) for fid in old if fid in keys})
-        single = {**single, **{keys[fid]: choice for fid, choice in moved_.items() if choice is not None and fid in keys}}
+        use, before = set(choices.get("use", ())), self.record["choices"].get("fields", {})
+        # A new image was read as it was chosen for those whose place it takes. (Nothing that was chosen meanwhile is lost.)
+        single = {**choices.get("fields", {}), **{found["key"]: found["chosen"] for found in came if found["chosen"] is not None
+                                                  and choices.get("fields", {}).get(found["key"]) == before.get(found["key"])}}
         use |= {keys[name] for fid in old if keys.get(fid) in use for name in moves.heirs[fid] if name in keys and parts_of(old[fid]) < parts_of(new[name])}
-        asked = {name: [fid for fid in choices.get(name, ()) if not done or fid not in self.record["choices"].get(name, ())] for name in ("change", "back")}
+        asked = {name: [fid for fid in choices.get(name, ()) if fid not in old and (
+            not last or fid in self.told["open"] or fid not in self.record["choices"].get(name, ()))] for name in ("change", "back")}
         found = {**choices, "fields": single, "use": sorted(use), **asked}
         return {name: value for name, value in found.items() if value}
 
     def _without_pixels(self, ids: set[str]) -> None:
         """Delete the files of images that are gone and on which nothing was measured. Results still need those of the others. When such
-        an image is wanted again, its files are read again."""
+        an image is wanted again, its files are read again; then it has a row, and its files stay."""
         if not ids:
             return
-        named = set[str]()
         with self.store.read() as conn:
+            named = {*conn.execute(select(fields.c.id).where(fields.c.id.in_(ids))).scalars()}
             for used in conn.execute(select(revisions.c.config["field_ids"]).where(revisions.c.workspace_id == self.record["workspace_id"])).scalars():
                 named |= set(used or ())
         for fid in ids - named:

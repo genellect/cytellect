@@ -1782,7 +1782,9 @@
         "name": "a",
         "path": "a.tif",
         "form": "{form 1}",
-        "replaces": []
+        "replaces": [
+         "{field 2}"
+        ]
        }
       ],
       "aside": [
@@ -4914,7 +4916,9 @@
         "name": "a",
         "path": "a.tif",
         "form": "{form 1}",
-        "replaces": []
+        "replaces": [
+         "{field 2}"
+        ]
        }
       ],
       "aside": [
@@ -4972,7 +4976,9 @@
         "name": "a",
         "path": "a.tif",
         "form": "{form 1}",
-        "replaces": []
+        "replaces": [
+         "{field 2}"
+        ]
        }
       ],
       "aside": [
@@ -5812,6 +5818,948 @@
        }
       ],
       "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "colours that were chosen one after the other are images of their own, and one that holds them all is offered in their place",
+   "steps": [
+    {
+     "ask": "POST /imports",
+     "json": {
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "files": [
+       {
+        "path": "A01_c1.tif",
+        "content": "place 1 1",
+        "modified": 1
+       }
+      ],
+      "plan": null
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "receiving",
+      "version": 0,
+      "job_id": null,
+      "progress": {
+       "files": 1,
+       "bytes": 8400,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 1}/files/0?offset=0",
+     "piece": [
+      "place 1 1",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 0,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "POST /imports/{import 1}/start",
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "queued",
+      "version": 0,
+      "job_id": "{job 1}",
+      "progress": {
+       "files": 1,
+       "bytes": 8400,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "POST /imports",
+     "json": {
+      "client_import_id": "00000000-0000-4000-8000-000000000002",
+      "files": [
+       {
+        "path": "A01_c2.tif",
+        "content": "place 1 2",
+        "modified": 1
+       }
+      ],
+      "plan": null
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 2}",
+      "client_import_id": "00000000-0000-4000-8000-000000000002",
+      "state": "receiving",
+      "version": 0,
+      "job_id": null,
+      "progress": {
+       "files": 1,
+       "bytes": 8400,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 2}/files/0?offset=0",
+     "piece": [
+      "place 1 2",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 0,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "POST /imports/{import 2}/start",
+     "status": 202,
+     "answer": {
+      "id": "{import 2}",
+      "client_import_id": "00000000-0000-4000-8000-000000000002",
+      "state": "queued",
+      "version": 0,
+      "job_id": "{job 2}",
+      "progress": {
+       "files": 1,
+       "bytes": 8400,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "POST /imports",
+     "json": {
+      "client_import_id": "00000000-0000-4000-8000-000000000003",
+      "files": [
+       {
+        "path": "A01_c1.tif",
+        "content": "place 1 1",
+        "modified": 1
+       },
+       {
+        "path": "A01_c2.tif",
+        "content": "place 1 2",
+        "modified": 1
+       }
+      ],
+      "plan": {
+       "fields": [
+        {
+         "name": "A01",
+         "files": [
+          {
+           "path": "A01_c1.tif",
+           "colour": "c1"
+          },
+          {
+           "path": "A01_c2.tif",
+           "colour": "c2"
+          }
+         ]
+        }
+       ]
+      }
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 3}",
+      "client_import_id": "00000000-0000-4000-8000-000000000003",
+      "state": "receiving",
+      "version": 0,
+      "job_id": null,
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 3}/files/0?offset=0",
+     "piece": [
+      "place 1 1",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 0,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 3}/files/1?offset=0",
+     "piece": [
+      "place 1 2",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 1,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "POST /imports/{import 3}/start",
+     "status": 202,
+     "answer": {
+      "id": "{import 3}",
+      "client_import_id": "00000000-0000-4000-8000-000000000003",
+      "state": "queued",
+      "version": 0,
+      "job_id": "{job 3}",
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "GET /imports",
+     "status": 200,
+     "answer": [
+      {
+       "id": "{import 1}",
+       "client_import_id": "00000000-0000-4000-8000-000000000001",
+       "state": "done",
+       "version": 0,
+       "job_id": "{job 1}",
+       "progress": {
+        "files": 1,
+        "bytes": 8400,
+        "read": 1,
+        "fields": 0,
+        "now": null
+       },
+       "fields": [],
+       "aside": [
+        {
+         "id": "{aside 1}",
+         "path": "A01_c1.tif",
+         "picture": null,
+         "why": "copy",
+         "reason": "「A01」と同じ中身",
+         "count": 1,
+         "of": "A01",
+         "used": false
+        }
+       ],
+       "without_picture": [],
+       "problem": null
+      },
+      {
+       "id": "{import 2}",
+       "client_import_id": "00000000-0000-4000-8000-000000000002",
+       "state": "done",
+       "version": 0,
+       "job_id": "{job 2}",
+       "progress": {
+        "files": 1,
+        "bytes": 8400,
+        "read": 1,
+        "fields": 0,
+        "now": null
+       },
+       "fields": [],
+       "aside": [
+        {
+         "id": "{aside 2}",
+         "path": "A01_c2.tif",
+         "picture": null,
+         "why": "copy",
+         "reason": "「A01」と同じ中身",
+         "count": 1,
+         "of": "A01",
+         "used": false
+        }
+       ],
+       "without_picture": [],
+       "problem": null
+      },
+      {
+       "id": "{import 3}",
+       "client_import_id": "00000000-0000-4000-8000-000000000003",
+       "state": "done",
+       "version": 0,
+       "job_id": "{job 3}",
+       "progress": {
+        "files": 2,
+        "bytes": 16800,
+        "read": 2,
+        "fields": 1,
+        "now": null
+       },
+       "fields": [
+        {
+         "field_id": "{field 1}",
+         "name": "A01",
+         "path": "A01_c1.tif",
+         "form": "{form 1}",
+         "replaces": [
+          "{field 2}",
+          "{field 3}"
+         ]
+        }
+       ],
+       "aside": [],
+       "without_picture": [],
+       "problem": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "one colour is chosen first and all colours later: the image that holds more takes the place of the other, in its own import",
+   "steps": [
+    {
+     "ask": "POST /imports",
+     "json": {
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "files": [
+       {
+        "path": "A01_c1.tif",
+        "content": "place 1 1",
+        "modified": 1
+       },
+       {
+        "path": "A02_c1.tif",
+        "content": "place 2 1",
+        "modified": 1
+       }
+      ],
+      "plan": null
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "receiving",
+      "version": 0,
+      "job_id": null,
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 1}/files/0?offset=0",
+     "piece": [
+      "place 1 1",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 0,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 1}/files/1?offset=0",
+     "piece": [
+      "place 2 1",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 1,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "POST /imports/{import 1}/start",
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "queued",
+      "version": 0,
+      "job_id": "{job 1}",
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "POST /imports",
+     "json": {
+      "client_import_id": "00000000-0000-4000-8000-000000000002",
+      "files": [
+       {
+        "path": "A01_c1.tif",
+        "content": "place 1 1",
+        "modified": 1
+       },
+       {
+        "path": "A01_c2.tif",
+        "content": "place 1 2",
+        "modified": 1
+       }
+      ],
+      "plan": {
+       "fields": [
+        {
+         "name": "A01",
+         "files": [
+          {
+           "path": "A01_c1.tif",
+           "colour": "c1"
+          },
+          {
+           "path": "A01_c2.tif",
+           "colour": "c2"
+          }
+         ]
+        }
+       ]
+      }
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 2}",
+      "client_import_id": "00000000-0000-4000-8000-000000000002",
+      "state": "receiving",
+      "version": 0,
+      "job_id": null,
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 2}/files/0?offset=0",
+     "piece": [
+      "place 1 1",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 0,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "PUT /imports/{import 2}/files/1?offset=0",
+     "piece": [
+      "place 1 2",
+      0,
+      null
+     ],
+     "status": 200,
+     "answer": {
+      "number": 1,
+      "received": 8400,
+      "bytes": 8400
+     }
+    },
+    {
+     "ask": "POST /imports/{import 2}/start",
+     "status": 202,
+     "answer": {
+      "id": "{import 2}",
+      "client_import_id": "00000000-0000-4000-8000-000000000002",
+      "state": "queued",
+      "version": 0,
+      "job_id": "{job 2}",
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 0,
+       "fields": 0,
+       "now": null
+      },
+      "fields": [],
+      "aside": [],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "GET /imports",
+     "status": 200,
+     "answer": [
+      {
+       "id": "{import 1}",
+       "client_import_id": "00000000-0000-4000-8000-000000000001",
+       "state": "done",
+       "version": 0,
+       "job_id": "{job 1}",
+       "progress": {
+        "files": 2,
+        "bytes": 16800,
+        "read": 2,
+        "fields": 1,
+        "now": null
+       },
+       "fields": [
+        {
+         "field_id": "{field 1}",
+         "name": "A02_c1",
+         "path": "A02_c1.tif",
+         "form": "{form 1}",
+         "replaces": []
+        }
+       ],
+       "aside": [
+        {
+         "id": "{aside 1}",
+         "path": "A01_c1.tif",
+         "picture": null,
+         "why": "copy",
+         "reason": "「A01」と同じ中身",
+         "count": 1,
+         "of": "A01",
+         "used": false
+        }
+       ],
+       "without_picture": [],
+       "problem": null
+      },
+      {
+       "id": "{import 2}",
+       "client_import_id": "00000000-0000-4000-8000-000000000002",
+       "state": "done",
+       "version": 0,
+       "job_id": "{job 2}",
+       "progress": {
+        "files": 2,
+        "bytes": 16800,
+        "read": 2,
+        "fields": 1,
+        "now": null
+       },
+       "fields": [
+        {
+         "field_id": "{field 2}",
+         "name": "A01",
+         "path": "A01_c1.tif",
+         "form": "{form 2}",
+         "replaces": [
+          "{field 3}"
+         ]
+        }
+       ],
+       "aside": [],
+       "without_picture": [],
+       "problem": null
+      }
+     ]
+    },
+    {
+     "ask": "PUT /imports/{import 1}/arrangement",
+     "json": {
+      "version": 0,
+      "use": [
+       "{aside 1}"
+      ]
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "queued",
+      "version": 1,
+      "job_id": "{job 3}",
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 2,
+       "fields": 1,
+       "now": null
+      },
+      "fields": [
+       {
+        "field_id": "{field 1}",
+        "name": "A02_c1",
+        "path": "A02_c1.tif",
+        "form": "{form 1}",
+        "replaces": []
+       }
+      ],
+      "aside": [
+       {
+        "id": "{aside 1}",
+        "path": "A01_c1.tif",
+        "picture": null,
+        "why": "copy",
+        "reason": "「A01」と同じ中身",
+        "count": 1,
+        "of": "A01",
+        "used": true
+       }
+      ],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "GET /imports",
+     "status": 200,
+     "answer": [
+      {
+       "id": "{import 1}",
+       "client_import_id": "00000000-0000-4000-8000-000000000001",
+       "state": "done",
+       "version": 1,
+       "job_id": "{job 3}",
+       "progress": {
+        "files": 2,
+        "bytes": 16800,
+        "read": 2,
+        "fields": 2,
+        "now": null
+       },
+       "fields": [
+        {
+         "field_id": "{field 1}",
+         "name": "A02_c1",
+         "path": "A02_c1.tif",
+         "form": "{form 1}",
+         "replaces": []
+        },
+        {
+         "field_id": "{field 3}",
+         "name": "A01_c1",
+         "path": "A01_c1.tif",
+         "form": "{form 1}",
+         "replaces": []
+        }
+       ],
+       "aside": [
+        {
+         "id": "{aside 1}",
+         "path": "A01_c1.tif",
+         "picture": null,
+         "why": "copy",
+         "reason": "「A01」と同じ中身",
+         "count": 1,
+         "of": "A01",
+         "used": true
+        }
+       ],
+       "without_picture": [],
+       "problem": null
+      },
+      {
+       "id": "{import 2}",
+       "client_import_id": "00000000-0000-4000-8000-000000000002",
+       "state": "done",
+       "version": 0,
+       "job_id": "{job 2}",
+       "progress": {
+        "files": 2,
+        "bytes": 16800,
+        "read": 2,
+        "fields": 1,
+        "now": null
+       },
+       "fields": [
+        {
+         "field_id": "{field 2}",
+         "name": "A01",
+         "path": "A01_c1.tif",
+         "form": "{form 2}",
+         "replaces": []
+        }
+       ],
+       "aside": [],
+       "without_picture": [],
+       "problem": null
+      }
+     ]
+    },
+    {
+     "ask": "PUT /imports/{import 1}/arrangement",
+     "json": {
+      "version": 1,
+      "use": []
+     },
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "queued",
+      "version": 2,
+      "job_id": "{job 4}",
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 2,
+       "fields": 2,
+       "now": null
+      },
+      "fields": [
+       {
+        "field_id": "{field 1}",
+        "name": "A02_c1",
+        "path": "A02_c1.tif",
+        "form": "{form 1}",
+        "replaces": []
+       },
+       {
+        "field_id": "{field 3}",
+        "name": "A01_c1",
+        "path": "A01_c1.tif",
+        "form": "{form 1}",
+        "replaces": []
+       }
+      ],
+      "aside": [
+       {
+        "id": "{aside 1}",
+        "path": "A01_c1.tif",
+        "picture": null,
+        "why": "copy",
+        "reason": "「A01」と同じ中身",
+        "count": 1,
+        "of": "A01",
+        "used": false
+       }
+      ],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "GET /imports",
+     "status": 200,
+     "answer": [
+      {
+       "id": "{import 1}",
+       "client_import_id": "00000000-0000-4000-8000-000000000001",
+       "state": "done",
+       "version": 2,
+       "job_id": "{job 4}",
+       "progress": {
+        "files": 2,
+        "bytes": 16800,
+        "read": 2,
+        "fields": 1,
+        "now": null
+       },
+       "fields": [
+        {
+         "field_id": "{field 1}",
+         "name": "A02_c1",
+         "path": "A02_c1.tif",
+         "form": "{form 1}",
+         "replaces": []
+        }
+       ],
+       "aside": [
+        {
+         "id": "{aside 1}",
+         "path": "A01_c1.tif",
+         "picture": null,
+         "why": "copy",
+         "reason": "「A01」と同じ中身",
+         "count": 1,
+         "of": "A01",
+         "used": false
+        }
+       ],
+       "without_picture": [],
+       "problem": null
+      },
+      {
+       "id": "{import 2}",
+       "client_import_id": "00000000-0000-4000-8000-000000000002",
+       "state": "done",
+       "version": 0,
+       "job_id": "{job 2}",
+       "progress": {
+        "files": 2,
+        "bytes": 16800,
+        "read": 2,
+        "fields": 1,
+        "now": null
+       },
+       "fields": [
+        {
+         "field_id": "{field 2}",
+         "name": "A01",
+         "path": "A01_c1.tif",
+         "form": "{form 2}",
+         "replaces": []
+        }
+       ],
+       "aside": [],
+       "without_picture": [],
+       "problem": null
+      }
+     ]
+    },
+    {
+     "ask": "POST /imports/{import 1}/start",
+     "status": 202,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "queued",
+      "version": 2,
+      "job_id": "{job 5}",
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 2,
+       "fields": 1,
+       "now": null
+      },
+      "fields": [
+       {
+        "field_id": "{field 1}",
+        "name": "A02_c1",
+        "path": "A02_c1.tif",
+        "form": "{form 1}",
+        "replaces": []
+       }
+      ],
+      "aside": [
+       {
+        "id": "{aside 1}",
+        "path": "A01_c1.tif",
+        "picture": null,
+        "why": "copy",
+        "reason": "「A01」と同じ中身",
+        "count": 1,
+        "of": "A01",
+        "used": false
+       }
+      ],
+      "without_picture": [],
+      "problem": null
+     }
+    },
+    "read",
+    {
+     "ask": "GET /imports/{import 1}",
+     "status": 200,
+     "answer": {
+      "id": "{import 1}",
+      "client_import_id": "00000000-0000-4000-8000-000000000001",
+      "state": "done",
+      "version": 2,
+      "job_id": "{job 5}",
+      "progress": {
+       "files": 2,
+       "bytes": 16800,
+       "read": 2,
+       "fields": 1,
+       "now": null
+      },
+      "fields": [
+       {
+        "field_id": "{field 1}",
+        "name": "A02_c1",
+        "path": "A02_c1.tif",
+        "form": "{form 1}",
+        "replaces": []
+       }
+      ],
+      "aside": [
+       {
+        "id": "{aside 1}",
+        "path": "A01_c1.tif",
+        "picture": null,
+        "why": "copy",
+        "reason": "「A01」と同じ中身",
+        "count": 1,
+        "of": "A01",
+        "used": false
+       }
+      ],
       "without_picture": [],
       "problem": null
      }

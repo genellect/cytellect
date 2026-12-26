@@ -357,15 +357,14 @@ class Play:
             number = {file["place"]: number for number, file in enumerate(self.record(at)["files"])}
             if what == "apart" and (several := sorted(key for key, parts in own.items() if len(parts) > 1 and (rows[key]["made_of"].get("together") or {}).get("plan"))):
                 asked = {self.random.choice(several)}
-                paths = {self.files[at][number[mark]]["path"] for key in asked for mark, _ in own[key]}
-                plan[:] = [one for one in plan if not paths & {file["path"] for file in one["files"]}]
+                self.unplan(at, {self.files[at][number[mark]]["path"] for key in asked for mark, _ in own[key]})
                 self.arrange(at, change=asked, plan={"fields": plan})
             elif what == "together" and len(single := sorted(key for key, parts in own.items() if len(parts) == 1 and parts[0][0] in number and ".ome." not in parts[0][0])) > 1:
                 asked = {*self.random.sample(single, self.random.randint(2, min(4, len(single))))}
                 paths = [self.files[at][number[own[key][0][0]]]["path"] for key in sorted(asked)]
                 if len({one["path"] for one in self.files[at]}) == len(self.files[at]):  # else the plan would mean another file by the name
                     self.names["joined"] += 1
-                    plan[:] = [one for one in plan if not {*paths} & {file["path"] for file in one["files"]}]
+                    self.unplan(at, {*paths})
                     plan.append({"name": f"put together {self.names['joined']}", "files": [{"path": path, "colour": f"c{turn}"} for turn, path in enumerate(paths, 1)]})
                     self.arrange(at, change=asked, plan={"fields": plan})
                 else:
@@ -395,7 +394,7 @@ class Play:
             answers = [side.bench.client.delete(f"/v1/workspaces/{side.bench.wid}/imports/{side.imports[at]}/files/{number}", headers=HEADERS) for side in self.sides]
             assert answers[0].status_code == answers[1].status_code, [answer.text for answer in answers]
             self.files[at][number]["out"] = answers[0].status_code == 200
-        elif what == "copy" and (bad := [one for one in self.files[at] if one["content"][4:] == bytes(len(one["content"]) - 4) and len(one["content"]) > 200 and not one["out"]]):
+        elif what == "copy" and (bad := [one for one in self.files[at] if len(one["content"]) > 200 and not any(one["content"][4:]) and not one["out"]]):
             one = self.random.choice(bad)  # copied from the microscope once more: its name, size and time are the same
             good = self.plane()
             one["content"] = good if len(good) == len(one["content"]) else one["content"]
@@ -405,6 +404,12 @@ class Play:
             for side in self.sides:
                 side.bench.start(side.imports[at])
         return asked
+
+    def unplan(self, at: int, paths: set[str]):
+        """The plan without these files. What it said of others that were to be one field with them is known only by their images then."""
+        gone = [one for one in self.plans[at] if paths & {file["path"] for file in one["files"]}]
+        self.plans[at][:] = [one for one in self.plans[at] if not any(one is other for other in gone)]
+        self.replanned = self.replanned or len(gone) > 1 or bool({file["path"] for one in gone for file in one["files"]} - paths)
 
     def record(self, at):
         with self.calm.bench.store.read() as conn:
@@ -502,7 +507,7 @@ class Play:
             self.holds(side)
         self.only_what_was_asked_for(before, asked)
         # (A file that was taken out is remembered by the image that lacks it, and what nobody has started is not read yet.)
-        if len(self.files) == 1 and not self.replanned and not any(one["out"] for one in self.files[0]) and self.calm.view(0)["state"] == "done":
+        if len(self.files) == 1 and not any(one["out"] for one in self.files[0]) and self.calm.view(0)["state"] == "done":
             self.is_as_anew(calm)
 
     def holds(self, side: Side):
@@ -535,7 +540,8 @@ class Play:
                 if place not in record["choices"].get("out", ()):
                     assert place in told or any(mark == file["place"] or mark.startswith(f"{file['place']}/") for mark in spoken), ("nothing is said of", file["path"])
             assert view["state"] in ("done", "receiving") and view["progress"]["files"] == len(record["files"]) - len(record["choices"].get("out", ()))
-            assert not {"change", "back"} & record["choices"].keys()
+            if {"change", "back"} & record["choices"].keys():  # only what may be possible another time is still to be done
+                assert {"disk_full", "held", "failed", "time", "memory"} & {one["why"] for one in view["without_picture"]}, record["choices"]
         folder = side.bench.store.root / "workspaces" / side.bench.wid / "fields"
         there = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
         assert {row["id"] for row in rows.values()} <= there <= {row["id"] for row in rows.values()} | old & named, "files that nobody needs"
@@ -555,7 +561,8 @@ class Play:
 
     def is_as_anew(self, images):
         """An import of the same files with the same plan and choices, in a workspace of its own: what is an image in both is the same, and
-        every picture of the one is an image of the other, or set aside there."""
+        every picture of the one is an image of the other, or set aside there. When the plan has changed, what it says of the names is known
+        only by the images that stay: then the way to read and the values are compared."""
         store, wid, iid = self.calm.bench.store, "fresh", self.calm.imports[0]
         with store.transaction() as conn:
             space = dict(conn.execute(select(workspaces).where(workspaces.c.id == self.calm.bench.wid)).mappings().one())
@@ -571,7 +578,9 @@ class Play:
             anew = fresh.images()
             with store.read() as conn:
                 assert conn.execute(select(jobs.c.state).where(jobs.c.id == "fresh")).scalar_one() == "succeeded"
-                aside = [{tuple(part) for entry in conn.execute(select(imports.c.found).where(imports.c.id == one)).scalar_one()["aside"] for part in entry["parts"]} for one in (iid, "f" * 32)]
+                found = [conn.execute(select(imports.c.found).where(imports.c.id == one)).scalar_one() for one in (iid, "f" * 32)]
+            aside = [{tuple(part) for entry in one["aside"] for part in entry["parts"]} for one in found]
+            failed = [{mark for entry in one["without"] for mark in entry["marks"]} for one in found]
         finally:
             with store.transaction() as conn:
                 for table in (fields, imports, jobs, attempts):
@@ -583,10 +592,16 @@ class Play:
             one, other = (({name: value for name, value in of[key].items() if name not in ("name", "said")}) for of in (images, anew))
             for facts in (one["facts"], other["facts"]):
                 facts.pop("how", None)
-            if one["facts"]["sources"][0]["path"] not in kept:  # else it stays as it was read before
+            if self.replanned:
+                if one["facts"]["form"] != other["facts"]["form"]:  # it is read as was chosen for that
+                    continue
+                one, other = ({"way": of["way"], "pixels": sorted(of["pixels"])} for of in (one, other))
+            if images[key]["facts"]["sources"][0]["path"] not in kept:  # else it stays as it was read before
                 assert one == other, (images[key]["name"], {name: (one[name], other[name]) for name in one if name != "pixels" and one[name] != other[name]})
         shown = [{tuple(part) for key in of for part in json.loads(key[1])} for of in (images, anew)]
-        assert shown[0] <= shown[1] | aside[1] and shown[1] <= shown[0] | aside[0], ("not in both", shown[0] - shown[1] - aside[1], shown[1] - shown[0] - aside[0])
+        for one, other in ((0, 1), (1, 0)):
+            lost = {part for part in shown[one] - shown[other] - aside[other] if part[0] not in failed[other]}
+            assert not lost, ("an image only in the " + ("fresh one" if one else "old one"), lost)
 
 
 @pytest.fixture
@@ -598,6 +613,8 @@ def bench(lab, monkeypatch):  # noqa: F811
     monkeypatch.setattr(importing.Reading, "room", lambda self, needed: needed < ROOM and room(self, needed))
     monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     monkeypatch.setattr(worker, "Reader", Here)
+    for name in ("PROGRESS_SECONDS", "FOUND_SECONDS", "SEEN_SECONDS"):  # all is saved after each word of the reading
+        monkeypatch.setattr(worker, name, 0.0)
     return Lab(*lab)
 
 

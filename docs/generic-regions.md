@@ -200,70 +200,91 @@ OME-TIFF, stay as they are for the pages under `/legacy`.
 |---|---|
 | `POST /v1/workspaces/{wid}/imports` | Announces the files: path, size and time of the last change, with an ID from the client and, if there is one, a plan that says which files are one field. Answers 202; the same ID with the same files is the same import |
 | `PUT …/imports/{iid}/files/{number}?offset=` | The bytes of a file, up to 64 MiB in one request. After a break `GET …/imports/{iid}/files` says where to go on |
-| `POST …/imports/{iid}/start` | Reads what has arrived whole. Starting again reads what is new, and keeps what was read |
+| `POST …/imports/{iid}/start` | Reads what has arrived whole. Starting again reads what is new, tries again what failed, and keeps what was read |
 | `GET …/imports`, `GET …/imports/{iid}` | The state, the fields so far, what was set aside, and the files that gave no picture, each with the reason and what helps |
-| `POST …/imports/{iid}/files` | Adds files, such as the folder that one of them needs |
-| `PUT …/imports/{iid}/arrangement` | Puts files together or apart, or uses a picture that was set aside |
+| `POST …/imports/{iid}/files` | Adds files, such as the folder that one of them needs. A file that gave no picture is taken once more when it is chosen again: it keeps its number, and 0 bytes of it have arrived |
+| `DELETE …/imports/{iid}/files/{number}` | Takes one file out, also while it is read. The others keep their numbers. A file of which a field was made stays (409 `import_file_has_fields`) |
+| `PUT …/imports/{iid}/arrangement` | Puts files together or apart (`plan`, and in `change` the fields that this is about), or uses pictures that were set aside (`use`). It says which `version` of the import the window has seen; when another window has changed it since, 409 `import_arrangement_changed` |
 | `PUT /v1/workspaces/{wid}/reading` | Reads all fields of one form, or one field, in another way |
 | `DELETE …/imports/{iid}` | Forgets an import that gave no field |
 
 ### What always holds
 
 These rules hold in every step after the files were chosen. The code has one place for each of them, and
-[`test_import_rules.py`](../tests/test_import_rules.py) plays random sequences of steps against them.
+[`test_import_rules.py`](../tests/test_import_rules.py) plays random sequences of steps against them: two workspaces get the
+same steps, and in one of them the computer gets in the way. Started again, both hold the same.
 
-1. **An image never disappears by a reading.** It leaves the workspace only when, in the same step, another image that shows
-   the same takes its place, or when the researcher takes it out. A reading that fails, finds no room, or no longer finds
-   something leaves the image as it was and says so. A picture that cannot be read in the way that was chosen is read in the
-   usual one, and that is said, too; so every choice can be taken back.
-2. **Reading again gives what reading anew would give.** Whatever was added, chosen, taken back, stopped and started again
-   before, the images, the pictures set aside and the files without a picture are those of one fresh import of the same files
-   with the same choices. Nothing is there twice. The same image chosen twice, or registered before in another way, is named
-   and not counted (I12). Four things keep their history, because the work of the researcher hangs on them: the IDs of the
-   colours, the order of the images, what the pixels decided about [names that can be read in two
-   ways](#names-that-can-be-read-in-two-ways), and which of several pictures that show the same is in use. Among files that
-   are read together a rule decides that: the joined picture and not its tiles, the stack and not its projection. A picture
-   that is added later and shows what is there already is set aside; when the researcher uses it, those that it shows are set
-   aside in the same step.
-3. **What the researcher decided belongs to a picture** and moves only to the same picture. A picture is the files that hold
+1. **An image never disappears by a reading.** It leaves the workspace only when, in the same step, others that show all of it
+   take its place, or when the researcher takes it out. That step comes at the end, for all images at once: until then the old
+   ones are there, and they stay when the reading is cancelled, stopped, or finds no room. Only images that are new are added
+   while the others are still read. A picture that cannot be read in the way that was chosen is read in the usual one, and that
+   is said, too; so every choice can be taken back.
+2. **What is there stays as it is until the researcher asks for that image.** More files, another plan for names that are known,
+   another name, or the same file in a second import change nothing about it. It changes when another way to read is chosen for
+   it, when it is named to be put together or taken apart (`change`), when a picture that shows it is used, or when that use is
+   taken back. One case more: a new image that holds all of its files and others besides takes its place, as when the DAPI files
+   were chosen first and the whole folder after them; files that are added complete one image, and join no two.
+   ([`import_images.py`](../packages/analysis/src/cytellect_analysis/import_images.py))
+3. **Nothing is there twice.** A picture that is no image yet is set aside when an image of the workspace holds the same bytes,
+   however that one came there (I12), or shows it. Among files that are read together a rule decides which one is used: the
+   joined picture and not its tiles, the stack and not its projection. A picture that is added later and shows what is there
+   already is set aside itself (`instead`); when the researcher uses it, those that it shows leave in the same step.
+4. **What the researcher decided belongs to a picture** and moves only to the same picture. A picture is the files that hold
    it, and its number among the pictures of each of them: never another one of the same file. Where several become one, that
-   one gets what was decided for all of them; where one becomes several, each of them gets it
-   ([`replacement.py`](../services/api/src/cytellect_api/replacement.py)).
-4. **One broken thing costs that thing alone, and is named by its own name:** a file of a set, a picture of a file, an entry
-   of a ZIP, a height of a stack. The rest is read.
-5. **A colour is called only what is recorded for it, and two recorded names that differ never share an ID.** Recorded
+   one gets what was decided for all of them; where one becomes several, each of them gets it. What was decided for the tiles
+   of a joined picture is taken over only when that one becomes an image for the first time. **An image that is wanted again is
+   the same one**: with its ID, its group, its exclusion with the reason, its outlines, the roles of its colours, its links and its
+   place in the settings. ([`replacement.py`](../services/api/src/cytellect_api/replacement.py))
+5. **One broken thing costs that thing alone, and is named by its own name:** a file of a set, a picture of a file, an entry
+   of a ZIP, a height of a stack, an image that is larger than what is free on the disk. The rest is read. Only what the bytes
+   of a file say is called damaged. What another program or the disk holds back is tried a few times at once, and then at every
+   start.
+6. **A colour is called only what is recorded for it, and two recorded names that differ never share an ID.** Recorded
    wavelengths decide before the order. The order decides only between colours that no file names, and the reading of the
-   image says so. A word that ends in a number is a name, and no detector: CD8, SMC3.
-6. **A picture is set aside for another one by its whole name and not by the beginning of it, and only when the other one
+   image says so. A word that ends in a number is a name, and no detector: CD8, SMC3. A short name counts like a long one: ER
+   beside its dye is another colour than AR.
+7. **A picture is set aside for another one by its whole name and not by the beginning of it, and only when the other one
    holds what it holds.** "well 10" is no tile of "well 1".
-7. **A colour picture loses nothing by itself.** It is one colour only when red, green and blue say the same at every pixel,
+8. **A colour picture loses nothing by itself.** It is one colour only when red, green and blue say the same at every pixel,
    the dark ones too; else it is three.
-8. **Nothing in an import ends the worker or an analysis.** A step of an analysis that waits for an image that was replaced
-   goes on with the one in its place, or says that there is none.
-9. **The routes above stay as they are.** What an import doubts, such as the pixel size of exactly 1 µm that Bio-Formats
-   gives for an image without one, is doubted in the import alone.
+9. **What was asked for comes first.** A file that takes all time or memory is tried once more when all others are there, and
+   after that only when the researcher starts the import again: no step that is about other images waits for it.
+10. **Nothing in an import ends the worker or an analysis.** A step of an analysis that waits for an image that was replaced
+    goes on with the one in its place, or says that there is none.
+11. **The routes above stay as they are.** What an import doubts, such as the pixel size of exactly 1 µm that Bio-Formats
+    gives for an image without one, is doubted in the import alone.
+
+Three things keep their history, because the work of the researcher hangs on them: the IDs of the colours, the order of the
+images, and what the pixels decided about [names that can be read in two ways](#names-that-can-be-read-in-two-ways).
 
 ### From files to fields
 
-The files are kept as they were chosen, below the private folder of the workspace. Their names are changed only where they
-could lead out of that folder, or where a system does not take them. Then
-([`importing.py`](../packages/analysis/src/cytellect_analysis/importing.py)):
+The files are kept as they were chosen, below the private folder of the workspace. Each gets its place there once, when it is
+announced ([`import_files.py`](../packages/analysis/src/cytellect_analysis/import_files.py)): by its own names, so that the files of
+a microscope find each other, as every system takes them, and 130 letters at most, the first folders shortened where there are too
+many. Where a path comes again, as from the folder "DMSO" of two days, another tree begins for all that follows. A folder that
+belongs to an image (`x.oif.files`) and is chosen by itself is placed beside that image, and so is a file that another one looks
+for. Then ([`importing.py`](../packages/analysis/src/cytellect_analysis/importing.py)):
 
 1. **Files that belong together are read together.** A ZIP is read like a folder, entry by entry. A file that names the
    others of its set (`.oif`, `.vsi`, `.nd`, `.HTD`, `Index.idx.xml`, `*.companion.ome` and others) is opened first, and what
-   it uses is not opened again. Where two files name the same others, as an image of a set and its renamed copy do, the first
-   one has them, unless the other one names all of its files and more. The folder that such a file needs may be chosen by
-   itself, before or after it. Files that
-   hold one colour, height or time each are joined by the plan, which the browser makes from their names; one of them that
-   has another size in pixels is a field of its own, because it would have to be stretched. Where the names can be read in two
-   ways, as the colours of one place or as several places (`WT_c1` and `WT_c2`, `sure: false` in the plan), the pixels decide
-   ([below](#names-that-can-be-read-in-two-ways)). In a LIF, pictures of one colour each that were taken at the same place are
-   one field.
+   it uses is not opened again. Where two files name the same others, the first one has them, unless the other one names all
+   of its files and more. A renamed copy of a file of a set has only its own planes: it is set aside as a copy. The folder
+   that such a file needs may be chosen by itself, before or after it.
+
+   In a plan the files are found by their paths when it comes: where several have one path, the first mention means the first of
+   them, also when that one holds nothing or has not arrived. Then the image has one colour less and says so.
+
+   Files that hold one colour, height or time each are joined by the plan, which the browser makes from their names; one of
+   them that has another size in pixels is a field of its own, because it would have to be stretched. Where the names can be
+   read in two ways, as the colours of one place or as several places (`WT_c1` and `WT_c2`, `sure: false` in the plan), the
+   pixels decide ([below](#names-that-can-be-read-in-two-ways)). In a LIF, pictures of one colour each that were taken at the
+   same place are one field.
 2. **Every place that was imaged is one field.** A picture that only shows another one once more is set aside with a line
    that says so: the tiles of a joined picture, an overlay of single colours, a projection, a snapshot, a reduced copy, a
    copy with the same bytes. So are the numbers of regions and the label of a slide. The researcher can use it all the same.
    A joined picture or a stack that is added after its tiles or its projection is set aside itself (`instead`), and says how
-   many images it would take the place of.
+   many images it would take the place of. When the picture that is used for others cannot be an image, those are.
 3. **The planes are chosen and the choice is recorded** ([methods](methods.md#planes-of-an-imported-field-field-reading100)):
 
 | In the file | What is used | What can be chosen instead |
@@ -302,7 +323,8 @@ lie exactly on each other, and at no other shift.
   samples in one field are not.
 - The reading says that the pixels decided (`how`: `one_place` or `several_places`), on the screen and, for one place, in the
   Methods. A plan with `sure: true` decides otherwise.
-- Files that come later are decided by all that is there then. What stands already stays as it is.
+- Files that come later are decided by all that is there then. What stands already stays as it is, until the researcher names it
+  (`change`) with a plan that says `sure: true`.
 
 ### One stain, one channel ID
 
@@ -332,7 +354,7 @@ old field that a result was saved with is kept, and that result still opens; of 
 
 A field that cannot be read in the way that was chosen, such as the height of a stack that its file lacks, stays as it is, or
 is read in the usual way when it is new. The import names it (`without_picture`, with `kept`), and another choice, or none,
-takes the note away.
+takes the note away. The way that was used before gives the same field again, with its ID and its outlines.
 
 ### What a broken file can do
 
@@ -340,23 +362,28 @@ The files are read by a process of its own, one import after the other and besid
 ([`imports.py`](../services/worker/src/cytellect_worker/imports.py)). Of the environment it gets only the names of a list:
 what a program needs to start, and where the general reader lies. It has a limit of memory (4 GiB, or that of the worker when
 it is lower) and of time without a sign of life (5 minutes). A file that ends the process, hangs or needs more is read once
-more after all others, with most of the memory that the computer has free and 20 minutes. If that is not enough, the answer
-names what the computer lacked and never says that the file is broken. A name inside a file leads only to files of the same
+more when all others are there, with most of the memory that the computer has free and 20 minutes. If that is not enough, the
+answer names what the computer lacked and never says that the file is broken; it is tried again when the researcher starts the
+import again, and makes way as soon as something else is asked for. It can be taken out while it is read. A name inside a file leads only to files of the same
 import. Bio-Formats, for the formats that no Python library reads, runs once for all files, without network access and with
-the same rule for names.
+the same rule for names. The process ends with the worker, also while a library holds it.
 
 What is broken is named by itself: an entry of a ZIP (`day 2.zip/a.tif`), a picture of a file (`day 1.ome.tif / Tile scan`),
 a file of a set. The others are read. A field whose set lacks one file is made of the rest and says which colour or height it
 lacks. Of a file that is missing only the name is kept, not where it lay on another computer.
 
-A file without a picture is answered with a reason and, where something helps, the next step. `kept` says that an image of it,
-from an earlier reading, is still there:
+A file without a picture is answered with a reason, its number in the import (`numbers`) and, where something helps, the next
+step. `kept` says that an image of it is there all the same: from an earlier reading, or without the planes that could not be read
+now:
 
 | Reason (`why`) | When |
 |---|---|
 | `companions_missing`, `part_of_another` | The file needs others that were not chosen, or is a part of one |
 | `cut_off`, `empty`, `damaged` | It ends too early, has no content, or no reader takes a plane out of it |
-| `memory`, `time`, `failed`, `disk_full`, `reader_missing` | What the computer or the installation lacked. Starting again tries once more |
+| `held` | Another program holds it, or the disk does not answer. Starting again tries once more |
+| `memory`, `time`, `failed`, `reader_missing` | What the computer or the installation lacked. Starting again tries once more |
+| `disk_full` | There is no room for this image. How much it needs and how much is free is said |
+| `too_many_colours`, `too_large` | More than the analysis takes until R3 of the design. The number is said |
 | `format_not_read_yet` | No reader knows it (3DHISTECH `.mrxs`, Zarr, HEIC, films) |
 | `archive`, `password` | A 7z, RAR or tar file, or a ZIP with a password |
 | `not_an_image`, `not_received` | A text or a document; a file that has not arrived whole |
@@ -367,11 +394,12 @@ On 2026-12-25 all files of two public collections were imported, with the limits
 microscope makers' own formats (89 files: CZI, LIF, ND2, OIB, OIF, OIR, LSM and two TIFF) and the 87 entries of the
 [varied images](varied-images.md) (122 files). Every entry gave as many fields as places were taken: 132 and 469. Without a
 picture stayed a file of 8 bytes, an ND2 that is cut off in its archive, a map without pixels, and a VSI without its folder;
-with the folder it gave its field. Two images that hold the numbers of regions were set aside. The values are those of the reader, which is compared with a second
-one in [`test_open_images.py`](../tests/test_open_images.py).
+with the folder it gave its field. Two images that hold the numbers of regions were set aside. Read a second time, all of them gave
+the same, and nothing was made anew. The values are those of the reader, which is compared with a second one in
+[`test_open_images.py`](../tests/test_open_images.py).
 
 - The analysis takes four colours, 4,096 pixels a side and 8 or 16 bits until R3 of the design removes these limits. Until
-  then a picture with more colours or pixels is named as `failed`, and one of other numbers is registered but not measured.
+  then a picture with more colours or pixels is named with their number, and one of other numbers is registered but not measured.
   So is the sum of 16-bit planes, which has 32 bits.
 - Of a film only one time point is measured.
 - Stacks with another number of planes or another step are not pointed out when their sums are compared. The record of each

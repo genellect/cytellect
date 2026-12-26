@@ -133,11 +133,17 @@ def said_of(conn, wid: str, names: Iterable[str]) -> dict[str, dict[str, Any]]:
                    "settings": mentions(spec.get("spec"), name)} for name in names}
 
 
-def inherited(old: list[Mapping[str, Any]], new: Mapping[str, Any]) -> dict[str, Any]:
+def inherited(old: list[Mapping[str, Any]], new: Mapping[str, Any], again: bool = False) -> dict[str, Any]:
     """What the row of a new image takes over from those whose place it takes: the condition and the sample, and a pixel size that
-    somebody entered. What was said about the new one meanwhile counts more."""
+    somebody entered. What was said about the new one meanwhile counts more. One that comes back (``again``) has what those say now: it
+    was gone meanwhile."""
     said = {name: value for name, value in old[0]["metadata"].items() if value is not None and all(one["metadata"].get(name) == value for one in old)}
     info, before = dict(new["image_info"]), old[0]["image_info"]
+    if again:
+        sizes = [{name: one["image_info"].get(name) for name in ("shape", "calibration", "calibration_history")} for one in old]
+        if all(one == sizes[0] for one in sizes) and before["shape"] == info["shape"]:
+            info |= {name: before[name] for name in ("calibration", "calibration_history") if name in before}
+        return {"metadata": {name: said.get(name) for name in new["metadata"]}, "image_info": info}
     entered = [(one["image_info"].get("calibration") or {}, one["image_info"]["shape"]) for one in old]
     if entered[0][0].get("source") == "entered" and all(one == entered[0] for one in entered) and before["shape"] == info["shape"]:
         info["calibration"] = before["calibration"]
@@ -151,7 +157,10 @@ def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapp
     colours = {name: {channel["channel_id"] for channel in row["image_info"]["channels"]} for name, row in rows.items()}
     again = {name: one.said for name, one in (back or {}).items() if not one.same}
     outlines = {name: one.said["selection"] for name, one in (back or {}).items() if one.same and one.said.get("selection")}
-    before = {"selection": selection_at(conn, wid), "assignments": assignments_at(conn, wid)}
+    under_way = [run for run in conn.execute(select(workspace_analysis_runs).where(
+        workspace_analysis_runs.c.workspace_id == wid, workspace_analysis_runs.c.state.in_(["queued", "running"]))
+        .order_by(workspace_analysis_runs.c.created, workspace_analysis_runs.c.id)).mappings().all() if any(step["field_id"] in moves.heirs for step in run["steps"])]
+    before = {"selection": selection_at(conn, wid), "assignments": assignments_at(conn, wid)} if under_way else {}
 
     def save(table, **values) -> None:
         conn.execute(update(table).where(table.c.workspace_id == wid).values(**values))
@@ -203,7 +212,8 @@ def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapp
     if record is not None and (spec := settings(record["spec"])) != record["spec"]:
         changed = record["version"] + 1
         save(workspace_analysis_specs, version=changed, spec=spec)
-    _go_on(conn, wid, moves, rows, before, settings, {record["version"]: changed} if record is not None else {})
+    if under_way:
+        _go_on(conn, wid, moves, rows, under_way, before, settings, {record["version"]: changed} if record is not None else {})
 
 
 def _saved(conn, wid: str, table) -> Mapping[str, Any] | None:
@@ -255,15 +265,12 @@ def _linked(moves: Moves, entries: list[dict[str, Any]]) -> list[dict[str, Any]]
     return found
 
 
-def _go_on(conn, wid: str, moves: Moves, rows: Mapping[str, Any], before: Mapping[str, Any], settings, versions: Mapping[int, int | None]) -> None:
+def _go_on(conn, wid: str, moves: Moves, rows: Mapping[str, Any], under_way: Iterable[Mapping[str, Any]], before: Mapping[str, Any], settings,
+           versions: Mapping[int, int | None]) -> None:
     """Analyses that are under way take the new image for the old one, from their first step on. They were started from documents
     that have changed with it, and hold copies of them. An image that is gone, or of which there are several now, has no step to go
     on with: then the step says so."""
-    under_way = workspace_analysis_runs.c.state.in_(["queued", "running"])
-    for run in conn.execute(select(workspace_analysis_runs).where(workspace_analysis_runs.c.workspace_id == wid, under_way)
-                            .order_by(workspace_analysis_runs.c.created, workspace_analysis_runs.c.id)).mappings().all():
-        if not any(step["field_id"] in moves.heirs for step in run["steps"]):
-            continue
+    for run in under_way:
         steps, there = list[dict[str, Any]](), {(step["field_id"], step["target"]) for step in run["steps"]}
         for step in deepcopy(run["steps"]):
             new = moves.heirs.get(step["field_id"])
