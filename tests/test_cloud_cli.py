@@ -110,7 +110,8 @@ def test_the_service_is_served_for_cloud_run_and_a_pc_as_before(command, tmp_pat
 
 
 def test_the_service_ends_when_it_is_asked_to_and_does_not_name_its_server(tmp_path):
-    """Also while someone's request does not end. Cloud Run stops a container with a signal, and 10 seconds later without."""
+    """Also while a request waits for a body that never comes. Cloud Run stops a container with a signal, and 10 seconds later
+    without."""
     pytest.importorskip("psycopg")
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))

@@ -182,7 +182,7 @@
 
 | コマンド | 作る作業 | すること |
 |---|---|---|
-| `cytellect serve --host 0.0.0.0 --port 8080` | いまのコマンド、K7 | API を動かす。`cloud` の時だけ、`log_config=None`、`server_header=False`、`timeout_graceful_shutdown=8`（Cloud Run は停止の合図から 10 秒で切る）を足す |
+| `cytellect serve --host 0.0.0.0 --port 8080` | いまのコマンド、K7 | API を動かす。`cloud` の時だけ、`log_config=None`、`server_header=False`、`timeout_graceful_shutdown=8`（Cloud Run は停止の合図から 10 秒で切る）を足す。8 秒で打ち切れるのは、非同期の依頼だけ。同期の依頼は、終わるか、Cloud Run が切るまで続く |
 | `cytellect cloud migrate` | K2-2、K7 | 移行を 1 回当て、保存の決まりを記録する。最新なら何もしない |
 | `cytellect cloud check` | この作業 | 新しいイメージが、その環境の設定で動くかを確かめる。順番は、必須の値、DB の版と保存の決まりと書き込み（取引の中で 1 行足して取り消す）、保管先（`incoming/` に 1 つ書き、読み、消す）、解析の台の関数があるか。解析は動かさない。すべて通れば `{"settings": "ok", "database": "ok"}` の形で出す。落ちたら、そこで止め、`cloud_check_failed: database: schema_outdated` のように所と理由だけを出し、終了コード 1 で終わる。保管先は K5-1、台（名前は `workers`）は K12-3 が、`CHECKS` に 1 つずつ足す。`--skip-workers` は、台の確認だけを飛ばす（台は API より後に置くので、初めて置く時と、関数を足す版では、まだないため） |
 | `nightly`、`flag`、`ledger`、`limits`、`replay-deletions`、`restore-…`、`verify` | K16-2、K20-1、K6-2、W07-1、K16-1、K19-2 | [手順書](runbooks.md#0-読み方)の表 |
