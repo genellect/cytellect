@@ -284,9 +284,11 @@ def run_statistics(store, job, output):
         from .descriptive import run_descriptive
 
         return run_descriptive(store, job, output)
+    from cytellect_analysis.common_statistics_contracts import COMMON_COMPARISON_REQUESTS
+
     if (job["payload"].get("mode") == "region-association"
             or (job["payload"].get("mode") == "region-experimental-unit"
-                and job["payload"].get("version") in ("2.0.0", "2.1.0"))):
+                and job["payload"].get("version") in COMMON_COMPARISON_REQUESTS)):
         from .common_statistics import run_common_statistics
 
         return run_common_statistics(store, job, output)

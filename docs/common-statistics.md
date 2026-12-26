@@ -8,6 +8,9 @@ must carry their explicit version. Source implementation and synthetic
 reference checks are bounded evidence, not scientific, browser, package or
 researcher acceptance.
 
+Comparison protocol 3.0.0 takes the unit, its value and the test from the saved experiment and asks for no statement;
+it is defined in [Group comparison 3.0.0](methods.md#group-comparison-300-2026-12-25). This document describes 2.x.
+
 ## Research decision and inferential unit
 
 Choose the scientific question and test before examining its p-value. No
@@ -173,6 +176,7 @@ difference of 1e-9. Data, answers and sources are in
 | Mean and SD of a group | NIST Lew, 200 values | −177.435 and 277.332168044316 | 15 |
 | Mean and SD of a group | NIST Michelso, 100 values | 299.8524 and 0.0790105478190518 | 13 |
 | Welch t, squared | NIST AtmWtAg, 2 × 24 values | F = 15.9467335677930; the groups have the same size, so F equals t² | 8 as printed, 14 after subtracting 107.868 |
+| One-way analysis of variance (comparison 3.0.0) | NIST SiRstv, 5 × 5 values | F = 1.18046237440255, residual SD 0.104076068334656 | 13 |
 | Pearson, squared | NIST Norris, 36 pairs | R² = 0.999993745883712 | 15 |
 | Spearman | Canned tuna, 9 pairs | 0.6 | 16 |
 | Wilcoxon signed-rank | Depression scale, 9 pairs | two-sided p = 10/256 | all |

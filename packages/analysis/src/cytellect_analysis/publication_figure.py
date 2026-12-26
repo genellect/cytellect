@@ -17,9 +17,11 @@ from matplotlib.lines import Line2D
 from matplotlib.text import Text
 from matplotlib.ticker import MaxNLocator
 
+from .experiment_comparison_text import over_units, words
 from .figure_annotations import Annotations, association_label, comparison_annotations
 from .figure_forms import figure_forms
 from .figure_layout import beeswarm
+from .figure_names import beside, broken, make_room, slot_mm
 from .figure_sources import bind_points
 from .figure_style import (
     BAR_FILL,
@@ -173,17 +175,32 @@ def natural_order(values) -> list:
     return sorted(values, key=lambda value: [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", str(value))])
 
 
-def layout(plot, presentation, groups: int, *, legend: bool, bracket_levels: int, names=()) -> Layout:
+def run_names(result) -> list[str]:
+    """The runs that a paired figure tells apart by colour and lists beside the panel. In a comparison 3.0.0 these are the
+    experiments whose values are joined; one that holds a single group stands grey."""
+    if result["spec"]["design"]["kind"] != "paired":
+        return []
+    return natural_order([row["pair"] for row in result["pair_ledger"]] if over_units(result) else {row["pair"] for row in result["unit_summary"] if row.get("pair")})
+
+
+def layout(plot, presentation, groups: int, *, legend: bool, bracket_levels: int, names=(), listed: list[str] | None = None) -> Layout:
+    """``listed``: the experiments named beside the panel of a comparison 3.0.0, whose names take the room that they need."""
     size = presentation.get("size", "panel")
     font = float(plot.get("font_size") or 7)
-    height = 50 + 4 * max(0, bracket_levels - 1)
+    height: float = 50 + 4 * max(0, bracket_levels - 1)
+    # The figure is as high as the list of the experiments at least.
+    _, _, list_mm, least = beside(listed, max(5.0, font - .5)) if legend and listed else ([], 1, 1.0, 0.0)
     if size == "custom":
         # A journal preset fixes the width, as in the earlier figures.
         width = {"nature-single": 89.0, "nature-double": 183.0}.get(plot.get("preset"), plot["width_inches"] * 25.4)
-        return Layout(width, plot["height_inches"] * 25.4, size, font)
+        return Layout(width, max(plot["height_inches"] * 25.4, least), size, font)
+    height = max(height, least)
     if size in SIZES_MM:
         return Layout(SIZES_MM[size], max(height, 60 if size == "single-column" else 78), size, font)
-    width = 15 + group_slot(names, font) * groups + (13 if legend else 3)
+    if listed is not None:
+        width = 15 + slot_mm(names, font) * groups + list_mm + 2
+    else:
+        width = 15 + group_slot(names, font) * groups + (13 if legend else 3)
     return Layout(max(width, 36), height, "panel", font)
 
 
@@ -195,14 +212,18 @@ class Drawn:
     description: dict[str, Any] = field(default_factory=dict)
 
 
+MOST_RUN_COLOURS = 12
+
+
 def resolve_presentation(result, plot) -> dict[str, Any]:
     """The presentation actually drawn, with the result-dependent defaults filled in."""
     saved = dict(plot.get("presentation") or {})
     forms = figure_forms(result)
-    paired = result["spec"]["design"]["kind"] == "paired"
+    # More experiments or animals than colours tell apart are joined by their lines alone.
+    by_run = result["spec"]["design"]["kind"] == "paired" and not (over_units(result) and len(result["pair_ledger"]) > MOST_RUN_COLOURS)
     observations = saved.get("observations") or forms["default"].get("observations") or "points"
     return {"version": "1.0.0", "observations": observations,
-            "color_by": saved.get("color_by") or ("run" if paired else "group"),
+            "color_by": saved.get("color_by") or ("run" if by_run else "group"),
             "annotation": saved.get("annotation") or "value", "size": saved.get("size") or default_size(plot),
             "composition": saved.get("composition") or "quantification",
             "image_fields": dict(saved.get("image_fields") or {}), "outlines": saved.get("outlines", True)}
@@ -283,8 +304,27 @@ def _y_range(values, scale, plot):
     return bottom, top, ticks
 
 
-def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
-    """The run hierarchy: observations, runs, mean of runs and the saved effect."""
+# The mean, its interval, how many values it is from, and what the interval is.
+Summary = tuple[float | None, float | None, float | None, int, str]
+
+
+def _pooled_summary(row: dict[str, Any] | None, values, interval: bool) -> Summary:
+    """The saved mean of a group in a comparison 3.0.0 (``row``) and n, with an interval of the values that it is the mean
+    of, from three of them on. A group can be without any."""
+    if row is None:
+        return None, None, None, 0, "not computed"
+    if len(values) < 3 or not interval:
+        return row["mean"], None, None, row["n"], "not computed"
+    from scipy import stats
+
+    half = float(stats.t.ppf(.975, len(values) - 1) * values.std(ddof=1) / np.sqrt(len(values)))
+    return row["mean"], row["mean"] - half, row["mean"] + half, row["n"], "95% t interval of the values"
+
+
+def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=True, room_mm: float | None = None) -> Drawn:
+    """The run hierarchy: observations, runs, mean of runs and the saved effect. Without ``effects`` only the P values
+    stand on the brackets, where a figure of a fixed width has no room for more; the legend has the rest.
+    ``room_mm``: the width of this panel, where images stand beside it."""
     from scipy import stats
 
     drawn = Drawn()
@@ -295,7 +335,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
     bars = plot.get("kind") == "unit-mean-bar"
     scale = _scale(canonical)
     rows = _observations(canonical, order)
-    runs = natural_order({u["pair"] for u in units if u.get("pair")}) if paired else []
+    runs = run_names(canonical)
     overrides = (plot.get("style") or {}).get("series_colors") or {}
     by_run = presentation["color_by"] == "run" and bool(runs)
     colours = run_colors(runs, overrides) if by_run else {
@@ -303,18 +343,29 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
     notes = comparison_annotations(canonical, order, presentation["annotation"])
     drawn.annotations = notes
     brackets = notes.brackets if presentation["annotation"] != "none" else []
+    if not effects:
+        for bracket in brackets:
+            bracket.lines = bracket.lines[-1:]
     text_size = max(5.0, (plot.get("font_size") or 7) - .5)
-    room_mm = fig.get_figwidth() / MM - 8
+    pooled = over_units(canonical)
+    room_mm = room_mm if room_mm is not None and pooled else fig.get_figwidth() / MM
     for bracket in brackets:
-        bracket.lines = [part for line in bracket.lines for part in fit_line(line, room_mm, text_size)]
+        bracket.lines = [part for line in bracket.lines for part in fit_line(line, room_mm - 8, text_size)]
 
     # Group summaries: the saved two-group estimates, else the mean of the saved run values.
     saved_groups = {g["condition"]: g for g in ((canonical.get("estimates") or {}).get("groups") or [])}
-    summaries = {}
+    summaries: dict[str, Summary] = {}
+    means = {row["condition"]: row for row in canonical["means"]} if pooled else {}
+    # The experiments that no mean and no test holds are drawn pale.
+    aside = {(u["condition"], u["experimental_unit"]) for u in units if pooled and not u["compared"]}
+    spread = any(u["tested"] for u in units) if pooled else False
     for group in order:
-        values = np.array([u["value"] for u in units if u["condition"] == group], dtype=float)
+        values = np.array([u["value"] for u in units if u["condition"] == group and (group, u["experimental_unit"]) not in aside], dtype=float)
+        if pooled:
+            summaries[group] = _pooled_summary(means.get(group), values, spread)
+            continue
         saved = saved_groups.get(group)
-        mean = float(saved["mean"]) if saved and saved.get("mean") is not None else float(values.mean())
+        centre = float(saved["mean"]) if saved and saved.get("mean") is not None else float(values.mean())
         low = high = None
         interval = "not computed (descriptive comparison)" if descriptive else "95% t interval of run values"
         if not descriptive:
@@ -322,8 +373,8 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
                 low, high = float(saved["ci_low"]), float(saved["ci_high"])
             elif len(values) >= 2:
                 half = float(stats.t.ppf(.975, len(values) - 1) * values.std(ddof=1) / np.sqrt(len(values)))
-                low, high = mean - half, mean + half
-        summaries[group] = (mean, low, high, len(values), interval)
+                low, high = centre - half, centre + half
+        summaries[group] = (centre, low, high, len(values), interval)
 
     candidates = [r["value"] for r in rows] + [u["value"] for u in units if u["condition"] in order]
     candidates += [v for s in summaries.values() for v in (s[0], s[1], s[2]) if v is not None]
@@ -372,7 +423,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
     if multiplier:
         unit_note = f"{multiplier} {unit}".strip()
     counts = {g: sum(r["condition"] == g for r in rows) for g in order}
-    run_word = "runs" if paired else ""
+    run_word = "runs" if paired and not over_units(canonical) else ""
     # The width each group's label has: the figure less the value axis and the run legend (as the panel is laid out).
     legend_mm = 13 if by_run and (plot.get("style") or {}).get("show_legend", True) else 3
     group_width = (fig.get_figwidth() / MM - 15 - legend_mm) / max(1, len(order))
@@ -384,23 +435,30 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
         return [name + "\n" * (depth - name.count("\n")) + f"n = {summaries[group][3]}" + (f" {run_word}" if run_word else "")
                 for name, group in zip(names, order, strict=True)]
 
-    ax.set_xticks(range(len(order)), group_labels(max(9.0, group_width)))
-    # The title runs along the value axis: about the figure's height less the group labels.
-    ax.set_ylabel(plot.get("y_label") or fit_axis_title(_full_title(title, unit_note, ""),
-                                                        max(24.0, fig.get_figheight() / MM - 16), plot.get("font_size") or 7))
+    font, narrows = float(plot.get("font_size") or 7), presentation.get("size", "panel") == "panel"
+    full_title = plot.get("y_label") or _full_title(title, unit_note, "")
+    if pooled:
+        # The names and the title are written once it is known how much room they have (``make_room``).
+        ax.set_xticks(range(len(order)), [f"n = {summaries[group][3]}" for group in order])
+    else:
+        ax.set_xticks(range(len(order)), group_labels(max(9.0, group_width)))
+        # The title runs along the value axis: about the figure's height less the group labels.
+        ax.set_ylabel(plot.get("y_label") or fit_axis_title(full_title, max(24.0, fig.get_figheight() / MM - 16), plot.get("font_size") or 7))
     # A panel takes the width of each axis-title line past the second, so the group labels keep theirs.
     extra = ax.get_ylabel().count("\n") - 1
-    if extra > 0 and presentation.get("size", "panel") == "panel":
+    if extra > 0 and narrows:
         fig.set_figwidth(fig.get_figwidth() + extra * 3.2 * MM)
     if plot.get("x_label"):
-        ax.set_xlabel(plot["x_label"])
+        ax.set_xlabel("\n".join(broken(plot["x_label"], room_mm - 24, font)) if pooled else plot["x_label"])
     legend = None
     if by_run and (plot.get("style") or {}).get("show_legend", True):
+        # Beside a figure of a fixed width the names of the experiments leave the groups their room.
+        listed, columns, *_ = beside(runs, max(5.0, font - .5), 24.0 if narrows else min(24.0, max(12.0, room_mm - 20 - 9 * len(order)))) if pooled else (runs, 1)
         handles = [Line2D([], [], marker=run_marker(i) if i >= len(OKABE_ITO) else "o", linestyle="",
                           markerfacecolor=colours[run], markeredgecolor=INK, markeredgewidth=.4, markersize=3.8,
-                          label=str(run)) for i, run in enumerate(runs)]
-        legend = ax.legend(handles=handles, title="Run", loc="upper left", bbox_to_anchor=(1.0, 1.0),
-                           alignment="left", handlelength=.8)
+                          label=str(name)) for i, (run, name) in enumerate(zip(runs, listed, strict=True))]
+        legend = ax.legend(handles=handles, title=words(canonical)[2] if over_units(canonical) else "Run", loc="upper left", bbox_to_anchor=(1.0, 1.0),
+                           alignment="left", handlelength=.8, **({"ncols": columns, "columnspacing": .8} if columns > 1 else {}))
         legend.get_title().set_fontsize(max(5.0, (plot.get("font_size") or 7) - .5))
     tick_height = .025 * span
     for bracket, y in zip(brackets, levels, strict=True):
@@ -413,9 +471,8 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
     fig.canvas.draw()
     # A panel keeps its proportions; a column or custom width is the groups' (each mark keeps its printed size).
     # A group whose name has a long word keeps the room the layout gave that word.
-    slot = group_slot(order, float(plot.get("font_size") or 7))
+    slot = slot_mm(order, font) if pooled else group_slot(order, font)
     widest = ((16 + max(0.0, slot - 11)) * len(order) + 8) * MM * fig.dpi
-    narrows = presentation.get("size", "panel") == "panel"
 
     def spare() -> float:
         """The least room between neighbouring names, in millimetres, at the spacing the groups will have."""
@@ -427,7 +484,10 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
     # Beside representative images the groups have less room than the figure's width says (#347): names that would run into
     # each other wrap to the room there is, measured as drawn. Names that fit keep their lines, so no figure drawn before
     # changes.
-    if spare() <= 0:
+    if pooled:
+        make_room(fig, ax, order, [summaries[group][3] for group in order], full_title, font, bind_fonts, narrowed=widest if narrows else None,
+                  panel=narrows, custom=presentation.get("size") == "custom")
+    elif spare() <= 0:
         for width_mm in np.arange(group_width, 3, -1.5):
             ax.set_xticks(range(len(order)), group_labels(width_mm))
             bind_fonts(fig)
@@ -469,7 +529,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
         show_points = False
     edges = None
     if shape == "histogram":
-        every = np.array([u["value"] for u in units if u["condition"] in order], dtype=float)
+        every = np.array([u["value"] for u in units if u["condition"] in order and (u["condition"], u["experimental_unit"]) not in aside], dtype=float)
         edges = np.linspace(every.min(), every.max(), int(plot.get("histogram_bins") or 10) + 1) if np.ptp(every) > 0 else None
     shapes_drawn: set[str] = set()
     bin_rows: list[dict[str, Any]] = []
@@ -480,10 +540,12 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
         values = np.array([r["value"] for r in group_rows], dtype=float)
         group_units = [u for u in units if u["condition"] == group]
         unit_values = np.array([u["value"] for u in group_units], dtype=float)
-        summarised = unit_values if run_level else values
+        # A summary holds the runs that are compared, and their observations: the others are drawn beside it.
+        behind = values[[(group, r.get("experimental_unit")) not in aside for r in group_rows]] if aside else values
+        summarised = np.array([u["value"] for u in group_units if (group, u["experimental_unit"]) not in aside], dtype=float) if run_level else behind
         of = "run values" if run_level else "observations"
         shown: dict[str, Any] = {}
-        if bars:
+        if bars and mean is not None:
             ax.bar(i, mean, width=bar_width, color=BAR_FILL, edgecolor=INK, linewidth=.5, zorder=.5)
         if shape == "violin" and len(summarised) >= 3 and np.ptp(summarised) > 0:
             grid = np.linspace(summarised.min(), summarised.max(), 120)
@@ -520,37 +582,40 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order) -> Drawn:
                                 for j, (lo, hi, n) in enumerate(zip(edges[:-1], edges[1:], heights, strict=True)))
         if show_points and len(values):
             offsets = beeswarm(values, dx=to_dx(obs_d * 1.05), dy=to_dy(obs_d * 1.05), half_width=half_swarm)
-            colour = [colours[r.get("pair")] if by_run else colours[group] for r in group_rows]
+            colour = [colours.get(r.get("pair"), MUTED) if by_run else colours[group] for r in group_rows]
             collection = ax.scatter(i + offsets, values, s=observation_size, c=colour, alpha=.3 if faint and (shown or bars) else .55,
                                     linewidths=0, zorder=2, rasterized=False)
             bind_points(collection, group_rows, keys=("field_id", "region_id", "nucleus_id"), focusable=False)
         unit_offsets = beeswarm(unit_values, dx=to_dx(run_d), dy=to_dy(run_d), half_width=half_runs)
-        if not bars:
+        if not bars and mean is not None:
             ax.hlines(mean, i - half_mean, i + half_mean, color=INK, linewidth=1.1, zorder=4.5)
-        if low is not None and high is not None:
+        if mean is not None and low is not None and high is not None:
             ax.errorbar(i, mean, yerr=[[mean - low], [high - mean]], fmt="none", ecolor=INK, elinewidth=.7,
                         capsize=2.2, capthick=.7, zorder=4.4)
         for j, unit in enumerate(group_units):
             index = runs.index(unit["pair"]) if unit.get("pair") in runs else j
-            colour = colours[unit["pair"]] if by_run else colours[group]
+            colour = colours.get(unit["pair"], MUTED) if by_run else colours[group]
             marker = run_marker(index) if by_run else "o"
+            pale = {"alpha": .35} if (group, unit["experimental_unit"]) in aside else {}
             collection = ax.scatter([i + unit_offsets[j]], [unit["value"]], s=run_size, color=colour, marker=marker,
-                                    edgecolor=INK, linewidth=.5, zorder=5)
+                                    edgecolor=INK, linewidth=.5, zorder=5, **pale)
             bind_points(collection, [unit])
             drawn.glyphs.append({**unit, "display_x": float(i + unit_offsets[j]), "display_y": unit["value"]})
         if shown:
             shapes_drawn.add(shown["shape"])
         drawn.summary.append({"condition": group, "mean": mean, "ci_low": low, "ci_high": high,
-                              "n_units": n_units, "observations": int(len(values)), "interval": interval, **shown})
+                              "n_units": n_units, "observations": int(len(behind)), "interval": interval, **shown})
     drawn.summary.extend(bin_rows)
     if paired:
         positions = {(g["condition"], g["experimental_unit"]): g["display_x"] for g in drawn.glyphs}
         for pair in canonical["pair_ledger"]:
             if pair["status"] != "selected":
                 continue
+            # An experiment that lacks a group joins those it holds.
+            held = [c for c in order if c in pair["units"]] if pooled else order
             members = [(positions.get((c, pair["units"][c])),
                         next((u["value"] for u in units if u["condition"] == c and u["experimental_unit"] == pair["units"][c]), None))
-                       for c in order]
+                       for c in held]
             if any(x is None or y is None for x, y in members):
                 continue
             ax.plot([x for x, _ in members], [y for _, y in members], color=colours.get(pair["pair"], MUTED) if by_run else MUTED,

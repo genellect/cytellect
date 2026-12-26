@@ -36,7 +36,8 @@ def figure_forms(result) -> dict:
         return {"default": {"kind": "scatter"}, "forms": [{"id": "scatter", "kind": "scatter"}]}
     conditions = result["spec"]["conditions"]
     counts = observation_counts(result)
-    runs = Counter(row["condition"] for row in result.get("unit_summary") or [])
+    # A form of the run values shows those that are compared (3.0.0; earlier comparisons use every run).
+    runs = Counter(row["condition"] for row in result.get("unit_summary") or [] if row.get("compared", True))
     fewest_observations = min((counts.get(c, 0) for c in conditions), default=0)
     fewest_runs = min((runs.get(c, 0) for c in conditions), default=0)
     per_field = result["spec"].get("selection", {}).get("source") == "field-summary"

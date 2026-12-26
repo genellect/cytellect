@@ -1809,8 +1809,9 @@ export interface components {
         /** AssociationView */
         AssociationView: {
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Analysis Kind
+             * @default region-association
+             * @constant
              */
             analysis_kind: "region-association";
             /**
@@ -2230,6 +2231,26 @@ export interface components {
              */
             protocol_version: "4.0.0";
         };
+        /**
+         * ChangeSize
+         * @description The size of a difference as it is read: in ``percent`` of the second group, as how many ``times`` the second group (from
+         *     twofold on), in percentage ``points`` of a proportion, or ``plain`` in the unit of the values, where the second group is near
+         *     zero. ``low`` to ``high`` is its 95% interval, not adjusted for the number of comparisons: it leaves out "no change" exactly
+         *     when P < 0.05 before the adjustment. None without a P value, and for tests of ranks.
+         */
+        ChangeSize: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent" | "times" | "points" | "plain";
+            /** Value */
+            value: number;
+            /** Low */
+            low?: number | null;
+            /** High */
+            high?: number | null;
+        };
         /** ChannelAcquisition */
         ChannelAcquisition: {
             /** Exposure Ms */
@@ -2623,8 +2644,9 @@ export interface components {
         /** CommonComparisonView */
         CommonComparisonView: {
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Analysis Kind
+             * @default region-comparison
+             * @constant
              */
             analysis_kind: "region-comparison";
             /**
@@ -2740,6 +2762,50 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * ComparedChange
+         * @description What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and
+         *     ``mean_b`` are their plain means. The figure can show others: a group can have further experiments.
+         */
+        ComparedChange: {
+            /** Group A */
+            group_a: string;
+            /** Group B */
+            group_b: string;
+            /** Mean A */
+            mean_a: number;
+            /** Mean B */
+            mean_b: number;
+            change: components["schemas"]["ChangeSize"] | null;
+            /** Through */
+            through?: string[];
+        };
+        /**
+         * ComparedDesign
+         * @description How the units of a request 3.0.0 stand to each other, as the calculation found it in the saved experiment.
+         */
+        ComparedDesign: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "independent" | "paired";
+            /**
+             * Units
+             * @enum {string}
+             */
+            units: "run" | "animal";
+            /** Unit Definition */
+            unit_definition: string;
+            /** Pairing Basis */
+            pairing_basis?: string | null;
+            /**
+             * Runs
+             * @default separate
+             * @constant
+             */
+            runs: "separate";
+        };
         /** ComparisonDesign */
         ComparisonDesign: {
             /**
@@ -2818,6 +2884,47 @@ export interface components {
             control?: string | null;
             /** Contrasts */
             contrasts: string[][];
+        };
+        /**
+         * ComparisonNote
+         * @description One line beside the figure. The screen writes the words; the facts are here.
+         *
+         *     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
+         *     ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than
+         *     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
+         *     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
+         *     part differs, and they are compared.
+         *     ``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.
+         *     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
+         *     them (``compared`` of their unit is false).
+         */
+        ComparisonNote: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
+            /** Conditions */
+            conditions?: string[];
+            /** Units */
+            units?: string[];
+            /** Needed */
+            needed?: number | null;
+            /** Fields */
+            fields?: number | null;
+        };
+        /**
+         * ComparisonRecord
+         * @description What the saved analysis knows about how the compared values came about, for the legend and Methods.
+         */
+        ComparisonRecord: {
+            /** Left Out */
+            left_out: components["schemas"]["LeftOutUnit"][];
+            /** Corrected */
+            corrected: number;
+            /** Images */
+            images: number;
+            detector: components["schemas"]["NucleusDetector"] | null;
         };
         /**
          * CompartmentMissingConfirmation
@@ -3358,6 +3465,133 @@ export interface components {
             nucleus_id?: number | null;
             /** Reason */
             reason: string;
+        };
+        /** ExperimentComparisonView */
+        ExperimentComparisonView: {
+            /**
+             * Analysis Kind
+             * @default region-comparison
+             * @constant
+             */
+            analysis_kind: "region-comparison";
+            /**
+             * Source Kind
+             * @default region-2d
+             * @constant
+             */
+            source_kind: "region-2d";
+            /**
+             * Region Comparison Version
+             * @default 3.0.0
+             * @constant
+             */
+            region_comparison_version: "3.0.0";
+            /** Inference Version */
+            inference_version: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Source Fingerprint */
+            source_fingerprint: string;
+            spec: components["schemas"]["RegionComparisonRequestV3"];
+            /** Metric */
+            metric: string;
+            /** Unit */
+            unit: string;
+            /** Region */
+            region: {
+                [key: string]: unknown;
+            };
+            /** Channel */
+            channel: {
+                [key: string]: unknown;
+            } | null;
+            /** Source Fields */
+            source_fields: {
+                [key: string]: unknown;
+            }[];
+            /** Source Field Ledger */
+            source_field_ledger: {
+                [key: string]: unknown;
+            }[];
+            /** Observation Ledger */
+            observation_ledger: {
+                [key: string]: unknown;
+            }[];
+            /** Plot Data */
+            plot_data: {
+                [key: string]: unknown;
+            }[];
+            /** Field Summary */
+            field_summary: {
+                [key: string]: unknown;
+            }[];
+            /** Sample Summary */
+            sample_summary: {
+                [key: string]: unknown;
+            }[];
+            /** Unit Summary */
+            unit_summary: {
+                [key: string]: unknown;
+            }[];
+            /** Unit Ledger */
+            unit_ledger: {
+                [key: string]: unknown;
+            }[];
+            /** Pair Ledger */
+            pair_ledger: {
+                [key: string]: unknown;
+            }[];
+            /** Counts */
+            counts: {
+                [key: string]: unknown;
+            }[];
+            /** Selection */
+            selection: {
+                [key: string]: unknown;
+            };
+            /** Missingness */
+            missingness: {
+                [key: string]: unknown;
+            }[];
+            /** Excluded Failed Fields */
+            excluded_failed_fields: {
+                [key: string]: unknown;
+            }[];
+            /** Acquisition */
+            acquisition: {
+                [key: string]: unknown;
+            };
+            /** Comparisons */
+            comparisons: {
+                [key: string]: unknown;
+            }[];
+            /** Means */
+            means: {
+                [key: string]: unknown;
+            }[];
+            /** Warnings */
+            warnings: string[];
+            /** Omnibus */
+            omnibus: {
+                [key: string]: unknown;
+            } | null;
+            /** Method Settings */
+            method_settings: {
+                [key: string]: unknown;
+            };
+            estimates?: components["schemas"]["ComparisonEstimates"] | null;
+            compartment_missing?: components["schemas"]["CompartmentMissingSummary"] | null;
+            stratum?: components["schemas"]["StratumRecord"] | null;
+            /** Changes */
+            changes: components["schemas"]["ComparedChange"][];
+            record?: components["schemas"]["ComparisonRecord"] | null;
+            p_value: components["schemas"]["PValueState"];
+            /** Notes */
+            notes: components["schemas"]["ComparisonNote"][];
+            /** Figure */
+            figure: {
+                [key: string]: unknown;
+            };
         };
         /** ExperimentDesign */
         ExperimentDesign: {
@@ -3900,6 +4134,18 @@ export interface components {
             analysis_version?: string | null;
             /** Calculated At */
             calculated_at?: number | null;
+        };
+        /**
+         * LeftOutUnit
+         * @description An experiment (or animal) of which the researcher left images out, and how many of its images are compared.
+         */
+        LeftOutUnit: {
+            /** Unit */
+            unit: string;
+            /** Images */
+            images: number;
+            /** Kept */
+            kept: number;
         };
         /** LegacyParameters */
         LegacyParameters: {
@@ -4711,6 +4957,20 @@ export interface components {
             /** Acquisition Saturation Missing Reason */
             acquisition_saturation_missing_reason: string | null;
         };
+        /**
+         * NucleusDetector
+         * @description How StarDist outlined the nuclei; ``diameter_px``: the width of a nucleus in the copies that it saw, where they were sized.
+         */
+        NucleusDetector: {
+            /** Model */
+            model: string;
+            /** Versions */
+            versions: string[];
+            /** Stain */
+            stain: string;
+            /** Diameter Px */
+            diameter_px: number | null;
+        };
         /** NucleusRow */
         NucleusRow: {
             /** Nucleus Id */
@@ -4807,6 +5067,21 @@ export interface components {
              * @enum {string}
              */
             identity_source: "filename" | "ome_metadata" | "user_entered" | "unresolved";
+        };
+        /**
+         * PValueState
+         * @description Whether the comparison has a p value, and if not why.
+         */
+        PValueState: {
+            /** Shown */
+            shown: boolean;
+            /** Reason */
+            reason?: ("one_group" | "one_unit" | "units_needed" | "none_chosen" | "no_variation" | "settings_differ" | "storage_differs" | "pixel_sizes_differ") | null;
+            /**
+             * From Two
+             * @default false
+             */
+            from_two: boolean;
         };
         /** PagedDescriptiveRequest */
         PagedDescriptiveRequest: {
@@ -5523,8 +5798,8 @@ export interface components {
         /** RegionAssociationRequest */
         RegionAssociationRequest: {
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Mode
+             * @constant
              */
             mode: "region-association";
             /**
@@ -5733,8 +6008,8 @@ export interface components {
         /** RegionComparisonRequestV2 */
         RegionComparisonRequestV2: {
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Mode
+             * @constant
              */
             mode: "region-experimental-unit";
             /**
@@ -5774,6 +6049,65 @@ export interface components {
             omnibus?: ("welch-anova" | "kruskal-wallis") | null;
             /** Estimates */
             estimates?: "comparison-estimates/1.0.0" | null;
+        };
+        /**
+         * RegionComparisonRequestV3
+         * @description What is compared; how follows from the experiment (docs/drafts/researcher-flow/plan.md §4.2).
+         *
+         *     Nothing is attested and no test is chosen: the groups and the independent experiments or animals come from the saved
+         *     experiment, and the test from their shape (experiment_comparison.py). The fields after ``plot`` are filled in by the
+         *     calculation and are what the result records; a request that holds them is calculated anew.
+         */
+        RegionComparisonRequestV3: {
+            /**
+             * Mode
+             * @constant
+             */
+            mode: "region-experimental-unit";
+            /**
+             * Version
+             * @constant
+             */
+            version: "3.0.0";
+            /** Selection */
+            selection: components["schemas"]["RegionSelection"] | components["schemas"]["CompartmentSummarySelection"] | components["schemas"]["CompartmentSummarySelectionV11"] | components["schemas"]["FieldSummarySelection"];
+            /** Conditions */
+            conditions: string[];
+            /** Control */
+            control?: string | null;
+            /** Contrasts */
+            contrasts?: string[][] | null;
+            /**
+             * Unit
+             * @default run
+             * @enum {string}
+             */
+            unit: "run" | "animal";
+            /**
+             * Method
+             * @default automatic
+             * @enum {string}
+             */
+            method: "automatic" | "separate-variance" | "rank";
+            /**
+             * P From
+             * @default 3
+             * @enum {integer}
+             */
+            p_from: 2 | 3;
+            plot?: components["schemas"]["CommonComparisonPlot"];
+            design?: components["schemas"]["ComparedDesign"] | null;
+            comparison_family?: components["schemas"]["ComparisonFamily"] | null;
+            /** Test */
+            test?: ("welch-t" | "paired-t" | "anova-t" | "block-anova-t" | "mann-whitney-u" | "wilcoxon" | "none") | null;
+            /** Omnibus */
+            omnibus?: ("anova" | "block-anova" | "welch-anova" | "kruskal-wallis" | "friedman") | null;
+            /**
+             * Aggregation
+             * @default unit-mean-of-observations-v1
+             * @constant
+             */
+            aggregation: "unit-mean-of-observations-v1";
         };
         /** RegionComparisonView */
         RegionComparisonView: {
@@ -9993,7 +10327,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RegionComparisonRequestV2"] | components["schemas"]["RegionAssociationRequest"];
+                "application/json": components["schemas"]["RegionComparisonRequestV2"] | components["schemas"]["RegionComparisonRequestV3"] | components["schemas"]["RegionAssociationRequest"];
             };
         };
         responses: {
@@ -10034,7 +10368,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CommonComparisonView"] | components["schemas"]["AssociationView"];
+                    "application/json": components["schemas"]["CommonComparisonView"] | components["schemas"]["ExperimentComparisonView"] | components["schemas"]["AssociationView"];
                 };
             };
             /** @description Validation Error */

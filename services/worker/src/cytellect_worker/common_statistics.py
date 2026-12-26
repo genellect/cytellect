@@ -7,6 +7,7 @@ from cytellect_analysis.common_statistics_contracts import (
     CommonStatisticsResult,
     RegionAssociationRequest,
     RegionComparisonRequestV2,
+    RegionComparisonRequestV3,
 )
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_api.db import revisions
@@ -64,8 +65,8 @@ def run_common_statistics(store, job, output):
             or accepted["reviewed_at"] != config["review_record"].get("confirmed_at")
             or accepted["source_fingerprint"] != source_fingerprint(report, config)):
         raise ValueError("region_comparison_source_review_mismatch")
-    request: RegionComparisonRequestV2 | RegionAssociationRequest = TypeAdapter(CommonStatisticsRequest).validate_python(payload)
-    if isinstance(request, RegionComparisonRequestV2) and (
+    request: RegionComparisonRequestV2 | RegionComparisonRequestV3 | RegionAssociationRequest = TypeAdapter(CommonStatisticsRequest).validate_python(payload)
+    if not isinstance(request, RegionAssociationRequest) and (
             request.selection.source == "compartment-summary" or gate_of(request.selection) is not None):
         from .compartment_sources import load_compartment_summaries, load_nucleolar_shapes
         from .gfp_sources import load_gate_nuclear_source
@@ -84,6 +85,10 @@ def run_common_statistics(store, job, output):
     else:
         calculate = analyze_region_association if request.mode == "region-association" else analyze_region_comparison
         value = calculate(report, config, request, **_features(store, rev, report, request))
+    if isinstance(request, RegionComparisonRequestV3):
+        from cytellect_analysis.experiment_comparison_result import with_record
+
+        value = with_record(value, report, config, read_json(store.files.get(rev["result_dir"], "provenance.json")))
     result: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(value).model_dump(mode="json")
     # The representative images are drawn here too, not only when the figure is drawn again (#347). A comparison never
     # fails because a stored image cannot be read: the figure is drawn without the images and says so.

@@ -337,9 +337,11 @@ def uses_compartment_summary(spec):
 
 
 def _uses_common_statistics(result):
+    from .common_statistics_contracts import COMMON_COMPARISONS
+
     return (result.get("analysis_kind") == "region-association"
             or (result.get("analysis_kind") == "region-comparison"
-                and result.get("region_comparison_version") == "2.0.0"))
+                and result.get("region_comparison_version") in COMMON_COMPARISONS))
 
 
 def _statistics_methods_template(result):
@@ -435,6 +437,12 @@ def _recompute_statistics(report, config, result, dependencies=None, provenance=
         if provenance is None:
             raise ValueError("region_export_statistics_source_mismatch")
         with_mask_corrections(calculated, report, provenance)
+    if result.get("record") is not None:
+        from .experiment_comparison_result import with_record
+
+        if provenance is None:
+            raise ValueError("region_export_statistics_source_mismatch")
+        with_record(calculated, report, config, provenance)
     if set(result) - (set(calculated) | {"figure"}):
         raise ValueError("region_export_statistics_unrecognized_fields")
     return calculated

@@ -1,7 +1,17 @@
 """New opt-in contracts; historical generic comparison v1 remains unchanged."""
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, StrictBool, TypeAdapter, field_validator, model_serializer, model_validator
+from pydantic import (
+    Discriminator,
+    Field,
+    FiniteFloat,
+    StrictBool,
+    Tag,
+    TypeAdapter,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from .contracts import PlotSpec
 from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, _omit_default
@@ -10,10 +20,12 @@ from .group_comparison_contracts import ComparisonEstimates, ComparisonSelection
 from .region_comparison_contracts import (
     AcquisitionRecords,
     AcquisitionReview,
+    ComparisonFamily,
     Condition,
     RecordedDesign,
     RegionComparisonRequest,
     RegionComparisonResult,
+    Text,
     recorded_request,
 )
 from .regions import RegionModel
@@ -129,6 +141,153 @@ class RegionComparisonResultV2(RegionComparisonResult):
         return value
 
 
+class ComparedDesign(RegionModel):
+    """How the units of a request 3.0.0 stand to each other, as the calculation found it in the saved experiment."""
+    # "paired": the experiments (or animals) hold several of the groups; the figure joins their values.
+    kind: Literal["independent", "paired"]
+    units: Literal["run", "animal"]
+    unit_definition: Text
+    pairing_basis: Text | None = None
+    # The units are the independent experiments or animals themselves.
+    runs: Literal["separate"] = "separate"
+
+
+ComparedTest = Literal["welch-t", "paired-t", "anova-t", "block-anova-t", "mann-whitney-u", "wilcoxon", "none"]
+
+
+class RegionComparisonRequestV3(RegionModel):
+    """What is compared; how follows from the experiment (docs/drafts/researcher-flow/plan.md §4.2).
+
+    Nothing is attested and no test is chosen: the groups and the independent experiments or animals come from the saved
+    experiment, and the test from their shape (experiment_comparison.py). The fields after ``plot`` are filled in by the
+    calculation and are what the result records; a request that holds them is calculated anew."""
+    mode: Literal["region-experimental-unit"]
+    version: Literal["3.0.0"]
+    selection: ComparisonSelection
+    # The groups in the order of the figure; a 96-well plate can have one for every well.
+    conditions: Annotated[list[Condition], Field(min_length=1, max_length=100)]
+    control: Condition | None = None
+    # The differences a − b wanted as [a, b]; absent: every group against the control.
+    contrasts: Annotated[list[Annotated[list[Condition], Field(min_length=2, max_length=2)]], Field(max_length=100)] | None = None
+    unit: Literal["run", "animal"] = "run"
+    # "separate-variance": Welch's tests, or paired tests each with its own spread; "rank": tests of ranks.
+    method: Literal["automatic", "separate-variance", "rank"] = "automatic"
+    # The fewest experiments or animals a tested group has; 2 when the researcher asked for the p value from two.
+    p_from: Literal[2, 3] = 3
+    plot: CommonComparisonPlot = Field(default_factory=CommonComparisonPlot)
+    design: ComparedDesign | None = None
+    comparison_family: ComparisonFamily | None = None
+    test: ComparedTest | None = None
+    omnibus: Literal["anova", "block-anova", "welch-anova", "kruskal-wallis", "friedman"] | None = None
+    aggregation: Literal["unit-mean-of-observations-v1"] = "unit-mean-of-observations-v1"
+
+    @model_validator(mode="after")
+    def known_groups(self):
+        groups = set(self.conditions)
+        named = [*([self.control] if self.control is not None else []), *(group for pair in self.contrasts or [] for group in pair)]
+        if (len(groups) != len(self.conditions) or not groups.issuperset(named)
+                or any(a == b for a, b in self.contrasts or [])
+                or len({frozenset(pair) for pair in self.contrasts or []}) != len(self.contrasts or [])):
+            raise ValueError("region_comparison_condition_scope_mismatch")
+        if any(not value.strip() or any(ord(char) < 32 for char in value) for value in self.conditions):
+            raise ValueError("region_comparison_invalid_text")
+        if self.plot.group_order and (set(self.plot.group_order) != groups or len(self.plot.group_order) != len(groups)):
+            raise ValueError("group_order_must_match_groups")
+        return self
+
+
+class PValueState(RegionModel):
+    """Whether the comparison has a p value, and if not why."""
+    shown: bool
+    reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs",
+                    "pixel_sizes_differ"] | None = None
+    # Two experiments per group would give a p value that is not shown now; the researcher can ask for it.
+    from_two: bool = False
+
+
+class ComparisonNote(RegionModel):
+    """One line beside the figure. The screen writes the words; the facts are here.
+
+    ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
+    ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than
+    the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
+    ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
+    part differs, and they are compared.
+    ``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.
+    ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
+    them (``compared`` of their unit is false)."""
+    code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
+                  "storage_differs", "settings_differ", "settings_differ_in_units", "settings_differ_in_part", "pixel_sizes_differ", "pixel_sizes_differ_in_part",
+                  "days_differ", "not_recorded", "without_pixel_size"]
+    conditions: list[str] = Field(default_factory=list)
+    units: list[str] = Field(default_factory=list)
+    needed: int | None = None
+    fields: int | None = None
+
+
+class ChangeSize(RegionModel):
+    """The size of a difference as it is read: in ``percent`` of the second group, as how many ``times`` the second group (from
+    twofold on), in percentage ``points`` of a proportion, or ``plain`` in the unit of the values, where the second group is near
+    zero. ``low`` to ``high`` is its 95% interval, not adjusted for the number of comparisons: it leaves out "no change" exactly
+    when P < 0.05 before the adjustment. None without a P value, and for tests of ranks."""
+    kind: Literal["percent", "times", "points", "plain"]
+    value: FiniteFloat
+    low: FiniteFloat | None = None
+    high: FiniteFloat | None = None
+
+
+class ComparedChange(RegionModel):
+    """What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and
+    ``mean_b`` are their plain means. The figure can show others: a group can have further experiments."""
+    group_a: str
+    group_b: str
+    mean_a: FiniteFloat
+    mean_b: FiniteFloat
+    # None where the images of the two were mostly taken differently: the values cannot be compared.
+    change: ChangeSize | None
+    # The groups that join the two, where too few experiments hold both.
+    through: list[str] = Field(default_factory=list)
+
+
+class LeftOutUnit(RegionModel):
+    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared."""
+    unit: str
+    images: int
+    kept: int
+
+
+class NucleusDetector(RegionModel):
+    """How StarDist outlined the nuclei; ``diameter_px``: the width of a nucleus in the copies that it saw, where they were sized."""
+    model: str
+    versions: list[str]
+    stain: str
+    diameter_px: int | None
+
+
+class ComparisonRecord(RegionModel):
+    """What the saved analysis knows about how the compared values came about, for the legend and Methods."""
+    left_out: list[LeftOutUnit]
+    # Images whose outlines were corrected by hand, among the ``images`` compared.
+    corrected: int
+    images: int
+    detector: NucleusDetector | None
+
+
+class RegionComparisonResultV3(RegionComparisonResultV2):
+    region_comparison_version: Literal["3.0.0"] = "3.0.0"  # type: ignore[assignment]
+    spec: RegionComparisonRequestV3  # type: ignore[assignment]
+    changes: list[ComparedChange]
+    record: ComparisonRecord | None = None
+    p_value: PValueState
+    # In the order in which they matter; the screen shows the first two.
+    notes: list[ComparisonNote]
+
+
+# The comparisons drawn, exported and drawn again by the common-statistics code.
+COMMON_COMPARISONS = ("2.0.0", "3.0.0")
+COMMON_COMPARISON_REQUESTS = ("2.0.0", "2.1.0", "3.0.0")
+
+
 class AssociationPlot(PlotSpec):
     kind: Literal["scatter"] = "scatter"
     presentation: FigurePresentation | None = Field(default=None, exclude_if=_omit_none)
@@ -226,8 +385,28 @@ class RegionAssociationResult(RegionModel):
         return value
 
 
-CommonStatisticsRequest = Annotated[RegionComparisonRequestV2 | RegionAssociationRequest, Field(discriminator="mode")]
-CommonStatisticsResult = Annotated[RegionComparisonResultV2 | RegionAssociationResult, Field(discriminator="analysis_kind")]
+def _part(value, name):
+    return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
+
+
+def request_tag(value) -> str:
+    if _part(value, "mode") == "region-association":
+        return "association"
+    return "comparison-3" if _part(value, "version") == "3.0.0" else "comparison"
+
+
+def result_tag(value) -> str:
+    if _part(value, "analysis_kind") == "region-association":
+        return "association"
+    return "comparison-3" if _part(value, "region_comparison_version") == "3.0.0" else "comparison"
+
+
+CommonStatisticsRequest = Annotated[
+    Annotated[RegionComparisonRequestV2, Tag("comparison")] | Annotated[RegionComparisonRequestV3, Tag("comparison-3")]
+    | Annotated[RegionAssociationRequest, Tag("association")], Discriminator(request_tag)]
+CommonStatisticsResult = Annotated[
+    Annotated[RegionComparisonResultV2, Tag("comparison")] | Annotated[RegionComparisonResultV3, Tag("comparison-3")]
+    | Annotated[RegionAssociationResult, Tag("association")], Discriminator(result_tag)]
 
 
 def parse_common_statistics_request(value):
