@@ -126,36 +126,48 @@ The images of `large` are downloaded from Zenodo once; the others are in the rep
 
 Names such as `WT_c1` and `WT_c2` can mean two stains of one field or two coverslips. The import asks the pixels
 ([`same_place.py`](../packages/analysis/src/cytellect_analysis/same_place.py), same-place/1.0.0): two stains of one place agree in their
-pattern when the pictures lie exactly on each other, and at no other shift.
+pattern when the pictures lie exactly on each other, and at no other shift. Pictures with one thing in the middle, such as single
+cells, always agree best there. So those of one name also have to agree 1.5 times as well as pictures that cannot show the same
+place: those of two names, and a picture with the other one turned round. A single pair of pictures needs a larger agreement (6.5)
+than the mean of several (5.0 for six pairs). An agreement below 4 is what chance gives: several places. Between the two the pixels do
+not tell; the files then stay separate images, and the reading says why.
 
-Tried on 2026-12-25 with the public images of 18 of the twenty experiments on which the flow of the workspace is measured (cultures,
-sections of several organs, a plate; F13 and F20 were left out because their files were not at hand as single planes), 499 fields with up
-to five colours. For
-every case 1 to 6 fields and 2 to 4 pictures of each were drawn at random, either the colours of one field or as many fields in one
-stain. The limit was chosen on the experiments with an odd number; the others were looked at once before it was fixed and once after.
+Tried on 2026-12-26 with public images: the whole fields of 18 of the twenty experiments on which the flow of the workspace is measured
+(cultures, sections of several organs, a plate; F13 and F20 were left out because their files were not at hand as single planes, and one
+stain of F06 because one picture stands for all of its fields), and pictures of 34 to 396 px around single nuclei of 15 of them. For every
+case 1, 2, 3 or 6 names with 2 to 4 pictures each were drawn at random: either the colours of one place, or as many places in one stain.
 
-| | One group of names | Two to six groups |
-|---|---|---|
-| Colours of one place, recognized | 60 of 63 | 80 of 80 |
-| Several places, recognized | 97 of 108 | 118 of 120 |
+| | Names | Taken for one place | Several places | The pixels do not tell |
+|---|---|---|---|---|
+| Colours of one field | one | **73 of 83** | 4 | 6 |
+| | two to six | **233 of 242** | 2 | 7 |
+| Several fields in one stain | one | **0 of 90** | 81 | 9 |
+| | two to six | **0 of 227** | 215 | 12 |
+| Colours of one cell | one | **18 of 78** | 29 | 31 |
+| | two to six | **63 of 230** | 54 | 113 |
+| Several cells in one stain | one | **0 of 80** | 37 | 43 |
+| | two to six | **0 of 224** | 126 | 98 |
 
-Sections whose tissue has the same outline in every picture are the hardest (F15). What is not recognized as one place becomes separate
-images, which the researcher sees.
+The limits were chosen on the experiments with an odd number. On the others alone, which were also looked at on the way, 31 of 38 and 102 of
+107 colours of one field are recognized, and none of 45 and 119 several fields is taken for one. Stains that have little to do with each
+other are the hardest (DAPI with Iba1 in F05, with GFAP or Iba1 in F16, with F-actin in F19). Most pictures of single cells are too small
+to tell. What is not recognized as one place becomes separate images, which the researcher sees and can put together.
 
-The numbers above are for single planes. Of a stack the import compares the plane in the middle, so that not all planes are read for
-it, and that has a price. Tried on the same day with the 19 stacks of two or more stains among the public files of the microscope
-makers and the [varied images](varied-images.md), each as a group of names of its own:
+With the files of the microscope makers and the [varied images](varied-images.md), one name each:
+
+- The fluorescence colours of 94 of 114 pictures are recognized as those of one place; 7 are called several places, for 13 the pixels do not
+  tell.
+- 23 pictures show one thing in the middle or nearly so: a nucleus, an egg, an embryo, a round section. The colours of 19 of 21 are recognized.
+  Two different things under one name are taken for one place in 4 of 251 pairs, and in none of 115 draws with three or six names.
+- Of a stack the import compares the plane in the middle, so that not all planes are read for it, and that has a price. Tried with the 16
+  stacks of two or more stains that have at least three planes:
 
 | | Middle plane | Largest value of all planes |
 |---|---|---|
-| Colours of one stack, recognized as one place | 16 of 19 | 16 of 19 |
-| One stain of a stack with another stain of another stack, kept apart | 63 of 66 | 65 of 66 |
+| Colours of one stack, recognized as one place | 11 of 16 | 13 of 16 |
+| One stain of a stack with another stain of another stack, kept apart | 55 of 56 | 56 of 56 |
 
-Only the middle plane takes two of these pairs for one place, both with the second stain of I11 (3D-SIM): the first stain of
-`Lan_Larval_Chitin_DMSO_control_01.lsm` (agreement 5.7, by the largest value 1.8) and that of G01 (`cells3d.tif`, 7.2 and 3.0). The
-limit is 5. Both ways take the first stain of the second picture of `Project007.lif` for one place with the second stain of
-`DAPI_mCherry_4Z_5Lambda-420-630-w10nm-s50nm.oir` (5.4 and 5.5). These are single pairs; with two groups of names or more, the mean of all
-decides.
+The pair that only the middle plane takes for one place is the first stain of G01 (`cells3d.tif`) with the second one of I11 (3D-SIM).
 
 ## Completion audit regression coverage
 

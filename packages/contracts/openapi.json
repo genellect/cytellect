@@ -10766,7 +10766,8 @@
                 "type": "string",
                 "enum": [
                   "one_place",
-                  "several_places"
+                  "several_places",
+                  "undecided"
                 ]
               },
               {

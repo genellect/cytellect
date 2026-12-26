@@ -293,16 +293,18 @@ for the screen and for the axis of a figure; exports and the Methods say it in E
 `WT_c1.tif` and `WT_c2.tif` are two stains of one field, or two coverslips. The plan says `sure: false` for such files, and the
 import compares their pixels ([`same_place.py`](../packages/analysis/src/cytellect_analysis/same_place.py),
 [how often that is right](validation.md#one-place-or-several)): two stains of one place agree in their pattern when the pictures
-lie exactly on each other, and at no other shift.
+lie exactly on each other, and at no other shift. They have to agree clearly better than pictures of two names do, and than one
+of them with the other turned round: pictures of single cells agree in the middle, whichever cells they show.
 
 - It is decided once for all fields of the plan whose files differ by the same words, by up to 12 of them, spread over all.
   Compared is one plane of each colour, of a stack the one in the middle. A file that was compared is not opened a second time.
 - **One place:** one field, as the plan says. **Several places:** the files of each word are a field of their own, with all
   their heights and times. A word that names a stain stays its colour (`GFP_1`, `RFP_1`); one that only counts (`c1`) counted
-  the places and names no colour. When nothing can be compared, the files stay apart: a field in two parts is seen at once, two
+  the places and names no colour.
+- **The pixels do not tell,** or nothing can be compared: the files stay apart, too. A field in two parts is seen at once, two
   samples in one field are not.
-- The reading says that the pixels decided (`how`: `one_place` or `several_places`), on the screen and, for one place, in the
-  Methods. A plan with `sure: true` decides otherwise.
+- The reading says that the pixels decided, or that they do not tell (`how`: `one_place`, `several_places` or `undecided`), on the
+  screen and, for one place, in the Methods. A plan with `sure: true` decides otherwise.
 - Files that come later are decided by all that is there then. What stands already stays as it is.
 
 ### One stain, one channel ID
