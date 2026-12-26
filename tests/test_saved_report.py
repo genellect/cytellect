@@ -187,7 +187,8 @@ CHANGES = {
 
 
 @pytest.mark.parametrize("name", CHANGES)
-def test_a_report_is_checked_as_when_all_of_it_is_read(tmp_path, name):
+def test_a_report_is_checked_as_when_all_of_it_is_read(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(saved_report, "ROWS_AT_ONCE", 1)  # one region at a time
     report, config = report_of({"f1": 5, "f2": 5})
     CHANGES[name](report)
     file = tmp_path / "measurements.json"
