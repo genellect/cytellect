@@ -682,7 +682,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 答えの 2 つ目は、新しく作ったかどうか。
 - 確定の答えが届かず、成否がわからない時（`CommitUnanswered`。K2-2）は、ファイルを消さない。行のないファイルは、夜間の掃除（K16-2）が消す。
 - 受け取る前の確認（`upload_guard.py`、CSV の取り込みを含む）と受け取りの DB の読み書きは、スレッドで行う。いまはイベントループの中で待つので、ロックが空くまで、ほかの依頼も止まる。
-- `draft.publish()` の戻り値が `None` でなければ、`fields.storage` に入れる（列は K5-1）。
+- `draft.publish()` の戻り値を、`fields.storage` に入れる（PC 版では `null`。K5-2 が、いまの 2 つの窓口にも入れた）。
+- 保管先の失敗（`files.STORAGE_FAULTS`）は、読めない画像（422）に替えずに通す（K5-2）。
 - `keep_arrays=False` の時は、`channel-<番号>.npy` と `labels.npy` を書かず、書いた時と同じハッシュ値だけを計算する。値は同じになる（試作で、`image_info` が一致した）。Web サービスでは、配列は、要る時に元画像から作り直す（K5-1）。
 
 **手順** 1. いまの 2 つの窓口に、答えと DB の行を固定する試験を足す。2. `registration.py` を作り、`regions.py`、`region_ome.py` の順に替える。3. `keep_arrays=False` を足す。4. ブランチで、基準との比較（E1）と Windows の試験を動かす。

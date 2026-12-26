@@ -497,7 +497,9 @@ not advertise a download until a concrete release artifact is available.
 `build:cloud` exports the screens of the Web service only: the analysis screen, at `/` and `/workspace/`. The landing
 page, the demo, the planner, the download page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
 on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
-update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
+update or connection notice, no demo and no download of the PC edition. A ZIP that a job has made is saved from the
+object storage: the screen asks for its address (`/v1/jobs/{jid}/files/{name}/link`) and opens it, and where a file cannot
+be saved it says why (the 14 days of an export are over, the storage does not answer now). A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
 
 Chosen images are judged in the browser (`apps/web/src/lib/workspace/tiff-header.ts`), four at once and together up to

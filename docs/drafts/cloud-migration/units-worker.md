@@ -276,28 +276,31 @@ class Objects:                                            # boto3 は作る時�
 
 **目的** 後で読むファイルだけを残し、途中で止まっても、中途半端な結果が見えないようにする。
 
-**いまの動き** 作業のフォルダー（`runs/<試行>/output`）を、そのまま結果にする（`worker/supervision.py:352` から `378`）。2048 × 2048 画素、3 チャンネルの公開画像では、1 枚あたり、元画像 25 MB、配列 25 MB、解析の結果 74 MB になる。
+**いまの動き** 作業のフォルダー（`runs/<試行>/output`）を、そのまま結果にする（`worker/supervision.py` の `execute`）。2048 × 2048 画素、3 チャンネルの公開画像では、1 枚あたり、元画像 25 MB、配列 25 MB、解析の結果 74 MB になる。
 
 **変えるもの**
-- 新規 `api/cloud/outputs.py`。変更 `api/cloud/files.py`（`draft`、`publish_run`、`delete_workspace`、`record`、`send`）、`api/app.py` の `job_file` と新しい窓口、`api/figure_render.py`、`web/lib/api.ts`（`.zip` の保存）、`web/lib/cloud-messages.ts`（文）、`docs/security.md`（書き出しの期限）。
-- 新規 `tests/test_cloud_outputs.py`、`tests/test_cloud_publish.py`。
+- 新規 `api/cloud/outputs.py`、`api/cloud/links.py`（新しい窓口）。変更 `api/cloud/files.py`（`draft`、`publish_run`、`delete_workspace`、`send`、`link`、`expired`）、`api/cloud/cache.py`（`take`、`forget`）、`api/files.py`（`expired`、`STORAGE_FAULTS`）、`api/app.py` の `job_file`、`api/figure_render.py`、`api/views.py`（`FileLink`）、`web/lib/api.ts`（`.zip` の保存と、断られた理由。文は W09-2 が書いた）、`docs/security.md`（書き出しの期限）。
+- 画像と表を登録する 3 か所（`api/regions.py`、`api/region_ome.py`、`api/app.py`）は、`draft.publish()` が返した `storage` を、行に入れる（`local` では `null`）。
+- 新規 `tests/test_cloud_outputs.py`、`tests/test_cloud_publish.py`。変更 `tests/conftest.py`、`tests/web_service.py`（結果を保管先に置いた Web サービス `Service`）、`tests/test_files.py`。
 
 **仕様**
 
-残すファイル（[契約 §6.6](contracts.md)を、名前の形まで決めたもの）。ここにないものは送らない。
+残すファイル（[契約 §6.6](contracts.md#66-残すファイル)を、名前の形まで決めたもの。コードでは `outputs.KINDS`）。
 
-| 仕事 | 相対の名前 |
-|---|---|
-| `analysis` | `measurements.json`、`provenance.json`、画像ごとの `labels.npy`、`compartment-summary.json`、`background-<染色>.npy`、`engine/` の `cellpose-raw-labels.npy`、`cellpose-anchor-labels.npy`、`cellpose-signal-support-labels.npy`、`cellpose-receipt.json`。旧形式は画像ごとの `masks.npz` |
-| `statistics`、`figure-render` | 直下にある、英小文字、数字、ハイフンの名前で、拡張子が `csv`、`svg`、`pdf`、`png`、`md`、`json`、`npz` のもの。`figure.zip`。旧形式の `alternatives/<番号>/` の 4 種類 |
-| `table-statistics` | 上と同じものと、`analysis.zip` |
-| `export` | `result.json`、`methods.md`、`analysis.zip` |
-| `publication-package` | `result.json`、`publication.zip`、`publication-archive.json` |
+| 仕事 | 残す | 残さない |
+|---|---|---|
+| `analysis` | `measurements.json`、`provenance.json`、画像ごとの `labels.npy`、`compartment-summary.json`、`background-<染色>.npy`、`engine/` の `cellpose-raw-labels.npy`、`cellpose-anchor-labels.npy`、`cellpose-signal-support-labels.npy`、`cellpose-receipt.json`。旧形式は画像ごとの `masks.npz` | 画像ごとの `engine/` の、ほかのすべて |
+| `statistics`、`figure-render` | 直下にある、英小文字、数字、ハイフンの名前で、拡張子が `csv`、`svg`、`pdf`、`png`、`md`、`json`、`npz` のもの。`figure.zip`。旧形式の `alternatives/<番号>/` の `revision.json`、`measurements.json`、`provenance.json`、`masks/<画像>/labels.npz` | — |
+| `table-statistics` | 上と同じものと、`analysis.zip` | `bundle/` の下（`analysis.zip` に入っている） |
+| `export` | `result.json`、`methods.md`、`analysis.zip` | 同上 |
+| `publication-package` | `result.json`、`publication.zip`、`publication-archive.json` | `figure-result.json`、`manifest.json`、`README.md`、`replay-figure.py`（`publication.zip` に入っている） |
 
-- `allowed(kind, stage, path) -> bool` は API が、`kept_files(kind, stage, output) -> list[str]` は台が使う。`kept_files` はリンクを除く。図のある結果では、`result.json` の `files`、`figure.source_files`、`figure.files`、`figure.formats` が指すファイルが 1 つでも足りなければ `output_missing`。新しい種類の図のファイルが増えた時に、黙って落とさないため。
-- `declare(conn, store, job, attempt, files) -> dict`：ファイルごとにオブジェクトの名前を決め、`job_attempts.outputs` に入れて返す。同じ一覧でもう一度呼んだら同じものを返し、違う一覧なら `ValueError("outputs_changed")`。残す一覧にない名前、重なった名前、4,000 件を超えるもの、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` は `output_not_allowed`。
+- どちらの列にもない名前、知らない種類の仕事、リンクは、`output_not_allowed` で仕事を失敗にする。新しい種類のファイルを、黙って落とさないため。足す人は、どちらの列かをここで決める。PC 版の試験も、試験が作ったすべての結果をこの一覧と比べる（`tests/conftest.py`）ので、足した PR で気づく。
+- `allowed(kind, stage, path) -> bool` は API が、`kept_files(kind, stage, output) -> list[str]` は台が使う。`kept_files` は、結果が名前を挙げるファイル（`result.json` の `files`、`figure.source_files`、`figure.files`、`figure.formats`、統計の表、`provenance.json` の検出の記録）が 1 つでも足りなければ `output_missing`。どの結果にも要るもの（解析では `measurements.json` と `provenance.json`、ほかは `result.json`、ZIP を作る仕事ではその ZIP）も同じ。
+- `packed_files(kind, stage, output, folder)`：`kept_files` を 1 つずつ `pack` し、送るファイルと記録を返す。`.zip` は、そのまま送る。
+- `declare(conn, store, job, attempt, files) -> dict`：ファイルごとにオブジェクトの名前を決め、`job_attempts.outputs` に入れて返す。名前の順に 0 から番号を付ける。同じ一覧でもう一度呼んだら同じものを返し、違う一覧なら `ValueError("outputs_changed")`。残す一覧にない名前、重なった名前、40,000 件を超えるもの、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` は `output_not_allowed`、要るファイルのない一覧は `output_missing`。解析が消されていれば 404 `workspace_not_found`。
 - `missing(objects, outputs) -> list[str]`：保管先の一覧を引き（1,000 件ごとに 1 回）、足りないものと大きさの違うものを返す。
-- `CloudFiles.publish_run(job, output)`：`kept_files`、`pack`、`declare`（1 つ目の取引）、PUT（8 本ずつ。`ObjectExists` は、大きさが同じなら終わったものとする）、`missing`、の順に行い、`labs/<研究室>/<解析>/runs/<試行>` を返す。DB に結果を記録するのは、その後の `Store.finish(…, outcome=…)`（K2-1）の 1 つの取引だけ。台が行う時（K12-2）も、同じ関数を同じ順で使う。API がこれを使うのは、東京で計算する小さい結果（K13、K22）だけ。
+- `CloudFiles.publish_run(job, output)`：`packed_files`、`declare`（1 つ目の取引）、PUT（8 本ずつ。`ObjectExists` は、大きさが同じなら終わったものとする）、`missing`、の順に行い、`labs/<研究室>/<解析>/runs/<試行>` を返す。DB に結果を記録するのは、その後の `Store.finish(…, outcome=…)`（K2-1）の 1 つの取引だけ。台が行う時（K12-2）も、同じ関数を同じ順で使う。API がこれを使うのは、東京で計算する小さい結果（K13、K22）だけ。`output` は消さない。作ったところが、`finish` の後に消す（K13-2、K22）。
 
 | 止まった時 | 保管先に残るもの | 画面に見えるもの |
 |---|---|---|
@@ -305,16 +308,16 @@ class Objects:                                            # boto3 は作る時�
 | `finish` の後、応答の前 | すべて | 終わった結果。`finish` をもう一度呼んでも変わらない |
 
 - `CloudFiles.draft(wid, kind, item, received=None)`：作業場所にフォルダーを作る。
-  - 画像（`fields`）：`received` は `{"ch0.tif": "<incoming/ の key>"}`。`publish()` は、保管先に何も書かず、`codec` が `none` の `storage` を返す。元画像は、送られた場所にそのまま置く。東京から外への通信には料金がかかるので、東京で圧縮して書き戻さない。圧縮は K5-3 が Modal で行う。元画像の項目に、いまの読み取りの番号 `reader`（`stored_arrays.READER`）を入れる（[契約 §5.1](contracts.md#51-名前)）。
+  - 画像（`fields`）：`received` は `{"ch0.tif": "<incoming/ の key>"}`。`publish()` は、保管先に何も書かず、`codec` が `none` の `storage` を返す。`received` の名前がフォルダーの元画像と違うか、その研究室の `key` でなければ `ValueError("received_files_mismatch")`。元画像は、送られた場所にそのまま置く。東京から外への通信には料金がかかるので、東京で圧縮して書き戻さない。圧縮は K5-3 が Modal で行う。元画像の項目に、いまの読み取りの番号 `reader`（`stored_arrays.READER`）を入れる（[契約 §5.1](contracts.md#51-名前)）。`received` がない時（画像を本文で受け取る窓口。W13-3 まで）は、元画像を `incoming/<研究室>/<画像>/<名前>` に送ってから返す。
   - 表（`tables`）：2 つのファイル（合わせて 10 MB ほどまで）を `pack` して置き、`storage` を返す。
-  - 書いたファイルは、手元の控えへ移す（すぐ後の縮小画像で、取り直さないため）。
+  - 書いたファイルは、`keep()` の後に、控えに空きがあれば移す（すぐ後の縮小画像で、取り直さないため）。
   - 抜ける時に、保管先のものを消さない。`incoming/` のものも、`labs/` のもの（14 日の削除の防止がある）も、どの行も指さなければ、K16-2 の掃除が消す。そのため、行が残ったか分からない時（`CommitUnanswered`。依頼が打ち切られて、別の失敗に代わった時も）にも、行の指すファイルはなくならない。
   - 登録の間に解析が消されたかは、フォルダーの有無では分からない（ほかの台が消しても、手元のフォルダーは残る）。失敗して抜ける時に `workspaces` の行を読み、行がないか、`store.workspace_is_live` が偽なら、404 `workspace_not_found` に替える。`CancelledError` は替えない。
   - `tests/test_files.py` の `test_a_draft_stays_when_nobody_knows_whether_its_row_was_saved` と `test_what_fails_because_the_workspace_was_deleted_says_so`（K4-3）を、両方の窓口で動かす。開いたまま持つ `draft` は、`with held:` の中で取引する（K4-3）。
-- `CloudFiles.delete_workspace(wid, runs)`：`labs/<研究室>/<解析>/` の下のすべてと、その解析の `fields.storage` が指す、この外の `key`（圧縮の前の `incoming/`）を消し、消した数を返す。取り込み（R2）の `replaced_fields.storage` と `imports.storage` が指す `incoming/` の `key` も同じ。消せなかった名前があれば `ValueError("objects_left")`（`purges.state` は `objects` のまま残り、次の夜に続ける）。行を消す前に呼ぶ（K16-1）。
-- 書き出し、論文用のまとめ、まとめてのダウンロードは 14 日で期限切れにする（`EXPORT_KINDS`、`EXPORT_DAYS = 14`。試行の `created` から数える）。1 回の書き出しと論文用のまとめで、元画像を含めると 1 枚あたり 19 MB 増え、残し続けると 20 MB の基準を超えるため。期限が過ぎたら、`job_file` と下の窓口は 410 `export_expired`、`POST /v1/jobs/{jid}/publication-package` は 409 `publication_source_unavailable` を返す。PC 版では期限を付けない。オブジェクトは、`expire_exports(store, objects, now)` が、15 日を過ぎた試行の分を消し、`outputs` を空にする（夜間に K19-1 が呼ぶ）。画面の文：「書き出したファイルの保存期間（14 日）が過ぎました。もう一度書き出してください。」
-- `GET /v1/jobs/{jid}/files/{name}/link`（`cloud` だけ、`.zip` だけ）：いまの `job_file` と同じ確認の後に、`{"url", "expires"}` を返す。住所は 15 分で切れる GET。画面は、`.zip` の保存の時だけこれを呼び、返った住所を開く。元画像を含む ZIP が、API のメモリーと、東京から外への通信に載らないようにするため。`local` と公開デモは、いまの窓口のまま。
-- 保管先につながらない時に、「結果がない」「結果が正しくない」と答えない。`api/region_partitions.py`、`api/region_cohorts.py`、`api/app.py` の `job_file`、`api/discussions.py` の `discussion_history` の 4 か所は、いま、読み取りの失敗（`OSError`）をまとめて 409、404、「前の考察はない」のどれかに変えるので、`StorageError` だけは通し、503 `busy_try_again`（K5-1）にする。読む時に試すには、終わった解析が要るので、ここで行う。
+- `CloudFiles.delete_workspace(wid, runs)`：`labs/<研究室>/<解析>/` の下のすべてと、その解析の行の `storage` が指す、この外の `key`（圧縮の前の `incoming/`）を消し、消した数を返す。`storage` の列を持つ表は、すべて見る（取り込みの `replaced_fields` と `imports` も、表ができれば入る）。手元の控えの分も消す。消せなかった名前があれば `ValueError("objects_left")`（`purges.state` は `objects` のまま残り、次の夜に続ける）。行を消す前に呼ぶ（K16-1）。
+- 書き出し、論文用のまとめ、まとめてのダウンロードは 14 日で期限切れにする（`EXPORT_KINDS`、`EXPORT_DAYS = 14`。試行の `created` から数える）。1 回の書き出しと論文用のまとめで、元画像を含めると 1 枚あたり 19 MB 増え、残し続けると 20 MB の基準を超えるため。期限が過ぎたかは、窓口 `store.files.expired(result_dir)` が答える（`local` ではいつも偽）。過ぎたら、`job_file` と下の窓口は 410 `export_expired`、`POST /v1/jobs/{jid}/publication-package` は 409 `publication_source_unavailable` を返す。PC 版では期限を付けない。オブジェクトは、`expire_exports(store, objects, now)` が、15 日を過ぎた試行の分を消し、`outputs` を空にする（夜間に K19-1 が呼ぶ）。画面の文：「書き出したファイルの保存期間（14 日）が過ぎました。もう一度書き出してください。」
+- `GET /v1/jobs/{jid}/files/{name}/link`（`cloud` だけ、`.zip` だけ）：いまの `job_file` と同じ確認の後に、`{"url", "expires"}` を返す。住所は 15 分で切れる GET。画面は、`.zip` の保存の時だけこれを呼び、返った住所を開く。保存した時の名前は、送る時に付けた `Cytellect-<ファイルの名前>`（`outputs.object_headers`。研究室や解析の名前は入れない）。元画像を含む ZIP が、API のメモリーと、東京から外への通信に載らないようにするため。`local` と公開デモは、いまの窓口のまま。
+- 保管先につながらない時に、「結果がない」「結果が正しくない」「画像が読めない」と答えない。読み取りの失敗をまとめて別の答えに替える所は、その前で `STORAGE_FAULTS`（`StorageError`、`StoredFileDamaged`、`ReaderChanged`）を通す。答えは、503 `busy_try_again` と、500 の 2 つ（K5-1）。当てはまるのは、`api/region_partitions.py`、`api/region_cohorts.py`、`api/common_statistics.py`、`api/descriptive.py`、`api/app.py`（`job_file`、欠けた区画の一覧、もう 1 つの版との比較）、`api/discussions.py` の `discussion_history`（飛ばすと、前の前の考察を「前の考察」と見せる）と、画像の登録の 2 か所（`api/regions.py`、`api/region_ome.py`）。W13-1 の `register_field` も同じにする。
 - 取り込み（R2）を `cloud` につなぐ時：選ばれたファイルは、ブラウザーが `incoming/<研究室>/<取り込み>/<番号>` へ直接送り（W13 と同じ一時的な住所）、置き場所を `imports.storage` に入れる。PC 版の置き場所 `work("workspaces", <解析>, "imports", …)` は使わない。`cloud` のそこは手元の控えで、使わないものから消えるので、`CloudFiles.work` が断る。測る面、輪郭を探す面、`ome.tif` は解析の台が作り、ほかの結果と同じ `declare`、PUT、`finish` で、`field_key` の名前に置く。つなぐまでは、取り込みの窓口を `cloud` の API から外しておく（`REMOVED_ROUTES`。K7）。空きの確認（`free()`）は、`cloud` では行わない。
 - `send`：ほかのファイルは、手元の控えから `FileResponse` で返す。30 MiB を超えるファイルは、長さのヘッダーを付けずに流す（Cloud Run は、長さを付けた応答を 32 MiB までしか返せない）。`.zip` は 404 `artifact_not_found`。`record` は `job_attempts.outputs` の値を返し、取得しない。
 
@@ -322,6 +325,7 @@ class Objects:                                            # boto3 は作る時�
 
 **試験**（CI）
 - `tests/test_cloud_publish.py::test_stopping_at_each_point_shows_no_partial_result`（OS-04）：`declare` の前後、PUT の 1 件目と最後、`missing` の後、`finish` の直前と直後の 7 か所で例外を起こす。どこで止めても、画面の窓口に途中の結果が出ない。新しい試行で最後まで終わる。前の試行のオブジェクトは、掃除の候補として挙がる。
+- 同じファイルの `test_every_kind_of_job_gives_the_result_of_a_pc_from_what_the_storage_keeps`：登録、解析、輪郭の修正、比べる解析、統計、図、書き出し、論文用のまとめを、残すファイルだけを保管先に置いて続け、画面への答えとファイルが PC 版と 1 バイトも違わない（時刻と番号の入る所を除く）。
 - `tests/test_cloud_outputs.py`：表のとおりに残すこと、`result.json` の指すファイルが足りない時の失敗、2 回の `declare`、上限、期限切れ、画像の `publish()` が保管先に何も書かないこと、`delete_workspace` が `incoming/` の `key` も消すこと。`link` は、別の研究室には 404 を返す（W06-2 が先に入っていれば、`tests/route_access_cases.py` にも 1 行足す）。
 
 **完了の条件** OS-04 に合格し、表にないファイルが保管先に 1 つもない。
@@ -427,7 +431,7 @@ class Objects:                                            # boto3 は作る時�
 - 状態を変えるのは、K6-1 の `job_queue` の関数だけ。窓口は、`store.transaction()` を開いてそれを呼び、`now` には `store.now(conn)` を渡す。
 - `start`：依頼の `worker` に、台が 1 回の実行ごとに作る乱数 `nonce` を足す。(1) 1 つの取引で `job_queue.start(...)` を呼び、返った行があれば、`job_attempts.worker` に `image`、`version`、`cpu`、`gpu`、`nonce` を書く。返らなければ、同じ試行が動いていて `nonce` が同じ時だけ、同じ応答を返す（応答だけが失われた時のやり直し）。それ以外は 409。(2) 取引を閉じてから `job_bundle` を作り、ファイルごとの GET の住所を付ける。束を作れなければ、その失敗のコードで仕事を終わらせ、409 を返す。応答には[契約 §6.4](contracts.md)の項目のほかに `absent` を入れる。`files` の `channel-<id>.npy` は、保管していなければ入れない。
 - `heartbeat`：`job_queue.heartbeat(...)` が真なら `{"continue": true}`。偽でも、`lease` が同じで仕事が取り消されていれば `{"continue": false}`、ほかは 409。
-- `outputs`：取引の中で `declare()`（K5-2）を呼び、取引の外で、ファイルごとの PUT の住所を作って返す。住所に、`If-None-Match: *` と `Content-Type` を含める。`.zip` には `Content-Disposition: attachment; filename="cytellect.zip"` も含める（研究室や解析の名前を入れない）。
+- `outputs`：取引の中で `declare()`（K5-2）を呼び、取引の外で、ファイルごとの PUT の住所を作って返す。住所に、`If-None-Match: *` と、`object_headers(path)`（K5-2）の見出しを含める：`Content-Type` と、`.zip` には `Content-Disposition`（保存する時の名前。研究室や解析の名前を入れない）。いちばん多い 40,000 件でも、一覧は約 8 MB、住所を付けた答えは約 27 MB で、1 回で済む。
 - `finish`：(1) 取引の外で、`missing()` で確かめる。足りなければ `error` を `output_missing` に替える。`outcome` は、形（K2-1）と、画像の番号が版の `field_ids` にあることを確かめる。(2) 1 つの取引で `job_queue.finish(…, seconds=<台が伝えた秒数>)` を呼ぶ。台帳の `settle` は、この関数の中だけで行う（K6-2）。GPU の工程の次へ進めること、取り消された仕事の台を空けることは、`job_queue.finish` が行う。(3) `dispatch(store, settings, spawner, [解析の番号])` を呼ぶ。
   - 同じ試行がもう確定しているか、`payload.gpu_result_dir` がその試行を指していれば、記録を変えずに (3) だけを行い、`{"accepted": true}`（確定した直後に API が止まっても、次の工程が 10 分待たないように）。
   - `error` が `worker_interrupted` か `storage_unavailable` の時は、失敗として確定しない（後のほうは、回数を数えず、`waiting = "storage"` を付ける。[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。実際の秒数で `settle` し、`lease_until` を過去にして `job_queue.expire` を呼ぶ。240 秒を待たずに、期限切れと同じ決まり（合計 2 回まで）で待ち行列へ戻る。

@@ -95,6 +95,8 @@ Verify browser Origin/cookie behavior, cross-session read denial for every artif
 
 Workspaces of the PC edition and of a laboratory's own server expire 24 hours after explicit actions, unless [manual retention](#explicit-manual-workspace-retention) is chosen; that section also covers the web service. Automatic polling/preview reads do not extend retention. Expiry and DELETE block reads immediately. Active work is protected from physical deletion until its process tree stops; cleanup then removes inputs, arrays, masks, figures, exports and attempt directories. A deletion that is interrupted (a file in use, the PC switched off) starts again at the next cleanup. What a request that was already under way writes after the deletion is removed within about two minutes. Files are not included in ordinary PoC backups.
 
+The Web service keeps exports and packages for a paper for a shorter time than their workspace: they can be saved for 14 days after they were made, and their objects are deleted a day later. They can be made again at any time. A browser takes a ZIP from the object storage itself. The API gives the address after the same checks as for every other file; whoever has it can read that one file, and nothing else, for 15 minutes. The address and the name under which the browser saves the file hold numbers and fixed words only, never the name of a laboratory, a file or a condition.
+
 Workspace expiry also invalidates the parent's heartbeat, the independent child
 watchdog and final result publication. An active task cannot extend its lifetime
 by renewing a lease after the workspace deadline. The supervisor stops and reaps
