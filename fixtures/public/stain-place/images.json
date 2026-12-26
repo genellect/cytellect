@@ -1,0 +1,1345 @@
+{
+ "version": "1.0.0",
+ "about": "The public images on which the place of a stain (in the nucleus, or in the cell around it) and the ring around a nucleus were decided. The split was fixed before any value of a ring was looked at: rules and numbers were chosen on the part \"develop\"; the part \"last\" was measured once, when nothing was changed any more.",
+ "split": {
+  "seed": "20261226",
+  "rule": "Experiments of a class are ordered by sha256(seed + ' ' + id): the first half, rounded up, is for choosing. The atlas images are drawn with Python's random.Random(20261226) from the genes of a class: the first half of every class is for choosing. The E-cadherin study is split by staining, the reporter series by the number of the field.",
+  "classes": {
+   "nucleus": [
+    "F01",
+    "F02",
+    "F09",
+    "F14"
+   ],
+   "stains of both places": [
+    "F18",
+    "F19"
+   ],
+   "around": [
+    "F07",
+    "F08",
+    "F20"
+   ],
+   "moves": [
+    "F03",
+    "F10",
+    "F12"
+   ]
+  }
+ },
+ "places": "nucleus; around: membrane, cytoplasm, fibres; both: in the nucleus and around it, either answer tells the cells apart; moves: between the two, by treatment. They say where the target of the antibody, dye or fusion protein is known to be; for the atlas its experts said it for the very cell line.",
+ "sets": [
+  {
+   "id": "F13",
+   "study": "Zenodo 7950222",
+   "licence": "CC BY 4.0",
+   "stains": {
+    "E-cadherin (Alexa 488)": "around",
+    "vimentin (TRITC)": "around"
+   },
+   "truth": "The study counted the cells with E-cadherin and all cells in every image (ECad_Image_ID_quantification.csv).",
+   "develop": [
+    "20230407_1.nd2",
+    "20230407_11.nd2",
+    "20230407_12.nd2",
+    "20230407_13.nd2",
+    "20230407_14.nd2",
+    "20230407_15.nd2",
+    "20230407_16.nd2",
+    "20230407_17.nd2",
+    "20230407_2.nd2",
+    "20230407_3.nd2",
+    "20230407_4.nd2",
+    "20230407_5.nd2",
+    "20230407_7.nd2",
+    "20230407_8.nd2",
+    "20230407_9.nd2",
+    "20230413_1.nd2",
+    "20230413_10.nd2",
+    "20230413_11.nd2",
+    "20230413_12.nd2",
+    "20230413_13.nd2",
+    "20230413_14.nd2",
+    "20230413_15.nd2",
+    "20230413_16.nd2",
+    "20230413_17.nd2",
+    "20230413_19.nd2",
+    "20230413_2.nd2",
+    "20230413_20.nd2",
+    "20230413_21.nd2",
+    "20230413_22.nd2",
+    "20230413_23.nd2",
+    "20230413_24.nd2",
+    "20230413_25.nd2",
+    "20230413_26.nd2",
+    "20230413_27.nd2",
+    "20230413_28.nd2",
+    "20230413_29.nd2",
+    "20230413_3.nd2",
+    "20230413_30.nd2",
+    "20230413_31.nd2",
+    "20230413_32.nd2",
+    "20230413_33.nd2",
+    "20230413_34.nd2",
+    "20230413_35.nd2",
+    "20230413_36.nd2",
+    "20230413_37.nd2",
+    "20230413_38.nd2",
+    "20230413_39.nd2",
+    "20230413_4.nd2",
+    "20230413_40.nd2",
+    "20230413_41.nd2",
+    "20230413_42.nd2",
+    "20230413_43.nd2",
+    "20230413_44.nd2",
+    "20230413_45.nd2",
+    "20230413_46.nd2",
+    "20230413_5.nd2",
+    "20230413_6.nd2",
+    "20230413_7.nd2",
+    "20230413_8.nd2",
+    "20230413_9.nd2"
+   ],
+   "last": [
+    "20230502_1.nd2",
+    "20230502_10.nd2",
+    "20230502_11.nd2",
+    "20230502_12.nd2",
+    "20230502_13.nd2",
+    "20230502_14.nd2",
+    "20230502_15.nd2",
+    "20230502_16.nd2",
+    "20230502_17.nd2",
+    "20230502_18.nd2",
+    "20230502_19.nd2",
+    "20230502_2.nd2",
+    "20230502_20.nd2",
+    "20230502_21.nd2",
+    "20230502_22.nd2",
+    "20230502_23.nd2",
+    "20230502_24.nd2",
+    "20230502_25.nd2",
+    "20230502_26.nd2",
+    "20230502_27.nd2",
+    "20230502_28.nd2",
+    "20230502_29.nd2",
+    "20230502_3.nd2",
+    "20230502_30.nd2",
+    "20230502_4.nd2",
+    "20230502_5.nd2",
+    "20230502_6.nd2",
+    "20230502_7.nd2",
+    "20230502_8.nd2",
+    "20230502_9.nd2"
+   ]
+  },
+  {
+   "id": "S-BIAD478",
+   "study": "BioImage Archive S-BIAD478",
+   "licence": "none named in the record",
+   "stains": {
+    "ERK kinase translocation reporter": "moves"
+   },
+   "truth": "An inhibitor at 0, 0.5 and 8 µM (wells B1, B2, B6) for 0, 20 and 40 minutes.",
+   "develop": "fields 1, 3, 5, 7, 9 of every well",
+   "last": "fields 2, 4, 6, 8"
+  },
+  {
+   "id": "BBBC013",
+   "study": "BBBC013v1, the wells of fixtures/public/bbbc013",
+   "licence": "CC BY 3.0",
+   "stains": {
+    "FKHR-EGFP": "moves"
+   },
+   "develop": [
+    "A01",
+    "A06",
+    "A12"
+   ],
+   "last": []
+  },
+  {
+   "id": "S-BIAD2275",
+   "study": "BioImage Archive S-BIAD2275",
+   "licence": "CC0",
+   "stains": {
+    "ERK kinase translocation reporter": "moves"
+   },
+   "truth": "The study's own brightness of every nucleus and of a ring of 4 pixels around it.",
+   "develop": [],
+   "last": "frames of Main15Rep, stage position 2"
+  },
+  {
+   "id": "yardsticks",
+   "study": "fixtures/public/flow/experiments.json",
+   "licence": "as listed there",
+   "develop": {
+    "F09": {
+     "NPM1": "nucleus",
+     "FBL": "nucleus",
+     "5-EU": "nucleus"
+    },
+    "F14": {
+     "c-Fos": "nucleus"
+    },
+    "F18": {
+     "cPARP": "nucleus",
+     "TUBB3": "around"
+    },
+    "F07": {
+     "CD8": "around",
+     "GLUT1": "around"
+    },
+    "F20": {
+     "EBOV NP": "around",
+     "epithelial marker": "around"
+    },
+    "F10": {
+     "YAP": "moves"
+    },
+    "F12": {
+     "NFkB": "moves"
+    }
+   },
+   "last": {
+    "F01": {
+     "EdU": "nucleus"
+    },
+    "F02": {
+     "γH2AX": "nucleus"
+    },
+    "F19": {
+     "Prox1": "nucleus",
+     "VE-cadherin": "around",
+     "F-actin": "around",
+     "claudin-5": "around"
+    },
+    "F08": {
+     "laminin": "around"
+    },
+    "F03": {
+     "p65": "moves"
+    }
+   }
+  },
+  {
+   "id": "variety",
+   "study": "fixtures/public/variety/catalog.json",
+   "licence": "as listed there",
+   "develop": [],
+   "last": {
+    "Z02": {
+     "γH2AX": "nucleus",
+     "Cyclin B": "moves"
+    },
+    "I02": {
+     "plasma membrane marker": "around",
+     "VSVG": "around"
+    },
+    "I04": {
+     "p65": "moves"
+    },
+    "I05": {
+     "EU": "nucleus",
+     "PCNA": "nucleus",
+     "all protein (SE)": "both"
+    },
+    "I06": {
+     "mitochondria": "around",
+     "actin, Golgi, membrane": "around",
+     "ER": "around",
+     "RNA": "both"
+    },
+    "I07": {
+     "βIII tubulin": "around"
+    },
+    "I09": {
+     "phalloidin": "around"
+    },
+    "A13": {
+     "EdU": "nucleus"
+    },
+    "B02": {
+     "phalloidin": "around"
+    },
+    "B06": {
+     "ConA (ER)": "around",
+     "SYTO 14 (RNA)": "both",
+     "WGA and phalloidin": "around",
+     "MitoTracker": "around"
+    },
+    "Z05": {
+     "Iba1": "around"
+    },
+    "Z06": {
+     "phalloidin": "around",
+     "Siglec-F": "around"
+    },
+    "X1": {
+     "cJUN": "nucleus",
+     "p19": "nucleus",
+     "S100": "both"
+    },
+    "A01": {
+     "SRSF7-GFP": "nucleus"
+    },
+    "R01": {
+     "phalloidin": "around"
+    }
+   }
+  },
+  {
+   "id": "atlas",
+   "study": "Human Protein Atlas, proteinatlas.org, subcellular section",
+   "licence": "CC BY 4.0",
+   "stains": {
+    "green": "the protein of the entry",
+    "red (microtubules)": "around"
+   },
+   "truth": "The location that the atlas gives for the protein in this cell line; only antibodies with the reliability Enhanced or Supported.",
+   "images": [
+    {
+     "id": "hpa-nucleus-01",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "ANKRD1",
+     "ensembl": "ENSG00000148677",
+     "antibody": "HPA038736",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoli fibrillar center",
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/38736/862_C4_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-02",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "TRIM28",
+     "ensembl": "ENSG00000130726",
+     "antibody": "CAB010066",
+     "cell_line": "MCF-7",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/10066/962_F1_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-03",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "ZC3H13",
+     "ensembl": "ENSG00000123200",
+     "antibody": "HPA039340",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/47806/799_A2_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-04",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "MECOM",
+     "ensembl": "ENSG00000085276",
+     "antibody": "HPA046537",
+     "cell_line": "HEK293",
+     "locations": [
+      "Nuclear speckles"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/46537/806_A11_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-05",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "ZFPM2",
+     "ensembl": "ENSG00000169946",
+     "antibody": "HPA004094",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/4094/27_E12_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-06",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "AKIRIN2",
+     "ensembl": "ENSG00000135334",
+     "antibody": "HPA064239",
+     "cell_line": "Hep-G2",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/64239/1418_F6_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-07",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "KHDC4",
+     "ensembl": "ENSG00000132680",
+     "antibody": "HPA008796",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/8796/42_E5_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-08",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "QRICH1",
+     "ensembl": "ENSG00000198218",
+     "antibody": "HPA037677",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/37677/441_A2_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-09",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "DUSP26",
+     "ensembl": "ENSG00000133878",
+     "antibody": "HPA018221",
+     "cell_line": "SH-SY5Y",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/18221/1430_E8_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-10",
+     "part": "develop",
+     "place": "nucleus",
+     "gene": "SPHK2",
+     "ensembl": "ENSG00000063176",
+     "antibody": "HPA049062",
+     "cell_line": "HEK293",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/49062/732_A7_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-11",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "NCAPD3",
+     "ensembl": "ENSG00000151503",
+     "antibody": "HPA040286",
+     "cell_line": "HEK293",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/40286/1564_C7_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-12",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "METTL1",
+     "ensembl": "ENSG00000037897",
+     "antibody": "HPA020914",
+     "cell_line": "U-251MG",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/20914/177_D8_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-13",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "SF3B6",
+     "ensembl": "ENSG00000115128",
+     "antibody": "HPA034829",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/34829/471_A1_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-14",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "CCND2",
+     "ensembl": "ENSG00000118971",
+     "antibody": "HPA049138",
+     "cell_line": "CACO-2",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/49138/823_F3_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-15",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "HTATSF1",
+     "ensembl": "ENSG00000102241",
+     "antibody": "HPA000504",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/504/54_C5_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-16",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "TAF4B",
+     "ensembl": "ENSG00000141384",
+     "antibody": "HPA028937",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801,
+     "url": "https://images.proteinatlas.org/28937/271_D4_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-17",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "ZNF672",
+     "ensembl": "ENSG00000171161",
+     "antibody": "HPA055779",
+     "cell_line": "A-431",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/55779/886_B11_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-18",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "GTF3C6",
+     "ensembl": "ENSG00000155115",
+     "antibody": "HPA056179",
+     "cell_line": "HEK293",
+     "locations": [
+      "Nuclear bodies"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/61345/1153_H9_3_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-19",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "MGMT",
+     "ensembl": "ENSG00000170430",
+     "antibody": "CAB002786",
+     "cell_line": "CACO-2",
+     "locations": [
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/32135/1027_C7_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-nucleus-20",
+     "part": "last",
+     "place": "nucleus",
+     "gene": "CNOT7",
+     "ensembl": "ENSG00000198791",
+     "antibody": "HPA069543",
+     "cell_line": "A-549",
+     "locations": [
+      "Nuclear bodies"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/69543/1304_A12_4_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-01",
+     "part": "develop",
+     "place": "around",
+     "gene": "MADD",
+     "ensembl": "ENSG00000110514",
+     "antibody": "HPA038568",
+     "cell_line": "A-431",
+     "locations": [
+      "Cytosol",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/38568/475_G7_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-02",
+     "part": "develop",
+     "place": "around",
+     "gene": "CAVIN1",
+     "ensembl": "ENSG00000177469",
+     "antibody": "HPA049838",
+     "cell_line": "U-251MG",
+     "locations": [
+      "Plasma membrane",
+      "Vesicles"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/49838/751_B9_4_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-03",
+     "part": "develop",
+     "place": "around",
+     "gene": "ADAM10",
+     "ensembl": "ENSG00000137845",
+     "antibody": "CAB001709",
+     "cell_line": "A-431",
+     "locations": [
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/1709/210_C7_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-04",
+     "part": "develop",
+     "place": "around",
+     "gene": "APC",
+     "ensembl": "ENSG00000134982",
+     "antibody": "HPA013349",
+     "cell_line": "Rh30",
+     "locations": [
+      "Golgi apparatus",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/13362/1401_C6_4_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-05",
+     "part": "develop",
+     "place": "around",
+     "gene": "FGD5",
+     "ensembl": "ENSG00000154783",
+     "antibody": "HPA014436",
+     "cell_line": "HUVEC/TERT2",
+     "locations": [
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801145,
+     "url": "https://images.proteinatlas.org/14436/1878_D7_33_cr5bb22f6440d15_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-06",
+     "part": "develop",
+     "place": "around",
+     "gene": "SPPL3",
+     "ensembl": "ENSG00000157837",
+     "antibody": "HPA004194",
+     "cell_line": "A-431",
+     "locations": [
+      "Plasma membrane",
+      "Vesicles"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/4194/8_B10_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-07",
+     "part": "develop",
+     "place": "around",
+     "gene": "NMUR2",
+     "ensembl": "ENSG00000132911",
+     "antibody": "HPA027800",
+     "cell_line": "EFO-21",
+     "locations": [
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/27800/1830_G5_63_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-08",
+     "part": "develop",
+     "place": "around",
+     "gene": "RND1",
+     "ensembl": "ENSG00000172602",
+     "antibody": "HPA077800",
+     "cell_line": "A-549",
+     "locations": [
+      "Actin filaments",
+      "Plasma membrane",
+      "Vesicles"
+     ],
+     "pixel_um": 0.0801145,
+     "url": "https://images.proteinatlas.org/77800/1719_D8_3_cr5804b3bc19320_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-09",
+     "part": "last",
+     "place": "around",
+     "gene": "FCAR",
+     "ensembl": "ENSG00000186431",
+     "antibody": "HPA014050",
+     "cell_line": "A-431",
+     "locations": [
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/14050/119_D5_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-10",
+     "part": "last",
+     "place": "around",
+     "gene": "YES1",
+     "ensembl": "ENSG00000176105",
+     "antibody": "CAB004370",
+     "cell_line": "A-431",
+     "locations": [
+      "Cytosol",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801,
+     "url": "https://images.proteinatlas.org/26480/240_A11_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-11",
+     "part": "last",
+     "place": "around",
+     "gene": "CGN",
+     "ensembl": "ENSG00000143375",
+     "antibody": "CAB017193",
+     "cell_line": "A-431",
+     "locations": [
+      "Cell Junctions",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801,
+     "url": "https://images.proteinatlas.org/27586/290_H7_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-12",
+     "part": "last",
+     "place": "around",
+     "gene": "IFITM5",
+     "ensembl": "ENSG00000206013",
+     "antibody": "HPA039258",
+     "cell_line": "PC-3",
+     "locations": [
+      "Cytosol",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/39258/2060_F4_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-13",
+     "part": "last",
+     "place": "around",
+     "gene": "GPR148",
+     "ensembl": "ENSG00000173302",
+     "antibody": "HPA046655",
+     "cell_line": "CACO-2",
+     "locations": [
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/46655/1965_E11_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-14",
+     "part": "last",
+     "place": "around",
+     "gene": "CCR4",
+     "ensembl": "ENSG00000183813",
+     "antibody": "HPA031613",
+     "cell_line": "HEL",
+     "locations": [
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801145,
+     "url": "https://images.proteinatlas.org/31613/1825_D1_1_cr5abb7cedde5d2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-15",
+     "part": "last",
+     "place": "around",
+     "gene": "SVIL",
+     "ensembl": "ENSG00000197321",
+     "antibody": "CAB010878",
+     "cell_line": "A-431",
+     "locations": [
+      "Actin filaments",
+      "Cytosol",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/20138/369_D7_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-membrane-16",
+     "part": "last",
+     "place": "around",
+     "gene": "HSPB1",
+     "ensembl": "ENSG00000106211",
+     "antibody": "HPA000497",
+     "cell_line": "A-431",
+     "locations": [
+      "Cytosol",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/47330/946_C10_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-01",
+     "part": "develop",
+     "place": "around",
+     "gene": "NDUFAB1",
+     "ensembl": "ENSG00000004779",
+     "antibody": "HPA054364",
+     "cell_line": "A-431",
+     "locations": [
+      "Mitochondria"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/54364/885_B1_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-02",
+     "part": "develop",
+     "place": "around",
+     "gene": "TEX264",
+     "ensembl": "ENSG00000164081",
+     "antibody": "CAB005002",
+     "cell_line": "A-549",
+     "locations": [
+      "Endoplasmic reticulum"
+     ],
+     "pixel_um": 0.0801145,
+     "url": "https://images.proteinatlas.org/73223/1872_B5_12_cr5b7e77f9ce540_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-03",
+     "part": "develop",
+     "place": "around",
+     "gene": "TYR",
+     "ensembl": "ENSG00000077498",
+     "antibody": "CAB000079",
+     "cell_line": "SK-MEL-30",
+     "locations": [
+      "Vesicles"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/43241/1291_D5_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-04",
+     "part": "develop",
+     "place": "around",
+     "gene": "GSPT2",
+     "ensembl": "ENSG00000189369",
+     "antibody": "HPA044769",
+     "cell_line": "PC-3",
+     "locations": [
+      "Cytosol"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/44769/979_E11_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-05",
+     "part": "develop",
+     "place": "around",
+     "gene": "GNL1",
+     "ensembl": "ENSG00000204590",
+     "antibody": "CAB033575",
+     "cell_line": "HEK293",
+     "locations": [
+      "Vesicles"
+     ],
+     "pixel_um": 0.0802579,
+     "url": "https://images.proteinatlas.org/50455/866_C4_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-06",
+     "part": "develop",
+     "place": "around",
+     "gene": "DPP3",
+     "ensembl": "ENSG00000254986",
+     "antibody": "HPA035780",
+     "cell_line": "U-251MG",
+     "locations": [
+      "Cytosol"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/35780/605_F6_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-07",
+     "part": "develop",
+     "place": "around",
+     "gene": "SLC16A13",
+     "ensembl": "ENSG00000174327",
+     "antibody": "HPA065245",
+     "cell_line": "A-549",
+     "locations": [
+      "Cytosol"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/65245/1873_A10_4_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-08",
+     "part": "develop",
+     "place": "around",
+     "gene": "AGXT",
+     "ensembl": "ENSG00000172482",
+     "antibody": "HPA035370",
+     "cell_line": "Hep-G2",
+     "locations": [
+      "Vesicles"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/35371/1334_D1_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-09",
+     "part": "develop",
+     "place": "around",
+     "gene": "ARFGEF2",
+     "ensembl": "ENSG00000124198",
+     "antibody": "HPA026078",
+     "cell_line": "A-431",
+     "locations": [
+      "Golgi apparatus"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/26382/638_H10_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-10",
+     "part": "develop",
+     "place": "around",
+     "gene": "RMND5B",
+     "ensembl": "ENSG00000145916",
+     "antibody": "HPA047778",
+     "cell_line": "U2OS",
+     "locations": [
+      "Cytosol"
+     ],
+     "pixel_um": 0.0707008,
+     "url": "https://images.proteinatlas.org/80871/2278_H6_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-11",
+     "part": "develop",
+     "place": "around",
+     "gene": "PIM3",
+     "ensembl": "ENSG00000198355",
+     "antibody": "HPA068758",
+     "cell_line": "HEK293",
+     "locations": [
+      "Cytosol"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/68758/1288_A11_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-12",
+     "part": "develop",
+     "place": "around",
+     "gene": "BCAP31",
+     "ensembl": "ENSG00000185825",
+     "antibody": "HPA003906",
+     "cell_line": "A-431",
+     "locations": [
+      "Endoplasmic reticulum"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/3906/24_G11_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-13",
+     "part": "last",
+     "place": "around",
+     "gene": "TMEM126B",
+     "ensembl": "ENSG00000171204",
+     "antibody": "HPA014480",
+     "cell_line": "A-431",
+     "locations": [
+      "Mitochondria"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/14480/602_G1_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-14",
+     "part": "last",
+     "place": "around",
+     "gene": "TMF1",
+     "ensembl": "ENSG00000144747",
+     "antibody": "HPA008729",
+     "cell_line": "A-431",
+     "locations": [
+      "Golgi apparatus"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/8729/42_G10_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-15",
+     "part": "last",
+     "place": "around",
+     "gene": "TFAM",
+     "ensembl": "ENSG00000108064",
+     "antibody": "HPA040648",
+     "cell_line": "A-431",
+     "locations": [
+      "Mitochondria"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/40648/472_C9_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-16",
+     "part": "last",
+     "place": "around",
+     "gene": "L2HGDH",
+     "ensembl": "ENSG00000087299",
+     "antibody": "HPA065409",
+     "cell_line": "CACO-2",
+     "locations": [
+      "Mitochondria"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/65409/1254_E7_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-17",
+     "part": "last",
+     "place": "around",
+     "gene": "BCL2L11",
+     "ensembl": "ENSG00000153094",
+     "antibody": "CAB026332",
+     "cell_line": "U2OS",
+     "locations": [
+      "Mitochondria"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/79899/1987_A9_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-18",
+     "part": "last",
+     "place": "around",
+     "gene": "CCHCR1",
+     "ensembl": "ENSG00000204536",
+     "antibody": "HPA054167",
+     "cell_line": "A-431",
+     "locations": [
+      "Cytosol"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/54167/862_F11_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-19",
+     "part": "last",
+     "place": "around",
+     "gene": "DGAT2",
+     "ensembl": "ENSG00000062282",
+     "antibody": "HPA013351",
+     "cell_line": "A-431",
+     "locations": [
+      "Lipid droplets"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/13351/172_B5_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-20",
+     "part": "last",
+     "place": "around",
+     "gene": "RAB20",
+     "ensembl": "ENSG00000139832",
+     "antibody": "HPA002882",
+     "cell_line": "CACO-2",
+     "locations": [
+      "Vesicles"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/2882/1965_B11_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-21",
+     "part": "last",
+     "place": "around",
+     "gene": "AGPAT5",
+     "ensembl": "ENSG00000155189",
+     "antibody": "HPA010644",
+     "cell_line": "HEL",
+     "locations": [
+      "Mitochondria"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/11646/1847_B6_62_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-22",
+     "part": "last",
+     "place": "around",
+     "gene": "ZFYVE9",
+     "ensembl": "ENSG00000157077",
+     "antibody": "CAB017702",
+     "cell_line": "Rh30",
+     "locations": [
+      "Cytosol",
+      "Vesicles"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/65852/1587_E8_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-23",
+     "part": "last",
+     "place": "around",
+     "gene": "ARHGAP30",
+     "ensembl": "ENSG00000186517",
+     "antibody": "HPA036300",
+     "cell_line": "A-431",
+     "locations": [
+      "Vesicles"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/36300/434_H9_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-cytoplasm-24",
+     "part": "last",
+     "place": "around",
+     "gene": "FH",
+     "ensembl": "ENSG00000091483",
+     "antibody": "CAB017785",
+     "cell_line": "U-251MG",
+     "locations": [
+      "Mitochondria"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/17785/627_C9_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-01",
+     "part": "develop",
+     "place": "both",
+     "gene": "RPL10A",
+     "ensembl": "ENSG00000198755",
+     "antibody": "HPA053803",
+     "cell_line": "MCF-7",
+     "locations": [
+      "Cytosol",
+      "Endoplasmic reticulum",
+      "Nucleoli"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/53803/868_B1_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-02",
+     "part": "develop",
+     "place": "both",
+     "gene": "SPATS2L",
+     "ensembl": "ENSG00000196141",
+     "antibody": "HPA055427",
+     "cell_line": "CACO-2",
+     "locations": [
+      "Cytosol",
+      "Nucleoli",
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/55427/1027_H2_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-03",
+     "part": "develop",
+     "place": "both",
+     "gene": "SNX10",
+     "ensembl": "ENSG00000086300",
+     "antibody": "HPA015605",
+     "cell_line": "A-431",
+     "locations": [
+      "Microtubules",
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/64782/1227_B11_3_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-04",
+     "part": "develop",
+     "place": "both",
+     "gene": "CMIP",
+     "ensembl": "ENSG00000153815",
+     "antibody": "HPA054424",
+     "cell_line": "A-549",
+     "locations": [
+      "Cytosol",
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/54424/984_H1_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-05",
+     "part": "develop",
+     "place": "both",
+     "gene": "SMAD1",
+     "ensembl": "ENSG00000170365",
+     "antibody": "CAB005389",
+     "cell_line": "MCF-7",
+     "locations": [
+      "Cytosol",
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/5389/963_E12_3_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-06",
+     "part": "develop",
+     "place": "both",
+     "gene": "RPL13",
+     "ensembl": "ENSG00000167526",
+     "antibody": "HPA051702",
+     "cell_line": "MCF-7",
+     "locations": [
+      "Cytosol",
+      "Endoplasmic reticulum",
+      "Nucleoli"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/51702/767_C9_3_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-07",
+     "part": "last",
+     "place": "both",
+     "gene": "RPS6KA6",
+     "ensembl": "ENSG00000072133",
+     "antibody": "HPA002852",
+     "cell_line": "PC-3",
+     "locations": [
+      "Mitochondria",
+      "Nucleoli",
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/2852/1034_G8_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-08",
+     "part": "last",
+     "place": "both",
+     "gene": "SIX5",
+     "ensembl": "ENSG00000177045",
+     "antibody": "HPA042068",
+     "cell_line": "SiHa",
+     "locations": [
+      "Golgi apparatus",
+      "Nucleoplasm",
+      "Vesicles"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/42068/1179_A8_2_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-09",
+     "part": "last",
+     "place": "both",
+     "gene": "ZBTB33",
+     "ensembl": "ENSG00000177485",
+     "antibody": "HPA000755",
+     "cell_line": "A-431",
+     "locations": [
+      "Cytosol",
+      "Nucleoplasm",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.083,
+     "url": "https://images.proteinatlas.org/755/54_D8_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-10",
+     "part": "last",
+     "place": "both",
+     "gene": "HIF3A",
+     "ensembl": "ENSG00000124440",
+     "antibody": "HPA041141",
+     "cell_line": "CACO-2",
+     "locations": [
+      "Cytosol",
+      "Nucleoplasm",
+      "Plasma membrane"
+     ],
+     "pixel_um": 0.0801145,
+     "url": "https://images.proteinatlas.org/41141/1722_B7_7_cr57f7ab93c70f6_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-11",
+     "part": "last",
+     "place": "both",
+     "gene": "ATXN7",
+     "ensembl": "ENSG00000163635",
+     "antibody": "HPA034989",
+     "cell_line": "A-431",
+     "locations": [
+      "Cytosol",
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801276,
+     "url": "https://images.proteinatlas.org/34989/373_C10_1_blue_red_green.jpg"
+    },
+    {
+     "id": "hpa-both-12",
+     "part": "last",
+     "place": "both",
+     "gene": "ORAI2",
+     "ensembl": "ENSG00000160991",
+     "antibody": "HPA065937",
+     "cell_line": "A-549",
+     "locations": [
+      "Mitochondria",
+      "Nucleoplasm"
+     ],
+     "pixel_um": 0.0801145,
+     "url": "https://images.proteinatlas.org/65937/1718_B6_8_cr57f63cc3c3fc5_blue_red_green.jpg"
+    }
+   ]
+  }
+ ]
+}
