@@ -1,4 +1,4 @@
-"""Optional full-suite collection receipt; no diagnostics or parameter values. Watches every test's transactions."""
+"""Optional full-suite collection receipt; no diagnostics or parameter values. Watches every test's transactions and results."""
 
 import functools
 import hashlib
@@ -99,6 +99,33 @@ def _watch_transactions():
     sys.addaudithook(files)
 
 
+# The Web service keeps of a result only the files that it knows, and a job of it fails with a file that it does not know
+# (cytellect_api/cloud/outputs.py). A PC keeps the whole folder, so whoever adds a file would not hear of that before a job fails
+# there: every result that a test publishes on a PC is looked at as the Web service would.
+def _watch_results():
+    from cytellect_api.cloud import outputs
+    from cytellect_api.files import LocalFiles
+
+    publish = LocalFiles.publish_run
+
+    @functools.wraps(publish)
+    def call(self, job, output):
+        place = publish(self, job, output)
+        try:
+            outputs.kept_files(job["kind"], job.get("stage"), output)
+        except Exception as refused:  # Reported after the test, as the finds above.
+            known = outputs.KINDS.get(job.get("kind"))
+            names = [path.relative_to(output).as_posix() for path in output.rglob("*") if path.is_symlink() or not path.is_dir()]
+            unknown = sorted(name for name in names if known and not re.fullmatch(f"{known.kept}|{known.left_out}", name))
+            _results.append(" ".join([str(job.get("kind")), type(refused).__name__, str(refused), *unknown]))
+        return place
+
+    LocalFiles.publish_run = call
+
+
+_results: list[str] = []
+
+
 # Where CYTELLECT_TEST_DATABASE_URL is set, the tests run on PostgreSQL (postgres_store.py), without those marked `sqlite_only`
 # and these modules, which are of the PC version or the public demo as a whole. They are skipped and not deselected: the same
 # command then splits the suite into the same shards.
@@ -121,10 +148,13 @@ else:
 
 
 def _report_finds():
-    finds = sorted(set(_finds))
+    finds, results = sorted(set(_finds)), sorted(set(_results))
     _finds.clear()
+    _results.clear()
     if finds:
         pytest.fail("In an open transaction (docs/architecture.md, Database access): " + "; ".join(finds), pytrace=False)
+    if results:
+        pytest.fail("A result that the Web service refuses (cytellect_api/cloud/outputs.py): " + "; ".join(results), pytrace=False)
 
 
 @pytest.fixture(autouse=True)
@@ -186,6 +216,7 @@ def pytest_configure(config):
     if postgres_store:
         postgres_store.install()
     _watch_transactions()
+    _watch_results()
     if config.getoption("shard"):
         _shard(config.getoption("shard"))
     if config.getoption("scientific_collection"):

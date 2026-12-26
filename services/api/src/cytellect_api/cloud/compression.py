@@ -86,6 +86,13 @@ def pack(source: Path, target: Path) -> dict[str, int | str]:
         raise
 
 
+def unpacked(source: Path) -> dict[str, int | str]:
+    """The same record of a file that is kept as it is."""
+    with source.open("rb") as file:
+        digest, length = hashlib.file_digest(file, "sha256").hexdigest(), file.tell()
+    return {"codec": "none", "sha256": digest, "bytes": length, "stored_bytes": length}
+
+
 def _parts(pieces: Iterable[bytes], length: int) -> Iterator[bytes]:
     """The blocks of a packed file that is said to have `length` bytes."""
     rest, kept = iter(pieces), bytearray()
