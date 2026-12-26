@@ -322,9 +322,10 @@ def test_the_statement_is_read_once_for_a_request(tmp_path, monkeypatch):
 
 
 def test_the_layer_lies_around_all_that_ask_who_it_is(tmp_path):
-    """Inside the one that numbers the request, so that a line of the log about a statement would have the number."""
+    """Inside the one that numbers the request, so that a line of the log about a statement would have the number. Outside the one
+    that hands jobs over, which only sees requests of people who are known."""
     layers = [layer.cls.__name__ for layer in service(tmp_path).user_middleware]
-    assert layers == ["Numbered", "IdentityLayer", "BaseHTTPMiddleware", "UploadGuardMiddleware", "CORSMiddleware"]
+    assert layers == ["Numbered", "IdentityLayer", "HandsOver", "BaseHTTPMiddleware", "UploadGuardMiddleware", "CORSMiddleware"]
 
 
 # The laboratory

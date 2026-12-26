@@ -110,6 +110,16 @@ def is_cloud_database(address: str, environment: str) -> bool:
     return url.drivername == "postgresql+psycopg" and mode in ("require", "verify-ca", "verify-full")
 
 
+def is_ticket_key(value: str) -> bool:
+    from .cloud.tickets import key_of
+
+    try:
+        key_of(value)
+    except ValueError:
+        return False
+    return True
+
+
 def is_key_set(value: str) -> bool:
     """The public keys that the relay's statements of who asks are checked with."""
     from .cloud.identity import load_keys
@@ -137,6 +147,13 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     "CYTELLECT_WORKSPACE_RETENTION_MODE": lambda value, environment: value == ("manual" if environment == "production" else "ttl"),
     "CYTELLECT_CODE_REVISION": lambda value, _: re.fullmatch(r"[0-9a-f]{40}", value) is not None,
     "CYTELLECT_IDENTITY_KEYS": lambda value, _: is_key_set(value),
+    "CYTELLECT_TICKET_KEY": lambda value, _: is_ticket_key(value),
+}
+# The same of the settings that have a value (Settings) where nobody gives one: a misspelt one would leave every job waiting.
+CLOUD_OPTIONAL: dict[str, Callable[[str, str], bool]] = {
+    "CYTELLECT_DISPATCH_MODE": lambda value, _: value in ("push", "pull", "off"),
+    "CYTELLECT_CPU_CONTAINERS": lambda value, _: re.fullmatch(r"[1-9][0-9]{0,2}", value) is not None,
+    "CYTELLECT_GPU_CONTAINERS": lambda value, _: re.fullmatch(r"0|[1-9][0-9]{0,2}", value) is not None,
 }
 
 
@@ -154,7 +171,7 @@ def require_settings(required: dict[str, Callable[[str, str], bool]]) -> None:
 
 def check_cloud_settings() -> None:
     """Requires all that the Web service needs, in the environment that it runs in."""
-    required = CLOUD_REQUIRED
+    required = CLOUD_REQUIRED | {name: fits for name, fits in CLOUD_OPTIONAL.items() if os.environ.get(name)}
     if os.environ.get("CYTELLECT_ENVIRONMENT") == "staging":
         required = {**required, "CYTELLECT_RETENTION_SECONDS": lambda value, _: value == str(30 * 86400)}
     require_settings(required)
@@ -217,6 +234,12 @@ class Settings:
     environment: str = ""
     # The Git commit of this code, 40 characters, where whoever built it has named it.
     code_revision: str = ""
+    # Of the Web service: how its jobs reach the containers (cloud/dispatch.py), `push` (handed over one by one), `pull` (the
+    # containers fetch them) or `off`; how many containers run at once; and the key that signs their tickets (cloud/tickets.py).
+    dispatch_mode: str = "push"
+    cpu_containers: int = 9
+    gpu_containers: int = 4
+    ticket_key: str = field(default="", repr=False)
     # Of the Web service: the public keys, as a JSON Web Key Set, that say whether a statement of who asks is the relay's.
     identity_keys: str = ""
 
@@ -281,6 +304,10 @@ class Settings:
             runtime=runtime,
             environment=os.environ.get("CYTELLECT_ENVIRONMENT", ""),
             code_revision=os.environ.get("CYTELLECT_CODE_REVISION", ""),
+            dispatch_mode=os.environ.get("CYTELLECT_DISPATCH_MODE") or "push",
+            cpu_containers=int(os.environ.get("CYTELLECT_CPU_CONTAINERS") or 9),
+            gpu_containers=int(os.environ.get("CYTELLECT_GPU_CONTAINERS") or 4),
+            ticket_key=os.environ.get("CYTELLECT_TICKET_KEY", ""),
             identity_keys=os.environ.get("CYTELLECT_IDENTITY_KEYS", ""),
         )
 

@@ -25,10 +25,10 @@ from .channel_assignments import (
 )
 from .db import (
     DIRECT_JOBS_WAITING,
+    add_job,
     direct_jobs_waiting,
     field_snapshot,
     fields,
-    jobs,
     revisions,
     uid,
     workspaces,
@@ -38,17 +38,15 @@ from .outcomes import outcome_of
 from .planning import bind_revision_plan, inherit_plan_resolution
 
 
-def enqueue_region_job(conn, settings, wid, rid, run_step=None):
+def enqueue_region_job(conn, settings, wid, rid, run_step=None, config=None):
     """Queue an analysis job. A direct request is refused while ten other direct jobs wait (`direct_jobs_waiting`); a
     step of a workspace run is not refused and does not count (#317 A1): the cap would otherwise order a run by stage
     instead of by field, and refuse the researcher's own requests while a run is under way. `advance_workspace_runs`
-    bounds queued run steps per workspace and in all (RUN_STEPS_PER_WORKSPACE, RUN_STEPS_IN_ALL). `run_step` records
-    the step's position for the claim order."""
-    if run_step is None and direct_jobs_waiting(conn) >= DIRECT_JOBS_WAITING:
+    bounds the queued run steps (`run_step_limits`). `run_step` records the step's position for the claim order, `config` is
+    that of the revision."""
+    if run_step is None and direct_jobs_waiting(conn, wid) >= DIRECT_JOBS_WAITING:
         raise HTTPException(429, "queue_full")
-    jid = uid()
-    payload = {"run_step": run_step} if run_step is not None else {}
-    conn.execute(jobs.insert().values(id=jid, workspace_id=wid, revision_id=rid, kind="analysis", state="queued", payload=payload, created=time.time(), attempts=0))
+    jid = add_job(conn, settings, wid, rid, "analysis", {"run_step": run_step} if run_step is not None else {}, config)
     if settings.workspace_retention_mode == "ttl":
         conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time() + settings.retention_seconds))
     return jid
@@ -216,7 +214,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
         w = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
         if activate and parent is not None and w["active_revision"] != parent["id"]:
             raise HTTPException(409, "stale_revision")
-        jid = enqueue_region_job(conn, settings, wid, rid, run_step)
+        jid = enqueue_region_job(conn, settings, wid, rid, run_step, config)
         conn.execute(revisions.insert().values(id=rid, workspace_id=wid, parent_id=w["active_revision"],
                      config=config, state="queued", reviewed=False, created=time.time()))
         if activate:

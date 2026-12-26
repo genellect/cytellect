@@ -850,7 +850,7 @@ E. データを、バックアップからも消すように求められた
    read -rp "イメージ（…/cytellect-cloud-check@sha256:…）: " IMAGE
    gcloud run jobs deploy cytellect-check --region="$REGION" --image="$IMAGE" --service-account="$(account jobs)" --cpu=2 --memory=4Gi \
      --set-secrets=CYTELLECT_TEST_DATABASE_URL=cytellect-check:latest --set-env-vars=CYTELLECT_TEST_DATABASE_SCHEMA=transaction,CYTELLECT_TEST_STAGE=1 \
-     --task-timeout=1800 --max-retries=0 --args=pytest,-q,tests/test_concurrent_actions.py --execute-now --wait          # オーナーの許可が要る
+     --task-timeout=1800 --max-retries=0 --args=pytest,-q,tests/test_concurrent_actions.py,tests/test_cloud_job_queue.py --execute-now --wait          # オーナーの許可が要る
    NAME=$(gcloud run jobs executions list --job=cytellect-check --region="$REGION" --limit=1 --format='value(metadata.name)')
    job_output "$NAME"
    ```

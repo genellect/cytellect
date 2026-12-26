@@ -216,6 +216,6 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             rid = uid()
             conn.execute(revisions.insert().values(id=rid, workspace_id=wid, parent_id=live["active_revision"],
                          config=config, state="queued", reviewed=False, created=time.time()))
-            jid = queue(conn, wid, rid, "analysis", {})
+            jid = queue(conn, wid, rid, "analysis", {}, config)
             conn.execute(update(workspaces).where(workspaces.c.id == wid).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}

@@ -342,7 +342,7 @@ class Objects:                                            # boto3 は作る時�
 
 **仕様**
 1. 仕事：`kind = "originals-compress"`、`revision_id` は解析の番号、`payload = {"keys": {"<画像>": {"ch0.tif": "<incoming/ の key>"}}}`。1 件は、1 つの解析の画像 20 枚まで、元画像の `bytes` の合計で 400 MiB まで（1 枚で超える画像は、1 枚で 1 件にする）。`run_seconds` は 540。
-2. 作る：`tick` が、`dispatch` の前の取引で `enqueue_originals(conn, now) -> int` を呼ぶ。`codec` が `none` の画像があり、消されておらず、この種類の待ちと実行中の仕事がない解析ごとに 1 件、画像の並び順に作る。`service_flags` の `read_only` か `workers_on_cloudrun`（K21）が真の間と、`originals_compress` が偽の間は作らない。前の 24 時間に、同じ解析でこの種類が失敗していたら、1 枚ずつの仕事にする。24 時間に 3 回失敗した画像は飛ばし、次の画像へ進む（失敗は `event = "job_failed"` で分かる）。`tick` の答えに `"originals"`（作った数）を足す。
+2. 作る：`tick` が、`dispatch` の前の取引で `enqueue_originals(conn, now) -> int` を呼ぶ。仕事は `db.add_job` で作る（K6-1）。`codec` が `none` の画像があり、消されておらず、この種類の待ちと実行中の仕事がない解析ごとに 1 件、画像の並び順に作る。`service_flags` の `read_only` か `workers_on_cloudrun`（K21）が真の間と、`originals_compress` が偽の間は作らない。前の 24 時間に、同じ解析でこの種類が失敗していたら、1 枚ずつの仕事にする。24 時間に 3 回失敗した画像は飛ばし、次の画像へ進む（失敗は `event = "job_failed"` で分かる）。`tick` の答えに `"originals"`（作った数）を足す。
 3. 順番：`claim` は、待っているほかの仕事を渡し終えた後にだけ渡す。解析を止めるスイッチ（`accept_analysis`）では止めない。待つ仕事の上限（`direct_jobs_waiting`）、研究室の同時の数（W07）、待ちの通知（K20-2）には数えない。画面の仕事の窓口（`GET /v1/workspaces/{wid}/jobs` と、`/v1/jobs/{jid}` の下）からは見えず、番号で呼ばれても 404 を返す。
 4. 束（K12-1）：`payload.keys` の画像の `fields` の行と元画像だけ。`BundleStore` は、開く時に配列を作り直して記録したハッシュ値と比べるので、圧縮の前に、元画像から配列が戻ることも確かめられる。
 5. 台：`worker/cloud/originals.py` は、確かめた元画像を `<画像>/<名前>` に写すだけ。圧縮は、ほかの結果と同じ `pack`（K5-1）が行う。元画像の圧縮が、なし、LZW、Deflate、PackBits、LZMA、Zstandard のどれでもない時（JPEG など、読み取りの部品の版で画素が変わりうるもの）だけ、作り直した `channel-<id>.npy` も足す。残す一覧は `<画像>/` の下の `ch<番号>.tif`、`ome.tif`、`labels.tif`、`channel-<id>.npy`。
@@ -420,17 +420,17 @@ class Objects:                                            # boto3 は作る時�
 
 **いまの動き** 作業プロセスは DB と同じ計算機にあり、`Store.heartbeat` と `Store.finish` を直接呼ぶ。
 
-**変えるもの** 新規 `api/cloud/tickets.py`（K6-1 の `dispatch` も、渡す票をここで作る）、`api/cloud/worker_routes.py`（K7 の `install` が登録）、`worker/cloud/runner.py`、`tests/test_cloud_worker_routes.py`、`tests/test_cloud_runner.py`。変更 `worker/errors.py`（`RUN_ERRORS`）、`web/lib/cloud-messages.ts`（新しいコードの文）。
+**変えるもの** `api/cloud/tickets.py` の `read`（`make` は K6-1 が作った）、新規 `api/cloud/worker_routes.py`（K7 の `install` が登録）、`worker/cloud/runner.py`、`tests/test_cloud_worker_routes.py`、`tests/test_cloud_runner.py`。変更 `worker/errors.py`（`RUN_ERRORS`）、`web/lib/cloud-messages.ts`（新しいコードの文）。
 
 **仕様**
 - 票は[契約 §6.3](contracts.md)の形。中身に `use`（`start`、`session`、`claim`）を足し、窓口ごとに違う票だけを受け付ける。`tickets.make(key, claims)` と `tickets.read(key, text, *, use, environment, now)`。署名は `hmac.compare_digest` で比べ、形、署名、`use`、`env`、期限のどれが違っても `ticket_invalid` だけを返す。
 - 状態を変えるのは、K6-1 の `job_queue` の関数だけ。窓口は、`store.transaction()` を開いてそれを呼び、`now` には `store.now(conn)` を渡す。
-- `start`：依頼の `worker` に、台が 1 回の実行ごとに作る乱数 `nonce` を足す。(1) 1 つの取引で `job_queue.start(...)` を呼び、返った行があれば、`job_attempts.worker` に `image`、`version`、`cpu`、`gpu`、`nonce` を書く。返らなければ、同じ試行が動いていて `nonce` が同じ時だけ、同じ応答を返す（応答だけが失われた時のやり直し）。それ以外は 409。(2) 取引を閉じてから `job_bundle` を作り、ファイルごとの GET の住所を付ける。束を作れなければ、その失敗のコードで仕事を終わらせ、409 を返す。応答には[契約 §6.4](contracts.md)の項目のほかに `absent` を入れる。`files` の `channel-<id>.npy` は、保管していなければ入れない。
+- `start`：依頼の `worker` に、台が 1 回の実行ごとに作る乱数 `nonce` を足す。(1) 1 つの取引で `job_queue.start(...)` を呼び、返った行があれば、`job_attempts.worker` に `image`、`version`、`cpu`、`gpu`、`nonce` を書く。返らなければ、同じ試行が動いていて `nonce` が同じ時だけ、同じ応答を返す（応答だけが失われた時のやり直し）。それ以外は、`dispatch(store, settings, spawner)` を呼んでから 409（始まる前に取り消された仕事の台が空くため。[契約 §6.2](contracts.md#62-渡す順番と台数)）。`run_seconds` は、返った行の `stage` と `images` から、`job_queue.run_seconds` で出す。(2) 取引を閉じてから `job_bundle` を作り、ファイルごとの GET の住所を付ける。束を作れなければ、その失敗のコードで仕事を終わらせ、409 を返す。応答には[契約 §6.4](contracts.md)の項目のほかに `absent` を入れる。`files` の `channel-<id>.npy` は、保管していなければ入れない。
 - `heartbeat`：`job_queue.heartbeat(...)` が真なら `{"continue": true}`。偽でも、`lease` が同じで仕事が取り消されていれば `{"continue": false}`、ほかは 409。
 - `outputs`：取引の中で `declare()`（K5-2）を呼び、取引の外で、ファイルごとの PUT の住所を作って返す。住所に、`If-None-Match: *` と `Content-Type` を含める。`.zip` には `Content-Disposition: attachment; filename="cytellect.zip"` も含める（研究室や解析の名前を入れない）。
-- `finish`：(1) 取引の外で、`missing()` で確かめる。足りなければ `error` を `output_missing` に替える。`outcome` は、形（K2-1）と、画像の番号が版の `field_ids` にあることを確かめる。(2) 1 つの取引で `job_queue.finish(…, seconds=<台が伝えた秒数>)` を呼ぶ。台帳の `settle` は、この関数の中だけで行う（K6-2）。GPU の工程の次へ進めること、取り消された仕事の台を空けることは、`job_queue.finish` が行う。(3) `dispatch(store, settings, spawner, [解析の番号])` を呼ぶ。
+- `finish`：(1) 取引の外で、`missing()` で確かめる。足りなければ `error` を `output_missing` に替える。`outcome` は、形（K2-1）と、画像の番号が版の `field_ids` にあることを確かめる。(2) 1 つの取引で `job_queue.finish(…, seconds=<台が伝えた秒数>)` を呼ぶ。台帳の `settle` は、この関数の中だけで行う（K6-2）。GPU の工程の次へ進めること、取り消された仕事の台を空けることは、`job_queue.finish` が行う。(3) `dispatch(store, settings, spawner, [解析の番号])` を呼ぶ。`job_queue.finish` が `False` の時も呼ぶ（取り消された仕事の台が空く）。
   - 同じ試行がもう確定しているか、`payload.gpu_result_dir` がその試行を指していれば、記録を変えずに (3) だけを行い、`{"accepted": true}`（確定した直後に API が止まっても、次の工程が 10 分待たないように）。
-  - `error` が `worker_interrupted` か `storage_unavailable` の時は、失敗として確定しない（後のほうは、回数を数えず、`waiting = "storage"` を付ける。[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。実際の秒数で `settle` し、`lease_until` を過去にして `job_queue.expire` を呼ぶ。240 秒を待たずに、期限切れと同じ決まり（合計 2 回まで）で待ち行列へ戻る。
+  - `error` が `worker_interrupted` か `storage_unavailable` の時は、失敗として確定しない（後のほうは、回数を数えず、`waiting = "storage"` を付ける。[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。`job_queue.finish`（K6-1）が、240 秒を待たずに、期限切れと同じ決まり（合計 2 回まで）で待ち行列へ戻す。台帳は、実際の秒数で `settle` する。
 - 記録：`start` は `event = "job_started"`、`finish` は `job_finished` か `job_failed` を残す（`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`seconds`）。
 - `error` は、`ERROR_CODES`、`SAFE_ERRORS`、`worker/errors.py` に足す `RUN_ERRORS` にあるものだけを受け取り、ほかは `analysis_failed` に替える。`RUN_ERRORS` は、`job_time_limit`、`job_memory_limit`、`job_resource_monitor_failed`、`worker_process_failed`、`worker_process_start_failed`、`worker_process_stop_failed`、`worker_supervision_failed`、`worker_interrupted`、`job_cancelled`、`storage_unavailable`、`output_not_allowed`、`output_missing`、`compression_failed`。`outputs` が断る時は 422 `output_not_allowed` を返し、台は `finish(error="output_not_allowed")` で終える。台から来た文は、記録にも残さない。
 - 窓口の本文の上限は 8 MiB。応答の `rows` は、版の条件と採用の記録だけなので、100 枚の解析でも数 MB に収まる。
@@ -440,7 +440,7 @@ class Objects:                                            # boto3 は作る時�
 **手順** 票、4 つの窓口（`start`、`heartbeat`、`outputs`、`finish`）、`runner.py` の順。`claim` の窓口は K12-3 で足す。
 
 **試験**（CI）
-- `tests/test_cloud_worker_routes.py`：`test_the_same_request_twice_gives_one_result_and_one_ledger_row`（JB-01。4 つの窓口それぞれを 2 回ずつ）、`test_a_used_or_replaced_ticket_is_refused`、`test_a_changed_signature_environment_or_use_is_refused`、`test_an_undeclared_output_is_refused`、`test_a_missing_output_fails_the_job`、`test_an_interrupted_attempt_goes_back_to_the_queue_at_once`。
+- `tests/test_cloud_worker_routes.py`：`test_the_same_request_twice_gives_one_result_and_one_ledger_row`（JB-01。4 つの窓口それぞれを 2 回ずつ）、`test_a_used_or_replaced_ticket_is_refused`、`test_a_changed_signature_environment_or_use_is_refused`、`test_an_undeclared_output_is_refused`、`test_a_missing_output_fails_the_job`、`test_an_interrupted_attempt_goes_back_to_the_queue_at_once`、`test_the_place_of_a_cancelled_job_goes_to_the_next_one`（始まる前と、動いている間に取り消した時）。
 - `tests/test_cloud_runner.py`：`fake_s3` と手元の HTTP サーバーで、解析 4 種、統計、図、書き出し、論文用のまとめを、1 つの `runner` に続けて渡す。手元の試作では 8 件すべてが終わり、受け渡しに足した時間は、保管先が同じ計算機にある時で 1 件 0.2 秒以内だった。途中で応答を 1 回落としても、結果は 1 つ。
 
 **完了の条件** JB-01 に合格する。`runner` を動かすのに、保管先の鍵も DB の住所も要らない。
@@ -476,7 +476,7 @@ class Objects:                                            # boto3 は作る時�
 - 台が落ちた時：Modal は `retries=0` でも、同じ入力を何度でも届け直す。使い終わった票は `start` が断るので、計算は増えない。`@modal.enter` と `run` は、`runner` が起きない時も断られた時も例外を出さず、入力を普通に終える（例外にすると、Modal が台を起こし続ける）。始まらなかった仕事は、280 秒で待ち行列に戻る。5 回続いたら、失敗にせず、理由を付けて待たせる（[契約 §6.2](contracts.md#62-渡す順番と台数)）。
 - `api/cloud/spawner.py`：K6-1 の `Protocol` `Spawner` を実装する。`spawn(pool, ticket) -> call_id`、`wake(pool, n) -> None`。台に渡す `base` は、作る時に `CYTELLECT_APP_ORIGIN`（入口の住所）から取る。`ModalSpawner` は `modal.Cls.from_name("cytellect-analysis", …)` の `run.spawn(...)` と `pull.spawn(...)` を使い、`modal` は最初に渡す時に読み込む（約 2 秒かかる）。`LocalSpawner` は同じ計算機で `runner` を動かし、試験と手元の確認に使う。
 - 渡し方：最初は `push`。検証環境で公開画像 54 枚を流し、台ごとに、1 件の `finish` から次の `start` までの時間と、`spawn` の失敗を数える。中央値が 1.0 秒以内で、失敗が 1% 以下なら `push` のままにする。どちらかを超えたら `pull` にする。
-- `pull`：`wake(pool, n)` が、15 分で切れる `claim` の票で、クラスのメソッド `pull(ticket, base)` を `n` 回渡す。台は、`claim` と、その仕事の実行をくり返す。`claim` の窓口は、1 つの取引で `job_queue.claim(…, containers={その pool: 数}, limit=1)` と `job_queue.start` を行い、`start` と同じ応答を返す。同じ `nonce` で始めた仕事がまだ動いていれば、新しい仕事を取らずに、同じ応答を返す（応答だけが失われた時のやり直し）。仕事がなければ 204。台は、204 か、始めてから 600 秒を過ぎた所で終わる。`pull` にする時は、`timeout` を 1,200 秒に替える（最後に取った 540 秒の仕事が終わるように）。続けて取る台は `finish` に `"next": true` を付け、API はその時だけ、`dispatch` の代わりに `advance_workspace_runs` だけを呼ぶ（同じ仕事のために、もう 1 台を起こさない）。
+- `pull`：`wake(pool, n)` が、15 分で切れる `claim` の票で、クラスのメソッド `pull(ticket, base)` を `n` 回渡す。台は、`claim` と、その仕事の実行をくり返す。`claim` の窓口は、1 つの取引で `job_queue.claim(…, containers={その pool: 数}, limit=1)` と `job_queue.start` を行い、`start` と同じ応答を返す。印（`waiting`）の付いた仕事は `probe` が真の時だけ渡るので、定期処理が起こした台の `claim` には、それを伝える（票の中身に足す）。伝えないと、`pull` では、保管先につながった後も `storage` の仕事が試されない。同じ `nonce` で始めた仕事がまだ動いていれば、新しい仕事を取らずに、同じ応答を返す（応答だけが失われた時のやり直し）。仕事がなければ 204。台は、204 か、始めてから 600 秒を過ぎた所で終わる。`pull` にする時は、`timeout` を 1,200 秒に替える（最後に取った 540 秒の仕事が終わるように）。続けて取る台は `finish` に `"next": true` を付け、API はその時だけ、`dispatch` の代わりに `advance_workspace_runs` だけを呼ぶ（同じ仕事のために、もう 1 台を起こさない）。
 
 **手順** `cloud-worker` の段、`spawner.py`、`modal_analysis.py`、検証環境での測定、必要なら `claim` の順。
 
@@ -516,7 +516,7 @@ class Objects:                                            # boto3 は作る時�
 - 受け渡し：`gpu` の工程の `finish` に渡す `result_dir` が、`jobs.payload.gpu_result_dir` に残る。`main` の束は、その試行の `job_attempts.outputs` にある答えを足し、`replay` で動かす。台が落ちた時（`worker_interrupted`、期限切れ）は、`gpu` のまま合計 2 回まで。計算の時間切れは、監視の `job_time_limit` だけで扱い、1 回で失敗にする。時間切れの後は、答えを待っていたサーバーがまだ計算していることがあるので、台は次の入力の前にサーバーを起こし直す。
 - クラス `Gpu`：`gpu` と `max_containers` は、M1-2 が決めた値（決まるまでは `L40S` と 4）。K6-2 の単価も、同じ種類にする。`cpu=(2.0, 2.0)`、`memory=(8192, 10240)`。ほかは `Cpu` と同じ。1 回の上限は 180 秒。`@modal.enter` で、サーバーを起こし、`/health` が返ってから入力を受ける。
 - イメージは、`infra/modal_cellpose.py` の `IMAGE` と同じダイジェストから始め、`Image.dockerfile_commands(…, context_dir=<リポジトリ>)` で、`infra/Dockerfile.python` の `base` と同じ行（`uv` の導入、`COPY pyproject.toml uv.lock README.md LICENSE`、`packages/analysis`、`services`、`uv sync --frozen --no-dev --no-editable`）と、`engines/cellpose` の写し（`/opt/cytellect/engines/cellpose`。サーバーの側のものを上書きしない）を足す。組み立ては Modal の中だけで行い、重みの入った新しいイメージをどこにも置かない。`base` の行が変わったら、`tests/test_modal_analysis.py` が違いを見つける。
-- GPU の検出を外す時は、`CYTELLECT_GPU_CONTAINERS=0` だけでよい。API は、`gpu` の工程が要る新しい解析を 409 `gpu_detection_unavailable` で断り、`GET /v1/session` に `gpu_detection: false` を入れる。画面は、細胞の Cellpose を選べなくし、核小体を NCL で決める時の既定を、GPU を使わない `objects` に替える。保存した結果の表示、編集、測り直しは続けられる。`claim` は、`gpu` の工程で待っている仕事を `gpu_detection_unavailable` で失敗にする（版も `failed`）。`POST /v1/jobs/{jid}/retry` も、GPU の工程が要る解析を 409 `gpu_detection_unavailable` で断る。
+- GPU の検出を外す時は、`CYTELLECT_GPU_CONTAINERS=0` だけでよい。API は、`gpu` の工程が要る新しい解析（仕事を作る時に `job_queue.facts` が決める `pool` が `gpu`）を 409 `gpu_detection_unavailable` で断り、`GET /v1/session` に `gpu_detection: false` を入れる。画面は、細胞の Cellpose を選べなくし、核小体を NCL で決める時の既定を、GPU を使わない `objects` に替える。保存した結果の表示、編集、測り直しは続けられる。`claim` は、`gpu` の工程で待っている仕事を `gpu_detection_unavailable` で失敗にする（版も `failed`）。`POST /v1/jobs/{jid}/retry` も、GPU の工程が要る解析を 409 `gpu_detection_unavailable` で断る。
 
 **手順** 答えの 2 つの動き、束と残す一覧、クラス `Gpu`、外す設定の順。
 
@@ -675,7 +675,7 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 **変えるもの** 変更 `api/cloud/worker_routes.py`、`worker/cloud/runner.py`、`api/app.py`、`web/lib/workspace/api-adapter.ts`、`web/lib/workspace/comparison-adapter.ts`、`web/components/workspace/review/ConnectedResults.tsx`、`web/components/workspace/review/ConnectedCsvResults.tsx`。新規 `api/cloud/inline.py`、`web/lib/workspace/run-job.ts`、`tests/test_cloud_inline.py`。`infra/Dockerfile.python`（段 `cloud-api` に図の書体）、`infra/cloud/run/api.json`。
 
 **仕様**
-- 置き場所 `pool` に `api` を足す（決めるのは、K6-1 の `claim` の 2 番目の段）。`claim` は、待っている仕事の `pool` を、渡す前に毎回決め直す。`CYTELLECT_API_JOBS=0` に戻した時に、前に `api` と書いた仕事が `cpu` で渡るようにするため。`api` にする仕事：統計、数値の表、図、比較のために画像をまとめる解析（`config.cohort_sources` がある `analysis`）、元画像を含まない書き出しと、それを入れる論文用のまとめ。まとめる解析を入れないと、Modal が止まった時に、新しい比較を 1 つも作れない。`api` の仕事は、Modal の費用の台帳に書かない。
+- 置き場所 `pool` に `api` を足す。決めるのは、仕事を作る時の `job_queue.facts`（K6-1）。`CYTELLECT_API_JOBS=0` の時は、`claim` が、`api` の仕事を `cpu` の仕事として数えて渡す。0 に戻した時に、前に `api` と書いた仕事も進むようにするため（渡す時に、条件や `payload` を読んで決め直すことはしない）。`api` にする仕事：統計、数値の表、図、比較のために画像をまとめる解析（`config.cohort_sources` がある `analysis`）、元画像を含まない書き出しと、それを入れる論文用のまとめ。まとめる解析を入れないと、Modal が止まった時に、新しい比較を 1 つも作れない。`api` の仕事は、Modal の費用の台帳に書かない。
 - 元画像を含む書き出し、それを入れる論文用のまとめ、まとめてのダウンロードは `cpu` のまま。東京で作ると、元画像の大きさの分だけ、東京から外への通信に料金がかかるため。ただし、作られてから 10 分たっても始まらない時は、下の `run` が東京で動かす（Modal が止まった時の備え）。束のファイルの元の大きさの合計が 3 GiB を超える仕事は、この時も `cpu` で待つ。
 - `POST /v1/jobs/{jid}/run`（`cloud` だけ）：待っている `api` の仕事を、その依頼の中で動かす。Cloud Run は、依頼を受けている間しか計算を続けないため。
   - 新しい `job_queue.claim_one(conn, now, job_id)` が、その 1 件だけを `claim` と同じ値で `running` にする。`accept_analysis` と、研究室の同時の数（W07-1）も、`claim` と同じに確かめる。この窓口は、見るだけの間も、書き出しの種類なら受け付ける（K20-1）。続けて、K12-2 と同じ 4 つの処理（`start`、`heartbeat`、`outputs`、`finish`）を、HTTP を通さずに関数として呼ぶ。動かすのは、台と同じ `run_bundle`。終わったら 200 と仕事の状態。
@@ -687,7 +687,7 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 - `CYTELLECT_API_JOBS` の既定は 0 で、その時は `api` を使わず、すべて Modal で動く。
 - API のイメージには、図の日本語の書体がない（それまで API は図を描かないため、W20-1 は入れていない）。PC 版の Docker の段 `base` と同じ `fonts-noto-cjk` を足す。足りないと、図の日本語が、Modal の台で描いた図と違う字になる。
 
-**手順** `inline.py` と `run` の窓口、`pool` の決め方、`tick`、画面、検証環境でのメモリーの測定、`CYTELLECT_API_JOBS=2` の順。
+**手順** `inline.py` と `run` の窓口、`pool` の決め方（`facts` と `claim`）、`tick`、画面、検証環境でのメモリーの測定、`CYTELLECT_API_JOBS=2` の順。
 
 **試験**
 - `tests/test_cloud_inline.py`（CI）：`test_statistics_figures_and_exports_finish_without_modal`（RS-07 の CI の分。渡す側を、必ず失敗するものに替え、比較、図、書き出しまで終える。元画像を含む書き出しは、時刻を 10 分進めると終わる）、`test_ten_calls_run_a_job_once`、`test_a_third_job_is_told_to_wait`、`test_a_closed_screen_leaves_the_job_to_the_tick`、`test_too_much_memory_moves_the_job_once`、`test_turning_it_off_sends_waiting_jobs_to_the_workers`、`test_a_job_cut_by_the_tick_starts_first_the_next_time`。JB-10 と同じ比べ方で、Modal の台と同じ結果になる。

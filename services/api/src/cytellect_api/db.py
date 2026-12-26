@@ -173,6 +173,24 @@ jobs = Table(
     Column("attempts", Integer, default=0, nullable=False),
     Column("error", String),
     Column("result_dir", String),
+    # Of the Web service, empty on a PC (cloud/job_queue.py). Written when the job is made: whose it is, the containers it is for (`cpu`,
+    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), and its
+    # place in a workspace run.
+    Column("lab_id", String),
+    Column("pool", String),
+    Column("stage", String),
+    Column("images", Integer),
+    Column("run_created", Float),
+    Column("run_field", Integer),
+    Column("run_step", Integer),
+    # Written meanwhile: how often it was handed over since a container last started, when it last was, when its container started, the
+    # provider's number of the call, the version that ran, and why the job waits for more than its turn.
+    Column("dispatches", Integer),
+    Column("handed", Float),
+    Column("started", Float),
+    Column("call_id", String),
+    Column("version", String),
+    Column("waiting", String),
     Index("ix_jobs_state_created", "state", "created"),
 )
 attempts = Table(
@@ -239,6 +257,31 @@ result_discussions = Table(
     Column("lease_until", Float, nullable=False),
     Column("discussion", JSON),
     Index("uq_result_discussion_workspace_key", "workspace_id", "cache_key", unique=True),
+)
+# Of the Web service: what its containers cost, one row for each attempt of a stage.
+usage_ledger = Table(
+    "usage_ledger", meta,
+    Column("id", String, primary_key=True),
+    Column("month", String, nullable=False, index=True),
+    Column("lab_id", String),
+    Column("workspace_id", String),
+    Column("job_id", String),
+    Column("pool", String, nullable=False),
+    Column("state", String, nullable=False),
+    Column("seconds", Float),
+    Column("reserved_usd", Float),
+    Column("usd", Float),
+    Column("created", Float, nullable=False),
+    Column("settled", Float),
+)
+# Of the Web service: what it does otherwise than usual, such as taking no new analysis, and when something was last done.
+service_flags = Table(
+    "service_flags", meta,
+    Column("key", String, primary_key=True),
+    Column("value", JSON, nullable=False),
+    Column("reason", String),
+    Column("updated", Float, nullable=False),
+    Column("updated_by", String),
 )
 events = Table(
     "events",
@@ -377,14 +420,34 @@ def _opened(store: "Store", conn: Connection, *, writing: bool) -> Iterator[None
 
 DIRECT_JOBS_WAITING = 10
 """Queued and running jobs a direct request is refused behind (`queue_full`)."""
+# Makes the originals of a workspace smaller in the Web service, which starts it on its own: nobody waits for it or behind it.
+ORIGINALS_COMPRESS = "originals-compress"
 
 
-def direct_jobs_waiting(conn):
+def direct_jobs_waiting(conn, workspace_id=None):
     """The queued and running jobs a direct request waits behind. A step of a workspace run is not counted: the run
-    bounds its queued steps on its own (`workspace_runs.RUN_STEPS_PER_WORKSPACE`, `RUN_STEPS_IN_ALL`), and the claim
-    keeps a slot for direct requests, so a run never refuses a correction, a statistic or a figure (#317 A1)."""
-    live = conn.execute(select(jobs.c.payload).where(jobs.c.state.in_(["queued", "running"]))).all()
-    return sum(1 for (payload,) in live if run_step(payload) is None)
+    bounds its queued steps on its own (`workspace_runs.run_step_limits`), and the claim keeps a slot for direct requests, so
+    a run never refuses a correction, a statistic or a figure (#317 A1). Where the workspace is that of a laboratory (in the
+    Web service), only the jobs of this laboratory count: the work of one refuses nothing to another."""
+    live = jobs.c.state.in_(["queued", "running"])
+    lab = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar()
+    if lab is not None:
+        return conn.execute(select(func.count()).where(
+            live, jobs.c.lab_id == lab, jobs.c.run_created.is_(None), jobs.c.kind != ORIGINALS_COMPRESS)).scalar_one()
+    return sum(1 for (payload,) in conn.execute(select(jobs.c.payload).where(live)).all() if run_step(payload) is None)
+
+
+def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None):
+    """Makes a job: nothing else does. An analysis comes with the `config` of its revision. The Web service finds out here, once, what
+    its queue has to know of the job."""
+    job = {"id": uid(), "workspace_id": workspace_id, "revision_id": revision_id, "kind": kind, "state": "queued", "payload": payload,
+           "created": time.time(), "attempts": 0}
+    if settings.runtime == "cloud":
+        from .cloud.job_queue import facts
+
+        job |= facts(conn, workspace_id, kind, payload, config)
+    conn.execute(jobs.insert().values(**job))
+    return job["id"]
 
 
 def migrations():
@@ -754,50 +817,55 @@ class Store:
     def finish(self, job, result_dir=None, error=None, outcome=None):
         """Publish one attempt, once and only while its lease is live. `outcome` (outcomes.attempt_outcome) is kept with
         the revision of an analysis, together with its success and never without it."""
-        state = "failed" if error else "succeeded"
         with self.transaction() as c:
-            workspace = (
-                c.execute(select(workspaces).where(workspaces.c.id == job["workspace_id"])).mappings().first()
-            )
-            if not self.workspace_is_live(workspace):
-                return False
-            # Adoption and successful publication share this SQLite write lock.
-            # An already completed artifact stays immutable; only the running
-            # attempt is rejected when another tab changed its selected inputs.
-            if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
-                from .workspace_selection import selection_at
+            return self.finish_in(c, job, result_dir, error, outcome)
 
-                source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
-                adoption = source["config"].get("workspace_selection") if source else None
-                if adoption and selection_at(c, job["workspace_id"]) != adoption:
-                    state, error, result_dir = "failed", "workspace_selection_changed", None
-            result = c.execute(
-                update(jobs)
-                .where(
-                    jobs.c.id == job["id"],
-                    jobs.c.lease == job["lease"],
-                    jobs.c.state == "running",
-                    jobs.c.lease_until > self.now(c),
-                )
-                .values(state=state, result_dir=result_dir, error=error)
+    def finish_in(self, c, job, result_dir=None, error=None, outcome=None, now=None):
+        """finish() in a write transaction that is open, for a caller that writes more in it. `now` is the time its lease is
+        compared with, where the caller has read it."""
+        state = "failed" if error else "succeeded"
+        workspace = (
+            c.execute(select(workspaces).where(workspaces.c.id == job["workspace_id"])).mappings().first()
+        )
+        if not self.workspace_is_live(workspace):
+            return False
+        # Adoption and successful publication share this SQLite write lock.
+        # An already completed artifact stays immutable; only the running
+        # attempt is rejected when another tab changed its selected inputs.
+        if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
+            from .workspace_selection import selection_at
+
+            source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
+            adoption = source["config"].get("workspace_selection") if source else None
+            if adoption and selection_at(c, job["workspace_id"]) != adoption:
+                state, error, result_dir = "failed", "workspace_selection_changed", None
+        result = c.execute(
+            update(jobs)
+            .where(
+                jobs.c.id == job["id"],
+                jobs.c.lease == job["lease"],
+                jobs.c.state == "running",
+                jobs.c.lease_until > (self.now(c) if now is None else now),
             )
-            if result.rowcount != 1:
-                return False
-            if job["kind"] == "analysis":
-                c.execute(
-                    update(revisions)
-                    .where(revisions.c.id == job["revision_id"])
-                    .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
-                )
+            .values(state=state, result_dir=result_dir, error=error)
+        )
+        if result.rowcount != 1:
+            return False
+        if job["kind"] == "analysis":
             c.execute(
-                events.insert().values(
-                    id=uid(),
-                    kind="job_finished",
-                    created=time.time(),
-                    data={"kind": job["kind"], "state": state, "attempt": job["attempts"]},
-                )
+                update(revisions)
+                .where(revisions.c.id == job["revision_id"])
+                .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
             )
-            return True
+        c.execute(
+            events.insert().values(
+                id=uid(),
+                kind="job_finished",
+                created=time.time(),
+                data={"kind": job["kind"], "state": state, "attempt": job["attempts"]},
+            )
+        )
+        return True
 
     def safe_path(self, *parts):
         target = self.root.joinpath(*parts).resolve()

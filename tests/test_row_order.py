@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import sqlite3
+import time
 import zipfile
 from pathlib import Path
 
@@ -25,7 +26,9 @@ from cytellect_api.config import Settings
 from cytellect_api.db import (
     FIELD_SNAPSHOT,
     Store,
+    add_job,
     attempts,
+    direct_jobs_waiting,
     field_snapshot,
     fields,
     jobs,
@@ -37,12 +40,13 @@ from cytellect_api.db import (
     tables,
     uid,
     workspace_analysis_runs,
+    workspaces,
 )
 from cytellect_api.proposals import _source_stamp
 from cytellect_api.region_enqueue import enqueue_region
 from fastapi.testclient import TestClient
 from older_database import older_database
-from sqlalchemy import func, select, update
+from sqlalchemy import Float, Integer, String, func, select, update
 from test_api_optional_channels import metadata, tif_bytes
 from test_api_worker import HEADERS, authenticated
 from test_concurrent_actions import IMAGES, upload
@@ -51,8 +55,9 @@ from test_proposal_intent import answer
 from test_proposals import FakeResponse, configured
 
 ROOT = Path(__file__).resolve().parents[1]
-# The columns that only the Web service fills (cloud/files.py).
-WEB_SERVICE = (fields.c.storage, tables.c.storage, attempts.c.outputs, attempts.c.worker)
+# The columns that only the Web service fills (cloud/files.py, cloud/job_queue.py).
+WEB_SERVICE = (fields.c.storage, tables.c.storage, attempts.c.outputs, attempts.c.worker, *(jobs.c[name] for name in (
+    "lab_id", "pool", "stage", "images", "run_created", "run_field", "run_step", "dispatches", "handed", "started", "call_id", "version", "waiting")))
 SEED = ROOT / "apps/web/public/showcase/seed.zip"
 
 
@@ -148,7 +153,7 @@ def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
 
 # The migrations as they came into `main`, and from there to the computers of researchers. Only the end of this list changes. A
 # database whose number is behind another one is never asked for that one again: its tables would be missing for good.
-RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018"]
+RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018", "0019"]
 
 
 def test_a_new_migration_comes_after_all_that_were_released():
@@ -175,8 +180,8 @@ def test_the_tables_of_the_imports_get_the_places_of_their_files_once(tmp_path, 
 
 
 def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tmp_path):
-    """Where the files are (`storage`, `outputs`) and which container worked (`worker`). A copy with one column more would make
-    another analysis of the same images, and a saved answer of the AI would be asked for and charged again."""
+    """Where the files are (`storage`, `outputs`), which container worked (`worker`), and what the queue knows of a job. A copy with
+    one column more would make another analysis of the same images, and a saved answer of the AI would be asked for and charged again."""
     client, app, settings = authenticated(tmp_path)
     client.headers.update(HEADERS)
     store, wid = app.state.store, workspace(client)
@@ -203,7 +208,9 @@ def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tm
     assert [set(row) for row in before[2]] == [{"id", "workspace_id", "metadata", "row_count", "created"}]
     with store.transaction() as conn:
         for column in WEB_SERVICE:
-            conn.execute(update(column.table).values({column: {"ch0.tif": {"key": "labs/…", "codec": "none", "sha256": "0" * 64, "bytes": 1, "stored_bytes": 1}}}))
+            value = {String: "cpu", Integer: 1, Float: 1.0}.get(type(column.type), {
+                "ch0.tif": {"key": "labs/…", "codec": "none", "sha256": "0" * 64, "bytes": 1, "stored_bytes": 1}})
+            conn.execute(update(column.table).values({column: value}))
     assert answers() == before and _source_stamp(store, wid) == stamp
     assert json.dumps(analysed()) == json.dumps(first)
 
@@ -360,6 +367,25 @@ def as_read(row):
 
 
 @pytest.mark.sqlite_only
+def test_jobs_that_waited_during_an_update_are_done_in_the_order_they_had(tmp_path):
+    """On a PC the columns of the Web service stay empty in them, and nothing asks for these."""
+    current, settings = Store(tmp_path / "current"), Settings(tmp_path / "current")
+    with current.transaction() as conn:
+        conn.execute(workspaces.insert().values(id="w", owner="me", title="", created=1.0, expires=time.time() + 3600, bytes=0))
+        later, first = (add_job(conn, settings, "w", "r", "analysis", {"run_step": {"run": "run", "created": 1.0, "field": field, "step": 0}})
+                        for field in (1, 0))
+        direct = add_job(conn, settings, "w", "r", "statistics", {})
+    older_database(tmp_path / "before", "0018", rows_of=tmp_path / "current")
+    store, done = Store(tmp_path / "before"), []
+    with store.read() as conn:
+        assert direct_jobs_waiting(conn, "w") == 1
+    while job := store.claim():
+        done.append(job["id"])
+        assert store.finish(job, "a result")
+    assert done == [direct, first, later]
+
+
+@pytest.mark.sqlite_only
 def test_an_update_numbers_the_images_and_changes_nothing_that_was_saved(tmp_path):
     """The public demo's workspaces, saved by an earlier release from registered public images, as version 0015 left them."""
     with zipfile.ZipFile(SEED) as seed:
@@ -369,6 +395,8 @@ def test_an_update_numbers_the_images_and_changes_nothing_that_was_saved(tmp_pat
     store = Store(tmp_path)
     after = saved_rows(tmp_path / "cytellect.sqlite")
     assert before.pop("alembic_version") != after.pop("alembic_version") == [{"version_num": schema_head()}]
+    # Tables that came later are empty.
+    assert not any(after.pop(name) for name in set(after) - set(before))
     # To the byte, with JSON as it is written in the file.
     assert {name: [{column: row[column] for column in old} for old, row in zip(before[name], rows, strict=True)]
             for name, rows in after.items()} == before
