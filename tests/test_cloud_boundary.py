@@ -13,6 +13,7 @@ from cytellect_worker import main as worker
 ADDRESS = "postgresql+psycopg://cytellect:a-password@db.invalid/cytellect"
 
 START = """
+import os
 import sys
 from pathlib import Path
 
@@ -26,13 +27,19 @@ store = create_app(Settings(Path(sys.argv[1]))).state.store
 store.claim()
 store.rows(jobs)
 assert store.engine.dialect.name == "sqlite"
+
+# The command itself, up to where the server starts.
+import uvicorn
+uvicorn.run = lambda *_arguments, **_options: print("served")
+os.environ["CYTELLECT_DATA_DIR"], sys.argv[1:] = sys.argv[1], ["serve"]
+cytellect_api.cli.main()
 print(*(name for name in sys.modules if name == "cytellect_api.cloud" or name.startswith(("cytellect_api.cloud.", "psycopg"))))
 """
 
 
 def test_the_pc_version_does_not_load_the_web_services_code(tmp_path):
     ended = subprocess.run([sys.executable, "-c", START, str(tmp_path)], capture_output=True, text=True, encoding="utf-8")
-    assert (ended.returncode, ended.stdout.split()) == (0, []), ended.stdout + ended.stderr
+    assert (ended.returncode, ended.stdout.split()) == (0, ["served"]), ended.stdout + ended.stderr
 
 
 def test_the_address_of_the_database_is_read_from_the_environment_and_not_shown(tmp_path, monkeypatch):

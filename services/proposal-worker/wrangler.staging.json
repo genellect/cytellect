@@ -1,0 +1,38 @@
+{
+  "name": "cytellect-proposal-staging",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-09-25",
+  "compatibility_flags": ["enable_request_signal"],
+  "workers_dev": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cytellect-proposal-staging",
+      "database_id": "${RELAY_DATABASE_ID}",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "OPENAI_MODEL": "gpt-6.1-sol",
+    "MONTHLY_BUDGET_USD": "0",
+    "DEVICE_PROPOSAL_USD_MONTH": "0",
+    "DEVICE_HOURLY_REQUESTS": "0",
+    "DEVICE_MONTHLY_REQUESTS": "0",
+    "PRICE_INPUT_USD_PER_MTOK": "",
+    "PRICE_OUTPUT_USD_PER_MTOK": "",
+    "PRICE_CACHED_INPUT_USD_PER_MTOK": "",
+    "PRICE_CACHE_WRITE_USD_PER_MTOK": "",
+    "REASONING_EFFORT": "medium",
+    "LOW_EFFORT_EVALUATED": "false",
+    "MAX_OUTPUT_TOKENS": "8000",
+    "OWNER_EMAIL": "${RELAY_OWNER_EMAIL}",
+    "MAIL_FROM": "${RELAY_MAIL_FROM}",
+    "GPU_MONTHLY_SECONDS": "0",
+    "USER_GPU_SECONDS_MONTH": "3600",
+    "USER_PROPOSAL_USD_MONTH": "5",
+    "LEGACY_INVITATIONS": "true",
+    "WEB_ENVIRONMENT": "staging",
+    "WEB_APP_ORIGIN": "${APP_ORIGIN}"
+  },
+  "observability": {"enabled": false}
+}

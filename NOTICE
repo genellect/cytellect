@@ -15,3 +15,9 @@ attached to the same release as Cytellect-<version>-gpl-sources.zip. For the
 components listed in engines/fiji/source-exceptions.json, whose source could not be
 fetched or whose license could not be determined, only the upstream source location
 is given (owner decision of 2026-10-30; see docs/oss.md).
+The images of the Web service's API (cytellect-cloud-api, cytellect-cloud-check)
+contain unmodified official distributions of Debian, Python and Python packages,
+among them psycopg (LGPL-3.0); /app/THIRD_PARTY_NOTICES.txt in the image lists each
+component with its license and the place of the source of exactly its version, and
+the libraries inside the packages with the place of the source where their license
+asks for it.
