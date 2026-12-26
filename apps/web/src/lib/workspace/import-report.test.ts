@@ -4,10 +4,10 @@ import {importsReport, putAway, savedTold, saveTold} from "./import-report";
 import type {ImportItem, ImportView} from "./imports";
 
 type Row = ImportView["without_picture"][number];
-const row = (why: Row["why"], ...files: string[]): Row => ({why, reason: `理由 ${why}`, next: "次", files, needs: [], kept: false}), NOT_RECEIVED = "not_received" as const;
+const row = (why: Row["why"], ...files: string[]): Row => ({why, reason: `理由 ${why}`, next: "次", files, numbers: files.map((_, at) => at), needs: [], kept: false}), NOT_RECEIVED = "not_received" as const;
 const copy = (path: string, of: string, used = false): ImportView["aside"][number] => ({id: `a:${path}`, path, picture: null, why: "copy", reason: `「${of}」と同じ中身`, count: 1, of, used});
 function item(key: string, {fields = [], without = [], aside = [], state = "done", ...more}: Partial<Omit<ImportItem, "view">> & {fields?: string[]; without?: Row[]; aside?: ImportView["aside"]; state?: ImportView["state"]} = {}): ImportItem {
-  const view: ImportView = {id: `i-${key}`, client_import_id: key, created: 1, state, job_id: null, piece_bytes: 1, progress: {files: 12, bytes: 1, read: 5, fields: fields.length, now: null},
+  const view: ImportView = {id: `i-${key}`, client_import_id: key, version: 1, created: 1, state, job_id: null, piece_bytes: 1, progress: {files: 12, bytes: 1, read: 5, fields: fields.length, now: null},
     fields: fields.map(path => ({field_id: `f:${key}:${path}`, name: path, path, form: "f", replaces: []})), aside, without_picture: without, problem: null};
   return {key, stage: "done", view, error: "", failed: [], left: [], missing: [], holds: false, theirs: false, ...more};
 }
@@ -19,11 +19,11 @@ describe("the list of what gave no image", () => {
     expect(files(items)).toEqual([["day1", "cut_off", "3.tif"]]);expect(importsReport(items).count).toBe(1);
   });
   it("names a file that this page could not send once, with the reason that this page knows", () => {
-    const one = item("a", {fields: ["1.tif"], failed: [{path: "gone.tif", why: "unreadable"}, {path: "big.tif", why: "disk_full"}, {path: "odd.tif", why: "internal_error"}], without: [row(NOT_RECEIVED, "gone.tif", "big.tif", "odd.tif", "other.tif")]});
-    expect(importsReport([one]).lines.map(({why, files: own, help}) => [why, help, ...own])).toEqual([["unreadable", "choose", "gone.tif"], ["disk_full", "send", "big.tif"], ["internal_error", "send", "odd.tif"], ["not_received", "choose", "other.tif"]]);
+    const one = item("a", {fields: ["1.tif"], failed: [{path: "gone.tif", why: "unreadable", number: 0}, {path: "big.tif", why: "disk_full", number: 1}, {path: "odd.tif", why: "internal_error", number: 2}], without: [row(NOT_RECEIVED, "gone.tif", "big.tif", "odd.tif", "other.tif")]});
+    expect(importsReport([one]).lines.map(({why, files: own, help}) => [why, help, ...own])).toEqual([["unreadable", "folder", "gone.tif"], ["disk_full", "send", "big.tif"], ["internal_error", "send", "odd.tif"], ["not_received", "folder", "other.tif"]]);
     expect(importsReport([one]).count).toBe(4);
     // Two files that are called the same are two.
-    expect(files([item("a", {failed: [{path: "a.tif", why: "unreadable"}], without: [row(NOT_RECEIVED, "a.tif", "a.tif")]})])).toEqual([["a", "unreadable", "a.tif"], ["a", "not_received", "a.tif"]]);
+    expect(files([item("a", {failed: [{path: "a.tif", why: "unreadable", number: 0}], without: [row(NOT_RECEIVED, "a.tif", "a.tif")]})])).toEqual([["a", "unreadable", "a.tif"], ["a", "not_received", "a.tif"]]);
   });
   it("says what stopped, and what has not arrived only there", () => {
     const report = importsReport([item("w", {stage: "waiting", state: "receiving", missing: ["b.tif"], without: [row(NOT_RECEIVED, "b.tif")]}), item("c", {stage: "stopped", state: "cancelled", fields: ["1.tif"]}), item("e", {stage: "stopped", error: "api_unreachable", state: "receiving"}),
@@ -33,7 +33,16 @@ describe("the list of what gave no image", () => {
   });
   it("tells of files that are no images, and does not count them", () => {
     const report = importsReport([item("a", {fields: ["1.tif"], left: ["memo.docx"], without: [row("not_an_image", "notes.txt")]})]);
-    expect(report).toMatchObject({count: 0, lines: [], notSent: ["memo.docx"], noImages: ["notes.txt"]});
+    expect(report).toMatchObject({count: 0, lines: [], notSent: ["memo.docx"], noImages: [{key: "a", files: ["notes.txt"], numbers: [0]}]});
+  });
+  it("lets files be taken out that the service has, but none of which there is an image", () => {
+    const numbers = (own: ImportItem) => importsReport([own]).lines.map(line => [line.why, line.numbers]);
+    expect(numbers(item("a", {failed: [{path: "gone.tif", why: "unreadable", number: 1}], without: [{...row("cut_off", "3.tif", "4.tif"), numbers: [2, 7]}, {...row(NOT_RECEIVED, "gone.tif", "b.tif"), numbers: [1, 4]}, {...row("held", "5.tif"), kept: true}]}))).toEqual([["unreadable", [1]], ["cut_off", [2, 7]], ["not_received", [4]], ["held", []]]);
+    // (What a drop could not open is not there.)
+    expect(numbers(item("b", {failed: [{path: "lost.tif", why: "unreadable"}, {path: "gone.tif", why: "unreadable", number: 1}]}))).toEqual([["unreadable", []]]);
+  });
+  it("offers another copy of a file that is broken, and to read again what could not be opened just now", () => {
+    expect(importsReport([item("a", {without: [row("cut_off", "1"), row("damaged", "2"), row("empty", "3"), row("held", "4"), row("too_large", "5"), row("too_many_colours", "6")]})]).lines.map(({help}) => help)).toEqual(["file", "file", "file", "read", null, null]);
   });
   it("is short when the same images were chosen again", () => {
     const many = Array.from({length: 96}, (_, at) => copy(`${at}.tif`, `${at}`));
