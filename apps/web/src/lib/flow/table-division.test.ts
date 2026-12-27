@@ -6,7 +6,8 @@ import {readNames} from "./image-names";
 import {readTable} from "./table";
 import {takeAnswer} from "./table-answer";
 import {askedOf} from "./table-asked";
-import {alike, columnsSaid, dividedLike, divisionOf} from "./table-division";
+import {alike, dividedLike, divisionOf} from "./table-division";
+import {columnsSaid} from "./table-said";
 
 /** 24 images whose names say a run and a time; two genotypes, two rigs, mice that are numbered anew in both genotypes. */
 const IMAGES = Array.from({length: 24}, (_, at) => ({id: `i${at + 1}`, paths: [`rep${at % 4 + 1}/${["4h", "8h"][Math.floor(at / 4) % 2]}_img_${at + 1}.tif`]})), IDS = IMAGES.map(({id}) => id);
@@ -74,12 +75,12 @@ describe("whether two divisions are one", () => {
 describe("the columns in one line", () => {
   const said = (own: Experiment) => columnsSaid(own, dividedBy(own)!, IDS);
   it("names the column and its groups, and how many are counted", () => {
-    expect(said(byModel())).toBe("群：Genotype（WT、KO）、n：Mouse（合わせて 6）");
-    expect(said(byModel({second: ["c2"]}))).toBe("群：Genotype（WT、KO）、もう 1 つの違い：Rig、n：Mouse（合わせて 6）");
+    expect(said(byModel())).toBe("群：Genotype（WT、KO）、n：マウス（各群 3 匹）");
+    expect(said(byModel({second: ["c2"]}))).toBe("群：Genotype（WT、KO）、もう 1 つの違い：Rig、n：マウス（各群 3 匹、計 6 匹）");
     // The table repeats the numbers in both rigs; only the answer knows that these are other mice.
-    expect(said(byModel({second: ["c2"], unit: {...answer.unit, renewed_in: ["c1", "c2"]}}))).toContain("Mouse（合わせて 12）");
+    expect(said(byModel({second: ["c2"], unit: {...answer.unit, renewed_in: ["c1", "c2"]}}))).toContain("マウス（各群 3 匹）");
     expect(said(byModel({unit: {state: "not_in_table"}}))).toBe("群：Genotype（WT、KO）、n：分からない");
-    expect(said(byModel({condition: [place], unit: {state: "unknown"}}))).toMatch(/^群：名前の 4h・8h（4h、8h）、n：分からない$/);
+    expect(said(byModel({condition: [place], unit: {state: "unknown"}}))).toMatch(/^群：名前（4h、8h）、n：分からない$/);
   });
   it("counts groups that have no room", () => {
     const {now: many} = paste([["file", "Genotype"], ...IMAGES.map((_, at) => [`img_${at + 1}`, `g${"abcdef"[at % 6]}`])]);

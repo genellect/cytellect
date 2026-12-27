@@ -6,17 +6,21 @@ import type {ReadingStatus, Slot, TableReading} from "@/lib/flow/use-table-readi
 import flow from "./flow.module.css";
 import styles from "./table-ai.module.css";
 
-const BY: Record<Extract<Slot, {kind: "said"}>["by"], string> = {rules: "", ai: "AI が列の意味を読んだ。", same: "AI の読み方も同じ。", before: "前に直した列の使い方。"};
-/** The line about reading the table with AI: one place, whatever it says. */
-export function ReadingLine({reading, slot, sent, sentId, onSent}: {reading: TableReading; slot: Slot; sent: boolean; sentId: string; onSent: () => void}) {
-  const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), line = useRef<HTMLDivElement>(null);
-  // The button that was pressed goes: the keyboard stays on the line, which says what came of it.
-  const allow = () => {if (busy) return;setBusy(true);setFailed(false);void reading.allow(true).then(() => line.current?.focus()).catch(() => setFailed(true)).finally(() => setBusy(false));};
-  const text = slot.kind === "asks" ? TABLE_OFFER : slot.kind === "reading" ? "表の列の意味を読んでいる" : slot.kind === "said" ? `${BY[slot.by]}${slot.text}` : `${slot.by === "ai" ? "AI の読み方では" : "前に直した使い方では"}、${slot.text}`;
-  return <div className={styles.line} data-kind={slot.kind} ref={line} tabIndex={-1}>
-    <p role="status" title={slot.kind === "asks" ? undefined : text}>{text}{failed && <strong>記録できなかった。もう一度押す</strong>}</p>
-    {slot.kind === "asks" && <><button type="button" className={flow.button} aria-expanded={sent} aria-controls={sent ? sentId : undefined} onClick={onSent}>送るもの<span className={flow.arrow} aria-hidden="true"/></button><button type="button" className={flow.main} aria-disabled={busy || undefined} onClick={allow}>AI で読む</button></>}
-    {slot.kind === "other" && <button type="button" className={flow.button} onClick={() => {slot.take();line.current?.focus();}}>この分け方にする</button>}
+/** How the reading stands, for the first row of the note: `head` before by what the images are divided, `whole` in the place of all of it. */
+export function slotWords(slot: Slot | null): {head?: string; whole?: string} | null {
+  if (slot?.kind === "reading") return {whole: "AI が列の意味を読んでいる"};
+  if (slot?.kind === "other") return {whole: `${slot.by === "ai" ? "AI の読み方" : "前に直した使い方"}では、${slot.text}`};
+  if (slot?.kind !== "said" || slot.by === "rules") return null;
+  return {head: slot.by === "ai" ? "AI が表を読んで分けた" : slot.by === "same" ? "表から分けた（AI の読み方も同じ）" : "前に直した使い方で分けた"};
+}
+/** Asked once: what is sent, and the press that sends it. */
+export function Offer({reading, sent, sentId, onSent, onDone}: {reading: TableReading; sent: boolean; sentId: string; onSent: () => void; onDone: () => void}) {
+  const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  // The button that was pressed goes: the keyboard stays in the note, which says what came of it.
+  const allow = () => {if (busy) return;setBusy(true);setFailed(false);void reading.allow(true).then(onDone).catch(() => setFailed(true)).finally(() => setBusy(false));};
+  return <div className={styles.line}>
+    <p role="status">{TABLE_OFFER}{failed && <strong>記録できなかった。もう一度押す</strong>}</p>
+    <button type="button" className={flow.button} aria-expanded={sent} aria-controls={sent ? sentId : undefined} onClick={onSent}>送るもの<span className={flow.arrow} aria-hidden="true"/></button><button type="button" className={flow.main} aria-disabled={busy || undefined} onClick={allow}>AI で読む</button>
   </div>;
 }
 /** What is sent, in full. */

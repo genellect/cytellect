@@ -23,7 +23,7 @@ export const TABLE_LATER = "次に貼る表からは、押さずに読みます�
 
 export const PRIVACY_TABLE = {
   title: "貼った表の読み取り",
-  text: "「AI で読む」を押すと、その表と、次から貼る表の、見出し、値と枚数、題、画像とフォルダーの名前を、Cytellect サービスを経由して Anthropic の API に送り、列の意味を読みます。見出しが氏名、生年月日、連絡先、カルテ番号、担当者を示す列は、値を番号に替えます。測った値の列は、見出しと、最小、最大、種類の数だけを送ります。見出しのない列やメモに書かれた名前は、送ることがあります。AI の設定で止められます。",
+  text: "「AI で読む」を押すと、その表と、次から貼る表の、見出し、値と枚数、題、画像とフォルダーの名前を、Cytellect サービスを経由して Anthropic の API に送り、列の意味を読みます。見出しが氏名、生年月日、連絡先、カルテ番号、担当者を示す列は、値を番号に替えます。測った値の列は、見出しと、最小、最大、種類の数だけを送ります。前に貼った表の見出しと、列の使い方も送ります。見出しのない列やメモに書かれた名前は、送ることがあります。AI の設定で止められます。",
 } as const;
 /** What stays on the computer, as the policy says it: a table that was pasted is no longer among it. */
 export const privacyStays = (published: boolean) => `原画像、輪郭、${published ? "Cytellect が測った値の表" : "測定表"}と、PC 内のファイルの保存場所（フォルダーより上のパス）は PC に残ります。`;

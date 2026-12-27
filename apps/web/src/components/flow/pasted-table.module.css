@@ -1,31 +1,30 @@
 .box{display:flow-root;flex:none}
-.note{display:flex;align-items:center;gap:8px;min-width:0;min-height:40px;margin:6px 0 10px;padding:0 4px 0 12px;background:#f3f6fb;border:1px solid #d5deea;border-radius:10px;font-size:14px;color:#4a5565}
-.note p{flex:1 1 auto;display:flex;align-items:center;gap:14px;min-width:0;white-space:nowrap}
-.note strong{flex:none;color:#1c2330;font-weight:600}
-.note p span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.note{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0;margin:6px 0 10px;padding:8px 8px 8px 12px;background:#f3f6fb;border:1px solid #d5deea;border-radius:10px;font-size:14px;line-height:1.5;color:#4a5565}
+.note strong{color:#1c2330;font-weight:600}
 .note>button{flex:none;min-height:30px}
-.note[data-further]{flex-wrap:wrap;padding-top:4px;padding-bottom:6px;row-gap:2px}
-.note[data-further] p{flex:1 1 0;width:0}
-.mixed{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;flex:1 0 100%;min-width:0}
-/* All of them never take the place of the images: the list scrolls. */
-.mixed ul{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none;min-width:0;flex:1 0 100%;max-height:236px;overflow-y:auto}
-.mixed li{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0;flex:none}
-.note .mixed strong{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-weight:400}
+.first{flex:1 1 0;width:0;min-width:0;color:#1c2330;outline-offset:4px;border-radius:4px}
+/* At most three lines; the figure has the whole sentence, too. */
+.first>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;text-wrap:pretty}
+.note[data-steady] .first{min-height:42px;display:flex;align-items:center}
+.facts{display:flex;flex-direction:column;gap:4px;flex:1 0 100%;min-width:0}
+.facts p{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0}
+.facts strong,.mixed strong{font-weight:400;overflow-wrap:anywhere}
+.facts button:not(.some),.mixed button{min-height:28px;height:auto;padding:3px 10px;font-size:13px;white-space:normal;text-align:left;max-width:100%}
+.facts .two{gap:2px 18px}
 /* One line, however many there are: what does not fit is counted. */
-.behind{position:relative;flex:1 0 100%;min-width:0;overflow:hidden}
-.behind>button{max-width:100%}
-.names{display:inline-flex;gap:8px;min-width:0;white-space:nowrap}
-.names>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.names>span+span{flex:none}
+.facts .told{position:relative;flex-wrap:nowrap;gap:8px;white-space:nowrap;overflow:hidden}
+.told>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.told>span+span{flex:none}
 /* The gap before 「ほか N 件」 is a part of its width. */
-.ruler{position:absolute;top:0;left:0;visibility:hidden;white-space:nowrap;font-size:13px;pointer-events:none}
+.ruler{position:absolute;top:0;left:0;visibility:hidden;white-space:nowrap;pointer-events:none}
 .ruler>span{display:inline-block}
 .ruler>span:nth-child(2){padding-left:8px}
-.divides{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:center;min-width:0}
-.divides>span{display:inline-flex;align-items:center;gap:6px;min-width:0}
-.mixed button{min-height:28px;padding:0 10px;font-size:13px}
-.mixed button.other{border-color:transparent;background:none;color:#174ea6;padding:0 4px}
-.mixed button.other:hover{background:#e3e9f3}
+.mixed{display:flex;flex-direction:column;gap:8px;font-size:14px;color:#4a5565;min-width:0}
+/* All of them never take the place of the images: the list scrolls. */
+.mixed ul{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0;max-height:236px;overflow-y:auto}
+.mixed li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0;flex:none}
+.mixed strong{color:#1c2330}
+.divides{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0}
 .some{flex:none;font:inherit;border:0;background:none;padding:4px 2px;color:#174ea6;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .close{width:30px;border:0;border-radius:7px;background:none;color:#4a5565;font-size:19px;line-height:1;cursor:pointer}
 .close:hover{background:#e3e9f3;color:#1c2330}
@@ -45,4 +44,4 @@
 .here>div{display:flex;flex-direction:column;gap:6px;max-width:460px}
 .here textarea{font:inherit;font-size:14px;border:1.5px dashed #8fb0ea;border-radius:8px;padding:10px 12px;resize:none;background:#fafcff;color:#1c2330}
 .here [role=alert]{color:#a01818}
-@media (max-width:640px){.note p strong{flex:0 1 auto;white-space:normal}.mixed ul{max-height:none}.note{flex-wrap:wrap;padding:8px 6px 8px 12px}.note p{flex-wrap:wrap;white-space:normal;gap:4px 14px}.note>button,.mixed button,.columns select{min-height:44px}.note[data-further] p{flex-basis:100%;width:auto}.close{width:44px}}
+@media (max-width:640px){.first{flex:1 0 100%;width:auto}.note>button,.facts button,.mixed button,.columns select{min-height:44px}/* What comes with an answer stands behind the button that is there already, so that it does not move. */.take{order:1}.close{order:2;width:44px;margin-left:auto}.facts,.note>div{order:3}.mixed ul{max-height:none}}

@@ -6,6 +6,7 @@ import {EMPTY, gridOf, rename, type Experiment} from "./experiment";
 import {fromReading} from "./from-reading";
 import {readNames} from "./image-names";
 import {readTable, type Table} from "./table";
+import {columnsSaid} from "./table-said";
 
 const images = (paths: readonly string[]) => paths.map(path => ({id: path, paths: [path]}));
 const lines = (...rows: ReadonlyArray<readonly (string | number)[]>) => rows.map(row => row.join("\t")).join("\n");
@@ -66,38 +67,38 @@ describe("the experiment that a table tells", () => {
 /** An experiment as the names give it, and as the table divides it then. */
 const pasted = (text: string, paths: readonly string[], before = fromReading(reading(paths))) => divided(before, table(text, paths), knownBefore(before, reading(paths)));
 /** What the screen says of it. */
-const said = (own: Experiment, paths: readonly string[]) => {const made = dividedBy(own)!, {mixed, joined, lines, divides, ...rest} = saidOf(own, made, paths), [counts] = lines.filter(({kind}) => kind === "count");return {...rest, mixed: mixed.map(({text}) => text), joined: joined.map(({text}) => text), counts: counts ? `${counts.text}: ${counts.count!.as}` : null, divides: divides.map(({text}) => text)};};
+const said = (own: Experiment, paths: readonly string[]) => {const made = dividedBy(own)!, {mixed, joined, lines, divides, text, ...rest} = saidOf(own, made, paths), [counts] = lines.filter(({kind}) => kind === "count");return {...rest, text: `${text}。${columnsSaid(own, made, paths)}`, mixed: mixed.map(({text}) => text), joined: joined.map(({text}) => text), counts: counts ? `${counts.text}: ${counts.count!.as}` : null, divides: divides.map(({text}) => text)};};
 /** The number of images with nothing but their numbers beside each other. */
 const some = (count: number) => Array.from({length: count}, (_, at) => `scan_${String(at + 1).padStart(3, "0")}.nd2`);
 
 describe("the line about the table", () => {
   it("says what was found, and what found no partner", () => {
-    expect(said(divided(EMPTY, table(DOSES, NAMES)), NAMES)).toEqual({text: "表から分けた：6 枚すべて。群 3、実験回 2（群で共通）", grouped: true, origin: null, lost: [], torn: [], blank: [], mixed: [], joined: [], kind: "run", several: [], counts: null, divides: ["Treatment", "Dose (nM)"]});
-    expect(said(divided(EMPTY, table(DOSES.split("\n").slice(0, 5).join("\n"), NAMES)), NAMES)).toMatchObject({text: "表から分けた：6 枚のうち 4 枚。群 3、実験回 2（群で共通）", lost: NAMES.slice(4)});
-    expect(said(divided(EMPTY, table(lines(["Image", "Comment"], ...NAMES.map((name, at) => [name, at === 2 ? "blurry" : ""])), NAMES)), NAMES)).toMatchObject({text: "表を読んだ：6 枚すべて。群の列がない", grouped: false, mixed: ["blurry・なし"]});
+    expect(said(divided(EMPTY, table(DOSES, NAMES)), NAMES)).toEqual({text: "表から分けた。群：Treatment・Dose (nM)（DMSO、Paclitaxel 1 nM、Paclitaxel 10 nM）、n：Experiment（2 回）", grouped: true, origin: null, lost: [], torn: [], blank: [], mixed: [], joined: [], kind: "run", several: [], counts: null, divides: ["Treatment", "Dose (nM)"]});
+    expect(said(divided(EMPTY, table(DOSES.split("\n").slice(0, 5).join("\n"), NAMES)), NAMES)).toMatchObject({text: "表から分けた（6 枚のうち 4 枚）。群：Treatment・Dose (nM)（DMSO、Paclitaxel 1 nM、Paclitaxel 10 nM）、n：Experiment（各群 1〜2 回、計 2 回）", lost: NAMES.slice(4)});
+    expect(said(divided(EMPTY, table(lines(["Image", "Comment"], ...NAMES.map((name, at) => [name, at === 2 ? "blurry" : ""])), NAMES)), NAMES)).toMatchObject({text: "表を読んだ。群：なし、n：分からない", grouped: false, mixed: ["blurry・なし"]});
   });
   it("says where n comes from when the table does not", () => {
     const paths = ["20240304", "20240311"].flatMap(day => [1, 2, 3, 4].map(at => `${day}/s${day.at(-1)}${at}.tif`)), rows = paths.map((path, at) => [path.slice(9, -4), at % 2 ? "Drug" : "Control"]);
     const before = {...EMPTY, unit: "run" as const, units: ["20240304", "20240311"].map(day => ({id: day, label: day, read_from: {place: "folder" as const, text: day}})), fields: Object.fromEntries(paths.map(path => [path, {group_id: null, level_id: null, unit_id: path.slice(0, 8)}]))};
-    expect(said(pasted(lines(["Image", "Treatment"], ...rows), paths, before), paths)).toMatchObject({text: "表から分けた：8 枚すべて。群 2、実験回 2（フォルダの日付、群で共通）", origin: "フォルダの日付"});
+    expect(said(pasted(lines(["Image", "Treatment"], ...rows), paths, before), paths)).toMatchObject({text: "表から分けた。群：Treatment（Control、Drug）、n：フォルダの日付（2 回）", origin: "フォルダの日付"});
   });
   it("tells what one image has several times", () => {
     const all = ["B6-11", "BT-12", "BT-13"], text = lines(["ID", "Placenta layer", "Strain"], ...all.flatMap(name => ["decidua", "yolk sac"].map(layer => [name, layer, name.startsWith("B6") ? "B6" : "BTBR"]))), paths = all.flatMap(name => [`${name}_Dec.nd2`, `${name}_YS.nd2`]);
     // Which layer an image shows, the table cannot say; the names can.
-    expect(said(pasted(text, paths), paths)).toMatchObject({text: "表から分けた：6 枚すべて。群 2、個体 3", mixed: expect.arrayContaining(["Dec・YS"]), several: ["decidua・yolk sac"]});
+    expect(said(pasted(text, paths), paths)).toMatchObject({text: "表から分けた。群：Strain（B6、BTBR）、n：ID（各群 1〜2 個体）", mixed: expect.arrayContaining(["Dec・YS"]), several: ["decidua・yolk sac"]});
   });
   it("tells a column in which the images of one group differ, and counts samples with several images each", () => {
     const paths = some(16), text = lines(["Image", "Group", "Sample", "Antibody"], ...paths.map((name, at) => [name, at < 8 ? "WT" : "KO", `S${Math.floor(at / 4)}`, at % 2 ? "p53" : "p21"])), own = divided(EMPTY, table(text, paths));
-    expect(said(own, paths)).toMatchObject({text: "表から分けた：16 枚すべて。群 2、個体 4", mixed: ["p21・p53"], counts: null});
+    expect(said(own, paths)).toMatchObject({text: "表から分けた。群：Group（WT、KO）、n：Sample（各群 2 個体）", mixed: ["p21・p53"], counts: null});
     // One press divides by it.
     expect(shown(saidOf(own, dividedBy(own)!, paths).mixed[0].take!())).toMatchObject({groups: ["WT *", "KO"], levels: ["p21", "p53"]});
   });
   it("tells what one number of an animal unites when only the number says that it is one, and parts it with one press", () => {
     // The fish are counted from 1 under each set of probes: 3 or 6, nobody knows. Named (m101), they are 3.
     const paths = some(12), rows = (fish: (at: number) => string | number) => lines(["Image", "Stage", "Probes", "Fish"], ...paths.map((name, at) => [name, "24 h", at < 6 ? "cdx4" : "tbx6", fish(at % 3)])), own = divided(EMPTY, table(rows(at => at + 1), paths)), tell = said(own, paths);
-    expect(tell).toMatchObject({text: "表から分けた：12 枚すべて。群の列がない、個体 3", joined: ["cdx4・tbx6"]});
+    expect(tell).toMatchObject({text: "表から分けた。群：なし、n：魚（3 匹）", joined: ["cdx4・tbx6"]});
     const [{take}] = saidOf(own, dividedBy(own)!, paths).joined, parted = take();
-    expect(parted.units?.map(({label}) => label)).toEqual(["cdx4 Fish 1", "cdx4 Fish 2", "cdx4 Fish 3", "tbx6 Fish 1", "tbx6 Fish 2", "tbx6 Fish 3"]);expect(said(parted, paths)).toMatchObject({joined: [], text: "表から分けた：12 枚すべて。群の列がない、個体 6"});
+    expect(parted.units?.map(({label}) => label)).toEqual(["cdx4 Fish 1", "cdx4 Fish 2", "cdx4 Fish 3", "tbx6 Fish 1", "tbx6 Fish 2", "tbx6 Fish 3"]);expect(said(parted, paths)).toMatchObject({joined: [], text: "表から分けた。群：なし、n：魚（6 匹）"});
     expect(said(divided(EMPTY, table(rows(at => `m10${at + 1}`), paths)), paths)).toMatchObject({joined: []});
   });
 });

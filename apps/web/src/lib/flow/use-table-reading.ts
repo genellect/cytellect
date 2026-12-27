@@ -11,7 +11,8 @@ import {readNames} from "./image-names";
 import {readTable} from "./table";
 import {takeAnswer} from "./table-answer";
 import {askedOf, keyOf, type Asked} from "./table-asked";
-import {alike, columnsSaid, dividedLike, divisionOf} from "./table-division";
+import {alike, dividedLike, divisionOf} from "./table-division";
+import {columnsSaid} from "./table-said";
 import type {NamedImage} from "./table-key";
 
 type Schemas = components["schemas"];
@@ -178,13 +179,15 @@ export function useTableReading({workspace, experiment, images, ready, change, a
   useEffect(() => {if (opens) void reopen();}, [opens, workspace]);
 
   const other = useMemo(() => {const own = phase === "done" && found && !found.taken ? found.divide(experiment) : null;return own && !alike(own, experiment, ids) ? own : null;}, [phase, found, experiment, ids]);
+  // The table itself was taken back: nothing is open about it any more, and nothing waits.
+  const gone = useMemo(() => !made && !!pasted && alike(experiment, pasted.made.before, ids), [made, pasted, experiment, ids]);
   const slot = ((): Slot | null => {
-    if (!enabled || !pasted || phase === "none" || closed === pasted) return null;
+    if (!enabled || !pasted || phase === "none" || closed === pasted || gone) return null;
     if (phase === "asks" || phase === "reading") return {kind: phase};
     if (other) return {kind: "other", by: found!.by, text: columnsSaid(other, dividedBy(other)!, ids), take: () => {setFound({...found!, taken: true});change(other);}};
     return made ? {kind: "said", by: found && !found.taken ? found.by === "ai" ? "same" : "before" : made.by === "ai" ? "ai" : found?.by === "before" && made.by === "researcher" ? "before" : "rules", text: columnsSaid(experiment, made, ids)} : null;
   })();
-  return {status, slot, holds: fresh => hold === "wait" || hold === "figure" && !fresh, waits: hold !== null, allow, onTaken, close: () => setClosed(pasted)};
+  return {status, slot, holds: fresh => !gone && (hold === "wait" || hold === "figure" && !fresh), waits: !gone && hold !== null, allow, onTaken, close: () => setClosed(pasted)};
 }
 /** What was copied, for as long as the table is known. */
 const cellsOf = new WeakMap<Asked, Cells>();

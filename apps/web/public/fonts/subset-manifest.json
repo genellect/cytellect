@@ -321,6 +321,7 @@
     12459,
     12460,
     12461,
+    12462,
     12463,
     12464,
     12465,
@@ -852,6 +853,7 @@
     32905,
     32946,
     32972,
+    32986,
     32990,
     33021,
     33131,
@@ -1015,6 +1017,7 @@
     39443,
     39592,
     39640,
+    39770,
     40644,
     40658,
     40665,
@@ -1195,8 +1198,10 @@
     "apps/web/src/lib/flow/table-key.ts",
     "apps/web/src/lib/flow/table-mixed.ts",
     "apps/web/src/lib/flow/table-plate.ts",
+    "apps/web/src/lib/flow/table-said.ts",
     "apps/web/src/lib/flow/table-words.ts",
     "apps/web/src/lib/flow/table.ts",
+    "apps/web/src/lib/flow/unit-words.ts",
     "apps/web/src/lib/flow/use-actions.ts",
     "apps/web/src/lib/flow/use-live.ts",
     "apps/web/src/lib/flow/use-table-reading.ts",
@@ -1302,6 +1307,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "3fb0cc4ce85ab25336573d6c3f3fdcc0258418d55e5ef5797fb45f9bf6b117b4",
-  "output_sha256": "c180808cb6b566234b5413fcf0243b6897b89eb5938138abfcc70dbc24982816"
+  "sources_sha256": "ae3d06fbd727342d601496f086ea926512d37fe6c9ba13bdb17eeb3374cfe8c1",
+  "output_sha256": "8c89dc16c522179820b91f2868e708459edfdaf07e5bb6bbfa8be25b69cf0bbb"
 }

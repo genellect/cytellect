@@ -208,7 +208,7 @@ export const withUse = ({table, uses}: Pick<Divided, "table" | "uses">, column: 
 /** A difference as it is told. `joined`: what one number unites. `count`: a column that may say what n counts, where nothing does. */
 export interface Line {kind: "mixed" | "joined" | "count"; /** Its heading, or its values where it has none. */ name: string; text: string; /** Divides by it, or makes others of the animals or runs that it unites. */ take: (() => Experiment) | null; /** Makes it what n counts. */ count: {as: "animal" | "run"; take: () => Experiment} | null}
 export interface Said {
-  /** 「表から分けた：27 枚すべて。群 3、実験回 3（名前の日付）」 */
+  /** 「表から分けた」, 「表から分けた（9 枚のうち 8 枚）」; by what stands in `columnsSaid` (table-said.ts). */
   text: string;
   /** Whether an image has a group, from the table or from before. */
   grouped: boolean;
@@ -233,7 +233,7 @@ export interface Said {
   several: string[];
 }
 /** Where names were read: 「フォルダの日付」, 「名前の Rep1 など」. Null for those of the researcher. */
-function originOf(labels: readonly Label[]): string | null {
+export function originOf(labels: readonly Label[]): string | null {
   const own = labels.filter(({read_from}) => read_from), [first] = own;
   if (own.length < 0.5 * labels.length || !first) return null;
   const {place, text} = first.read_from!, days = own.every(({read_from}) => dayIn(read_from!.text) !== null || (read_from!.text.match(/\d{4,8}/g) ?? []).some(number => daysOf(number).length) || /(?:19|20)\d\d[-_. ]\d\d?[-_. ]\d\d?/.test(read_from!.text));
@@ -242,7 +242,7 @@ function originOf(labels: readonly Label[]): string | null {
 /** What the screen says of a table that was pasted: what it made of the images, and what stands together although the table or the names
  * tell it apart. `images`: those that are used. */
 export function saidOf(experiment: Experiment, made: Divided, images: readonly string[]): Said {
-  const {table, uses, division, told, read, also} = made, {fields} = experiment, cells = cellsOf(experiment, images), units = images.map(id => fields?.[id]?.unit_id ?? null), placed = images.filter((_, at) => cells[at] > 0), grouped = images.some(id => fields?.[id]?.group_id), found = [...table.found.keys()], at = new Map(found.map((id, index) => [id, index]));
+  const {table, uses, division, told, also} = made, {fields} = experiment, cells = cellsOf(experiment, images), units = images.map(id => fields?.[id]?.unit_id ?? null), placed = images.filter((_, at) => cells[at] > 0), grouped = images.some(id => fields?.[id]?.group_id), found = [...table.found.keys()], at = new Map(found.map((id, index) => [id, index]));
   const said = columnsOf(table), all = everyOf(table, uses, told, images, cells, units).filter(({from}) => !also.some(own => sameSource(own, from)) && !(made.unit && sameSource(made.unit.from, from)));
   /** The difference as what n counts, instead of what counted it before. */
   const counting = (from: Source, as: "animal" | "run") => () => dividedAnew(experiment, made, isWhole(from) ? {uses: withUse(made, from.column, as), unit: null} : {uses: uses.map((use, column) => use === "animal" || use === "run" ? table.columns[column].key ? "image" : "none" : use), unit: {from, as}});
@@ -254,15 +254,12 @@ export function saidOf(experiment: Experiment, made: Divided, images: readonly s
   });
   /** What divides the images now, each to be taken back. */
   const divides = [...uses.flatMap((use, column) => use === "group" || use === "second" ? [{text: columnName(table, column), take: () => dividedAnew(experiment, made, {uses: withUse(made, column, "none")})}] : []), ...also.map((from, at) => ({text: made.called[at], take: () => dividedAnew(experiment, made, {also: also.filter(own => own !== from)})}))];
-  const held = (labels: readonly Label[], id: "group_id" | "level_id" | "unit_id") => {const own = new Set(placed.map(image => fields?.[image]?.[id]));return labels.filter(label => own.has(label.id));}, groups = held(experiment.groups, "group_id"), levels = held(experiment.second?.levels ?? [], "level_id"), counted = held(experiment.units ?? [], "unit_id"), origin = division.units || !counted.length ? null : made.unit && "column" in made.unit.from ? columnName(table, made.unit.from.column) : originOf(counted);
+  const inUse = new Set(placed.map(image => fields?.[image]?.unit_id)), counted = (experiment.units ?? []).filter(({id}) => inUse.has(id)), origin = division.units || !counted.length ? null : made.unit && "column" in made.unit.from ? columnName(table, made.unit.from.column) : originOf(counted);
   const joined = joinedIn(experiment, made, images, cells, units, all).map(own => ({...own, take: () => dividedAnew(experiment, made, {apart: [...made.apart, own.from]})}));
-  // Run 1 of the one group and of the other are the same run; of animals it is one that both groups have.
-  const shared = counted.some(({id}) => new Set(cells.filter((cell, image) => cell > 0 && units[image] === id)).size > 1) ? "群で共通" : null;
-  const beside = (...own: (string | null)[]) => {const given = own.filter(Boolean);return given.length ? `（${given.join("、")}）` : "";}, byNames = !division.groups.length && groups.length > 0 && groups.every(({label}) => read.has(label)) ? "名前" : null;
-  const parts = [groups.length ? `群 ${groups.length}${beside(byNames)}` : "群の列がない", levels.length > 1 && `もう 1 つの違い ${levels.length}`, counted.length > 0 && `${experiment.unit === "animal" ? "個体" : "実験回"} ${counted.length}${beside(origin, shared)}`].filter(Boolean), number = grouped ? placed.length : images.filter(id => at.has(id)).length;
+  const number = grouped ? placed.length : images.filter(id => at.has(id)).length;
   const count = counted.length ? null : countsIn(made, found.map(() => null), all), lineOf = (kind: "mixed" | "joined") => (own: {name: string; text: string; take: Line["take"]; count?: Line["count"]}): Line => ({kind, name: own.name, text: own.text, take: own.take, count: own.count ?? null}), [one, ...others] = joined.filter(({from}) => !mixed.some(own => sameSource(own.from, from))).map(lineOf("joined"));
   const lines: Line[] = [...count ? [{kind: "count" as const, name: count.text, text: count.text, take: null, count: {as: count.as, take: counting(count.from, count.as)}}] : [], ...one ? [one] : [], ...mixed.map(lineOf("mixed")), ...others];
-  return {text: `${division.groups.length || division.units || also.length || made.unit ? "表から分けた" : "表を読んだ"}：${number === images.length ? `${images.length} 枚すべて` : `${images.length} 枚のうち ${number} 枚`}。${parts.join("、")}`, grouped, origin, divides, mixed, joined, lines, kind: experiment.unit === "animal" ? "animal" : "run", several: severalIn(table, said, uses),
+  return {text: `${division.groups.length || division.units || also.length || made.unit ? "表から分けた" : "表を読んだ"}${number === images.length ? "" : `（${images.length} 枚のうち ${number} 枚）`}`, grouped, origin, divides, mixed, joined, lines, kind: experiment.unit === "animal" ? "animal" : "run", several: severalIn(table, said, uses),
     lost: images.filter(id => !at.has(id)), torn: division.torn.filter(id => images.includes(id)), blank: division.groups.length ? images.filter(id => division.places.get(id)?.group === null && !division.torn.includes(id)) : []};
 }
 /** What differs among the images of one animal or run although nothing but its number says that it is one: the numbers are counted from 1

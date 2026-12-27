@@ -3,6 +3,7 @@ import {useMemo, useState} from "react";
 import type {AxisGroup, Live} from "@/lib/flow/figure";
 import type {Measure} from "@/lib/flow/measures";
 import {basisOf, wordsOf, type Line} from "@/lib/flow/words";
+import type {UnitWords} from "@/lib/flow/unit-words";
 import {errorCodeMessage} from "@/lib/api";
 import type {KeptFigure} from "@/lib/flow/save-figure";
 import {ComparisonFigure, SmallFigure} from "./ComparisonFigure";
@@ -33,6 +34,8 @@ interface Props {
   held: boolean;
   /** By which columns of the table the images are divided, and what n counts; null without a table. */
   by: string | null;
+  /** The word for what n counts. */
+  counted: UnitWords;
   /** How the images were read, where it changes the brightness: 「Z 14 枚の合計」. */
   note: string | null;
   selected: string | null; imageName: (field: string) => string; onImage: (field: string, region: number | null) => void;
@@ -56,10 +59,10 @@ const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, 
 /** The same text with other digits in the place of a p value, as wide as that: it is never seen, and keeps the place. */
 const withoutP = (text: string) => text.replace(/p ([=<]) [\d.e-]+/g, (own, sign: string) => `p ${sign} `.replace(/[=<]/, "\u2026").padEnd(own.length, "0"));
 /** What came out: the figure of one measure, its words, and the other measures as small figures to choose from. */
-export function FigurePanel({measures, offered, answers, groups, runs, height, loose, measured, unmeasured, otherwise, waiting, asking, held, by, pending, error, selected, imageName, onImage, onMeasure, onAction, onKeep, note, shift, onShift, pairs}: Props) {
+export function FigurePanel({measures, offered, answers, groups, runs, height, loose, measured, unmeasured, otherwise, waiting, asking, held, by, counted, pending, error, selected, imageName, onImage, onMeasure, onAction, onKeep, note, shift, onShift, pairs}: Props) {
   const [first, ...others] = measures, live = answers[0], partial = waiting > 0 || held, shown = useMemo(() => live && typeof live === "object" ? partial ? inPart(live) : live : null, [live, partial]), reads = held && !waiting && !!live && typeof live === "object",
     // While a table is read, the words are those that will stand there, but for the p values: these take their place later, and nothing moves.
-    words = shown && wordsOf(reads ? live : shown, waiting > 0 ? {} : {loose, unmeasured, otherwise}), hidden = reads && (live.comparisons.length > 0 || !!live.omnibus);
+    words = shown && wordsOf(reads ? live : shown, waiting > 0 ? {counted} : {loose, unmeasured, otherwise, counted}), hidden = reads && (live.comparisons.length > 0 || !!live.omnibus);
   // The pairs are chosen in the figure: two groups one after the other. `first` is the one that waits for its other one.
   const [picking, setPicking] = useState<{first: string | null} | null>(null), choosing = pairs && !partial ? picking : null;
   const pick = (condition: string) => {

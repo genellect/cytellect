@@ -1,13 +1,9 @@
-/* The line keeps its height whatever it says: nothing below it moves when an answer comes. */
-.line{display:flex;align-items:center;gap:8px;flex:1 0 calc(100% - 8px);min-width:0;min-height:36px;border-top:1px solid #d5deea;margin:4px 8px 0 0;padding-top:4px}
-/* Alone in the note it needs no line above it. */
-.line:first-child{flex:1 1 0;border-top:0;margin-top:0;padding-top:0}
-.line p{flex:1 1 auto;min-width:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#1c2330}
+/* Asked once, below what the table was understood to say. */
+.line{display:flex;align-items:flex-start;gap:8px;flex:1 0 100%;min-width:0;border-top:1px solid #d5deea;margin-top:4px;padding-top:8px}
+.line:first-child{border-top:0;margin-top:0;padding-top:0;flex:1 1 0}
+.line p{flex:1 1 auto;min-width:0;color:#1c2330}
 .line p strong{margin-left:10px;color:#a01818}
 .line button{flex:none;min-height:30px}
-.line[data-kind=asks]{align-items:flex-start;padding:8px 0 4px}
-.line[data-kind=asks] p{white-space:normal}
-.line[data-kind=reading] p{color:#4a5565}
 .sent{margin:-4px 0 12px;padding:10px 14px;background:#fff;border:1px solid #d5deea;border-radius:10px;font-size:14px;color:#4a5565;display:flex;flex-direction:column;gap:6px}
 .sent ul{margin:0;padding-left:20px;color:#1c2330}
 .menu{position:absolute;z-index:6;top:calc(100% + 4px);right:0;width:min(420px,calc(100vw - 20px));background:#fff;border:1px solid #cfd6df;border-radius:10px;box-shadow:0 10px 30px rgba(20,30,50,.16);padding:14px 16px}
@@ -15,10 +11,7 @@
 .choice label{display:flex;align-items:center;gap:9px;min-height:28px;color:#1c2330;font-weight:600;cursor:pointer}
 .choice input{width:18px;height:18px;margin:0;accent-color:#1f5fd0;flex:none}
 @media (max-width:640px){
-  .line{min-height:72px}.line p{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
-  .line button{min-height:44px}
-  .line[data-kind=asks]{flex-wrap:wrap}.line[data-kind=asks] p{flex-basis:100%;display:block}
-  .line:first-child{flex-wrap:wrap;min-height:0}.line:first-child p{flex-basis:100%}
+  .line{flex-wrap:wrap}.line p{flex-basis:100%}.line button{min-height:44px}
   .menu{position:fixed;top:auto;left:10px;right:10px;width:auto;max-height:70vh;overflow:auto}
   .choice label{min-height:44px}
 }

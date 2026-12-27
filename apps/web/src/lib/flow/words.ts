@@ -1,5 +1,6 @@
 import {formatNumber, formatP, isFractionMetric} from "../result-summary";
 import type {Live} from "./figure";
+import {unitWords, type UnitWords} from "./unit-words";
 
 /** The words beside the figure (docs/drafts/researcher-flow/plan.md §3 and §4.2): what came out in one sentence, what the
  * points are, and at most two lines about what the researcher may want to know or change. Every number is the API's. */
@@ -56,10 +57,10 @@ function numberOf(live: Live): string {
   return own.length ? `n = ${low === high ? low : `${low}〜${high}`}` : "n = 0";
 }
 
-export function wordsOf(live: Live, {loose = 0, unmeasured = 0, otherwise = 0}: {loose?: number; unmeasured?: number; otherwise?: number} = {}): FigureWords {
+export function wordsOf(live: Live, {loose = 0, unmeasured = 0, otherwise = 0, counted}: {loose?: number; unmeasured?: number; otherwise?: number; /** The word for what n counts. */ counted?: UnitWords} = {}): FigureWords {
   const {metric} = live.spec.selection, fraction = isFractionMetric(metric), perImage = live.spec.selection.source === "field-summary", animal = live.spec.unit === "animal";
   const rows = live.comparisons, means = live.means, groups = live.spec.conditions.filter(name => means.some(({condition}) => condition === name));
-  const one = animal ? "個体" : "回の実験", times = animal ? "匹" : "回";
+  const {one, each, counter: times} = counted ?? unitWords({unit: live.spec.unit, units: []});
   let headline = "", against: string | null = null, changes: Change[] = [];
   if (rows.length === 1 && groups.length === 2) {
     const row = rows[0];
@@ -80,7 +81,7 @@ export function wordsOf(live: Live, {loose = 0, unmeasured = 0, otherwise = 0}: 
   } else if (live.omnibus) headline = `群の間の差：${formatP(live.omnibus.p_value)}`;
 
   const value = metric === "positive_fraction" ? "陽性の割合" : "平均";
-  const points = `大きい点：1 ${one}の${value}（${numberOf(live)}）。小さい点：${perImage ? "画像 1 枚" : `${SMALL[live.spec.selection.region_set_id ?? "nuclei"] ?? "領域"} 1 個`}`;
+  const points = `大きい点：${one}の${value}（${numberOf(live)}）。小さい点：${perImage ? "画像 1 枚" : `${SMALL[live.spec.selection.region_set_id ?? "nuclei"] ?? "領域"} 1 個`}`;
 
   const lines: Line[] = [], of = (names: readonly string[]) => names.length && names.length < groups.length - 1 ? `${list(names)}：` : "";
   const say = (text: string, action: Line["action"] = null) => lines.push({text, action});
@@ -99,9 +100,9 @@ export function wordsOf(live: Live, {loose = 0, unmeasured = 0, otherwise = 0}: 
   if (loose) say(`群の分からない画像 ${loose} 枚は、入っていない`, "divide");
   for (const note of live.notes) {
     const conditions = note.conditions ?? [], units = note.units ?? [];
-    if (note.code === "one_unit") say(animal ? "1 匹ずつなので、p 値は出していない" : "1 回の実験とみて、p 値は出していない。何回かの実験なら、画像を選んで回ごとに分ける", "divide");
+    if (note.code === "one_unit") say(animal ? `1 ${times}ずつなので、p 値は出していない` : "1 回の実験とみて、p 値は出していない。何回かの実験なら、画像を選んで回ごとに分ける", "divide");
     else if (note.code === "units_needed") say(`${conditions.length < groups.length ? `${list(conditions)}：` : ""}あと ${note.needed ?? 1} ${times}で p 値が出る`, live.p_value.from_two ? "two" : null);
-    else if (note.code === "one_population") say(`${units.length ? `${list(units)}：` : ""}核の明るさが、陽性と陰性の 2 つに分かれない。${note.limit_from === "other_units" ? `境目は、ほかの${animal ? "個体" : "回"}に合わせた` : note.limit_from === "control" ? "境目は、一次抗体のない対照に合わせた" : "境目はつまみで合わせる"}`);
+    else if (note.code === "one_population") say(`${units.length ? `${list(units)}：` : ""}核の明るさが、陽性と陰性の 2 つに分かれない。${note.limit_from === "other_units" ? `境目は、ほかの${each}に合わせた` : note.limit_from === "control" ? "境目は、一次抗体のない対照に合わせた" : "境目はつまみで合わせる"}`);
     else if (note.code === "settings_differ_in_units") {
       const without = live.without_other_settings, own = without?.changes.length === 1 ? `。外すと ${change(without.changes[0], fraction)}` : "";
       say(`${runs(units)}群で撮影の設定が違う（白抜き）${own}`, without ? "others" : null);
@@ -117,10 +118,10 @@ export function wordsOf(live: Live, {loose = 0, unmeasured = 0, otherwise = 0}: 
       if (note.code === "pixel_sizes_differ") apart(conditions, size); else say(`${of(conditions)}一部の画像だけ、${size}が違う`);
     }
     else if (note.code === "without_pixel_size") say(`画素の大きさが分からない画像 ${note.fields ?? 0} 枚は、入っていない`);
-    else if (note.code === "images_without_unit") say(`${animal ? "どの個体か" : "実験回の"}分からない画像 ${note.fields ?? 0} 枚は、入っていない`, "divide");
+    else if (note.code === "images_without_unit") say(`${animal ? `どの${each}か` : "実験回の"}分からない画像 ${note.fields ?? 0} 枚は、入っていない`, "divide");
     else if (note.code === "groups_not_tested") say(`p 値のない群：${list(conditions)}（${times}数が足りない）`);
-    else if (note.code === "no_variation") say(`${of(conditions)}どの${animal ? "個体" : "回"}も値か変化が同じなので、p 値は出ない`);
-    else if (note.code === "units_not_compared") say(`${list(units)}（${list(conditions)}）：比べる群の値が同じ${animal ? "個体" : "回"}にないので、平均と n に入れていない（薄い点）`);
+    else if (note.code === "no_variation") say(`${of(conditions)}どの${each}も値か変化が同じなので、p 値は出ない`);
+    else if (note.code === "units_not_compared") say(`${list(units)}（${list(conditions)}）：比べる群の値が同じ${each}にないので、平均と n に入れていない（薄い点）`);
     else if (note.code === "units_without_value") say(`${list(units)}（${list(conditions)}）：測れたものがない`);
   }
   // A difference is that of the values that it compares; the lines of the figure hold those of the other pairs, too.
@@ -129,7 +130,7 @@ export function wordsOf(live: Live, {loose = 0, unmeasured = 0, otherwise = 0}: 
     return {...row, mean_a, mean_b, estimate: mean_a - mean_b, percent_change: row.percent_change == null ? null : 100 * (mean_a - mean_b) / mean_b, ci_low: null, ci_high: null};
   };
   if (changes.length && rows.some(row => row.estimate !== null && change({...row, ci_low: null, ci_high: null}, fraction) !== change(drawn(row), fraction)))
-    say(`差は、両方の群がある${animal ? "個体" : "回"}の中の差`);
+    say(`差は、両方の群がある${each}の中の差`);
   return {headline, against, changes, points, lines: lines.slice(0, 2), more: lines.slice(2)};
 }
 const SMALL: Record<string, string> = {nuclei: "核", nucleoli: "核小体", nucleoplasm: "核", cell: "細胞"};

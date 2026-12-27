@@ -1,4 +1,7 @@
 """The comparison answered at once: the same numbers as a saved one, with nothing stored and no job."""
+import json
+from pathlib import Path
+
 import pytest
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_api import live_comparison
@@ -253,6 +256,36 @@ def test_values_that_were_cut_off_are_counted(experiment, monkeypatch):
     monkeypatch.setattr(live_comparison, "read_json", cut)
     answer = live(experiment)["comparisons"][0]
     assert (answer["saturated_observations"], answer["saturated_fields"]) == (1, 1) and len(answer["units"]) == 4
+
+
+MATCHED = json.loads((Path(__file__).parents[1] / "apps/web/src/lib/flow/matched-cases.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", MATCHED, ids=[case["name"] for case in MATCHED])
+def test_the_count_the_lines_and_the_test_come_from_one_decision(experiment, case):
+    """The screen counts the units of the design; the figure joins what the comparison matched. Both name the same animals."""
+    *_, fids = experiment
+    design = layout(fids, case["groups"], unit=case["unit"], units_=[{"id": own, "label": label} for own, label in case["units"]])
+    design["units"] = design.pop("units_")
+    for fid, own in zip(fids, case["of"], strict=True):
+        design["fields"][fid]["unit_id"] = own
+    levels = case.get("levels", "")
+    if levels:
+        design["second"] = {"label": "line", "levels": [{"id": name, "label": name} for name in sorted(set(levels))]}
+        for fid, level in zip(fids, levels, strict=True):
+            design["fields"][fid]["level_id"] = level
+    whole = live(experiment, design=design)
+    answer = whole["comparisons"][0]
+    assert {own["unit_id"]: own["unit"] for own in whole["units"]} == case["called"]
+    assert answer["spec"]["design"]["kind"] == case["kind"]
+    assert {(own["unit"], own["condition"], own["pair"]) for own in answer["units"]} == {
+        (case["called"][own], group, case["called"][own] if own in case["matched"] else None)
+        for own, group in zip(case["of"], [f"{level} · {group}" for level, group in zip(levels, case["groups"], strict=True)] if levels else case["groups"], strict=True)}
+    # n of every group is the number of its mice, and the test is the one for matched or for different mice.
+    assert [row["experimental_units"] for row in answer["counts"]] == ([1] * 4 if levels else [2, 2])
+    if levels:
+        return  # One mouse in each has no test.
+    assert answer["spec"]["test"] == ("paired-t" if case["kind"] == "paired" else "welch-t")
 
 
 def test_an_animal_matches_groups_only_when_it_holds_both(experiment):

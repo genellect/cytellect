@@ -12,6 +12,8 @@
 .grid[data-many] .group{font-size:13px;padding-left:0;padding-right:0;letter-spacing:-.1px}
 .grid th:hover .heading{position:relative;z-index:1}.grid th:hover .heading>*{background-color:#fff}
 .heading{display:flex;align-items:center;gap:6px;height:26px;width:0;min-width:100%;white-space:nowrap}
+/* While no group is the control, nothing stands above the names, and no room is kept: what a hand finds there lies at the end of the name. */
+@media (hover:hover){.grid[data-plain] thead th{position:relative}.grid[data-plain] thead .heading{position:absolute;right:4px;bottom:2px;width:auto;min-width:0;border-radius:6px}}
 .cell{display:flex;flex-wrap:wrap;gap:6px}
 .unit{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600}
 .stack{margin-bottom:12px}

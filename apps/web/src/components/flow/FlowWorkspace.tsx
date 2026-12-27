@@ -7,7 +7,7 @@ import {madeBySame, saidOf} from "@/lib/flow/by-table";
 import {EMPTY, apart, columnKey, gridOf, moveTo, setControl, nameStain, shiftLimit, tidy, together, type Experiment, type ImagePlace} from "@/lib/flow/experiment";
 import {allPairs, pairsOf, togglePair, withoutPairs} from "@/lib/flow/pairs";
 import {fromReading} from "@/lib/flow/from-reading";
-import {columnsSaid} from "@/lib/flow/table-division";
+import {columnsSaid, countedBy} from "@/lib/flow/table-said";
 import {isOpen, namesOf, offerOf, readNames} from "@/lib/flow/image-names";
 import {axisNote} from "@/lib/flow/image-reading";
 import {placesLike, planWith} from "@/lib/flow/joined-images";
@@ -221,7 +221,8 @@ export function FlowWorkspace() {
     onAll: compared.length * (compared.length - 1) / 2 <= PAIRS ? () => change(allPairs(experiment, compared)) : null} : null;
   // What the figure on the screen does not hold, and the design that it was made of.
   const otherwise = live.answer?.measured_otherwise ?? [], shownWith = live.answer?.experiment_sha256 ?? "";
-  const runs = (experiment.units ?? []).map(({label}) => label), field = fields.find(({id: own}) => own === opened) ?? null, result = field ? results.get(field.id) : undefined;
+  // An answer without them (another version of the service) is a fault of the figure alone, not of the images beside it.
+  const inFigure = new Map((live.answer?.units ?? []).map(({unit_id, unit}) => [unit_id, unit])), runs = (experiment.units ?? []).map(({id: own, label}) => inFigure.get(own) ?? label), divides = pasted.made && columnsSaid(experiment, pasted.made, mine.map(({id: own}) => own)), counts = countedBy(experiment, pasted.made), field = fields.find(({id: own}) => own === opened) ?? null, result = field ? results.get(field.id) : undefined;
   const help = useUngrouped({images: mine, open: known && !coming && grid.loose.length > 0, pasted, groupOf: own => labels.get(experiment.fields?.[own]?.group_id ?? "") ?? "", selected, onSelect: setSelected});
   const placeOf = (own: string) => {const at = experiment.fields?.[own];return [at?.level_id ? levels.get(at.level_id) : "", at?.group_id ? labels.get(at.group_id) : "群が不明", at?.unit_id ? experiment.units?.find(unit => unit.id === at.unit_id)?.label : ""].filter(Boolean).join(" ・ ");};
   const view = (own: string): ImageView => {const known = results.get(own);return {outlines: known?.masks.regions, positive: known ? positiveIn(own) : null, count: known ? new Set(known.masks.regions.map(({id: at}) => at)).size : null, state: known ? null : unmeasured.some(({id: at}) => at === own) ? "failed" : "wait"};};
@@ -300,7 +301,7 @@ export function FlowWorkspace() {
           </div>
           {undecided && first && !coming && <div className={styles.ask}><p>核が写っている画像を選ぶと、測り始める</p><div>{undecided.channels.map(({id: own, label}) => <button type="button" key={own} onClick={() => soon(() => r.applySetup({nuclear: [{fieldId: undecided.fieldId, channel: own}], design: null}))}>
             <Thumbnail field={first.id} width={first.width} height={first.height} stains={[{id: own, color: "#ffffff"}]} size={168}/><span>{label}</span></button>)}</div></div>}
-          {known && <PastedTableLine pasted={pasted} said={said} nameOf={own => fields.find(({id: at}) => at === own)?.label ?? ""} onSelect={own => setSelected(new Set(own))} onChange={change} onHeight={setNoteHeight} reading={tableReading}/>}
+          {known && <PastedTableLine pasted={pasted} said={said} text={divides ?? ""} words={counts} nameOf={own => fields.find(({id: at}) => at === own)?.label ?? ""} onSelect={own => setSelected(new Set(own))} onChange={change} onHeight={setNoteHeight} reading={tableReading}/>}
           {pasting && <PasteAgain onPaste={pasted.paste} onClose={() => setPasting(false)}/>}
           {offer && <p className={styles.offer}><button type="button" className={styles.button} onClick={() => change(offer.take(experiment))}>{offer.text}</button></p>}
           {help.above}
@@ -327,7 +328,7 @@ export function FlowWorkspace() {
           for (const own of otherwise) await r.excludeField(own, "ほかの画像と違う設定で検出した");
           const images = measured.filter(({id: own}) => !otherwise.includes(own)).map(({id: own}) => ({field: own, revision: results.get(own)!.revision}));
           return keepFigure(r.workspaceId!, shown, shownWith, images, await adapter.selectRevisions(r.workspaceId!, images));
-        })} shift={limit} onShift={(shift, moving) => {if (!counted) return;setSlid({channel: counted, shift, moving});if (!moving) change(shiftLimit(experiment, counted, shift));}} note={axisNote(measured)} pairs={pairs} measures={measures} offered={offered} answers={answers} groups={groups} runs={runs} loose={grid.columns.length ? grid.loose.length : 0} waiting={r.loading ? 0 : done - asks} held={tableReading.holds(live.fresh)} by={tableReading.slot && pasted.made ? columnsSaid(experiment, pasted.made, mine.map(({id: own}) => own)) : null} asking={asks > 0 && !measured.length} pending={live.pending} error={live.error} selected={opened}
+        })} shift={limit} onShift={(shift, moving) => {if (!counted) return;setSlid({channel: counted, shift, moving});if (!moving) change(shiftLimit(experiment, counted, shift));}} note={axisNote(measured)} pairs={pairs} measures={measures} offered={offered} answers={answers} groups={groups} runs={runs} loose={grid.columns.length ? grid.loose.length : 0} waiting={r.loading ? 0 : done - asks} held={tableReading.holds(live.fresh)} by={tableReading.slot ? divides : null} counted={counts} asking={asks > 0 && !measured.length} pending={live.pending} error={live.error} selected={opened}
           imageName={own => fields.find(({id: at}) => at === own)?.label ?? ""} onImage={show} onMeasure={key => keep({...experiment, measure: key})} onAction={action => action === "two" ? change({...experiment, p_from: 2}) : action === "failed" ? show(unmeasured[0].id) : action === "again" ? soon(() => r.detectNuclei([...otherwise])) : action === "others" ? leave(imagesOf(lead!, lead!.without_other_settings!.units)) : setSelected(new Set(grid.loose.length ? grid.loose : used.map(({id: own}) => own)))}/></Guard>
       </main>}
   </div>;

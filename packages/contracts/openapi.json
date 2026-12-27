@@ -14251,6 +14251,13 @@
             "type": "array",
             "title": "Groups"
           },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/LiveUnitName"
+            },
+            "type": "array",
+            "title": "Units"
+          },
           "comparisons": {
             "items": {
               "anyOf": [
@@ -14285,6 +14292,7 @@
         "required": [
           "experiment_sha256",
           "groups",
+          "units",
           "comparisons",
           "without_result",
           "measured_otherwise"
@@ -14893,6 +14901,26 @@
           "other_settings"
         ],
         "title": "LiveUnit"
+      },
+      "LiveUnitName": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit_id",
+          "unit"
+        ],
+        "title": "LiveUnitName",
+        "description": "What a run or an animal of the experiment is called in the figure: two animals of one number are two, and are told\napart there by their groups. So the screen joins, colours and counts the same ones as the comparison."
       },
       "MaskEdit": {
         "properties": {

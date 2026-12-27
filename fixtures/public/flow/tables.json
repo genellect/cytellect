@@ -1532,7 +1532,7 @@
     ["EV10A/Borealin_dN.tif","Live cell imaging"],
     ["EV10A/INCENP_6A.tif","Live cell imaging"],
     ["EV10A/INCENP_WT.tif","Live cell imaging"]],
-   "read": {"by":"name","groups":[],"control":null,"levels":[],"n":null,"mixed":["FRAP・IF・Live cell imaging"],"joined":[],"several":[],"without":0}, "silent": {}, "end": {"text":"表から分けた：48 枚すべて。群 4","lines":["FRAP・IF・Live cell imaging","Borealin・INCENP","lagging・mild・Anaphase・なし ほか 4","Figure6C・Figure6D・Figure6E・EV9F・EV10A・EV9E"]}},
+   "read": {"by":"name","groups":[],"control":null,"levels":[],"n":null,"mixed":["FRAP・IF・Live cell imaging"],"joined":[],"several":[],"without":0}, "silent": {}, "end": {"text":"表から分けた。群：名前（Wt、5A、6A ほか 1）、n：分からない","lines":["FRAP・IF・Live cell imaging","Borealin・INCENP","lagging・mild・Anaphase・なし ほか 4","Figure6C・Figure6D・Figure6E・EV9F・EV10A・EV9E"]}},
   {"id":"S-BIAD3475","title":"Effect of BRCA2 BRC4 variants on radiation-induced RAD51 foci formation","licence":"CC BY 4.0",
    "names": [
     "BRCA2-FA_clone1_exp1_noIR_area1_fov1.tif",
@@ -1633,7 +1633,7 @@
     ["BRCA2-WT_clone2_exp2_noIR_area1_fov2.tif","exp2","clone2","noIR"],
     ["BRCA2-WT_clone2_exp2_2Gy_area1_fov1.tif","exp2","clone2","2Gy"],
     ["BRCA2-WT_clone2_exp2_2Gy_area1_fov2.tif","exp2","clone2","2Gy"]],
-   "read": {"by":"name","groups":["clone1","clone2"],"control":null,"levels":["noIR","2Gy"],"n":"run 2","mixed":[],"joined":[],"several":[],"without":0}, "silent": {"Files":"names the image"}, "end": {"text":"表から分けた：48 枚すべて。群 2、もう 1 つの違い 6、実験回 2（群で共通）","lines":[]}},
+   "read": {"by":"name","groups":["clone1","clone2"],"control":null,"levels":["noIR","2Gy"],"n":"run 2","mixed":[],"joined":[],"several":[],"without":0}, "silent": {"Files":"names the image"}, "end": {"text":"表から分けた。群：clone（clone1、clone2）、もう 1 つの違い：Irradiation・名前の FA・SA・WT、n：Experiment（2 回）","lines":[]}},
   {"id":"zenodo.22014082","title":"Source data for \"Pineal melatonin modulates responsiveness to exogenous melatonin via the IFN-γ–CXCL9/10–CXCR3 axis in gastric cancer\"","licence":"CC BY 4.0",
    "names": [
     "Fig3J_CD8_Raw_Images/Fig3J_CD8_Raw_Images/Px+MLT100_1_CD8.tif",
@@ -1665,6 +1665,6 @@
     ["1","Px + MLT 100 mg/kg","2020","67","3.316831683",""],
     ["2","Px + MLT 100 mg/kg","2041","98","4.801567859",""],
     ["3","Px + MLT 100 mg/kg","1758","108","6.14334471",""]],
-   "read": {"by":"part","groups":[],"control":null,"levels":[],"n":"animal 3","mixed":[],"joined":[],"several":[],"without":0}, "silent": {"DAPI-positive cells":"counted in the image","CD8-positive cells":"counted in the image","CD8-positive / DAPI (%)":"measured in the image"}, "end": {"text":"表から分けた：9 枚すべて。群 3（名前）、個体 9","lines":[]}}
+   "read": {"by":"part","groups":[],"control":null,"levels":[],"n":"animal 3","mixed":[],"joined":[],"several":[],"without":0}, "silent": {"DAPI-positive cells":"counted in the image","CD8-positive cells":"counted in the image","CD8-positive / DAPI (%)":"measured in the image"}, "end": {"text":"表から分けた。群：名前（Px、Px+MLT50、Px+MLT100）、n：Sample ID（各群 3 個体）","lines":[]}}
  ]
 }

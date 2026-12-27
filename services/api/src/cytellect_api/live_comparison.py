@@ -96,6 +96,13 @@ class LiveGroup(ComparedGroup):
     condition: str
 
 
+class LiveUnitName(RegionModel):
+    """What a run or an animal of the experiment is called in the figure: two animals of one number are two, and are told
+    apart there by their groups. So the screen joins, colours and counts the same ones as the comparison."""
+    unit_id: str
+    unit: str
+
+
 class LiveUnit(RegionModel):
     condition: str
     unit: str
@@ -233,6 +240,8 @@ class LiveComparisonAnswer(RegionModel):
     experiment_sha256: str
     # In the order of the figure; one without a group while no image has one.
     groups: list[LiveGroup]
+    # In the order of the experiment; those that hold an image of a group.
+    units: list[LiveUnitName]
     # One for each measure asked for; an error code where it has no value in these results.
     comparisons: list[LiveComparison | str]
     # Images without values: the detection failed, or its files are gone.
@@ -417,6 +426,8 @@ def register_live_comparison_routes(api, store, owner, workspace):
                     raise
                 answers.append(code)
         groups = [LiveGroup(**own.model_dump(), condition=body.experiment.name_of(own)) for own in body.experiment.compared()]
+        named = {body.experiment.fields[fid].unit_id: own["experimental_unit"] for fid, own in places.items() if own.get("experimental_unit") is not None}
+        units = [LiveUnitName(unit_id=own.id, unit=named[own.id]) for own in body.experiment.units if own.id in named]
         without, otherwise = tables()[2:] if left is None else left
-        return LiveComparisonAnswer(experiment_sha256=design_sha256(body.experiment), groups=groups, comparisons=answers, without_result=without,
+        return LiveComparisonAnswer(experiment_sha256=design_sha256(body.experiment), groups=groups, units=units, comparisons=answers, without_result=without,
                                     measured_otherwise=otherwise)

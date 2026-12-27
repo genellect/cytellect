@@ -1,6 +1,6 @@
 import {expect,type BrowserContext,type Page} from "@playwright/test";
 import type {Live} from "../src/lib/flow/figure";
-import {liveOf,positiveOf,type Cells} from "../src/lib/flow/live-fixture";
+import {liveOf,positiveOf,unitsOf,type Cells} from "../src/lib/flow/live-fixture";
 import type {Experiment} from "../src/lib/flow/experiment";
 import {aiReadFixture} from "./ai-read-fixture";
 
@@ -27,14 +27,17 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
   const revision=(id:string)=>({id,state:"succeeded",created:1,config:{recipe,field_ids:[id.split("-")[1]],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}});
   const regions=(id:string)=>id.split("-").length>2?[2]:[1,2];
   const comparisons=(body:{experiment:Experiment;images:Array<{field_id:string}>;measures:Array<{p_from:2|3;selection:{positivity?:{channel_id:string;shift:number}}}>})=>{
-    const cells:Cells={},{groups,units=[],fields={}}=body.experiment;
-    for(const group of groups)for(const {field_id} of body.images){const place=fields[field_id],unit=units.find(({id})=>id===place?.unit_id);
-      if(place?.group_id===group.id&&unit)((cells[group.label]??={})[unit.label]??={})[field_id]=[100*(groups.indexOf(group)+1),110*(groups.indexOf(group)+1)];}
-    const control=groups.find(({id})=>id===body.experiment.control_group_id)?.label??null,chosen=body.experiment.contrasts?.map(pair=>pair.map(({group_id})=>groups.find(({id})=>id===group_id)!.label))??null,placed=Object.values(fields).some(({group_id})=>group_id);
+    const cells:Cells={},{groups,units=[],fields={}}=body.experiment,{called,matched}=unitsOf(body.experiment,body.images.map(({field_id})=>field_id));
+    const placed=Object.values(fields).some(({group_id})=>group_id),levels=placed&&Object.values(fields).some(({group_id,level_id})=>group_id&&level_id)?body.experiment.second?.levels??[]:[null],stands=levels.flatMap(level=>groups.map(group=>({condition:[level?.label,group.label].filter(Boolean).join(" · "),group,level})));
+    for(const {condition,group,level} of stands)for(const {field_id} of body.images){const place=fields[field_id],unit=units.find(({id})=>id===place?.unit_id);
+      if(place?.group_id===group.id&&(!level||place.level_id===level.id)&&unit)((cells[condition]??={})[called.get(unit.id)!]??={})[field_id]=[100*(groups.indexOf(group)+1),110*(groups.indexOf(group)+1)];}
+    const names=(own:{group_id?:string|null;level_id?:string|null})=>stands.find(({group,level})=>group.id===own.group_id&&(level?.id??null)===(own.level_id??null))!.condition,control=groups.find(({id})=>id===body.experiment.control_group_id)?.label??null;
+    // With a further difference every group is compared with the control of its level.
+    const chosen=body.experiment.contrasts?.map(pair=>pair.map(names))??(levels[0]&&control?stands.filter(({condition,group})=>group.label!==control&&cells[condition]).flatMap(({condition,level})=>{const other=stands.find(own=>own.level===level&&own.group.label===control)!.condition;return cells[other]?[[condition,other]]:[];}):null);
     // While no image has a group, all are one, with the runs that are known.
     if(!placed)for(const {field_id} of body.images)((cells["All images"]??={})[units.find(({id})=>id===fields[field_id]?.unit_id)?.label??"1"]??={})[field_id]=[100,110];
-    return {experiment_sha256:"5".repeat(64),without_result:[],measured_otherwise:[],
-      groups:placed?groups.filter(({label})=>cells[label]).map(({id,label})=>({condition:label,group_id:id,level_id:null})):[{condition:"All images",group_id:null,level_id:null}],comparisons:body.measures.map(({p_from,selection:{positivity}})=>{const without=three&&p_from===3,live=liveOf(cells,{matched:true,control:chosen?null:control,chosen,tested:!without,more:without?{p_value:{shown:false,reason:"units_needed",from_two:true},notes:[{code:"units_needed",needed:1,conditions:Object.keys(cells)}] as Live["notes"]}:{}});return positivity?positiveOf(live,positivity.channel_id,positivity.shift):live;})};};
+    return {experiment_sha256:"5".repeat(64),without_result:[],measured_otherwise:[],units:[...called].map(([unit_id,unit])=>({unit_id,unit})),
+      groups:placed?stands.filter(({condition})=>cells[condition]).map(({condition,group,level})=>({condition,group_id:group.id,level_id:level?.id??null})):[{condition:"All images",group_id:null,level_id:null}],comparisons:body.measures.map(({p_from,selection:{positivity}})=>{const without=three&&p_from===3,live=liveOf(cells,{matched:placed?matched.map(id=>called.get(id)!):true,unit:body.experiment.unit??"run",control:chosen?null:control,chosen,tested:!without,more:without?{p_value:{shown:false,reason:"units_needed",from_two:true},notes:[{code:"units_needed",needed:1,conditions:Object.keys(cells)}] as Live["notes"]}:{}});return positivity?positiveOf(live,positivity.channel_id,positivity.shift):live;})};};
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();

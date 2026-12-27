@@ -195,7 +195,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
       await act("press", "表をコピーする", () => page.evaluate(own => navigator.clipboard.writeText(own), copied));
       await act("press", "表を貼る", () => page.keyboard.press("ControlOrMeta+V"));
       await page.waitForTimeout(500);await settle();
-      return seen(images.getByText(/^表から分けた：/));
+      return seen(images.getByText(/^表から分けた/));
     },
     /** Takes images out of the figure: a mask or an overlay that was taken for one. */
     async takeOut(ids) {await tick(ids);await act("press", "外す", () => images.getByRole("button", {name: "外す", exact: true}).first().click());await settle();for (const id of ids) out.add(id);},

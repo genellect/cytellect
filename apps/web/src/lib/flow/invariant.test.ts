@@ -3,10 +3,11 @@ import {describe, expect, it} from "vitest";
 import {planOf} from "../workspace/import-plan";
 import {cellsOf, divided, dividedBy, knownBefore, saidOf} from "./by-table";
 import {EMPTY, type Experiment} from "./experiment";
-import {fittingIn, foldOf} from "./fold";
+import {fittingIn} from "./fold";
 import {fromReading} from "./from-reading";
 import {readNames, type NamedImage} from "./image-names";
 import {readTable} from "./table";
+import {columnsSaid} from "./table-said";
 
 /**
  * Whatever was put together in one group, and is known to differ, is said on the screen by its values; or it is on the list below. The
@@ -19,9 +20,9 @@ interface End {
   told: string[]; texts: string[]; unit: Array<string | null>;
 }
 /** The end of the way: the names are read, the table is pasted, and the screen says what it made of them. */
-function end(images: readonly NamedImage[], rows: string[][]): End & {found: ReadonlyMap<string, readonly number[]>; headers: string[]; rows: string[][]; divides: boolean[]; said: ReturnType<typeof saidOf>; after: Experiment} {
+function end(images: readonly NamedImage[], rows: string[][]): End & {found: ReadonlyMap<string, readonly number[]>; headers: string[]; rows: string[][]; divides: boolean[]; said: ReturnType<typeof saidOf>; sentence: string; after: Experiment} {
   const reading = readNames(images), before = fromReading(reading, EMPTY), table = readTable({rows, merged: null}, images)!, after = divided(before, table, knownBefore(before, reading)), made = dividedBy(after)!, ids = images.map(({id}) => id), said = saidOf(after, made, ids), {mixed, several} = said;
-  return {said, after, cells: cellsOf(after, ids), told: ids.map(id => mixed.map(({of}) => of.get(id) ?? "").join("|")), texts: [...mixed.map(({text}) => text), ...several], unit: ids.map(id => after.fields?.[id]?.unit_id ?? null),
+  return {said, sentence: `${said.text}。${columnsSaid(after, made, ids)}`, after, cells: cellsOf(after, ids), told: ids.map(id => mixed.map(({of}) => of.get(id) ?? "").join("|")), texts: [...mixed.map(({text}) => text), ...several], unit: ids.map(id => after.fields?.[id]?.unit_id ?? null),
     found: table.found, headers: table.columns.map(({header}) => header), rows: table.rows, divides: made.uses.map(use => use !== "none" && use !== "image")};
 }
 const plain = (cell: string) => cell.normalize("NFKC").toLowerCase().replace(/^(\d+)\.0+$/, "$1").replace(/[\s_.-]+(?=[\p{L}\p{N}])/gu, "").trim(), nothing = (cell: string) => /^(?:|n\/?a|nan)$/.test(plain(cell));
@@ -55,13 +56,8 @@ describe("what was put together is said", () => {
     expect(quiet.toSorted()).toEqual([]);
   });
   it.each(studies.filter(study => study.end).map(study => [study.id, study] as const))("of %s, whose names know a condition that the table lacks", (_, {names, rows, end: before}) => {
-    const {text, lines} = end(imagesOf(names), rows).said;
-    expect({text, lines: lines.map(own => own.text)}).toEqual(before);
-  });
-  it.each(studies.map(study => [study.id, study] as const))("of %s: on the screen, or by its heading in the line that opens the others", (_, {names, rows}) => {
-    const {lines} = end(imagesOf(names), rows).said, {shown, behind} = foldOf(lines), called = new Set(behind.map(({name}) => name));
-    expect(lines.filter(line => !shown.includes(line) && !called.has(line.name))).toEqual([]);expect([...called].every(name => name.trim() !== "")).toBe(true);
-    expect(shown.length + behind.reduce((all, {count}) => all + count, 0)).toBe(lines.length);
+    const {sentence, said: {lines}} = end(imagesOf(names), rows);
+    expect({text: sentence, lines: lines.map(own => own.text)}).toEqual(before);
   });
   // Two groups with 12 images each, in which something else differs as well: two values, each in both groups.
   const KINDS: Record<string, readonly string[]> = {words: ["top", "middle"], drugs: ["DMSO", "Wortmannin", "BrefeldinA"], codes: ["AB12x", "CD34y"], doses: ["5", "10", "50"], amounts: ["4 h", "24 h"], "0 and 1": ["0", "1"], "yes and no": ["yes", "no"], signs: ["-", "+"], genotypes: ["-/-", "+/+"], dates: ["2024-03-04", "2024-03-11"], counts: ["1", "2", "3"], japanese: ["薬あり", "薬なし"], many: ["Aa", "Bb", "Cc", "Dd", "Ee", "Ff", "Gg", "Hh"].map(word => `${word}cid`)};
@@ -142,7 +138,7 @@ describe("what was put together is said", () => {
       expect(saidOf(divided, dividedBy(divided)!, paths).lines.map(({text: own}) => own)).not.toContain(text);
     }
   });
-  it("and what stands behind the press is called by its heading, conditions before everything else", () => {
+  it("in one line, conditions before everything else", () => {
     const heads = ["Buffer", "Vendor", "Shade", "Operator hand", "Genotype", "Time (h)", "Antibody"], kinds = [["low", "high"], ["Abc", "Def"], ["pale", "dark"], ["firm", "soft"], ["WT", "KO"], [], ["anti-Aa", "anti-Bb"]];
     // Every heading parts the images in a way of its own; the time has more values than are written out, and is a condition all the same.
     const odd = (bits: number) => {let sum = 0;for (let left = bits; left; left >>= 1) sum ^= left & 1;return sum;}, masks = [2, 4, 8, 16, 6, 0, 10], times = ["1", "2", "4", "8", "12", "24", "36", "48"];
@@ -150,14 +146,10 @@ describe("what was put together is said", () => {
     // The genotype and the time divide by themselves; taken back, they are told.
     let {said} = own;
     for (let more = said.divides.find(({text}) => text !== "Group"); more; more = said.divides.find(({text}) => text !== "Group")) {const back = more.take();said = saidOf(back, dividedBy(back)!, paths);}
-    const {shown, behind} = foldOf(said.lines), order = said.lines.map(({name}) => name), conditions = order.filter(name => ["Genotype", "Time (h)"].includes(name));
+    const order = said.lines.map(({name}) => name), conditions = order.filter(name => ["Genotype", "Time (h)"].includes(name));
     expect(order.toSorted()).toEqual(heads.toSorted());expect(order.slice(0, 2).toSorted()).toEqual(conditions.toSorted());
-    expect(shown).toHaveLength(3);expect(behind.map(({name}) => name)).toEqual(order.slice(3));
   });
   it("and only a full line counts instead of naming", () => {
-    const line = (name: string) => ({kind: "mixed" as const, name, text: name, take: null, count: null});
-    // Several places among the words of one column are named once, and counted as many as they are.
-    expect(foldOf(["a", "b", "c", "Notes", "Time", "Notes"].map(line)).behind).toEqual([{name: "Notes", count: 2}, {name: "Time", count: 1}]);expect(foldOf(["a", "b", "c", "d"].map(line))).toMatchObject({shown: {length: 4}, behind: []});
     // 100 wide each, and 60 for 「ほか N 件」.
     const five = [100, 100, 100, 100, 100];
     expect(fittingIn(five, 60, 500)).toBe(5);expect(fittingIn(five, 60, 499)).toBe(4);expect(fittingIn(five, 60, 459)).toBe(3);expect(fittingIn(five, 60, 20)).toBe(1);expect(fittingIn([900], 60, 20)).toBe(1);
@@ -215,10 +207,9 @@ describe("what was put together is said", () => {
     expect(own.after.unit).toBe("animal");expect(new Set(own.unit.filter(Boolean)).size).toBe(4);expect(own.unit.filter(unit => unit === null)).toHaveLength(4);
     expect(own.after.groups).toHaveLength(2);expect(own.cells.every(Boolean)).toBe(true);
   });
-  it("and what only the names know is called so behind the press, and by its values when it is opened", () => {
-    const rows = all(["5A", "dN"], ["prophase", "anaphase"], ["Aurora", "Plk"], ["low", "high"], ["1", "2"]), paths = rows.map(row => `${row.join("_")}.tif`), {lines} = listed(paths, ["Group", "Shade", "Vendor", "Buffer"], (_, at) => [at % 2 ? "Ctrl" : "Drug", rows[at][0] === rows[at][1].slice(0, 2) || at % 3 ? "pale" : "dark", at % 5 ? "Abc" : "Def", at % 7 ? "Kx" : "Ly"]).said, {behind} = foldOf(lines);
+  it("and what only the names know is called so, and told by its values", () => {
+    const rows = all(["5A", "dN"], ["prophase", "anaphase"], ["Aurora", "Plk"], ["low", "high"], ["1", "2"]), paths = rows.map(row => `${row.join("_")}.tif`), {lines} = listed(paths, ["Group", "Shade", "Vendor", "Buffer"], (_, at) => [at % 2 ? "Ctrl" : "Drug", rows[at][0] === rows[at][1].slice(0, 2) || at % 3 ? "pale" : "dark", at % 5 ? "Abc" : "Def", at % 7 ? "Kx" : "Ly"]).said;
     const names = lines.filter(({name}) => name === "ファイル名の違い");
     expect(names.map(({text}) => text.split("・").toSorted().join(" ")).toSorted()).toEqual(expect.arrayContaining(["5A dN", "Aurora Plk", "anaphase prophase", "high low"]));
-    expect(behind).toContainEqual({name: names[0].name, count: names.length});
   });
 });

@@ -5025,6 +5025,8 @@ export interface components {
             experiment_sha256: string;
             /** Groups */
             groups: components["schemas"]["LiveGroup"][];
+            /** Units */
+            units: components["schemas"]["LiveUnitName"][];
             /** Comparisons */
             comparisons: (components["schemas"]["LiveComparison"] | string)[];
             /** Without Result */
@@ -5240,6 +5242,17 @@ export interface components {
             compared: boolean;
             /** Other Settings */
             other_settings: boolean;
+        };
+        /**
+         * LiveUnitName
+         * @description What a run or an animal of the experiment is called in the figure: two animals of one number are two, and are told
+         *     apart there by their groups. So the screen joins, colours and counts the same ones as the comparison.
+         */
+        LiveUnitName: {
+            /** Unit Id */
+            unit_id: string;
+            /** Unit */
+            unit: string;
         };
         /** MaskEdit */
         MaskEdit: {

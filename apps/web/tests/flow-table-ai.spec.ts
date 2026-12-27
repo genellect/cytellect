@@ -8,7 +8,7 @@ const IMAGES=["20230407_1","20230407_2","20230407_7","20230407_13","20230413_1",
 /** The rules take the group for the rig that it is; the sample is what is compared, and the mouse what counts. */
 const HEAD=["Image_ID","Group","Sample","Mouse"],ROWS=IMAGES.map((image,at)=>[image,`rig ${at%3+1}`,at<6?"WT":"hir2",`${Math.floor(at/2)%3+1}`]),TABLE=[HEAD,...ROWS].map(row=>row.join("\t")).join("\n");
 const ANSWER={image_by:["c0"],condition:["c2"],second:[],unit:{state:"given",counts:"animal",by:"c3",renewed_in:["c2"]},others:["c1"],nothing:[]};
-const BY_RULES="群：Group（rig 1、rig 2、rig 3）",BY_AI="群：Sample（WT、hir2）、n：Mouse（合わせて 6）";
+const BY_RULES="群：Group（rig 1、rig 2、rig 3）",BY_AI="群：Sample（WT、hir2）、n：マウス（各群 3 匹）";
 
 type Reply=(route:number)=>Promise<{status?:number;body:unknown}>;
 interface Account {allowed:boolean;asked:boolean;state:string;problem:null|{code:string;resets_at:string};enabled:boolean}
@@ -61,7 +61,7 @@ test("nothing of it stands on the screen while it is off",async({page,context})=
   const saved=await service(context,page,false,"",NAMES),ai=await reader(context,page,{enabled:false});
   await open(page);await paste(page);
   await expect(page.getByText(/^表から分けた/)).toBeVisible();await expect(figure(page).getByText(/p [=<]/).first()).toBeVisible();
-  await expect(page.getByText(/AI/)).toHaveCount(0);await expect(page.getByText(WAITS)).toHaveCount(0);await expect(page.getByText(BY_RULES)).toHaveCount(0);
+  await expect(page.getByText(/AI/)).toHaveCount(0);await expect(page.getByText(WAITS)).toHaveCount(0);await expect(figure(page).getByText(BY_RULES)).toHaveCount(0);
   expect([ai.asked,ai.kept,ai.said,saved.unexpected]).toEqual([[],[],[],[]]);
 });
 
@@ -80,9 +80,12 @@ test("the first table waits for one press, and what the reading makes of it is o
   expect(ai.sent()).toHaveLength(1);expect(ai.said.at(-1)).toEqual({allowed:true,scope:"1"});
   expect(await shown()).toEqual(before);expect(await heads(page)).toEqual(["rig 1","rig 2","rig 3"]);
   await note(page).getByRole("button",{name:"この分け方にする"}).click();
-  await expect.poll(()=>heads(page)).toEqual(["WT","hir2"]);await expect(note(page).getByText(`AI が列の意味を読んだ。${BY_AI}`)).toBeVisible();await expect(figure(page).getByText(BY_AI)).toBeVisible();
+  await expect.poll(()=>heads(page)).toEqual(["WT","hir2"]);await expect(note(page).getByText(`AI が表を読んで分けた。${BY_AI}`)).toBeVisible();await expect(figure(page).getByText(BY_AI)).toBeVisible();
   await expect.poll(()=>ai.kept.at(-1)?.by).toBe("ai");
   await expect.poll(()=>saved.experiment()?.unit).toBe("animal");expect(saved.experiment()!.units).toHaveLength(6);
+  // Mouse 1 of the one group is another one than mouse 1 of the other: no line joins them, no colour is shared, and the words count each group.
+  const plot=figure(page).locator("svg").first();await expect(plot.locator("path[fill=none]")).toHaveCount(0);await expect(figure(page).getByText("大きい点：マウス 1 匹の平均（n = 3）")).toBeVisible();
+  await expect.poll(()=>plot.locator("circle").evaluateAll(all=>new Set(all.map(own=>own.getAttribute("fill")??"")).size)).toBe(2);
   // Back to the rules, which the researcher preferred then; and back to what was before the table.
   await page.keyboard.press("ControlOrMeta+Z");await expect.poll(()=>heads(page)).toEqual(["rig 1","rig 2","rig 3"]);await expect.poll(()=>ai.kept.at(-1)?.by).toBe("researcher");
   await page.keyboard.press("ControlOrMeta+Z");await expect(page.getByText(/^表から分けた/)).toHaveCount(0);
@@ -94,7 +97,8 @@ test("the first table waits for one press, and what the reading makes of it is o
 
 test("whoever does not press is not asked again, and finds it in the settings",async({page,context})=>{
   await service(context,page,false,"",NAMES);const ai=await reader(context,page);
-  await open(page);await paste(page);await expect(note(page).getByRole("button",{name:"AI で読む"})).toBeVisible();await expect.poll(()=>ai.said).toEqual([{allowed:false,scope:"1"}]);
+  // With the table everything about it is taken back, and comes again with the next paste of the same page.
+  await open(page);await paste(page);await expect(note(page).getByRole("button",{name:"AI で読む"})).toBeVisible();await page.keyboard.press("ControlOrMeta+Z");await expect(note(page)).toHaveCount(0);await expect.poll(()=>ai.said).toEqual([{allowed:false,scope:"1"}]);
   await page.reload();await expect(page.getByText("12 枚すべて測定済み")).toBeVisible();await paste(page);
   await expect(note(page).getByText(BY_RULES)).toBeVisible();await expect(page.getByRole("button",{name:"AI で読む"})).toHaveCount(0);
   await page.getByRole("button",{name:"AI の設定"}).click();
@@ -109,14 +113,14 @@ test("an answer in time divides the images before a p value was seen",async({pag
   const late=gate();await service(context,page,false,"",NAMES);const ai=await reader(context,page,{allowed:true,asked:true},async()=>{await late.opened;return {body:{state:"answer",answer:ANSWER,correction:null,reused:false}};});
   await open(page);const shown=await watch(page);await paste(page);
   // Groups and points are there at once; the p value says what it waits for.
-  await expect.poll(()=>heads(page)).toEqual(["rig 1","rig 2","rig 3"]);await expect(figure(page).getByText(WAITS)).toBeVisible();await expect(note(page).getByText("表の列の意味を読んでいる")).toBeVisible();
+  await expect.poll(()=>heads(page)).toEqual(["rig 1","rig 2","rig 3"]);await expect(figure(page).getByText(WAITS)).toBeVisible();await expect(note(page).getByText("AI が列の意味を読んでいる")).toBeVisible();
   await page.waitForTimeout(1500);expect(await shown()).toEqual([]);
   // In the figure everything stands where it will stand with the p value, which comes when the time is over.
   const small=figure(page).getByRole("button",{name:/^核の数/}),place=await box(small);await expect(figure(page).getByRole("button",{name:"図を保存"})).toBeDisabled();
   late.go();
   await expect.poll(()=>heads(page)).toEqual(["WT","hir2"]);await expect(figure(page).getByText(/p [=<]/).first()).toBeVisible();await expect(figure(page).getByText(WAITS)).toHaveCount(0);
   await page.waitForTimeout(500);expect(new Set(await shown()).size).toBe(1);
-  await expect(note(page).getByText(`AI が列の意味を読んだ。${BY_AI}`)).toBeVisible();expect(ai.sent()).toHaveLength(1);
+  await expect(note(page).getByText(`AI が表を読んで分けた。${BY_AI}`)).toBeVisible();expect(ai.sent()).toHaveLength(1);
   await expect(figure(page).getByRole("button",{name:"図を保存"})).toBeEnabled();expect((await box(small))[0]).toBe(place[0]);
   await expect.poll(()=>ai.kept.at(-1)).toMatchObject({by:"ai",division:{uses:["image","none","group","animal"],open:true}});
 });
@@ -144,6 +148,18 @@ for(const width of [1440,390])test(`nothing in the figure moves when the p value
   await expect(figure(page).getByText(/p [=<]/).first()).toBeVisible({timeout:20_000});await page.waitForTimeout(300);expect(await places()).toEqual(before);
 });
 
+test("the same mice in several groups are joined, counted once, and have a colour of their own; others of one number have not",async({page,context})=>{
+  const saved=await service(context,page,false,"",NAMES);await reader(context,page,{enabled:false});await open(page);
+  // Mouse 1 to 3 of the wild types and of the knockouts are six, each looked at in two regions.
+  await paste(page,[["Image_ID","Genotype","Region","Mouse"],...IMAGES.map((image,at)=>[image,at<6?"WT":"KO",at%2?"DG":"CA1",`${Math.floor(at/2)%3+1}`])].map(row=>row.join("\t")).join("\n"));
+  await page.getByRole("button",{name:"列の使い方"}).click();for(const [column,use] of [["Genotype","second"],["Region","group"]])await page.getByRole("combobox",{name:`${column} の使い方`}).selectOption(use);
+  await expect(page.getByText("n：マウス（各群 3 匹、計 6 匹）")).toBeVisible();expect(saved.experiment()?.units).toHaveLength(6);
+  const plot=figure(page).locator("svg").first(),joins=plot.locator("path[fill=none]");await expect(joins).toHaveCount(6);
+  expect(await joins.evaluateAll(all=>new Set(all.map(own=>own.getAttribute("stroke"))).size)).toBe(6);
+  // The same colours stand beside the rows of the images.
+  const marks=await page.locator("tbody th i").evaluateAll(all=>all.map(own=>getComputedStyle(own).backgroundColor)),lines=await joins.evaluateAll(all=>all.map(own=>getComputedStyle(own).stroke));expect(new Set(marks)).toEqual(new Set(lines));
+});
+
 for(const [name,reply] of [
   ["that never comes",async()=>new Promise<never>(()=>{})],
   ["that failed",async()=>({status:503,body:{detail:"proposal_model_unavailable"}})],
@@ -161,7 +177,7 @@ for(const [name,reply] of [
 test("a contradiction about n leaves n open, and no run of the names under the new groups",async({page,context})=>{
   const saved=await service(context,page,false,"",NAMES.map((name,at)=>`Rep${at%2+1}/${name}`));await reader(context,page,{allowed:true,asked:true},async()=>({body:{state:"answer",answer:{...ANSWER,unit:{...ANSWER.unit,by:"c0"}},correction:null,reused:false}}));
   await open(page);await paste(page);
-  await expect(note(page).getByText("AI が列の意味を読んだ。群：Sample（WT、hir2）、n：分からない")).toBeVisible();await expect.poll(()=>saved.experiment()?.groups.length).toBe(2);expect(saved.experiment()!.units).toEqual([]);
+  await expect(note(page).getByText("AI が表を読んで分けた。群：Sample（WT、hir2）、n：分からない")).toBeVisible();await expect.poll(()=>saved.experiment()?.groups.length).toBe(2);expect(saved.experiment()!.units).toEqual([]);
 });
 
 test("what the researcher changes while the table is read stays",async({page,context})=>{
@@ -183,28 +199,30 @@ test("the control that the researcher chooses meanwhile does not count as a chan
   await open(page);await paste(page);await expect(figure(page).getByText(WAITS)).toBeVisible();
   await page.getByRole("button",{name:"対照を選ぶ"}).click();await page.getByRole("menuitemradio",{name:"rig 2"}).click();
   await page.mouse.move(2,2);await page.waitForTimeout(1200);late.go();
-  await expect(note(page).getByText(/^AI が列の意味を読んだ。/)).toBeVisible();
+  await expect(note(page).getByText(/^AI が表を読んで分けた。/)).toBeVisible();
   await expect.poll(()=>{const own=saved.experiment();return own?.groups.find(({id})=>id===own.control_group_id)?.label;}).toBe("rig 2");
 });
 
 for(const [name,touch] of [["a pointer",async(page:Page)=>{await note(page).getByRole("button",{name:"列の使い方"}).hover();}],["the keyboard",async(page:Page)=>{await note(page).getByRole("button",{name:"列の使い方"}).focus();}]] as const)test(`no button moves while ${name} is on the line`,async({page,context})=>{
   const late=gate();await service(context,page,false,"",NAMES);await reader(context,page,{allowed:true,asked:true},async()=>{await late.opened;return {body:{state:"answer",answer:ANSWER,correction:null,reused:false}};});
+  await open(page);await paste(page);await expect(note(page).getByText("AI が列の意味を読んでいる")).toBeVisible();
   for(const width of [1440,390]){
-    await page.setViewportSize({width,height:900});
-    if(width===1440){await open(page);await paste(page);await expect(note(page).getByText("表の列の意味を読んでいる")).toBeVisible();}
+    await page.setViewportSize({width,height:900});await touch(page);await page.waitForTimeout(300);
+    const places=async()=>Promise.all([note(page).getByRole("button",{name:"列の使い方"}),note(page).getByRole("button",{name:"表の知らせを閉じる"}),page.locator("[data-image]").first(),note(page)].map(box)),before=await places();
+    if(width===1440){await page.waitForTimeout(1200);late.go();await expect(note(page).getByText(`AI の読み方では、${BY_AI}`)).toBeVisible();await page.waitForTimeout(300);expect(await places()).toEqual(before);}
+    else {
+      // The same with a small screen: what the answer brings stands behind what was there.
+      const [columns]=before,take=await box(note(page).getByRole("button",{name:"この分け方にする"}));expect(take[0]).toBeGreaterThan(columns[0]);expect(take[1]).toBe(columns[1]);
+    }
   }
-  await page.setViewportSize({width:1440,height:900});await touch(page);await page.waitForTimeout(1200);
-  const buttons=note(page).getByRole("button"),count=await buttons.count(),places=await Promise.all(Array.from({length:count},(_,at)=>box(buttons.nth(at)))),images=await box(page.locator("[data-image]").first()),frame=await box(note(page));
-  late.go();await expect(note(page).getByText(`AI の読み方では、${BY_AI}`)).toBeVisible();await page.waitForTimeout(300);
-  expect(await Promise.all(Array.from({length:count},(_,at)=>box(buttons.nth(at))))).toEqual(places);expect(await box(page.locator("[data-image]").first())).toEqual(images);expect(await box(note(page))).toEqual(frame);
   expect(await heads(page)).toEqual(["rig 1","rig 2","rig 3"]);
 });
 
 test("the table and its columns are there again when the analysis is opened the next day",async({page,context})=>{
   await service(context,page,false,"",NAMES);const ai=await reader(context,page,{allowed:true,asked:true});
-  await open(page);await paste(page);await expect(note(page).getByText(`AI が列の意味を読んだ。${BY_AI}`)).toBeVisible();await expect.poll(()=>ai.kept.at(-1)?.by).toBe("ai");
+  await open(page);await paste(page);await expect(note(page).getByText(`AI が表を読んで分けた。${BY_AI}`)).toBeVisible();await expect.poll(()=>ai.kept.at(-1)?.by).toBe("ai");
   const before=ai.kept.length;await page.reload();
-  await expect(note(page).getByText(`AI が列の意味を読んだ。${BY_AI}`)).toBeVisible();await expect.poll(()=>heads(page)).toEqual(["WT","hir2"]);
+  await expect(note(page).getByText(`AI が表を読んで分けた。${BY_AI}`)).toBeVisible();await expect.poll(()=>heads(page)).toEqual(["WT","hir2"]);
   await note(page).getByRole("button",{name:"列の使い方"}).click();await expect(page.getByRole("combobox",{name:"Sample の使い方"})).toHaveValue("group");
   expect([ai.sent().length,ai.kept.length]).toEqual([1,before]);
 });
@@ -212,7 +230,7 @@ test("the table and its columns are there again when the analysis is opened the 
 test("a table that was corrected before is divided as it was corrected, without a model and without a press",async({page,context})=>{
   await service(context,page,false,"",NAMES);const ai=await reader(context,page);ai.store.corrected={uses:["image","none","group","animal"],also:[],unit:null,apart:[],open:false};
   await open(page);const shown=await watch(page);await paste(page);
-  await expect(note(page).getByText("前に直した列の使い方。群：Sample（WT、hir2）")).toBeVisible();await expect.poll(()=>heads(page)).toEqual(["WT","hir2"]);
+  await expect(note(page).getByText("前に直した使い方で分けた。群：Sample（WT、hir2）")).toBeVisible();await expect.poll(()=>heads(page)).toEqual(["WT","hir2"]);
   await expect(figure(page).getByText(/p [=<]/).first()).toBeVisible();expect(new Set(await shown()).size).toBe(1);expect(ai.sent()).toEqual([]);
 });
 

@@ -136,7 +136,7 @@ export function ImagesPanel({experiment, fields, view, stains, height, opened, s
   const at = ({group, level}: Column): Move => ({group_id: group.id, level_id: level?.id ?? null});
   return <div className={styles.panel} ref={element}>
     <span id={help} hidden>矢印キーで画像を移る。Enter で開く。スペースで選ぶ。</span>
-    {grid.columns.length > 0 && <table className={styles.grid} data-stacks={!grid.rows || undefined} data-many={grid.columns.length >= MANY || undefined}>
+    {grid.columns.length > 0 && <table className={styles.grid} data-stacks={!grid.rows || undefined} data-many={grid.columns.length >= MANY || undefined} data-plain={!grid.columns.some(({control: own}) => own) || undefined}>
       <thead>
         {levels.length > 0 && <tr>{grid.rows && <td data-corner=""/>}{levels.map(level => <th key={level.id} scope="colgroup" colSpan={grid.columns.filter(column => column.level?.id === level.id).length}>
           <EditableName name={level.label} label={experiment.second?.label ?? "もう 1 つの違い"} onRename={text => onChange(rename(experiment, "levels", level.id, text))}/></th>)}</tr>}

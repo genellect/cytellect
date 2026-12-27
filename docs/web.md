@@ -371,7 +371,7 @@ design that it was shown with, so another window cannot change it on the way. A 
 
 For images whose names do not say what they are. The researcher copies cells in Excel and presses Ctrl+V anywhere on the
 screen but in a field, or uses the button beside the images without a group. The images are divided at once. One row says
-what was understood (「表から分けた：27 枚すべて。群 3、実験回 3（群で共通）」), 「1 つ戻す」 takes it back, and the row goes with the next
+what was understood (「表から分けた。群：Line（CRISPR、DMD、Healthy）、n：Experiment（3 回）」), 「1 つ戻す」 takes it back, and the row goes with the next
 change. A table that comes while images are still read divides them when all are here and what their names say is saved.
 
 | Step | What is done |
@@ -395,10 +395,10 @@ an animal (`mouse718`); a column with another value for every image is never off
 | Part | What it does |
 |---|---|
 | `table-asked.ts` | What is sent, with people and long numbers replaced, in 24,576 bytes at most; the key by which a table that comes again is known |
-| `use-table-reading.ts` | The first table of an account offers 「AI で読む」 once; the division by the rules and its p value do not wait for it. From then on every table is read as it is pasted: groups and points stand at once, and the p value waits for at most 15 seconds. An answer in time divides the images anew. An answer that comes later, one that finds the researcher's own change, or a hand on a button or within a second of the last press, is offered in one line with 「この分け方にする」. A failure is not told: the rules count |
+| `use-table-reading.ts` | The first table of an account offers 「AI で読む」 once; the division by the rules and its p value do not wait for it. From then on every table is read as it is pasted: groups and points stand at once, and the p value waits for at most 15 seconds. An answer in time divides the images anew. An answer that comes later, one that finds the researcher's own change, or a hand on a button or within a second of the last press, is offered in the first row, in the place of what stood there, with 「この分け方にする」. A failure is not told: the rules count |
 | `table-answer.ts` | Holds the answer against the table, field by field, and hands it to the same functions as the presses. n stays open where the answer does not say it, and animals begin anew only where it says so, or between a wild type and a knockout |
 | `table-division.ts` | What the columns were used for, in tokens: kept with the analysis, there again when it is opened, and used for the same table elsewhere when the researcher corrected it |
-| `TableAi.tsx`, `table-ai.ts` | The line, 「送るもの」, the AI settings, and every sentence about it. `TABLE_AI_PUBLISHED` puts the sentences into the privacy policy and the scope of the AI |
+| `TableAi.tsx`, `table-ai.ts` | What the first row says of it, the offer with 「送るもの」, the AI settings, and every sentence about it. `TABLE_AI_PUBLISHED` puts the sentences into the privacy policy and the scope of the AI |
 
 Nothing in the figure's column moves when a p value comes: its words stand there from the beginning, with an empty place for each p value.
 
@@ -408,22 +408,29 @@ the first row. It is left out only when **one** difference that is told, with al
 would. Names and sentences are taken apart place by place (`placesOf` in `experiment-reading.ts`): `mel_Erastin_conc_5` is a drug and a
 dose, each told with its own values.
 
-Each line has what the difference can be: 「で分ける」 makes groups of it, 「を実験回にする」 or 「を個体にする」 makes it what n counts, and left alone it
-stays told. What divides the images already is taken back with 「で分けない」 where there is more than one of it. First stands what may change n. Then come the
+The note is two rows. The first says by which columns the images are divided and what n counts (`columnsSaid` in `table-said.ts`). The second
+says the differences by their values, in one line: 「同じ群にある違い：WT・hir2、rig 1・rig 2」. First stands what may change n. Then come the
 differences that look like a condition (under a word for a treatment, a genotype, a dose or a time, or by few values that say one), and then
-words that nearly every image has, numbers, remarks, words of a few images, and what has more values than can be read.
+words that nearly every image has, numbers, remarks, words of a few images, and what has more values than can be read. Only where the line is
+full does it end with 「ほか N 件」: the width of the values is measured on the screen, and measured again when the window changes (`fold.ts`).
 
-Three lines are shown (`fold.ts`); a single further one is shown as well. The line that opens the others says what they are by their headings:
-「ほか：時間、濃度、抗体」. What only the names know is called 「ファイル名の違い」, however many places of them differ, and is told by its values in the opened list. A column without a heading is called by its values. Only where the line is full does it end with 「ほか N 件」:
-the width of the names is measured on the screen, and measured again when the window changes.
+A single difference has its button beside it. All others, and what divides the images already, are changed behind 「列の使い方」. Every button
+says by itself what it does: 「WT と hir2 でも分ける」, 「Mouse を n として数える」, 「d1・d2・d3 を別の実験回として数える」, 「Group で分けない」.
+
+**n is said in one way everywhere** (`unit-words.ts`): 「n：マウス（各群 3 匹）」 above the images and beside the figure, 「マウス 1 匹の平均（n = 3）」
+for the points. The word comes from the heading of the column or the names of the animals; where nothing says it, it is 「個体」. Animals that
+several groups hold are said to be the same: 「どの群も同じ 3 匹」, 「各群 4 匹、計 6 匹」. The count, the lines, the colours and the p value
+go by the ids of the animals in the design: the API matches groups only through an animal that several of them hold, and names every one of them
+in its answer (`units`). Mouse 1 of the wild types and mouse 1 of the knockouts are two, without a line, without a shared colour, and compared as
+independent. `matched-cases.json` holds the calculation and the stand-in of the browser tests to the same cases.
 
 | The row says | When |
 |---|---|
-| 「1 つの群にまとめた：DMSO・Wort・BrefA」 | A column, or a place in the names or in the words of a cell, differs within a group. Six values are written out, of more the first three and how many there are |
+| 「同じ群にある違い：DMSO・Wort・BrefA」 | A column, or a place in the names or in the words of a cell, differs within a group. Six values are written out, of more the first three and how many there are |
 | 「同じ番号は同じ個体：HSF2BP・BRME1」 | Nothing but its number says that two images show one animal (or one run), the numbers are counted from 1 under both values, and it is told nowhere else |
-| 「Sample を個体にする」 | A column, or a place in the names, may say what n counts, and nothing else does |
-| 「分けたもの：Compound、4min・30min」 | Two or more things divide the images |
-| 「群で共通」, 「名前の日付」 behind the number of animals or runs | The same ones stand in several groups; the table does not say them, and the names do |
+| 「n の候補：Sample」 | A column, or a place in the names, may say what n counts, and nothing else does |
+| 「n：名前の日付（3 回）」 | The table does not say the runs, and the names do |
+| 「（9 枚のうち 8 枚）」 | The table names only some of the images |
 | 「1 枚の中で違う：…」 | The table says several things of single images, so that it can divide none of them |
 | 「表にない画像」, 「群が空の画像」, 「行が食い違う画像」 | With a click that chooses them |
 
