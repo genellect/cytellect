@@ -347,6 +347,23 @@ def test_one_file_for_each_colour_in_any_order_gives_the_same_colours_the_same_i
     assert [source.path for source in read.info("Rep1/1").reading.sources] == ["Rep1/1_DAPI.tif", "Rep1/1_GFP.tif"]
 
 
+def test_a_colour_picture_named_after_one_stain_shows_it_in_the_colour_that_holds_nearly_all(root):
+    """As a microscope's software exports DAPI in blue: a scale bar and a little noise in the other two, which are kept."""
+    signal, noise = numbers(60, 60, kind=np.uint8, top=250), numbers(60, 60, kind=np.uint8, top=9)
+    blue, green, spread = np.dstack([noise, noise.T, signal]), np.dstack([noise, signal.T, noise.T]), np.dstack([signal, signal.T, noise])
+    for picture_ in (blue, green, spread):
+        picture_[50:52, 10:50] = 255
+    for name, picture_ in {"1_DAPI.png": blue, "1_EdU.png": green, "2_DAPI.png": spread}.items():
+        Image.fromarray(picture_).save(root / name)
+    read = Import(root, {"fields": [planned("1", ("1_DAPI.png", {"colour": "DAPI", "stain": "DAPI"}), ("1_EdU.png", {"colour": "EdU", "stain": "EdU"})),
+                                    planned("2", ("2_DAPI.png", {"colour": "DAPI", "stain": "DAPI"}))]})
+    named = {channel.stain: channel.channel_id for channel in read.info("1").channels if channel.stain}
+    assert set(named) == {"DAPI", "EdU"} and len(read.info("1").channels) == 6
+    assert np.array_equal(read.array(named["DAPI"], "1"), blue[..., 2]) and np.array_equal(read.array(named["EdU"], "1"), green[..., 1])
+    # Nobody knows which of two colours is the stain.
+    assert [channel.stain for channel in read.info("2").channels] == [None, None, None]
+
+
 def test_the_bits_of_a_detector_and_of_a_smaller_type_are_kept(root):
     """In the plane that is measured nothing shows them any more: 4,095 and 255 are no end of 16 bits (saturation.py)."""
     twelve = numbers(2, 30, 40, top=4000)
@@ -519,6 +536,23 @@ def test_what_shows_the_same_once_more_is_set_aside_and_named(root):
     for name in ("1_CH1.tif", "1_CH2.tif", "again.tif"):
         (root / name).unlink()
     assert list(Import(root).fields) == ["1_Overlay"]
+
+
+def test_a_stain_that_no_cell_has_does_not_make_two_places_one(root):
+    """The exported picture of it is the same empty one everywhere, byte for byte."""
+    fields = []
+    for name in ("A", "B", "C"):
+        tifffile.imwrite(root / f"{name}_DAPI.tif", numbers(20, 20), metadata=None)
+        tifffile.imwrite(root / f"{name}_GFP.tif", np.zeros((20, 20), np.uint8), metadata=None)
+        fields.append(planned(name, (f"{name}_DAPI.tif", {"colour": "DAPI", "stain": "DAPI"}), (f"{name}_GFP.tif", {"colour": "GFP", "stain": "GFP"})))
+    read = Import(root, {"fields": fields})
+    assert sorted(read.fields) == ["A", "B", "C"] and not read.aside
+    # What does show something is the same place, also beside another stain.
+    gfp = numbers(20, 20)
+    for name in ("A", "B", "C"):
+        tifffile.imwrite(root / f"{name}_GFP.tif", gfp, metadata=None)
+    again = Import(root, {"fields": fields})
+    assert len(again.fields) == 1 and [one["why"] for one in again.aside] == ["instead", "instead"]
 
 
 def test_the_same_file_twice_is_one_field_also_from_another_import(root):

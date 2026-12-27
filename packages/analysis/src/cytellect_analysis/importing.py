@@ -57,6 +57,7 @@ from .import_planes import (
     holds_regions,
     positions,
     said_of,
+    shown_in,
     type_of_sum,
     viewed,
 )
@@ -162,6 +163,7 @@ class Reading:
     keep_free: int = 0  # bytes on the disk
     strict: bool = False  # for the tests: a fault of this code ends the reading
     hashes: dict[Path, str] = field(default_factory=dict)
+    _blank: dict[str, bool] = field(default_factory=dict)  # by the first letters of their hashes: files that hold one value
     owner: dict[str, str] = field(default_factory=dict)  # the set that each file went into
     _files_of: dict[str, set[str]] = field(default_factory=dict)  # and the files of each set
     reports: dict[str, Report] = field(default_factory=dict)  # of each set
@@ -178,7 +180,25 @@ class Reading:
 
     # --- all files ---
 
+    def _is_blank(self, seen: Seen, digest: str) -> bool:
+        """Whether the one picture of a file holds a single value."""
+        if digest not in self._blank:
+            file = next((file for mark in sorted(seen.marks) if (file := self.all.get(mark)) and self._hash(file)[:16] == digest), None)
+            self._blank[digest] = False
+            if file is not None:
+                try:
+                    with OpenFiles(self) as files:
+                        if (part := files.only_picture(file)) is not None and part[1].sizes["Z"] * part[1].sizes["T"] == 1:
+                            planes = (part[0].plane(part[1], c=c) for c in range(part[1].sizes["C"]))
+                            self._blank[digest] = all(bool(plane.min() == plane.max()) for plane in planes)
+                except MemoryError:
+                    raise
+                except Exception:  # damaged: that is said when it is read
+                    pass
+        return self._blank[digest]
+
     def run(self) -> None:
+        self.images.blank = self._is_blank
         try:
             looked = look(self.files, self.scratch, self.room, self._alive, self._skipped, self.patience)
         except MemoryError:
@@ -947,8 +967,12 @@ class Reading:
                 part.plane = self._listened(part.plane)
                 colours, kind, light = colours_of(part, moment, heights, settings.exported, source.opened.format in LOSSY)
                 words = source.words[index] if index < len(source.words) else None
-                for colour in colours:
-                    if words is not None:
+                shows = shown_in(colours) if words is not None and words.stain and kind == "three" and not light else None
+                for place, colour in enumerate(colours):
+                    if words is not None and shows is not None:
+                        # The stain in the name of a picture is the one of red, green and blue that shows nearly all there is.
+                        colour.written, colour.stain = (words.colour, words.stain) if place == shows else (None, None)
+                    elif words is not None:
                         # Of three colours that one file has, nobody knows which one is the stain in its name.
                         colour.written = " ".join(filter(None, (words.colour, colour.said.name if len(colours) > 1 else None))) or None
                         colour.stain = words.stain if len(colours) == 1 else None
