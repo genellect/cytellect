@@ -141,11 +141,14 @@ ENGINE_RECORDS = frozenset({"cellpose-raw-labels.npy", "cellpose-anchor-labels.n
 
 def _drop_working_files(folder: Path) -> None:
     """Removes the copies a detector worked on, once its outlines are saved. Nothing reads them again, and they take more
-    room than the image. One that another program holds stays."""
+    room than the image. One that another program holds stays. The detection that sets the size of the nuclei by itself works in
+    a folder of its own in here."""
     if not folder.is_dir():
         return
     for path in list(folder.iterdir()):
-        if path.name not in ENGINE_RECORDS and path.is_file():
+        if path.is_dir() and not path.is_symlink():
+            _drop_working_files(path)
+        elif path.name not in ENGINE_RECORDS and path.is_file():
             with suppress(OSError):
                 path.unlink()
     with suppress(OSError):
