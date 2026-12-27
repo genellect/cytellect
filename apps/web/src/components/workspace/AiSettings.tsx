@@ -4,6 +4,7 @@ import {CLOUD_MODE,post,request} from "@/lib/api";
 import {cloudAiStatusText} from "@/lib/cloud-messages";
 import type {components} from "@/lib/generated";
 import {AI_SCOPE, DISCUSSION_SCOPE, includePreviews, setIncludePreviews, subscribeAiSettings} from "@/lib/workspace/ai-settings";
+import {TableAiOfAccount} from "@/components/flow/TableAi";
 import styles from "./ai-settings.module.css";
 
 type Status = components["schemas"]["AiStatus"];
@@ -94,6 +95,7 @@ export function AiSettings(){
       <p>{AI_SCOPE}</p><p>{DISCUSSION_SCOPE}</p>
       <label><input type="checkbox" checked={previews} onChange={event=>setIncludePreviews(event.target.checked)}/>
         AI への相談で代表視野の縮小画像も送る（チャンネルごと、512 px 以下）</label>
+      <TableAiOfAccount/>
     </>}
   </details>;
 }

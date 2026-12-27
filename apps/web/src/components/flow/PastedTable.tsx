@@ -5,6 +5,8 @@ import type {Experiment} from "@/lib/flow/experiment";
 import {fittingIn, foldOf} from "@/lib/flow/fold";
 import {readOtherwise, type Use} from "@/lib/flow/table";
 import type {PastedTable} from "@/lib/flow/use-table";
+import type {TableReading} from "@/lib/flow/use-table-reading";
+import {ReadingLine, Sent} from "./TableAi";
 import flow from "./flow.module.css";
 import styles from "./pasted-table.module.css";
 
@@ -21,6 +23,8 @@ interface Props {
   nameOf: (image: string) => string;
   onSelect: (images: readonly string[]) => void;
   onChange: (next: Experiment) => void;
+  /** Reading the table with AI; its line stands below everything else, so that nothing above it moves. */
+  reading: TableReading;
   /** How much of the panel the note takes, as soon as it stands there and whenever that changes. */
   onHeight: (height: number) => void;
 }
@@ -36,7 +40,7 @@ function Note({more, onHeight, children}: {more: boolean; onHeight: (height: num
     observer.observe(element);
     return () => {observer.disconnect();onHeight(0);};
   }, [onHeight]);
-  return <div className={styles.box} ref={box}><div className={styles.note} data-further={more || undefined}>{children}</div></div>;
+  return <div className={styles.box} data-table-note ref={box}><div className={styles.note} data-further={more || undefined}>{children}</div></div>;
 }
 /** The differences behind one press, by their headings: as many as the line has room for, and how many more there are. */
 function Behind({behind, open, onOpen}: {behind: ReturnType<typeof foldOf>["behind"]; open: boolean; onOpen: () => void}) {
@@ -61,15 +65,17 @@ function Behind({behind, open, onOpen}: {behind: ReturnType<typeof foldOf>["behi
 }
 /** What the pasted table was understood to say, in one row; below it, what stands together although the table or the names tell it apart,
  * with one press to divide by it. What every column was taken for is changed behind 「列の使い方」. */
-export function PastedTableLine({pasted, said, nameOf, onSelect, onChange, onHeight}: Props) {
-  const [open, setOpen] = useState(false), [all, setAll] = useState(false), id = useId(), {made} = pasted;
+export function PastedTableLine({pasted, said, nameOf, onSelect, onChange, onHeight, reading}: Props) {
+  const [open, setOpen] = useState(false), [sent, setSent] = useState(false), [all, setAll] = useState(false), id = useId(), {made} = pasted;
   const close = <button type="button" className={styles.close} aria-label="表の知らせを閉じる" title="閉じる" onClick={pasted.close}><span aria-hidden="true">×</span></button>;
   const note = (inside: ReactNode, more = false) => <Note more={more} onHeight={onHeight}>{inside}</Note>;
   if (pasted.waiting) return note(<p role="status">表：画像の読み取りを待っている</p>);
   if (pasted.nothing) return note(<><p role="status">表の中に、画像の名前や番号が見つからない</p>{close}</>);
   if (pasted.choices.length) return note(<><p role="status"><strong>表の番号：名前のどの数字か</strong></p>
     {pasted.choices.map(({image, cell, take}, at) => <button type="button" key={at} className={flow.button} onClick={take}>「{nameOf(image)}」は {cell}</button>)}{close}</>);
-  if (!made || !said) return null;
+  const read = reading.slot && <ReadingLine reading={reading} slot={reading.slot} sent={sent} onSent={() => setSent(!sent)}/>, sending = sent && reading.slot?.kind === "asks" && <Sent/>;
+  // A change by hand took the note away; what is still open about the table stays.
+  if (!made || !said) return read && reading.slot?.kind !== "said" ? <>{note(read, true)}{sending}</> : null;
   const named = (images: readonly string[]) => images.slice(0, NAMES).map(nameOf).join("\n"), {table, uses} = made, unitName = (kind: "animal" | "run") => kind === "animal" ? "個体" : "実験回";
   const some = (label: string, images: readonly string[]) => images.length > 0 && <button type="button" className={styles.some} title={named(images)} aria-label={`${label} ${images.length} 枚を選ぶ`} onClick={() => onSelect(images)}>{label} {images.length} 枚</button>;
   // Another column finds the images: the table is read anew by it.
@@ -90,7 +96,9 @@ export function PastedTableLine({pasted, said, nameOf, onSelect, onChange, onHei
         {said.divides.length > 1 && <div className={styles.divides}><span>分けたもの：</span>{said.divides.map(({text, take}) => <span key={text}><strong>{text}</strong>{press(text, "で分けない", take)}</span>)}</div>}
         {said.several.length > 0 && <span>1 枚の中で違う：{said.several.join("、")}</span>}
       </div>}
-    </>, further(said))}
+      {read}
+    </>, further(said) || !!read)}
+    {sending}
     {open && <div className={styles.uses} id={id}>
       {(table.other || table.without > 0) && <div className={styles.offers}>
         {table.other && <button type="button" className={flow.button} onClick={() => pasted.find({table: readOtherwise(table)})}>名前の別の番号で探す</button>}

@@ -16,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 TableReadingProtocol = Literal["table-reading/1.0.0"]
 TABLE_READING_PROTOCOL: TableReadingProtocol = "table-reading/1.0.0"
 TABLE_READING_PROMPT_VERSION = "2026-12-27.1"
+# The description of what is sent that a researcher agrees to once (table-ai.ts). A new one is asked for only when more is sent.
+TABLE_READING_SCOPE = "1"
 # As many UTF-8 bytes as the context has at most, as JSON without blanks. The proposal service refuses more.
 TABLE_READING_BYTES = 24 * 1024
 
@@ -104,6 +106,21 @@ class TableReadingUnit(TableReadingModel):
     by: AnswerSource | None
     # Under each value of these (age, cage) the numbers begin anew.
     renewed_in: list[AnswerSource] = Field(max_length=440)
+
+
+class TableCount(TableReadingModel):
+    by: Source
+    counts: Literal["animal", "run"]
+
+
+class TableDivision(TableReadingModel):
+    """What the columns of a table were used for in the end, in the same tokens, whoever said it."""
+    uses: list[Literal["image", "group", "second", "run", "animal", "none"]] = Field(max_length=400)
+    also: list[Source] = Field(max_length=440)
+    unit: TableCount | None
+    apart: list[Source] = Field(max_length=440)
+    # n was left open on purpose: no run or animal of the names counts.
+    open: bool
 
 
 class TableReadingAnswer(TableReadingModel):

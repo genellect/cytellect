@@ -25,6 +25,10 @@ export interface Divided {
   apart: readonly Source[];
   /** What is told first of the differences that were put together, where somebody who read the table said so (table-answer.ts). */
   first: readonly Source[];
+  /** Who said what the columns are: the rules of the reader, a model, or the researcher. */
+  by: "rules" | "ai" | "researcher";
+  /** The groups, runs and animals of the names count for nothing: a model read the table, and said itself what n counts. */
+  open: boolean;
 }
 const known = new WeakMap<Experiment, Divided>();
 export const dividedBy = (experiment: Experiment): Divided | null => known.get(experiment) ?? null;
@@ -70,7 +74,7 @@ const NONE: ImagePlace = {group_id: null, level_id: null, unit_id: null};
  * their groups where it has groups, their runs where it has runs. A further difference that the table does not have divides no more, so
  * that no image of the table stands without a place; it is told (`saidOf`). `also`: which of the differences told before divide as well.
  */
-export function divided(before: Experiment, table: Table, {uses = table.uses, told = knownBefore(before).told, read = new Set(), apart = [], first = [], ...given}: Partial<Pick<Divided, "uses" | "told" | "read" | "also" | "unit" | "apart" | "first">> = {}): Experiment {
+export function divided(before: Experiment, table: Table, {uses = table.uses, told = knownBefore(before).told, read = new Set(), apart = [], first = [], by = "rules", open = false, ...given}: Partial<Pick<Divided, "uses" | "told" | "read" | "also" | "unit" | "apart" | "first" | "by" | "open">> = {}): Experiment {
   const division = divide(table, uses, told[0].of), {units: counted, places} = division, grouped = division.groups.length > 0, leveled = division.levels.length > 0, groups = naming(before.groups, read), levels = naming(before.second?.levels ?? [], read), units = naming(before.units ?? [], new Set());
   const groupIds = fitted(division.groups).map(groups.find), levelIds = fitted(division.levels).map(levels.find), unitIds = new Map<string, string>(), fields: Record<string, ImagePlace> = {};
   // Animals are numbered anew in every group: one of the same name is another one.
@@ -126,7 +130,7 @@ export function divided(before: Experiment, table: Table, {uses = table.uses, to
   }
   const next = tidy({...before, version: EMPTY.version, unit: counted?.kind ?? unit_?.as ?? before.unit, groups: groups.labels, units: units.labels, fields, second: levels.labels.length > 1 ? {label: before.second?.label ?? null, levels: levels.labels} : null});
   const settled = settle(tidy({...before, groups: before.groups.filter(({id}) => next.groups.some(own => own.id === id))}), next);
-  known.set(settled, {table, uses, division, before, told, read, also, called, unit: unit_, apart, first});
+  known.set(settled, {table, uses, division, before, told, read, also, called, unit: unit_, apart, first, by, open});
   return settled;
 }
 /** Whether the names are those of a plate. */
@@ -192,8 +196,8 @@ function isBornAnew(values: readonly number[], texts: ReadonlyMap<number, string
 }
 /** The same with other uses of the columns, or with another reading of the table: from the places before the table came, with everything
  * else as it is now. */
-export function dividedAnew(now: Experiment, {before: {groups, control_group_id, second, unit: kind, units, fields, contrasts}, told, read, ...own}: Divided, {table = own.table, uses = table === own.table ? own.uses : table.uses, also = own.also, unit = own.unit, apart = table === own.table ? own.apart : []}: Partial<Pick<Divided, "table" | "uses" | "also" | "unit" | "apart">>): Experiment {
-  return divided({...now, groups, control_group_id, second, unit: kind, units, fields, contrasts}, table, {uses, told, read, also, unit, apart, first: own.first});
+export function dividedAnew(now: Experiment, {before: {groups, control_group_id, second, unit: kind, units, fields, contrasts}, told, read, ...own}: Divided, {table = own.table, uses = table === own.table ? own.uses : table.uses, also = own.also, unit = own.unit, apart = table === own.table ? own.apart : [], by = "researcher"}: Partial<Pick<Divided, "table" | "uses" | "also" | "unit" | "apart" | "by">>): Experiment {
+  return divided({...now, groups, control_group_id, second, unit: kind, units, fields, contrasts}, table, {uses, told, read, also, unit, apart, first: own.first, by, open: own.open});
 }
 
 /** What a column is called where it is spoken of. */

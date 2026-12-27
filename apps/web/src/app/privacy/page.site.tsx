@@ -1,3 +1,4 @@
+import {PRIVACY_TABLE, TABLE_AI_PUBLISHED, privacyStays} from "@/lib/table-ai";
 import type { Metadata } from "next";
 import Link from "next/link";
 import lp from "@/components/optical-landing.module.css";
@@ -61,8 +62,9 @@ export default function PrivacyPage() {
               視野を追加したときのファイルの名前（選んだフォルダーの名前と、その中のフォルダー名・ファイル名）、実験デザインの実験回と群の名前、
               画像の寸法と群の数、代表的な視野のチャンネルごとの縮小画像（一辺 512 px 以下）を、
               Cytellect サービスを経由して Anthropic または OpenAI の API に送ります。縮小画像は設定で送らないようにできます。
-              原画像、輪郭、測定表と、PC 内のファイルの保存場所（フォルダーより上のパス）は PC に残ります。
+              {privacyStays(TABLE_AI_PUBLISHED)}
             </dd>
+            {TABLE_AI_PUBLISHED && <><dt>{PRIVACY_TABLE.title}</dt><dd>{PRIVACY_TABLE.text}</dd></>}
             <dt>AI による考察の生成</dt>
             <dd>
               利用者が考察の生成を依頼すると、保存した比較結果と実験目的を、

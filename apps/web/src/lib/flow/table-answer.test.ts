@@ -83,6 +83,14 @@ describe("an answer that the table bears out", () => {
     expect(of(["-", "c99", token(set, "Dose")])[0]).toBe("Dose");
     expect([...of([token(set, "Dose")])].sort()).toEqual([...first].sort());
   });
+  it("takes one image of every group in a small experiment, and not in a large one", () => {
+    const of = (count: number, each = 1) => {const images = Array.from({length: count}, (_, at): NamedImage => ({id: `i${at + 1}`, paths: [`img_${at + 1}.tif`]}));return pasted({rows: [["file", "Drug"], ...images.map((_, at) => [`img_${at + 1}`, `drug ${String.fromCharCode(97 + Math.floor(at / each))}`])], merged: null}, images);};
+    for (const count of [4, 9, 12]) expect(taken(of(count), ANSWER).experiment.groups).toHaveLength(count);
+    for (const count of [13, 24]) expect(refused(of(count), ANSWER)).toBe("groups");
+    expect(refused(of(24, 2), ANSWER)).toBeNull();
+    // The names of the images are no condition, however few they are.
+    expect(refused(of(6), {...ANSWER, condition: ["c0"]})).toBe("groups");
+  });
   it("does not refuse the right column because some of its cells are empty", () => {
     const set = mice(undefined, ROWS.map((own, at) => at % 5 ? own : own.with(1, ""))), {experiment} = taken(set, ANSWER);
     expect(names(experiment)).toEqual(["KO", "WT"]);

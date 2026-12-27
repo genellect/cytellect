@@ -12,8 +12,11 @@ export interface LiveState {
   /** An answer to the images as they are now is on its way; the one on the screen is that before. */
   pending: boolean;
   error: string;
+  /** The answer, or the error, is about the images and groups that are asked about now, and not about those before. */
+  fresh: boolean;
 }
-const NONE: LiveState = {answer: null, pending: false, error: ""};
+type Kept = Omit<LiveState, "fresh"> & {about: string};
+const NONE: Kept = {answer: null, pending: false, error: "", about: ""};
 /** Several corrections in a row are one question. */
 const WAIT_MS = 120;
 
@@ -42,7 +45,7 @@ export function useFollowing(workspace: string | undefined, request: LiveRequest
 /** The comparison of the images as they are now (POST …/live-comparison), asked anew after every change: first the measure of
  * the figure, then those of the small figures beside it, which keep what they show until theirs are there. */
 export function useLive(workspace: string | undefined, request: LiveRequest | null): LiveState {
-  const [state, setState] = useState<LiveState>(NONE), latest = useRef(request), known = useRef({workspace, answers: new Map<string, Answered>()}), key = workspace && request ? `${workspace} ${JSON.stringify(request)}` : "";
+  const [state, setState] = useState<Kept>(NONE), latest = useRef(request), known = useRef({workspace, answers: new Map<string, Answered>()}), key = workspace && request ? `${workspace} ${JSON.stringify(request)}` : "";
   useEffect(() => {latest.current = request;});
   useEffect(() => {
     if (!key) {setState(NONE);return;}
@@ -57,7 +60,7 @@ export function useLive(workspace: string | undefined, request: LiveRequest | nu
         const show = (comparisons: Answered[]) => {
           if (stop.signal.aborted) return;
           known.current.answers = new Map(marks.map((mark, index) => [mark, comparisons[index]]));
-          setState({answer: {...answer, comparisons}, pending: false, error: ""});
+          setState({answer: {...answer, comparisons}, pending: false, error: "", about: key});
         };
         show([answer.comparisons[0], ...marks.slice(1).map(mark => before.get(mark) ?? null)]);
         if (measures.length > 1 && !stop.signal.aborted) {
@@ -67,10 +70,11 @@ export function useLive(workspace: string | undefined, request: LiveRequest | nu
       } catch (error) {
         if (stop.signal.aborted) return;
         // Nothing is measured yet: that is no failure.
-        setState(error instanceof ApiError && error.code === "analysis_not_ready" ? NONE : previous => ({...previous, pending: false, error: errorMessage(error)}));
+        setState(error instanceof ApiError && error.code === "analysis_not_ready" ? {...NONE, about: key} : previous => ({...previous, pending: false, error: errorMessage(error), about: key}));
       }
     }, WAIT_MS);
     return () => {clearTimeout(timer);stop.abort();};
   }, [workspace, key]);
-  return state;
+  const {about, ...shown} = state;
+  return {...shown, fresh: about === key};
 }

@@ -35,6 +35,8 @@ export interface Asked {
   /** What each token that was sent stands for. */
   sources: ReadonlyMap<string, Source>;
   values: ReadonlyMap<string, {from: Source; spelt: string}>;
+  /** The same for all columns and places, also for those that were left out: a division is kept by these tokens. */
+  all: ReadonlyMap<string, Source>;
   /** What each column was taken for, by its place in the table. */
   kinds: readonly Kind[];
   /** The same for two tables of which one answer is right for both (§6); `keyOf` makes a key of it. */
@@ -209,7 +211,7 @@ export function askedOf({made: {table, told}, images, cells = null, earlier = nu
   // What is given up first where a table is too wide: measured values, then the last columns. Those that found the images stay.
   const order = [...columns.keys()].sort((a, b) => Number(table.columns[b].key) - Number(table.columns[a].key) || Number(kinds[a] === "measured") - Number(kinds[b] === "measured") || a - b);
 
-  const contextOf = (step: Step, wide: number, deep: number): Omit<Asked, "same" | "kinds"> => {
+  const contextOf = (step: Step, wide: number, deep: number): Omit<Asked, "same" | "kinds" | "all"> => {
     const sources = new Map<string, Source>(), values: Array<[string, {from: Source; spelt: string}]> = [], tokens = found.map((): string[] => []), kept = new Set(order.slice(0, wide));
     const listed = (own: Told) => {
       const {values: all, ids} = valuesOf(own, step), token = new Map(ids.map((id, at) => [id, all[at].token]));
@@ -248,7 +250,7 @@ export function askedOf({made: {table, told}, images, cells = null, earlier = nu
   const forms = [...new Set(found.map(id => nameForm(paths.get(id) ?? "")))].sort(byLetters);
   const same = JSON.stringify([own.context.protocol, columns.map((one, at) => [spelling(table.columns[at].header), kinds[at], table.columns[at].key, kinds[at] === "measured" ? [] : signOf(one, kinds[at] === "image")]),
     [...names, ...parts].map(one => [one.token, spelling(one.before), signOf(one)]), forms]);
-  return {...own, kinds, same};
+  return {...own, kinds, same, all: new Map([...columns, ...names, ...parts].map(one => [one.token, one.from]))};
 }
 
 /** The key by which a table that comes again is known (§6): the same for other measured values, for rows in another order and for more rows

@@ -29,6 +29,10 @@ interface Props {
   waiting: number; pending: boolean; error: string;
   /** Nothing can be measured before the researcher says which colour shows the nuclei. */
   asking: boolean;
+  /** A table that was pasted is still read: until then there is no p value, so that none changes that was seen. */
+  held: boolean;
+  /** By which columns of the table the images are divided, and what n counts; null without a table. */
+  by: string | null;
   /** How the images were read, where it changes the brightness: 「Z 14 枚の合計」. */
   note: string | null;
   selected: string | null; imageName: (field: string) => string; onImage: (field: string, region: number | null) => void;
@@ -50,8 +54,8 @@ function Lines({lines, onAction}: {lines: readonly Line[]; onAction: Props["onAc
 const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, notes: []});
 
 /** What came out: the figure of one measure, its words, and the other measures as small figures to choose from. */
-export function FigurePanel({measures, offered, answers, groups, runs, height, loose, measured, unmeasured, otherwise, waiting, asking, pending, error, selected, imageName, onImage, onMeasure, onAction, onKeep, note, shift, onShift, pairs}: Props) {
-  const [first, ...others] = measures, live = answers[0], partial = waiting > 0, shown = useMemo(() => live && typeof live === "object" ? partial ? inPart(live) : live : null, [live, partial]), words = shown && wordsOf(shown, partial ? {} : {loose, unmeasured, otherwise});
+export function FigurePanel({measures, offered, answers, groups, runs, height, loose, measured, unmeasured, otherwise, waiting, asking, held, by, pending, error, selected, imageName, onImage, onMeasure, onAction, onKeep, note, shift, onShift, pairs}: Props) {
+  const [first, ...others] = measures, live = answers[0], partial = waiting > 0 || held, shown = useMemo(() => live && typeof live === "object" ? partial ? inPart(live) : live : null, [live, partial]), words = shown && wordsOf(shown, waiting > 0 ? {} : {loose, unmeasured, otherwise});
   // The pairs are chosen in the figure: two groups one after the other. `first` is the one that waits for its other one.
   const [picking, setPicking] = useState<{first: string | null} | null>(null), choosing = pairs && !partial ? picking : null;
   const pick = (condition: string) => {
@@ -62,19 +66,21 @@ export function FigurePanel({measures, offered, answers, groups, runs, height, l
   const how = first && "channel_id" in first.selection && first.selection.channel_id ? [note, shown && basisOf(shown)].filter(Boolean).join("、") : "";
   return <section className={styles.panel} aria-label="図">
     <header className={styles.title}><h2>{others.length ? <Menu className={styles.measure} label={first.title} choices={offered.map(({key, title}) => ({key, label: title, chosen: key === first.key, onChoose: () => {if (key !== first.key) onMeasure(key);}}))}/> : first?.title ?? "図"}</h2>{how && <span>{how}</span>}<p role="status">{waiting ? `測定中：残り ${waiting} 枚` : pending ? "更新中" : ""}</p>
-      {shown && !partial && <SaveFigure live={shown} title={first.title} onKeep={onKeep}/>}</header>
+      {shown && !waiting && <SaveFigure live={shown} title={first.title} onKeep={onKeep} disabled={held}/>}</header>
     {shown ? <ComparisonFigure live={shown} height={Math.min(420, shown.positive ? Math.max(260, height - limitHeight(shown.positive)) : height)} groups={groups} runs={runs} label={`${first.title}。${words!.headline}`} selected={selected} imageName={imageName} onImage={onImage} picking={choosing && {first: choosing.first, onPick: pick}}/>
       : <p className={styles.nothing}>{typeof live === "string" ? errorCodeMessage(live) : error || (waiting ? "測った画像から、点が出る" : !measured && unmeasured ? "どの画像でも、輪郭を検出できなかった。画像を開くと、理由が出る" : pending || measures.length ? "図を作っている" : "測った画像がまだない")}</p>}
     {words && <div className={styles.words}>
-      {words.headline && <p className={styles.headline}>{words.headline}</p>}
+      {/* While the table is read, everything stands where it will stand with the p value: no button moves when that comes. */}
+      {held && !waiting ? <p className={styles.headline} role="status">p 値：表を読み終えてから</p> : words.headline && <p className={styles.headline}>{words.headline}</p>}
+      {by && <p>{by}</p>}
       {words.changes.length > 0 && <table className={styles.changes}><caption>{words.against ? `${words.against} との比較` : "比べた組"}</caption><tbody>
         {words.changes.map(({name, text, p}) => <tr key={name}><th scope="row">{name}</th><td>{text}</td><td>{p}</td></tr>)}</tbody></table>}
-      {pairs && !partial && (choosing ? <div className={styles.pairs} role="group" aria-label="比べる組" onKeyDown={event => {if (event.key === "Escape") {event.stopPropagation();setPicking(null);}}}>
+      {pairs && !waiting && (choosing ? <div className={styles.pairs} role="group" aria-label="比べる組" onKeyDown={event => {if (event.key === "Escape") {event.stopPropagation();setPicking(null);}}}>
         <p role="status">{choosing.first ? `「${groups.find(({condition}) => condition === choosing.first)?.label ?? choosing.first}」と比べる群を押す` : "図の群を 2 つ押すと、その組を比べる。もう一度押すと、比べない"}</p>
         {pairs.chosen && <button type="button" className={styles.button} onClick={() => {setPicking({first: null});pairs.onBack();}}>{pairs.control ? "対照との比較に戻す" : "選んだ組を消す"}</button>}
         {pairs.onAll && <button type="button" className={styles.button} onClick={() => {setPicking({first: null});pairs.onAll!();}}>すべての組を比べる</button>}
         <button type="button" className={styles.main} onClick={() => setPicking(null)}>終わる</button>
-      </div> : <button type="button" className={`${styles.button} ${styles.toPairs}`} onClick={() => setPicking({first: null})}>比べる組を選ぶ</button>)}
+      </div> : <button type="button" className={`${styles.button} ${styles.toPairs}`} disabled={held} onClick={() => setPicking({first: null})}>比べる組を選ぶ</button>)}
       <p>{words.points}</p>
       <Lines lines={words.lines} onAction={onAction}/>
       {words.more.length > 0 && <details><summary>ほか {words.more.length} つ</summary><Lines lines={words.more} onAction={onAction}/></details>}

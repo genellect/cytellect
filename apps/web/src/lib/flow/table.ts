@@ -12,7 +12,7 @@ import type {Cells} from "./cells";
 import {belowTitles, expanded, form, oneByOne, sideBySide, withoutKey} from "./table-forms";
 import {dayIn, findImages, Images, type Found, type NamedImage} from "./table-key";
 import {listOfPlates} from "./table-plate";
-import {areConditions, areTechniques, BORN, isCount, isEmpty, isGrade, isHome, isHowMany, isImage, isIndependent, isLiving, isMinus, isName, isPictureDay, isSample, meaningOf, needsHeader, withHeader, type Meaning} from "./table-words";
+import {areConditions, areTechniques, BORN, isCount, isEmpty, isGrade, isHome, isHowMany, isImage, isIndependent, isLiving, isMinus, isName, isPerson, isPictureDay, isSample, meaningOf, needsHeader, withHeader, type Meaning} from "./table-words";
 
 /** What a column is taken for. */
 export type Use = "image" | "group" | "second" | "run" | "animal" | "none";
@@ -69,11 +69,18 @@ function filled(rows: string[][], merged: Cells["merged"], from: number): string
 function headerOf(rows: ReadonlyArray<readonly string[]>): number {
   /** Whether a row above reads like the rows of the table: then what stands below it is one of them, whatever its words are (m3, KO). */
   const listed = (at: number, given: ReadonlyArray<{cell: string; column: number}>) => rows.slice(0, at).some(row => given.filter(({cell, column}) => row[column] && (/9/.test(form(cell)) && form(row[column]) === form(cell) || rows.slice(at).some(below => below[column] && text(below[column]) === text(row[column])))).length > 0.5 * given.length);
+  const below = (at: number, column: number) => rows.slice(at + 1, at + 200).map(row => row[column]).filter(Boolean);
+  /** How many cells of a line are written like most of those below them, with a number (`img_1` above `img_2`). */
+  const likeRows = (at: number, given: ReadonlyArray<{cell: string; column: number}>) => given.filter(({cell, column}) => {const own = form(cell), others = below(at, column);return /\p{L}/u.test(cell) && /9/.test(own) && others.length > 1 && others.filter(other => form(other) === own).length > 0.6 * others.length;}).length;
+  const cellsOf = (at: number) => rows[at].flatMap((cell, column) => cell ? [{cell, column}] : []);
+  /** Whether a line is one of the rows: it has a number like theirs, or a text that comes again below it. */
+  const isRow = (at: number) => {const given = cellsOf(at);return likeRows(at, given) > 0 || given.length > 1 && given.some(({cell, column}) => below(at, column).some(other => text(other) === text(cell)));};
+  const known = (at: number) => cellsOf(at).filter(({cell}) => meaningOf(cell)).length;
   const width = Math.max(...rows.slice(0, 200).map(row => row.filter(Boolean).length));
   let best = -1, score = 0;
   for (let at = 0; at < Math.min(rows.length - 1, 25); at++) {
     const given = rows[at].flatMap((cell, column) => cell ? [{cell, column}] : []);
-    if (given.length < 2 || given.length < 0.4 * width || listed(at, given)) continue;
+    if (given.length < 2 || given.length < 0.4 * width || listed(at, given) || likeRows(at, given) >= 0.5 * given.length) continue;
     let points = 0;
     for (const {cell, column} of given) {
       // The same words may stand above a second block; and a merged cell is one word, however many columns it covers.
@@ -88,8 +95,18 @@ function headerOf(rows: ReadonlyArray<readonly string[]>): number {
     // What stands below the first good one are rows of the table.
     if (score > 0.5 && at > best) break;
   }
-  return score > 0.45 ? best : -1;
+  if (score <= 0.45) return -1;
+  // The words stand right above the rows. A line higher up (`Experimenter`, and who it was; a title and a day) may look like them, but names
+  // fewer columns, or in words that are no headings; where both are headings, the lower ones stand above the rows.
+  for (let at = best + 1; at < Math.min(rows.length - 2, best + 10) && !isRow(at); at++) {
+    const [upper, lower] = [cellsOf(best).length, cellsOf(at).length];
+    if (lower > 1 && known(at) > 0 && !cellsOf(at).some(({cell, column}) => /^[\d.,%-]+$/.test(cell) || !below(at, column).length) && (lower > upper || lower === upper && known(at) > known(best) - (rows.length - at > 6 ? 1 : 0))) best = at;
+  }
+  return best;
 }
+/** What stands above a column: where the line of the headings leaves it empty, the line over it, but for the second half of `Operator`, and
+ * who it was. */
+const headingOf = (rows: ReadonlyArray<readonly string[]>, start: number, column: number) => start < 0 ? "" : rows[start][column] || (start > 0 && !(column && isPerson(rows[start - 1][column - 1])) ? rows[start - 1][column] : "");
 
 /* ---- What the columns are ---- */
 
@@ -272,7 +289,7 @@ interface List {headers: string[]; meanings: Array<Meaning | null>; rows: string
 function listOf(cells: string[][], merged: Cells["merged"], images: Images, start = headerOf(cells)): List | null {
   const list = oneByOne(filled(cells, merged, start + 1), start), whole = withoutKey(list, start, column => findImages(list.slice(start + 1).filter(row => row.some(Boolean)), images, new Map(), column)[0]?.by === "name"), body = whole.slice(start + 1).filter(row => row.some(Boolean));
   /** The words above a column; where the row of the header leaves one empty, those of the row above it. */
-  const headers = whole[0].map((_, column) => start < 0 ? "" : whole[start][column] || (start > 0 ? whole[start - 1][column] : "")), meanings = headers.map(header => header ? meaningOf(header) : null);
+  const headers = whole[0].map((_, column) => headingOf(whole, start, column)), meanings = headers.map(header => header ? meaningOf(header) : null);
   const [best, other = null] = found(meanings, body, images);
   return best ? {headers, meanings, rows: body, best, other} : null;
 }

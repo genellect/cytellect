@@ -36,6 +36,8 @@ export type Refusal =
 export type Counted = "given" | "not_in_table" | "unknown" | "unusable";
 export type Taken = {refused: Refusal} | {refused: null; experiment: Experiment; n: Counted};
 
+/** Up to so many images, one of every group is an ordinary experiment. */
+const SINGLE = 12;
 interface Read {image_by: string[]; condition: string[]; second: string[]; unit: {state: Counted; counts: "animal" | "run" | null; by: string | null; renewed_in: string[]}; others: string[]; nothing: string[]}
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const listOf = (value: unknown): string[] | null => Array.isArray(value) && value.every(own => typeof own === "string") ? [...new Set(value)] : null;
@@ -51,7 +53,7 @@ function readOf(answer: unknown): Read | null {
 /** The images by several places together, 0 for those of which none of them says anything. */
 const together = (all: ReadonlyArray<readonly number[]>, size: number) => {const own = joint(size, ...all);return own.map((value, image) => all.some(of => of[image]) ? value : 0);};
 /** No groups, runs or animals of before: those of the names, or of another reading. */
-function without({before}: Divided, groups: boolean): Divided["before"] {
+export function without({before}: Pick<Divided, "before">, groups: boolean): Divided["before"] {
   const fields = Object.fromEntries(Object.entries(before.fields ?? {}).map(([id, place]) => [id, {...place, unit_id: null, ...groups ? {group_id: null, level_id: null} : {}}]));
   return {...before, units: [], fields, ...groups ? {groups: [], second: null, control_group_id: null, contrasts: null} : {}};
 }
@@ -77,7 +79,7 @@ export function takeAnswer(now: Experiment, made: Divided, asked: Asked, answer:
   const condition = named.filter(from => {const of = saying(from);return of.some(value => value !== of[0] || value < 0);}), divides = condition.map(saying), further = second.map(saying);
   if ([...divides, ...further].some(of => of.includes(-1))) return refuse("several");
   const groups = together(divides, images.length), placed = groups.filter(Boolean).length, alone = [...holders(groups)].filter(([group, all]) => group > 0 && all.length === 1).length;
-  if (!condition.length || countIn(groups) < 2 || countIn(groups) > GROUPS || alone > 0.5 * placed) return refuse("groups");
+  if (!condition.length || countIn(groups) < 2 || countIn(groups) > GROUPS || alone > 0.5 * placed && (images.length > SINGLE || named.some(from => has(imageBy, from)))) return refuse("groups");
   const levels = together(further, images.length);
   if (second.length && (countIn(levels) < 2 || countIn(levels) > LEVELS)) return refuse("second");
   const columns = condition.filter(isWhole);
@@ -86,8 +88,8 @@ export function takeAnswer(now: Experiment, made: Divided, asked: Asked, answer:
   const uses = table.columns.map(({key}): Use => key ? "image" : "none");
   for (const {column} of columns) uses[column] = "group";
   for (const from of second) if (isWhole(from)) uses[from.column] = "second";
-  const also = [...condition, ...second].filter(from => !isWhole(from)), base: Divided = {...made, before: without(made, !columns.length), first: sourcesOf(read.others.filter(token => asked.sources.has(token))) ?? []};
-  const anew = (more: Partial<Pick<Divided, "uses" | "unit" | "apart">>) => dividedAnew(now, base, {table, uses, also, unit: null, apart: [], ...more});
+  const also = [...condition, ...second].filter(from => !isWhole(from)), base: Divided = {...made, open: true, before: without(made, !columns.length), first: sourcesOf(read.others.filter(token => asked.sources.has(token))) ?? []};
+  const anew = (more: Partial<Pick<Divided, "uses" | "unit" | "apart">>) => dividedAnew(now, base, {table, uses, also, unit: null, apart: [], by: "ai", ...more});
 
   // What n counts, where the answer says it and the table bears it out.
   let n: Counted = read.unit.state, experiment = anew({});

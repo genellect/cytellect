@@ -21,6 +21,25 @@ const placed = (own: ReturnType<typeof told>, paths: readonly string[]) => paths
 /** Every combination, the last list the fastest. */
 const all = (...lists: ReadonlyArray<readonly (string | number)[]>) => lists.reduce<Array<Array<string | number>>>((rows, list) => rows.flatMap(row => list.map(own => [...row, own])), [[]]);
 
+describe("the words above the columns", () => {
+  const body = Array.from({length: 8}, (_, at) => [`img_${at + 1}`, at < 4 ? "WT" : "KO", at % 2 ? "ActD" : "DMSO", `m${at % 4 + 1}`, "DAPI"]), names = imagesOf(body.map(([name]) => `${name}.tif`));
+  const heads = ["file", "Genotype", "Drug", "Mouse", "Stain"], above: Array<[string, string[][]]> = [["who did it", [["Experimenter", "Hanako Sato"]]], ["the day", [["Date", "2024-03-12"]]], ["a title and a day", [["Kidney of ABC", "2024-03-12"]]], ["several lines", [["Experimenter", "Hanako Sato"], ["Date", "2024-03-12"], ["Microscope", "LSM 880"]]], ["a line, an empty one", [["Project", "Kidney"], []]], ["a title alone", [["Knockout of ABC"]]], ["three in a line", [["Treatment", "Drug", "Hanako Sato"]]]];
+  it.each(above)("are not taken from a line above the table: %s", (_, lines_) => {
+    for (const wide of [2, 3, 5]) for (const heading of [heads, ["file", "Genotype", "Rig", "Xyz", "Q"]]) {
+      const rows = [...lines_, heading.slice(0, wide), ...body.map(own => own.slice(0, wide))].map(own => Array.from({length: Math.max(wide, ...lines_.map(({length}) => length))}, (__, at) => own[at] ?? "")), table = readTable({rows, merged: null}, names)!;
+      expect([wide, table.columns.slice(0, wide).map(({header}) => header), table.found.size]).toEqual([wide, heading.slice(0, wide), 8]);
+    }
+  });
+  it("are the lower ones where two lines name the columns, and the upper one where the lower leaves a column empty", () => {
+    const table = readTable({rows: [["Image", "Biology", "", "", "Stain"], ["file", "Genotype", "Drug", "Mouse", ""], ...body], merged: null}, names)!;
+    expect(table.columns.map(({header}) => header)).toEqual(heads);
+  });
+  it("are those of the first line where the first image has words for its values", () => {
+    const table = readTable({rows: [["", "Info", "Animal"], ["img_1", "control", "mouse 1"], ["img_2", "drug", "mouse 2"], ["img_3", "sham", "mouse 3"]], merged: null}, imagesOf(["img_1.tif", "img_2.tif", "img_3.tif"]))!;
+    expect([table.columns.map(({header}) => header), table.found.size]).toEqual([["", "Info", "Animal"], 3]);
+  });
+});
+
 describe("which row speaks of which image", () => {
   it("is known from the whole name of the file, whatever else the table has counted", () => {
     // zenodo.org/records/7950222: numbers for names, and rows of images that were not chosen.

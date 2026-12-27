@@ -1220,6 +1220,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ai/table-reading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status
+         * @description Local reads only: no call, no credential and no address.
+         */
+        get: operations["status_v1_ai_table_reading_get"];
+        /**
+         * Agree
+         * @description The researcher's word, for all browsers of the account. It counts for the description that was on the screen.
+         */
+        put: operations["agree_v1_ai_table_reading_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/table": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kept Table */
+        get: operations["kept_table_v1_workspaces__wid__table_get"];
+        /** Keep Table */
+        put: operations["keep_table_v1_workspaces__wid__table_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/table-reading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read Table
+         * @description What the columns of this table mean: the researcher's own correction, an answer that was kept, or one call.
+         */
+        post: operations["read_table_v1_workspaces__wid__table_reading_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/selection": {
         parameters: {
             query?: never;
@@ -4809,6 +4871,18 @@ export interface components {
             /** Calculated At */
             calculated_at?: number | null;
         };
+        /** KeptTable */
+        KeptTable: {
+            /** Key */
+            key: string;
+            cells: components["schemas"]["PastedCells"];
+            division: components["schemas"]["TableDivision"];
+            /**
+             * By
+             * @enum {string}
+             */
+            by: "rules" | "ai" | "researcher";
+        };
         /**
          * LabelSource
          * @description Where a name was read, as it is written there. The researcher's own words have none.
@@ -5199,6 +5273,17 @@ export interface components {
             nucleoli: components["schemas"]["ContourView"][];
             /** Manual */
             manual: components["schemas"]["ContourView"][];
+        };
+        /** Merge */
+        Merge: {
+            /** Row */
+            row: number;
+            /** Column */
+            column: number;
+            /** Rows */
+            rows: number;
+            /** Columns */
+            columns: number;
         };
         /**
          * MoreFiles
@@ -6177,6 +6262,16 @@ export interface components {
             reviewed: boolean;
             /** Adopted */
             adopted: boolean;
+        };
+        /**
+         * PastedCells
+         * @description What was copied, as the page reads it (cells.ts).
+         */
+        PastedCells: {
+            /** Rows */
+            rows: string[][];
+            /** Merged */
+            merged: components["schemas"]["Merge"][] | null;
         };
         /** PlanAnswers */
         PlanAnswers: {
@@ -8948,6 +9043,227 @@ export interface components {
              */
             role: "nuclear_stain" | "measure";
         };
+        /** TableConsent */
+        TableConsent: {
+            /** Allowed */
+            allowed: boolean;
+            /** Scope */
+            scope: string;
+        };
+        /** TableCount */
+        TableCount: {
+            /** By */
+            by: string;
+            /**
+             * Counts
+             * @enum {string}
+             */
+            counts: "animal" | "run";
+        };
+        /**
+         * TableDivision
+         * @description What the columns of a table were used for in the end, in the same tokens, whoever said it.
+         */
+        TableDivision: {
+            /** Uses */
+            uses: ("image" | "group" | "second" | "run" | "animal" | "none")[];
+            /** Also */
+            also: string[];
+            unit: components["schemas"]["TableCount"] | null;
+            /** Apart */
+            apart: string[];
+            /** Open */
+            open: boolean;
+        };
+        /** TableKnown */
+        TableKnown: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "none" | "answer" | "correction";
+            answer?: components["schemas"]["TableReadingAnswer"] | null;
+            correction?: components["schemas"]["TableDivision"] | null;
+            /**
+             * Reused
+             * @default true
+             */
+            reused: boolean;
+        };
+        /** TableProblem */
+        TableProblem: {
+            /** Code */
+            code: string;
+            /** Resets At */
+            resets_at?: string | null;
+        };
+        /** TableQuestion */
+        TableQuestion: {
+            /** Key */
+            key: string;
+            context: components["schemas"]["TableReadingContext"] | null;
+        };
+        /** TableReadingAnswer */
+        TableReadingAnswer: {
+            /** Image By */
+            image_by: string[];
+            /** Condition */
+            condition: string[];
+            /** Second */
+            second: string[];
+            unit: components["schemas"]["TableReadingUnit"];
+            /** Others */
+            others: string[];
+            /** Nothing */
+            nothing: string[];
+        };
+        /** TableReadingColumn */
+        TableReadingColumn: {
+            /** Token */
+            token: string;
+            /** Header */
+            header: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "values" | "image" | "hidden" | "measured";
+            /** Finds */
+            finds: boolean;
+            /** Distinct */
+            distinct: number;
+            /** Empty */
+            empty: number;
+            /** Several */
+            several: number;
+            /** Values */
+            values: components["schemas"]["TableReadingValue"][];
+            /** Low */
+            low: number | null;
+            /** High */
+            high: number | null;
+            /** Shape */
+            shape: string | null;
+        };
+        /** TableReadingContext */
+        TableReadingContext: {
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: "table-reading/1.0.0";
+            /** Images */
+            images: number;
+            /** Around */
+            around: string;
+            /** Columns */
+            columns: components["schemas"]["TableReadingColumn"][];
+            /** Places */
+            places: components["schemas"]["TableReadingPlace"][];
+            /** Pairs */
+            pairs: components["schemas"]["TableReadingPair"][];
+            /** Earlier */
+            earlier: components["schemas"]["TableReadingEarlier"][];
+            /** Left Out */
+            left_out: number;
+        };
+        /** TableReadingEarlier */
+        TableReadingEarlier: {
+            /** Header */
+            header: string;
+            /**
+             * Use
+             * @enum {string}
+             */
+            use: "image" | "group" | "second" | "run" | "animal" | "none";
+        };
+        /**
+         * TableReadingPair
+         * @description An image and its row.
+         */
+        TableReadingPair: {
+            /** Name */
+            name: string;
+            /** Row */
+            row: string;
+            /** Values */
+            values: string[];
+        };
+        /**
+         * TableReadingPlace
+         * @description One place in the names of the images and folders, or among the words in the cells of a column.
+         */
+        TableReadingPlace: {
+            /** Token */
+            token: string;
+            /** Column */
+            column: string | null;
+            /** Before */
+            before: string;
+            /** Distinct */
+            distinct: number;
+            /** Empty */
+            empty: number;
+            /** Values */
+            values: components["schemas"]["TableReadingValue"][];
+        };
+        /**
+         * TableReadingStatus
+         * @description What the page needs before it offers anything. `enabled` false: it shows nothing of it.
+         */
+        TableReadingStatus: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "available" | "sign_in_required" | "unconfigured" | "misconfigured";
+            /** Allowed */
+            allowed: boolean;
+            /**
+             * Asked
+             * @default false
+             */
+            asked: boolean;
+            /**
+             * Scope
+             * @default 1
+             */
+            scope: string;
+            /**
+             * Prompt Version
+             * @default 2026-12-27.1
+             */
+            prompt_version: string;
+            problem?: components["schemas"]["TableProblem"] | null;
+        };
+        /**
+         * TableReadingUnit
+         * @description What n counts. `not_in_table` and `unknown` both leave n open; they are kept apart.
+         */
+        TableReadingUnit: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "given" | "not_in_table" | "unknown";
+            /** Counts */
+            counts: ("animal" | "run") | null;
+            /** By */
+            by: string | null;
+            /** Renewed In */
+            renewed_in: string[];
+        };
+        /** TableReadingValue */
+        TableReadingValue: {
+            /** Token */
+            token: string;
+            /** Text */
+            text: string;
+            /** Images */
+            images: number;
+        };
         /** TimesRead */
         TimesRead: {
             /** Count */
@@ -9562,136 +9878,6 @@ export interface components {
             compartment_missing?: components["schemas"]["CompartmentMissingSummary"] | null;
             mask_corrections?: components["schemas"]["MaskCorrectionSummary"] | null;
             stratum?: components["schemas"]["StratumRecord"] | null;
-        };
-        /** TableReadingColumn */
-        TableReadingColumn: {
-            /** Token */
-            token: string;
-            /** Header */
-            header: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "values" | "image" | "hidden" | "measured";
-            /** Finds */
-            finds: boolean;
-            /** Distinct */
-            distinct: number;
-            /** Empty */
-            empty: number;
-            /** Several */
-            several: number;
-            /** Values */
-            values: components["schemas"]["TableReadingValue"][];
-            /** Low */
-            low: number | null;
-            /** High */
-            high: number | null;
-            /** Shape */
-            shape: string | null;
-        };
-        /** TableReadingEarlier */
-        TableReadingEarlier: {
-            /** Header */
-            header: string;
-            /**
-             * Use
-             * @enum {string}
-             */
-            use: "image" | "group" | "second" | "run" | "animal" | "none";
-        };
-        /**
-         * TableReadingPair
-         * @description An image and its row.
-         */
-        TableReadingPair: {
-            /** Name */
-            name: string;
-            /** Row */
-            row: string;
-            /** Values */
-            values: string[];
-        };
-        /**
-         * TableReadingPlace
-         * @description One place in the names of the images and folders, or among the words in the cells of a column.
-         */
-        TableReadingPlace: {
-            /** Token */
-            token: string;
-            /** Column */
-            column: string | null;
-            /** Before */
-            before: string;
-            /** Distinct */
-            distinct: number;
-            /** Empty */
-            empty: number;
-            /** Values */
-            values: components["schemas"]["TableReadingValue"][];
-        };
-        /** TableReadingValue */
-        TableReadingValue: {
-            /** Token */
-            token: string;
-            /** Text */
-            text: string;
-            /** Images */
-            images: number;
-        };
-        /** TableReadingContext */
-        TableReadingContext: {
-            /**
-             * Protocol
-             * @constant
-             */
-            protocol: "table-reading/1.0.0";
-            /** Images */
-            images: number;
-            /** Around */
-            around: string;
-            /** Columns */
-            columns: components["schemas"]["TableReadingColumn"][];
-            /** Places */
-            places: components["schemas"]["TableReadingPlace"][];
-            /** Pairs */
-            pairs: components["schemas"]["TableReadingPair"][];
-            /** Earlier */
-            earlier: components["schemas"]["TableReadingEarlier"][];
-            /** Left Out */
-            left_out: number;
-        };
-        /**
-         * TableReadingUnit
-         * @description What n counts. `not_in_table` and `unknown` both leave n open; they are kept apart.
-         */
-        TableReadingUnit: {
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "given" | "not_in_table" | "unknown";
-            /** Counts */
-            counts: ("animal" | "run") | null;
-            /** By */
-            by: string | null;
-            /** Renewed In */
-            renewed_in: string[];
-        };
-        /** TableReadingAnswer */
-        TableReadingAnswer: {
-            /** Image By */
-            image_by: string[];
-            /** Condition */
-            condition: string[];
-            /** Second */
-            second: string[];
-            unit: components["schemas"]["TableReadingUnit"];
-            /** Others */
-            others: string[];
-            /** Nothing */
-            nothing: string[];
         };
     };
     responses: never;
@@ -12118,6 +12304,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiscussionHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_v1_ai_table_reading_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableReadingStatus"];
+                };
+            };
+        };
+    };
+    agree_v1_ai_table_reading_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableConsent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableReadingStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kept_table_v1_workspaces__wid__table_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptTable"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_table_v1_workspaces__wid__table_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeptTable"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_table_v1_workspaces__wid__table_reading_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableQuestion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableKnown"];
                 };
             };
             /** @description Validation Error */

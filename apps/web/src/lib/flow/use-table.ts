@@ -28,13 +28,13 @@ export interface PastedTable {
 }
 
 /** The researcher's own table, pasted anywhere on the screen but into a field. `ready`: all images are here. */
-export function useTable({experiment, images, ready, change}: {experiment: Experiment; images: readonly NamedImage[]; ready: boolean; change: (next: Experiment) => void}): PastedTable {
-  const [held, setHeld] = useState<Cells | null>(null), [without, setWithout] = useState<Experiment | null>(null), [closed, setClosed] = useState<Experiment | null>(null), [missed, setMissed] = useState<{experiment: Experiment; column: number} | null>(null), [open, setOpen] = useState<{experiment: Experiment; tables: readonly Table[]} | null>(null);
-  const taken = (table: Table) => change(divided(experiment, table, knownBefore(experiment, readNames(images))));
+export function useTable({experiment, images, ready, change, onTaken}: {experiment: Experiment; images: readonly NamedImage[]; ready: boolean; change: (next: Experiment) => void; /** The images were divided by a table that was copied just now. */ onTaken?: (next: Experiment, cells: Cells) => void}): PastedTable {
+  const [held, setHeld] = useState<Cells | null>(null), [without, setWithout] = useState<Experiment | null>(null), [closed, setClosed] = useState<Experiment | null>(null), [missed, setMissed] = useState<{experiment: Experiment; column: number} | null>(null), [open, setOpen] = useState<{experiment: Experiment; tables: readonly Table[]; cells: Cells} | null>(null);
+  const taken = (table: Table, cells: Cells) => {const next = divided(experiment, table, knownBefore(experiment, readNames(images)));change(next);onTaken?.(next, cells);};
   const divide = (cells: Cells) => {
     const table = readTable(cells, images);
-    setWithout(table ? null : experiment);setOpen(table?.other ? {experiment, tables: [table, readOtherwise(table)]} : null);
-    if (table && !table.other) taken(table);
+    setWithout(table ? null : experiment);setOpen(table?.other ? {experiment, tables: [table, readOtherwise(table)], cells} : null);
+    if (table && !table.other) taken(table, cells);
   };
   const paste = (data: DataTransfer | null) => {
     const cells = data ? cellsOf(data.getData("text/plain"), data.getData("text/html")) : null;
@@ -48,7 +48,7 @@ export function useTable({experiment, images, ready, change}: {experiment: Exper
   const now = dividedBy(experiment), anew = (own: {table?: Table; uses?: readonly Use[]}) => {if (now) change(dividedAnew(experiment, now, own));};
   const cellOf = (table: Table, image: string) => {const [row] = table.found.get(image) ?? [];return row === undefined ? "" : table.columns.flatMap(({key}, column) => key ? [table.rows[row][column]] : []).join(" ");};
   const [first, second] = open && open.experiment === experiment ? open.tables : [], differs = first && second && images.find(({id}) => cellOf(first, id) && cellOf(second, id) && cellOf(first, id) !== cellOf(second, id))?.id;
-  return {made: closed === experiment ? null : now, close: () => {setClosed(experiment);setWithout(null);setOpen(null);}, paste, choices: differs ? [first, second].map(table => ({image: differs, cell: cellOf(table, differs), take: () => {setOpen(null);taken(table);}})) : [], waiting: held !== null, nothing: without === experiment, use: uses => anew({uses}),
+  return {made: closed === experiment ? null : now, close: () => {setClosed(experiment);setWithout(null);setOpen(null);}, paste, choices: differs ? [first, second].map(table => ({image: differs, cell: cellOf(table, differs), take: () => {setOpen(null);taken(table, open!.cells);}})) : [], waiting: held !== null, nothing: without === experiment, use: uses => anew({uses}),
     missed: missed?.experiment === experiment ? missed.column : null,
     find: by => {const table = "table" in by ? by.table : now && readBy(now.table, by.column);if (table) anew({table});else if ("column" in by) setMissed({experiment, column: by.column});}};
 }

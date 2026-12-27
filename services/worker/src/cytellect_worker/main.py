@@ -32,6 +32,7 @@ from cytellect_api.db import (
     result_discussions,
     revisions,
     sessions,
+    table_readings,
     tables,
     workspace_analysis_runs,
     workspace_analysis_specs,
@@ -41,6 +42,7 @@ from cytellect_api.db import (
     workspaces,
 )
 from cytellect_api.storage import read_json, write_json
+from cytellect_api.table_readings import forget_tables
 from sqlalchemy import delete, select, update
 
 from .errors import SAFE_ERRORS
@@ -49,7 +51,7 @@ from .provenance import software_identity
 # Every table with rows of a workspace, besides `workspaces` itself (purge_workspace).
 WORKSPACE_ROWS = (attempts, tables, fields, replaced_fields, imports, revisions, jobs, proposal_drafts, assistant_messages,
                   result_discussions, workspace_selections, workspace_channel_assignments, workspace_analysis_specs,
-                  workspace_analysis_runs, workspace_field_links)
+                  workspace_analysis_runs, workspace_field_links, table_readings)
 
 FIELD_ERRORS = {
     "fiji_not_configured",
@@ -833,6 +835,7 @@ def purge_workspace(store, wid) -> bool:
     with store.transaction() as conn:
         if set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars()) - runs:
             return existed  # An attempt recorded meanwhile: its row is needed to find its folder next time.
+        forget_tables(conn, wid)
         for table in WORKSPACE_ROWS:
             conn.execute(delete(table).where(table.c.workspace_id == wid))
         conn.execute(update(workspaces).where(workspaces.c.id == wid)

@@ -3,10 +3,11 @@ import {useSearchParams} from "next/navigation";
 import {useEffect, useEffectEvent, useMemo, useRef, useState, type DragEvent} from "react";
 import {droppedFiles} from "@/lib/workspace/dropped-files";
 import {brightness} from "@/lib/flow/brightness";
-import {saidOf} from "@/lib/flow/by-table";
+import {madeBySame, saidOf} from "@/lib/flow/by-table";
 import {EMPTY, apart, columnKey, gridOf, moveTo, setControl, nameStain, shiftLimit, tidy, together, type Experiment, type ImagePlace} from "@/lib/flow/experiment";
 import {allPairs, pairsOf, togglePair, withoutPairs} from "@/lib/flow/pairs";
 import {fromReading} from "@/lib/flow/from-reading";
+import {columnsSaid} from "@/lib/flow/table-division";
 import {isOpen, namesOf, offerOf, readNames} from "@/lib/flow/image-names";
 import {axisNote} from "@/lib/flow/image-reading";
 import {placesLike, planWith} from "@/lib/flow/joined-images";
@@ -16,6 +17,7 @@ import {keepFigure} from "@/lib/flow/save-figure";
 import {useActions} from "@/lib/flow/use-actions";
 import {useFollowing, useLive, type LiveRequest} from "@/lib/flow/use-live";
 import {useTable} from "@/lib/flow/use-table";
+import {useTableReading} from "@/lib/flow/use-table-reading";
 import {automaticSetup, undecidedNuclei, type SetupField} from "@/lib/workspace/automatic-setup";
 import {planOf} from "@/lib/workspace/import-plan";
 import {underWay} from "@/lib/workspace/imports";
@@ -33,6 +35,7 @@ import {PASTE, PasteAgain, PastedTableLine} from "./PastedTable";
 import {ReadingMenu} from "./ReadingMenu";
 import {Stains} from "./Stains";
 import {Thumbnail} from "./Thumbnail";
+import {TableAiMenu} from "./TableAi";
 import {useUngrouped} from "./Ungrouped";
 import styles from "./flow.module.css";
 
@@ -161,7 +164,8 @@ export function FlowWorkspace() {
   const place = useEffectEvent(() => keep(experiment)), unsaved = known && !r.loading && !coming && experiment !== saved;
   useEffect(() => {if (unsaved) place();}, [unsaved]);
   // The researcher's own table divides the images that are here, whatever their names say; what the names say is saved before it.
-  const mine = useMemo(() => {const own = new Set(used.map(({id: at}) => at));return images.filter(({id: at}) => own.has(at));}, [images, used]), pasted = useTable({experiment, images: mine, ready: known && !coming && !r.loading && !unsaved, change});
+  const mine = useMemo(() => {const own = new Set(used.map(({id: at}) => at));return images.filter(({id: at}) => own.has(at));}, [images, used]), settled = known && !coming && !r.loading && !unsaved;
+  const tableReading = useTableReading({workspace: known ? r.workspaceId : undefined, experiment, images: mine, ready: settled, change, attach: next => setHeld({workspace: r.workspaceId, experiment: next}), selecting: selected.size > 0}), pasted = useTable({experiment, images: mine, ready: settled, change, onTaken: tableReading.onTaken});
   const said = useMemo(() => pasted.made && saidOf(experiment, pasted.made, mine.map(({id: own}) => own)), [pasted.made, experiment, mine]), [pasting, setPasting] = useState(false), [noteHeight, setNoteHeight] = useState(0);
 
   // Which colour shows the nuclei is read from the names of the stains; then the nuclei are found, and the outlines are used as they are.
@@ -278,7 +282,7 @@ export function FlowWorkspace() {
   const status = r.loading ? "開いている" : coming ? underWay(imports) || "画像を読み取り中" : done > asks ? `輪郭を検出中：${measured.length} / ${used.length - asks - unmeasured.length} 枚` : used.length && !done ? unmeasured.length ? `${measured.length} 枚を測定済み、${unmeasured.length} 枚は輪郭を検出できなかった` : `${used.length} 枚すべて測定済み` : "";
   return <div className={styles.screen} {...drop}>
     <header className={styles.header}><a href="/">cytellect</a><span>{data?.title}</span>
-      {fields.length > 0 && <nav><button type="button" className={styles.button} disabled={!undos} onClick={back}>1 つ戻す</button><Analyses current={r.workspaceId}/><a className={styles.button} href={`/workspace?view=flow&id=${NEW_WORKSPACE}`}>新しい解析</a><button type="button" className={styles.button} onClick={() => files.current?.click()}>画像を追加</button><button type="button" className={styles.button} onClick={() => folder.current?.click()}>フォルダーを追加</button></nav>}</header>
+      {fields.length > 0 && <nav><button type="button" className={styles.button} disabled={!undos} onClick={back}>1 つ戻す</button><Analyses current={r.workspaceId}/><a className={styles.button} href={`/workspace?view=flow&id=${NEW_WORKSPACE}`}>新しい解析</a><button type="button" className={styles.button} onClick={() => files.current?.click()}>画像を追加</button><button type="button" className={styles.button} onClick={() => folder.current?.click()}>フォルダーを追加</button><TableAiMenu reading={tableReading}/></nav>}</header>
     {inputs}
     {r.error && <p className={styles.error} role="alert">{r.error}<button type="button" className={styles.button} onClick={() => r.dismissError()}>閉じる</button></p>}
     {!fields.length ? <main className={styles.start}><h1>画像を入れると、図が出る</h1>{r.loading ? <p role="status">読み込み中</p> : status ? <p role="status">{status}</p> : <>
@@ -290,13 +294,13 @@ export function FlowWorkspace() {
           <div className={styles.bar} data-choosing={selected.size > 0 || undefined}>
             {selected.size > 0 ? <><strong>{selected.size} 枚を選択</strong>{tools}<button type="button" className={styles.button} onClick={() => setSelected(new Set())}>選択をやめる</button></> : <Stains nuclear={stains.nuclear} others={stains.others} colour={own => colours.get(own) ?? "#fff"} seen={seen} onSee={look}
               onName={(own, text) => change(nameStain(experiment, own, text))} onNuclear={showNuclei}/>}
-            {!selected.size && experiment.groups.length > 1 && <Menu label={control ? `対照：${control.label}` : "対照を選ぶ"} choices={[...experiment.groups.map(({id: own, label}) => ({key: own, label, chosen: own === control?.id, onChoose: () => change(setControl(experiment, own))})),
-              ...control ? [{key: "", label: "対照なし", onChoose: () => change(setControl(experiment, null))}] : []]}/>}
+            {!selected.size && experiment.groups.length > 1 && <Menu label={control ? `対照：${control.label}` : "対照を選ぶ"} choices={[...experiment.groups.map(({id: own, label}) => ({key: own, label, chosen: own === control?.id, onChoose: () => change(madeBySame(experiment, setControl(experiment, own)))})),
+              ...control ? [{key: "", label: "対照なし", onChoose: () => change(madeBySame(experiment, setControl(experiment, null)))}] : []]}/>}
             <p role="status">{status}</p>
           </div>
           {undecided && first && !coming && <div className={styles.ask}><p>核が写っている画像を選ぶと、測り始める</p><div>{undecided.channels.map(({id: own, label}) => <button type="button" key={own} onClick={() => soon(() => r.applySetup({nuclear: [{fieldId: undecided.fieldId, channel: own}], design: null}))}>
             <Thumbnail field={first.id} width={first.width} height={first.height} stains={[{id: own, color: "#ffffff"}]} size={168}/><span>{label}</span></button>)}</div></div>}
-          {known && <PastedTableLine pasted={pasted} said={said} nameOf={own => fields.find(({id: at}) => at === own)?.label ?? ""} onSelect={own => setSelected(new Set(own))} onChange={change} onHeight={setNoteHeight}/>}
+          {known && <PastedTableLine pasted={pasted} said={said} nameOf={own => fields.find(({id: at}) => at === own)?.label ?? ""} onSelect={own => setSelected(new Set(own))} onChange={change} onHeight={setNoteHeight} reading={tableReading}/>}
           {pasting && <PasteAgain onPaste={pasted.paste} onClose={() => setPasting(false)}/>}
           {offer && <p className={styles.offer}><button type="button" className={styles.button} onClick={() => change(offer.take(experiment))}>{offer.text}</button></p>}
           {help.above}
@@ -323,7 +327,7 @@ export function FlowWorkspace() {
           for (const own of otherwise) await r.excludeField(own, "ほかの画像と違う設定で検出した");
           const images = measured.filter(({id: own}) => !otherwise.includes(own)).map(({id: own}) => ({field: own, revision: results.get(own)!.revision}));
           return keepFigure(r.workspaceId!, shown, shownWith, images, await adapter.selectRevisions(r.workspaceId!, images));
-        })} shift={limit} onShift={(shift, moving) => {if (!counted) return;setSlid({channel: counted, shift, moving});if (!moving) change(shiftLimit(experiment, counted, shift));}} note={axisNote(measured)} pairs={pairs} measures={measures} offered={offered} answers={answers} groups={groups} runs={runs} loose={grid.columns.length ? grid.loose.length : 0} waiting={r.loading ? 0 : done - asks} asking={asks > 0 && !measured.length} pending={live.pending} error={live.error} selected={opened}
+        })} shift={limit} onShift={(shift, moving) => {if (!counted) return;setSlid({channel: counted, shift, moving});if (!moving) change(shiftLimit(experiment, counted, shift));}} note={axisNote(measured)} pairs={pairs} measures={measures} offered={offered} answers={answers} groups={groups} runs={runs} loose={grid.columns.length ? grid.loose.length : 0} waiting={r.loading ? 0 : done - asks} held={tableReading.holds(live.fresh)} by={tableReading.slot && pasted.made ? columnsSaid(experiment, pasted.made, mine.map(({id: own}) => own)) : null} asking={asks > 0 && !measured.length} pending={live.pending} error={live.error} selected={opened}
           imageName={own => fields.find(({id: at}) => at === own)?.label ?? ""} onImage={show} onMeasure={key => keep({...experiment, measure: key})} onAction={action => action === "two" ? change({...experiment, p_from: 2}) : action === "failed" ? show(unmeasured[0].id) : action === "again" ? soon(() => r.detectNuclei([...otherwise])) : action === "others" ? leave(imagesOf(lead!, lead!.without_other_settings!.units)) : setSelected(new Set(grid.loose.length ? grid.loose : used.map(({id: own}) => own)))}/></Guard>
       </main>}
   </div>;

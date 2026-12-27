@@ -84,6 +84,7 @@ from .region_partitions import register_region_partition_routes
 from .regions import is_region, register_region_routes
 from .results import require_result, result_file
 from .storage import read_json, write_json
+from .table_readings import forget_tables, register_table_routes
 from .upload_guard import UploadGuardMiddleware
 from .views import FieldView, JobView, MasksView, RevisionView, SessionView, WorkspaceView
 from .workspace_runs import register_workspace_run_routes
@@ -367,6 +368,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         workspace(wid, who)
         with store.transaction() as c:
             c.execute(update(workspaces).where(workspaces.c.id == wid).values(deleted=True))
+            forget_tables(c, wid)
             c.execute(
                 update(jobs)
                 .where(jobs.c.workspace_id == wid, jobs.c.state.in_(["queued", "running"]))
@@ -1239,6 +1241,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_planning_routes(api, owner)
     register_proposal_routes(api, store, settings, owner, workspace, credentials=proposal_credentials)
     register_discussion_routes(api, store, settings, owner, job_record, credentials=proposal_credentials)
+    register_table_routes(api, store, settings, owner, workspace, credentials=proposal_credentials)
     register_workspace_selection_routes(api, store, owner, workspace, touch)
     register_channel_assignment_routes(api, store, owner, workspace, touch)
     register_analysis_spec_routes(api, store, owner, workspace, touch)

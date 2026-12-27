@@ -70,6 +70,7 @@
 | `CYTELLECT_WORKER_IMAGE` | 台を置く時 | — | 台のイメージのダイジェスト |
 | `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` / `MODAL_ENVIRONMENT` | API | — | 環境ごとのサービスユーザーの鍵 |
 | `CYTELLECT_PROPOSAL_URL` / `CYTELLECT_PROPOSAL_TOKEN` | API | — | 既存。AI の中継サービスの住所と、API の鍵。どちらかがなければ、AI の機能だけが止まる |
+| `CYTELLECT_TABLE_READING` | API | 空 | `true` の時だけ、貼った表をしまい、AI で読む（§7.6）。空なら画面に何も出ない。PC 版も同じ |
 | `CYTELLECT_AI_QUEUE` | API | — | 段階 5 から（K18）。AI の依頼を並べる Cloud Tasks の列。なければ、いまの待つ形のまま |
 | `CYTELLECT_DAILY_PLAN_USD` | API | — | 1 日の費用の予定。2 倍を超えたら知らせる（K20-2）。値は別紙 |
 | `CYTELLECT_ERROR_DSN` | API、ジョブ | — | エラーの連絡（Sentry）の宛先。なければ送らない |
@@ -142,6 +143,7 @@
 | `0023_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
 | `0024_lab_columns` | K17-1 | 研究室の番号の列（解析の行がある表すべて） |
 | `0025_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
+| 次に空いている番号（J2b の枝では `0021_table_readings`。`main` へ入れる時に決め、上の計画の番号を 1 つずつずらす） | J2b | 表 `table_readings`、`table_answers`、`table_consents`。3 つとも `lab_id` を初めから持つ（K17-1 では足さない） |
 | その後 | W17、W19、K18、W26 | 足す列と表は、それぞれの作業に書いた |
 
 中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_lab_invitations`（W11-1）、`0009_run_notices`（W17）、`0010_identities`（W29）、`0011_terms`（W25-2）の順に足す。
@@ -155,6 +157,9 @@
 | `usage_ledger` | `id`（試行の番号 + 工程、主キー）、`month`（`2027-01`）、`lab_id`、`workspace_id`、`job_id`、`pool`（`cpu` / `gpu`）、`state`（`reserved` / `settled`）、`seconds`、`reserved_usd`、`usd`、`created`、`settled` |
 | `service_flags` | `key`（主キー。`accept_analysis`、`read_only`、`purge`、`sweep_delete`、`originals_compress`、`nightly_done`、`workers_on_cloudrun`、`warm_until`）、`value`（JSON）、`reason`、`updated`、`updated_by` |
 | `uploads` | `id`、`lab_id`、`workspace_id`、`client_upload_id`、`kind`（`channels` / `ome`。W19 が `import` を足す）、`specification`（JSON）、`files`（JSON）、`state`（`reserved` / `completed` / `expired`）、`field_id`、`created`、`expires`。`(workspace_id, client_upload_id)` は一意 |
+| `table_readings` | 貼った表と、最後の列の使い方。`workspace_id`（主キー）、`owner`、`lab_id`、`key`、`created`、`changed`、`cells`（JSON）、`division`（JSON）、`by`（`rules` / `ai` / `researcher`）。解析と一緒に消える |
+| `table_answers` | 表の読み取りの答えと、研究者の直し。印だけで、表の文字はない。`id`、`owner`、`lab_id`、`key`、`state`（`none` / `pending` / `complete` / `failed` / `unbilled`）、`request_id`、`created`、`lease_until`、`answered`、`answer`（JSON）、`model`、`prompt_version`、`correction`（JSON）、`corrected`。`(owner, key)` は一意。その表のある解析が最後の 1 つまで消えると、消える |
+| `table_consents` | 「AI で読む」を押したこと。`owner`（主キー）、`lab_id`、`scope`（見せた説明の版）、`allowed`、`withdrawn`、`problem`（JSON。使い切った枠と再開日） |
 | `purges` | `workspace_id`（主キー）、`lab_id`、`trashed`、`purge_after`、`state`（`waiting` / `objects` / `rows` / `done`）、`objects_deleted`、`finished` |
 
 ## 4. ファイルの窓口（K4）
@@ -366,7 +371,21 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | 枠 | 1 人の月の枠と全体の予算の、どちらも 8 割で止める。429 の `quota_exceeded` か `monthly_budget_exhausted` に `share: 0.8` が付く |
 | 課金 | `billed: false` が付く失敗は、課金がない。付かない失敗は、課金されたか分からない |
 
-API の窓口としまい方は、設計の T5 で足す。
+`owner` は、いまは解析の持ち主。Web サービスでは研究室ではなく、書類（§7.3）の利用者の番号を使う（押すことも直すことも、1 人ずつ）。
+
+| API の窓口 | すること |
+|---|---|
+| `GET /v1/ai/table-reading` | スイッチ、接続、押したかどうか、使い切った枠。外には何も送らない |
+| `PUT /v1/ai/table-reading` | 押した、取り消した（`allowed`、画面が見せた説明の版 `scope`） |
+| `GET`・`PUT /v1/workspaces/{wid}/table` | 貼った表と、最後の列の使い方。`by` が `researcher` なら、直しとして覚える |
+| `POST /v1/workspaces/{wid}/table-reading` | 研究者の直し、しまった答え、新しい 1 回の順に答える。`context` が null なら、送らずに、知っていることだけを答える |
+
+| 失敗 | 状態 | もう 1 度送るか |
+|---|---|---|
+| `table_reading_not_allowed` | 428 | 押した後に |
+| `table_reading_in_progress` | 409 | 別の画面が読んでいる。少し待って聞き直す |
+| `table_reading_not_repeated` | 409 | 送らない。前の 1 回が課金されたか分からない |
+| `table_reading_unsupported`、枠、ログイン、版 | 503・429・502 | 次に貼った時に送る。課金はない |
 
 ## 8. HTTP の窓口
 

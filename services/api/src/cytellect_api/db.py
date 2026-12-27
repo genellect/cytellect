@@ -267,6 +267,49 @@ result_discussions = Table(
     Column("discussion", JSON),
     Index("uq_result_discussion_workspace_key", "workspace_id", "cache_key", unique=True),
 )
+# The table that a researcher pasted, and the last use of its columns (table_readings.py). One for each analysis; it goes with it.
+table_readings = Table(
+    "table_readings", meta,
+    Column("workspace_id", String, primary_key=True),
+    Column("owner", String, nullable=False),
+    Column("lab_id", String),
+    Column("key", String, nullable=False),
+    Column("created", Float, nullable=False),
+    Column("changed", Float, nullable=False),
+    Column("cells", JSON, nullable=False),
+    Column("division", JSON, nullable=False),
+    Column("by", String, nullable=False),
+    Index("ix_table_readings_owner_key", "owner", "key"),
+)
+# What a model, or the researcher after it, said of the columns of such a table: tokens alone, no text of the table.
+table_answers = Table(
+    "table_answers", meta,
+    Column("id", String, primary_key=True),
+    Column("owner", String, nullable=False),
+    Column("lab_id", String),
+    Column("key", String, nullable=False),
+    Column("state", String, nullable=False),
+    Column("request_id", String),
+    Column("created", Float, nullable=False),
+    Column("lease_until", Float, nullable=False),
+    Column("answered", Float),
+    Column("answer", JSON),
+    Column("model", String),
+    Column("prompt_version", String),
+    Column("correction", JSON),
+    Column("corrected", Float),
+    Index("uq_table_answers_owner_key", "owner", "key", unique=True),
+)
+# Whether an account lets its tables be read, and which description of what is sent it saw.
+table_consents = Table(
+    "table_consents", meta,
+    Column("owner", String, primary_key=True),
+    Column("lab_id", String),
+    Column("scope", String, nullable=False),
+    Column("allowed", Float),
+    Column("withdrawn", Float),
+    Column("problem", JSON),
+)
 events = Table(
     "events",
     meta,

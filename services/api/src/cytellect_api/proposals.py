@@ -258,6 +258,9 @@ def post_to_service(settings, path: str, content: dict, request_id: str | None =
                     code = "proposal_access_revoked"
             except (ValueError, OSError, AttributeError):
                 pass
+        if error.code == 404 and path == "/v1/table-readings":
+            # A relay that does not know the route, or keeps it closed, was asked for nothing.
+            code, unbilled = "table_reading_unsupported", True
         if error.code == 400:
             # The service does not know this client's prompt version yet (it is deployed before a release that
             # sends a new one): a version mismatch, not a connection problem.

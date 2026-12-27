@@ -8,6 +8,8 @@ import styles from "./flow.module.css";
 
 interface Props {
   live: Live; title: string;
+  /** The figure is not finished: the button stands in its place, and does nothing yet. */
+  disabled?: boolean;
   /** Calculates the figure of the screen from results that never change, and draws it for a paper. */
   onKeep: (live: Live) => Promise<KeptFigure>;
 }
@@ -15,7 +17,7 @@ interface Props {
 const fileName = (title: string) => title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "figure";
 
 /** The figure as a file, or on the clipboard for a slide. */
-export function SaveFigure({live, title, onKeep}: Props) {
+export function SaveFigure({live, title, onKeep, disabled = false}: Props) {
   const [busy, setBusy] = useState(false), [said, setSaid] = useState<{text: string; failed: boolean} | null>(null), kept = useRef<{live: Live; figure: Promise<KeptFigure>} | null>(null);
   /** One figure of what is on the screen, however often it is saved. */
   const keep = () => {
@@ -36,7 +38,7 @@ export function SaveFigure({live, title, onKeep}: Props) {
   const copy = () => run(async () => {}, "コピーした", () => navigator.clipboard.write([new ClipboardItem({"image/png": keep().then(figure => fetchBlob(drawn(figure, ".png"))).then(blob => new Blob([blob], {type: "image/png"}))})]));
   return <span className={styles.save}>
     {busy ? <span role="status">図を作成中</span> : said && <span role={said.failed ? "alert" : "status"}>{said.text}</span>}
-    <Menu label="図を保存" end disabled={busy} choices={[
+    <Menu label="図を保存" end disabled={busy || disabled} choices={[
       {key: "pdf", label: "PDF（論文用）", onChoose: () => void save(".pdf")}, {key: "svg", label: "SVG（あとで編集できる）", onChoose: () => void save(".svg")}, {key: "png", label: "PNG（スライド用）", onChoose: () => void save(".png")},
       {key: "copy", label: "図をコピー", onChoose: () => void copy()},
       {key: "all", label: "図、説明、方法、値をまとめて（ZIP）", onChoose: () => void run(async figure => download(await packageOf(figure), `${fileName(title)}.zip`), "保存した")}]}/>

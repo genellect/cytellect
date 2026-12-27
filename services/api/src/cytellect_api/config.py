@@ -111,6 +111,8 @@ class Settings:
     # not choose or check the model: the service does, and names it in each response.
     proposal_model: str = "gpt-6.1-sol"
     proposal_prompt_version: str = PROPOSAL_PROMPT_VERSION
+    # Reading pasted tables with the same service (table_readings.py). Off until the owner opens it.
+    table_reading: bool = False
     # Result discussions use the same service, credential and models (requirements AC-07).
     discussion_prompt_version: str = DISCUSSION_PROMPT_VERSION
     desktop_owner: bool = False
@@ -165,6 +167,7 @@ class Settings:
             proposal_url=os.environ.get("CYTELLECT_PROPOSAL_URL", ""),
             proposal_token=_proposal_token_from_env(),
             proposal_timeout_seconds=int(os.environ.get("CYTELLECT_PROPOSAL_TIMEOUT_SECONDS", "300")),
+            table_reading=os.environ.get("CYTELLECT_TABLE_READING", "") == "true",
             proposal_prompt_version=os.environ.get("CYTELLECT_PROPOSAL_PROMPT_VERSION", PROPOSAL_PROMPT_VERSION),
             discussion_prompt_version=os.environ.get("CYTELLECT_DISCUSSION_PROMPT_VERSION", DISCUSSION_PROMPT_VERSION),
             desktop_owner=os.environ.get("CYTELLECT_DESKTOP_OWNER", "false").lower() == "true",
