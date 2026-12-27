@@ -322,11 +322,14 @@ class Read:
         self.source, self.left = source, left
         self._record: Callable[[dict[str, Any]], dict[str, Any]] | None = record
         self._told: dict[str, Any] | None = None
+        self._lock = threading.Lock()
 
     def told(self, value: dict[str, Any]) -> dict[str, Any]:
-        """The result with how its values came about. No limit and no test changes this, so the tables are let go after the first."""
-        if self._record is not None:
-            self._told, self._record = self._record(value), None
+        """The result with how its values came about. No limit and no test changes this, so the tables are let go after the first.
+        Two answers can ask at once: the second waits for what the first one finds."""
+        with self._lock:
+            if self._record is not None:
+                self._told, self._record = self._record(value), None
         return {**value, "record": self._told}
 
 
