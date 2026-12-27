@@ -6,7 +6,9 @@ import {expect, test} from "@playwright/test";
 import type {ChannelAssignments, ImportedField, Recipe, WorkspaceRun, WorkspaceSelection} from "../src/lib/workspace/api-adapter";
 
 /** Synthetic transport acceptance. This does not validate biological segmentation. */
-for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:1280,height:720},{width:1280,height:554}]) test(`connected workspace imports, maps stains, previews, adopts and opens full-size result modes ${viewport.width}x${viewport.height}`, async ({page, context}) => {
+for (const {slow = false, ...viewport} of [{width:1920,height:1080},{width:1440,height:900},{width:1280,height:720},{width:1280,height:554},
+  // A researcher (or a computer) that takes longer than a changed setting waits for its preview, and a slow answer to the save.
+  {width:1440,height:900,slow:true}]) test(`connected workspace imports, maps stains, previews, adopts and opens full-size result modes ${viewport.width}x${viewport.height}${slow ? ", slowly" : ""}`, async ({page, context}) => {
   test.setTimeout(180_000);
   await page.setViewportSize(viewport);
   const evidence=test.info().outputPath("connected");
@@ -58,6 +60,7 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
     if (path.endsWith("/channel-assignments")) {
       if (method === "PUT") {
         const body = request.postDataJSON(); expect(body.field_ids).toEqual(["synthetic-field"]);
+        if (slow) await new Promise(resolve => setTimeout(resolve, 1_000));
         assignments = {version: assignments.version + 1, assignments: [], global_field_ids: [], groups: [{id: "synthetic-group", field_ids: body.field_ids, channel_ids: ["c1", "c2"], assignments: body.assignments}]};
       }
       return json(assignments);
@@ -143,6 +146,12 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   await expect(page.getByRole("button", {name:"描画を保存",exact:true})).toBeEnabled();
   await page.getByRole("button", {name:"描画の取り消し",exact:true}).click();
   await page.getByRole("combobox", {name:"背景補正",exact:true}).selectOption("raw");
+  // The preview of a changed setting starts after 0.65 s. This image has no nuclear stain yet: nothing is detected, and nobody
+  // asked for it, so nothing is said. What stood here kept the detection from starting once the stains were saved.
+  if (slow) {await page.waitForTimeout(1_500); await expect(page.locator("[role=alert]").filter({hasText: /核/})).toHaveCount(0); expect(runCount).toBe(0);
+    // Asked for, the measurement says what it needs; saving the stains answers that, and the detection goes on by itself.
+    await page.getByRole("button", {name: "測定", exact: true}).click();
+    await expect(page.locator("[role=alert]").filter({hasText: "核の検出には、核染色の指定が必要です。"})).toBeVisible();}
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();
@@ -150,8 +159,13 @@ for (const viewport of [{width:1920,height:1080},{width:1440,height:900},{width:
   await page.getByLabel("c1の役割").selectOption("nuclear");
   await page.getByLabel("c2の染色名").fill("GFP");
   await page.getByLabel("c2の役割").selectOption("measure");
+  // A setting changed just before the save: its preview is part of the detection that the save starts, not one more after it.
+  await page.getByRole("combobox", {name:"背景補正",exact:true}).selectOption("automatic");
+  await page.getByRole("combobox", {name:"背景補正",exact:true}).selectOption("raw");
   await page.getByRole("button", {name: "保存", exact: true}).click();
   await expect(page.getByText("核 · 検出候補", {exact: true})).toBeVisible();
+  await expect(page.locator("[role=alert]").filter({hasText: /核/})).toHaveCount(0);
+  await page.waitForTimeout(1_500);
   expect(selection.entries[0]?.revision_id).toBeNull();
   expect(runCount).toBe(1);
   await expect(page.getByRole("button", {name: "DAPI · c1", exact: true})).toBeVisible();

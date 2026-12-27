@@ -165,7 +165,7 @@ the fields (W1) and records the unreadable files as rows with stage `inspect`; a
 images not registered yet stay in the list ([I07](requirements.md#limits-that-stay-i07)); with a field registered the image
 shows next and what was not added waits behind 取込 n件 (the chosen files and the saved rows), so nothing that was
 read stands behind a clean-up. The line beside 取込 counts the whole 追加 (「登録：3 視野 · 読み取れない：2 件」),
-however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that shows nuclei. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines are measured again. No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
+however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that shows nuclei. Known fault until the new import: an image added after the stains were saved gets none, is not detected by itself, and 測定 says 「核の検出には、核染色の指定が必要です」; saving 染色対応 or 核染色 on it settles it. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines are measured again. No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
 input. The names of files not yet added are kept for this tab, with the cell each was chosen in and the file's size
 and last-modified time, and come back after a reload as 「再選択」 rows (each with its cell), on which the list opens
 by itself (the browser cannot keep the files). A file chosen again, by the row's 選択, by 画像を追加 or in the same
@@ -310,6 +310,13 @@ review route `/workspace-review` (the workspace without its session gate) redire
   neither, never adopting; while outlines can be adopted it waits for them, as measuring other fields first would change
   what their run was made from. Groups and runs typed in 統計 without a design are compared the same way. The demo keeps
   the screen and the requests of its recording.
+- Production only, a result belongs to the images it was calculated from. Once an image is added or left out, a group, run or
+  pair changes, or an outline or a measurement does, the earlier result stays in view, marked
+  「変更する前の結果です」 (「変更する前の図です」 in グラフ), and that of the present images is calculated and
+  takes its place as soon as every image is measured. Nothing is asked, and no earlier result is deleted: it stays under
+  保存した図 and 保存した比較 and is drawn, copied and saved from its own record, with its own images and groups. The same
+  holds when an analysis is opened again. A tab that the researcher comes back to reads the workspace again when another tab
+  changed it.
 - Demo only: the AI composer also offers the recorded instructions (`snapshot/proposal-examples.json`)
   as examples. The header shows a デモ badge with the image source and limits (`snapshot/dataset.json`)
   and a ダウンロード link. Image, folder, drag-and-drop and CSV intake open a dialog that points to the
