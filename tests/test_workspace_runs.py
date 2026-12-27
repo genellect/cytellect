@@ -1189,3 +1189,81 @@ def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monk
     for view in client.get(f"/v1/workspaces/{wid}/runs").json():
         assert client.post(f"/v1/workspaces/{wid}/runs/{view['id']}/cancel", headers=HEADERS).status_code == 200
     assert run(wid, [first], "begun-again", 2, earlier)[1] == [way]
+
+
+@pytest.mark.parametrize("begun", ["1.1.0", "1.3.0"])
+def test_nuclei_that_were_measured_before_there_were_rings_are_measured_again_on_the_same_outlines(tmp_path, monkeypatch, begun):
+    """Nobody is asked and nothing is detected: the live answer names the images, a run measures them again, and the figure has the
+    place of the stain. The outlines, and all that was measured before, stay as they are."""
+    from test_region_api import tiff_bytes
+    from test_stain_ring import image, outlines
+
+    client, app, settings = authenticated(tmp_path)
+    wells, detected = {"A01": image("A01"), "A12": image("A12")}, []
+
+    def detect(plane, *args, **kwargs):
+        detected.append(1)
+        return outlines(next(well for well, own in wells.items() if np.array_equal(own["dapi"], plane))), {"engine": "synthetic-test"}
+    monkeypatch.setattr("cytellect_worker.regions.detect_nuclei", detect)
+    monkeypatch.setattr("cytellect_api.region_enqueue.raw_version_of", lambda conn, wid: begun)
+    monkeypatch.setattr("cytellect_api.workspace_runs.raw_version_of", lambda conn, wid: begun)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "begun before"}).json()["id"]
+    channels = [{"channel_id": "dna", "label": "DAPI", "stain": "DAPI", "identity_source": "filename"}, {"channel_id": "gfp", "label": "GFP", "stain": "FKHR", "identity_source": "filename"}]
+    added = [client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS, data={"specification": json.dumps({"version": "1.1.0", "channels": channels})},
+                         files={f"ch{at}": (f"{name}.tif", tiff_bytes(own[name]), "image/tiff") for at, name in enumerate(("dapi", "gfp"))}).json()["id"] for own in wells.values()]
+    assert client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": 0, "assignments": [
+        {"channel_id": "dna", "stain": "DAPI", "role": "nuclear"}, {"channel_id": "gfp", "stain": "FKHR", "role": "measure"}]}).status_code == 200
+    spec = {"channel_assignment_version": 1, "target": "nuclei"}
+    assert client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": 0, "spec": spec}).status_code == 200
+
+    def run(name, version=1, **more):
+        started = client.post(f"/v1/workspaces/{wid}/runs", headers=HEADERS, json={
+            "request_id": name, "spec_version": version, "target": "nuclei", "field_ids": added, **more})
+        assert started.status_code == 202, started.text
+        assert advance_workspace_runs(app.state.store, settings)
+        while app.state.store.rows(jobs, workspace_id=wid, state="queued"):
+            finish_analysis(app, settings)
+            advance_workspace_runs(app.state.store, settings)
+        view = client.get(f"/v1/workspaces/{wid}/runs/{started.json()['id']}").json()
+        assert view["state"] == "succeeded", view
+        assert client.post(f"/v1/workspaces/{wid}/runs/{view['id']}/accept", headers=HEADERS).status_code == 200
+        return [step["revision_id"] for step in view["steps"]]
+
+    def answer(rids, metric="mean", **more):
+        design = {"version": "2.0.0", "control_group_id": "A", "groups": [{"id": name, "label": name} for name in "AB"], "units": [{"id": "u1", "label": "1"}],
+                  "fields": {fid: {"group_id": group, "unit_id": "u1"} for fid, group in zip(added, "AB", strict=True)}}
+        response = client.post(f"/v1/workspaces/{wid}/live-comparison", headers=HEADERS, json={
+            "experiment": design, "images": [{"field_id": fid, "revision_id": rid} for fid, rid in zip(added, rids, strict=True)],
+            "measures": [{"selection": {"source": "region", "region_set_id": "nuclei", "channel_id": "gfp", "metric": metric, **more}}]})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def table(rid):
+        saved = app.state.store.one(revisions, id=rid)
+        return json.loads(app.state.store.safe_path(saved["result_dir"], "measurements.json").read_text())
+
+    first = run("first")
+    assert len(detected) == 2 and [app.state.store.one(revisions, id=rid)["config"]["measurement"]["version"] for rid in first] == [begun] * 2
+    assert answer(first)["without_rings"] == [] and answer(first, place="nucleus")["without_rings"] == []
+    waiting = answer(first, place="automatic")
+    assert waiting["without_rings"] == sorted(added) and waiting["comparisons"][0]["place"]["found_from"] == "not_measured"
+    assert [own["value"] for own in waiting["comparisons"][0]["units"]] == [own["value"] for own in answer(first)["comparisons"][0]["units"]]
+    # The settings of the detection are others by now: the outlines are those that are there.
+    spec["settings"] = {"nuclearProbability": .7}
+    assert client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": 1, "spec": spec}).status_code == 200
+    again = run("again", 2, measure_again=True)
+    assert len(detected) == 2 and not set(again) & set(first)
+    for before, after, fid in zip(map(table, first), map(table, again), added, strict=True):
+        assert after["field_masks"][fid]["mask_sha256"] == before["field_masks"][fid]["mask_sha256"]
+        new = [{key: value for key, value in row.items() if key not in ("ring_px", "ring_mean", "analysis_revision_id")} for row in after["field_tables"][fid]["rows"]]
+        assert new == [{key: value for key, value in row.items() if key != "analysis_revision_id"} for row in before["field_tables"][fid]["rows"]]
+    found = answer(again, place="automatic")
+    assert found["without_rings"] == [] and found["measured_otherwise"] == [] and found["comparisons"][0]["place"]["found_from"] == "pixels"
+    ratio = answer(again, "log2_nucleus_over_ring")["comparisons"][0]
+    assert [own["value"] < 0 for own in ratio["units"]] == [True, False]
+    # A second time there is nothing to do, and images added later are measured as these.
+    assert run("nothing", 2, measure_again=True) == again
+    monkeypatch.undo()
+    from cytellect_api.region_enqueue import raw_version_of
+    with app.state.store.read() as conn:
+        assert raw_version_of(conn, wid) == "1.4.0"

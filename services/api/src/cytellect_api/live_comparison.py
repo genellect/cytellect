@@ -25,7 +25,7 @@ from cytellect_analysis.common_statistics_contracts import (
     WithoutOtherSettings,
 )
 from cytellect_analysis.compartment_review import comparable_region_recipe
-from cytellect_analysis.descriptive_contracts import positive_nuclei_of
+from cytellect_analysis.descriptive_contracts import RING_RATIO, positive_nuclei_of
 from cytellect_analysis.experiment_layout import (
     ComparedGroup,
     ExperimentLayout,
@@ -39,6 +39,7 @@ from cytellect_analysis.positive_nuclei_contracts import BrightnessAxis, Source
 from cytellect_analysis.recalibration import recalibrated_report
 from cytellect_analysis.region_metadata import current_annotations
 from cytellect_analysis.regions import Id, RegionModel
+from cytellect_analysis.stain_place_contracts import PlaceDecision
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
 
@@ -192,6 +193,8 @@ class LivePositiveUnit(RegionModel):
     # Whether its nuclei make two populations, and where the limit is from.
     divided: bool
     found_from: Source
+    # The way in which its images were taken, 0 for that of most: an experiment has a limit for each (positive-nuclei/1.1.0).
+    settings: int = 0
 
 
 class LiveNuclei(RegionModel):
@@ -235,7 +238,9 @@ class LiveComparison(RegionModel):
     brightness: LiveBrightness | None
     # What the differences would be without the experiments that are drawn hollow; None when there are none.
     without_other_settings: WithoutOtherSettings | None
-    # The positive nuclei with their limits (positive-nuclei/1.0.0); None for another measure.
+    # Where the stain was measured: in the nucleus, or over the nucleus and the ring around it. None where the request names no place.
+    place: PlaceDecision | None
+    # The positive nuclei with their limits (positive-nuclei/1.0.0 or 1.1.0); None for another measure.
     positive: LivePositive | None
 
 
@@ -250,11 +255,14 @@ class LiveComparisonAnswer(RegionModel):
     without_result: list[str]
     # Images that were detected with other settings, or measured in another way, than most: they are not in the figure.
     measured_otherwise: list[str]
+    # Images measured before there were rings, of which a measure asks where its stain is. The brightness in their nuclei stands in
+    # until they are measured again on the same outlines (``measure_again`` of a run), which needs no question.
+    without_rings: list[str]
 
 
 def _part(model: type[RegionModel], row: dict[str, Any]) -> dict[str, Any]:
     """What the screen shows of a row of the result."""
-    return {name: row.get(name) for name in model.model_fields}
+    return {name: row.get(name, field.default if not field.is_required() else None) for name, field in model.model_fields.items()}
 
 
 def _positive(judged, nuclei, place: dict[str, int]) -> dict[str, Any]:
@@ -269,6 +277,7 @@ def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
     from cytellect_analysis.experiment_comparison_text import (
         acquisition_sentences,
         brightness_sentences,
+        place_sentences,
         positive_sentences,
         test_annotations,
     )
@@ -290,10 +299,11 @@ def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
         "p_value": value["p_value"], "notes": value["notes"], "legend": [
-            *brightness_sentences(value), *positive_sentences(value), *saturation_lines(value["selection"]),
+            *brightness_sentences(value), *place_sentences(value), *positive_sentences(value), *saturation_lines(value["selection"]),
             *test_annotations(value, value["spec"]["conditions"], "value").legend, *acquisition_sentences(value)],
         "without_other_settings": value["without_other_settings"],
         "brightness": _part(LiveBrightness, value["brightness"]) if value["brightness"] else None,
+        "place": value.get("place"),
         "positive": None if judged is None else _positive(judged, nuclei, place)})
 
 
@@ -311,6 +321,19 @@ def supported(selection) -> bool:
     if selection.source == "field-summary":
         return selection.positivity is None or positive_nuclei_of(selection) is not None
     return selection.source == "region" and gate_of(selection) is None and not is_feature(selection.metric)
+
+
+def around_nuclei(selection) -> bool:
+    """Whether a measure asks what is around the nuclei (stain_ring.py)."""
+    return selection.source in ("region", "field-summary") and (
+        selection.metric == RING_RATIO or getattr(positive_nuclei_of(selection) or selection, "place", None) not in (None, "nucleus"))
+
+
+def lacks_rings(result: dict[str, Any]) -> bool:
+    """Whether the nuclei of a result were measured before there were rings, and can be measured again on the same outlines."""
+    config = result["config"]
+    policy = config.get("measurement") or {}
+    return config["recipe"].get("region_set_id") == "nuclei" and policy.get("mode") == "raw_intensity" and policy["version"] in ("1.1.0", "1.3.0")
 
 
 class Read:
@@ -477,4 +500,6 @@ def register_live_comparison_routes(api, store, owner, workspace):
         groups = [LiveGroup(**own.model_dump(), condition=body.experiment.name_of(own)) for own in body.experiment.compared()]
         without, otherwise = tables()[3:] if left is None else left
         return LiveComparisonAnswer(experiment_sha256=design_sha256(body.experiment), groups=groups, comparisons=answers, without_result=without,
-                                    measured_otherwise=otherwise)
+                                    measured_otherwise=otherwise, without_rings=sorted(
+                                        image.field_id for image in body.images if lacks_rings(results[image.revision_id]) and image.field_id not in without)
+                                    if any(around_nuclei(measure.selection) for measure in body.measures) else [])

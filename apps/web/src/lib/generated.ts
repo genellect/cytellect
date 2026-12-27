@@ -4016,7 +4016,9 @@ export interface components {
             compartment_missing?: components["schemas"]["CompartmentMissingSummary"] | null;
             stratum?: components["schemas"]["StratumRecord"] | null;
             brightness?: components["schemas"]["BrightnessDecision"] | null;
-            positive?: components["schemas"]["PositiveDecision"] | null;
+            /** Positive */
+            positive?: (components["schemas"]["PositiveDecision"] | components["schemas"]["PositiveDecisionAlike"]) | null;
+            place?: components["schemas"]["PlaceDecision"] | null;
             /** Nucleus Ledger */
             nucleus_ledger?: {
                 [key: string]: unknown;
@@ -5161,6 +5163,7 @@ export interface components {
             legend: string[];
             brightness: components["schemas"]["LiveBrightness"] | null;
             without_other_settings: components["schemas"]["WithoutOtherSettings"] | null;
+            place: components["schemas"]["PlaceDecision"] | null;
             positive: components["schemas"]["LivePositive"] | null;
         };
         /** LiveComparisonAnswer */
@@ -5175,6 +5178,8 @@ export interface components {
             without_result: string[];
             /** Measured Otherwise */
             measured_otherwise: string[];
+            /** Without Rings */
+            without_rings: string[];
         };
         /** LiveComparisonRequest */
         LiveComparisonRequest: {
@@ -5367,6 +5372,11 @@ export interface components {
              * @enum {string}
              */
             found_from: "own" | "other_units" | "all_units" | "control" | "negatives";
+            /**
+             * Settings
+             * @default 0
+             */
+            settings: number;
         };
         /** LiveUnit */
         LiveUnit: {
@@ -6429,6 +6439,31 @@ export interface components {
             /** Adopted */
             adopted: boolean;
         };
+        /** PlaceDecision */
+        PlaceDecision: {
+            /**
+             * Version
+             * @default stain-place/1.0.0
+             * @constant
+             */
+            version: "stain-place/1.0.0";
+            /**
+             * Place
+             * @enum {string}
+             */
+            place: "nucleus" | "cell";
+            /**
+             * Found From
+             * @enum {string}
+             */
+            found_from: "pixels" | "name" | "researcher" | "unknown" | "not_measured";
+            /** Ratio */
+            ratio: number | null;
+            /** Read */
+            read: number;
+            /** Nuclei */
+            nuclei: number;
+        };
         /** PlanAnswers */
         PlanAnswers: {
             /**
@@ -6747,9 +6782,8 @@ export interface components {
         /** PositiveDecision */
         PositiveDecision: {
             /**
-             * Version
-             * @default positive-nuclei/1.0.0
-             * @constant
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
              */
             version: "positive-nuclei/1.0.0";
             /** Shift */
@@ -6761,18 +6795,39 @@ export interface components {
             axis: components["schemas"]["BrightnessAxis"];
         };
         /**
+         * PositiveDecisionAlike
+         * @description Of positive-nuclei/1.1.0: an experiment has a limit for each class of settings that its images were taken with.
+         */
+        PositiveDecisionAlike: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            version: "positive-nuclei/1.1.0";
+            /** Shift */
+            shift: number;
+            /** One Limit */
+            one_limit: boolean;
+            /** Units */
+            units: components["schemas"]["PositiveUnitAlike"][];
+            axis: components["schemas"]["BrightnessAxis"];
+        };
+        /**
          * PositiveNucleiFilter
          * @description The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are
-         *     compared, so only a comparison 3.0.0 can ask for them.
+         *     compared, so only a comparison 3.0.0 can ask for them. 1.1.0 finds one for each way in which the images of an experiment were
+         *     taken; a saved figure keeps the rule that it was made with.
          */
         PositiveNucleiFilter: {
             /**
              * Gate Protocol
-             * @constant
+             * @enum {string}
              */
-            gate_protocol: "positive-nuclei/1.0.0";
+            gate_protocol: "positive-nuclei/1.0.0" | "positive-nuclei/1.1.0";
             /** Channel Id */
             channel_id: string;
+            /** Place */
+            place?: ("automatic" | "nucleus" | "cell") | null;
             /**
              * Shift
              * @default 0
@@ -6809,6 +6864,39 @@ export interface components {
             counts: number[];
             /** Limit At */
             limit_at: number;
+        };
+        /**
+         * PositiveUnitAlike
+         * @description The limit of the images of one experiment or animal that were taken with the same settings.
+         */
+        PositiveUnitAlike: {
+            /** Unit */
+            unit: string;
+            /** Conditions */
+            conditions: string[];
+            /** Nuclei */
+            nuclei: number;
+            /** Positive */
+            positive: number;
+            /** Limit */
+            limit: number;
+            /** Found */
+            found: number;
+            /** Zero */
+            zero: number;
+            /**
+             * Found From
+             * @enum {string}
+             */
+            found_from: "own" | "other_units" | "all_units" | "control" | "negatives";
+            /** Divided */
+            divided: boolean;
+            /** Counts */
+            counts: number[];
+            /** Limit At */
+            limit_at: number;
+            /** Settings */
+            settings: number;
         };
         /**
          * PrimaryOutcome
@@ -8488,11 +8576,10 @@ export interface components {
              * @default null
              */
             channel_id: string | null;
-            /**
-             * Metric
-             * @enum {string}
-             */
-            metric: "area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity";
+            /** Metric */
+            metric: ("area_px" | "area_um2" | "mean" | "median" | "integrated" | "mean_corrected" | "median_corrected" | "integrated_corrected" | "solidity" | "axis_ratio" | "eccentricity" | "circularity") | "log2_nucleus_over_ring";
+            /** Place */
+            place?: ("automatic" | "nucleus" | "cell") | null;
             /** Gfp Gate */
             gfp_gate?: components["schemas"]["GfpGateFilter"] | components["schemas"]["ExploratoryGfpGateFilter"] | null;
             channel_gate?: components["schemas"]["ChannelGateFilter"] | null;
@@ -9482,6 +9569,8 @@ export interface components {
             nuclear_channels?: {
                 [key: string]: string;
             };
+            /** Measure Again */
+            measure_again?: boolean;
         };
         /** WorkspaceSelection */
         WorkspaceSelection: {

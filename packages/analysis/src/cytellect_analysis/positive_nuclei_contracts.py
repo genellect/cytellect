@@ -26,7 +26,7 @@ class PositiveNucleiFilter(StrictModel):
     gate_protocol: Literal["positive-nuclei/1.0.0", "positive-nuclei/1.1.0"]
     channel_id: Id
     # Where the stain is measured (stain_place.py); without it in the nucleus.
-    place: PlaceAsked | None = Field(default=None, exclude_if=lambda value: value is None)
+    place: PlaceAsked | None = Field(default=None, exclude_if=lambda value: value is None, json_schema_extra=lambda schema: schema.pop("default", None))
     # What the slider says: every limit is multiplied by 2 to the power of this, counted from the background. 0 is where the
     # rule puts the limits.
     shift: Shift = 0.0

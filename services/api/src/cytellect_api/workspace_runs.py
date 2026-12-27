@@ -10,6 +10,8 @@ from functools import cache
 from itertools import islice
 from typing import Annotated, Any, Literal
 
+from cytellect_analysis.region_contracts import RegionAnalysisRequest
+from cytellect_analysis.region_policy import RAW_VERSION, RawIntensityPolicy
 from cytellect_analysis.regions import Id, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
@@ -70,6 +72,9 @@ class WorkspaceRunRequest(RegionModel):
     # The nuclear stain proposed from the recorded stain name for fields whose stain is not confirmed yet (IN-05): a
     # preview detects on it, and its candidates cannot be adopted until the researcher confirms the stain (U02, L02).
     nuclear_channels: dict[Id, Id] = Field(default_factory=dict)
+    # Measures the adopted nuclei anew on the outlines that they have, in the way of new analyses (region_policy.RAW_VERSION),
+    # whatever the settings say by now: a figure that asks for the ring around the nuclei needs it (live_comparison.without_rings).
+    measure_again: bool = Field(default=False, json_schema_extra=lambda schema: schema.pop("default", None))
 
     @model_validator(mode="after")
     def unique(self):
@@ -78,6 +83,8 @@ class WorkspaceRunRequest(RegionModel):
         if self.nuclear_channels and (self.purpose != "preview" or self.target != "nuclei"
                                       or set(self.nuclear_channels) - set(self.field_ids)):
             raise ValueError("analysis_run_nuclear_proposal_invalid")
+        if self.measure_again and (self.purpose != "measurement" or self.target == "cell"):
+            raise ValueError("analysis_run_measure_again_nuclei_only")
         return self
 
 
@@ -177,10 +184,12 @@ def same_for_fields(run, selection, assignments, field_ids=None) -> str | None:
 
 
 def request_fingerprint(body):
-    # A request without proposed stains keeps the fingerprint it had before they existed.
+    # A request without proposed stains, or that measures nothing again, keeps the fingerprint it had before they existed.
     value = body.model_dump()
     if not value["nuclear_channels"]:
         del value["nuclear_channels"]
+    if not value["measure_again"]:
+        del value["measure_again"]
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -214,9 +223,6 @@ def adopted_of(known, wid, fid, entry: dict[str, Any]):
 
 def same_recipe(a, b):
     # Defaults are normalized by the same scientific request model before comparing.
-    from cytellect_analysis.region_contracts import RegionAnalysisRequest
-    from cytellect_analysis.region_policy import RawIntensityPolicy
-
     try:
         previous = RegionAnalysisRequest(
             recipe=a,
@@ -438,6 +444,20 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
     return finished
 
 
+def _measured_again(existing, fid) -> RegionAnalysisRequest | None:
+    """The request that measures an adopted result anew on its own outlines, with everything else as it was; one that reuses
+    nothing where it is measured in the way of today, or in one that has no newer. None where the field has no result yet."""
+    if existing is None:
+        return None
+    config = existing["config"]
+    old = config.get("measurement") or {}
+    outdated = old.get("mode") == "raw_intensity" and old["version"] != RAW_VERSION
+    return RegionAnalysisRequest.model_validate({
+        "field_ids": [fid], "recipe": config["recipe"], "exclusions": config.get("exclusions", []), "backgrounds": config.get("backgrounds", {}),
+        "measurement": RawIntensityPolicy(version=RAW_VERSION, mode="raw_intensity").model_dump(mode="json") if outdated else config.get("measurement"),
+        "reuse_revision": existing["id"] if outdated else None})
+
+
 def _start_step(store, settings, conn, run, step, preceding, entry, earlier, scale, raw_version, specification, context, position,
                 record, entered_queue) -> None:
     """Takes over a result that answers the step's request, or queues its analysis."""
@@ -448,7 +468,17 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
     made = rows_by_id(conn, revisions, [value["revision_id"] for value in preceding])
     for value in preceding:
         parents[value["target"]] = made[value["revision_id"]]
+    place = {"run": run["id"], "created": run["created"], "field": position, "step": len(preceding)}
     try:
+        if step.get("measure_again") and (again := _measured_again(parents.get(step["target"]), fid)) is not None:
+            recipe = again.recipe.model_dump(mode="json")
+            if again.reuse_revision is None:
+                record(step, state="reused", revision_id=parents[step["target"]]["id"], recipe=recipe, error=None)
+                return
+            submitted = enqueue_region(store, settings, wid, again, conn=conn, activate=False, run_step=place, context=context)
+            record(step, state="queued", **submitted, recipe=recipe, error=None)
+            entered_queue()
+            return
         channel_ids = {value["channel_id"] for value in context.fields[fid]["image_info"]["channels"]}
         background_ids = set(specification["backgrounds"].get(fid, {}))
         pending_background = specification["settings"]["background"] == "confirmed_roi" and (
@@ -467,7 +497,7 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
             parents,
             step_assignments(run["assignments_snapshot"], step),
             scale(),
-            raw_version(),
+            RAW_VERSION if step.get("measure_again") else raw_version(),
         )
         existing = parents.get(step["target"])
 
@@ -521,7 +551,6 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
                     "exclusions": existing["config"].get("exclusions", []),
                 }
             )
-        place = {"run": run["id"], "created": run["created"], "field": position, "step": len(preceding)}
         submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False, run_step=place,
                                    proposed_nuclear=step.get("nuclear_channel"), context=context)
         record(step, state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None)
@@ -701,6 +730,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                     "recipe": None,
                     "error": None,
                     **({"nuclear_channel": proposed[fid]} if fid in proposed else {}),
+                    **({"measure_again": True} if body.measure_again and target == "nuclei" else {}),
                 }
                 for fid in body.field_ids
                 for target in order

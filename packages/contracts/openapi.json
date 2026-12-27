@@ -11486,7 +11486,32 @@
           "positive": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PositiveDecision"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PositiveDecision"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PositiveDecisionAlike"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "version",
+                  "mapping": {
+                    "positive-nuclei/1.0.0": "#/components/schemas/PositiveDecision",
+                    "positive-nuclei/1.1.0": "#/components/schemas/PositiveDecisionAlike"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceDecision"
               },
               {
                 "type": "null"
@@ -14660,6 +14685,16 @@
               }
             ]
           },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "positive": {
             "anyOf": [
               {
@@ -14692,6 +14727,7 @@
           "legend",
           "brightness",
           "without_other_settings",
+          "place",
           "positive"
         ],
         "title": "LiveComparison"
@@ -14736,6 +14772,13 @@
             },
             "type": "array",
             "title": "Measured Otherwise"
+          },
+          "without_rings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Without Rings"
           }
         },
         "additionalProperties": false,
@@ -14745,7 +14788,8 @@
           "groups",
           "comparisons",
           "without_result",
-          "measured_otherwise"
+          "measured_otherwise",
+          "without_rings"
         ],
         "title": "LiveComparisonAnswer"
       },
@@ -15311,6 +15355,11 @@
               "negatives"
             ],
             "title": "Found From"
+          },
+          "settings": {
+            "type": "integer",
+            "title": "Settings",
+            "default": 0
           }
         },
         "additionalProperties": false,
@@ -17913,6 +17962,65 @@
         ],
         "title": "PartitionSource"
       },
+      "PlaceDecision": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "stain-place/1.0.0",
+            "title": "Version",
+            "default": "stain-place/1.0.0"
+          },
+          "place": {
+            "type": "string",
+            "enum": [
+              "nucleus",
+              "cell"
+            ],
+            "title": "Place"
+          },
+          "found_from": {
+            "type": "string",
+            "enum": [
+              "pixels",
+              "name",
+              "researcher",
+              "unknown",
+              "not_measured"
+            ],
+            "title": "Found From"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio"
+          },
+          "read": {
+            "type": "integer",
+            "title": "Read"
+          },
+          "nuclei": {
+            "type": "integer",
+            "title": "Nuclei"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "place",
+          "found_from",
+          "ratio",
+          "read",
+          "nuclei"
+        ],
+        "title": "PlaceDecision"
+      },
       "PlanAnswers": {
         "properties": {
           "measurement": {
@@ -18809,12 +18917,54 @@
         ],
         "title": "PositiveDecision"
       },
+      "PositiveDecisionAlike": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "positive-nuclei/1.1.0",
+            "title": "Version",
+            "default": "positive-nuclei/1.1.0"
+          },
+          "shift": {
+            "type": "number",
+            "title": "Shift"
+          },
+          "one_limit": {
+            "type": "boolean",
+            "title": "One Limit"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/PositiveUnitAlike"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Units"
+          },
+          "axis": {
+            "$ref": "#/components/schemas/BrightnessAxis"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "shift",
+          "one_limit",
+          "units",
+          "axis"
+        ],
+        "title": "PositiveDecisionAlike",
+        "description": "Of positive-nuclei/1.1.0: an experiment has a limit for each class of settings that its images were taken with."
+      },
       "PositiveNucleiFilter": {
         "additionalProperties": false,
-        "description": "The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are\ncompared, so only a comparison 3.0.0 can ask for them.",
+        "description": "The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are\ncompared, so only a comparison 3.0.0 can ask for them. 1.1.0 finds one for each way in which the images of an experiment were\ntaken; a saved figure keeps the rule that it was made with.",
         "properties": {
           "gate_protocol": {
-            "const": "positive-nuclei/1.0.0",
+            "enum": [
+              "positive-nuclei/1.0.0",
+              "positive-nuclei/1.1.0"
+            ],
             "title": "Gate Protocol",
             "type": "string"
           },
@@ -18824,6 +18974,22 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "title": "Channel Id",
             "type": "string"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "enum": [
+                  "automatic",
+                  "nucleus",
+                  "cell"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
           },
           "shift": {
             "default": 0.0,
@@ -18917,6 +19083,90 @@
         ],
         "title": "PositiveUnit",
         "description": "The limit of one experiment or animal, and its histogram on the axis that all of them share."
+      },
+      "PositiveUnitAlike": {
+        "properties": {
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conditions"
+          },
+          "nuclei": {
+            "type": "integer",
+            "title": "Nuclei"
+          },
+          "positive": {
+            "type": "integer",
+            "title": "Positive"
+          },
+          "limit": {
+            "type": "number",
+            "title": "Limit"
+          },
+          "found": {
+            "type": "number",
+            "title": "Found"
+          },
+          "zero": {
+            "type": "number",
+            "title": "Zero"
+          },
+          "found_from": {
+            "type": "string",
+            "enum": [
+              "own",
+              "other_units",
+              "all_units",
+              "control",
+              "negatives"
+            ],
+            "title": "Found From"
+          },
+          "divided": {
+            "type": "boolean",
+            "title": "Divided"
+          },
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Counts"
+          },
+          "limit_at": {
+            "type": "number",
+            "title": "Limit At"
+          },
+          "settings": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Settings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit",
+          "conditions",
+          "nuclei",
+          "positive",
+          "limit",
+          "found",
+          "zero",
+          "found_from",
+          "divided",
+          "counts",
+          "limit_at",
+          "settings"
+        ],
+        "title": "PositiveUnitAlike",
+        "description": "The limit of the images of one experiment or animal that were taken with the same settings."
       },
       "PrimaryOutcome": {
         "properties": {
@@ -24176,22 +24426,46 @@
             "title": "Channel Id"
           },
           "metric": {
-            "enum": [
-              "area_px",
-              "area_um2",
-              "mean",
-              "median",
-              "integrated",
-              "mean_corrected",
-              "median_corrected",
-              "integrated_corrected",
-              "solidity",
-              "axis_ratio",
-              "eccentricity",
-              "circularity"
+            "anyOf": [
+              {
+                "enum": [
+                  "area_px",
+                  "area_um2",
+                  "mean",
+                  "median",
+                  "integrated",
+                  "mean_corrected",
+                  "median_corrected",
+                  "integrated_corrected",
+                  "solidity",
+                  "axis_ratio",
+                  "eccentricity",
+                  "circularity"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "log2_nucleus_over_ring",
+                "type": "string"
+              }
             ],
-            "title": "Metric",
-            "type": "string"
+            "title": "Metric"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "enum": [
+                  "automatic",
+                  "nucleus",
+                  "cell"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
           },
           "gfp_gate": {
             "anyOf": [
@@ -27214,6 +27488,10 @@
             },
             "type": "object",
             "title": "Nuclear Channels"
+          },
+          "measure_again": {
+            "type": "boolean",
+            "title": "Measure Again"
           }
         },
         "additionalProperties": false,
