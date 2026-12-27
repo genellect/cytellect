@@ -39,7 +39,8 @@ def in_one_line(path, value):
 
 def as_on_windows(path, value):
     write_json(path, value)
-    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    # On Windows the text already has these line ends.
+    path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
 
 
 @pytest.mark.parametrize("writer", [write_json, _json, as_on_windows, in_one_line])
