@@ -97,7 +97,12 @@ def run_view(row, conn=None, since=None):
     }
     # `change`: the number of the pass that changed the step last. The caller asks by the run's `sequence`.
     view["sequence"] = max((step.get("change", 0) for step in view["steps"]), default=0)
-    view["steps"] = [{key: value for key, value in step.items() if key != "change"} for step in view["steps"]
+    # Where images were replaced since, the run has other steps than the caller knows: it gets all of them, and no number, as at
+    # its first reading.
+    if since is not None and any(step.get("renewed", 0) > since for step in view["steps"]):
+        del view["sequence"]
+        since = None
+    view["steps"] = [{key: value for key, value in step.items() if key not in ("change", "renewed")} for step in view["steps"]
                      if since is None or step.get("change", 0) > since or step["state"] == "queued"]
     queued = {step["job_id"]: step for step in view["steps"] if step["state"] == "queued" and step.get("job_id")}
     if conn is None or not queued:
@@ -353,6 +358,9 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
                 # With the images of the steps after it: as many as can still be queued.
                 following = dict.fromkeys(value["field_id"] for value in pending[at:])
                 context.fields.update(rows_by_id(conn, fields, islice(following, per_workspace)))
+            if fid not in context.fields:  # taken out by the researcher, or read in another way since (replacement.py)
+                record(step, state="failed", error="analysis_run_image_gone")
+                continue
             specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
             _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, scale, specification, context,
                         position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}))
@@ -770,6 +778,8 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 raise HTTPException(409, changed)
             entries = [dict(entry) for entry in current["entries"]]
             of_field = {entry["field_id"]: entry for entry in reversed(entries) if entry.get("field_id")}
+            if any(step["field_id"] not in of_field for step in run["steps"]):  # read in another way since: the outlines belong to the old image
+                raise HTTPException(409, "workspace_selection_changed")
             known = adopted_revisions(conn, [*(of_field[step["field_id"]] for step in run["steps"]), *run["steps"]])
             for step in run["steps"]:
                 entry = of_field[step["field_id"]]

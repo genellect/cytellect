@@ -23,6 +23,7 @@ from .acquisition_record import AcquisitionRecord
 from .cellpose_engine import CellposeDetectorSpec
 from .compartment_engine import NucleolarDetector, NucleolarDetectorSpec
 from .plan_adoption import PlanResolution
+from .reading_contracts import FieldReading
 from .region_measurement_v2 import (
     RegionMeasurementPolicy,
     RegionMeasurementSpecType,
@@ -150,11 +151,17 @@ class RegionImageInfo(RegionModel):
         default_factory=list, exclude_if=lambda value: not value)
     # What the file records about its acquisition; absent until it has been read (acquisition-record/1.0.0).
     acquisition: AcquisitionRecord | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The plane that outlines are detected on, for the channels where it is another one than the plane that is measured: the
+    # largest value of a stack beside its sum (`outline-<channel>.npy`).
+    outline_arrays: dict[Id, RegionStoredFile] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # How an import made this field from the files that were chosen; absent for a field registered in another way.
+    reading: FieldReading | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def stored_channel_mapping(self):
         ids = [channel.channel_id for channel in self.channels]
-        if len(ids) != len({cid.casefold() for cid in ids}) or set(ids) != set(self.channel_arrays):
+        if (len(ids) != len({cid.casefold() for cid in ids}) or set(ids) != set(self.channel_arrays)
+                or not set(self.outline_arrays) <= set(ids)):
             raise ValueError("region_stored_channel_mapping_invalid")
         slots = {f"ch{index}" for index in range(len(ids))}
         if self.labels_array is not None:

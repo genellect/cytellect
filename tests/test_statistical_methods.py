@@ -212,3 +212,18 @@ def test_display_rgb_methods_name_display_codes_not_acquired_fluorescence():
     assert "display-RGB transform 1.0.0: max(R,G,B)" in text
     assert "not acquired raw fluorescence" in text
     assert "measured original pixels" not in text
+
+
+def test_methods_of_a_sum_along_z_do_not_call_it_the_original_pixels():
+    from cytellect_analysis.statistical_methods import _measurement
+
+    report, snapshot = region_fixture()
+    result = describe_regions(report, snapshot, request(metric="mean"))
+    for source in result["source_fields"]:
+        source.update(measurement_protocol="3.0.0", measurement={"version": "1.1.0", "mode": "raw_intensity"})
+        source["image_info"]["reading"] = {
+            "format": "CZI", "reader": "czifile", "reader_version": "2026.11.8", "colours": [{"channel_id": "dna"}],
+            "heights": {"count": 14, "mode": "projection", "first": 0, "last": 13, "step_um": 1.0}}
+    text = "\n".join(_measurement(result))
+    assert "Raw-intensity protocol 3.0.0 measured the sum along Z of the original pixels." in text
+    assert "the values are the sum of all Z planes (14), 1 um apart" in text

@@ -24,7 +24,7 @@ from sqlalchemy import Column, Table, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import Settings
-from ..db import Store, attempts, fields, jobs, meta, tables, uid, workspaces
+from ..db import Store, attempts, fields, jobs, meta, replaced_fields, tables, uid, workspaces
 from ..files import (
     Draft,
     LocalFiles,
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
     from fastapi import Response
 
 RESULT = re.compile(rf"labs/(?P<lab>{UUID.pattern})/(?P<workspace>{UUID.pattern})/runs/(?P<attempt>{UUID.pattern})")
-IMAGES = (fields,)  # The tables that hold images.
+IMAGES = (fields, replaced_fields)  # The tables that hold images.
 # The tables whose rows name the objects of a workspace, those included that lie where the browser sent them (incoming/).
 STORED = tuple(table for table in meta.sorted_tables if "storage" in table.c)
 SENT_AT_ONCE = 8  # files

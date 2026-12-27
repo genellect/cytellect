@@ -92,6 +92,9 @@ GO_ON = {
     "worker/child.py session": "starts the engine, and reads nothing",
     "worker/main.py warm_ahead": "starts the engine, and reads nothing",
     "worker/main.py slot": "passes it on after it has stopped the others",
+    "worker/main.py read_imports": "passes it on after it has stopped the others",
+    "worker/imports.py run_import": "reads files that lie on the disk of a PC: in the Web service no import can begin (test_cloud_imported.py)",
+    "worker/imports.py import_loop": "tries it again a little later, and tells no one of a result",
     "worker/main.py cleanup": "tidies up, and tells no one of a result",
     "worker/supervision.py execute": "ends the job, and shows nothing of a result that did not arrive",
 }
