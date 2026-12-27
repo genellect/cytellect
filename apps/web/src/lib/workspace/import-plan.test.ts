@@ -505,6 +505,7 @@ describe("what a plan says", () => {
     // Two: each well is a field of both, also where the colours are only counted.
     expect(of(wells.flatMap(well => [`${well}-DAPI.tif`, `${well}-GFP.tif`]))).toEqual(wells.map(well => [well, [`${well}-DAPI.tif DAPI DAPI`, `${well}-GFP.tif GFP GFP`], undefined]));
     expect(of(wells.flatMap(well => [`${well}_w1.tif`, `${well}_w2.tif`]))).toEqual(wells.map(well => [well, [`${well}_w1.tif w1`, `${well}_w2.tif w2`], false]));
+    for (const names of [wells, ["C1", "C2", "C3"], ["C10", "C11"]]) expect(of(names.flatMap(well => [`${well}-dapi.tif`, `${well}-edu.tif`])).map(([name, files]) => [name, (files as string[]).length])).toEqual(names.map(name => [name, 2]));
     expect(of(["C1", "C2"].flatMap(slip => [`${slip}-dapi.tif`, `${slip}-gfp.tif`])).map(([name]) => name)).toEqual(["C1", "C2"]);
     // Fiji splits an image into C1-, C2-: the name behind it is that of the image.
     for (const name of ["exp1", "DAPI_GFP_1"]) expect(planOf([`C1-${name}.tif`, `C2-${name}.tif`]).fields!.map(field => [field.name, field.files.length])).toEqual([[name, 2]]);
