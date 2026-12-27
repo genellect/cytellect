@@ -4,11 +4,11 @@ A comparison of a thousand images takes over all their outlines, and a figure dr
 saved file is never written to, and is gone from the disk when its last name is."""
 import filecmp
 import os
-import shutil
 from contextlib import suppress
 from pathlib import Path
 
 from cytellect_analysis.held_files import replace_file
+from cytellect_analysis.steps import copy_file
 
 
 def keep_file(source: Path, destination: Path) -> None:
@@ -16,7 +16,7 @@ def keep_file(source: Path, destination: Path) -> None:
     try:
         os.link(source, destination)
     except OSError:
-        shutil.copyfile(source, destination)
+        copy_file(source, destination)
 
 
 def share_unchanged(files, result_dir: str, output: Path) -> None:

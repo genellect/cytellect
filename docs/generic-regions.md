@@ -27,7 +27,7 @@ background specification. Its required measurement policy is
 `{"version":"1.0.0","mode":"area_only"}`; no raw-only or other new mode is supported.
 
 The function `measure_regions(channels, labels, background_masks, specification)`
-accepts 8/16-bit unsigned grayscale arrays and same-size, original-coordinate
+accepts grayscale arrays of any integer or floating-point type and any side, and same-size, original-coordinate
 integer labels. Label zero is outside measured regions, not proof of biological
 background; positive, possibly sparse
 IDs identify regions. A disconnected union may deliberately share one ID and is
@@ -35,8 +35,8 @@ measured over all its pixels; it does not imply one biological cell. No detectio
 cell boundary, nucleolus or channel meaning is inferred by this module.
 
 RGB/extra axes, dimension/dtype mismatches, negative/noninteger/overflowing labels,
-unknown channel IDs, duplicate metadata and planes larger than 4096 pixels per
-side are rejected in both protocols. Protocol 1.0.0 additionally rejects missing
+unknown channel IDs and duplicate metadata
+are rejected in both protocols. Protocol 1.0.0 additionally rejects missing
 or unconfirmed background ROIs. Its background masks must
 be boolean, nonempty, confirmed separately for every channel and outside the
 union of measured regions. Being outside a nucleus does not itself establish
@@ -60,15 +60,17 @@ sets emit `no_regions` and no measurement rows, rather than zero-valued objects.
 
 Two intensity-limit diagnostics remain distinct:
 
-- `storage_limit_fraction`: fraction equal to the dtype maximum, 255 or 65535.
+- `storage_limit_fraction`: fraction of saturated pixels, which hold the largest value that
+  the image can hold: the end of the dtype (255 or 65535), of the bits that the file records, or
+  a limit that shows in the values. Unknown is null with `storage_limit_unknown`, never 0
+  ([how it is decided](methods.md#saturated-pixels-saturation100)).
 - `acquisition_saturation_fraction`: fraction equal to an explicitly confirmed
   acquisition maximum. A value without confirmation or confirmation without a
   value is rejected. Values beyond the dtype or below observed source samples
   are inconsistent and rejected. If neither is provided, this diagnostic is
   missing with `acquisition_limit_unknown`.
 
-Thus a confirmed 12-bit acquisition may detect 4095-valued pixels stored in a
-16-bit TIFF, while the storage-limit fraction remains zero. These flags do not
+Where a person confirmed a limit, no other is looked for. These flags do not
 change measurements or exclude regions automatically.
 
 Protocol 2.0.0 counts the original mask pixels and computes calibrated area with
@@ -141,9 +143,10 @@ nucleus/nucleolus relationships retain their existing specialized recipes.
 Nuclear probability, NMS and normalization percentiles are recorded. Native
 coordinates and original measurement pixels are preserved. The standard-2g
 detector plane stays within 2048 px per side and 2,700,000 total pixels. Inputs
-above those bounds, within the 4096 input ceiling, use nuclear-only detector
+above those bounds use nuclear-only detector
 protocol 1.1.0: an explicitly recorded anti-aliased bilinear detector copy and
-nearest-neighbour label restoration to original coordinates. Original measurement
+nearest-neighbour label restoration to original coordinates. Beyond 4096 px per side, and where small nuclei ask for an
+enlarged copy, protocol 1.3.0 detects in overlapping tiles ([methods](methods.md#detection-in-tiles-nuclear-detector-protocol-130-2026-12-25)). Original measurement
 arrays are never resized. Shapes, pixel-centre transforms and hashes are saved;
 smaller planes retain the original detector path. Reduced-scale detection needs
 mask review and is not guaranteed to preserve small nuclei. Reusing corrected labels does not rerun
@@ -192,9 +195,10 @@ API ownership, active-parent CAS, review and retention apply to generic routes.
 
 An import takes whatever files a researcher chooses and makes fields of them (owner's decision, 2026-12-25;
 [design](drafts/open-any-image/plan.md)). No file is judged before it is read, no type, colour, side or number has a
-limit here, and nothing is asked. The room on the disk is the only end: 2 GiB stay free, as for every image ([I07](requirements.md#limits-that-stay-i07)), and what is registered stays. The routes above, one TIFF for
-each colour and one OME-TIFF, stay as they are; the workspace screens still use them until they are changed to imports
-(R4 of the design).
+limit here, and nothing is asked. The room on the disk is the only end: 2 GiB stay free, as for every image
+([I07](requirements.md#limits-that-stay-i07)), and what is registered stays. The workspace adds images in no other way
+([what a researcher sees](web.md#research-workflow)). The routes above, one TIFF for each colour and one OME-TIFF, stay
+as they are for the pages under `/legacy`.
 
 | Call | What it does |
 |---|---|
@@ -400,7 +404,7 @@ now:
 | `held` | Another program holds it, or the disk does not answer. Starting again tries once more |
 | `memory`, `time`, `failed`, `reader_missing` | What the computer or the installation lacked. Starting again tries once more |
 | `disk_full` | There is no room for this image. How much it needs and how much is free is said |
-| `too_many_colours`, `too_large` | More than the analysis takes until R3 of the design. The number is said |
+| `too_many_colours`, `too_large` | Only in an import that an earlier version read: it took four colours and 4,096 pixels a side. Starting again reads the image |
 | `format_not_read_yet` | No reader knows it (3DHISTECH `.mrxs`, Zarr, HEIC, films) |
 | `archive`, `password` | A 7z, RAR or tar file, or a ZIP with a password |
 | `not_an_image`, `not_received` | A text or a document; a file that has not arrived whole |
@@ -415,9 +419,8 @@ with the folder it gave its field. Two images that hold the numbers of regions w
 the same, and nothing was made anew. The values are those of the reader, which is compared with a second one in
 [`test_open_images.py`](../tests/test_open_images.py).
 
-- The analysis takes four colours, 4,096 pixels a side and 8 or 16 bits until R3 of the design removes these limits. Until
-  then a picture with more colours or pixels is named with their number, and one of other numbers is registered but not measured.
-  So is the sum of 16-bit planes, which has 32 bits.
+- The analysis takes every field that an import makes, whatever its type of values, colours and size
+  ([limits that stay](methods.md#limits-that-stay-and-what-happens-at-them)).
 - Of a film only one time point is measured.
 - Stacks with another number of planes or another step are not pointed out when their sums are compared. The record of each
   field and the Methods name both.
@@ -463,6 +466,8 @@ retroactively convert old bundles or measurement tables.
 
 ### Batch registration and retry identity
 
+This is the route for one field of single-colour TIFFs. The pages under `/legacy` use it; the workspace does not.
+
 The optional `client_upload_id` is a client-generated canonical UUID scoped to the
 owned workspace. Repeating it with the same normalized input specification and
 original file hashes returns the accepted field. Different bytes or metadata with
@@ -471,15 +476,13 @@ Uploaded filenames are not storage paths or identity. The transaction repeats
 the identity lookup, checks quotas and inserts once, so concurrent retries cannot
 double-count fields or bytes. Unused temporary files are removed.
 
-The workspace writes a row of its selection under the same ID before sending the images, with the file
-names, the state and, when one was chosen, the run and group (`intake`). A refused upload records the
-API's reason code on that row; an upload whose answer was lost is joined to its row when the field
-exists. Sending the images again under the row's ID resolves that row without making another. Rows
-without a field may be removed; a field's row may not.
+Earlier versions of the workspace wrote a row of its selection under the same ID before sending the images,
+with the file names, the state, the API's reason code when it refused them and, when one was chosen, the run
+and group (`intake`). The workspace lists the rows without a field by the names of their files, and a
+comparison that was saved with them counts them as missing images. They may be removed; a field's row may not.
 
 An upload may carry an optional `display_name` (1–120 characters, no control
-characters or surrounding spaces); the workspace sends the name it lists, the last
-segment of the grouped file name. It is saved with the field and its revision
+characters or surrounding spaces). It is saved with the field and its revision
 snapshots as a label only: it is part of the retry identity, but never a path,
 field identity or experimental metadata, and nothing is inferred from it. Uploads
 without a name keep their historical fingerprint, and older fields have none.
@@ -498,9 +501,10 @@ a rollback. Download needed results before changing the installed application.
 
 ### Inspection before registration
 
-`POST /v1/intake/inspect` judges one selected file before it is registered
-([#284](https://github.com/genellect/cytellect/issues/284) W4). It takes the file
-and the route the browser would register it by (`kind`: `native`, `display-rgb`
+`POST /v1/intake/inspect` judges one file for the routes that take one TIFF
+([#284](https://github.com/genellect/cytellect/issues/284) W4). No screen asks it any more: the workspace
+sends every file to an [import](#imports). It takes the file
+and the route it would be registered by (`kind`: `native`, `display-rgb`
 or `ome`), and belongs to no workspace. It reads the file with the same functions
 as registration (`read_region_channel` for the channel slots of `/region-fields`,
 `read_region_ome_channels` for `/region-fields/ome`), so both name the same reason
@@ -526,9 +530,10 @@ code for the same bytes; a test sends each sample to both. The answer gives:
   shows its labelled pixels in white when registration's label reader accepts it.
   The answer has no other display metadata and is not a measurement input.
 
-For each code the screen has a reason and one next step (`intake-reasons.ts`; its test reads the codes from the API's
-source). 「画像の保存のしかた」 shows one way to save such an image, in Fiji: Bio-Formats Importer, Image ▸ Duplicate… for
-one plane, Bio-Formats Exporter as `.ome.tif`. It was tried on 2026-12-25 with Fiji `20260929-1417` (Bio-Formats 8.5.0):
+For each code the pages under `/legacy` show a reason and one next step (`intake-reasons.ts`; its test reads the codes from the
+API's source). A file that no reader opens can be saved as OME-TIFF in Fiji: Bio-Formats Importer, Image ▸ Duplicate… for one
+plane, Bio-Formats Exporter as `.ome.tif`. It was tried on 2026-12-25 with Fiji `20260929-1417` (Bio-Formats 8.5.0) and the routes
+for one TIFF:
 
 | File, as the microscope or its owner saved it | Result |
 |---|---|
@@ -544,12 +549,6 @@ of its own (two inspections per API process, counted apart from registrations) a
 its 256 MiB file limit, and refuses demo installations. It saves no database row and no file: the bytes go
 to a fresh folder under the private `tmp` directory under a fixed name, which is
 removed before the answer, whatever the outcome. The file name is not read.
-
-The Web service does not use this route: its screens give the same answer in the browser, before anything is sent
-([Web service build](web.md#web-service-build)). `apps/web/src/lib/workspace/tiff-header.ts` follows the functions
-above and what they use of the tifffile library. A pull request that changes their rules or the version of tifffile
-changes that file too; `tests/test_browser_intake.py` compares both answers and fails in CI where they differ. It runs
-in Node.js with jsdom: what only a browser's own XML parser or decompression does differently, it does not see.
 
 ### Evidence boundaries
 

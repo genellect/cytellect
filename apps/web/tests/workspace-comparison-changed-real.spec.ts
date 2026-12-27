@@ -34,7 +34,6 @@ test("an earlier p value never stands as that of the present images", async ({pa
   const add = async (...names: string[]) => {
     const before = await cards(page).count();
     await page.getByTestId("file-input").setInputFiles(names.flatMap(name => ["DAPI", "GFP"].map(stain => path.join(inputs, `${name}_${stain}.tif`))));
-    await page.getByRole("region", {name: "取り込みの一覧"}).getByRole("button", {name: "追加", exact: true}).click();
     await expect(cards(page)).toHaveCount(before + names.length, {timeout: 120_000});
   };
   const measured = (count: number) => expect(cards(page).filter({hasText: /核\s+\d/, hasNotText: "候補"})).toHaveCount(count, {timeout: 600_000});
@@ -51,15 +50,16 @@ test("an earlier p value never stands as that of the present images", async ({pa
     const answer = await page.request[method](`${api}/v1/workspaces/${workspace()}/${what}`, {headers: {Origin: origin, "X-Cytellect-Request": "1"}, data});
     expect(answer.ok(), await answer.text()).toBeTruthy();
   };
+  /** The ids of the images, by their names. */
+  const images = async () => Object.fromEntries((await read(`workspaces/${workspace()}/region-fields`) as Array<{id: string; display_name: string}>).map(({id, display_name}) => [display_name, id]));
   /** Images left out of the analysis, or taken back, as another tab saves them. */
   const leaveOut = async (names: string[], reason: string | null = "ピントが合っていない") => {
-    const saved = await read(`workspaces/${workspace()}/selection`) as {version: number; entries: Array<{intake: {names: string[]}}>};
-    await send("post", "selection", {...saved, entries: saved.entries.map(entry => names.some(name => entry.intake.names[0].startsWith(name)) ? {...entry, exclusion_reason: reason} : entry)});
+    const saved = await read(`workspaces/${workspace()}/selection`) as {version: number; entries: Array<{field_id: string}>}, ids = await images();
+    await send("post", "selection", {...saved, entries: saved.entries.map(entry => names.some(name => ids[name] === entry.field_id) ? {...entry, exclusion_reason: reason} : entry)});
   };
   /** The groups, saved as 実験 of another tab saves them. */
   const groups = async (placed: Record<string, Place>) => {
-    const entries = (await read(`workspaces/${workspace()}/selection`)).entries as Array<{field_id: string; intake: {names: string[]}}>;
-    const ids = Object.fromEntries(entries.map(entry => [entry.intake.names[0].replace(/_.*/, ""), entry.field_id])), saved = await read(`workspaces/${workspace()}/analysis-spec`);
+    const ids = await images(), saved = await read(`workspaces/${workspace()}/analysis-spec`);
     const experiment = {version: "1.0.0", layout: "pair", groups: [{id: "a", label: "Low"}, {id: "b", label: "High"}], control_group_id: "a", acquisition_confirmed: false,
       runs: [1, 2, 3].map(run => ({id: `r${run}`, label: `Run${run}`, performed_on: null, acquired_on: null})), run_preparation: "separate", independence_confirmed: true,
       fields: Object.fromEntries(Object.entries(placed).map(([name, value]) => [ids[name], value]))};
@@ -117,14 +117,11 @@ test("an earlier p value never stands as that of the present images", async ({pa
   await (await downloaded).saveAs(path.join(output, "earlier.zip"));
   const packed = JSON.parse(execFileSync(python, ["-B", "-c", ["import sys,json,io,zipfile", "z=zipfile.ZipFile(sys.argv[1]);result=json.loads(z.read('figure-result.json'))",
     "a=zipfile.ZipFile(io.BytesIO(z.read('analysis.zip')))", "print(json.dumps({'figure':sorted(f['field_id'] for f in result['source_fields']),'names':a.namelist()}))"].join("\n"), path.join(output, "earlier.zip")], {encoding: "utf8"}));
-  const entries = (await read(`workspaces/${workspace()}/selection`)).entries as Array<{field_id: string; intake: {names: string[]}}>;
-  const idOf = (name: string) => entries.find(entry => entry.intake.names[0].startsWith(name))!.field_id;
+  const own = await images(), idOf = (name: string) => own[name];
   expect(packed.figure).toEqual(FIRST.map(idOf).sort());
   for (const added of ["A06left", "A06right"]) expect(packed.names.filter((name: string) => name.includes(idOf(added)))).toEqual([]);
 
-  // Images added later get no stains by themselves yet: they are given those of the others, as 染色対応 saves them.
-  const stains = await read(`workspaces/${workspace()}/channel-assignments`) as {version: number; groups: Array<{assignments: unknown[]}>};
-  await send("put", "channel-assignments", {version: stains.version, assignments: stains.groups[0].assignments, field_ids: ["A06left", "A06right"].map(idOf)});
+  // Images added later have the stains of the others by themselves.
   await reopen("画像");await measure(6);
   Object.assign(placed, {A06left: place("a", 3), A06right: place("b", 3)});await groups(placed);await reopen();
   await check("images added, measured and placed", ALL, "present");

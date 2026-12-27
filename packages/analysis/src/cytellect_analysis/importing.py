@@ -43,7 +43,7 @@ from typing import Any, Literal, TextIO
 import numpy as np
 
 from . import open_images as readers
-from .colour_identity import Colour, KnownColours, stain_of, together
+from .colour_identity import DNA, Colour, KnownColours, stain_of, together
 from .import_files import digest_of
 from .import_images import Image, Images, Part, Shown
 from .import_planes import (
@@ -57,6 +57,7 @@ from .import_planes import (
     holds_regions,
     positions,
     said_of,
+    shown_in,
     type_of_sum,
     viewed,
 )
@@ -74,6 +75,7 @@ from .import_sets import (
     stem,
 )
 from .import_words import MAY_HAVE_GONE
+from .nuclear_colour import that_shows_nuclei
 from .open_images import (
     Channel,
     ImageFile,
@@ -98,10 +100,10 @@ MADE_BY = ("form", "colours", "heights", "times", "without", "how", "words", "to
 RECORD = re.compile(r"\.(?:ome|xml)$|metadata\.txt$", re.I)  # files that hold no planes, but what the others show
 AMONG_PLACES = frozenset({"TIFF", "OME-TIFF", "Tagged Image File Format"})  # in whose sets a file may hold another place
 LOSSY = frozenset({"JPEG", "WEBP"})
-MOST_COLOURS, LONGEST_SIDE = 4, 4096  # of an image, as the analysis takes it (region_contracts.RegionImageInfo)
 NAMES = 12  # of the files of a picture, that are kept to tell which others belong to it
 OPEN_AT_ONCE = 16  # files
 PACKED_ABOVE = 32 * 1024**2  # bytes of pixels
+MOST_COMPARED = 8  # colours, to see which one shows the nuclei: more of them are a spectrum
 COMPARED = 12  # fields, where the names can be read in two ways
 WAITING_FILES, WAITING_BYTES = 48, 256 * 1024**2  # that stay open until it is their turn, and what these hold in memory
 FULL = frozenset({errno.ENOSPC, errno.EDQUOT})
@@ -163,6 +165,7 @@ class Reading:
     keep_free: int = 0  # bytes on the disk
     strict: bool = False  # for the tests: a fault of this code ends the reading
     hashes: dict[Path, str] = field(default_factory=dict)
+    _blank: dict[str, bool] = field(default_factory=dict)  # by the first letters of their hashes: files that hold one value
     owner: dict[str, str] = field(default_factory=dict)  # the set that each file went into
     _files_of: dict[str, set[str]] = field(default_factory=dict)  # and the files of each set
     reports: dict[str, Report] = field(default_factory=dict)  # of each set
@@ -179,7 +182,25 @@ class Reading:
 
     # --- all files ---
 
+    def _is_blank(self, seen: Seen, digest: str) -> bool:
+        """Whether the one picture of a file holds a single value."""
+        if digest not in self._blank:
+            file = next((file for mark in sorted(seen.marks) if (file := self.all.get(mark)) and self._hash(file)[:16] == digest), None)
+            self._blank[digest] = False
+            if file is not None:
+                try:
+                    with OpenFiles(self) as files:
+                        if (part := files.only_picture(file)) is not None and part[1].sizes["Z"] * part[1].sizes["T"] == 1:
+                            planes = (part[0].plane(part[1], c=c) for c in range(part[1].sizes["C"]))
+                            self._blank[digest] = all(bool(plane.min() == plane.max()) for plane in planes)
+                except MemoryError:
+                    raise
+                except Exception:  # damaged: that is said when it is read
+                    pass
+        return self._blank[digest]
+
     def run(self) -> None:
+        self.images.blank = self._is_blank
         try:
             looked = look(self.files, self.scratch, self.room, self._alive, self._skipped, self.patience)
         except MemoryError:
@@ -948,15 +969,17 @@ class Reading:
                 part.plane = self._listened(part.plane)
                 colours, kind, light = colours_of(part, moment, heights, settings.exported, source.opened.format in LOSSY)
                 words = source.words[index] if index < len(source.words) else None
-                for colour in colours:
-                    if words is not None:
+                shows = shown_in(colours) if words is not None and words.stain and kind == "three" and not light else None
+                for place, colour in enumerate(colours):
+                    if words is not None and shows is not None:
+                        # The stain in the name of a picture is the one of red, green and blue that shows nearly all there is.
+                        colour.written, colour.stain = (words.colour, words.stain) if place == shows else (None, None)
+                    elif words is not None:
                         # Of three colours that one file has, nobody knows which one is the stain in its name.
                         colour.written = " ".join(filter(None, (words.colour, colour.said.name if len(colours) > 1 else None))) or None
                         colour.stain = words.stain if len(colours) == 1 else None
                     taken.append(replace(colour, number=len(taken)) if len(views) > 1 else colour)
                 exported, bright = kind or exported, bright or light
-            if too_much := beyond(len(taken), view):
-                return {**entry, **too_much}
             if len(taken) == 1 and image is None and len(seen.parts) == 1 and view.sizes["Z"] == view.sizes["T"] == 1 and seen.key not in report.record["regions"]:
                 planes = taken[0].read()
                 taken[0].read = lambda: planes
@@ -1023,6 +1046,7 @@ class Reading:
                 channel["label"] = f"{channel['label'][:112]} ({alike + 1})"
             written.shape = planes.values.shape
             written.kinds[name] = planes.values.dtype
+            written.own[name] = (planes.values if planes.outline is None else planes.outline).dtype
             written.arrays[name] = saved(folder / f"channel-{name}.npy", planes.values)
             if projected and planes.outline is not planes.values and planes.outline is not None:
                 written.outlines[name] = saved(folder / f"outline-{name}.npy", planes.outline)
@@ -1039,6 +1063,13 @@ class Reading:
                 if kind != written.kind:
                     written.arrays[name] = saved(folder / f"channel-{name}.npy", np.load(folder / f"channel-{name}.npy").astype(written.kind))
         return written
+
+    def _nuclei(self, written: Written, folder: Path, bright: bool) -> str | None:
+        """The colour that shows the nuclei by its pixels, where none is named after a stain of the nuclei."""
+        light = [one["channel_id"] for one in written.colours if not one["transmitted"]]
+        if bright or not 1 < len(light) <= MOST_COMPARED or any(stain_of(channel["stain"]) in DNA for channel in written.channels):
+            return None
+        return that_shows_nuclei({name: np.load(folder / f"{'outline' if name in written.outlines else 'channel'}-{name}.npy", mmap_mode="r") for name in light})
 
     def _ids(self, taken: Sequence[Taken], evidence: Sequence[Colour], before: Sequence[Sequence[Any]]) -> list[tuple[str, str]]:
         """The ids of the colours. An image that is only read in another way keeps those that it had."""
@@ -1071,12 +1102,13 @@ class Reading:
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
-            "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
+            "nuclei": self._nuclei(written, folder, bright), "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
             "not_read": written.lost, "cut_off": opened.cut, **{name: value for name, value in facts_of(seen, bool(written.lost)).items() if value is not None}}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
         return RegionImageInfo.model_validate({
             "shape": list(written.shape), "channels": written.channels, "inputs": {"ome": recorded(path)}, "channel_arrays": written.arrays,
             "outline_arrays": written.outlines, "labels_array": None, "calibration": pixel and {**pixel, "source": "file"},
+            "recorded_bits": {name: bits for name, kind in written.own.items() if (bits := bits_of(kind, picture.bits)) and bits < (bits_of(written.kind) or 99)},
             "calibration_proposal": pixel and {**pixel, "source": "ome_metadata"},
             "acquisition": record_from_ome(ElementTree.fromstring(document), ids).model_dump(), "reading": FieldReading.model_validate(reading).model_dump(),
         }).model_dump(mode="json")
@@ -1091,6 +1123,7 @@ class Written:
     arrays: dict[str, dict[str, Any]] = field(default_factory=dict)
     outlines: dict[str, dict[str, Any]] = field(default_factory=dict)
     kinds: dict[str, np.dtype] = field(default_factory=dict)
+    own: dict[str, np.dtype] = field(default_factory=dict)  # the type of the planes, before they were added or widened
     lost: list[dict[str, Any]] = field(default_factory=list)
     passing: bool = False  # something was lost for a reason of the moment
     shape: tuple[int, ...] = ()
@@ -1239,14 +1272,6 @@ def facts_of(seen: Seen, lacks: bool) -> dict[str, Any]:
             **{name: [one[-300:] for one in found] or None for name, found in lists.items()}}
 
 
-def beyond(colours: int, view: View) -> dict[str, Any] | None:
-    """What an image has more of than the analysis takes."""
-    if colours > MOST_COLOURS:
-        return {"why": "too_many_colours", "count": colours}
-    size = [view.sizes["X"], view.sizes["Y"]]
-    return {"why": "too_large", "size": size} if max(size) > LONGEST_SIDE else None
-
-
 def bytes_of(view: View, pictures: Sequence[Picture], colours: int, heights: int) -> int:
     """What the files of an image take on the disk at most: the values of its colours, the same once more as an OME-TIFF, and the
     planes that outlines are detected on."""
@@ -1387,6 +1412,12 @@ def write_copy(path: Path, planes: Sequence[Path], picture: Picture, kind: np.dt
                      photometric="minisblack", description=document, metadata=None, software="Cytellect", bigtiff=size > 2 ** 31,
                      compression="zlib" if packed else None, compressionargs={"level": 1} if packed else None, predictor=packed and kind.kind != "f")
     return document
+
+
+def bits_of(kind: np.dtype, detector: int | None = None) -> int | None:
+    """How many bits the largest number of a colour has: those of its detector, or of the type of its planes. None for fractions and
+    for numbers beyond 16 bits, which no detector gives."""
+    return min(detector or 16, 8 * kind.itemsize - (kind.kind == "i")) if kind.kind in "iu" and kind.itemsize <= 2 else None
 
 
 def recorded(path: Path) -> dict[str, Any]:

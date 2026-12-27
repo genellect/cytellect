@@ -34,6 +34,9 @@ from scipy import ndimage as ndi
 from skimage.filters import gaussian, threshold_otsu
 from skimage.transform import downscale_local_mean
 
+from .engine import ONE_RUN_FIELD_SIDE
+from .field_bands import band_rows
+
 PROTOCOL_1_0 = "nuclear-size/1.0.0"
 PROTOCOL = "nuclear-size/1.1.0"
 PROTOCOLS = (PROTOCOL_1_0, PROTOCOL)
@@ -58,7 +61,8 @@ def estimate_nuclear_diameter(image: np.ndarray, protocol: str = PROTOCOL) -> di
     if protocol not in PROTOCOLS:
         raise ValueError("nuclear_scale_protocol_invalid")
     factor = max(1, math.ceil(max(image.shape) / ESTIMATE_GRID_SIDE))
-    grid = downscale_local_mean(image.astype(np.float64), (factor, factor))
+    grid = np.concatenate([downscale_local_mean(image[rows].astype(np.float64), (factor, factor))
+                           for rows in band_rows(image.shape, multiple=factor)])
     smooth = gaussian(grid, sigma=SMOOTHING_SIGMA, preserve_range=True)
     record = {"protocol": protocol, "grid_factor": factor, "threshold": None, "components": 0,
               "diameter_px": None, "missing_reason": None}
@@ -93,4 +97,5 @@ def automatic_detection_max_side(shape: tuple[int, int], diameter_px: float | No
     side = round(max(shape) * TARGET_DIAMETER_PX / diameter_px)
     if side >= max(shape):
         return None  # nuclei are already small enough; never enlarge
-    return int(min(MAXIMUM_DETECTION_SIDE, max(MINIMUM_DETECTION_SIDE, side)))
+    largest = MAXIMUM_DETECTION_SIDE if max(shape) <= ONE_RUN_FIELD_SIDE else side  # a larger field is detected in tiles
+    return int(min(largest, max(MINIMUM_DETECTION_SIDE, side)))

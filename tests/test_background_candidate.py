@@ -211,7 +211,7 @@ def test_deterministic_and_input_validation():
     with pytest.raises(ValueError, match="protocol_unknown"):
         automatic_background(image, labels, protocol="2.0.0")
     with pytest.raises(ValueError, match="region_source_shape_or_dtype_invalid"):
-        automatic_background(image.astype(np.float32), labels)
+        automatic_background(image.astype(complex), labels)
     with pytest.raises(ValueError, match="region_background_exclusion_invalid"):
         automatic_background(image, labels[:10])
 

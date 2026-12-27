@@ -28,26 +28,23 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   page.on("request",request=>{const p=new URL(request.url()).pathname;if(request.method()!=="POST")return;if(p.endsWith("/selection")||p.endsWith("/accept"))selectionWrites.push(p);if(p.endsWith("/runs"))runRequests.push(request.postDataJSON());if(p.endsWith("/proposal-drafts"))paidCalls++;});
   const created=page.waitForResponse(response=>new URL(response.url()).pathname==="/v1/workspaces"&&response.request().method()==="POST");
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer,index)=>({name:`a9_c${index+1}.tif`,mimeType:"image/tiff",buffer})));
-  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
   // Its only run and group take the images added in this session, without a step of their own (#337).
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
-  // No recorded name says which image shows nuclei: it is picked by looking (#337), and its stains are named after.
-  await expect(page.getByRole("region",{name:"核の画像"})).toBeVisible();
+  // No recorded name says which image shows nuclei, and the pixels do: nobody is asked, and its stains are named after.
   await expect(page.getByRole("button",{name:"測定",exact:true})).toBeVisible();
-  expect(runRequests).toHaveLength(0);
-  // The pick itself starts the detection.
-  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"c2",exact:true}).click();
   const wid=(await (await created).json()).id as string;
   await expect(page.getByRole("toolbar",{name:"画像の表示"}).getByRole("combobox",{name:"領域",exact:true})).toBeEnabled();
+  await expect(page.getByRole("region",{name:"核の画像"})).toHaveCount(0);
   await expect(page.getByLabel("AIへの指示",{exact:true})).toBeVisible();
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button",{name:"染色対応",exact:true}).click();
-  // Roles are explicit; c2 alone does not establish the nuclear stain.
+  // The second file is the DNA, whatever its number.
+  await expect(page.getByLabel("c2の役割")).toHaveValue("nuclear");
   await page.getByLabel("c1の染色名").fill("F-actin");
   await page.getByLabel("c1の役割").selectOption("measure");
   await page.getByLabel("c2の染色名").fill("DNA");
@@ -64,7 +61,7 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   const image=page.getByRole("group",{name:/DNA/}).first();
   const modes=page.getByRole("navigation",{name:"作業の切替"});
   await expect(image).toBeVisible();
-  expect(await image.locator("[data-region]").count()).toBeGreaterThan(0);
+  await expect.poll(()=>image.locator("[data-region]").count()).toBeGreaterThan(0);
   const before=selectionWrites.length;
   await modes.getByRole("button",{name:"統計",exact:true}).click();
   await expect(page.getByRole("region",{name:"測定結果の統計解析"})).toBeVisible();

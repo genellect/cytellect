@@ -1,23 +1,7 @@
-"""The part of the image that a step reads for one region: its bounding box, or the whole image on the earlier path."""
+"""Places in an image: the bounding box in which a region is read (masks.region_boxes), and what lies around it."""
 from __future__ import annotations
 
-import numpy as np
-
-from .masks import region_boxes
-from .options import fast
-
 Window = tuple[slice, slice]
-
-
-def region_windows(labels: np.ndarray) -> dict[int, Window]:
-    """The window of every nonzero label, in label order.
-
-    Both paths give a window with bounds for the same labels, so one loop serves both and only the time differs.
-    """
-    if fast("measurement"):
-        return region_boxes(labels)
-    whole = (slice(0, labels.shape[0]), slice(0, labels.shape[1]))
-    return {int(label): whole for label in np.unique(labels[labels > 0])}
 
 
 def grown(window: Window, margin: int, shape: tuple[int, ...]) -> Window:

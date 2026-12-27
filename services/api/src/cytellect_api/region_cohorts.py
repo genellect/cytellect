@@ -6,7 +6,9 @@ from collections import Counter
 from copy import deepcopy
 from typing import Annotated, Literal
 
+from cytellect_analysis.colour_identity import alike
 from cytellect_analysis.compartment_review import assert_complete_compartments, comparable_region_recipe
+from cytellect_analysis.descriptive import nuclear_channel
 from cytellect_analysis.experiment_strata import CohortStratum, check_cohort_stratum, design_sha256
 from cytellect_analysis.images import sha256
 from cytellect_analysis.region_contracts import (
@@ -75,14 +77,35 @@ def image_identity(info):
                                  for channel in info["channels"]]}
 
 
-def channel_meanings(config, fid):
-    info = config["field_snapshot"][fid]["image_info"]
-    assignment = config.get("channel_assignments", {"version": 0, "assignments": []})
-    roles = {item["channel_id"]: item["role"] for item in effective_assignments(assignment, fid)["assignments"]}
-    channels = {channel["channel_id"]: {**{key: value for key, value in channel.items()
-                if key not in ("label", "identity_source", "identity_confirmed")},
-                "role": roles.get(channel["channel_id"])} for channel in info["channels"]}
-    return {"input_mode": info.get("input_mode", "native"), "channels": channels}
+class Meanings:
+    """What the channels are in the images of a set. They are compared by what they show, not by what each was stained with: DAPI in one
+    image and Hoechst in another show the nuclei. A channel without a name, or one that only some images have, contradicts nothing."""
+
+    def __init__(self):
+        self.modes = set()
+        self.channels = {}  # by ID: whether it shows the nuclei, as each image says, and what it is called
+
+    def fit(self, config, fid) -> bool:
+        """Whether an image fits those before it. It counts from then on."""
+        info, recipe = config["field_snapshot"][fid]["image_info"], config["recipe"]
+        assigned = effective_assignments(config.get("channel_assignments", {"version": 0, "assignments": []}), fid)["assignments"]
+        roles = {item["channel_id"]: item["role"] for item in assigned}
+        self.modes.add(info.get("input_mode", "native"))
+        shown, fits = nuclear_channel(recipe), len(self.modes) == 1
+        for channel in info["channels"]:
+            name = channel["channel_id"]
+            role = "nuclear" if name == shown else roles.get(name)
+            if role == "unused":
+                continue
+            known, named = self.channels.setdefault(name, (set(), []))
+            if role is not None:
+                known.add(role == "nuclear")
+            told = {key: channel.get(key) for key in ("channel_id", "label", "stain")}
+            if told not in named:
+                named.append(told)
+                fits = fits and alike(named, nuclear=known == {True})
+            fits = fits and len(known) < 2
+        return fits
 
 
 def register_region_cohort_routes(api, store, owner, workspace, revision, queue):
@@ -129,7 +152,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         snapshot, pins, source_records, backgrounds = {}, {}, {}, {}
         exclusions: list[dict] = []
         recipes: dict[str, dict] = {}
-        recipe = policy = meanings = None
+        recipe = policy = None
+        meanings = Meanings()
         with store.read() as conn:
             known = rows_by_id(conn, revisions, [source.revision_id for source in body.sources])
         for source in sorted(body.sources, key=lambda item: item.field_id):
@@ -147,10 +171,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             way = (config.get("nuclear_scales") or {}).get(fid)
             recipes[fid] = nuclear_recipe_of_way(config["recipe"], way) if way else config["recipe"]
             recipe, policy = recipes[fid], config.get("measurement")
-            current_meanings = channel_meanings(config, fid)
-            if meanings is not None and current_meanings != meanings:
+            if not meanings.fit(config, fid):
                 raise HTTPException(409, "cohort_channel_identity_mismatch")
-            meanings = current_meanings
             try:
                 report_file = result_file(store, saved, "measurements.json")
                 report = read_json(report_file)

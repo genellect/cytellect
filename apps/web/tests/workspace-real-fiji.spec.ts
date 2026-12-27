@@ -47,16 +47,18 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
     releaseInitialization();
   }
   await expect(page.getByTestId("file-input")).toBeEnabled();
-  const uploaded = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/region-fields") && response.request().method() === "POST");
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
-  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+  // Two files of one colour each are one image, as their names say.
+  await expect(page.getByRole("status").filter({hasText: "画像を 1 枚追加"})).toBeVisible({timeout: 120000});
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
   // Its only run and group take the images added in this session, without a step of their own (#337).
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
-  const upload = await uploaded; expect(upload.status()).toBe(201); const field = await upload.json();
+  const workspace = new URL(page.url()).searchParams.get("id")!;
+  const [field] = await (await page.request.get(`${api}/v1/workspaces/${workspace}/region-fields`)).json();
+  expect(field.image_info.channels.map((value: {channel_id: string}) => value.channel_id)).toEqual(["c1", "c2"]);
   expect(field.image_info.channels.map((value: {stain: string | null}) => value.stain)).toEqual([null, null]);
   await page.getByRole("button", {name: "設定パネル", exact: true}).click();
   const method = page.getByRole("complementary", {name: "画像解析", exact: true});
@@ -75,7 +77,7 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   expect(measurementResponse.ok()).toBeTruthy(); const report = await measurementResponse.json();
   expect(report.protocol_version).toBe("3.0.0");
   expect(report.field_failures).toEqual([]); expect(report.field_tables[field.id].rows.length).toBeGreaterThan(0);
-  expect(report.recipe).toMatchObject({version: "1.9.0", detection_scale: "nuclear-size/1.2.0", defining_channel_id: "c2", nuclear_role_source: "user_selected_role"});
+  expect(report.recipe).toMatchObject({version: "1.9.0", detection_scale: "nuclear-size/1.3.0", defining_channel_id: "c2", nuclear_role_source: "user_selected_role"});
   const reference = JSON.parse(execFileSync(python!, ["-B", "-c", [
     "import json,sys,numpy as np,tifffile",
     "from pathlib import Path",

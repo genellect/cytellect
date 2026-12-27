@@ -400,3 +400,59 @@ def test_missing_python_dependency_has_runtime_error(monkeypatch, tmp_path):
     monkeypatch.setattr(module.sys, "argv", ["runner.py", str(tmp_path / "request.json"), str(receipt)])
     assert module.main() == 1
     assert json.loads(receipt.read_text()) == {"status": "failed", "error": "cellpose_runtime_missing"}
+
+
+def cellpose_runner():
+    """The deployed runner; its normalization needs neither the model nor its packages."""
+    spec = importlib.util.spec_from_file_location("cellpose_runner_of_tiles", engine._assets() / "runner.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_tile_is_normalized_with_the_levels_of_the_whole_field():
+    """Also a dark tile, whose own percentiles would turn its noise into cells."""
+    runner = cellpose_runner()
+    image = np.random.default_rng(3).integers(90, 130, (300, 400), np.uint16)
+    image[100:200, 250:400] += 3000
+    percentiles = (1.0, 99.0)
+    low, high = engine.field_levels(image, percentiles)
+    assert (low, high) == tuple(np.percentile(image, percentiles))
+    low, high = round(low), round(high)
+    for window in ((slice(0, 90), slice(0, 200)), (slice(80, 210), slice(230, 400)), (slice(210, 300), slice(0, 400))):
+        plane, given = engine.with_levels(image[window], low, high)
+        parameters = CellposeDetectorSpec(normalization_percentile_low=given[0], normalization_percentile_high=given[1])
+        channels, record = runner.normalize_detection_channels(plane, parameters.model_dump(mode="json"))
+        assert (record["original_low"], record["original_high"]) == pytest.approx((low, high), abs=1e-6)
+        part = image[window]
+        np.testing.assert_allclose(channels[:len(part), :, 0], (part.astype(np.float32) - low) / (high - low), rtol=1e-6, atol=1e-6)
+
+
+def test_cells_of_a_field_beyond_one_run_are_joined_across_its_tiles(tmp_path, monkeypatch):
+    """Components above a level of the normalized tile in place of the model."""
+    import tifffile
+    from scipy import ndimage as ndi
+
+    source = sorted((Path(__file__).resolve().parents[1] / "fixtures/public/bbbc039/image").glob("*.tif"))[0]
+    image = tifffile.imread(source)
+    runner = cellpose_runner()
+    seen = []
+
+    def once(plane, detector, folder, nuclei):
+        assert nuclei is None and detector.maximum_size_fraction == 1
+        seen.append(plane.shape)
+        normalized = runner.normalize_detection_channels(plane, detector.model_dump(mode="json"))[0][..., 0]
+        return ndi.label(normalized > 0.3, np.ones((3, 3)))[0].astype(np.uint32) * 70_000, {"runtime": {"device": "cuda"}, "raw_mask_sha256": "x"}
+
+    monkeypatch.setattr(engine, "_detect_once", once)
+    monkeypatch.setattr(engine, "ONE_RUN_SIDE", 500)
+    monkeypatch.setattr(engine, "CORE_PX", 192)
+    monkeypatch.setattr(engine, "MARGIN_PX", 128)
+    labels, info = detect_cellpose(image, CellposeDetectorSpec(), tmp_path)
+    low, high = (round(level) for level in np.percentile(image, (1, 99)))
+    whole = ndi.label((image.astype(np.float32) - low) / (high - low) > 0.3, np.ones((3, 3)))[0]
+    pairs = np.unique(np.stack([labels.ravel(), whole.ravel()]), axis=1)
+    assert pairs.shape[1] == len(np.unique(whole)) == len(np.unique(labels)) and labels.max() == whole.max()
+    assert len(seen) == info["detection_tiles"]["count"] == len(info["detection_tiles"]["runs"]) == 12
+    assert info["source_sha256"] == engine._array_hash(image, "<u2") and "raw_mask_sha256" not in info
+    assert [path.name for path in tmp_path.iterdir()] == [engine.LARGE_LABELS]

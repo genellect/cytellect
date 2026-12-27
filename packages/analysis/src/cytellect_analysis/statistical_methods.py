@@ -5,9 +5,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .colour_identity import alike, of_all
 from .import_words import methods_lines, summed
 from .nuclear_features import SHAPE_METRICS, is_feature, reads_no_stain
 from .nuclear_features import methods_lines as feature_methods_lines
+from .saturation import methods_lines as saturation_lines
 
 
 class StatisticalMethodsTemplate(BaseModel):
@@ -180,16 +182,18 @@ def _measurement(result, version="1.0.0"):
                      "in original image coordinates defined the measured regions; an object ID does not establish a biological cell.")
         channel_id = result["spec"]["selection"].get("channel_id")
         if channel_id is not None:
-            identities = set()
+            identities = list[dict]()
             for field in fields:
                 channels = [entry["channel"] for entry in field["channel_provenance"]
                             if entry["channel"]["channel_id"] == channel_id]
                 if len(channels) != 1:
                     raise ValueError("statistical_methods_source_invalid")
-                identities.add((channels[0]["label"], channels[0].get("stain")))
-            if len(identities) != 1:
+                identities.append(channels[0])
+            nuclear = all(field["region_set"].get("defining_channel_id") == channel_id and field["region_set"].get("source") == "stardist_nuclear" for field in fields)
+            if not alike(identities, nuclear=nuclear):
                 raise ValueError("statistical_methods_source_invalid")
-            label, stain = next(iter(identities))
+            named = of_all(identities)
+            label, stain = named["label"], named.get("stain")
             lines.append(f"Measured channel: {label}; stain: {stain or 'not recorded'}; recorded channel ID: {channel_id}.")
         automatic = "automatic_background" in modes
         if automatic:
@@ -341,6 +345,7 @@ def readable_descriptive_methods(result, version="1.0.0"):
              "Missing values and empty fields were retained with reasons, not replaced with zero.",
              *_gating(result),
              *recorded_gate_lines(result["selection"]),
+             *saturation_lines(result["selection"]),
              "No new normalization, image processing or selection was performed by this descriptive protocol.",
              "Complete observation values, field summaries and selection records are in plot-data.csv, field-summary.csv, "
              "selection.csv and figure-data.json; missingness.csv is included when missing outcomes exist. "
@@ -383,6 +388,7 @@ def readable_comparison_methods(result, version="1.0.0"):
         lines.append("Independent groups were compared by two-sided Welch t-tests without an equal-variance assumption. "
                      "Effects are differences between independent-unit means in the declared A minus B direction. "
                      "Difference 95% CIs use the Welch standard error and Welch–Satterthwaite degrees of freedom.")
+    lines.extend(saturation_lines(result["selection"]))
     lines.append("Displayed group-mean 95% CIs use the standard error across independent units and Student t with n−1 degrees of freedom. "
                  "Group-mean and contrast intervals are pointwise, not simultaneous or multiplicity-adjusted.")
     lines.append(f"Holm correction covered the complete declared family {family['family_id']}: "

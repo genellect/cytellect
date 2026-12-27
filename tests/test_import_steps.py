@@ -359,18 +359,49 @@ def test_planes_that_could_not_be_read_for_a_moment_come_with_the_next_start(ben
     assert not view["without_picture"] and pixels(bench, now)[0] == right and now["metadata"]["condition"] == "treated" and left_out(bench) == {"a": "dust"}
 
 
-def test_what_the_analysis_does_not_take_is_said_in_numbers_and_not_read_again(bench, monkeypatch):
-    out, calls, whole = io.BytesIO(), [], importing.Reading._read
-    tifffile.imwrite(out, RNG.integers(0, 4000, (5, 20, 20)).astype(np.uint16), ome=True, photometric="minisblack", metadata={"axes": "CYX"})
-    monkeypatch.setattr(importing.Reading, "_read", lambda self, report, seen, *more: calls.append(seen.name) or whole(self, report, seen, *more))
-    monkeypatch.setattr(importing, "saved", lambda path, plane, save=importing.saved: calls.append("written") or save(path, plane))
-    view = chosen(bench, [("five.ome.tif", out.getvalue()), ("wide.tif", tiff(16, 4200)[0])])
-    assert [(one["why"], one["reason"].split("。")[0]) for one in view["without_picture"]] == [("too_many_colours", "5 色の画像"), ("too_large", "4,200 × 16 画素の画像")]
-    assert calls == ["five", "wide"] and not any("もう一度" in one["next"] for one in view["without_picture"])
-    view = added(bench, view, [("a.tif", stack()[0])])
-    bench.change({"field_id": rows(bench)[0]["id"], "reading": {"heights": {"mode": "plane", "first": 1}}})
-    read(bench, view)
-    assert "five" not in calls[2:] and "wide" not in calls[2:]
+def refusing(monkeypatch, **reasons):
+    """A reading that gives no image for these names, and says why. The names it was asked for, in their order."""
+    calls, whole = [], importing.Reading._read
+
+    def read_one(self, report, seen, *more):
+        calls.append(seen.name)
+        found = next((said for name, said in reasons.items() if seen.name.endswith(name)), None)
+        return {"path": seen.path, "mark": seen.by, **found} if found else whole(self, report, seen, *more)
+    monkeypatch.setattr(importing.Reading, "_read", read_one)
+    return calls
+
+
+def wide_and_of_many_colours():
+    """Seven colours in one file, and a picture of 4,200 pixels a side, with their pixels (synthetic numbers)."""
+    out, colours = io.BytesIO(), RNG.integers(0, 4000, (7, 20, 20)).astype(np.uint16)
+    tifffile.imwrite(out, colours, ome=True, photometric="minisblack", metadata={"axes": "CYX"})
+    wide, plane = tiff(16, 4200)
+    return [("seven.ome.tif", out.getvalue()), ("wide.tif", wide)], {"seven": colours, "wide": plane}
+
+
+def test_an_image_has_as_many_colours_and_pixels_as_its_file(bench):
+    files, planes = wide_and_of_many_colours()
+    view = chosen(bench, files)
+    assert not view["without_picture"] and sorted(bench.fields()) == ["seven", "wide"]
+    for name, row in bench.fields().items():
+        assert b"".join(pixels(bench, row)) == planes[name].tobytes()
+        assert len(row["image_info"]["channels"]) == (7 if name == "seven" else 1) and row["image_info"]["shape"] == [*np.shape(planes[name])[-2:]]
+
+
+def test_what_an_earlier_version_did_not_take_is_read_when_the_import_is_started_again(bench, monkeypatch):
+    files, _ = wide_and_of_many_colours()
+    with monkeypatch.context() as earlier:
+        calls = refusing(earlier, seven={"why": "too_many_colours", "count": 7}, wide={"why": "too_large", "size": [4200, 16]})
+        view = chosen(bench, files)
+        assert [(one["why"], one["reason"].split("。")[0], one["next"]) for one in view["without_picture"]] == [
+            ("too_many_colours", "7 色の画像", "もう一度読む。"), ("too_large", "4,200 × 16 画素の画像", "もう一度読む。")]
+        view = added(bench, view, [("a.tif", stack()[0])])
+        calls.clear()  # a step that is about another image does not try them
+        bench.change({"field_id": rows(bench)[0]["id"], "reading": {"heights": {"mode": "plane", "first": 1}}})
+        read(bench, view)
+        assert calls == ["a"]
+    view = again(bench, view)
+    assert not view["without_picture"] and sorted(bench.fields()) == ["a", "seven", "wide"]
 
 
 # --- rule 2: what is there stays as it is until the researcher asks for that image ---
@@ -542,11 +573,12 @@ def test_what_was_asked_for_is_done_when_it_becomes_possible(bench, monkeypatch)
             view = again(bench, view)
     view = again(bench, view)
     assert [(row["display_name"], len(row["image_info"]["channels"])) for row in rows(bench)] == [("a", 2)] and not view["without_picture"]
-    # What can never be is said, and is not asked for any more: five colours.
+    # What this computer cannot do is said, and is not asked for any more.
+    refusing(monkeypatch, b={"why": "memory"})
     view = added(bench, view, [(f"b_{number}.tif", tiff(20, 20)[0]) for number in range(5)])
     plan["fields"].append({"name": "b", "files": [{"path": f"b_{number}.tif", "colour": f"c{number}"} for number in range(5)]})
     view = arranged(bench, view, plan=plan, change=[f"b_{number}" for number in range(5)])
-    assert len(rows(bench)) == 6 and [(one["why"], one["kept"], one["reason"].split("。")[0]) for one in view["without_picture"]] == [("too_many_colours", True, "5 色の画像")]
+    assert len(rows(bench)) == 6 and [(one["why"], one["kept"], one["reason"].split("。")[0]) for one in view["without_picture"]] == [("memory", True, "画像が大きく、このパソコンのメモリーでは開き切れなかったファイル")]
     assert not again(bench, view)["without_picture"] and len(rows(bench)) == 6
 
 
@@ -1161,11 +1193,12 @@ def joined(bench, side, name, more=()):
     return (name, out.getvalue())
 
 
-def test_tiles_are_used_when_their_joined_picture_cannot_be(bench):
+def test_tiles_are_used_when_their_joined_picture_cannot_be(bench, monkeypatch):
     """In one file, as LAS X saves them, and in files of their own."""
+    refusing(monkeypatch, _Merged={"why": "memory"}, t_stitched={"why": "memory"})
     view = chosen(bench, [("scan.ome.tif", places(("TileScan 1 Pos1", (16, 900)), ("TileScan 1 Pos2", (16, 901)), ("TileScan 1_Merged", (16, 4200)), ("Other", (20, 20))))])
     assert sorted(one["name"] for one in view["fields"]) == ["scan Other", "scan TileScan 1 Pos1", "scan TileScan 1 Pos2"] and not view["aside"]
-    assert [(one["why"], one["files"]) for one in view["without_picture"]] == [("too_large", ["scan.ome.tif / TileScan 1_Merged"])]
+    assert [(one["why"], one["files"]) for one in view["without_picture"]] == [("memory", ["scan.ome.tif"])]
     view = chosen(bench, [joined(bench, 900, "t_1.tif"), joined(bench, 901, "t_2.tif"), joined(bench, 4200, "t_stitched.tif")])
     assert [one["name"] for one in view["fields"]] == ["t_1", "t_2"] and not view["aside"] and [one["files"] for one in view["without_picture"]] == [["t_stitched.tif"]]
 

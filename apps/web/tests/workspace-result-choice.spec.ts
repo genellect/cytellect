@@ -35,15 +35,13 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
     described.push({metric: selection?.metric, channel: selection?.channel_id ?? null});
   });
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
-  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
   // Its only run and group take the images added in this session, without a step of their own (#337).
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
-  // No recorded name says which image shows nuclei: it is picked by looking (#337), and its stains are named after.
-  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"c2",exact:true}).click();
+  // No recorded name says which image shows nuclei, and the pixels do: nobody is asked, and its stains are named after.
   await expect(page.getByRole("toolbar", {name: "画像の表示"}).getByRole("combobox", {name: "領域", exact: true})).toBeEnabled({timeout: 120_000});
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();
@@ -108,7 +106,7 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
   await expect(saved.locator("option:checked")).toContainText("平均輝度");
   expect(described.length).toBe(requests);
   // The automatic change of the analysis and its one-line reason needs a design the public field cannot make here
-  // (saturated pairs, an association of unconfirmed runs); it is checked on the public demo (showcase-result-choice.spec.ts).
+  // (an association of unconfirmed runs); it is checked on the public demo (showcase-result-choice.spec.ts).
 });
 
 /** The shown result: its figure has loaded and no condition card stands in its place. */

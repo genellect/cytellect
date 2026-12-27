@@ -175,7 +175,8 @@ describe("a workspace of 300 fields (I07)", () => {
       expect(t.now()).toEqual({loading: true, busy: true});
       t.give("current");await t.asks("run");
       expect(t.now()).toEqual({loading: false, busy: true});
-      await expect(t.runtime.importFiles([new File(["x"], "a.tif")])).rejects.toThrow("現在の処理が終わるまで");
+      // Images can be added meanwhile.
+      await expect(t.runtime.workspaceForImages()).resolves.toBe("w");
       t.runtime.stop();expect(t.cancelled()).toBe(true);
       t.give("run");await t.opening;
       expect(t.now()).toEqual({loading: false, busy: false});

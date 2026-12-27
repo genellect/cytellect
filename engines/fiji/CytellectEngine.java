@@ -155,6 +155,8 @@ public class CytellectEngine {
         boolean hasNcl=!nuclearOnly && (!root.has("has_ncl") || root.get("has_ncl").getAsBoolean());
         ImagePlus ncl=hasNcl?IJ.openImage(out.resolve("ncl.tif").toString()):null;
         int w=dapi.getWidth(),h=dapi.getHeight(),size=w*h;
+        // A part of a larger field comes normalized by the percentiles of the whole field, not by its own.
+        boolean normalized=nuclearOnly && root.has("normalized") && root.get("normalized").getAsBoolean();
         int tiles=1;
         while((long)w*h>262144L*tiles) tiles*=4;
         float[] nuclei;
@@ -167,7 +169,7 @@ public class CytellectEngine {
                 params.put("input",image);
                 // Embedded, checked model. Never accept modelChoice/modelURL from clients.
                 params.put("modelChoice","Versatile (fluorescent nuclei)");
-                params.put("normalizeInput",true);
+                params.put("normalizeInput",!normalized);
                 params.put("percentileBottom",number(recipe,"percentile_low"));
                 params.put("percentileTop",number(recipe,"percentile_high"));
                 params.put("probThresh",number(recipe,"probability"));

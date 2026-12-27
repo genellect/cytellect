@@ -2,6 +2,7 @@ import {lightReads} from "./light-reads";
 import {deflateSync,crc32} from "node:zlib";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import {aiReadFixture} from "./ai-read-fixture";
+import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 
 /** 「PNG をコピー」 copies the PNG the saved result lists for the figure on screen. Transport and UI contract only: fixed
@@ -20,7 +21,7 @@ async function savedFigure(context:BrowserContext,page:Page,kind:"descriptive"|"
   const read:string[]=[],draws:unknown[]=[],unexpected:string[]=[];
   await lightReads(page);
   await context.route("**/v1/**",async route=>{
-    if(await aiReadFixture(route))return;
+    if(await aiReadFixture(route)||await noImports(route))return;
     const request=route.request(),url=new URL(request.url()),target=url.pathname,method=request.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});

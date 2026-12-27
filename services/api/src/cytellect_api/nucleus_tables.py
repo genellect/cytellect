@@ -24,14 +24,14 @@ from .workspace_selection import selection_at
 
 def joining(*paths):
     """How many bytes of memory reading and joining these saved label images takes at most (tests/test_nucleus_table.py measures it):
-    more for each pixel with nucleoli, where all pixels are sorted together with their places."""
+    a little more for each pixel with nucleoli, where the two are read together band by band."""
     def pixels(path):
         try:
             return np.load(path, allow_pickle=False, mmap_mode="r").size
         except (AttributeError, EOFError, OSError, ValueError):  # It is no label image, as _labels() will say.
             return 0
 
-    return sum(map(pixels, paths)) * (12 if len(paths) == 1 else 36) + 1024**2
+    return sum(map(pixels, paths)) * (12 if len(paths) == 1 else 14) + 1024**2
 
 
 def _saved_field(store, rev, field_id):

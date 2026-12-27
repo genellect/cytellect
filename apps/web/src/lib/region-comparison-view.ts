@@ -23,6 +23,7 @@ export const comparisonWarnings:Record<string,string>={
  acquisition_dates_disjoint:"群の撮影日が 1 日も重なりません。輝度の検定はしていません。",
  acquisition_pair_dates_differ:"同じ実験回の中で群の撮影日が違います。輝度の検定はしていません。",
  acquisition_pixel_sizes_differ:"画素の大きさが違う視野があります。画素数での検定はしていません。",
+ acquisition_value_types_differ:"数値の種類が違う画像があります（16 ビットと小数など）。輝度の検定はしていません。",
  acquisition_records_partial:"撮影設定の記録は一部の視野だけにあります。",
  acquisition_records_absent:"撮影設定の記録がありません。",
  acquisition_batches_partially_unbalanced_no_batch_adjustment:"群間で撮影バッチが一部異なります。バッチ補正は行っていません。",
