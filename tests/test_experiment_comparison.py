@@ -588,7 +588,9 @@ def test_files_with_different_bits_are_compared_only_within_an_experiment_that_h
             for channel in own["field_tables"][fid]["channel_provenance"]:
                 channel["dtype"] = "uint8"
         result = analyze_region_comparison(own, config, asked)
-        assert result["comparisons"] == (whole["comparisons"] if shown else []) and [note["code"] for note in result["notes"]] == ([] if shown else ["storage_differs"])
+        # The ratios are the same; of values on two scales there is no mean.
+        means = {"mean_a": None, "mean_b": None, "mean_missing_reason": "values_on_different_scales"}
+        assert result["comparisons"] == ([{**row, **means} for row in whole["comparisons"]] if shown else []) and [note["code"] for note in result["notes"]] == ([] if shown else ["storage_differs"])
         for mode in ("value", "stars"):
             legend = " ".join(experiment_comparison_text.test_annotations(result, ["DMSO", "drug"], mode).legend)
             assert shown or not re.search(r"%|times|\*", legend)
@@ -1709,6 +1711,9 @@ def test_the_scales_are_said_where_only_the_test_of_all_groups_is_drawn(tmp_path
     for words in (legend, methods):
         assert words.count("The type of the numbers is not the same in all images of a, b and c, so that no mean is drawn for them; the groups are "
                            "compared within the experiments.") == 1
+    # Nor does any table hold such a mean; a representative image is that in the middle.
+    assert [(row["mean"], row["mean_missing_reason"]) for row in result["means"]] == [(None, "values_on_different_scales")] * 3
+    assert {group: picked for group, (picked, _) in representative_fields(result, ["a", "b", "c"]).items()} == {"a": "a0", "b": "b0", "c": "c0"}
     assert "show the mean of" not in legend and [row["mean"] for row in data["graphical_summary"]] == [None] * 3
 
 

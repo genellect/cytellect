@@ -237,13 +237,18 @@ class ChangeSize(RegionModel):
     high: FiniteFloat | None = None
 
 
+MeanMissing = Literal["values_on_different_scales"]
+
+
 class ComparedChange(RegionModel):
     """What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and
     ``mean_b`` are their plain means. The figure can show others: a group can have further experiments."""
     group_a: str
     group_b: str
-    mean_a: FiniteFloat
-    mean_b: FiniteFloat
+    mean_a: FiniteFloat | None
+    mean_b: FiniteFloat | None
+    # Why a mean is absent: the images behind its values hold different types of numbers. ``change`` compares them by ratios all the same.
+    mean_missing_reason: MeanMissing | None = Field(default=None, exclude_if=_omit_none)
     # None where the images of the two were taken differently: the values cannot be compared.
     change: ChangeSize | None
     # The third group that joins the two, where too few experiments hold both; else empty.

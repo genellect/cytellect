@@ -1,5 +1,6 @@
 """The comparison answered at once: the same numbers as a saved one, with nothing stored and no job."""
 import copy
+import csv
 import hashlib
 from collections import Counter
 
@@ -56,7 +57,7 @@ def live(experiment, *measures, design=None, results=None, status=200, **more):
 def same(answer, saved):
     """Everything the screen has is in the saved result, with the same values."""
     for key in ("comparisons", "changes", "counts", "means"):
-        assert answer[key] == [{name: row[name] for name in shown} for shown, row in zip(answer[key], saved[key], strict=True)], key
+        assert answer[key] == [{name: row.get(name) for name in shown} for shown, row in zip(answer[key], saved[key], strict=True)], key
     for key in ("p_value", "notes"):
         assert answer[key] == saved[key], key
     assert (answer["omnibus"] is None) == (saved["omnibus"] is None)
@@ -104,14 +105,14 @@ def fractions(only):
     return lambda place, plane: (plane / 1000).astype(np.float32) if place in only else None
 
 
-@pytest.mark.parametrize("change,units,reason,words", [
-    (fractions(range(6)), "123123", None, "Whether pixels are saturated is unknown"),
-    (fractions((2, 5)), "123123", None, "the groups are compared within the experiments"),
-    (fractions((3, 4, 5)), "123456", "storage_differs", "so that their values can lie on different scales"),
-    (fractions((3,)), "123123", "storage_differs", "so that their values can lie on different scales"),
-    (lambda place, plane: np.where(plane > 10, 65535, 10).astype(np.uint16) if place == 5 else None, "123123", None, "Saturated pixels, which hold the largest value")],
+@pytest.mark.parametrize("change,units,reason,words,without", [
+    (fractions(range(6)), "123123", None, "Whether pixels are saturated is unknown", ""),
+    (fractions((2, 5)), "123123", None, "the groups are compared within the experiments", "AB"),
+    (fractions((3, 4, 5)), "123456", "storage_differs", "so that their values can lie on different scales", ""),
+    (fractions((3,)), "123123", "storage_differs", "so that their values can lie on different scales", "B"),
+    (lambda place, plane: np.where(plane > 10, 65535, 10).astype(np.uint16) if place == 5 else None, "123123", None, "Saturated pixels, which hold the largest value", "")],
     ids=["fractions", "one experiment in fractions", "one group in fractions", "one image in fractions", "saturated"])
-def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_factory, answers_close_files, change, units, reason, words):  # noqa: F811
+def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_factory, answers_close_files, change, units, reason, words, without):  # noqa: F811
     """Measured by the worker from their pixels. The numbers, the reasons and the sentences are those of the saved figure, each of
     them stands in its legend, and none twice."""
     client, app, settings = authenticated(tmp_path_factory.mktemp("types"))
@@ -134,6 +135,13 @@ def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_fact
     job = app.state.store.one(jobs, id=response.json()["job_id"])
     assert job["state"] == "succeeded", job["error"]
     same(answer, read_json(app.state.store.files.get(job["result_dir"], "result.json")))
+    # A mean of values on different scales is nowhere: not for the screen, and not in the tables.
+    assert {row["condition"] for row in answer["means"] if row["mean"] is None} == {*without}
+    assert all((row["mean"] is None) == (row["mean_missing_reason"] == "values_on_different_scales") for row in answer["means"])
+    if without and reason is None:
+        with (app.state.store.files.get(job["result_dir"], "comparisons.csv")).open(encoding="utf-8-sig") as file:
+            row, = csv.DictReader(file)
+        assert (row["mean_a"], row["mean_b"], row["mean_missing_reason"]) == ("", "", "values_on_different_scales") and float(row["p_value"]) < .05
     figure = app.state.store.files.get(job["result_dir"], "figure-legend.md").read_text(encoding="utf-8")
     assert [figure.count(sentence.rstrip(".")) for sentence in answer["legend"]] == [1] * len(answer["legend"])
     # Nothing stays open after an error either: with a result that is not there, and with a measure that has no value.

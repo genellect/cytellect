@@ -14,6 +14,7 @@ from cytellect_analysis.common_statistics_contracts import (
     ChangeSize,
     ComparisonNote,
     ComparisonSelection,
+    MeanMissing,
     PValueState,
     RegionComparisonRequestV3,
 )
@@ -113,9 +114,11 @@ class LiveCount(RegionModel):
 
 
 class LiveMean(RegionModel):
-    """The line of a group: the mean over the units that are ``compared``."""
+    """The line of a group: the mean over the units that are ``compared``. A group whose values lie on different scales has none, and is
+    drawn without a line."""
     condition: str
-    mean: float
+    mean: float | None
+    mean_missing_reason: MeanMissing | None
 
 
 class LiveChange(RegionModel):
@@ -124,8 +127,9 @@ class LiveChange(RegionModel):
     compares or none, so a line can even stand below another one of which its group is higher in every experiment."""
     group_a: str
     group_b: str
-    mean_a: float
-    mean_b: float
+    mean_a: float | None
+    mean_b: float | None
+    mean_missing_reason: MeanMissing | None
     # The size as it is read, with its interval where it was tested; absent where the images were taken so differently that the
     # difference may come from it.
     change: ChangeSize | None

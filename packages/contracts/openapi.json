@@ -8854,12 +8854,38 @@
             "title": "Group B"
           },
           "mean_a": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean A"
           },
           "mean_b": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean B"
+          },
+          "mean_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_on_different_scales"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Missing Reason"
           },
           "change": {
             "anyOf": [
@@ -13933,12 +13959,38 @@
             "title": "Group B"
           },
           "mean_a": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean A"
           },
           "mean_b": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean B"
+          },
+          "mean_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_on_different_scales"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Missing Reason"
           },
           "change": {
             "anyOf": [
@@ -13965,6 +14017,7 @@
           "group_b",
           "mean_a",
           "mean_b",
+          "mean_missing_reason",
           "change",
           "through"
         ],
@@ -14258,12 +14311,38 @@
             "title": "Group B"
           },
           "mean_a": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean A"
           },
           "mean_b": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean B"
+          },
+          "mean_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_on_different_scales"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Missing Reason"
           },
           "change": {
             "anyOf": [
@@ -14306,6 +14385,7 @@
           "group_b",
           "mean_a",
           "mean_b",
+          "mean_missing_reason",
           "change",
           "through",
           "n_a",
@@ -14417,18 +14497,38 @@
             "title": "Condition"
           },
           "mean": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean"
+          },
+          "mean_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_on_different_scales"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Missing Reason"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "condition",
-          "mean"
+          "mean",
+          "mean_missing_reason"
         ],
         "title": "LiveMean",
-        "description": "The line of a group: the mean over the units that are ``compared``."
+        "description": "The line of a group: the mean over the units that are ``compared``. A group whose values lie on different scales has none, and is\ndrawn without a line."
       },
       "LiveMeasure": {
         "properties": {
