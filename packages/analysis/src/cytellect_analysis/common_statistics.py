@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 
+from .acquisition_record import types_differ
 from .channel_selection import SAFE_ERROR_CODES as CHANNEL_GATE_ERRORS
 from .common_statistics_contracts import (
     RegionAssociationRequest,
@@ -24,7 +25,7 @@ from .compartment_review import compartment_missing_summary, confirmed_policy
 from .descriptive_contracts import CompartmentMissingSummary, RegionSelection
 from .field_summary_source import exploratory_positivity, prepare_field_summary_observations
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
-from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings
+from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings, threshold_types
 from .nuclear_features import reads_no_stain
 from .one_colour import colour_read, measured_ids, of_fields, of_one_colour
 from .region_comparison import SAFE_ERROR_CODES as COMPARISON_ERRORS
@@ -90,7 +91,8 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         reviewed, found = _acquisition(sources, snapshot, selected, ledger, review)
         acquisition = merge_acquisition(acquisition, reviewed)
         warnings.extend(code for code in found if code not in warnings)
-    if gate_record is not None and gate_record.get("value_types_differ") and "test_withheld" in (acquisition or {}):
+    if gate_record is not None and gate_record.get("value_types_differ") and "test_withheld" in (acquisition or {}) and (
+            (own := threshold_types(gate_record, sources, report)) is None or types_differ({own[row["field_id"]] for row in selected if row["field_id"] in own})):
         # Who was compared at all was decided on two scales.
         acquisition = merge_acquisition(acquisition, {"settings": None, "test_withheld": ["acquisition_value_types_differ"]})
         warnings = [*acquisition["test_withheld"], *(code for code in warnings if code not in acquisition["test_withheld"])]

@@ -358,8 +358,13 @@ def colour_read(sources: Iterable[Mapping[str, Any]], channel_id: str | None) ->
 def under_one_id(infos: Mapping[str, Mapping[str, Any]], sources: Iterable[Mapping[str, Any]], channel_id: str) -> dict[str, Mapping[str, Any]]:
     """The images as their files record them, with the settings of the colour that was read under one ID: to compare them."""
     own = {source["field_id"]: source["measured_channel_id"] for source in sources if source.get("measured_channel_id")}
-    return {fid: info if fid not in own or not (record := info.get("acquisition")) else
-            {**info, "acquisition": {**record, "channels": {channel_id: (record.get("channels") or {}).get(own[fid]) or {}}}} for fid, info in infos.items()}
+
+    def renamed(info: Mapping[str, Any], cid: str) -> dict[str, Any]:
+        found = {name: {channel_id: values[cid]} if cid in (values := info[name]) else {} for name in ("recorded_bits", "value_ranges") if info.get(name)}
+        if record := info.get("acquisition"):
+            found["acquisition"] = {**record, "channels": {channel_id: (record.get("channels") or {}).get(cid) or {}}}
+        return {**info, **found}
+    return {fid: renamed(info, own[fid]) if fid in own else info for fid, info in infos.items()}
 
 
 def stain_of_the_nuclei(read: Read, channel: Mapping[str, Any]) -> dict[str, str]:

@@ -16,6 +16,7 @@ from matplotlib.layout_engine import ConstrainedLayoutEngine
 from matplotlib.text import Text
 from matplotlib.ticker import MaxNLocator
 
+from .acquisition_record import SCALES_MAY_DIFFER
 from .common_statistics_contracts import CommonStatisticsResult
 from .compartment_observations import DEFINITIONS as COMPARTMENT_DEFINITIONS
 from .compartment_review import compartment_missing_lines, compartment_missing_tables
@@ -142,8 +143,9 @@ _SETTING_NAMES = {"exposure_ms": "exposure", "gain": "gain", "binning": "binning
                   "objective_na": "objective NA", "objective_magnification": "objective magnification"}
 
 
-def acquisition_line(axis, acquisition):
-    """What the result holds about its acquisition: the files' records, or the researcher's earlier statement."""
+def acquisition_line(axis, acquisition, *, scales=True):
+    """What the result holds about its acquisition: the files' records, or the researcher's earlier statement. ``scales``: also that the
+    images may lie on different scales, where no other sentence says so."""
     if "test_withheld" not in acquisition:
         return (f"{axis} acquisition basis: {acquisition['review']['basis']}; "
                 "comparability is researcher-confirmed, not established by the software.")
@@ -160,7 +162,8 @@ def acquisition_line(axis, acquisition):
         found.append("the pixel size differs between images")
     return (f"{axis} acquisition: " + ("; ".join(found) or "the pixel size is the same in all images"
                                        if found or sizes["state"] == "same" else "the pixel size is not known for every image")
-            + ". The settings were read from the files; no intensity normalization was applied.")
+            + ". The settings were read from the files; no intensity normalization was applied."
+            + (f" {SCALES_MAY_DIFFER}" if scales and acquisition.get("scales_may_differ") else ""))
 
 
 def pixel_area_words(source):
@@ -228,7 +231,7 @@ def common_statistics_methods(result):
             lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                          f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))
-        lines.append(acquisition_line(axis, source["acquisition"]))
+        lines.append(acquisition_line(axis, source["acquisition"], scales=not pooled))
     if pooled:
         return experiment_comparison_methods(result, [*stratum_methods_lines(result.get("stratum")), *lines])
     if association:

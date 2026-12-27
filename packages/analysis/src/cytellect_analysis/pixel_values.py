@@ -101,6 +101,15 @@ def extremes(plane: np.ndarray) -> tuple[float, float] | None:
     return (min(found), max(found)) if found else None
 
 
+def value_range(plane: np.ndarray) -> dict[str, float] | None:
+    """Of a plane of fractions: its smallest and largest number, and its background, the lowest hundredth of (at most ``SAMPLE`` rows and
+    columns of) its pixels. None where it holds no number."""
+    if (ends := extremes(plane)) is None:
+        return None
+    some = numbers(np.asarray(plane[tuple(slice(None, None, max(1, math.ceil(side / SAMPLE))) for side in plane.shape)], dtype=np.float64))
+    return {"smallest": ends[0], "background": float(np.percentile(some, 1)) if some.size else ends[0], "largest": ends[1]}
+
+
 def reaches(values: np.ndarray, limit: int | float) -> np.ndarray:
     """Which of the values reach a limit, compared in their type: 0.7 is a little less in 32 bits. None reaches a limit beyond
     what the type holds, as 65,535 is for 16-bit fractions."""

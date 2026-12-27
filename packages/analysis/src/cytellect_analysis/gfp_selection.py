@@ -23,7 +23,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any
 
-from .acquisition_record import acquisition_dates, types_differ
+from .acquisition_record import acquisition_dates, image_type, types_differ
 from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter
 from .gfp_gate import (
     MINIMUM_CONTROL_NUCLEI,
@@ -189,9 +189,22 @@ def mixed_value_types(nuclear, ids, groups):
     fractions: their values can lie on different scales, and the threshold then means something else in each of them."""
     types: dict[str | None, set[str]] = defaultdict(set)
     for fid, group in groups.items():
-        types[group].update(item["dtype"] for item in nuclear["fields"][fid]["table"]["channel_provenance"]
+        types[group].update(image_type(item["dtype"], nuclear["fields"][fid].get("image_info"), ids[fid])
+                            for item in nuclear["fields"][fid]["table"]["channel_provenance"]
                             if item["channel"]["channel_id"] == ids[fid])
     return {"value_types_differ": True} if any(map(types_differ, types.values())) else {}
+
+
+def threshold_types(record, sources, report):
+    """The type of numbers of every image in the colour of a threshold that was given by hand: it is one number, and has one meaning
+    where the images that are compared have one type. None for a threshold that was calculated from the images: it depends on
+    all that share it, whether they are compared or not."""
+    gate = record["filter"]
+    if gate.get("method") != "manual":
+        return None
+    ids = ids_of(report, gate.get("channel_id") or gate.get("gfp_channel_id"))
+    return {field["field_id"]: image_type(item["dtype"], field.get("image_info"), item["channel"]["channel_id"]) for field in sources
+            for item in field["channel_provenance"] if item["channel"]["channel_id"] == ids.get(field["field_id"])}
 
 
 def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), field_exclusions=(),

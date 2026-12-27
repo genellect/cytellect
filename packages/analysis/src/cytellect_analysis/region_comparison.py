@@ -10,10 +10,12 @@ import pandas as pd
 from scipy import stats
 
 from .acquisition_record import (
+    BRIGHTNESS,
     acquisition_dates,
     compare_settings,
     dates_disjoint,
     pixel_sizes,
+    scales_may_differ,
     types_differ,
     value_types,
 )
@@ -200,7 +202,7 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
     infos = {fid: field.get("image_info") or {} for fid, field in fields.items()}
     withheld, warnings = [], []
     sizes = pixel_sizes(infos)
-    settings = None
+    settings, scales = None, dict[str, bool]()
     dates = acquisition_dates(fields)
     if not area:
         channel = request.selection.channel_id
@@ -209,6 +211,8 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
         infos = under_one_id(infos, sources, channel)
         if len({*stains_of_the_nuclei(field for field in sources if field["field_id"] in used).values()}) > 1:
             withheld.append("acquisition_nuclear_stains_differ")
+        if metric in BRIGHTNESS and scales_may_differ(infos.values(), channel):
+            scales["scales_may_differ"] = True
         settings = compare_settings(infos, [channel])
         if settings["state"] == "different":
             withheld.append("acquisition_settings_differ")
@@ -231,7 +235,7 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
         withheld.append("acquisition_pixel_sizes_differ")
     return {"review": request.acquisition_review.model_dump(mode="json"), "field_batches": dates,
             "machine_verified_acquisition_equivalence": False, "settings": settings, "pixel_sizes": sizes,
-            "test_withheld": withheld,
+            "test_withheld": withheld, **scales,
             "note": "Settings read from the image files; no intensity normalization or batch adjustment."}, [*withheld, *warnings]
 
 

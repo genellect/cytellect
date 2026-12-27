@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, FiniteFloat
 
+from .import_words import summed
 from .older_results import said_now
 from .one_colour import provenance_of
 from .regions import Id, RegionModel
@@ -239,15 +240,49 @@ def acquisition_dates(snapshot: Mapping[str, Mapping[str, Any]]) -> dict[str, st
             for fid, field in snapshot.items()}
 
 
+# Values that are brightnesses as the image holds them, with the scale of its numbers.
+BRIGHTNESS = frozenset({"mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected"})
+SCALES_MAY_DIFFER = ("Some of the images hold only values from 0 to 1, while the background of others lies above 1: their values may lie on "
+                     "different scales.")
+
+
+def number_type(dtype: str, bits: int | None = None) -> str:
+    """The type of the numbers of an image, for the question whether two images have the same: fractions are one type, with however many
+    digits they are kept. ``bits``: those of the file, where the plane is stored with more because another colour of the file needs them
+    (``recorded_bits``). A colour of 8 bits goes to 255 then, as in a file of its own."""
+    if bits is not None and bits <= 16 and dtype != "uint8":
+        return "uint8" if bits <= 8 else "uint16" if dtype.startswith("float") else dtype
+    return "fractions" if dtype.startswith("float") else dtype
+
+
+def image_type(dtype: str, info: Mapping[str, Any] | None, channel_id: str) -> str:
+    """The same for a colour of a field. The bits of a sum along Z are those of the planes that were added, not its own."""
+    return number_type(dtype, None if not info or summed(info) else (info.get("recorded_bits") or {}).get(channel_id))
+
+
+def own_type(field: Mapping[str, Any], channel_id: str | None) -> str | None:
+    """The same for the colour that a result reads in one of its images, whatever its ID is there."""
+    read = provenance_of(field, channel_id)
+    return None if read is None else image_type(read["dtype"], field.get("image_info"), read["channel"]["channel_id"])
+
+
+def scales_may_differ(infos: Iterable[Mapping[str, Any]], channel_id: str) -> bool:
+    """Whether some of these images hold only values from 0 to 1, as one does that was divided by its largest value, and the background
+    of others lies above 1. It is a sign, and no proof: ratio images of one kind can lie on both sides of 1. So it is said, and
+    withholds nothing. It is not seen where the background was subtracted."""
+    ranges = [own for info in infos if (own := (info.get("value_ranges") or {}).get(channel_id))]
+    return any(own["smallest"] >= 0 and own["largest"] <= 1 for own in ranges) and any(own["background"] > 1 for own in ranges)
+
+
 def types_differ(types: Iterable[str]) -> bool:
-    """Whether images hold different types of numbers, such as 8 and 16 bits, or one of them fractions: their values can lie on
-    different scales."""
+    """Whether images hold different types of numbers (``number_type``), such as 8 and 16 bits, or one of them fractions: their values can
+    lie on different scales."""
     return said_now() and len(set(types)) > 1
 
 
 def value_types(fields: Iterable[Mapping[str, Any]], used: Collection[str], channel_id: str) -> set[str]:
     """The types of the images of this channel in the measured fields that are used."""
-    return {read["dtype"] for field in fields if field["field_id"] in used if (read := provenance_of(field, channel_id)) is not None}
+    return {own_type(field, channel_id) or "" for field in fields if field["field_id"] in used}
 
 
 def dates_disjoint(a: Iterable[str | None], b: Iterable[str | None]) -> bool:

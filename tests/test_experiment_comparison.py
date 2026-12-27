@@ -659,7 +659,7 @@ def test_the_brightness_of_different_nuclear_stains_has_no_common_unit(version, 
     # An experiment that has one dye throughout is compared within itself, by the ratio; as independent values it is not.
     assert run["comparisons"] == result({})["comparisons"] != [] and run["acquisition"]["nuclear_stains_differ_between_units"] is True
     assert "types_differ_between_units" not in run["acquisition"]
-    assert any("stained with different dyes" in sentence for sentence in experiment_comparison_text.acquisition_sentences(run))
+    assert any("not stained with the same dye" in sentence and "no mean is drawn" in sentence for sentence in experiment_comparison_text.acquisition_sentences(run))
     assert result({"DMSO2": "DAPI", "drug2": "DAPI"}, shared=False)["p_value"]["reason"] == "nuclear_stains_differ"
 
 
@@ -1684,7 +1684,7 @@ def of_type(report, fids, dtype):
             row.update(storage_limit_fraction=None, acquisition_saturation_fraction=None)
 
 
-OTHER_TYPES = "not all images of drug hold the same type of numbers as those of DMSO, so that their values can lie on different scales"
+OTHER_TYPES = "the type of the numbers is not the same in all images of drug and of DMSO, so that their values can lie on different scales"
 
 
 def test_numbers_of_as_many_bits_and_another_type_are_not_compared(tmp_path):
@@ -1727,8 +1727,9 @@ def test_values_on_other_scales_in_other_experiments_are_said(tmp_path):
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["shown"] and result["notes"] == []
     for words in pictured(result, tmp_path)[:2]:
-        assert words.count("The images of different experiments hold different types of numbers, so that the values of these experiments can lie on "
-                           "different scales; the groups are compared within the experiments") == 1
+        assert words.count("The type of the numbers is not the same in all images of DMSO and drug, so that no mean is drawn for them; "
+                           "the groups are compared within the experiments.") == 1 and "show the mean of" not in words
+    assert [row["mean"] for row in pictured(result, tmp_path)[2]["graphical_summary"]] == [None, None]
 
 
 def test_the_saturated_cells_are_said_once_and_the_unknown_ones_too(tmp_path):
@@ -1738,3 +1739,69 @@ def test_the_saturated_cells_are_said_once_and_the_unknown_ones_too(tmp_path):
     for words in pictured(result, tmp_path)[:2]:
         assert words.count("Saturated pixels, which hold the largest value") == 1 and "upper limit of the camera" not in words
     assert [(own["condition"], own["saturated"], own["unknown"]) for own in result["selection"]["saturation"]] == [("DMSO", 0, 0), ("drug", 1, 0)]
+
+
+def test_the_scales_are_said_where_only_the_test_of_all_groups_is_drawn(tmp_path):
+    """Three groups, no control, the third experiment in fractions: no pair is asked for, and the lines would be means of two scales."""
+    report, config, asked = measured({"a": [10, 11, 9.5], "b": [14, 15, 13.5], "c": [20, 21, 18]})
+    of_type(report, ("a2", "b2", "c2"), "float32")
+    result = analyze_region_comparison(report, config, asked)
+    assert result["omnibus"] and result["changes"] == []
+    legend, methods, data = pictured(result, tmp_path)
+    for words in (legend, methods):
+        assert words.count("The type of the numbers is not the same in all images of a, b and c, so that no mean is drawn for them; the groups are "
+                           "compared within the experiments.") == 1
+    assert "show the mean of" not in legend and [row["mean"] for row in data["graphical_summary"]] == [None] * 3
+
+
+@pytest.mark.parametrize("kind", ["points", "unit-mean-bar", "box", "violin", "histogram"])
+def test_a_group_on_two_scales_has_no_mean_in_any_form(tmp_path, kind):
+    """The others keep theirs. In no experiment of its own can a value of it be compared with those of another scale."""
+    report, config, asked = measured({"DMSO": [10, 11, 9.5, 10.2], "drug": [14, 15, 13.5, 14.1]}, shared=False, control="DMSO")
+    of_type(report, ("drug1",), "float64")
+    result = analyze_region_comparison(report, config, {**asked, "plot": {"kind": kind}} if kind != "points" else asked)
+    legend, _, data = pictured(result, tmp_path)
+    assert result["p_value"]["reason"] == "storage_differs"
+    assert [(row["mean"] is None, "shape" in row) for row in data["graphical_summary"] if "condition" in row and "mean" in row][1] == (True, False)
+    assert data["graphical_summary"][0]["mean"] is not None and legend.count("so that no mean is drawn for it.") == 1 and "within the experiments" not in legend
+
+
+def test_fractions_are_one_type_however_many_digits_they_have():
+    report, config, asked = measured({"DMSO": [10, 11, 9.5], "drug": [14, 15, 13.5]}, shared=False, control="DMSO")
+    of_type(report, ("DMSO0", "DMSO1", "DMSO2", "drug0"), "float32")
+    of_type(report, ("drug1", "drug2"), "float64")
+    result = analyze_region_comparison(report, config, asked)
+    assert result["p_value"]["shown"] and "without_mean" not in result["acquisition"]
+
+
+def ranges(config, **given):
+    for fid, (smallest, background, largest) in given.items():
+        config["field_snapshot"][fid]["image_info"]["value_ranges"] = {SELECTION["channel_id"]: {"smallest": smallest, "background": background, "largest": largest}}
+
+
+@pytest.mark.parametrize("drug,said", [((0, .02, 1), True), ((-.1, .02, 1), False), ((0, .02, 1.4), False), ((3, 40, 900), False)])
+def test_fractions_that_may_lie_on_other_scales_are_said_and_compared(tmp_path, drug, said):
+    """An image that was divided by its largest value, beside one that was not. Ratio images can look the same: nothing is withheld."""
+    report, config, asked = measured({"DMSO": [10, 11, 9.5], "drug": [14, 15, 13.5]}, shared=False, control="DMSO")
+    of_type(report, report["field_tables"], "float32")
+    whole = analyze_region_comparison(report, config, asked)
+    ranges(config, DMSO0=(2, 35.5, 800), drug0=drug)
+    result = analyze_region_comparison(report, config, asked)
+    assert result["comparisons"] == whole["comparisons"] != [] and result["notes"] == whole["notes"]
+    for words in pictured(result, tmp_path)[:2]:
+        assert words.count("hold only values from 0 to 1, while the background of others lies above 1") == said
+    size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
+    assert "scales_may_differ" not in size["acquisition"]
+
+
+def test_a_colour_of_8_bits_is_one_whatever_its_file_holds_beside_it():
+    """Stored with the 16 bits of the other colour it still goes to 255: like a file of 8 bits, and unlike one of 16."""
+    for other, compared in (("uint8", True), ("uint16", False)):
+        report, config, asked = measured({"DMSO": [10, 11, 9.5], "drug": [14, 15, 13.5]}, shared=False, control="DMSO")
+        for fid in report["field_tables"]:
+            for channel in report["field_tables"][fid]["channel_provenance"]:
+                channel["dtype"] = "uint16" if fid.startswith("drug") else other
+            if fid.startswith("drug"):
+                config["field_snapshot"][fid]["image_info"]["recorded_bits"] = {SELECTION["channel_id"]: 8}
+        result = analyze_region_comparison(report, config, asked)
+        assert result["p_value"]["shown"] == compared and (result["p_value"]["reason"] == "storage_differs") != compared

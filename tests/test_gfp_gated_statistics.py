@@ -211,6 +211,24 @@ def test_a_threshold_of_other_numbers_is_said_and_not_tested(monkeypatch, fracti
         assert methods.count("different types of numbers") == differ and ("share a threshold hold different types of numbers" in methods) == differ
 
 
+@pytest.mark.parametrize("fractions,refused", [((), False), (("b1", "b2"), True), (("e1", "e2"), False)])
+def test_a_threshold_by_hand_withholds_only_what_its_images_mix(monkeypatch, fractions, refused):
+    """It is one number: 60 means the same in all images of one type. Group E in fractions takes nothing from A and B."""
+    fields = {**{fid: own for fid, own in MEASURED.items() if fid[0] in "ab"}, **{f"e{number}": ("E", f"eu{number}", "d1", MEASURED["a1"][3]) for number in (1, 2)}}
+    other_numbers(monkeypatch, fractions, lambda plane: plane.astype(np.float32))
+    report, config = nuclear_fixture(fields)
+    by_hand = {"version": "1.1.0", "gate_protocol": "gfp-gate/3.0.0", "gfp_channel_id": "gfp", "method": "manual", "threshold": 60.0, "keep": "positive"}
+    body = request(filter_=by_hand).model_dump(mode="json")
+    third = analyze_region_comparison(report, config, {"mode": "region-experimental-unit", "version": "3.0.0", "selection": {**body["selection"], "metric": "area_px", "channel_id": None},
+                                                       "conditions": ["A", "B", "E"], "contrasts": [["B", "A"], ["E", "A"]], "p_from": 2})
+    states = {(row["group_a"], row["group_b"]): row["reason"] for row in third["method_settings"]["withheld"]}
+    assert (("B", "A") in states) == refused and (("E", "A") in states) == (fractions == ("e1", "e2")) and {*states.values()} <= {"threshold_types_differ"}
+    del body["missingness_confirmed"], body["design"]["confirmed"]
+    body.update(version="2.1.0", acquisition_review={"basis": "file-records"}, design={**body["design"], "runs": "separate"})
+    second = analyze_region_comparison(report, config, RegionComparisonRequestV2.model_validate(body))
+    assert ("acquisition_value_types_differ" in second["acquisition"]["test_withheld"]) == refused
+
+
 DESCRIPTION = {"mode": "descriptive", "selection": {"source": "region", "region_set_id": "nuclei", "channel_id": "ncl", "metric": "mean"}}
 
 

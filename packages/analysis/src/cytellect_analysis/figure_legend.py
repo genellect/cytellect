@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
+from .acquisition_record import SCALES_MAY_DIFFER
 from .experiment_comparison_text import (
     acquisition_sentences,
     error_bars,
@@ -246,7 +247,8 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     if shape and not description.get("shape_in_every_group", True):
         # A box or an outline needs at least three values (an outline, values that differ); a histogram, a value.
         parts[-1] += " (where a group has enough values to summarise)"
-    parts.append(("bars" if description.get("bars") else "horizontal lines") + f" show the mean of {unit_word}")
+    if not drawn.summary or any(row.get("mean") is not None for row in drawn.summary):
+        parts.append(("bars" if description.get("bars") else "horizontal lines") + f" show the mean of {unit_word}")
     sentence = "; ".join(parts)
     if lines[-1] == "b,":
         lines[-1] = "b, " + sentence[0].upper() + sentence[1:] + "."
@@ -265,6 +267,8 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in drawn.annotations.legend)
     if pooled:
         lines.extend(acquisition_sentences(canonical))
+    elif any((source.get("acquisition") or {}).get("scales_may_differ") for source in (canonical, canonical.get("x_source") or {}, canonical.get("y_source") or {})):
+        lines.append(SCALES_MAY_DIFFER)
     excluded = sum(row.get("explicitly_excluded_units", 0) for row in canonical.get("counts") or [])
     missing = len(canonical.get("missingness") or [])
     left_out = cut_by_edge(canonical, nouns) if pooled else []

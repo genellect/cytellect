@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis import importing
+from cytellect_analysis.acquisition_record import image_type
 from cytellect_analysis.colour_identity import Colour, KnownColours
 from cytellect_analysis.import_images import Images
 from cytellect_analysis.import_planes import hue_of, positions, put_together, type_of_sum
@@ -821,3 +822,26 @@ def test_the_process_reads_one_import_and_ends(root):
     events = [json.loads(line) for line in out.getvalue().splitlines()]
     assert [next(iter(event)) for event in events] == ["read", "now", "now", "field", "set", "end"]
     main(io.StringIO(""), out)  # the one who waits for it has gone
+
+
+def test_the_type_of_the_numbers_of_a_colour_and_the_range_of_fractions(root):
+    """What tells two images on different scales (acquisition_record.py): the type of the file, and not that of the plane they are stored
+    in; and where fractions lie."""
+    eight, sixteen = numbers(20, 20, kind=np.uint8, top=250), numbers(20, 20)
+    tifffile.imwrite(root / "a.tif", eight)
+    tifffile.imwrite(root / "b.tif", sixteen)
+    tifffile.imwrite(root / "d.tif", sixteen[::-1])
+    tifffile.imwrite(root / "c.tif", (sixteen / sixteen.max()).astype(np.float32))
+    tifffile.imwrite(root / "stack.ome.tif", np.stack([eight, eight]), metadata={"axes": "ZYX"})
+    read = Import(root, {"fields": [planned("two", ("a.tif", {"colour": "a"}), ("b.tif", {"colour": "b"})), planned("three", ("d.tif", {"colour": "d"}), ("c.tif", {"colour": "c"})),
+                                    planned("stack", ("stack.ome.tif", {}))]})
+
+    def types(name):
+        info = read.info(name)
+        return [image_type(read.array(channel.channel_id, name).dtype.name, info.model_dump(mode="json"), channel.channel_id) for channel in info.channels]
+    assert (types("two"), types("three")) == (["uint8", "uint16"], ["uint16", "fractions"])
+    assert types("stack") == [read.array(read.info("stack").channels[0].channel_id, "stack").dtype.name] == ["uint16"]
+    ranges = read.info("three").value_ranges
+    assert list(ranges) == [read.info("three").channels[1].channel_id] and "value_ranges" not in read.info("two").model_dump(mode="json")
+    own = next(iter(ranges.values()))
+    assert own.largest == 1 and 0 <= own.smallest <= own.background < 1
