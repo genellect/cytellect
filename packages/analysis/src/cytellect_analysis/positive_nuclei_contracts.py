@@ -4,7 +4,7 @@ The rule is in positive_nuclei.py; definitions: docs/methods.md, "Positive nucle
 """
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, FiniteFloat, model_validator
 
@@ -19,6 +19,10 @@ Source = Literal["own", "other_units", "all_units", "control", "negatives"]
 Shift = Annotated[FiniteFloat, Field(ge=-10, le=10)]
 
 
+def _omit_default(schema: dict[str, Any]) -> None:
+    schema.pop("default", None)  # an absent place is optional in the clients
+
+
 class PositiveNucleiFilter(StrictModel):
     """The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are
     compared, so only a comparison 3.0.0 can ask for them. 1.1.0 finds one for each way in which the images of an experiment were
@@ -26,7 +30,7 @@ class PositiveNucleiFilter(StrictModel):
     gate_protocol: Literal["positive-nuclei/1.0.0", "positive-nuclei/1.1.0"]
     channel_id: Id
     # Where the stain is measured (stain_place.py); without it in the nucleus.
-    place: PlaceAsked | None = Field(default=None, exclude_if=lambda value: value is None, json_schema_extra=lambda schema: schema.pop("default", None))
+    place: PlaceAsked | None = Field(default=None, exclude_if=lambda value: value is None, json_schema_extra=_omit_default)
     # What the slider says: every limit is multiplied by 2 to the power of this, counted from the background. 0 is where the
     # rule puts the limits.
     shift: Shift = 0.0

@@ -63,6 +63,10 @@ def run_step_limits(settings):
     return RUN_STEPS_PER_WORKSPACE, RUN_STEPS_IN_ALL
 
 
+def _omit_default(schema: dict[str, Any]) -> None:
+    schema.pop("default", None)  # optional in the clients
+
+
 class WorkspaceRunRequest(RegionModel):
     request_id: Id
     spec_version: int = Field(ge=1)
@@ -74,7 +78,7 @@ class WorkspaceRunRequest(RegionModel):
     nuclear_channels: dict[Id, Id] = Field(default_factory=dict)
     # Measures the adopted nuclei anew on the outlines that they have, in the way of new analyses (region_policy.RAW_VERSION),
     # whatever the settings say by now: a figure that asks for the ring around the nuclei needs it (live_comparison.without_rings).
-    measure_again: bool = Field(default=False, json_schema_extra=lambda schema: schema.pop("default", None))
+    measure_again: bool = Field(default=False, json_schema_extra=_omit_default)
 
     @model_validator(mode="after")
     def unique(self):
