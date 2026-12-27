@@ -2824,7 +2824,7 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            matched: "new" | "name" | "shade" | "wavelength" | "number" | "position";
+            matched: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {

@@ -17,6 +17,7 @@ from .acquisition_record import (
     types_differ,
     value_types,
 )
+from .colour_identity import of_all
 from .descriptive import SAFE_ERROR_CODES as DESCRIPTIVE_ERRORS
 from .descriptive import _finite, prepare_region_observations
 from .nuclear_features import reads_no_stain, samples_space
@@ -353,8 +354,7 @@ def compare_regions(report, config, request):
     warnings += ["acquisition_comparability_user_confirmed_not_machine_verified",
                  "pointwise_confidence_intervals_are_not_holm_adjusted"]
     source = sources[0]
-    channel = (next(p["channel"] for p in source["channel_provenance"]
-                    if p["channel"]["channel_id"] == request.selection.channel_id)
+    channel = (of_all(p["channel"] for one in sources for p in one["channel_provenance"] if p["channel"]["channel_id"] == request.selection.channel_id)
                if request.selection.channel_id is not None else None)
     return RegionComparisonResult(
         inference_version=VERSION, revision_id=report["revision_id"], source_fingerprint=source_fingerprint(report, config),

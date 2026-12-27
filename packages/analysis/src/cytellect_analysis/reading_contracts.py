@@ -84,7 +84,7 @@ class ColourRead(RegionModel):
     # ``shade``: one of the two files, or both, say of it only the colour in which it is shown ("Green").
     # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
     # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
-    matched: Literal["new", "name", "shade", "wavelength", "number", "position"] = "new"
+    matched: Literal["new", "name", "nuclear", "shade", "wavelength", "number", "position"] = "new"
 
 
 class PlanesNotRead(RegionModel):

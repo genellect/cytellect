@@ -8,6 +8,7 @@ from typing import Any
 
 from . import nuclear_features
 from .acquisition_record import types_differ, value_types
+from .colour_identity import alike
 from .descriptive_contracts import (
     DescriptiveResult,
     LegacySelection,
@@ -273,6 +274,12 @@ def region_report_measurement_policy(report):
     raise ValueError("region_measurement_protocol_mismatch")
 
 
+def nuclear_channel(recipe) -> str | None:
+    """The channel that shows the nuclei in every image of an analysis."""
+    recipe = recipe or {}
+    return recipe.get("defining_channel_id") if recipe.get("source") == "stardist_nuclear" else recipe.get("nuclear_channel_id")
+
+
 def prepare_region_observations(report, field_snapshot, selector, features=None):
     """Validate every source observation before selection or statistical aggregation.
 
@@ -285,7 +292,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
     tables = report.get("field_tables", {})
     excluded = _coverage(report, field_snapshot, tables)
     fields: list[dict[str, Any]] = []
-    objects, definitions, identities = {}, set(), set()
+    objects, definitions, colours, modes = {}, set(), list[dict[str, Any]](), set()
     for fid, table in ((fid, part) for fid in sorted(tables) for part in table_parts(tables[fid])):
         if (table.protocol_version != measurement_protocol(measurement)
                 or getattr(table, "measurement", None) != measurement):
@@ -314,8 +321,8 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
         if selector.channel_id is not None:
             if selector.channel_id not in channel_map:
                 raise ValueError("descriptive_channel_identity_mismatch")
-            channel = channel_map[selector.channel_id]
-            identities.add((channel.label, channel.stain, image_info.get("input_mode", "native")))
+            colours.append(channel_map[selector.channel_id].model_dump(mode="json"))
+            modes.add(image_info.get("input_mode", "native"))
         rows: dict[int, dict[str, Any]] = defaultdict(dict)
         for row in table.rows:
             if (row.field_id != fid or row.analysis_revision_id != table.analysis_revision_id
@@ -364,7 +371,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                 raise ValueError("descriptive_invalid_metadata") from None
     if len(definitions) > 1:
         raise ValueError("descriptive_region_definition_mismatch")
-    if len(identities) > 1:
+    if len(modes) > 1 or not alike(colours, nuclear=selector.channel_id == nuclear_channel(report.get("recipe"))):
         raise ValueError("descriptive_channel_identity_mismatch")
     exclusions = _region_exclusions(report, set(field_snapshot), objects, selector.region_set_id)
     if any(exclusions.get((item["field_id"], None)) != item["reason"] for item in excluded):

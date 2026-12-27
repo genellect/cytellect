@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pandas as pd
 
 from .channel_selection import SAFE_ERROR_CODES as CHANNEL_GATE_ERRORS
+from .colour_identity import of_all
 from .common_statistics_contracts import (
     RegionAssociationRequest,
     RegionAssociationResult,
@@ -89,12 +90,11 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
                   else by_condition(selected, report["field_tables"], request.selection.channel_id))
     warnings.extend(warnings_of(saturation))
     fields, samples, units = aggregate_unit_observations(pd.DataFrame(selected), "value")
-    channel = (next(p["channel"] for p in sources[0]["channel_provenance"]
-                    if p["channel"]["channel_id"] == request.selection.channel_id)
+    channel = (of_all(p["channel"] for source in sources for p in source["channel_provenance"] if p["channel"]["channel_id"] == request.selection.channel_id)
                if getattr(request.selection, "channel_id", None) is not None else None)
     if per_field and gate_record is not None:
         judged = getattr(request.selection.positivity, "channel_id", None) or getattr(request.selection.positivity, "gfp_channel_id", None)
-        channel = next(p["channel"] for p in sources[0]["channel_provenance"] if p["channel"]["channel_id"] == judged)
+        channel = of_all(p["channel"] for source in sources for p in source["channel_provenance"] if p["channel"]["channel_id"] == judged)
     if missing:
         warnings.append("missing_outcomes_excluded_not_assumed_missing_at_random")
     if failed:

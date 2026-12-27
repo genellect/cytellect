@@ -4,8 +4,10 @@ import json
 
 import numpy as np
 import pytest
+from cytellect_analysis.descriptive import describe_regions
+from cytellect_analysis.figure_legend import _nuclear_stains
 from cytellect_api.db import fields, jobs, revisions
-from cytellect_api.region_cohorts import channel_meanings, image_identity
+from cytellect_api.region_cohorts import Meanings, image_identity
 from cytellect_api.storage import read_json
 from cytellect_worker.regions import run_region_analysis
 from fastapi.testclient import TestClient
@@ -15,18 +17,35 @@ from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field, region_request, tiff_bytes
 
 
-def test_cohort_channel_identity_does_not_equate_same_slot_with_same_stain():
-    base = {"field_snapshot": {"f": {"image_info": {"input_mode": "native", "channels": [
-        {"channel_id": "c1", "label": "First", "stain": "GFP", "identity_source": "filename"}]}}}}
-    changed = copy.deepcopy(base)
-    changed["field_snapshot"]["f"]["image_info"]["channels"][0]["stain"] = "NCL"
-    assert channel_meanings(base, "f") != channel_meanings(changed, "f")
-    changed = copy.deepcopy(base)
-    changed["channel_assignments"] = {"version": 1, "assignments": [{"channel_id": "c1", "stain": "GFP", "role": "unused"}]}
-    assert channel_meanings(base, "f") != channel_meanings(changed, "f")
-    changed = copy.deepcopy(base)
-    changed["field_snapshot"]["f"]["image_info"]["input_mode"] = "display-rgb"
-    assert channel_meanings(base, "f") != channel_meanings(changed, "f")
+def image(*channels, roles=None, mode="native", recipe=None):
+    """The saved settings of one image: its channels as (id, stain), and what the researcher said they show."""
+    config = {"recipe": recipe or {"source": "manual"}, "field_snapshot": {"f": {"image_info": {"input_mode": mode, "channels": [
+        {"channel_id": name, "label": stain or name, "stain": stain, "identity_source": "filename"} for name, stain in channels]}}}}
+    return {**config, "channel_assignments": {"version": 1, "assignments": [
+        {"channel_id": name, "stain": None, "role": role} for name, role in (roles or {}).items()]}}
+
+
+def fit(*images):
+    meanings = Meanings()
+    return [meanings.fit(one, "f") for one in images]
+
+
+def test_images_belong_together_by_what_their_channels_show():
+    nuclei = {"source": "stardist_nuclear", "defining_channel_id": "c1"}
+    dapi = image(("c1", "DAPI"), ("c2", "NPM1"), recipe=nuclei)
+    # Another stain of the nuclei, also one that no list knows; another way to write one; no name; one colour more or less.
+    for other in (image(("c1", "Hoechst"), ("c2", "NPM1"), recipe=nuclei), image(("c1", "H2B-GFP"), ("c2", "npm1"), recipe=nuclei),
+                  image(("c1", None), ("c2", None), recipe=nuclei), image(("c1", "dapi"), recipe=nuclei), image(("c1", "DAPI"), ("c2", "NPM1"), ("c3", "EdU"), recipe=nuclei)):
+        assert fit(dapi, other, dapi) == [True] * 3
+        assert fit(other, dapi) == [True] * 2
+    # Two stains that differ, wherever nuclei are not what is shown; a missing name between them hides nothing.
+    assert fit(dapi, image(("c1", None), ("c2", None), recipe=nuclei), image(("c1", "DAPI"), ("c2", "FBL"), recipe=nuclei)) == [True, True, False]
+    assert fit(image(("c1", "GFP")), image(("c1", "NCL"))) == [True, False]
+    # The nuclei in one, something else in the other; values that were displayed colours.
+    assert fit(image(("c1", None), roles={"c1": "nuclear"}), image(("c1", None), roles={"c1": "measure"})) == [True, False]
+    assert fit(image(("c1", "GFP")), image(("c1", "GFP"), mode="display-rgb")) == [True, False]
+    # What is not used says nothing.
+    assert fit(dapi, image(("c1", "DAPI"), ("c2", "FBL"), roles={"c2": "unused"}, recipe=nuclei)) == [True, True]
 
 
 def test_confirmation_evidence_changes_do_not_change_raw_identity():
@@ -48,7 +67,7 @@ def finish_analysis(app, settings):
     return read_json(output / "measurements.json")
 
 
-def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recipes=({}, {}), pixels=None):
+def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recipes=({}, {}), pixels=None, stains=("DAPI", "DAPI")):
     client, app, settings = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", json={"title": "cohort"}, headers=HEADERS).json()["id"]
     sources, originals, metadata = [], {}, {}
@@ -60,7 +79,7 @@ def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recip
         if nuclear:
             upload = client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS,
                 data={"specification": json.dumps({"version": "1.1.0", "channels": [{
-                    "channel_id": "ch1", "label": "DAPI", "stain": "DAPI", "identity_source": "filename"}]})},
+                    "channel_id": "ch1", "label": stains[index], "stain": stains[index], "identity_source": "filename"}]})},
                 files={"ch0": ("fixture.tif", tiff_bytes(np.arange(144, dtype=np.uint16).reshape(12, 12) if pixels is None else pixels), "image/tiff")})
             assert upload.status_code == 201, upload.text
             fid = upload.json()["id"]
@@ -172,6 +191,21 @@ def test_cohort_refuses_different_stains_even_when_channel_ids_match(tmp_path):
         conn.execute(update(fields).where(fields.c.id == entry["field_id"]).values(image_info=info))
     response = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
     assert response.status_code == 409 and response.json()["detail"] == "cohort_channel_identity_mismatch"
+
+
+def test_images_with_two_stains_of_the_nuclei_are_compared_and_the_figure_names_both(tmp_path, monkeypatch):
+    client, app, settings, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch, stains=("DAPI", "Hoechst 33342"))
+    queued = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
+    assert queued.status_code == 202, queued.text
+    report = finish_analysis(app, settings)
+    assert report["field_failures"] == [] and len(report["field_tables"]) == 2
+    snapshot = app.state.store.one(revisions, id=queued.json()["revision_id"])["config"]["field_snapshot"]
+    for metric in ("mean", "area_px"):
+        selection = {"source": "region", "region_set_id": "nuclei", "metric": metric, "channel_id": "ch1" if metric == "mean" else None}
+        result = describe_regions(report, snapshot, {"mode": "descriptive", "selection": selection})
+        assert result["counts"]["input_fields"] == 2
+    assert _nuclear_stains(result) == ["Nuclei were outlined on DAPI or Hoechst 33342, whichever the image had."]
+    assert _nuclear_stains({"source_fields": result["source_fields"][:1]}) == []
 
 
 def test_cohort_names_unresolved_nuclear_compartments(tmp_path, monkeypatch):

@@ -11,6 +11,7 @@ from collections import Counter
 
 from .acquisition_record import acquisition_dates
 from .channel_gate_contracts import PROTOCOL, ChannelGateFilter
+from .colour_identity import alike, of_all
 from .gfp_gate import MINIMUM_CONTROL_NUCLEI, control_thresholds, exploratory_thresholds
 from .gfp_selection import (
     _channel,
@@ -100,7 +101,7 @@ def apply_channel_gate(observations, snapshot, gate, nuclear, *, failed_fields=(
         raise ValueError("channel_gate_channel_unknown")
     identities = [{key: value.get(key) for key in ("channel_id", "label", "stain")}
                   for value in channels.values()]
-    if not identities or any(value != identities[0] for value in identities):
+    if not identities or not alike(identities):
         raise ValueError("channel_gate_channel_identity_mismatch")
     dates = {fid: _date(snapshot, fid) for fid in snapshot}
     population = []
@@ -186,7 +187,7 @@ def apply_channel_gate(observations, snapshot, gate, nuclear, *, failed_fields=(
         "decision_sha256": digest,
         "field_metadata": {fid: value.get("metadata", {}) for fid, value in snapshot.items()},
         "target_exclusions": sorted(target_exclusions, key=lambda value: json.dumps(value, sort_keys=True)),
-        "channel": identities[0], "channels_by_field": channels, "values": gate.values,
+        "channel": of_all(identities), "channels_by_field": channels, "values": gate.values,
         "statistic": f"arithmetic mean of {gate.values} channel intensity within each adopted nucleus",
         "threshold_rule": "mean strictly greater than threshold; equality is negative",
         "thresholds": thresholds, "dates": recorded_dates, "control_field_ids": sorted(controls),

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
+from .colour_identity import of_all
 from .figure_annotations import _grouped
 from .publication_figure import axis_title
 from .saturation import methods_lines as saturation_lines
@@ -191,6 +192,14 @@ def _selection_sentence(canonical) -> list[str]:
             "threshold was positive and equality was negative. Unclassified objects were not selected."]
 
 
+def _nuclear_stains(canonical) -> list[str]:
+    """Which stains showed the nuclei, where the images do not all have the same one."""
+    channels = [item["channel"] for field in canonical.get("source_fields") or [] if (field.get("region_set") or {}).get("source") == "stardist_nuclear"
+                for item in field.get("channel_provenance") or [] if item["channel"]["channel_id"] == field["region_set"].get("defining_channel_id")]
+    names = {channel.get("stain") for channel in channels}
+    return [f"Nuclei were outlined on {of_all(channels)['stain']}, whichever the image had."] if len({name.casefold() for name in names if name}) > 1 else []
+
+
 def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tuple[str, list[str]]:
     """The legend text and the list of gaps left for the researcher."""
     spec = canonical["spec"]
@@ -231,6 +240,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     n = _counts(counts, order, nouns, unit_word)
     if n:
         lines.append(n)
+    lines.extend(_nuclear_stains(canonical))
     lines.extend(_selection_sentence(canonical))
     lines.extend(saturation_lines(canonical.get("selection")))
     groups = drawn.summary
