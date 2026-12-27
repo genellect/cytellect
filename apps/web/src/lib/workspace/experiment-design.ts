@@ -53,6 +53,13 @@ export function fieldMetadata(design:ExperimentDesign):Record<string,DerivedMeta
   return derived;
 }
 
+/** Whether an image's group and run were given by a design (saved with the statistics), not typed in 統計: the run is named by
+ * its label and its group. Once the design places the image nowhere, they are no longer its group and run. */
+export function givenByDesign(metadata:{condition?:string|null;experimental_unit?:string|null;pair?:string|null}|undefined):boolean {
+  const {condition, experimental_unit:unit, pair} = metadata ?? {};
+  return !!condition && !!unit && (pair ? unit === `${pair}${SEPARATOR}${condition}` : unit.endsWith(`${SEPARATOR}${condition}`));
+}
+
 export function readiness(design:ExperimentDesign, registeredFieldIds:string[]):ReadinessIssue[] {
   const registered = new Set(registeredFieldIds), assigned = design.fields ?? {}, runs = design.runs ?? [];
   const issues:ReadinessIssue[] = [];

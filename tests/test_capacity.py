@@ -129,7 +129,7 @@ def test_a_disk_that_fills_while_an_image_is_written_leaves_nothing_of_it(tmp_pa
     assert ADDITIONS[kind](client, wid).status_code == 201
 
 
-def test_what_counts_as_a_full_disk(tmp_path, disk):
+def test_what_counts_as_a_full_disk(tmp_path, disk, monkeypatch):
     _, store, _, _ = started(tmp_path)
     assert not disk_is_full(store)
     for number in (errno.ENOSPC, errno.EDQUOT):
@@ -146,6 +146,9 @@ def test_what_counts_as_a_full_disk(tmp_path, disk):
     assert ended_by_full_disk(store, short) and disk_is_full(store)
     assert all(ended_by_full_disk(store, error) for error in unwritten)
     assert not ended_by_full_disk(store, database_error(sqlite3.SQLITE_BUSY))
+    # On a machine of the Web service nobody can make room by deleting images.
+    monkeypatch.setattr(store.files, "on_disk", False)
+    assert not ended_by_full_disk(store, OSError(errno.ENOSPC, "full"))
     # A place without an end of its own, such as a cloud store, is never full.
     disk.free = None
     assert not disk_is_full(store) and not ended_by_full_disk(store, short)

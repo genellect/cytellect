@@ -90,7 +90,7 @@
 | `MAIL_ENDPOINT` | 中継サービス（手元と CI だけ） | メールの代わりの受け口。`http://127.0.0.1:<番号>/` か `http://localhost:<番号>/` だけを使い、ほかの値は無視する |
 | `HOSTED_API_TOKEN_SHA256` | 中継サービス | API の鍵（`CYTELLECT_PROPOSAL_TOKEN`）の SHA-256。鍵を替える間だけ、カンマで 2 つ書ける。空なら、API からの依頼を断る |
 | `LAB_PROPOSAL_USD_MONTH`、`LAB_HOURLY_REQUESTS` | 中継サービス | 研究室ごとの AI の月の枠（値は別紙）と、1 時間の回数（空なら 240） |
-| `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | 段階 4 から（W17、W29） |
+| `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | `RUN_NOTICES` は段階 4 から（W17）、ほかの 2 つは段階 1 から（W29） |
 
 金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、`CYTELLECT_IDENTITY_KEYS` は W06-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
 
@@ -126,7 +126,7 @@
 
 ### 3.3 移行
 
-- 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（`0017` は取り込みが使い、2026-12-25 に、後の番号を 1 つずつずらした）。
+- 移行は 1 本の系列で、SQLite と PostgreSQL の両方で動かす。番号は、マージの時点で空いている次の番号を使う（`0017` は欠番。取り込みが使う予定だったが、`0018` と `0019` が先に入ったので、`0020` になった）。
 - `main` に入った移行の前に、別の移行を差し込まない。`main` に入った版は、すぐに PC 版として配られる。その番号まで上がった DB では、前に差し込んだ移行は動かず、表がないままになる（手元で確かめた）。`main` に入った順は、`tests/test_row_order.py` の一覧 `RELEASED` が持つ。新しい移行は、その最後に足す。下の表の順と違う順で `main` に入る時は、後から入るほうが、いちばん後の番号を取る（あいだの番号は空いたままでよい）。
 - `local` は、いまのとおり `Store` の起動時に移行する。`cloud` は、公開の手順の中で `cytellect cloud migrate` を 1 回だけ動かし、API の起動時には移行しない。API は `/v1/ready` のたびに版を比べ、DB が古ければ 503 にする。
 - `cytellect cloud migrate` は、その環境の保存の決まり（`CYTELLECT_WORKSPACE_RETENTION_MODE`）も `retention_policy` に記録する。記録済みの決まりと違えば、何も変えずに失敗する。記録と違う決まりの API は、DB に 1 行も書けず、503 `service_read_only` を返す（残すと決めた解析を消さず、別の環境の DB に新しい解析を置かないように）。
@@ -135,20 +135,20 @@
 |---|---|---|
 | `0015_revision_outcome` | K2-1 | `revisions.outcome`（JSON。測った画像、輪郭の記録、失敗の理由）。結果のファイルを読まずに、実行を先へ進めるため |
 | `0016_cloud_base` | K2-2 | `workspaces.bytes` を 64 ビットに（PostgreSQL だけ）。`workspaces` に `lab_id`、`created_by`、`updated`。`fields` に `position`（既存の行は登録した順に埋める）。索引：`jobs(state, created)`、`jobs(revision_id)`、`workspace_analysis_runs(state)`、`workspaces(deleted, expires)`、`workspaces(lab_id)`、`sessions(expires)` |
-| `0017_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`）と `replaced_fields`（読み方を変えて置き換わった視野）。`fields` に `import_id`、`import_key` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
-| `0018_field_storage` | K5-1 | `fields.storage`、`replaced_fields.storage`、`numerical_tables.storage`（JSON。ファイルの名前から置き場所を引く。[§5.1](#51-名前)）、`imports.storage`（JSON。選んだファイルの番号から引く）、`job_attempts.outputs`（JSON。残したファイルの名前と置き場所）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
+| `0018_field_storage` | K5-1 | `fields.storage`、`numerical_tables.storage`（JSON。ファイルの名前から置き場所を引く。[§5.1](#51-名前)）、`job_attempts.outputs`（JSON。残したファイルの名前と置き場所）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
 | `0019_job_queue` | K6-1 | `jobs` に、仕事を作る時に書く `lab_id`、`pool`、`stage`、`images`、`run_created`、`run_field`、`run_step` と、渡す間に書く `dispatches`、`handed`、`started`、`call_id`、`version`、`waiting`（[§6.2](#62-渡す順番と台数)）。表 `usage_ledger`、`service_flags` |
-| `0020_uploads` | W13 | 表 `uploads` |
-| `0021_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
-| `0022_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
-| `0023_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
-| `0024_lab_columns` | K17-1 | 研究室の番号の列（解析の行がある表すべて） |
-| `0025_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
+| `0020_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`、変更を数える `revised`・`listed`・`version`）と `replaced_fields`（置き換わった視野と、それについて決めてあったこと `said`）。どちらも `storage` を持つ（`replaced_fields` は `fields` と同じ。`imports` は、選んだファイルの番号から引く。K5-1）。`fields` に `import_id`、`import_key`、`import_form`、`import_path` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
+| `0021_uploads` | W13 | 表 `uploads` |
+| `0022_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
+| `0023_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
+| `0024_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
+| `0025_lab_columns` | K17-1 | 研究室の番号の列（解析の行がある表すべて） |
+| `0026_row_security` | K17-2 | 行ごとの見える範囲（PostgreSQL だけ）。列を足した版が 7 日動いた後の、別の公開にする |
 | その後 | W17、W19、K18、W26 | 足す列と表は、それぞれの作業に書いた |
 
-中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_lab_invitations`（W11-1）、`0009_run_notices`（W17）、`0010_identities`（W29）、`0011_terms`（W25-2）の順に足す。
+中継サービスの D1 は別の系列で、`0006_web_access`（W05-1）、`0007_web_request_lab`（W05-2）、`0008_identities`（W29）、`0009_lab_invitations`（W11-1）、`0010_run_notices`（W17）、`0011_terms`（W25-2）の順に足す。
 
-版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`import_id`、`import_key`、`made_of`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
+版の条件に入れる画像の写しは、`api/db.py` の `field_snapshot(row)` で作り、いまの 8 つの列だけを入れる。新しい列（`position`、`import_id`、`import_key`、`import_form`、`import_path`、`made_of`、`storage`、`lab_id`）が、版の条件、書き出し、ハッシュ値に入らないようにするため。最初に列を足す作業が、この関数も足す。
 
 新しい列は、値がなくても読めるようにする（`nullable=True` か既定値）。型は、時刻が `Float`（UNIX 秒）、番号が `String`、金額が `Float`（ドル）で、いまの表に合わせる。
 
@@ -177,6 +177,7 @@ class Files(Protocol):
     def work(self, *parts: str) -> Path: ...                     # 公開しない作業場所
     def free(self) -> int | None: ...                            # あと何バイト書けるか。答えられない時は None（cloud）
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
+    def expired(self, result_dir: str) -> bool: ...              # 期限の過ぎた書き出しか。local ではいつも False
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> ContextManager[Draft]: ...   # received は cloud だけ（送られた元画像の名前）
     def publish_run(self, job: Mapping, output: Path) -> str: ...  # result_dir に入れる値
@@ -199,7 +200,9 @@ class Draft:
 - 返したパスを誰かが持っている間、そのファイルは消えない。`cloud` では、使い終わったものから消える。パスを文字列に替えて使う時は、パスも持っておく。
 - `taking` には、その間に使うメモリーの上限をバイトで伝える。前もって分からない時は `None`（`cloud` では 1 つずつ行う）。中では、ファイルを求めない。`local` では何もしない。
 - `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。登録した TIFF の配列（`channel-<id>.npy`、`labels.npy`）は保管せず、元の画像から作り直し、`image_info` のハッシュ値と一致することを確かめる。取り込みの面は、いつも保管する（[§5.1](#51-名前)）。
-- 保管したファイルが記録と違う時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どちらも `cloud` だけで起きる。
+- 保管先が答えない時は `StorageError`（`OSError` の子）。保管したファイルが記録と違う時と、記録にあるのに保管先にない時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どれも `cloud` だけで起き、答えは決まっている（[§8.3](#83-新しいエラーコード)）。
+- `OSError` か `ValueError` をまとめて別の答えに替える所は、その前で、上の 3 つ（`files.STORAGE_FAULTS`）をそのまま通す。「結果がない」「結果が正しくない」「画像が読めない」と、間違って答えないため。
+- `cloud` の `send` は、`.zip` を送らない。ブラウザーが、保管先から直接受け取る（`GET /v1/jobs/{jid}/files/{name}/link`、K5-2）。
 - 書き込みの取引の中で呼ばない（§3.2）。
 
 ## 5. オブジェクト（K5）
@@ -325,7 +328,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
 - `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。API は、その時は新しい台を起こさない。
 - `absent` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
-- `outputs` は、§6.6 の一覧にない名前、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。
+- `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
 - `outcome` は、`revisions.outcome` に入れる。
 - `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
 - 断る時：票の署名か期限が違う 401 `ticket_invalid`、別の試行に替わった 409 `ticket_superseded`。台は、どちらでも何も計算せずに終わる。
@@ -339,7 +342,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ### 6.6 残すファイル
 
 - 後で読むファイルだけを残す。仕事の種類ごとの一覧は K5-2 の表が正本で、`api/cloud/outputs.py` に 1 つだけ置き、台と API の両方が使う。
-- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、展開したままの書き出し（この 2 つは、F6 から PC 版でも残さない）、`channel-<id>.npy`、`request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイル。
+- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、ZIP に入れたファイルの、展開したままの写し（この 2 つは、F6 から PC 版でも残さない）。結果のフォルダーの外にある `request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイルも送らない。
+- 一覧には、残すものと残さないものの両方を書く。どちらにもないファイルを作った仕事は、失敗する（`output_not_allowed`）。新しいファイルが、Web サービスだけで黙って消えないように。
 - 書き出し、論文用のまとめ、まとめてのダウンロードは、いつでも作り直せるので、14 日で期限切れにする。
 
 ### 6.7 GPU の工程
@@ -411,7 +415,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `GET /v1/usage` | W12 | 画面 |
 | `POST /v1/workspaces/imports` | W19 | 画面 |
 | `POST /v1/internal/ai/run` | K18 | Cloud Tasks |
-| `/v1/auth/web/{code,verify,logout,me}`、`{usage}`（W07-2）、`{members}`（W11-1）、`{settings}`（W17）、`{google/start,google/callback,google/unlink}`（W29）、`{terms}`（W25-2） | W05、W09 と、かっこの作業 | 画面（入口が中継サービスへ渡す） |
+| `/v1/auth/web/{logout,me}`、`{google/start,google/callback}`（W29。前の `code` と `verify` はなくなる）、`{usage}`（W07-2）、`{members}`（W11-1）、`{settings}`（W17）、`{terms}`（W25-2） | W05、W09 と、かっこの作業 | 画面（入口が中継サービスへ渡す） |
 | `/v1/admin/labs` | W05-2 | 中継サービスの管理の画面 |
 | `GET /v1/billing/invoices`、`GET /v1/billing/invoices/{id}` | W26 | 画面（代表と管理だけ） |
 | `POST /v1/service/summary`（K20-2）、`POST /v1/service/notices`（W17）、`GET /v1/service/usage`（W26） | かっこの作業 | API（中継サービスの公開の住所で受ける） |
@@ -434,6 +438,8 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 - 依頼の本文の上限は 32 MiB（Cloud Run の上限）。画像は、保管先へ直接送る。
 - 外から来た `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Forwarded-*` は消してから、入口が付け直す。
 - `/v1/*` の応答は `Cache-Control: private` か `no-store` のままにし、共用のキャッシュに置かない。
+- ログインが終わったと言えるのは、中継サービスだけ。API が書類を断った時（401）は、入口が書類を取り直し、本文のない依頼だけを 1 回やり直す。だめなら 503 `busy_try_again`。画面がログインを求めるのは、401 を受けた時だけ。
+- 画面は、自分のタブを開いた人を `X-Cytellect-Account: <人の番号>.<研究室の番号>` で名乗る。身元の書類と違えば、入口が 409 `account_changed` で断る（ほかのタブで、別の人がログインした時）。画面は、すぐ中身を捨てて、いまの人の画面を開き直す。このヘッダーは API へ渡さない。
 
 ### 8.3 失敗のコード
 
@@ -442,6 +448,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | コード | 状態 | 画面の文 |
 |---|---|---|
 | `session_required` | 401 | ログインの期限が切れました。ログインし直してください。 |
+| `account_changed` | 409 | ほかの人がログインしました。画面を開き直してください。 |
 | `workspace_not_found` | 404 | 解析が見つかりません。 |
 | `busy_try_again` | 503 | 混み合っています。少し待ってから、もう一度試してください。 |
 | `analysis_paused` | 503 | 点検のため、新しい解析を止めています。保存した結果は見られます。 |
@@ -466,7 +473,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |
 
-`disk_full` は、ディスクに置く形だけの失敗（[要件](../../requirements.md#limits-that-stay-i07) I07）。`cloud` では `Files.free` が None を返すので起きない。
+`disk_full` は、ディスクに置く形だけの失敗（[要件](../../requirements.md#limits-that-stay-i07) I07）。`cloud` では、台のディスクが足りなくなっても、研究者に消せるものはないので、ふつうの失敗にする（`capacity.py`）。
 
 ログインの失敗（`account_*`）と、メンバー、招待、Google のログインの失敗は、W09-1、W11、W29 に書いた。
 

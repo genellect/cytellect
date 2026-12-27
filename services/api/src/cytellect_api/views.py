@@ -81,7 +81,7 @@ class RevisionView(BaseModel):
 class JobView(BaseModel):
     id: str
     revision_id: str
-    kind: Literal["analysis", "statistics", "table-statistics", "export", "figure-render", "publication-package"]
+    kind: Literal["analysis", "statistics", "table-statistics", "export", "figure-render", "publication-package", "import"]
     state: Literal["queued", "running", "succeeded", "failed", "cancelled"]
     created: float
     error: str | None
@@ -104,3 +104,9 @@ class MasksView(BaseModel):
     nuclei: list[ContourView]
     nucleoli: list[ContourView]
     manual: list[ContourView]
+
+
+class FileLink(BaseModel):
+    """Where a browser takes a ZIP of the Web service: from its storage, at an address that is good for a few minutes."""
+    url: str
+    expires: int = Field(description="When the address ends, in seconds since 1970")

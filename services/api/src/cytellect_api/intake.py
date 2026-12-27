@@ -118,9 +118,10 @@ STALE_INTAKE_SECONDS = 3600
 
 
 def remove_stale_intake(store, now: float | None = None) -> int:
-    """Removes inspection copies a stopped process left behind (a crash or power loss mid-inspection).
+    """Removes inspection copies a stopped process left behind (a crash or power loss mid-inspection), and what the Web
+    service was about to send (`files-*`, cloud/files.py).
 
-    The copy belongs to no workspace, so neither deleting a workspace nor retention would remove it. Called
+    They belong to no workspace, so neither deleting a workspace nor retention would remove them. Called
     when the API starts and by the worker's cleanup; folders in use (younger than an hour) are left.
     """
     root = store.files.work("tmp")
@@ -128,7 +129,7 @@ def remove_stale_intake(store, now: float | None = None) -> int:
         return 0
     limit = (time.time() if now is None else now) - STALE_INTAKE_SECONDS
     removed = 0
-    for folder in root.glob("intake-*"):
+    for folder in (*root.glob("intake-*"), *root.glob("files-*")):
         try:
             if folder.is_dir() and not folder.is_symlink() and folder.stat().st_mtime < limit:
                 shutil.rmtree(folder)

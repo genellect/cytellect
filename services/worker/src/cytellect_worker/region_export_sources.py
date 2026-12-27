@@ -3,6 +3,7 @@ import numpy as np
 from cytellect_analysis.images import sha256
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from cytellect_api.db import revisions
+from cytellect_api.files import STORAGE_FAULTS
 from cytellect_api.storage import read_json
 
 from .compartment_sources import load_compartment_summaries
@@ -13,6 +14,8 @@ def bundle_file(find, output, *parts):
     cannot read, so that is not an error here: such a file is given as a path in the job's own folder where there is none."""
     try:
         return find(*parts)
+    except STORAGE_FAULTS:
+        raise
     except OSError:
         return output / "missing" / parts[-1]
 

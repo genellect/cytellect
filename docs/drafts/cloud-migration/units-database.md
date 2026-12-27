@@ -426,7 +426,7 @@
    - `CYTELLECT_DATABASE_URL` は `postgresql+psycopg://` で始まり、`sslmode` を含むこと。値は `require`、`verify-ca`、`verify-full` のどれか（ほかの値は、暗号化しない接続を許す）。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
    - `CYTELLECT_DEMO` と `CYTELLECT_DESKTOP_OWNER` が真なら断る。`CYTELLECT_WORKSPACE_RETENTION_MODE` は、`production` では `manual`、`staging` では `ttl` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。`staging` の `CYTELLECT_RETENTION_SECONDS` は `2592000`（30 日）でなければ断る。
 3. 起動の時に移行はしない（K2-2 の `Store.open`）。DB が止まっていても、API は起動する。`create_app` の最後で、`settings.runtime == "cloud"` の時だけ `from .cloud.app import install` を呼ぶ。`install(api, settings, store)` がすること。
-   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`。`api.router.routes` から `(method, path)` の一覧 `REMOVED_ROUTES` で除く。一覧の窓口が見つからなければ、起動を止める（名前を変えた窓口が、開いたまま残らないように）。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
+   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`、`POST /v1/workspaces/{wid}/imports`（選んだファイルを置き場所に置けるようになる W19 まで）。`api.router.routes` から `(method, path)` の一覧 `REMOVED_ROUTES` で除く。一覧の窓口が見つからなければ、起動を止める（名前を変えた窓口が、開いたまま残らないように）。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
    - `GET /v1/ready` を足す（ログインなし、`include_in_schema=False`）。
    - 一番外側の ASGI の層で、`X-Request-Id`（受け取った値が UUID の形ならそれ、違えば新しい番号）と `X-Cytellect-Version`（`code_revision`）を応答に付ける。番号は `ContextVar`（`REQUEST_ID`）に置き、記録（W22）が読む。`BaseHTTPMiddleware` は使わない。後から足した層が外側になるので、ほかの層（W06-1、K6-1）は、`install` の中で、この層より前に足す。
    - `security` の、送り元と `X-Cytellect-Request` の確認を、`cloud` の時の `/v1/internal/` で始まる道だけ飛ばす（`local` の答えは変えない）。Cookie を使わず、票か ID トークンで確かめる窓口なので、偽の依頼を送らせる攻撃は成り立たない。
@@ -443,7 +443,7 @@
 
 **試験** 命令は `uv run pytest tests/test_cloud_app.py`。
 
-- `tests/test_cloud_app.py`（SQLite でも動く。`Settings(…, runtime="cloud")` を直接作る）：必須の名前を 1 つずつ抜くか、違う形にすると、`serve` と `cloud migrate` のどちらも、名前だけを出して終わる。外した 4 つの窓口が、`local` にはあり、`cloud` では 404 か 405 になる（名前を変えると失敗する）。`/v1/ready` の 5 つの答えと、DB が答えない時の時間。版と依頼の番号のヘッダーが、断る時と失敗の時の答えにも付く。`/v1/internal/` 以外では、送り元の確認が残る。`CYTELLECT_ENVIRONMENT` を読む場所の一覧。`migrate` と同じ準備をした DB に、2 つの環境の API が、それぞれ書き込める。DB が止まっていても、プロセスが起動する。`local` の窓口が契約の一覧と同じで、足したヘッダーが付かない。
+- `tests/test_cloud_app.py`（SQLite でも動く。`Settings(…, runtime="cloud")` を直接作る）：必須の名前を 1 つずつ抜くか、違う形にすると、`serve` と `cloud migrate` のどちらも、名前だけを出して終わる。外した 5 つの窓口が、`local` にはあり、`cloud` では 404 か 405 になる（名前を変えると失敗する）。`/v1/ready` の 5 つの答えと、DB が答えない時の時間。版と依頼の番号のヘッダーが、断る時と失敗の時の答えにも付く。`/v1/internal/` 以外では、送り元の確認が残る。`CYTELLECT_ENVIRONMENT` を読む場所の一覧。`migrate` と同じ準備をした DB に、2 つの環境の API が、それぞれ書き込める。DB が止まっていても、プロセスが起動する。`local` の窓口が契約の一覧と同じで、足したヘッダーが付かない。
 - `tests/test_postgres.py`（PostgreSQL だけ）：移行の前に起動した API の `/v1/ready` が、`migrate` の後に 200 になり、書き込める（2 つの環境）。記録と設定が違う `migrate` は、何も変えない。記録と違う決まりの API は、どちらの向きでも、書くことも掃除もできない。黙った接続を捨てて、つなぎ直す。
 
 **完了の条件** `cloud` の API が、移行の済んだ PostgreSQL で起動し、`/v1/ready` が 200 になる。`local` の起動の時間と応答が変わらない。
@@ -460,7 +460,7 @@
 
 **いまの動き** `DELETE /v1/workspaces/{wid}`（`app.py:345`）は `deleted` を真にし、作業プロセスの `cleanup` が数秒で消す。「消すまで残す」設定を `localhost` 以外で断る決まり（`config.py:126`）は、クラウドでは K7 が外してある。`touch`（`app.py:196`）は、この設定では何も書かない。
 
-**変えるもの** 移行 `0021_trash`、`api/db.py`、`api/app.py`（`delete_workspace`、`touch`）、新しい `api/cloud/trash.py` と `api/cloud/deletions.py`、`api/cloud/cli.py`。
+**変えるもの** 移行 `0022_trash`、`api/db.py`、`api/app.py`（`delete_workspace`、`touch`）、新しい `api/cloud/trash.py` と `api/cloud/deletions.py`、`api/cloud/cli.py`。
 
 **仕様**
 
@@ -597,7 +597,7 @@
 
 **いまの動き** 画像の数に上限はない（F6）。1 つの解析の容量は、置いた時だけ `CYTELLECT_MAX_UPLOAD_BYTES` で断る（`api/capacity.py` の `check_room`）。研究室の合計は、どこにも数えていない。
 
-**変えるもの** 移行 `0023_lab_limits`、`api/cloud/limits.py`（新しい）、`api/cloud/job_queue.py`、`api/workspace_runs.py`、W13 の受付、`api/cloud/cli.py`。
+**変えるもの** 移行 `0024_lab_limits`、`api/cloud/limits.py`（新しい）、`api/cloud/job_queue.py`、`api/workspace_runs.py`、W13 の受付、`api/cloud/cli.py`。
 
 **仕様**
 
@@ -664,7 +664,7 @@
 
 **いまの動き** 研究室の区切りは、窓口が `workspaces.owner` を比べることだけで守っている（`app.py:177`）。番号の列があるのは `workspaces` と `jobs` だけ。
 
-**変えるもの** 移行 `0024_lab_columns`、`api/db.py`、`api/cloud/postgres.py`、W06 の確認の層、`api/cloud/` の中で全部の研究室を扱う所（`dispatch`、定期処理、台の窓口、夜間の処理）。
+**変えるもの** 移行 `0025_lab_columns`、`api/db.py`、`api/cloud/postgres.py`、W06 の確認の層、`api/cloud/` の中で全部の研究室を扱う所（`dispatch`、定期処理、台の窓口、夜間の処理）。
 
 **仕様**
 
@@ -691,11 +691,11 @@
 
 **目的** DB が、行ごとに研究室の番号を確かめ、違う研究室の行を見せず、書かせない。
 
-**変えるもの** 移行 `0025_row_security`、`api/cloud/app.py`（`/v1/ready`）、`api/cloud/cli.py`（`check` に 3 つの確認を足す）、`tests/test_row_security.py`、手順書（役割の作り方と、制限を外す SQL）。
+**変えるもの** 移行 `0026_row_security`、`api/cloud/app.py`（`/v1/ready`）、`api/cloud/cli.py`（`check` に 3 つの確認を足す）、`tests/test_row_security.py`、手順書（役割の作り方と、制限を外す SQL）。
 
 **仕様**
 
-1. 移行 `0025_row_security`（PostgreSQL だけ。SQLite では何もしない）。`workspaces` を含む 14 の表と、`uploads`、`usage_ledger`、`lab_usage`、`lab_limits`、`purges` に行う。
+1. 移行 `0026_row_security`（PostgreSQL だけ。SQLite では何もしない）。`workspaces` を含む 14 の表と、`uploads`、`usage_ledger`、`lab_usage`、`lab_limits`、`purges` に行う。
 
    ```sql
    ALTER TABLE t ALTER COLUMN lab_id SET NOT NULL;      -- usage_ledger と purges を含む

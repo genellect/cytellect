@@ -25,7 +25,10 @@ def disk_is_full(store, reserve: int = RESERVE_BYTES) -> bool:
 def ended_by_full_disk(store, error: BaseException) -> bool:
     """Whether a write failed because the disk is full: one of a file, or one of the database in the data folder. NumPy reports
     a short write without the system's number, and SQLite one of its own files as an error of reading or writing (or that it
-    cannot be made): then the disk is asked."""
+    cannot be made): then the disk is asked. In the Web service nobody can make room on the disk of a container: there it is a
+    failure like any other."""
+    if not store.files.on_disk:
+        return False
     if isinstance(error, OperationalError):
         code = getattr(error.orig, "sqlite_errorcode", 0) & 0xFF
         return code == sqlite3.SQLITE_FULL or (

@@ -215,7 +215,9 @@ G. 最初の 1 回だけ、手で置く。
       pnpm cf deploy --config wrangler.generated.json                       # オーナーの許可が要る
       pnpm cf secret put IDENTITY_SIGNING_KEY --config wrangler.generated.json < "$W/identity-private.json"
       openssl rand -base64 48 | pnpm cf secret put ADMIN_SIGNING_KEY --config wrangler.generated.json
-      pnpm cf secret put RESEND_API_KEY --config wrangler.generated.json )       # 値は、尋ねられた時に入れる
+      for name in RESEND_API_KEY GOOGLE_LOGIN_CLIENT_ID GOOGLE_LOGIN_CLIENT_SECRET; do
+        pnpm cf secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる。Google の 2 つは W29
+      done )
     scripts/cloud_place.sh front-settings "$COMMIT"
     ( cd services/app-worker
       mkdir -p dist && echo preparing > dist/index.html                      # 仮の画面。次の 21 で替わる
@@ -310,7 +312,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 
 6. 「検証環境を用意する」の C（保管先と鍵）、D、E、F を、本番の名前で行う。ログインの記録の DB（11）は作らず、いまの中継サービスのものを使う。鍵は、1 つも検証環境と共用しない。
 7. AI の鍵を分ける。中継サービスの本番と検証用に、別の鍵を作る（オーナーの許可が要る）。検証用の上限は 0 のままにする。
-8. 中継サービスの本番に、W05 の移行と設定を入れる。`docs/proposal-deployment.md` の手順で、先に 0006 と 0007 を当てる。`wrangler.enabled.json` の `main` を `src/worker.ts` にし、`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN`、`HOSTED_API_TOKEN_SHA256`、`LAB_PROPOSAL_USD_MONTH` を足して、コードを置く。続けて `IDENTITY_SIGNING_KEY` を入れ、配布済みの PC 版でログインできることを確かめる。
+8. 中継サービスの本番に、W05 の移行と設定を入れる。`docs/proposal-deployment.md` の手順で、先に 0006 から 0008 を当てる。`wrangler.enabled.json` の `main` を `src/worker.ts` にし、`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN`、`HOSTED_API_TOKEN_SHA256`、`LAB_PROPOSAL_USD_MONTH` を足して、コードを置く。続けて `IDENTITY_SIGNING_KEY` と、本番用の `GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` を入れ、配布済みの PC 版でログインできることを確かめる。
 9. 「検証環境を用意する」の G の 19、20（入口だけ）、22 を行う。`scripts/cloud_place.sh fetch` には、検証環境で通ったコミットを渡す。`CPU_CONTAINERS` の値は別紙。
 10. 監視を当てる（K20-2 のファイル）。通知の条件には、将来、費用がかかることがあるので、オーナーの許可が要る。宛先のアプリは、[Google Cloud のアプリ](https://docs.cloud.google.com/monitoring/support/notification-options#mobile-app)を入れて、このプロジェクトを選ぶと一覧に出る。
 
@@ -342,7 +344,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 
 ## 3. 住所とメールの設定
 
-**目的** アプリの住所を入口につなぎ、ログインのコードのメールが届くようにする（手順 2-2）。公開サイトを移す時（W27）にも使う。
+**目的** アプリの住所を入口につなぎ、PC 版のログインのコードと、サービスからのメールが届くようにする（手順 2-2）。公開サイトを移す時（W27）にも使う。
 
 **担当** オーナー。
 
@@ -354,7 +356,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 3. メールの差出人を確かめる。中継サービスの本番の `MAIL_FROM` と、Resend の画面の、そのドメインの状態を見る。
 4. 差出人のドメインがまだなら、サブドメインで足す（[説明](https://resend.com/docs/dashboard/domains/introduction)）。画面が示す 3 つの記録（`send` の MX と TXT、`resend._domainkey` の TXT）を、DNS に足す。オーナーの許可が要る。`cytellect.app` 自体の SPF（`-all`）と DMARC（`p=reject`）は変えない。差出人のドメインと署名のドメインが同じサブドメインなので、そのまま通る。
 5. 開封とクリックの記録は切る。
-6. 研究機関のメールは、コードのメールが隔離されることがある。招く前に、その機関のアドレスへ 1 通送って確かめる。
+6. PC 版の利用者には、コードのメールが届くかを確かめる。研究機関では、隔離されることがある。Web サービスのログイン（Google）は、メールを使わない。
 
 **確かめ方**
 - `curl -sSI "$APP_ORIGIN/" | head -n 1` が 200。`python3 scripts/cloud_check.py page --origin "$APP_ORIGIN"` が通る。
@@ -410,7 +412,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 ```
 
 - A. 入口の鍵：`gcloud iam service-accounts keys create "$W/front.json" --iam-account="cytellect-front@$PROJECT.iam.gserviceaccount.com"`、`services/app-worker` で `pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY --name <入口の Worker の名前> < "$W/front.json"`、`page` を確かめる、`gcloud iam service-accounts keys delete <古い番号> --iam-account=…`。
-- B. 身元の書類：「検証環境を用意する」の 14 で新しい組を作る。名前（`--kid`）は、いまの鍵と違うものにする（同じ名前が 2 つあると、API は起動しない）。公開の側を、いまの一覧に足して（`jq -s '{keys: map(.keys[])}' <いまの一覧> "$W/identity-public.json"`）`change cytellect-api CYTELLECT_IDENTITY_KEYS`、`restart`。次に、中継サービスの `IDENTITY_SIGNING_KEY` を替える。10 分待ち（漏れた疑いの時は待たずに）、古い公開の側を消して、もう一度 `change` と `restart`。
+- B. 身元の書類：「検証環境を用意する」の 14 で新しい組を作る。名前（`--kid`）は、いまの鍵と違うものにする（同じ名前が 2 つあると、API は起動しない）。公開の側を、いまの一覧に足して（`jq -s '{keys: map(.keys[])}' <いまの一覧> "$W/identity-public.json"`）`change cytellect-api CYTELLECT_IDENTITY_KEYS`、`restart`。次に、中継サービスの `IDENTITY_SIGNING_KEY` を替える。10 分待ち（漏れた疑いの時は待たずに）、古い公開の側を消して、もう一度 `change` と `restart`。API が書類を断っても（順番を誤った時など）、入口は書類を取り直して 1 回だけ送り直し、だめなら 503 `busy_try_again` を返すので、ログイン中の人がログインの画面へ移ることはない。
 - C. 票：`cloud flag accept_analysis false --reason=key` で新しい解析を止め、動いている解析が終わるのを待つ（最長 15 分。急ぐ時は待たない。動いていた解析は、やり直しになる）。`change cytellect-api CYTELLECT_TICKET_KEY`、`restart`、`cloud flag accept_analysis true --reason=key`。
 - D. DB。API の役割は、新しい名前の役割を `pscale role create` で作り、`change`、`cloud check`（新しい住所と権限を、API に渡る前に確かめる）、`restart`。`page` と、解析の一覧が開くことを確かめてから、古い役割を `pscale role delete` で消す。ジョブの既定の役割は、`pscale role reset-default cytellect main` で新しいパスワードにし、すぐ `change cytellect-jobs CYTELLECT_DATABASE_DIRECT_URL`、`cloud check`。替えた時から古いパスワードは使えないので、公開の途中と、夜間の処理の時間（3 時から 4 時）を避ける。Supabase では、画面でパスワードを替える（その間、つながっている依頼は切れる）。
 - E. 画面か CLI で新しい鍵を作り、`change`（組の鍵は 2 回続けて）、最後に `restart` を 1 回。確かめてから、古い鍵を消す。Modal は `modal workspace service-users create` で新しいサービスユーザーを作り、替えた後に古いほうを `delete`。

@@ -21,11 +21,13 @@ from cytellect_analysis.gfp_gate import (
 )
 from cytellect_analysis.images import (
     REDUCED_SIDES,
+    beside_pixels,
     open_tiff,
     read_pixels,
     render_preview_with_display,
     sha256,
 )
+from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
 from cytellect_analysis.pixel_size import field_pixel_size
 from cytellect_analysis.region_contracts import (
@@ -44,12 +46,13 @@ from cytellect_analysis.region_metadata import region_metadata_child_config
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
 from PIL import Image
-from pydantic import BaseModel, Field, FiniteFloat, ValidationError, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
 from sqlalchemy import select, update
 
 from .acquisition import current_report, file_calibration, read_missing_records
 from .capacity import check_room, ended_by_full_disk, require_disk
 from .db import CommitUnanswered, fields, next_position, uid, workspaces
+from .files import STORAGE_FAULTS
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .region_enqueue import enqueue_region, validate_region_request
@@ -74,6 +77,16 @@ class RegionFieldView(BaseModel):
     image_info: RegionImageInfo
     synthetic: bool
     display_name: str | None = None
+
+    @computed_field(description="How an import read it, in words: one line for each thing that can be seen or changed")  # type: ignore[prop-decorator]
+    @property
+    def reading_lines(self) -> list[str]:
+        return [] if self.image_info.reading is None else reading_lines(self.image_info.reading.model_dump())
+
+    @computed_field(description="What of the reading changes the values, for the axis of a figure of this field")  # type: ignore[prop-decorator]
+    @property
+    def axis_note(self) -> str | None:
+        return None if self.image_info.reading is None else axis_note(self.image_info.reading.model_dump())
 
 
 def is_region(value):
@@ -163,6 +176,20 @@ def drawing(path, shape):
     more for each pixel where its values are not looked up in a table."""
     pixels = math.prod(shape)
     return pixels * (13 if path.stat().st_size < 3 * pixels else 32) + 1024**2
+
+
+def drawing_colours(series):
+    """How many bytes of memory drawing_original() takes at most (tests/test_region_original_preview.py measures it): a file in tiles is
+    there as it was read, unpacked and put together at the same time."""
+    return 4 * math.prod(series.shape) + beside_pixels(series) + 1024**2
+
+
+def drawing_original(series):
+    """The pixels of an RGB original as they are, as (rows, columns, colours), and their PNG."""
+    rgb = np.moveaxis(read_pixels(series), series.axes.index("S"), -1)
+    output = io.BytesIO()
+    Image.fromarray(rgb).save(output, format="PNG")
+    return rgb.shape, output.getvalue()
 
 
 def outlines(store, path):
@@ -311,7 +338,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                    "calibration": spec.calibration or file_calibration(recorded),
                                    "calibration_proposal": recorded, "input_mode": spec.input_mode})
             require_disk(store)
-            draft.publish()
+            storage = draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 # Decode outside the write lock, then recheck within the same
@@ -329,12 +356,12 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                              metadata=spec.metadata.model_dump(mode="json"),
                              image_info=info.model_dump(mode="json"), synthetic=False,
                              client_upload_id=spec.client_upload_id, upload_fingerprint=fingerprint,
-                             display_name=spec.display_name, position=next_position(conn, wid)))
+                             display_name=spec.display_name, position=next_position(conn, wid), storage=storage))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             draft.keep()
             return result
-        except (CommitUnanswered, HTTPException):
+        except (CommitUnanswered, HTTPException, *STORAGE_FAULTS):
             raise
         except RegionReadError as exc:
             raise HTTPException(422, exc.code) from None
@@ -351,7 +378,9 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
 
     @api.get("/v1/region-fields/{fid}/preview", response_class=Response, responses=REGION_PREVIEW_PNG_RESPONSE)
     def preview(fid: str, channel_id: str, who: Owner, low: float = 0, high: float = 100, gain: float = 1,
-                size: Literal["full", "reduced", "small"] = "full"):
+                size: Literal["full", "reduced", "small"] = "full", plane: Literal["measured", "outline"] = "measured"):
+        """A colour of a field. `plane=outline` shows the plane that outlines are detected on (the largest value of a stack);
+        it is the measured one where there is no other."""
         f = field_record(fid, who)
         if not is_region(f):
             raise HTTPException(404, "field_not_found")
@@ -381,21 +410,23 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                         # Premultiplied/unspecified alpha cannot be represented as
                         # unchanged straight-alpha PNG samples without guessing.
                         raise HTTPException(422, "unsupported_original_rgb_alpha")
-                    rgb = np.moveaxis(read_pixels(series), series.axes.index("S"), -1)
-                    output = io.BytesIO()
-                    Image.fromarray(rgb).save(output, format="PNG")
+                    with store.files.taking(drawing_colours(series)):
+                        shape, png = drawing_original(series)
                     original_display = OriginalRgbPreviewMetadata(
                         field_id=fid, requested_channel=channel_id,
                         source_axes="YXS" if series.axes == "YXS" else "SYX", source_shape=series.shape,
-                        rendered_shape=rgb.shape, color_mode="RGBA" if rgb.shape[2] == 4 else "RGB",
-                        alpha_preserved=rgb.shape[2] == 4, source_file_sha256=recorded.sha256,
+                        rendered_shape=shape, color_mode="RGBA" if shape[2] == 4 else "RGB",
+                        alpha_preserved=shape[2] == 4, source_file_sha256=recorded.sha256,
                     )
-                    return Response(output.getvalue(), media_type="image/png", headers={
+                    return Response(png, media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
-        path = store.files.field(f["workspace_id"], fid, f"channel-{channel_id}.npy")
+        shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
+        if not store.files.field_has(f["workspace_id"], fid, f"{shown}-{channel_id}.npy"):
+            raise HTTPException(404, "field_not_found")  # read in another way since, and no result was made with it
+        path = store.files.field(f["workspace_id"], fid, f"{shown}-{channel_id}.npy")
         # Rendered previews are kept. The key holds the plane's identity, the display settings and the renderer's version.
-        key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, channel_id, low, high, gain, path.stat().st_size,
+        key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, *(["outline"] if shown == "outline" else []), channel_id, low, high, gain, path.stat().st_size,
                                          path.stat().st_mtime_ns, *([size] if size != "full" else [])]).encode("ascii")).hexdigest()[:32]
 
         def draw():
