@@ -237,6 +237,7 @@ def test_images_that_an_older_version_registered_come_last(tmp_path):
 # Reads of several rows whose order changes nothing. The function, and for each such read of it, in the order of the source,
 # what becomes of the rows.
 ANY_ORDER = {
+    "db.py execute": ["passes on what it was given (_SqliteConnection)"],
     "analysis_spec.py save_spec": ["a set"],
     "channel_assignments.py save_assignments": ["sets"],
     "db.py _recover_leases": ["each is written by itself"],

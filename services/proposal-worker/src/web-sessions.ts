@@ -56,7 +56,7 @@ const environmentOf = ({ environment }: WebContext) =>
 const clientIp = (client: WebClient) => ipBucket(client.ip || "unknown");
 
 const signedIn = (member: LabMember, environment: string) => answer({
-  state: "allowed", email: member.email, role: member.role, lab: { id: member.lab_id, name: member.lab_name }, environment,
+  state: "allowed", user: member.user_id, email: member.email, role: member.role, lab: { id: member.lab_id, name: member.lab_name }, environment,
 });
 
 /** For a member of a lab that the owner has closed: stopped like a revoked person, not one who asks to be let in. */

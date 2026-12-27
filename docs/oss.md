@@ -210,6 +210,8 @@ wheel を作る道具（auditwheel）は、ライブラリの名前に、元の�
 
 ワークスペースの開始画面は、BBBC007v1 A9 の 1 つの領域を 264 px の絵 3 点で示す（DNA、アクチン、手描きの核の輪郭を塗ったマスク。CC0 1.0。画像は David Sabatini 研究室、輪郭は Chris Gang）。元のファイル、ハッシュ、加工、出典の表示は `apps/web/public/samples/NOTICE.json` にあり、Web のビルド成果物（Windows 版を含む）に同梱する。解析の入力や正解としては使わない。
 
+Web サービスのログインの画面は、下に 4 つの色素の蛍光（395〜770 nm）を示す。GFP と mCherry は、精製した EGFP と mCherry の実測値（Mastop、Bindels、Gadella、Goedhart、2017、[10.5281/zenodo.580169](https://doi.org/10.5281/zenodo.580169)、CC BY 4.0）をならして、4 nm ごとに取り、最大値にそろえて描いた。DAPI と Cy5 は、極大の波長（461 と 670 nm）に合わせて描いた形で、実測ではない。見つけた実測値のうち、使えるライセンスのものは、どちらも励起光を除くフィルターで短い波長の側が切れていた。最初の画面の「できあがりの例」は、公開画像 60 枚（Calistri、Heiser、[10.5281/zenodo.11237850](https://doi.org/10.5281/zenodo.11237850)、CC BY 4.0）の核の数を Cytellect で数えて描いた図。加工とハッシュは `apps/web/public/samples/NOTICE-entry.json` にある。「Google でログイン」のボタンの G の印は Google の商標で、Google の決まり（[Sign in with Google Branding Guidelines](https://developers.google.com/identity/branding-guidelines)）のまま、色と形を変えずに使う。
+
 ## English
 
 Cytellect's own code and our own images, figures, videos and 3D assets are licensed under AGPL-3.0. That license does not replace the licenses of Fiji, Java, plugins, model weights, dependencies or datasets; each component keeps its own license.
@@ -419,3 +421,5 @@ The following COMPASS components were adapted for Cytellect with the copyright o
 | `product.module.css` | `founder/founder.module.css` | Header, navigation and editorial typography adapted to Cytellect |
 
 The workspace's start screen shows three 264 px pictures of one region of BBBC007v1 A9 (DNA, actin and the hand-drawn nuclear outlines filled as a mask; CC0 1.0, David Sabatini laboratory images and Chris Gang outlines). Their source members, hashes, processing and attribution are in `apps/web/public/samples/NOTICE.json`, shipped with the built Web assets (the Windows version included). They are not analysis inputs or ground truth.
+
+The sign-in of the Web service shows the emission of four dyes (395-770 nm). GFP and mCherry are measurements of purified EGFP and mCherry (Mastop, Bindels, Gadella and Goedhart, 2017, [10.5281/zenodo.580169](https://doi.org/10.5281/zenodo.580169), CC BY 4.0), smoothed, taken every 4 nm and scaled to their highest value. DAPI and Cy5 are drawn around their peaks (461 and 670 nm) and are not measurements: in the measured spectra found under a usable license, a filter against the excitation light cuts off the short wavelengths. The finished example on the first screen is a figure of the nuclei that Cytellect counted in 60 public images (Calistri and Heiser, [10.5281/zenodo.11237850](https://doi.org/10.5281/zenodo.11237850), CC BY 4.0). Processing and hashes are in `apps/web/public/samples/NOTICE-entry.json`. The G on the button "Google でログイン" is a trademark of Google, used unchanged in colour and form under Google's [branding guidelines](https://developers.google.com/identity/branding-guidelines).

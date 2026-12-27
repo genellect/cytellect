@@ -577,7 +577,7 @@ def test_worker_records_how_the_size_was_found_and_reuses_the_nuclei(tmp_path, m
     def detector(image, parameters, destination, executable, scratch_root=None, *, detection_max_side=None, in_tiles=False):
         folders.append(destination)
         destination.mkdir(parents=True)
-        (destination / "engine-result.json").write_text("{}")
+        (destination / "nuclear.tif").write_bytes(b"the copy it works on")
         return detected_labels(), {}
     monkeypatch.setattr(regions, "detect_nuclei", detector)
     report = execute(store, settings, config)
@@ -586,9 +586,9 @@ def test_worker_records_how_the_size_was_found_and_reuses_the_nuclei(tmp_path, m
     scale = provenance["fields"]["f1"]["detector"]["detection_scale"]
     assert scale["protocol"] == PROTOCOL and len(scale["looks"]) == len(folders)
     assert scale["diameter_source"] == ("image" if diameter is None else "given")
-    # What a detector leaves lies in the field's folder "engine", as ever; none of it stays once the outlines are saved.
+    # Each detection works in a folder of its own in the field's folder "engine". Once the outlines are saved, none of it stays.
     assert {folder.parent.name for folder in folders} == {"engine"}
-    assert not any(folder.exists() for folder in folders)
+    assert scale["kept"] in range(len(folders)) and not folders[0].parent.exists()
     methods = region_methods(config, report, provenance)
     assert f"Detection scale: {PROTOCOL}." in methods
     assert f"Field f1 detection scale {PROTOCOL}: nucleus diameter used" in methods

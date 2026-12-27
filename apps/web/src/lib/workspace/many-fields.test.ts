@@ -82,7 +82,7 @@ describe("a workspace of 300 fields (I07)", () => {
     server({adopted: true});const runtime = await open();
     runtime.showFields(["f200"]);await settled();
     expect(images()).toEqual(["f000", "f200"]);
-    expect(runtime.currentResult("f200", "nuclei")).toMatchObject({rows: [{region_id: 1}], masks: {regions: [{id: 1}]}});
+    await vi.waitFor(() => expect(runtime.currentResult("f200", "nuclei")).toMatchObject({rows: [{region_id: 1}], masks: {regions: [{id: 1}]}}));
     expect(runtime.currentResult("f200", "nuclei")!.summary).toBeUndefined();
     runtime.showFields(["f000"]);runtime.showFields(["f200"]);await settled();
     expect(asked("/region-result")).toHaveLength(2);expect(images()).toHaveLength(2);
@@ -139,6 +139,54 @@ describe("a workspace of 300 fields (I07)", () => {
     refused = false;runtime.showFields(["f000"]);runtime.showFields(["f020"]);await settled();
     expect(field().previews.c1).toMatch(/^blob:/);expect(field().error).toBeUndefined();expect(inPlaceOfRows()).toBeUndefined();
   });
+  it("reads again what did not come while the session was over, and nothing else", async () => {
+    server({adopted: true});const runtime = await open();await settled();
+    const field = (id: string) => runtime.getSnapshot().data!.fields.find(value => value.id === id)!, answer = api.request.getMockImplementation()!;
+    let over = true;const ended = () => {if (over) throw new Error("session_required");};
+    api.request.mockImplementation(async (path: string, options?: RequestInit) => {ended();return answer(path, options);});
+    api.preview.mockImplementation(async () => {ended();return new Response(new Blob(["png"]), {status: 200});});
+    runtime.showFields(["f020"]);runtime.showCards(["f030"]);await settled();
+    expect(field("f020").error).toContain(RESULTS_FAILED);expect(field("f030").error).toBe(PREVIEW_FAILED);
+    over = false;api.request.mockClear();api.preview.mockClear();runtime.readMissed();await settled();
+    expect([field("f020").error, field("f030").error]).toEqual([undefined, undefined]);
+    expect(field("f020").previews.c1).toMatch(/^blob:/);expect(runtime.currentResult("f020", "nuclei")!.rows).toHaveLength(1);expect(listImage(field("f030"), "c1")).toMatch(/^blob:/);
+    expect(api.request.mock.calls).toHaveLength(1);expect(images().sort()).toEqual(["f020", "f030"]);
+  });
+  describe("opened while a run is under way", () => {
+    /** The answers about the run, each given when the test says so. */
+    async function reopened(state: "running" | "none") {
+      server();const answer = api.request.getMockImplementation()!, held = new Map<string, () => void>();
+      const run = (at: string) => ({id: "run", workspace_id: "w", spec_version: 1, spec_current: true, target: "nuclei", state: at, created: 1, updated: 1, sequence: 1, steps: [{field_id: "f000", target: "nuclei", state: at, revision_id: null, job_id: null, recipe: null, error: null}]});
+      const hold = (name: string) => new Promise<void>(go => held.set(name, go));
+      let cancelled = false;
+      api.request.mockImplementation(async (path: string, options?: RequestInit) => {
+        if (path.includes("/runs/current")) {await hold("current");return state === "none" ? null : run("running");}
+        if (/\/runs\/run(\?|$)/.test(path)) {await hold("run");return run(cancelled ? "cancelled" : "succeeded");}
+        return answer(path, options);
+      });
+      api.post.mockImplementation(async (path: string) => {if (!path.endsWith("/cancel")) throw new Error(path);cancelled = true;return run("running");});
+      const runtime = createWorkspaceRuntime({adapter: createApiAdapter({wait: async () => {}})}), opening = runtime.load("w");
+      await vi.waitFor(() => expect(held.has("current")).toBe(true));
+      const now = () => {const {loading, busy} = runtime.getSnapshot();return {loading, busy};};
+      return {runtime, opening, now, cancelled: () => cancelled, give: (name: string) => {held.get(name)!();held.delete(name);}, asks: (name: string) => vi.waitFor(() => expect(held.has(name)).toBe(true))};
+    }
+    it("is open as soon as that is known, stays busy with the run, and its stop ends it", async () => {
+      const t = await reopened("running");
+      expect(t.now()).toEqual({loading: true, busy: true});
+      t.give("current");await t.asks("run");
+      expect(t.now()).toEqual({loading: false, busy: true});
+      await expect(t.runtime.importFiles([new File(["x"], "a.tif")])).rejects.toThrow("現在の処理が終わるまで");
+      t.runtime.stop();expect(t.cancelled()).toBe(true);
+      t.give("run");await t.opening;
+      expect(t.now()).toEqual({loading: false, busy: false});
+    });
+    it("is open once it is known that there is no run yet", async () => {
+      const t = await reopened("none");
+      expect(t.now()).toEqual({loading: true, busy: true});
+      t.give("current");await t.opening;
+      expect(t.now()).toEqual({loading: false, busy: false});
+    });
+  });
   it("goes on saying that a saved result is lost once the rest of its field is read", async () => {
     server({adopted: true, lost: "f020"});const runtime = await open();await settled();
     const field = () => runtime.getSnapshot().data!.fields.find(value => value.id === "f020")!;
@@ -155,34 +203,42 @@ describe("a workspace of 300 fields (I07)", () => {
     expect(shown.filter(id => !listImage(fields.get(id)!, "c1"))).toEqual([]);expect(fields.get("f000")!.previews.c1).toMatch(/^blob:/);
     expect(runtime.currentResult("f000", "nuclei")!.masks.regions).toHaveLength(1);expect(revoked).not.toHaveBeenCalled();
   });
-  it("shows a field that was opened while the workspace was read again", async () => {
-    server({adopted: true});const runtime = await open();await settled();
-    const answer = api.request.getMockImplementation()!;let go = () => {};const gate = new Promise<void>(resolve => {go = resolve;});
-    api.request.mockImplementation(async (path: string, options?: RequestInit) => {if (path.endsWith("/adopted-results")) await gate;return answer(path, options);});
-    const again = runtime.reload();runtime.showFields(["f200"]);await settled();go();await again;await settled();
-    const field = runtime.getSnapshot().data!.fields.find(value => value.id === "f200")!;
-    expect(field.previews.c1).toMatch(/^blob:/);expect(revoked).not.toHaveBeenCalledWith(field.previews.c1);
-    expect(runtime.currentResult("f200", "nuclei")!.masks.regions).toHaveLength(1);
-  });
+  // Its outlines were corrected meanwhile, in another window. `first`: what ends first, the reading of the workspace or of the image.
+  for (const first of ["workspace", "image"] as const)
+    it(`shows a field that was opened while the workspace was read again, the ${first} first`, async () => {
+      server({adopted: true});const runtime = await open();await settled();
+      const answer = api.request.getMockImplementation()!, go = {workspace: () => {}, image: () => {}};
+      const workspace = new Promise<void>(resolve => {go.workspace = resolve;}), image = new Promise<void>(resolve => {go.image = resolve;});
+      api.request.mockImplementation(async (path: string, options?: RequestInit) => {
+        if (path.endsWith("/adopted-results")) await workspace;
+        const value: unknown = await answer(path, options);return /\/(adopted-results|selection)$/.test(path) ? JSON.parse(JSON.stringify(value).replaceAll("r-f200", "corrected")) : value;
+      });
+      api.preview.mockImplementation(async (path: string) => {if (path.includes("f200")) await image;return new Response(new Blob(["png"]), {status: 200});});
+      const again = runtime.reload();runtime.showFields(["f200"]);await settled();
+      go[first]();await settled();go[first === "image" ? "workspace" : "image"]();await again;await settled();
+      const field = runtime.getSnapshot().data!.fields.find(value => value.id === "f200")!;
+      expect(field.previews.c1).toMatch(/^blob:/);expect(revoked).not.toHaveBeenCalledWith(field.previews.c1);
+      expect(runtime.currentResult("f200", "nuclei")).toMatchObject({revision: "corrected", masks: {regions: [{id: 1}]}});
+    });
   it("does not show a result that was measured under another name of its stain", async () => {
     server({adopted: true, stain: "Hoechst"});const runtime = await open();await settled();
     expect(runtime.currentResult("f000", "nuclei")).toBeUndefined();expect(runtime.currentResult("f200", "nuclei")).toBeUndefined();
     expect(runtime.getSnapshot().data!.fields[200].error).toContain("染色設定が保存結果から変更されています");
   });
-  // `during`: how often the size is changed while the values are being read.
-  for (const during of [0, 1, 2])
-    it(`shows the areas of the last pixel size, which was changed ${during} times while they were read`, async () => {
-      server();const answer = api.request.getMockImplementation()!;let size = 1;const held: Array<() => void> = [];
+  // `during`: how often the size is changed while the values are being read; `fails`: what cannot be read the first time.
+  for (const [during, fails] of [[0, ""], [1, ""], [2, ""], [1, "the image"], [1, "the values"]] as const)
+    it(`shows the areas of the last pixel size, which was changed ${during} times while they were read${fails && `, once without ${fails}`}`, async () => {
+      const adopted = fails === "the values";server({adopted});const answer = api.request.getMockImplementation()!;let size = 1;const held: Array<() => void> = [];
       let saved: unknown = {version: 1, spec: null};
       api.request.mockImplementation(async (path: string, options?: RequestInit) => {
         if (path.endsWith("/analysis-spec")) {if (options?.method === "PUT") saved = {version: 2, spec: (JSON.parse(String(options.body)) as {spec: unknown}).spec};return structuredClone(saved);}
         if (path.endsWith("/calibration")) {size = (JSON.parse(String(options!.body)) as {pixel_size_x_um: number}).pixel_size_x_um;return [];}
         const value = await answer(path, options) as {report?: {field_tables: Record<string, {rows: Array<{area_um2: number | null}>}>}};
-        if (path.includes("/region-result?field_id=f010")) {value.report!.field_tables.f010.rows[0].area_um2 = 3 * size * size;if (held.length < during) await new Promise<void>(resolve => held.push(resolve));}
+        if (path.includes("/region-result?field_id=f010")) {value.report!.field_tables.f010.rows[0].area_um2 = 3 * size * size;if (held.length < during) {await new Promise<void>(resolve => held.push(resolve));if (fails === "the values") throw new Error("private details");}}
         return value;
       });
-      const runtime = await open(), area = () => runtime.candidateResult("f010", "nuclei")!.rows[0]?.area_um2;
-      await runtime.detectNuclei(ids);await settled();runtime.showFields(["f010"]);
+      const runtime = await open(), area = () => (adopted ? runtime.currentResult("f010", "nuclei") : runtime.candidateResult("f010", "nuclei"))!.rows[0]?.area_um2;
+      if (!adopted) await runtime.detectNuclei(ids);await settled();if (fails === "the image") api.preview.mockRejectedValueOnce(new Error("private details"));runtime.showFields(["f010"]);
       if (!during) {await settled();expect(area()).toBe(3);await runtime.setPixelSize(["f010"], 2, 2);}
       for (let reading = 0; reading < during; reading++) {
         await vi.waitFor(() => expect(held).toHaveLength(reading + 1));
@@ -190,7 +246,16 @@ describe("a workspace of 300 fields (I07)", () => {
       }
       await settled();
       expect(area()).toBe(3 * size * size);expect(size).toBe(Math.max(during, 1) + 1);
+      const field = runtime.getSnapshot().data!.fields.find(value => value.id === "f010")!;expect(field.previews.c1).toMatch(/^blob:/);expect(field.error).toBeUndefined();
     });
+  it("does not read a field again whose pixel size was changed after it left the screen", async () => {
+    server({adopted: true});const runtime = await open();await settled();
+    const answer = api.request.getMockImplementation()!;let go = () => {};const gate = new Promise<void>(resolve => {go = resolve;});
+    api.request.mockImplementation(async (path: string, options?: RequestInit) => {if (path.endsWith("/calibration")) return [];if (path.includes("field_id=f010")) await gate;return answer(path, options);});
+    runtime.showFields(["f010"]);runtime.showFields(["f020"]);await runtime.setPixelSize(["f010"], 2, 2);go();await settled();
+    expect(asked("/region-result?field_id=f010")).toHaveLength(1);
+    runtime.showFields(["f010"]);await settled();expect(asked("/region-result?field_id=f010")).toHaveLength(2);
+  });
   it("gives back the images and regions of the fields seen longest ago", async () => {
     server({adopted: true});const runtime = await open();
     for (const id of ids.slice(0, 200)) {runtime.showFields([id]);await settled();}

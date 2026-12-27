@@ -320,12 +320,11 @@ def test_a_nul_character_in_a_reason_holds_nothing_up(tmp_path):
 
 
 def test_the_working_copies_of_a_detector_go_and_its_records_stay(tmp_path):
+    """Also those of the detection that sets the size of the nuclei by itself, which works in a folder of its own."""
     engine = tmp_path / "engine"
-    engine.mkdir()
-    for name in ("nuclear.tif", "nuclei.tif", "request.json", *ENGINE_RECORDS):
+    (engine / "2").mkdir(parents=True)
+    for name in ("nuclear.tif", "nuclei.tif", "request.json", *ENGINE_RECORDS, "2/nuclear.tif", "2/request.json"):
         (engine / name).write_bytes(b"1")
-    (engine / "2").mkdir()  # nuclei: a folder for each detection
-    (engine / "2" / "nuclear.tif").write_bytes(b"1")
     _drop_working_files(engine)
     assert {path.name for path in engine.iterdir()} == ENGINE_RECORDS
     for name in ENGINE_RECORDS:

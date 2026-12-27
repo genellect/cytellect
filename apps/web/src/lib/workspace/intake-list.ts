@@ -62,6 +62,8 @@ const LIMIT = 256 * 1024 * 1024;
 /** How often the list is told of files judged meanwhile. */
 const TOLD_EVERY_MS = 250;
 const storageKey = (workspace: string | null) => `cytellect.intake.v1.${workspace ?? "new"}`;
+/** Forgets the names chosen in this tab for a new workspace that was never made. */
+export function forgetNewIntake() {try {window.sessionStorage.removeItem(storageKey(null));} catch {/* storage is a convenience only */}}
 const hex = (digest: ArrayBuffer) => Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
 
 export function createIntakeList(dependencies: IntakeDependencies) {

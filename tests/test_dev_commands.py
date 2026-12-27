@@ -26,6 +26,7 @@ CI_ONLY = {
     "pnpm audit": "audit",
     "pnpm --filter @cytellect/web exec playwright": "browser tests (docs/ci.md)",
     "pnpm --filter @cytellect/web start": "browser tests (docs/ci.md)",
+    "pnpm --filter @cytellect/web test:cloud": "browser tests (docs/ci.md)",
 }
 
 
