@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections import Counter
+from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, FiniteFloat
@@ -23,6 +24,7 @@ VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
 # Settings written by a camera vary in their last digits (999.99 ms for 1 s): values within 1 % are the same setting.
 SETTING_TOLERANCE = 0.01
 PIXEL_SIZE_TOLERANCE = 0.001
+IMAGED_AREA_TOLERANCE = 0.05
 
 Text = Annotated[str, Field(min_length=1, max_length=80)]
 IsoDate = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
@@ -172,6 +174,38 @@ def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterab
             "recorded_field_ids": sorted(complete) if channels else [], "differences": differences}
 
 
+def completed_records(images: Iterable[str], ways: Sequence[Mapping[str, Hashable]]) -> dict[str, tuple[Hashable, ...]]:
+    """The combination of settings of every image, completed by those of the images that it was taken like. ``ways``: for every setting
+    its value in the images that record it. A setting that a file does not record contradicts nothing: beginning with the
+    fullest and most frequent records, every image joins the first class that it does not contradict, and tells it what else it
+    records. An image that records none of the settings is absent."""
+    recorded = {fid: tuple(way.get(fid) for way in ways) for fid in sorted(set(images))}
+    held = Counter(key for key in recorded.values() if any(value is not None for value in key))
+    classes: list[tuple[Hashable, ...]] = []
+    of: dict[tuple[Hashable, ...], int] = {}
+    for key in sorted(held, key=lambda key: (key.count(None), -held[key], tuple(map(repr, key)))):
+        place = next((place for place, own in enumerate(classes) if all(a is None or b is None or a == b for a, b in zip(key, own, strict=True))), len(classes))
+        of[key] = place
+        classes[place:place + 1] = [key if place == len(classes) else tuple(b if a is None else a for a, b in zip(key, classes[place], strict=True))]
+    return {fid: classes[of[key]] for fid, key in recorded.items() if key in of}
+
+
+def taken_alike(images: Iterable[str], ways: Sequence[Mapping[str, Hashable]]) -> dict[str, int]:
+    """The images in classes that were taken with the same combination of settings, the largest class as 0. Looked at one by one,
+    settings can seem half alike although no two images were taken alike. See ``completed_records``."""
+    records = completed_records(images, ways)
+    sizes = Counter(records.values())
+    order = {key: index for index, key in enumerate(sorted(sizes, key=lambda key: (-sizes[key], tuple(map(repr, key)))))}
+    return {fid: order[key] for fid, key in records.items()}
+
+
+def records_setting(info: Mapping[str, Any], channel_id: str) -> bool:
+    """Whether the file records any setting of the objective or of this channel."""
+    record = record_of(info)
+    channel = (record.get("channels") or {}).get(channel_id) or {}
+    return any(value is not None for value in [*(record.get(name) for name in FIELD_ITEMS), *(channel.get(name) for name in CHANNEL_ITEMS)])
+
+
 def pixel_sizes(infos: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """``same``, ``different``, ``partial`` (some fields have none) or ``absent``, with the sizes in µm."""
     known = {fid: (value["pixel_size_x_um"], value["pixel_size_y_um"]) for fid, info in infos.items()
@@ -180,6 +214,22 @@ def pixel_sizes(infos: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     state: State = ("absent" if not known else "different" if any(len(groups) > 1 for groups in axes)
                     else "partial" if len(known) < len(infos) else "same")
     return {"state": state, "field_count": len(infos), "known_field_ids": sorted(known)}
+
+
+def pixel_size_ways(infos: Mapping[str, Mapping[str, Any]]) -> list[dict[str, int]]:
+    """For each direction, the place of every image among the sizes that differ by more than the tolerance."""
+    known = {fid: value for fid, info in infos.items() if isinstance(value := info.get("calibration"), Mapping)}
+    return [{fid: index for index, (_, members) in enumerate(_groups({fid: value[axis] for fid, value in known.items()}, PIXEL_SIZE_TOLERANCE)) for fid in members}
+            for axis in ("pixel_size_x_um", "pixel_size_y_um")]
+
+
+def imaged_area_way(infos: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
+    """The place of every image among the areas that differ by more than the tolerance: in µm², or in pixels where not
+    every image has a pixel size."""
+    shapes = {fid: math.prod(shape) for fid, info in infos.items() if (shape := info.get("shape"))}
+    known = {fid: size["pixel_size_x_um"] * size["pixel_size_y_um"] for fid, info in infos.items() if isinstance(size := info.get("calibration"), Mapping)}
+    areas = {fid: pixels * known[fid] if known.keys() >= shapes.keys() else float(pixels) for fid, pixels in shapes.items()}
+    return {fid: index for index, (_, members) in enumerate(_groups(areas, IMAGED_AREA_TOLERANCE)) for fid in members}
 
 
 def acquisition_dates(snapshot: Mapping[str, Mapping[str, Any]]) -> dict[str, str | None]:

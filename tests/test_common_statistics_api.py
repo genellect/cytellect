@@ -1,4 +1,5 @@
 """Real pixels, owned jobs, editable figures and versioned statistical replay."""
+import hashlib
 import io
 import json
 import zipfile
@@ -31,25 +32,36 @@ def common_request(association=False):
     }.items() if key not in {"selection", "comparison_family"}}
 
 
-@pytest.mark.parametrize("association", [False, True])
-def test_common_statistics_pixel_job_download_and_replay(tmp_path, association):
+def units_request():
+    """Region comparison 3.0.0: what is compared, and nothing about how."""
+    request = comparison_request()
+    return {"mode": request["mode"], "version": "3.0.0", "selection": request["selection"], "conditions": request["conditions"],
+            "control": request["conditions"][0], "p_from": 2, "plot": {"kind": "superplot", "presentation": {"version": "1.0.0"}}}
+
+
+@pytest.mark.parametrize("version", ["2.0.0", "3.0.0", "association"])
+def test_common_statistics_pixel_job_download_and_replay(tmp_path, version):
+    association = version == "association"
     client, app, settings = authenticated(tmp_path)
     wid, rid, _ = reviewed_units(client, app, settings)
     response = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS,
-                           json=common_request(association))
+                           json=units_request() if version == "3.0.0" else common_request(association))
     assert response.status_code == 202, response.text
     jid = response.json()["job_id"]
     process_one(app.state.store, settings)
     job_response = client.get(f"/v1/jobs/{jid}")
     assert job_response.status_code == 200, job_response.text
     job = job_response.json()
-    assert job["analysis_version"] == ("1.0.0" if association else "2.0.0")
+    assert job["analysis_version"] == ("1.0.0" if association else version)
     assert job["state"] == "succeeded", job
     response = client.get(f"/v1/jobs/{jid}/common-statistics")
     assert response.status_code == 200, response.text
     value = response.json()
     if association:
         assert value["associations"][0]["coefficient"] == pytest.approx(1)
+    elif version == "3.0.0":
+        assert value["region_comparison_version"] == "3.0.0" and value["p_value"]["shown"]
+        assert value["spec"]["test"] == "welch-t" and value["comparisons"][0]["n_a"] == 2
     else:
         assert value["comparisons"][0]["p_holm"] == pytest.approx(1 / 3)
     assert value["figure"]["common_statistics_methods"] == {"kind": "common-statistics", "version": "1.0.0"}
@@ -84,6 +96,41 @@ def test_common_statistics_pixel_job_download_and_replay(tmp_path, association):
     assert client.delete(f"/v1/workspaces/{wid}", headers=HEADERS).status_code == 200
     assert client.get(f"/v1/jobs/{jid}/common-statistics").status_code == 404
     assert client.get(f"/v1/jobs/{jid}/files/figure.pdf").status_code == 404
+
+
+def test_what_the_researcher_left_out_and_corrected_is_saved_said_and_replayed(tmp_path):
+    """An image is left out and an outline is drawn by hand: both are in the result, the legend, Methods and the export, whose
+    replay finds a record that somebody changed."""
+    client, app, settings = authenticated(tmp_path)
+    _, rid, fids = reviewed_units(client, app, settings, (2, 4, 3, 5, 7, 8, 6, 9), left_out=(3,))
+    response = client.post(f"/v1/revisions/{rid}/region-edits", headers=HEADERS,
+                           json={"field_id": fids[5], "region_set_id": "objects", "operation": "add", "polygon": [[8, 8], [11, 8], [11, 11], [8, 11]]})
+    assert response.status_code == 202, response.text
+    rid = response.json()["revision_id"]
+    process_one(app.state.store, settings)
+    assert client.post(f"/v1/revisions/{rid}/review", headers=HEADERS, json={}).status_code == 200
+    jid = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=units_request()).json()["job_id"]
+    process_one(app.state.store, settings)
+    value = client.get(f"/v1/jobs/{jid}/common-statistics").json()
+    assert value["record"] == {"left_out": [{"unit": "culture-3", "images": 1, "kept": 0}], "corrected": 1, "images": 7, "detector": None}
+    assert [row["experimental_units"] for row in value["counts"]] == [3, 4]
+    said = "One experiment (culture-3, 1 image) was left out by the researcher; outlines were corrected by hand in 1 of 7 images."
+    for name in ("methods.md", "figure-caption.md"):
+        assert said in client.get(f"/v1/jobs/{jid}/files/{name}").text, name
+    export = client.post(f"/v1/revisions/{rid}/export?include_raw=true", headers=HEADERS).json()["job_id"]
+    process_one(app.state.store, settings)
+    bundle = tmp_path / "bundle"
+    with zipfile.ZipFile(io.BytesIO(client.get(f"/v1/jobs/{export}/files/analysis.zip").content)) as opened:
+        opened.extractall(bundle)
+    assert replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")["matched_saved_comparisons"]
+    saved = next(bundle.glob("statistics/*/result.json"))
+    assert json.loads(saved.read_text(encoding="utf-8")) == value
+    # The same bundle with a record that says nothing was left out, and with hashes that fit it.
+    saved.write_text(json.dumps({**value, "record": {**value["record"], "left_out": []}}), encoding="utf-8")
+    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+    manifest["files"][saved.relative_to(bundle).as_posix()] = hashlib.sha256(saved.read_bytes()).hexdigest()
+    (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert not replay_region_bundle(bundle, bundle / "raw", tmp_path / "again")["matched_saved_comparisons"]
 
 
 @pytest.mark.parametrize("kind", ["box", "superplot"])
