@@ -10,11 +10,11 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from .experiment_comparison_text import (
     acquisition_sentences,
+    error_bars,
     headline,
     numbers,
     over_units,
     unit_value_words,
-    within_units,
     words,
 )
 from .experiment_comparison_text import left_out as cut_by_edge
@@ -249,8 +249,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     groups = drawn.summary
     if groups and any(g.get("ci_low") is not None for g in groups):
         # Bars that overlap widely beside a small P value are no contradiction where the comparison is one within experiments.
-        between = f"; they also hold the differences between {unit_word}, and the P values do not" if pooled and within_units(canonical) else ""
-        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{between}.")
+        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{error_bars(canonical) if pooled else ''}.")
     lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in drawn.annotations.legend)
     if pooled:
         lines.extend(acquisition_sentences(canonical))

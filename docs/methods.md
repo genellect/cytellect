@@ -1212,12 +1212,15 @@ the two groups by a t test that everybody knows. Why no common spread is used is
   nobody asked whether the control of one cell line equals the drug of another.
 - **Few cells.** No positive cell among 20 is not a precise 0%. Three units that all show it do not spread, and a t test takes them for
   certain. A proportion of positive cells, a number of cells per image and a density are therefore never taken for more precise than
-  chance in counting allows (`counting_error.py`). If the groups had one rate in common (within units one in each; as independent one
-  in all; a third group its own), the binomial or Poisson distribution gives, for the cells that were counted, how far each value lies
-  from this rate on average on the scale of the comparison, and its variance. P is not smaller than that of a difference
-  which exceeds the first by so many of these standard errors (normal distribution; for all groups together chi-squared), and the
-  interval is not narrower on either side. So P < 0.05 and an interval without "no change" still go together. Methods name this
-  rule, and `method_settings.chance_in_counting` says whether it gave the P value.
+  chance in counting allows (`counting_error.py`). The binomial or Poisson distribution gives, for the cells that were counted, how far each value lies
+  from its rate on average on the scale of the comparison, and its variance. This is done twice: as if the groups had one rate in
+  common (within units one in each; as independent one in all), and with the rate of each group (half an event is added, because none
+  found is not known to be none), since the smaller of two different numbers is known less well than the common one. A third
+  group has its own rate. P is not smaller than that of a difference which exceeds the first by so many of these standard errors
+  (normal distribution), the larger P of the two counts, and the interval is not narrower than either on both sides. So P < 0.05 and an
+  interval without "no change" still go together. All groups together have one rate (chi-squared). Methods name this rule; where counting
+  gives the P value, legend and Methods name it in place of the t test, with its own statistic
+  (`method_settings.chance_in_counting`).
 - The researcher can ask for tests of ranks (`method: rank`: Wilcoxon, Mann–Whitney, Kruskal–Wallis, and Friedman over the units that
   hold all groups). With three units within experiments their P value is never below 0.25, with four 0.125; legend and Methods say
   this in place of "did not differ".
@@ -1252,21 +1255,50 @@ and objective for a brightness or a positive nucleus; the size of a pixel for ev
 from the outline of a nucleolus; the area that an image shows for a count per image (within 5%); the number of bits for a brightness.
 Exactly the images behind the difference are judged, each by all of these settings together (`acquisition_record.taken_alike`): looked
 at one by one, two settings can seem alike although no two images were taken alike. A setting that a file does not record
-contradicts nothing. Two groups were taken alike in a unit if the same parts of their images belong to each combination.
+contradicts nothing: two incomplete records match on the settings that both hold.
+
+What counts is whether the difference can come from the settings (`experiment_comparison_images.py`). Two numbers are worked out from
+the images of each unit, every image counting the same: by which factor the mean recorded exposure times of the two groups differ, and
+which part of the images of one group would have to change their other settings (gain, binning, detector, objective, size of a
+pixel) for the same mixture in both, that is half the sum of the differences between the parts of each combination, weighted
+by the light that they gathered where all exposure times are known. Both are averaged over the units with their direction,
+because what goes one way in one unit and the other way in the next makes the values spread, and no difference. A single unit does so
+as well, whatever its factor: one unit, the one that helps most, counts as taken alike. The exposure does not count for ratios of two
+brightnesses of one image, nor for values that were divided by it (`Taken(exposures=None)`).
 
 | The two groups were taken | Result |
 |---|---|
-| alike in every unit, whatever differs from unit to unit, also the number of bits | compared within the units that hold both |
-| differently in one unit, alike in others | compared, and named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`) |
-| differently in two units or more, or in all | not compared: no P value, no size; the difference may come from the settings (`settings_differ`, `pixel_sizes_differ`) |
+| on average alike to 5% of the exposure (as independent 10%) and 15% of the images | compared; a unit that differs by more than 10%, or a quarter of the images, is named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`), below that nothing is said |
+| less alike than this, whichever single unit counts as alike; or a single unit that is less alike | not compared: no P value, no size; the difference may come from the settings (`settings_differ`, `pixel_sizes_differ`) |
 | with different numbers of bits within a unit | not compared (`storage_differs`) |
 | with different numbers of bits in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
 
-As independent, the units are counted that one group has in a combination beyond the part that the other group has in it as well,
-in the group with more units that were not taken like most. Nothing is left out by itself: the researcher can leave out the units
-that differ, and the P value comes back. The limit is one unit whatever their number, because a single unit that stands out widens
-the spread as much as it moves the mean, and two do not:
+Nothing is left out by itself: the researcher can leave out the units that differ, and the P value comes back. A third group joins two
+others only through units that would not be named. How often P < 0.05 comes from the settings alone, and how often no P value is given (10,000
+studies for each line; SD 0.12 of a value, 0.17 of a change; three, four and six experiments):
+
+| Taken | 3 | 4 | 6 | Each group its own: 3 | 4 | 6 |
+|---|---|---|---|---|---|---|
+| alike | 5.3% / 0% | 5.0% / 0% | 4.9% / 0% | 4.1% / 0% | 4.0% / 0% | 4.8% / 0% |
+| exposure 2% longer in two | 5.5% / 0% | 5.0% / 0% | 4.9% / 0% | 4.0% / 0% | 4.0% / 0% | 4.8% / 0% |
+| one image of ten at 120 ms in two | 5.5% / 0% | 5.0% / 0% | 4.9% / 0% | 4.0% / 0% | 4.0% / 0% | 4.8% / 0% |
+| 5 and 5 images against 5 and 6 at two exposures | 5.8% / 0% | 5.7% / 0% | 6.8% / 0% | 4.1% / 0% | 4.1% / 0% | 5.2% / 0% |
+| automatic exposure within 5%, three images | 5.2% / 0% | 5.1% / 0% | 4.8% / 0% | 4.1% / 0% | 4.0% / 0% | 4.8% / 0% |
+| automatic exposure within 20%, three images | 4.6% / 5% | 4.3% / 5% | 4.4% / 4% | 4.0% / 0% | 3.9% / 0% | 4.6% / 0% |
+| one of two gains by chance, four images | 2.6% / 14% | 3.1% / 8% | 2.7% / 8% | 3.1% / 9% | 3.2% / 10% | 3.9% / 8% |
+| exposure 5% longer in all | 6.4% / 0% | 6.8% / 0% | 9.7% / 0% | 4.1% / 0% | 4.2% / 0% | 5.5% / 0% |
+| exposure 10% longer in all | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% | 4.5% / 0% | 5.1% / 0% | 7.2% / 0% |
+| twice the gain in one image of ten in all | 9.5% / 0% | 12.3% / 0% | 20.3% / 0% | 4.5% / 0% | 5.1% / 0% | 7.2% / 0% |
+| twice the gain in three images of twenty in all | 14.2% / 0% | 20.5% / 0% | 37.1% / 0% | 5.2% / 0% | 6.5% / 0% | 9.9% / 0% |
+| twice the gain in one | 0.3% / 0% | 0.8% / 0% | 1.4% / 0% | 2.6% / 0% | 3.4% / 0% | 4.3% / 0% |
+| exposure 20% longer in two | 0.0% / 100% | 8.1% / 0% | 7.8% / 0% | 4.6% / 0% | 4.6% / 0% | 5.2% / 0% |
+| twice the exposure in two | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% |
+
+A limit for each unit (10% or a quarter, in at most one unit) was tried as well. It withheld the P value in 35 to 64% of the studies with
+automatic exposure within 20%, where nothing is wrong, and let small differences that all go one way pass (10% in every unit: P < 0.05
+in up to 20%). Just below the limits the settings alone still raise the rate, to about 9% for an exposure 5% longer in all six units, and
+more for a part of the images with a much higher gain. Why one unit can differ and two cannot, for a factor of 1.5 to 4:
 
 | Units | Rate of P < 0.05 from the settings alone, within units: one / two / three differ | As independent: one / two / three |
 |---|---|---|
@@ -1400,12 +1432,12 @@ times as wide and three experiments: 5.8% for a difference, and for the test of 
 |---|---|---|---|---|
 | 2% and 2% | 400 and 20 | 28.6% / 0.0% | 19.8% / 1.1% | 27.6% / 0.1% |
 | 98% and 98% | 400 and 20 | 27.8% / 0.0% | 19.7% / 1.0% | 27.7% / 0.0% |
-| 1% and 1% | 400 and 10 | 54.3% / 0.1% | 52.4% / 0.0% | 53.5% / 0.1% |
-| 5% and 5% | 100 and 20 | 6.7% / 2.6% | 7.2% / 2.6% | 5.2% / 2.8% |
-| 30% and 30% | 400 and 10 | 5.2% / 0.8% | 4.5% / 1.3% | 4.0% / 1.5% |
-| 2% and 2% | 400 and 400 | 5.3% / 1.6% | 5.1% / 2.6% | 3.5% / 2.5% |
+| 1% and 1% | 400 and 10 | 54.3% / 0.0% | 52.4% / 0.0% | 53.5% / 0.0% |
+| 5% and 5% | 100 and 20 | 6.7% / 2.5% | 7.2% / 2.4% | 5.2% / 2.8% |
+| 30% and 30% | 400 and 10 | 5.2% / 0.5% | 4.5% / 0.8% | 4.0% / 0.8% |
+| 2% and 2% | 400 and 400 | 5.3% / 1.5% | 5.1% / 2.6% | 3.5% / 2.5% |
 | 30% and 30% | 400 and 400 | 4.8% / 2.9% | 4.8% / 4.0% | 3.3% / 3.3% |
-| 2% and 30% | 20 and 20 | 68.1% / 68.0% | 99.8% / 99.8% | 83.2% / 83.1% |
+| 2% and 30% | 20 and 20 | 68.1% / 67.9% | 99.8% / 99.8% | 83.2% / 83.0% |
 | 2% and 30% | 400 and 20 | 80.7% / 80.7% | 100.0% / 100.0% | 79.3% / 79.2% |
 | 2% and 10% | 400 and 50 | 50.9% / 47.5% | 94.3% / 93.7% | 52.0% / 48.4% |
 | 2% and 5% | 400 and 400 | 49.4% / 49.1% | 98.2% / 98.2% | 40.5% / 40.3% |
@@ -1415,18 +1447,33 @@ times as wide and three experiments: 5.8% for a difference, and for the test of 
 |---|---|---|---|
 | 0.3 | 20 and 1 | 18.4% / 0.0% | 18.4% / 0.1% |
 | 1 | 20 and 1 | 8.1% / 0.7% | 5.3% / 1.2% |
-| 3 | 5 and 2 | 4.9% / 0.7% | 2.9% / 1.9% |
+| 3 | 5 and 2 | 4.9% / 0.6% | 2.9% / 1.6% |
 | 100 | 3 and 3 | 5.1% / 4.3% | 3.7% / 3.7% |
 
 (10,000 studies for each line of these two tables and of that about the settings.) In trials over proportions of 1 to 99%, 10 to 400 cells and
 three to six experiments, equal and unequal, the highest rate was 4.8% (through a third group 4.0%, all groups together 2.4%), and
 for 0.1 to 100 cells per image 5.1%; without the rule it was 63%.
 
+| True proportions, cells | Intervals that hold the true difference: t test / one common rate / the rule, three experiments | Six |
+|---|---|---|
+| 2% and 30%, 20 and 400 | 69% / 85% / 94% | 78% / 81% / 90% |
+| 2% and 10%, 20 and 400 | 68% / 99.8% / 99.8% | 78% / 96% / 96% |
+| 5% and 15%, 20 and 400 | 94% / 96% / 96% | 92% / 94% / 97% |
+| 30% and 2%, 20 and 400 | 95% / 99.8% / 99.8% | 95% / 99.9% / 99.9% |
+
+(6,000 studies; within experiments, without differences between days. The rate of each group costs power only where few cells meet a
+small difference: 5% against 15% with 20 and 400 cells is found in 11.5% instead of 14.7% with three experiments, 81% instead of 86% with six;
+30% against 2% as often as before.)
+
 **Real spreads are wider than these.** In the one registered public experiment with four groups in three experiments, the changes from
 the control have standard deviations of 0.14 to 0.4 of the logarithm; the simulations above have 0.17. A difference of 40% is
 then found less often than in 46% of the studies.
 
-**Known limits.** Settings that no file records cannot be judged: groups with other settings are then compared like all others,
+**Known limits.** Chance in counting takes every cell for itself. Positive cells that lie in clumps are known less well than their number
+says: with a true 5% in both groups, 400 and 20 cells, and strong clumping (correlation 0.3 in groups of ten cells), 16 to 19% of the studies
+find a difference (the t test alone 24 to 27%). Nuclei that lie evenly spaced, as in a confluent layer, are known better: with 30
+of them in each experiment and half the spread of chance, 25% fewer are found in 23% of the studies of three experiments instead of 50%;
+with 180 there is no loss. Settings that no file records cannot be judged: groups with other settings are then compared like all others,
 and only groups without a record beside groups that have one are named. Three differences of three groups that rest on different
 units (A − B, B − C, A − C) need not add up; each states its own n.
 

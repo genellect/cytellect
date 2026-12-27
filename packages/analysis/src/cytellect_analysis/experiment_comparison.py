@@ -189,37 +189,42 @@ def _settings(**kwargs) -> dict[str, Any]:
             "selection": "by the shape of the experiment; no pretest and no choice by p value", **kwargs}
 
 
-def _chance(own: Compared) -> tuple[float, float] | None:
-    """What chance in counting alone does to a difference (``counting.difference``), or None where nothing was counted. The two groups
-    have one rate in common: within the experiments one in each; a third group has its own."""
-    units = [*own.first, *own.second, *(unit for side in own.beside or () for unit in side)]
-    if any(unit.counted is None or not unit.counted[1] for unit in units):
-        return None
-    count = {unit: unit.counted for unit in units if unit.counted is not None}
+def _chance(own: Compared) -> list[tuple[float, float]]:
+    """What chance in counting alone does to a difference (``counting.difference``); empty where nothing was counted. Once as if the two
+    groups had one rate in common (within the experiments one in each), and once with the rate of each group: where they differ, the
+    smaller number is known less well than the common one says."""
+    sides = [own.first, own.second, *(own.beside or ())[::-1]]
+    if any(unit.counted is None or not unit.counted[1] for side in sides for unit in side):
+        return []
+    counts = [[unit.counted for unit in side if unit.counted is not None] for side in sides]
+    third = [counting.common([*counts[2], *counts[3]])] * 2 if own.beside else []
     if own.within and not own.beside:
-        rates = [counting.common((count[a], count[b])) for a, b in zip(own.first, own.second, strict=True)]
-        sides = [(own.first, rates), (own.second, rates)]
+        both = [counting.common(pair) for pair in zip(*counts, strict=True)]
+        alike = [both, both]
     else:
-        both = counting.common(count[unit] for unit in (*own.first, *own.second))
-        sides = [(own.first, [both] * len(own.first)), (own.second, [both] * len(own.second))]
-        if own.beside:
-            third = counting.common(count[unit] for side in own.beside for unit in side)
-            sides += [(side, [third] * len(side)) for side in own.beside[::-1]]
-    return counting.difference([((-1) ** place / len(side), rate, count[unit]) for place, (side, rates) in enumerate(sides) for unit, rate in zip(side, rates, strict=True)], own.scale)
+        both = [counting.common([*counts[0], *counts[1]])]
+        alike = [both * len(counts[0]), both * len(counts[1])]
+    apart = [[counting.own_rate(side, share=own.scale == "arcsine")] * len(side) for side in counts[:2]]
+    return [counting.difference([((-1) ** place / len(side), rate, count) for place, (side, some) in enumerate(zip(counts, [*rates, *([rate] * len(side) for rate, side in zip(third, counts[2:], strict=True))], strict=True))
+                                 for count, rate in zip(side, some, strict=True)], own.scale) for rates in (alike, apart)]
 
 
 def _not_below_chance(own: Compared, row: dict[str, Any]) -> dict[str, Any]:
     """The answer of a test with a P value not smaller, and an interval not narrower, than chance in counting the cells allows."""
-    if (chance := _chance(own)) is None:
+    if not (chances := _chance(own)):
         return row
-    estimate, floor = _estimate(own), counting.p_value(_estimate(own), *chance)
-    if row["ci_low"] is not None:
-        half = counting.half_width(*chance)
-        if half > (row["ci_high"] - row["ci_low"]) / 2:
-            row.update(ci_low=kept(estimate - half), ci_high=kept(estimate + half))
-    # Which of the two gave the P value.
-    row["method_settings"]["chance_in_counting"] = "gives the P value" if floor > row["p_value"] else "would give a smaller P value"
-    row["p_value"] = max(row["p_value"], kept(floor))
+    estimate, settings = _estimate(own), row["method_settings"]
+    half = max(counting.half_width(*chance) for chance in chances)
+    if row["ci_low"] is not None and half > (row["ci_high"] - row["ci_low"]) / 2:
+        row.update(ci_low=kept(estimate - half), ci_high=kept(estimate + half))
+    floor, (away, error) = max((counting.p_value(estimate, *chance), chance) for chance in chances)
+    settings["chance_in_counting"] = "gives the P value" if floor > row["p_value"] else "would give a smaller P value"
+    if floor > row["p_value"]:
+        # The row then says what gave its P value: how many standard errors of counting lie between the difference and no difference.
+        beyond = max(abs(estimate) - away, 0.0)
+        settings["p_value_method"] = "normal distribution"
+        row.update(p_value=kept(floor), method="chance in counting the cells", statistic=kept(math.copysign(beyond / error, estimate) if error > 0 else 0.0),
+                   standard_error=kept(error), degrees_of_freedom=None)
     return row
 
 
@@ -320,9 +325,13 @@ def _together(figure: _Figure, least: int) -> tuple[dict[str, Any] | None, str |
         counts = [[unit.counted for unit in own if unit.counted is not None and unit.counted[1]] for own in values.values()]
         if [*map(len, counts)] == [*map(len, numbers)]:
             rates = [counting.common(run) for run in zip(*counts, strict=True)] if within else [counting.common(count for own in counts for count in own)] * max(map(len, counts))
-            floor = counting.p_value_together([(mean(own), [*zip(rates, count, strict=False)]) for own, count in zip(numbers, counts, strict=True)], figure.scale)
+            squares, floor = counting.p_value_together([(mean(own), [*zip(rates, count, strict=False)]) for own, count in zip(numbers, counts, strict=True)], figure.scale)
             found["method_settings"]["chance_in_counting"] = "gives the P value" if floor > found["p_value"] else "would give a smaller P value"
-            found["p_value"] = max(found["p_value"], floor)
+            if floor > found["p_value"]:
+                found.update(p_value=floor, method="chance in counting the cells", statistic=kept(squares))
+                for name in [name for name in found["method_settings"] if name.startswith("degrees_of_freedom")]:
+                    del found["method_settings"][name]
+                found["method_settings"].update(p_value_method="chi-squared distribution", degrees_of_freedom=len(core) - 1)
         found.update(p_value=kept(found["p_value"]), group_sizes=list(map(len, numbers)), conditions=core)
         found["method_settings"]["scale"] = figure.scale
     return found, test, state, [unit for own in values.values() for unit in own]

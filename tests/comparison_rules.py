@@ -4,7 +4,6 @@ Nothing of the product is used: the t tests are those of SciPy, the test of all 
 one that follows from the covariances of orthonormal contrasts. The product adds the same up by hand, so a fault in one does not
 repeat in the other."""
 from collections import Counter
-from fractions import Fraction
 from itertools import combinations, product
 from types import SimpleNamespace
 
@@ -59,11 +58,11 @@ def near_zero(values):
 class Rules:
     """``units``: values with ``group``, ``unit``, ``value`` and ``block`` (the run, or None). ``images``: {(group, unit): images}.
     ``ways``: for every respect the ways in which images can differ, each {image: what it was taken with}. ``raw``: whether the values
-    are brightnesses as the file holds them."""
+    are brightnesses as the file holds them. ``exposures``: {image: exposure time}, where the values grow with it."""
 
-    def __init__(self, units, groups, *, scale, method="automatic", least=3, images=None, ways=None, raw=True):
+    def __init__(self, units, groups, *, scale, method="automatic", least=3, images=None, ways=None, raw=True, exposures=None):
         self.scale, self.method, self.least, self.images, self.ways = scale, method, least, images or {}, ways or {}
-        self.raw = raw
+        self.raw, self.exposures = raw, exposures or {}
         self.of = {group: own for group in groups if (own := [unit for unit in units if unit.group == group])}
         self.zero = {group for group, own in self.of.items() if scale == "log" and near_zero([unit.value for unit in own])}
         held = Counter(unit.block for unit in units if unit.block is not None)
@@ -72,52 +71,102 @@ class Rules:
 
     # ---- How the images were taken ----
 
-    def kinds(self, codes, units):
-        """What the images of every value were taken with, all settings together: {combination: part of its images}, None without any
-        record. A combination of which a file records only some settings is the most frequent full one that it does not contradict."""
-        ways = [way for code in codes for way in self.ways.get(code, ())]
-        taken = {image: tuple(way.get(image) for way in ways) for unit in units for image in self.images.get((unit.group, unit.unit), ())}
-        full = Counter(key for key in taken.values() if None not in key)
-        ranked = sorted(full, key=lambda key: [-full[key], *map(repr, key)])
-        found = []
-        for unit in units:
-            keys = [taken[image] for image in self.images.get((unit.group, unit.unit), ()) if {*taken[image]} - {None}]
-            keys = [next((other for other in ranked if all(value in (None, of) for value, of in zip(key, other, strict=True))), key) for key in keys]
-            found.append({key: Fraction(keys.count(key), len(keys)) for key in keys} or None)
-        return found
+    def pictures(self, units):
+        return [image for unit in units for image in self.images.get((unit.group, unit.unit), ())]
+
+    def varying(self, codes, images):
+        """The settings in which any two of these images differ."""
+        return [way for code in codes for way in self.ways.get(code, ()) if len({way.get(image) for image in images} - {None}) > 1]
 
     def bits(self, own):
         """Whether the files have the same bits in every run, and for brightnesses in all of them."""
         units = [*own.first, *own.second]
         places = [units] if self.raw and not own.within else [[unit for unit in units if unit is one or None is not unit.block == one.block] for one in units]
-        return all(len({key for kind in self.kinds([BITS], place) if kind for key in kind}) < 2 for place in places)
+        return not any(self.varying([BITS], self.pictures(place)) for place in places)
+
+    def complete(self, records):
+        """Records {image: {setting: value}}: images whose records contradict each other in no setting are one class, the fullest and then
+        the most frequent first, and every image knows what its class does."""
+        frozen = {image: tuple(sorted(record.items())) for image, record in records.items() if record}
+        often, known, found = Counter(frozen.values()), [], {}
+        width = 1 + max((place for record in frozen.values() for place, _ in record), default=0)
+        for key in sorted(often, key=lambda key: (-len(key), -often[key], [repr(dict(key).get(place)) for place in range(width)])):
+            fits = [other for other in known if all(other.get(name, value) == value for name, value in key)] or [{}]
+            known += [] if any(own is fits[0] for own in known) else fits
+            found[key] = fits[0]
+            found[key].update(key)
+        return {image: dict(found[key]) for image, key in frozen.items()}
+
+    def read(self, codes, places):
+        """{value: (its mean exposure time, {combination of settings: part of its light})}, records completed in each place, then in all."""
+        times = self.exposures if "settings_differ" in codes else {}
+        ways = self.varying(codes, self.pictures([unit for place in places for unit in place]))
+        records = {}
+        for place in places:
+            records.update(self.complete({image: {index: way[image] for index, way in enumerate(ways) if image in way} for image in self.pictures(place)}))
+        records, found = self.complete(records), {}
+        for place in places:
+            whole = {*self.pictures(place)} <= times.keys()
+            for unit in place:
+                images, light = self.pictures([unit]), Counter()
+                for image in images:
+                    if image in records:
+                        light[tuple(sorted(records[image].items()))] += times[image] if whole else 1
+                found[unit] = np.mean(known) if (known := [times[image] for image in images if image in times]) else None, {kind: own / sum(light.values()) for kind, own in light.items()}
+        return found
+
+    def deviations(self, codes, own):
+        """For every run that holds both: the logarithm of the ratio of the exposure times, and what one group has more of every combination."""
+        pairs = [*zip(own.first, own.second, strict=True)]
+        read, found = self.read(codes, pairs), []
+        kinds = sorted({kind for _, mixture in read.values() for kind in mixture}, key=repr)
+        for a, b in pairs:
+            (one, mine), (two, other) = read[a], read[b]
+            found.append((float(np.log(one / two)) if one and two else 0.0, np.array([mine.get(kind, 0) - other.get(kind, 0) if mine and other else 0 for kind in kinds])))
+        return [a.block for a in own.first], np.array([longer for longer, _ in found]), np.array([more for _, more in found]).reshape(len(pairs), len(kinds))
 
     def apart(self, codes, own):
-        """The runs, of those that hold both, whose two values were not taken with the same settings."""
-        return {a.block for a, b in zip(own.first, own.second, strict=True) if None not in (found := self.kinds(codes, [a, b])) and found[0] != found[1]}
+        """The runs that are named: a tenth longer exposed, or more than a quarter of the images with other settings."""
+        runs, longer, more = self.deviations(codes, own)
+        return {run for run, time, part in zip(runs, longer, np.abs(more).sum(axis=1) / 2, strict=True) if abs(time) > np.log(1.1) + 1e-9 or part > .25 + 1e-9}
 
-    def surplus(self, own):
-        """As independent: how many values of a group were taken in ways in which fewer of the other were, and whether all were. Of the
-        group with more values that were not taken as most of all were."""
-        kinds = [None if kind is None else tuple(sorted(kind.items(), key=repr)) for kind in self.kinds(OTHERS, [*own.first, *own.second])]
-        a, b = ([kind for kind in side if kind is not None] for side in (kinds[:len(own.first)], kinds[len(own.first):]))
-        if not a or not b:
-            return 0, False
-        most, found = max((a + b).count(kind) for kind in a + b), []
-        for usual in {kind for kind in a + b if (a + b).count(kind) == most}:
-            one, two = sorted((a, b), key=lambda own: (Fraction(len(own) - own.count(usual), len(own)), len(own)), reverse=True)
-            found.append(sum(max(Fraction(0), one.count(kind) - Fraction(len(one) * two.count(kind), len(two))) for kind in {*one}))
-        return max(found), not {*a} & {*b}
+    def aside(self, codes, own):
+        """Whether all was taken alike enough on average (0), or is with one run or independent value counted as alike (1), or not (2)."""
+        if own.within:
+            _, longer, more = self.deviations(codes, own)
+            def alike(without):
+                keep = np.arange(len(longer)) != without
+                return abs((longer * keep).mean()) <= np.log(1.05) + 1e-9 and np.abs((more * keep[:, None]).mean(axis=0)).sum() / 2 <= .15 + 1e-9
+            return 0 if alike(-1) else 1 if len(longer) > 1 and any(alike(place) for place in range(len(longer))) else 2
+        read = self.read(codes, [[*own.first, *own.second]])
+        kinds = sorted({kind for _, mixture in read.values() for kind in mixture}, key=repr)
+        rows = [[{unit: np.array([read[unit][0]]) for unit in side if read[unit][0]} for side in (own.first, own.second)],
+                [{unit: np.array([read[unit][1].get(kind, 0) for kind in kinds]) for unit in side if read[unit][1]} for side in (own.first, own.second)]]
+        def alike_all(like=None):
+            found = []
+            for sides in rows:
+                if not all(sides):
+                    found.append(None)
+                    continue
+                means = [np.mean([*side.values()], axis=0) for side in sides]
+                found.append([np.mean([*{**side, **({like: means[1 - index]} if like in side else {})}.values()], axis=0) for index, side in enumerate(sides)])
+            return ((found[0] is None or abs(np.log(found[0][0] / found[0][1]))[0] <= np.log(1.1) + 1e-9) and (found[1] is None or np.abs(found[1][0] - found[1][1]).sum() / 2 <= .15 + 1e-9))
+        return 0 if alike_all() else 1 if min(len(own.first), len(own.second)) > 1 and any(alike_all(one) for one in (*own.first, *own.second)) else 2
 
     def refused(self, own):
-        """Other bits; or other settings in more than one of the runs compared (as independent: of the values), or in all of them."""
+        """Other bits; or images taken so differently that the difference can come from it, whatever single run counts as alike."""
         if not self.bits(own):
             return BITS
-        count, every = (len(runs := self.apart(OTHERS, own)), len(runs) == len(own.first)) if own.within else self.surplus(own)
-        if count <= 1 and not every:
-            return None
-        named = [code for code in OTHERS if (self.apart([code], own) if own.within else len({repr(sorted(kind.items(), key=repr)) for kind in self.kinds([code], [*own.first, *own.second]) if kind}) > 1)]
-        return [*named, *(code for code in OTHERS if self.ways.get(code))][0]
+        codes = [code for code in OTHERS if any(len(set(way.values())) > 1 for way in self.ways.get(code, ())) or code == "settings_differ" and len(set(self.exposures.values())) > 1]
+        return [*(code for code in codes if self.aside([code], own) > 1), codes[0]][0] if codes and self.aside(codes, own) > 1 else None
+
+    def named(self, code, own, refused):
+        """The runs in a sentence about this respect: those far apart, or where many small differences add up all that differ."""
+        for codes in ([code], OTHERS) if refused else ([code],):
+            if found := self.apart(codes, own):
+                return found
+        runs, longer, more = self.deviations(OTHERS, own)
+        return {run for run, time, row in zip(runs, longer, more, strict=True) if abs(time) > 1e-9 or np.abs(row).sum() > 2e-9} if refused else set()
 
     # ---- What is compared with what ----
 
@@ -186,27 +235,31 @@ class Rules:
         return self.counted(own)
 
     def counted(self, own):
-        """P not smaller, and the interval not wider on neither side, than chance in counting the cells gives where the two groups have one
-        rate: within runs one in each, else one in all, and a third group its own."""
-        units = [*own.first, *own.second, *(unit for side in getattr(own, "beside", ()) for unit in side)]
-        if own.p is None or any(getattr(unit, "counted", None) is None for unit in units):
+        """P not smaller, and the interval not narrower on either side, than chance in counting the cells gives: where the two groups have
+        one rate (within runs one in each, else one in all), and where each has its own; a third group always has its own."""
+        beside = getattr(own, "beside", None) or ()
+        if own.p is None or any(getattr(unit, "counted", None) is None for side in (own.first, own.second, *beside) for unit in side):
             return own
-        def rate(some):
-            return sum(unit.counted[0] for unit in some) / sum(unit.counted[1] for unit in some)
-        away, variance = 0.0, 0.0
-        for sign, side, other in ((1, own.first, own.second), (-1, own.second, own.first)):
-            for place, unit in enumerate(side):
-                off, spread = moments(rate([unit, other[place]] if own.within and not own.through else [*own.first, *own.second]), unit.counted[1], own.scale)
-                away, variance = away + sign * off / len(side), variance + spread / len(side) ** 2
-        for sign, side in zip((-1, 1), own.beside, strict=True) if own.through else ():
-            for unit in side:
-                off, spread = moments(rate([*own.beside[0], *own.beside[1]]), unit.counted[1], own.scale)
-                away, variance = away + sign * off / len(side), variance + spread / len(side) ** 2
-        normal = stats.norm(0, variance ** .5 or 1e-300)
-        own.p = max(own.p, float(min(1, 2 * normal.sf(max(0, abs(own.estimate) - abs(away))))))
-        if own.low is not None:
-            half = abs(away) + normal.ppf(.975)
-            own.low, own.high = min(own.low, own.estimate - half), max(own.high, own.estimate + half)
+        def rate(some, more=0.0):
+            return (sum(unit.counted[0] for unit in some) + more) / (sum(unit.counted[1] for unit in some) + 2 * more * (own.scale == "arcsine"))
+        for alike in (True, False):
+            away, variance = 0.0, 0.0
+            for sign, side, other in ((1, own.first, own.second), (-1, own.second, own.first)):
+                for place, unit in enumerate(side):
+                    common = rate(side, .5) if not alike else rate([unit, other[place]]) if own.within and not beside else rate([*own.first, *own.second])
+                    off, spread = moments(common, unit.counted[1], own.scale)
+                    away, variance = away + sign * off / len(side), variance + spread / len(side) ** 2
+            for sign, side in zip((-1, 1), beside, strict=False):
+                for unit in side:
+                    off, spread = moments(rate([*beside[0], *beside[1]]), unit.counted[1], own.scale)
+                    away, variance = away + sign * off / len(side), variance + spread / len(side) ** 2
+            normal = stats.norm(0, variance ** .5 or 1e-300)
+            p = float(min(1, 2 * normal.sf(max(0, abs(own.estimate) - abs(away)))))
+            own.chance = p > own.p or getattr(own, "chance", False)
+            own.p = max(own.p, p)
+            if own.low is not None:
+                half = abs(away) + normal.ppf(.975)
+                own.low, own.high = min(own.low, own.estimate - half), max(own.high, own.estimate + half)
         return own
 
     # ---- All groups, and all differences ----
@@ -222,7 +275,7 @@ class Rules:
         within = pairs[0].within
         if any(own.why or own.through or own.within != within or own.scale != self.scale for own in pairs):
             return nothing
-        units, p, statistic = {group: self.of[group] for group in core}, None, None
+        units, p, statistic, floor = {group: self.of[group] for group in core}, None, None, None
         if within:
             full = set.intersection(*({unit.block for unit in own} - {None} for own in units.values()))
             units = {group: sorted((unit for unit in own if unit.block in full), key=lambda unit: str(unit.block)) for group, own in units.items()}
@@ -234,9 +287,10 @@ class Rules:
             if spread > 1e-9 if self.method == "automatic" else np.ptp(np.concatenate(numbers)) > 1e-9:
                 own = (blocks(numbers) if within else anova_oneway(numbers, use_var="bf")) if self.method == "automatic" else (stats.friedmanchisquare if within else stats.kruskal)(*numbers)
                 p, statistic = float(own.pvalue), float(own.statistic)
-                p = max(p, self.counted_together([*units.values()], numbers, within))
+                floor = self.counted_together([*units.values()], numbers, within)
+                p = max(p, floor)
         given = p is not None and min(map(len, units.values())) >= self.least
-        return SimpleNamespace(groups=core if given else None, core=core, p=p if given else None, statistic=statistic, test=test,
+        return SimpleNamespace(groups=core if given else None, core=core, p=p if given else None, floor=floor, statistic=statistic, test=test,
                                values={unit for own in units.values() for unit in own})
 
     def counted_together(self, groups, numbers, within):

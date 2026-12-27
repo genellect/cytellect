@@ -112,9 +112,9 @@ def test_the_images_of_other_days_never_turn_a_difference_round():
 
 
 def test_every_difference_that_was_taken_differently_in_part_is_named():
-    """In R1 half of the images of A were taken with the other setting, in R2 half of those of B: each of them has a P value against
-    the control, but none against the other. Of A and B it is said only where they are to be compared."""
-    images = [Image(group, f"R{run}", value * (1 + .1 * run) + 5 * index, 400 if index and run == other else 100) for run in (1, 2, 3)
+    """In R1 the gain was higher for A, in R2 lower for B: each of them has a P value against the control, but none against the other,
+    which was dimmer both times. Of A and B it is said only where they are to be compared."""
+    images = [Image(group, f"R{run}", value * (1 + .1 * run) + 5 * index, {1: 400, 2: 50}[run] if run == other else 100) for run in (1, 2, 3)
               for group, value, other in (("DMSO", 200, 0), ("A", 300, 1), ("B", 150, 2)) for index in (0, 1)]
     asked, all_three = compared(images, control="DMSO"), compared(images, contrasts=[["A", "DMSO"], ["B", "DMSO"], ["B", "A"]])
     apart = "Without a P value, because in R1 and R2 not all images of B were taken with the same settings of the microscope as those of A, so that a difference may come from the settings"
@@ -316,7 +316,7 @@ class Raw:
         for (a, b), own in (self.all or {(group, self.groups[0]): self.rules.pair(group, self.groups[0]) for group in self.groups[1:]}).items():
             if own.through:
                 continue
-            runs = frozenset(self.rules.apart([SETTINGS], own)) if own.within else frozenset()
+            runs = frozenset(self.rules.named(SETTINGS, own, own.why == SETTINGS)) if own.within else frozenset()
             days = [self.a_day(pair) for pair in (zip(own.first, own.second, strict=True) if own.within else [[*own.first, *own.second]])]
             if own.why == STORAGE:
                 found[STORAGE].add((a, b, frozenset()))
@@ -324,7 +324,7 @@ class Raw:
                 found[SETTINGS].add((a, b, runs))
             elif runs:
                 found["settings_differ_in_units"].add((a, b, runs))
-            elif not own.within and len({repr(sorted(kind.items())) for kind in self.rules.kinds([SETTINGS], [*own.first, *own.second]) if kind}) > 1:
+            elif not own.within and self.rules.aside([SETTINGS], own):
                 found["settings_differ_in_part"].add((a, b, frozenset()))
             if not any(days):
                 found["days_differ"].add((a, b, frozenset()))

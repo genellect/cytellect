@@ -5,12 +5,12 @@ Nothing is normalised or left out here. What no file records is not known, and i
 """
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+import math
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from .acquisition_record import taken_alike
+from .acquisition_record import completed_records
 
 if TYPE_CHECKING:
     from .experiment_comparison import Compared, Unit
@@ -20,60 +20,46 @@ Way = Mapping[str, Any]
 # The respects that matter, in the order in which one is named.
 STORAGE, SETTINGS, PIXELS = "storage_differs", "settings_differ", "pixel_sizes_differ"
 MATTERS = (STORAGE, SETTINGS, PIXELS)
-# So many of the experiments that are compared can have their groups taken differently: with one a difference of the settings
-# alone gives P < 0.05 in at most 5 of 100 studies, with two in 9, with three in 20 to 33, however many experiments there are.
-OTHERWISE = 1
+# How differently two groups can have been taken before their difference can come from it. Over all experiments together, when one
+# of them counts as taken alike: by how much the mean exposure times differ (as independent values, which spread more), and which part
+# of the images of a group would have to change their other settings for the same mixture. What goes one way in some
+# experiments and the other way in others makes the values spread, and no difference; one experiment alone does so as well.
+EXPOSURE, EXPOSURE_OF_ALL, MIXTURE = .05, .10, .15
+# From here on an experiment is named.
+NAMED_EXPOSURE, NAMED_MIXTURE = .10, .25
 # These are only said. Other days are often those of other experiments, which the values already are.
 DAYS, UNKNOWN = "days_differ", "not_recorded"
 
 
-def shares(images: Iterable[str], way: Way) -> dict[Any, Fraction]:
-    """What part of some images was taken in each way; empty where nothing is recorded. The fractions are exact, so half is
-    half for any number of images in any order."""
-    known = Counter(way[fid] for fid in images if fid in way)
-    return {value: Fraction(count, known.total()) for value, count in known.items()}
+# Deviations are sums of decimals.
+SAME = 1e-9
 
 
-def common(first: Mapping[Any, Fraction], second: Mapping[Any, Fraction]) -> Fraction:
-    """The part of two groups that was taken alike: 1 for all of it, also where nothing is recorded, 0 for none."""
-    return sum((min(share, second.get(value, Fraction())) for value, share in first.items()), Fraction()) if first and second else Fraction(1)
-
-
-Kind = frozenset[tuple[Any, Fraction]]
-
-
-def otherwise(first: Sequence[Kind], second: Sequence[Kind]) -> tuple[Fraction, bool]:
-    """How many values of two groups were taken in ways that the other group does not hold as often, and whether any part of them was
-    taken alike. They are counted in the group that has more values in other ways than the usual one."""
-    if not first or not second:
-        return Fraction(), True
-    held = Counter((*first, *second))
-    parts = [{kind: Fraction(count, len(own)) for kind, count in Counter(own).items()} for own in (first, second)]
-    # Of equally usual ways the one that leaves more.
-    sizes = [max((1 - part.get(usual, Fraction()), len(own)) for part, own in zip(parts, (first, second), strict=True))[1]
-             for usual, count in held.items() if count == max(held.values())]
-    alike = common(*parts)
-    return (1 - alike) * max(sizes), alike > 0
+def _part(more: Mapping[Any, float]) -> float:
+    """Which part of the images would have to change for the same mixture."""
+    return math.fsum(map(abs, more.values())) / 2
 
 
 class Taken:
     """What the files record about the images behind the values."""
 
     def __init__(self, images: Mapping[tuple[str, str], Collection[str]] | None = None, ways: Mapping[str, Sequence[Way]] | None = None,
-                 recorded: Mapping[str, Collection[str]] | None = None, *, raw: bool = True):
+                 recorded: Mapping[str, Collection[str]] | None = None, *, raw: bool = True,
+                 exposures: Mapping[str, float] | None = None):
         """``images``: those of every value, by its group and its name. ``ways``: for every respect the ways in which images can
         differ. ``recorded``: the images whose file records anything in a respect. ``raw``: whether the values are numbers as the
-        file holds them, a brightness, so that those of 8 and of 16 bits have no common unit."""
-        self.images, self.recorded, self.raw = images or {}, recorded or {}, raw
+        file holds them, a brightness, so that those of 8 and of 16 bits have no common unit. ``exposures``: the exposure time of the images
+        whose file records it, where the values grow with it (not among the ``ways``); None where they do not, or were divided by it."""
+        self.images, self.recorded, self.raw, self.exposures = images or {}, recorded or {}, raw, exposures or {}
         # A way in which no two images differ says nothing.
         self.ways = {code: [way for way in own if len(set(way.values())) > 1] for code, own in (ways or {}).items()}
 
-    def _kinds(self, codes: Collection[str], units: Sequence[Unit]) -> list[Kind]:
-        """How every value was taken, in all settings of these respects together: the parts of its images in each class of
-        images taken alike, among those of these values; empty where nothing is recorded."""
-        images = {unit: self.images.get((unit.group, unit.unit), ()) for unit in units}
-        classes = taken_alike((fid for own in images.values() for fid in own), [way for code in codes for way in self.ways.get(code, ())])
-        return [frozenset(shares(images[unit], classes).items()) for unit in units]
+    def _pictures(self, units: Iterable[Unit]) -> list[str]:
+        return [fid for unit in units for fid in self.images.get((unit.group, unit.unit), ())]
+
+    def _ways(self, codes: Collection[str], images: Collection[str]) -> list[Way]:
+        """The settings in which any two of these images differ."""
+        return [way for code in codes for way in self.ways.get(code, ()) if len({way[fid] for fid in images if fid in way}) > 1]
 
     def same_bits(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> bool:
         """Whether all values come from one kind of file in every experiment; as independent values brightnesses in all of them,
@@ -81,30 +67,94 @@ class Taken:
         places = defaultdict[Any, list["Unit"]](list)
         for unit in (*first, *second):
             places[None if self.raw and not within else (unit.block,) if unit.block is not None else (unit.group, unit.unit)].append(unit)
-        return all(len({kind for kinds in self._kinds([STORAGE], own) for kind, _ in kinds}) < 2 for own in places.values())
+        return not any(self._ways([STORAGE], self._pictures(own)) for own in places.values())
+
+    def _read(self, codes: Collection[str], places: Sequence[Sequence[Unit]]) -> dict[Unit, tuple[float | None, dict[Any, float]]]:
+        """For every value of these experiments the mean exposure time of its images, and the part of its images in each combination of
+        the other settings: of the light that they gathered, where all exposure times are known. A record that lacks a setting is
+        completed by the other images of its experiment first."""
+        times, completed = self.exposures if SETTINGS in codes else {}, dict[str, tuple[Any, ...]]()
+        ways = self._ways(codes, self._pictures(unit for own in places for unit in own))
+        for own in places:
+            completed.update(completed_records(self._pictures(own), ways))
+        kinds = completed_records(completed, [{fid: key[place] for fid, key in completed.items() if key[place] is not None} for place in range(len(ways))])
+        found: dict[Unit, tuple[float | None, dict[Any, float]]] = {}
+        for own in places:
+            light = times if all(fid in times for fid in self._pictures(own)) else {}
+            for unit in own:
+                images = self._pictures([unit])
+                known, part = [times[fid] for fid in images if fid in times], defaultdict[Any, list[float]](list)
+                for fid in images:
+                    if fid in kinds:
+                        part[kinds[fid]].append(light.get(fid, 1.0))
+                whole = math.fsum(value for values in part.values() for value in values)
+                found[unit] = (math.fsum(known) / len(known) if known else None, {kind: math.fsum(values) / whole for kind, values in part.items()})
+        return found
+
+    def _by_experiment(self, codes: Collection[str], first: Sequence[Unit], second: Sequence[Unit]) -> list[tuple[str, float, dict[Any, float]]]:
+        """For every experiment that holds both groups: by how much the exposure time of the first is longer (as a logarithm), and how much
+        larger the part of its images in each combination of the other settings. Nothing differs where one of them has no record."""
+        pairs, found = [*zip(first, second, strict=True)], []
+        read = self._read(codes, pairs)
+        for a, b in pairs:
+            (time_a, mixture_a), (time_b, mixture_b) = read[a], read[b]
+            more = {kind: mixture_a.get(kind, 0) - mixture_b.get(kind, 0) for kind in {**mixture_a, **mixture_b}} if mixture_a and mixture_b else {}
+            found.append((str(a.block), math.log(time_a / time_b) if time_a and time_b else 0.0, more))
+        return found
 
     def apart(self, codes: Collection[str], first: Sequence[Unit], second: Sequence[Unit]) -> list[str]:
-        """The experiments, of those that hold both groups, in which these were not taken alike."""
-        return [str(a.block) for a, b in zip(first, second, strict=True) if len({kind for kind in self._kinds(codes, [a, b]) if kind}) > 1]
+        """The experiments, of those that hold both groups, in which these were taken so differently that they are named."""
+        return [name for name, longer, more in self._by_experiment(codes, first, second)
+                if abs(longer) > math.log1p(NAMED_EXPOSURE) + SAME or _part(more) > NAMED_MIXTURE + SAME]
+
+    def otherwise(self, codes: Collection[str], first: Sequence[Unit], second: Sequence[Unit], within: bool) -> int:
+        """Whether two groups were taken alike enough over all their values (0), or are if one experiment, or one independent value,
+        counts as taken alike (1), or not (2)."""
+        if within:
+            runs = self._by_experiment(codes, first, second)
+            def alike(aside: int | None = None) -> bool:
+                left = [(longer, more) for place, (_, longer, more) in enumerate(runs) if place != aside]
+                means = {kind: math.fsum(more.get(kind, 0.0) for _, more in left) / len(runs) for kind in {kind for _, more in left for kind in more}}
+                return abs(math.fsum(longer for longer, _ in left)) / len(runs) <= math.log1p(EXPOSURE) + SAME and _part(means) <= MIXTURE + SAME
+            return 0 if alike() else 1 if len(runs) > 1 and any(map(alike, range(len(runs)))) else 2
+        read = self._read(codes, [[*first, *second]])
+        times = [{unit: time for unit in side if (time := read[unit][0])} for side in (first, second)]
+        mixtures = [{unit: read[unit][1] for unit in side if read[unit][1]} for side in (first, second)]
+        kinds = {kind for side in mixtures for own in side.values() for kind in own}
+
+        def means(rows: Sequence[Mapping[Unit, float]], aside: Unit | None) -> tuple[float, float]:
+            """The means of both groups; a value that is set aside counts with that of the other group."""
+            a, b = (math.fsum(own.values()) / len(own) for own in rows)
+            return (a + (b - rows[0][aside]) / len(rows[0]) if aside is not None and aside in rows[0] else a), (b + (a - rows[1][aside]) / len(rows[1]) if aside is not None and aside in rows[1] else b)
+
+        def similar(aside: Unit | None = None) -> bool:
+            if all(times):
+                a, b = means(times, aside)
+                if abs(math.log(a / b)) > math.log1p(EXPOSURE_OF_ALL) + SAME:
+                    return False
+            pairs = {kind: means([{unit: own.get(kind, 0.0) for unit, own in side.items()} for side in mixtures], aside) for kind in kinds} if all(mixtures) else {}
+            return _part({kind: a - b for kind, (a, b) in pairs.items()}) <= MIXTURE + SAME
+        return 0 if similar() else 1 if min(len(first), len(second)) > 1 and any(map(similar, (*first, *second))) else 2
+
+    def matters(self, code: str) -> bool:
+        """Whether images differ in this respect at all."""
+        return bool(self.ways.get(code)) or code == SETTINGS and len({*self.exposures.values()}) > 1
 
     def why_not(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> str | None:
-        """Why two groups cannot be compared: other numbers of bits, or more than one experiment whose groups were taken
-        differently, or no other. None where they can."""
+        """Why two groups cannot be compared: other numbers of bits, or images taken so differently in more than one experiment that
+        their difference can come from it. None where they can."""
         if self.ways.get(STORAGE) and not self.same_bits(first, second, within):
             return STORAGE
-        both = SETTINGS, PIXELS
-        if not any(map(self.ways.get, both)):
+        codes = [code for code in (SETTINGS, PIXELS) if self.matters(code)]
+        if not codes or self.otherwise(codes, first, second, within) < 2:
             return None
-        if within:
-            count: Fraction | int = len(self.apart(both, first, second))
-            refused = count > OTHERWISE or count == len(first)
-        else:
-            kinds = self._kinds(both, [*first, *second])
-            count, some = otherwise([kind for kind in kinds[:len(first)] if kind], [kind for kind in kinds[len(first):] if kind])
-            refused = count > OTHERWISE or not some
-        # Named is the respect in which they differ, or the first where only the combinations do.
-        return next((code for code in both if self.ways.get(code) and (self.apart([code], first, second) if within else len(set(self._kinds([code], [*first, *second])) - {frozenset()}) > 1)),
-                    next(filter(self.ways.get, both))) if refused else None
+        # Named is the respect in which they differ, or the first where only both together do.
+        return next((code for code in codes if self.otherwise([code], first, second, within) > 1), codes[0])
+
+    def named(self, code: str, first: Sequence[Unit], second: Sequence[Unit], refused: bool) -> list[str]:
+        """The experiments to be named: those that differ much, or all that differ at all where many small differences add up."""
+        codes = [code] if self.apart([code], first, second) or not refused else [SETTINGS, PIXELS]
+        return self.apart(codes, first, second) or [name for name, longer, more in self._by_experiment(codes, first, second) if refused and (abs(longer) > SAME or _part(more) > SAME)]
 
     def days(self, units: Sequence[Unit]) -> bool:
         """Whether two groups have a day in common, or no known one."""
@@ -126,7 +176,7 @@ def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callab
     for code in (*MATTERS, DAYS):
         items: dict[tuple[str, tuple[str, ...], tuple[str, ...]], list[str]] = defaultdict(list)
         against: dict[tuple[str, tuple[str, ...], str], list[str]] = defaultdict(list)
-        for a, b in wanted if taken.ways.get(code) else ():
+        for a, b in wanted if taken.matters(code) else ():
             own = compared(a, b)
             if own.beside:
                 continue  # Each of them stands beside the group that joins them, taken alike.
@@ -135,10 +185,10 @@ def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callab
                 if not any(days):
                     against[code, (), a].append(b)
                 continue
-            some = tuple(sorted(taken.apart([code], own.first, own.second))) if own.within and code != STORAGE else ()
+            some = tuple(sorted(taken.named(code, own.first, own.second, own.why == code))) if own.within and code != STORAGE else ()
             if own.why == code:
                 against[code, some, a].append(b)
-            elif code != STORAGE and (some if own.within else len({kind for kind in taken._kinds([code], [*own.first, *own.second]) if kind}) > 1):
+            elif code != STORAGE and (some if own.within else taken.otherwise([code], own.first, own.second, False)):
                 against[code + ("_in_units" if code == SETTINGS and own.within else "_in_part"), some, a].append(b)
         # Groups that differ in the same way from the same others share a sentence.
         for (name, units, group), others in against.items():

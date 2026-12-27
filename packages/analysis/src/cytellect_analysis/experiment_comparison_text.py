@@ -47,9 +47,12 @@ def words(result: dict[str, Any]) -> tuple[str, str, str]:
     return WORDS[result["spec"]["unit"]]
 
 
-def within_units(result: dict[str, Any]) -> bool:
-    """Whether any P value rests on what changes within the experiments (or animals)."""
-    return any(row["test"] in WITHIN for row in result["comparisons"])
+def error_bars(result: dict[str, Any]) -> str:
+    """What the intervals of the group means hold and the P values of comparisons within the experiments do not: such bars can
+    overlap widely beside a small P value."""
+    rows = [row for row in result["comparisons"] if row["test"] in WITHIN]
+    whose = "" if len(rows) == len(result["comparisons"]) else f" of {_listed(map(_pair, rows))}" if rows else ""
+    return f"; they also hold the differences between {words(result)[1]}, and the P value{'s' if len(rows) > 1 else ''}{whose} do{'' if len(rows) > 1 else 'es'} not" if rows else ""
 
 
 def number_of(count: int, result: dict[str, Any]) -> str:
@@ -213,12 +216,22 @@ def _pale(result: dict[str, Any]) -> list[str]:
 
 # ---- The tests ----
 
+def _by_counting(row: dict[str, Any]) -> bool:
+    """Whether the P value is that of chance in counting the cells, because the test gives a smaller one."""
+    return row["method_settings"].get("chance_in_counting") == "gives the P value"
+
+
+def _named(result: dict[str, Any], row: dict[str, Any], test: str) -> str:
+    """What gave a P value."""
+    return "chance in counting the cells" if _by_counting(row) else TESTS[test].format(units=words(result)[1])
+
+
 def _tests(result: dict[str, Any]) -> list[str]:
     """The names of the tests and the scale; with their differences, where there are several."""
     told: dict[str, list[str]] = defaultdict(list)
     for row in result["comparisons"] or [{**result["omnibus"], "test": result["spec"]["omnibus"], "group_a": "", "group_b": ""}]:
-        told[TESTS[row["test"]].format(units=words(result)[1])
-             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") else f" on {SCALES[row['method_settings']['scale']]}")].append(_pair(row))
+        told[_named(result, row, row["test"])
+             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") and not _by_counting(row) else f" on {SCALES[row['method_settings']['scale']]}")].append(_pair(row))
     return [*told] if len(told) == 1 else [f"{name} ({_listed(own)})" for name, own in told.items()]
 
 
@@ -251,7 +264,7 @@ def _limits(result: dict[str, Any]) -> list[str]:
 def _overall(result: dict[str, Any]) -> list[str]:
     if not (omnibus := result["omnibus"]):
         return []
-    groups, told = omnibus["conditions"], f" ({TESTS[result['spec']['omnibus']].format(units=words(result)[1])})"
+    groups, told = omnibus["conditions"], f" ({_named(result, omnibus, result['spec']['omnibus'])})"
     return [f"{'All groups' if len(groups) == len(result['spec']['conditions']) else _listed(groups)} together: {p_text(omnibus['p_value'])}{told}"]
 
 
@@ -365,7 +378,8 @@ def methods(result: dict[str, Any], sources: list[str]) -> str:
                      + ("; P values were adjusted for the number of comparisons (Holm), confidence intervals were not." if len(rows) > 1 else "."))
         if rows and omnibus:
             groups = "All groups" if len(omnibus["conditions"]) == len(spec["conditions"]) else _listed(omnibus["conditions"])
-            paper.append(f"{groups} together were compared by the {TESTS[spec['omnibus']].format(units=words(result)[1])}.")
+            paper.append(f"{groups} together were compared by the {TESTS[spec['omnibus']].format(units=words(result)[1])}"
+                         + (", and the P value is that of chance in counting the cells, which is larger." if _by_counting(omnibus) else "."))
         if any("chance_in_counting" in row["method_settings"] for row in (*rows, omnibus or rows[0])):
             paper.append("No P value is smaller, and no confidence interval narrower, than chance in counting so many cells allows.")
         paper += [f"{sentence}." for sentence in _limits(result)]

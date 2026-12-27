@@ -19,6 +19,7 @@ from multiprocessing import Pool
 
 import numpy as np
 from cytellect_analysis.experiment_comparison import Unit, compare_units
+from cytellect_analysis.experiment_comparison_images import SETTINGS, Taken
 from scipy import stats
 
 DAY, CELL, NOISE = .3, .12, 2.0
@@ -74,6 +75,41 @@ def longer(factor, others, runs, own, rng):
     """Two groups without a difference, of which one was exposed ``factor`` times as long in ``others`` of the experiments."""
     return [replace(unit, value=unit.value * factor) if unit.group == "g1" and int(unit.unit.split()[1]) < others else unit
             for unit in drawn(Design((100, 100), runs, own=own), rng)]
+
+
+# How the ten images of an experiment of group 0 or 1 were taken: exposure times, and whether each has twice the gain.
+TAKEN = {
+    "alike": lambda rng, group, run: ([100] * 10, [0] * 10),
+    "exposure 2% longer in two": lambda rng, group, run: ([102 if group and run < 2 else 100] * 10, [0] * 10),
+    "one image of ten at 120 ms in two": lambda rng, group, run: ([120 if group and run < 2 else 100, *[100] * 9], [0] * 10),
+    "5 and 5 images against 5 and 6 at two exposures": lambda rng, group, run: ([100] * 5 + [200] * (5 + group), [0] * (10 + group)),
+    "automatic exposure within 5%, three images": lambda rng, group, run: ([*rng.uniform(95, 105, 3)], [0] * 3),
+    "automatic exposure within 20%, three images": lambda rng, group, run: ([*rng.uniform(80, 120, 3)], [0] * 3),
+    "one of two gains by chance, four images": lambda rng, group, run: ([100] * 4, [*rng.integers(0, 2, 4)]),
+    "exposure 5% longer in all": lambda rng, group, run: ([105 if group else 100] * 10, [0] * 10),
+    "exposure 10% longer in all": lambda rng, group, run: ([110 if group else 100] * 10, [0] * 10),
+    "twice the gain in one image of ten in all": lambda rng, group, run: ([100] * 10, [group, *[0] * 9]),
+    "twice the gain in three images of twenty in all": lambda rng, group, run: ([100] * 20, [group] * 3 + [0] * 17),
+    "twice the gain in one": lambda rng, group, run: ([100] * 10, [int(group and run < 1)] * 10),
+    "exposure 20% longer in two": lambda rng, group, run: ([120 if group and run < 2 else 100] * 10, [0] * 10),
+    "twice the exposure in two": lambda rng, group, run: ([200 if group and run < 2 else 100] * 10, [0] * 10)}
+
+
+def settings_alone(name, runs, own, seeds):
+    """How many studies find a difference, and how many are given no P value, where only the settings differ."""
+    found = np.zeros(2, int)
+    for seed in range(*seeds):
+        rng = np.random.default_rng([415, seed])
+        units, images, exposures, gains = [], {}, {}, {}
+        for unit in drawn(Design((100, 100), runs, own=own), rng):
+            times, high = TAKEN[name](rng, int(unit.group[1]), int(unit.unit.split()[1]))
+            images[unit.group, unit.unit] = [f"{unit.unit} {index}" for index in range(len(times))]
+            exposures.update(zip(images[unit.group, unit.unit], map(float, times), strict=True))
+            gains.update(zip(images[unit.group, unit.unit], high, strict=True))
+            units.append(replace(unit, value=unit.value * float(np.mean(np.array(times) * (1 + np.array(high)))) / 100))
+        rows = compare_units(units, ["g0", "g1"], contrasts=[("g1", "g0")], scale="log", taken=Taken(images, {SETTINGS: [gains]}, exposures=exposures))["comparisons"]
+        found += [bool(rows) and rows[0]["p_value"] < .05, not rows]
+    return found
 
 
 def answers(draw, scale, contrasts, seeds):
@@ -233,6 +269,15 @@ def exposed(study):
         line(str(runs), *(max(study(partial(longer, factor, others, runs, own))[0] for factor in (1.5, 2, 3, 4)) for own in (False, True) for others in (1, 2, 3)))
 
 
+def limits(study):
+    """Which settings are taken for alike enough: the rate of P < 0.05 without any other difference / the part without a P value."""
+    table("No difference but that of the settings: P < 0.05 / no P value given", ["Taken in the experiments", "3", "4", "6", "Each group its own: 3", "4", "6"])
+    for name in TAKEN:
+        edges = np.linspace(0, study.count, 8 * study.processes + 1).astype(int)
+        cells = [100 * sum(study.pool.map(partial(settings_alone, name, runs, own), list(zip(edges, edges[1:], strict=False)))) / study.count for own in (False, True) for runs in (3, 4, 6)]
+        line(name, *(f"{rate:.1f}% / {none:.0f}%" for rate, none in cells))
+
+
 def together(study):
     """Every group against the control, and all groups together."""
     table("No difference anywhere, every group against the control: any found after the adjustment (Holm), and all groups together", [
@@ -255,7 +300,7 @@ def main():
     with Pool(options.processes, initializer=setattr, initargs=(gc, "collect", no_collection)) as pool:
         study = Studies(options.studies, pool, options.processes)
         print(f"{options.studies:,} studies for each line; a rate of 5% is known to within {196 * math.sqrt(.05 * .95 / options.studies):.1f} points.")
-        for part in (ways, spreads, unequal, far, incomplete, shares, few, exposed, together):
+        for part in (ways, spreads, unequal, far, incomplete, shares, few, exposed, limits, together):
             part(study)
 
 

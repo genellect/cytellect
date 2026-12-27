@@ -24,6 +24,11 @@ def common(counts: Iterable[Count]) -> float:
     return math.fsum(events for events, _ in counts) / math.fsum(whole for _, whole in counts)
 
 
+def own_rate(counts: Sequence[Count], *, share: bool) -> float:
+    """The rate of one group for its own error, with half an event more, because nothing found is not known to be nothing."""
+    return (math.fsum(events for events, _ in counts) + .5) / (math.fsum(whole for _, whole in counts) + share)
+
+
 @lru_cache(maxsize=65536)
 def by_chance(rate: float, whole: float, scale: str) -> tuple[float, float]:
     """How far a value counted over ``whole`` lies from ``rate`` on average, and its variance, on the scale of the comparison:
@@ -66,10 +71,11 @@ def half_width(away: float, error: float) -> float:
     return away + float(stats.norm.ppf(.975)) * error
 
 
-def p_value_together(groups: Sequence[tuple[float, Sequence[tuple[float, Count]]]], scale: str) -> float:
-    """The same for several groups at once, each (its mean, the rate and the count of all its values)."""
+def p_value_together(groups: Sequence[tuple[float, Sequence[tuple[float, Count]]]], scale: str) -> tuple[float, float]:
+    """The same for several groups at once, each (its mean, the rate and the count of all its values): chi-squared and the P value."""
     found = [(mean, *difference([(1 / len(values), rate, count) for rate, count in values], scale)) for mean, values in groups]
     if any(error <= 0 for *_, error in found):
-        return 1.0
+        return 0.0, 1.0
     middle = math.fsum(mean / error ** 2 for mean, _, error in found) / math.fsum(1 / error ** 2 for *_, error in found)
-    return float(stats.chi2.sf(math.fsum((max(abs(mean - middle) - away, 0) / error) ** 2 for mean, away, error in found), len(found) - 1))
+    squares = math.fsum((max(abs(mean - middle) - away, 0) / error) ** 2 for mean, away, error in found)
+    return squares, float(stats.chi2.sf(squares, len(found) - 1))

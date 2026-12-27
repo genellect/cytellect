@@ -20,6 +20,7 @@ from .acquisition_record import (
     imaged_area_way,
     pixel_size_ways,
     pixel_sizes,
+    record_of,
     records_setting,
 )
 from .common_statistics_contracts import ComparisonRecord, RegionComparisonRequestV3, RegionComparisonResultV3
@@ -62,6 +63,8 @@ UNIT_WORDS = {"run": "independent experiment", "animal": "animal"}
 UNNAMED = "not named"
 # Numbers as the file holds them: those of 8 and of 16 bits have no common unit.
 BRIGHTNESS = frozenset({"mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected"})
+# Ratios of two brightnesses of one image, in which the exposure time cancels out.
+WITHOUT_EXPOSURE = frozenset({LOG2, "cv_corrected"})
 # The scale on which the values of a measure spread alike at every level, by what kind of number it is.
 SCALE = {"ratio": "log", "difference": "log", "fraction": "arcsine", "log2": "plain"}
 # How a difference that was not tested because of how its images were taken stands in the acquisition record.
@@ -184,11 +187,14 @@ def _taken(sources, snapshot, selected, request) -> tuple[dict[str, Any], Taken]
         "pixel_sizes": pixel_sizes(infos), "differences": [], "note": "Settings read from the image files; no intensity normalization or batch adjustment."}
     ways: dict[str, list[Mapping[str, Any]]] = {}
     recorded: dict[str, set[str]] = {}
+    exposures: dict[str, float] = {}
     if channel is not None and (positivity is not None or not reads_no_stain(metric)):
         ways[STORAGE] = [{field["field_id"]: next((item["dtype"] for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel), "")
                           for field in sources if field["field_id"] in infos}]
         record["settings"] = compare_settings(infos, [channel])
-        ways[SETTINGS] = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"]]
+        ways[SETTINGS] = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"] if item["item"] != "exposure_ms"]
+        if metric not in WITHOUT_EXPOSURE:
+            exposures = {fid: value for fid, info in infos.items() if (value := ((record_of(info).get("channels") or {}).get(channel) or {}).get("exposure_ms"))}
         ways[DAYS] = [{fid: date for fid, date in dates.items() if date}]
         recorded[SETTINGS] = {fid for fid, info in infos.items() if records_setting(info, channel)}
     if metric in PER_IMAGE:
@@ -196,7 +202,7 @@ def _taken(sources, snapshot, selected, request) -> tuple[dict[str, Any], Taken]
     elif samples_space(metric) or metric in IN_PIXELS:
         ways[PIXELS] = [*pixel_size_ways(infos)]
         recorded[PIXELS] = set(record["pixel_sizes"]["known_field_ids"])
-    return record, Taken(images, ways, recorded, raw=metric in BRIGHTNESS)
+    return record, Taken(images, ways, recorded, raw=metric in BRIGHTNESS, exposures=exposures)
 
 
 def _how_taken(record, found) -> list[dict[str, Any]]:
