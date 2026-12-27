@@ -3213,8 +3213,13 @@ export interface components {
         ComparisonRecord: {
             /** Left Out */
             left_out: components["schemas"]["LeftOutUnit"][];
+            /**
+             * Left Out Complete
+             * @default false
+             */
+            left_out_complete: boolean;
             /** Corrected */
-            corrected: number;
+            corrected: number | null;
             /** Images */
             images: number;
             detector: components["schemas"]["NucleusDetector"] | null;
@@ -4854,11 +4859,14 @@ export interface components {
         };
         /**
          * LeftOutUnit
-         * @description An experiment (or animal) of which the researcher left images out, and how many of its images are compared.
+         * @description An experiment (or animal) of which the researcher left images out, and how many of its images are compared. ``unit`` None:
+         *     images whose experiment is not known, of a group; both None: what they belong to is not known either.
          */
         LeftOutUnit: {
             /** Unit */
-            unit: string;
+            unit: string | null;
+            /** Condition */
+            condition?: string | null;
             /** Images */
             images: number;
             /** Kept */
@@ -4990,6 +4998,8 @@ export interface components {
             experiment: components["schemas"]["ExperimentLayout"];
             /** Images */
             images: components["schemas"]["LiveImage"][];
+            /** Left Out */
+            left_out?: string[] | null;
             /** Measures */
             measures: components["schemas"]["LiveMeasure"][];
             /** Contrasts */

@@ -4,7 +4,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
-from cytellect_analysis.experiment_comparison_text import acquisition_sentences
+from cytellect_analysis.experiment_comparison_text import acquisition_sentences, methods
 from cytellect_analysis.experiment_comparison_text import test_annotations as annotations
 from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
 from cytellect_api.db import fields, jobs, revisions
@@ -124,6 +124,113 @@ def test_random_experiments_have_the_same_answer_at_once_and_saved(tmp_path_fact
         assert answer["spec"] == saved["spec"]
         seen.update([*(row["test"] for row in saved["comparisons"]), *(note["code"] for note in answer["notes"]), *(["on average"] if any("On average" in own for own in answer["legend"]) else [])])
     assert {"paired-t", "settings_differ", "on average"} <= seen.keys(), seen
+
+
+def told(design, fids, away, corrected, shown):
+    """What the legend says about the images left out, counted here from the design alone; empty where none was."""
+    number, animal = ["no", "one", "two", "three", "four", "five"], design["unit"] == "animal"
+    grouped = any(own["group_id"] for own in design["fields"].values())
+    label = {own["id"]: own["label"] for own in design["units"]}
+    placed = {fid: (own["group_id"], label.get(own["unit_id"])) for fid in fids if (own := design["fields"].get(fid, {"group_id": None, "unit_id": None})) and (own["group_id"] or not grouped)}
+    kept = {unit for fid, (_, unit) in placed.items() if fid not in away}
+    units, groups = Counter(placed[fid][1] for fid in away if fid in placed and placed[fid][1]), Counter(placed[fid][0] for fid in away if fid in placed and placed[fid][0] and not placed[fid][1])
+    whole, part = sorted(set(units) - kept), sorted(set(units) & kept)
+    parts, named = [], lambda names: ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else names[0]
+    def left(count, words):
+        parts.append(f"{number[count]} {words} {'was' if count == 1 else 'were'} left out by the researcher")
+    if whole:
+        left(len(whole), ("animal" if animal else "experiment") + ("" if len(whole) == 1 else "s") + " (" + "; ".join(f"{unit}, {units[unit]} image{'' if units[unit] == 1 else 's'}" for unit in whole) + ")")
+    for own, names in ((units, part), (groups, sorted(groups))):
+        if names:
+            count = sum(own[name] for name in names)
+            left(count, f"image{'' if count == 1 else 's'} of {named(names)}")
+    if rest := len(away) - sum(units.values()) - sum(groups.values()):
+        left(rest, f"{'further ' if parts else ''}image{'' if rest == 1 else 's'}")
+    if parts and corrected:
+        parts.append(f"outlines were corrected by hand in {corrected} of {shown} images")
+    return "; ".join(parts)[:1].upper() + "; ".join(parts)[1:]
+
+
+def test_images_left_out_are_named_and_counted_at_once_and_saved(tmp_path_factory):
+    """Groups, runs or animals known for all, some or no image, up to three images left out, also ones that the design does not
+    name: through the set of results that the screen keeps, the legend is that of the quick answer, and it counts right."""
+    client, app, settings = authenticated(tmp_path_factory.mktemp("away"))
+    store, rng, seen = app.state.store, np.random.default_rng(4170), Counter()
+    wid, rid, fids = reviewed_units(client, app, settings, values=[int(value) for value in rng.integers(40, 160, 9)])
+    own = (client, app, settings, wid, rid, fids)
+    revision = {fid: measured_anew(own, [fid], "raw_intensity", "1.1.0") for fid in (fids[0], *fids[2:], fids[1])}
+    # The outlines of one image were corrected by hand.
+    mask = read_json(store.files.get(store.one(revisions, id=revision[fids[1]])["result_dir"], "measurements.json"))["field_masks"][fids[1]]
+    edit = client.post(f"/v1/revisions/{revision[fids[1]]}/region-edits", headers=HEADERS, json={
+        "field_id": fids[1], "region_set_id": "objects", "operation": "add", "ids": [], "polygon": [[7, 7], [10, 7], [10, 10], [7, 10]], "expected_mask_revision_id": mask["mask_revision_id"]})
+    assert edit.status_code == 202, edit.text
+    process_one(store, settings)
+    revision[fids[1]] = edit.json()["revision_id"]
+    version = 0
+    for number in range(18):
+        knows, runs, count = ("all", "some", "none")[number % 3], ("all", "some", "none")[number // 3 % 3], (number + number // 9) % 4
+        # Two images are those of one experiment or animal, which is then not in the figure at all.
+        away = sorted(fids[2:4] if count == 2 else (str(fid) for fid in rng.choice(fids, count, replace=False)))
+        chance = {"all": 1, "some": .7, "none": 0}
+        unit, places = ("run", "animal")[number % 2], {}
+        for index, fid in enumerate(fids):
+            place = {"group_id": "AB"[index % 2] if rng.random() < chance[knows] else None, "unit_id": f"u{index // 2 % 4}" if rng.random() < chance[runs] else None}
+            if any(place.values()) or rng.random() < .5:
+                places[fid] = place
+        design = {"version": "2.0.0", "control_group_id": "A", "unit": unit, "groups": named_ones("A", "B"), "units": [{"id": f"u{index}", "label": f"p{index}"} for index in range(4)], "fields": places}
+        path = f"/v1/workspaces/{wid}/analysis-spec"
+        saved = client.put(path, headers=HEADERS, json={"version": version, "spec": {"channel_assignment_version": 0, "experiment": design}})
+        assert saved.status_code == 200, saved.text
+        version = saved.json()["version"]
+        selection = client.get(f"/v1/workspaces/{wid}/selection").json()
+        for entry in selection["entries"]:
+            entry.update(revision_id=revision[entry["field_id"]], exclusion_reason="out of focus" if entry["field_id"] in away else None)
+        selection = client.post(f"/v1/workspaces/{wid}/selection", headers=HEADERS, json=selection)
+        assert selection.status_code == 200, selection.text
+        kept = [fid for fid in fids if fid not in away]
+        sources = [{"field_id": fid, "revision_id": revision[fid]} for fid in kept]
+        whole = live(own, measure(selection={**SELECTION, "metric": "mean"}), design=design, results=sources, left_out=away)
+        answer = whole["comparisons"][0]
+        if isinstance(answer, str):
+            continue
+        cohort = client.post(f"/v1/workspaces/{wid}/region-cohorts", headers=HEADERS, json={
+            "sources": sources, "expected_active_revision_id": client.get(f"/v1/workspaces/{wid}").json()["active_revision"],
+            "experiment_sha256": whole["experiment_sha256"], "workspace_selection": selection.json()})
+        assert cohort.status_code == 202, cohort.text
+        process_one(store, settings)
+        cohort = cohort.json()["revision_id"]
+        assert client.post(f"/v1/revisions/{cohort}/review", headers=HEADERS, json={}).status_code == 200
+        response = client.post(f"/v1/revisions/{cohort}/common-statistics", headers=HEADERS, json=answer["spec"])
+        assert response.status_code == 202, response.text
+        process_one(store, settings)
+        saved = client.get(f"/v1/jobs/{response.json()['job_id']}/common-statistics").json()
+        same(answer, saved)
+        corrected, shown = saved["record"]["corrected"], saved["record"]["images"]
+        assert corrected == (fids[1] in answer["images"]) and saved["record"]["left_out_complete"]
+        sentence, where = told(design, fids, away, corrected, shown), (number, knows, runs, away)
+        assert [own for own in answer["legend"] if "left out by the researcher" in own] == ([f"{sentence}."] if sentence else []), where
+        text = methods(saved, [])
+        assert ("No image was left out" in text) == (not away) and (not sentence or sentence in text), where
+        assert "All images were left" not in text and " of All images" not in sentence
+        seen.update([f"{len(away)} away", *(word for word in ("experiment", "animal", "of A", "further", "corrected") if word in sentence)])
+    assert {"0 away", "1 away", "2 away", "3 away", "experiment", "animal", "of A", "further", "corrected"} <= seen.keys(), seen
+
+
+def named_ones(*names):
+    return [{"id": name, "label": name} for name in names]
+
+
+def test_nothing_is_said_about_images_left_out_where_nobody_told(experiment):
+    """An analysis of a part of the images does not know why the others are not in it, and a request need not say it."""
+    client, app, settings, wid, rid, fids = experiment
+    answer = live(experiment)["comparisons"][0]
+    job = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=answer["spec"]).json()["job_id"]
+    process_one(app.state.store, settings)
+    saved = client.get(f"/v1/jobs/{job}/common-statistics").json()
+    text = methods(saved, [])
+    assert not saved["record"]["left_out_complete"] and "No outline was corrected by hand." in text and "left out by the researcher" not in text
+    live(experiment, left_out=[fids[0]], status=422)
+    live(experiment, left_out=["nothing"], status=404)
 
 
 def test_settings_that_can_make_the_difference_leave_no_p_value_and_no_size(experiment):

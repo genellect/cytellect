@@ -682,7 +682,7 @@ def test_a_proportion_changes_in_percentage_points(tmp_path):
     base = np.arcsin(np.sqrt(np.mean(values["A"])))
     assert (row["change"]["kind"], row["change"]["value"]) == ("points", pytest.approx(100 * (np.sin(base + b.mean() - a.mean()) ** 2 - np.mean(values["A"]))))
     legend, methods, _ = pictured(result, tmp_path)
-    assert "percentage points" in legend and "the arcsines of the square roots of the values" in legend and "carried back" in methods
+    assert "percentage points" in legend and "transformed proportions" in legend and "the arcsines of the square roots of the values" in methods and "carried back" in methods
 
 
 def empty(report, *fields):
@@ -1162,10 +1162,9 @@ def test_a_p_value_of_chance_in_counting_says_so(tmp_path):
     for own in (result["comparisons"][0], result["omnibus"]):
         own["method_settings"]["chance_in_counting"] = "gives the P value"
     legend, methods, _ = pictured(result, tmp_path)
-    for text in (legend,):
-        assert "chance in counting the cells on the logarithms of the values (a versus DMSO); paired t test on the logarithms of the values (b versus DMSO)" in text
+    assert "random error of the cell counts (a versus DMSO); paired t test on the logarithms of the values (b versus DMSO)" in legend
     assert "paired t test on the logarithms of the values, but with the P value of chance in counting the cells, which is larger (a versus DMSO)" in methods.split("## Protocol")[0]
-    assert "(chance in counting the cells)" in legend and "together were compared by the chance" not in methods
+    assert "(random error of the cell counts)" in legend and "together were compared by the chance" not in methods
 
 
 def test_error_bars_are_explained_for_the_pairs_within_the_experiments(tmp_path):
@@ -1486,7 +1485,7 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
         if fid in ("drug0", "drug2") else [])]} for fid in fields}}
     result = with_record(calculated, report, {**config, "recipe": detected}, provenance)
     assert result["record"] == {
-        "left_out": [{"unit": "p1", "images": 1, "kept": 2}, {"unit": "p2", "images": 2, "kept": 0}, {"unit": "p9", "images": 1, "kept": 0}],
+        "left_out": [{"unit": unit, "condition": None, "images": images, "kept": kept} for unit, images, kept in (("p1", 1, 2), ("p2", 2, 0), ("p9", 1, 0))], "left_out_complete": False,
         "corrected": 1, "images": 6, "detector": {"model": "Versatile (fluorescent nuclei)", "versions": ["0.3.0-scijava"], "stain": "Hoechst", "diameter_px": TARGET_DIAMETER_PX}}
     RegionComparisonResultV3.model_validate(result)
     sentence = ("Two experiments (p2, 2 images; p9, 1 image) were left out by the researcher; one image of p1 was left out by the researcher; "
@@ -1501,8 +1500,24 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
     for fid, own in provenance["fields"].items():
         own["history"], report["field_masks"][fid] = [start], {"mask_revision_id": "r1"}
     result = with_record(analyze_region_comparison(report, config, asked), report, config, provenance)
-    assert result["record"] == {"left_out": [], "corrected": 0, "images": 8, "detector": None}
-    assert experiment_comparison_text.by_hand(result) == [] and "No image was left out by the researcher, and no outline was corrected by hand." in experiment_comparison_text.methods(result, [])
+    assert result["record"] == {"left_out": [], "left_out_complete": True, "corrected": 0, "images": 8, "detector": None}
+    assert experiment_comparison_text.by_hand(result) == [] and "No image was left out by the researcher; no outline was corrected by hand." in experiment_comparison_text.methods(result, [])
+    # Only what is known is denied: a selection names images that the set does not hold, an outline has no history, or no set tells it.
+    def said(**more):
+        return experiment_comparison_text.by_hand(with_record(analyze_region_comparison(report, config, asked), report, {**config, **more}, provenance), always=True)
+    away = {"version": 1, "entries": [{"id": name, "field_id": name, "exclusion_reason": "out of focus"} for name in ("gone1", "gone2")]}
+    config.pop("left_out")
+    assert said(cohort_sources={}, workspace_selection=away) == ["Two images were left out by the researcher; no outline was corrected by hand"]
+    assert said() == ["No outline was corrected by hand"]
+    assert said(cohort_sources={}, left_out=[{"field_id": "gone1", "condition": "another", "experimental_unit": None, "pair": None}]) == ["No outline was corrected by hand"]
+    provenance["fields"]["DMSO0"]["history"] = []
+    assert said(cohort_sources={}) == ["No image was left out by the researcher"]
+    assert said() == []
+    # Without named experiments the images are those of their group, never those of a name that nobody gave.
+    for field in fields.values():
+        field["metadata"] = {"condition": field["metadata"]["condition"]}
+    report["exclusions"] = config["exclusions"] = [{"field_id": fid, "region_id": None, "reason": "out of focus"} for fid in ("DMSO2", "DMSO3")]
+    assert said(cohort_sources={})[0].startswith("Two images of DMSO were left out by the researcher")
 
 
 # ---- Random experiments against the rules, worked out a second time (comparison_rules.py) ----

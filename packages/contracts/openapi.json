@@ -9126,8 +9126,20 @@
             "type": "array",
             "title": "Left Out"
           },
+          "left_out_complete": {
+            "type": "boolean",
+            "title": "Left Out Complete",
+            "default": false
+          },
           "corrected": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Corrected"
           },
           "images": {
@@ -13595,8 +13607,26 @@
       "LeftOutUnit": {
         "properties": {
           "unit": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Unit"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
           },
           "images": {
             "type": "integer",
@@ -13615,7 +13645,7 @@
           "kept"
         ],
         "title": "LeftOutUnit",
-        "description": "An experiment (or animal) of which the researcher left images out, and how many of its images are compared."
+        "description": "An experiment (or animal) of which the researcher left images out, and how many of its images are compared. ``unit`` None:\nimages whose experiment is not known, of a group; both None: what they belong to is not known either."
       },
       "LegacyParameters": {
         "properties": {
@@ -13968,6 +13998,23 @@
             "type": "array",
             "minItems": 1,
             "title": "Images"
+          },
+          "left_out": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Out"
           },
           "measures": {
             "items": {

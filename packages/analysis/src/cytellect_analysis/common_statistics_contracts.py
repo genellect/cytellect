@@ -250,8 +250,10 @@ class ComparedChange(RegionModel):
 
 
 class LeftOutUnit(RegionModel):
-    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared."""
-    unit: str
+    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared. ``unit`` None:
+    images whose experiment is not known, of a group; both None: what they belong to is not known either."""
+    unit: str | None
+    condition: str | None = None
     images: int
     kept: int
 
@@ -267,8 +269,10 @@ class NucleusDetector(RegionModel):
 class ComparisonRecord(RegionModel):
     """What the saved analysis knows about how the compared values came about, for the legend and Methods."""
     left_out: list[LeftOutUnit]
-    # Images whose outlines were corrected by hand, among the ``images`` compared.
-    corrected: int
+    # Whether these are all: not where nobody can tell, nor where images of groups that are not in the figure were left out too.
+    left_out_complete: bool = False
+    # Images whose outlines were corrected by hand, among the ``images`` compared; None where the history of one is not known.
+    corrected: int | None
     images: int
     detector: NucleusDetector | None
 

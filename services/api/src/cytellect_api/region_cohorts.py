@@ -114,17 +114,18 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         # selection keeps its row and the n breakdown counts it, and it never blocks a comparison (#284 decision 2).
         with store.read() as conn:
             design = saved_experiment(conn, wid)
-        metadata, left_out = body.metadata, []
+        metadata, left_out = body.metadata, None
         if metadata is None:
             layout = parse_design(design) if design is not None else None
             if not isinstance(layout, ExperimentLayout):
                 raise HTTPException(422, "cohort_field_metadata_mismatch")
             if design_sha256(layout) != body.experiment_sha256:
                 raise HTTPException(409, "cohort_experiment_changed")
-            places = field_metadata(layout, ids)
-            # The legend and Methods say which images of a group the researcher left out.
+            away = excluded_ids & registered.keys()
+            places = field_metadata(layout, ids | away)  # also those that the design does not name yet
+            # The legend and Methods say what the researcher left out: of which experiment or group, as far as it is known.
             left_out = [{"field_id": fid, "condition": own.condition, "experimental_unit": own.experimental_unit, "pair": own.pair}
-                        for fid in sorted(excluded_ids & places.keys()) if (own := places[fid]).condition is not None]
+                        for fid in sorted(away) if (own := places[fid])]
             metadata = {fid: places[fid] for fid in ids}
         try:
             reasons = {entry["field_id"]: entry["exclusion_reason"] for entry in (adoption or {}).get("entries", [])
@@ -227,7 +228,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             config["nuclear_scales"] = ways
         if adoption:
             config["workspace_selection"] = adoption
-        if left_out:
+        if left_out is not None:
             config["left_out"] = left_out
         if body.compartment_missing is not None:
             config["compartment_missing"] = body.compartment_missing

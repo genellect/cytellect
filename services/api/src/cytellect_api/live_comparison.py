@@ -38,6 +38,7 @@ from .db import fields, revisions, rows_by_id
 from .files import STORAGE_FAULTS
 from .region_cohorts import channel_meanings
 from .regions import is_region
+from .request_body import Checked
 from .storage import read_json
 
 LIVE = "live"
@@ -62,6 +63,8 @@ class LiveMeasure(RegionModel):
 class LiveComparisonRequest(RegionModel):
     experiment: ExperimentLayout
     images: Annotated[list[LiveImage], Field(min_length=1)]
+    # The images that the researcher left out, which the legend names. Absent: not known.
+    left_out: list[Id] | None = None
     # The measure of the figure, and those of the small figures beside it.
     measures: Annotated[list[LiveMeasure], Field(min_length=1, max_length=16)]
     # The differences a − b that the researcher chose as [a, b]; absent: every group against the control.
@@ -71,6 +74,8 @@ class LiveComparisonRequest(RegionModel):
     def one_result_per_image(self):
         if len({image.field_id for image in self.images}) != len(self.images):
             raise ValueError("live_comparison_duplicate_image")
+        if {image.field_id for image in self.images} & {*(self.left_out or ())}:
+            raise ValueError("live_comparison_left_out_image")
         return self
 
 
@@ -167,7 +172,8 @@ class LiveComparison(RegionModel):
     p_value: PValueState
     # What the screen says beside the figure, in its own words.
     notes: list[ComparisonNote]
-    # The sentences of the legend about the differences, the tests and how the images were taken, as a saved figure has them.
+    # The sentences of the legend about the differences, the tests, how the images were taken, and what the researcher left out
+    # and corrected, as a saved figure has them.
     legend: list[str]
 
 
@@ -229,13 +235,25 @@ def supported(selection) -> bool:
 def register_live_comparison_routes(api, store, owner, workspace):
     Owner = Annotated[str, Depends(owner)]
 
-    def joined(wid: str, images: list[LiveImage], places: dict[str, dict]):
-        """The measured tables of the images as one source, with their place in the experiment and their current pixel size."""
+    def histories(result: dict[str, Any]) -> dict[str, Any]:
+        """How the outlines of every image of a result came about; empty where nothing tells it."""
+        try:
+            return read_json(store.files.get(result["result_dir"], "provenance.json"))["fields"]
+        except STORAGE_FAULTS:
+            raise
+        except (KeyError, OSError, TypeError, ValueError):
+            return {}
+
+    def joined(wid: str, images: list[LiveImage], places: dict[str, dict], away: list[str] | None):
+        """The measured tables of the images as one source, with their place in the experiment and their current pixel size, and
+        with how their outlines came about. ``away``: the images that the researcher left out."""
         with store.read() as conn:
             results = rows_by_id(conn, revisions, [image.revision_id for image in images])
-            registered = {fid: row for fid, row in rows_by_id(conn, fields, [image.field_id for image in images]).items() if row["workspace_id"] == wid}
+            registered = {fid: row for fid, row in rows_by_id(conn, fields, [*(image.field_id for image in images), *(away or ())]).items() if row["workspace_id"] == wid}
         if any((result := results.get(image.revision_id)) is None or result["workspace_id"] != wid for image in images):
             raise HTTPException(404, "revision_not_found")
+        if any(fid not in registered for fid in away or ()):
+            raise HTTPException(404, "field_not_found")
         reports: dict[str, dict] = {}
         found: dict[str, tuple[LiveImage, dict, dict]] = {}
         missing = []
@@ -266,31 +284,38 @@ def register_live_comparison_routes(api, store, owner, workspace):
         otherwise = [fid for fid, way in ways.items() if way != usual]
         _, first, report = found[next(fid for fid, way in ways.items() if way == usual)]
         recipe, protocol, policy = first["config"]["recipe"], report.get("protocol_version", "1.0.0"), report.get("measurement")
-        tables, snapshot, exclusions = {}, {}, []
+        tables, masks, snapshot, exclusions = {}, {}, {}, []
+        told = {result["id"]: result for fid, (_, result, _) in found.items() if ways[fid] == usual}
+        history = {rid: histories(result) for rid, result in told.items()}
         for fid, (image, result, report) in found.items():
             if ways[fid] != usual:
                 continue
             table, current, original = report["field_tables"][fid], registered[fid]["image_info"], result["config"]["field_snapshot"][fid]
             tables[fid] = {**table, "analysis_revision_id": LIVE, "rows": [{**row, "analysis_revision_id": LIVE} for row in table["rows"]]}
+            masks[fid] = report["field_masks"][fid]
             snapshot[fid] = {**original, "image_info": current_annotations(original["image_info"], current),
                              "metadata": places.get(fid, {})}
             exclusions += [item for item in result["config"].get("exclusions", []) if item["field_id"] == fid]
-        joint = {"analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_failures": [],
+        joint = {"analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_masks": masks, "field_failures": [],
                  "excluded_failed_fields": [], "exclusions": exclusions, **({"measurement": policy} if policy is not None else {})}
         # The shared code reads reviewed results only; here the researcher is looking at them.
         config = {"recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
                   "review_record": {"confirmed_at": time.time()}, **({"measurement": policy} if policy is not None else {})}
-        return joint, config, sorted(missing), sorted(otherwise)
+        if away is not None:
+            config["left_out"] = [{"field_id": fid, **{name: places[fid][name] for name in ("condition", "experimental_unit", "pair")}} for fid in sorted(away)]
+        provenance = {"revision_id": LIVE, "fields": {fid: history[found[fid][1]["id"]].get(fid, {}) for fid in tables}}
+        return joint, config, provenance, sorted(missing), sorted(otherwise)
 
     @api.post("/v1/workspaces/{wid}/live-comparison", response_model=LiveComparisonAnswer)
-    def compare(wid: str, body: LiveComparisonRequest, who: Owner):
+    def compare(wid: str, body: Checked[LiveComparisonRequest], who: Owner):
         from cytellect_analysis.common_statistics import SAFE_ERROR_CODES, analyze_region_comparison
+        from cytellect_analysis.experiment_comparison_result import with_record
 
         workspace(wid, who)
         read_missing_records(store, wid)
-        places = {fid: own.model_dump(mode="json") for fid, own in field_metadata(body.experiment, [image.field_id for image in body.images]).items()}
+        places = {fid: own.model_dump(mode="json") for fid, own in field_metadata(body.experiment, [*(image.field_id for image in body.images), *(body.left_out or ())]).items()}
         request = comparison_of(body.experiment, body.contrasts)
-        report, config, missing, otherwise = joined(wid, body.images, places)
+        report, config, provenance, missing, otherwise = joined(wid, body.images, places, body.left_out)
         answers: list[LiveComparison | str] = []
         for measure in body.measures:
             if not supported(measure.selection) or config["recipe"].get("source") == INSIDE_NUCLEI:
@@ -299,7 +324,7 @@ def register_live_comparison_routes(api, store, owner, workspace):
             comparison = RegionComparisonRequestV3(mode="region-experimental-unit", version="3.0.0", selection=measure.selection,
                                                    method=measure.method, p_from=measure.p_from, **request)
             try:
-                answers.append(_answer(analyze_region_comparison(report, config, comparison)))
+                answers.append(_answer(with_record(analyze_region_comparison(report, config, comparison), report, config, provenance)))
             except ValueError as error:
                 code = str(error)
                 if code not in SAFE_ERROR_CODES:
