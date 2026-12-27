@@ -103,6 +103,16 @@ test("each step back takes back the last thing that was done, and the open image
   expect(saved.unexpected).toEqual([]);
 });
 
+test("every question names the images that were left out, also that there is none, and the legend for the paper stands below the figure once",async({page,context})=>{
+  const saved=await service(context,page),asked:string[][]=[];
+  page.on("request",request=>{if(request.url().endsWith("/live-comparison")&&request.method()==="POST")asked.push(request.postDataJSON().left_out);});
+  await page.goto("/workspace?view=flow&id=w");await expect(figure(page).getByText("大きい点")).toBeVisible();
+  expect(asked.length).toBeGreaterThan(0);expect(asked.every(own=>Array.isArray(own)&&!own.length)).toBe(true);
+  const legend=figure(page).locator("details",{has:page.getByText("図の説明（論文用、英語）")}),text=legend.locator("p[lang=en]");
+  await expect(text).toBeHidden();await legend.locator("summary").click();await expect(text).toHaveText("Test: made up.");
+  const {opened}=await opening(page);await opened.getByRole("button",{name:"外す"}).click();await expect.poll(()=>asked.at(-1)).toEqual(["f1"]);
+  await page.getByRole("button",{name:"1 つ戻す"}).click();await expect.poll(()=>asked.at(-1)).toEqual([]);expect(saved.unexpected).toEqual([]);
+});
 const opening=async(page:Page)=>{
   await page.getByRole("button",{name:/^DMSO、Rep1、Rep1\/DMSO\/01/}).click();
   const opened=page.getByRole("region",{name:"開いた画像"}),nucleus=(at:number)=>opened.getByRole("button",{name:`領域 ${at}`,exact:true});

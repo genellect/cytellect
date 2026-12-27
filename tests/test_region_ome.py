@@ -1,12 +1,15 @@
 import io
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis.images import read_tiff
+from cytellect_api.app import create_app
 from cytellect_api.db import fields, workspaces
 from fastapi.testclient import TestClient
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_region_cohorts import finish_analysis
@@ -97,10 +100,13 @@ def test_unsupported_ome_is_rejected_and_temporary_images_are_removed(tmp_path, 
 def test_ome_respects_workspace_byte_cap_without_retaining_failed_upload(tmp_path):
     client, app, settings = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "cap"}).json()["id"]
+    content = image_bytes()[0]
+    limited = TestClient(create_app(replace(settings, max_upload_bytes=len(content))))
+    limited.cookies.update(client.cookies)
     with app.state.store.transaction() as conn:
-        conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=settings.max_upload_bytes - 1))
-    response = upload(client, wid, image_bytes()[0])
-    assert response.status_code == 413
+        conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=1))
+    response = upload(limited, wid, content)
+    assert response.status_code == 413 and response.json() == {"detail": "workspace_limit"}
     assert not list(app.state.store.safe_path("workspaces", wid, "fields").iterdir())
 
 
@@ -134,9 +140,10 @@ def test_ome_manual_region_worker_measures_all_four_original_planes(tmp_path):
     output = tmp_path / "export-attempt"
     run_region_export(app.state.store, {"revision_id": edited.json()["revision_id"], "workspace_id": wid,
                                         "payload": {"include_raw": True}}, output)
-    raw = output / "bundle" / "raw"
+    bundle = unpacked(output)
+    raw = bundle / "raw"
     assert [path.name for path in (raw / fid).iterdir()] == ["ome.tif"]
-    assert replay_region_bundle(output / "bundle", raw, tmp_path / "replayed")["matched_saved_measurements"]
+    assert replay_region_bundle(bundle, raw, tmp_path / "replayed")["matched_saved_measurements"]
 
 
 def ome_bytes(exposure=None, size=0.1625):

@@ -1,0 +1,15 @@
+{
+  "about": "What n counts and what is matched, decided once: tests/test_live_comparison.py holds the API and the calculation against these cases, live-fixture.test.ts the stand-in of the browser tests. Four images; a unit is [id, label].",
+  "cases": [
+    {"name": "mice numbered anew in both groups are different mice", "unit": "animal", "groups": "AABB", "units": [["u1", "Mouse 1"], ["u2", "Mouse 2"], ["u3", "Mouse 1"], ["u4", "Mouse 2"]], "of": ["u1", "u2", "u3", "u4"],
+      "kind": "independent", "called": {"u1": "Mouse 1 · A", "u2": "Mouse 2 · A", "u3": "Mouse 1 · B", "u4": "Mouse 2 · B"}, "matched": []},
+    {"name": "the same mice in both groups", "unit": "animal", "groups": "AABB", "units": [["u1", "Mouse 1"], ["u2", "Mouse 2"]], "of": ["u1", "u2", "u2", "u1"],
+      "kind": "paired", "called": {"u1": "Mouse 1", "u2": "Mouse 2"}, "matched": ["u1", "u2"]},
+    {"name": "experiments that hold both groups", "unit": "run", "groups": "AABB", "units": [["u1", "Rep1"], ["u2", "Rep2"]], "of": ["u1", "u2", "u2", "u1"],
+      "kind": "paired", "called": {"u1": "Rep1", "u2": "Rep2"}, "matched": ["u1", "u2"]},
+    {"name": "experiments with one group each", "unit": "run", "groups": "AABB", "units": [["u1", "Rep1"], ["u2", "Rep2"], ["u3", "Rep3"], ["u4", "Rep4"]], "of": ["u1", "u2", "u3", "u4"],
+      "kind": "independent", "called": {"u1": "Rep1", "u2": "Rep2", "u3": "Rep3", "u4": "Rep4"}, "matched": ["u1", "u2", "u3", "u4"]},
+    {"name": "two regions of one mouse in each genotype, both called Mouse 1", "unit": "animal", "groups": "ABAB", "levels": "XXYY", "units": [["u1", "Mouse 1"], ["u2", "Mouse 1"]], "of": ["u1", "u1", "u2", "u2"],
+      "kind": "paired", "called": {"u1": "Mouse 1 · X · A +1", "u2": "Mouse 1 · Y · A +1"}, "matched": ["u1", "u2"]}
+  ]
+}

@@ -10,12 +10,15 @@ from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonResultV3,
     result_tag,
 )
+from cytellect_analysis.saved_report import read_report
 from fastapi import Depends, HTTPException
 from pydantic import Discriminator, Tag, TypeAdapter
 
 from .analysis_spec import require_source_strata
 from .channel_gates import require_gate_source
+from .files import STORAGE_FAULTS
 from .regions import is_region, require_compartment_revision
+from .request_body import Checked
 from .results import result_file
 from .storage import read_json
 from .workspace_selection import assert_selection
@@ -43,7 +46,7 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/revisions/{rid}/common-statistics", status_code=202)
-    def calculate(rid: str, body: CommonStatisticsRequest, who: Owner, figure: Literal["all", "screen"] = "all"):
+    def calculate(rid: str, body: Checked[CommonStatisticsRequest], who: Owner, figure: Literal["all", "screen"] = "all"):
         """``figure=screen``: draw only the SVG the workspace shows first; the PDF and PNG are drawn when the figure is
         saved (``figure-render``), from the same saved result (genellect/cytellect#317 SP-08). The statistics and the
         saved request are the same either way."""
@@ -60,7 +63,7 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
         require_gate_source(rev, getattr(body, "selection", None))
         require_gate_source(rev, getattr(body, "x_selection", None))
         require_gate_source(rev, getattr(body, "y_selection", None))
-        report = read_json(result_file(store, rev, "measurements.json"))
+        report = read_report(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
             raise HTTPException(409, "review_required")
         config = {**rev["config"], "review_record": rev["review_record"] or {}}
@@ -70,6 +73,8 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
                 assert_reviewed_compartments(config, report, read_json(result_file(store, rev, "provenance.json")))
                 if confirmed_policy(config) is not None and body.mode != "region-experimental-unit":
                     raise ValueError("compartment_missing_association_unsupported")
+            except STORAGE_FAULTS:
+                raise
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from None
         accepted = {

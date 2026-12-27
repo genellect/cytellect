@@ -2,10 +2,10 @@
 import {isCellposeDetector} from "@/lib/workspace/cellpose-settings";
 import {defaultNucleolarMarker,nclObjectDetector,nextNucleolarBasis,nucleolarBasis} from "@/lib/workspace/nucleolar-definition";
 import type {GroupingIssue} from "@/lib/workspace/grouping";
-import {Fragment,Suspense,useCallback,useEffect,useEffectEvent,useMemo,useReducer,useRef,useState,useSyncExternalStore,type CSSProperties,type DragEvent,type ReactNode} from "react";
+import {Fragment,Suspense,memo,useCallback,useContext,useEffect,useEffectEvent,useLayoutEffect,useMemo,useReducer,useRef,useState,useSyncExternalStore,type CSSProperties,type DragEvent,type ReactNode} from "react";
 import {useSearchParams} from "next/navigation";
 import {ADD_STOPPED,IntakeInterrupted,NUCLEAR_STAIN_MISSING,NUCLEAR_STAIN_REQUIRED,useWorkspaceRuntime,type IntakeOutcome,type RuntimeSettings} from "@/lib/workspace/use-workspace-runtime";
-import type {ReviewField,ReviewTarget} from "@/lib/workspace/review-preview";
+import {RESULTS_FAILED,listImage,unreadRows,type ReviewField,type ReviewTarget} from "@/lib/workspace/review-preview";
 import {metricChoice,metricForSubject,metricStructure,metricTarget,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
 import {MetricSelect} from "./MetricSelect";
 import {SubjectMetricSelect} from "./SubjectMetricSelect";
@@ -15,8 +15,11 @@ import {primaryOutcome,samePrimary,type PrimaryOutcome} from "@/lib/workspace/pr
 import type {ChannelAssignment,CompartmentSummaryFile,CompartmentSummaryRow,MeasurementRow,GfpGateResult,Recipe,SavedResult,RevisionRecord} from "@/lib/workspace/api-adapter";
 import {AI_LIMIT_CODES,API_CONFIGURED,ApiError,CLOUD_MODE,errorCodeMessage,errorMessage,request} from "@/lib/api";
 import {afterAiRequest} from "@/lib/cloud-account";
+import {SESSION_ENDED} from "@/lib/cloud-messages";
+import {sessionTrouble} from "@/lib/web-session";
+import {SignedIn,withReturn} from "@/lib/web-account";
 import {activateShowcase,closestExample,isShowcaseNotice,loadShowcaseExtras,type ProposalExample,type RecordedStatistic,type ShowcaseDataset,type ShowcaseScene} from "@/lib/showcase";
-import {droppedFiles} from "@/lib/workspace/dropped-files";
+import {droppedFiles,FOLDER_UNREADABLE,NO_IMAGES} from "@/lib/workspace/dropped-files";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
 import type {components} from "@/lib/generated";
 import type {Point} from "@/lib/types";
@@ -25,6 +28,8 @@ import {ConnectedGfp,type WorkspaceGfpFilter} from "./ConnectedGfp";
 import {ConnectedResults} from "./ConnectedResults";
 import {ExperimentSetup,type AddTarget} from "./ExperimentSetup";
 import {adoptedNuclei} from "@/lib/workspace/experiment-summary";
+import {isPartial,regionCount} from "@/lib/workspace/result-regions";
+import {CardsInView,FieldImage} from "./FieldImage";
 import {MeasurementTable,regionColumn,shownRegionValue} from "./MeasurementTable";
 import {ConnectedNucleusTable,useNucleusTables,type NucleusTableSource} from "./NucleusTable";
 import {nucleusTableView} from "./nucleus-table-model";
@@ -71,6 +76,7 @@ import showcaseStyles from "./showcase.module.css";
 import {AccountIndicator,AI_SCOPE,CloudNotices,CloudPhase,GpuStatus,useCloudAccount} from "../CloudAccount";
 import {AiProvider,AiSettings,AiAvailabilityHint,useAi} from "../AiSettings";
 import {firstRunGoal,markProposalScopeSeen,proposalScopeSeen,setIncludePreviews} from "@/lib/workspace/ai-settings";
+import {ContactLink} from "./ContactLink";
 import {GeneratedContentReportLink} from "./GeneratedContentReportLink";
 import {gateKey,recordedGateMatches} from "./result-choice";
 
@@ -84,11 +90,13 @@ function channelLabel(ch:{id:string;stain:string|null},all:Array<{id:string;stai
   return all.filter(other=>other.stain===ch.stain).length>1?`${ch.stain} · ${ch.id}`:ch.stain;
 }
 type Runtime=ReturnType<typeof useWorkspaceRuntime>;
-const paths={stop:"M6 6h12v12H6z",plus:"M12 4v16M4 12h16",compare:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",pair:"M3 5h8v14H3zM13 5h8v14h-8z",link:"M10 14l4-4M8.5 11.5 6 14a3 3 0 0 0 4 4l2.5-2.5M15.5 12.5 18 10a3 3 0 0 0-4-4l-2.5 2.5",table:"M4 5h16v14H4zM4 10h16M10 10v9",settings:"M4 7h16M4 17h16M8 4v6M16 14v6",close:"m6 6 12 12M6 18 18-12",back:"m10 5-7 7 7 7M3 12h18",ai:"M4 4h16v12H9l-5 4V4M8 8h8M8 12h5",send:"M12 20V4m-7 7 7-7 7 7"};
+const paths={stop:"M6 6h12v12H6z",plus:"M12 4v16M4 12h16",compare:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",pair:"M3 5h8v14H3zM13 5h8v14h-8z",link:"M10 14l4-4M8.5 11.5 6 14a3 3 0 0 0 4 4l2.5-2.5M15.5 12.5 18 10a3 3 0 0 0-4-4l-2.5 2.5",table:"M4 5h16v14H4zM4 10h16M10 10v9",settings:"M4 7h16M4 17h16M8 4v6M16 14v6",account:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c.8-3.6 3.7-5.5 7.5-5.5s6.7 1.9 7.5 5.5",close:"m6 6 12 12M6 18 18-12",back:"m10 5-7 7 7 7M3 12h18",ai:"M4 4h16v12H9l-5 4V4M8 8h8M8 12h5",send:"M12 20V4m-7 7 7-7 7 7"};
 function Icon({name}:{name:keyof typeof paths}){return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d={paths[name]}/></svg>;}
+/** What a new analysis begins with when its images were chosen before the workspace opened (the start of the Web service). */
+export interface FirstImages {/** Grows while more are dropped before the workspace takes them. */ files:File[];title?:string;/** Why the last drop gave none. */ problem?:string}
 /** `showcase`: the public demo (/demo) — the same workspace on the serverless transport (docs/showcase.md). */
-export default function ConnectedWorkspace({showcase=false}:{showcase?:boolean}={}){
-  const route=<Suspense fallback={<p>読み込み中…</p>}><WorkspaceRoute/></Suspense>;
+export default function ConnectedWorkspace({showcase=false,first}:{showcase?:boolean;first?:FirstImages}={}){
+  const route=<Suspense fallback={<p>読み込み中…</p>}><WorkspaceRoute first={first}/></Suspense>;
   // The provider reads the scene from the query, so it renders inside the same boundary.
   return showcase?<Suspense fallback={<p>読み込み中…</p>}><ShowcaseProvider>{route}</ShowcaseProvider></Suspense>:route;
 }
@@ -106,13 +114,14 @@ function ShowcaseProvider({children}:{children:ReactNode}){
   const close=useMemo(()=>()=>setUpload(null),[]);
   return <ShowcaseContext.Provider value={value}>{children}<UploadDialog kind={upload} onClose={close}/></ShowcaseContext.Provider>;
 }
+const DROP_PROBLEMS=[FOLDER_UNREADABLE,NO_IMAGES];
 const steps=new Set(["image","statistics","figure"]);
-function WorkspaceRoute(){
+function WorkspaceRoute({first}:{first?:FirstImages}){
   const params=useSearchParams();
   const id=params.get("id")||undefined;
   // `?step=image|statistics|figure` opens that tab (the demo and production alike).
   const step=steps.has(params.get("step")||"")?params.get("step") as DemoStep:undefined;
-  const runtime=useWorkspaceRuntime(id);
+  const runtime=useWorkspaceRuntime(id,{title:first?.title});
   const cloud=useCloudAccount(),showcase=useShowcaseUi();
   useEffect(()=>{
     if(id||!runtime.workspaceId||runtime.busy)return;
@@ -121,11 +130,11 @@ function WorkspaceRoute(){
     window.history.replaceState(window.history.state,"",url);
   },[id,runtime.workspaceId,runtime.busy]);
   return <AiProvider demo={showcase.enabled} accountState={cloud?.checking?"checking":cloud?.account?.state}
-    onLogin={cloud?.openLogin} onRefresh={cloud?.refresh}><Workspace runtime={runtime} initialMode={step}/></AiProvider>;
+    onLogin={cloud?.openLogin} onRefresh={cloud?.refresh}><Workspace runtime={runtime} initialMode={step} first={first?.files} dropProblem={first?.problem}/></AiProvider>;
 }
 
-function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoStep}){
-  const aiAccess=useAi(),cloud=useCloudAccount();
+function Workspace({runtime:r,initialMode,first,dropProblem}:{runtime:Runtime;initialMode?:DemoStep;first?:File[];dropProblem?:string}){
+  const aiAccess=useAi(),cloud=useCloudAccount(),signedIn=useContext(SignedIn);
   // Experiment design (requirements E-01–E-08): saving never runs or changes analyses.
   const experiment=r.experiment();
   // Listed by group, run and name, whatever order the images were chosen or registered in (GD-07, #317 B10).
@@ -221,7 +230,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const historicResult=historical?.target===target&&historical.result.field===field?.id?historical.result:undefined;
   const candidate=field&&!historicResult?r.shownCandidate(field.id,target):undefined;
   const result=historicResult||candidate||(field?r.currentResult(field.id,target):undefined);
-  const rows=result?.rows.filter(value=>value.channel_id===actualChannel)||[];
+  const rows=result?.rows.filter(value=>value.channel_id===actualChannel)||[],unread=unreadRows(result,field?.error);
   // Nuclei of the shown field (the demo answers its tables from the recording).
   const nuclearResult=target==="nuclei"&&!historicResult&&!candidate&&field?r.currentResult(field.id,"nuclei"):undefined;
   // The measure asked for (#317 B6, GD-04): a value of each nucleus is read from the nucleus table of the nuclei and
@@ -290,7 +299,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const [opened,setOpened]=useState(false);
   if(!opened&&(data||r.error))setOpened(true);
   // The 取込 list: grouping notes, saved rows without a field, and what the last addition did not register.
-  const intakeCount=intakeItems.length+r.intakeRows.length+(r.intake?r.intake.held.length+r.intake.duplicates.length+r.intake.skipped.length+r.intake.rejected.filter(item=>!item.entry).length:0);
+  // A field being sent has a row already, and its files are still in the list: they count once.
+  const sent=new Set(adding?intakeItems.map(item=>item.name):[]),rowsBeside=r.intakeRows.filter(row=>!(row.state==="pending"&&row.names.length&&row.names.every(name=>sent.has(name))));
+  const intakeCount=intakeItems.length+rowsBeside.length+(r.intake?r.intake.held.length+r.intake.duplicates.length+r.intake.skipped.length+r.intake.rejected.filter(item=>!item.entry).length:0);
   const intakeLine=cancelled?"選択：取り消し · 直前の選択を保持":outcomeLine(r.intake);
   const [guide,setGuide]=useState(false);
   // The in-browser API downloads after the recorded view has painted (capable devices only).
@@ -347,7 +358,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     return()=>{cancelled=true;};
   },[busy,classificationCurrent,filterKey,nuclearSignature]);
   const sourceTarget=metricTarget(metric,target),checkedTarget=metricStructure(metric,target);
-  const sources=useMemo(()=>fields.map(value=>({fieldId:value.id,label:value.label,result:value.results[sourceTarget],metadata:{...emptyMetadata,...Object.fromEntries(Object.keys(emptyMetadata).map(key=>[key,value.metadata?.[key]??null]))},excluded:!!value.exclusionReason,
+  const sources=useMemo(()=>fields.map(value=>({fieldId:value.id,label:value.label,result:value.results[sourceTarget],metadata:{...emptyMetadata,...Object.fromEntries(Object.keys(emptyMetadata).map(key=>[key,value.metadata?.[key]??null]))},excluded:!!value.exclusionReason,unread:!!value.error?.includes(RESULTS_FAILED),
     pixelSize:value.pixelSizeUm??null,acquiredOn:value.acquiredOn??null})),[fields,sourceTarget]);
   // An action chosen while the nuclei are still being detected says that it follows (#347).
   const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation;
@@ -355,6 +366,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     <button type="button" aria-pressed={!ai} onClick={()=>dispatchPanel("work")}>設定</button><button type="button" aria-pressed={ai} onClick={()=>dispatchPanel("open-ai")}>AI</button></div>;
   const canSend=!actionBusy&&aiAccess.available&&!!instruction.trim();
   async function act(action:()=>Promise<unknown>){setLocalError("");try{await action();}catch(error){setLocalError(error instanceof ApiError?errorMessage(error):error instanceof Error?errorCodeMessage(error.message):"処理を完了できませんでした。");}}
+  // The cards of the list keep one handler, so that a change elsewhere draws none of them again.
+  const latestOpen=useRef<(id:string)=>void>(()=>undefined);useLayoutEffect(()=>{latestOpen.current=openField;});
+  const openCard=useCallback((id:string)=>latestOpen.current(id),[]);
   function openField(id:string,ch?:string){if(editing)return;setPreviewRequest(null);++sourceRequest.current;setHistorical(null);setSelected(id);
     // Side by side, a field chosen in the list brings its own run into the two panes.
     const fieldRun=experiment?.fields?.[id]?.run_id;if(fieldRun)setPairRun(fieldRun);
@@ -378,7 +392,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         saved=await r.adapter.readResult(revision,id,record.config.recipe);recipe=record.config.recipe;
         if(saved.field!==id||saved.regionSet!==resolvedTarget)throw new Error("図の測定対象と保存された領域が一致しません。");
       }
-      const sourceResult=saved||sourceField.results[resolvedTarget];
+      const held=sourceField.results[resolvedTarget],sourceResult=saved||(held&&isPartial(held)?await r.adapter.readResult(held.revision,id):held);
       if(n!==undefined&&!sourceResult?.masks.regions.some(value=>value.id===n))throw new Error("図の対象領域を保存されたマスクで確認できません。");
       // A per-nucleus value (a nucleus's nucleoli) is checked on that analysis's own nucleoli,
       // with the nucleus it belongs to outlined (Q-05, V-04).
@@ -401,14 +415,20 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     });
   }
   function returnToResult(){if(editing)return;const context=sourceReturn.current;if(!context)return;++sourceRequest.current;setSelected(context.field);setChannel(context.channel);setTarget(context.target);setMetric(context.metric);setRegion(context.region);setHistorical(context.historical);setMode(context.mode);setReturnMode(null);sourceReturn.current=null;}
-  function newWorkspace(){++sourceRequest.current;sourceReturn.current=null;r.newWorkspace();setDetectQueue([]);setAdded([]);setIntakeShown(false);setInstruction("");setAppliedMessage(null);setRetryPending(null);setScopePending(null);setDemoReply("");const url=new URL(window.location.href);url.searchParams.delete("id");window.history.replaceState(window.history.state,"",url);setHistorical(null);setSelected("");setChannel("");setPicked([]);setRegion(undefined);setGfpSaved(null);setViewport({});setPreviewRequest(null);setMode("image");setReturnMode(null);setLocalError("");}
+  // Images chosen on the start of the Web service, or dropped before the workspace could take them, join the list like any other
+  // choice, each once. Their list has the focus then: the button that was pressed is gone.
+  const [taken,setTaken]=useState(0),untaken=(first?.length??0)-taken,toList=useRef(false),addFirst=useEffectEvent((files:File[])=>add(Promise.resolve(files)));
+  useEffect(()=>{if(!first||first.length<=taken||intakeDisabled)return;toList.current=!taken;setTaken(first.length);addFirst(first.slice(taken));},[first,taken,intakeDisabled]);
+  useEffect(()=>{if(dropProblem)setLocalError(dropProblem);},[dropProblem]);
+  useEffect(()=>{if(!intakeShown||!toList.current)return;toList.current=false;if(document.activeElement===document.body)document.getElementById("intake-list")?.focus();},[intakeShown]);
+  function newWorkspace(){if(CLOUD_MODE){window.location.assign("/workspace/");return;}++sourceRequest.current;sourceReturn.current=null;r.newWorkspace();setDetectQueue([]);setAdded(new Set());setIntakeShown(false);setInstruction("");setAppliedMessage(null);setRetryPending(null);setScopePending(null);setDemoReply("");const url=new URL(window.location.href);url.searchParams.delete("id");window.history.replaceState(window.history.state,"",url);setHistorical(null);setSelected("");setChannel("");setPicked([]);setRegion(undefined);setGfpSaved(null);setViewport({});setPreviewRequest(null);setMode("image");setReturnMode(null);setLocalError("");}
   function changeMode(value:Mode){if(editing)return;dispatchPanel("work");if(returnMode===value){returnToResult();return;}++sourceRequest.current;sourceReturn.current=null;setPreviewRequest(null);if(value==="statistics"||value==="figure")setLastResultMode(value);setMode(value);setReturnMode(null);setAssignments(false);setPicker(false);if(value!=="image"&&!data?.workspaceId&&!r.busy)void act(()=>r.ensureWorkspace());}
   // From a settings change the field shows 準備中 until its preview starts (#284 W8: the 650 ms wait is not silent).
   function queuePreview(nextTarget:ReviewTarget=target){if(field){setPreviewRequest({field:field.id,target:nextTarget,sequence:Date.now()});r.markPreparing([field.id]);}}
   // A measurement that succeeds replaces the preview that was waiting to start when it was pressed: left queued, the
   // preview would run after the measurement and turn the field just measured back into a candidate (the
   // installed-release acceptance, 2026-12-20). A measurement that fails or is stopped leaves it queued, so the changed
-  // setting is still previewed.
+  // setting is still previewed. Adopting the outlines does the same: a preview left over would lay a candidate over them.
   async function replacingQueuedPreview<T>(run:()=>Promise<T>):Promise<T>{
     const queued=previewRequest;const result=await run();
     if(queued){r.clearPreparing([queued.field]);setPreviewRequest(current=>current?.sequence===queued.sequence?null:current);}
@@ -420,6 +440,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     if(request.target==="cell"&&r.settings.cellDefinition?.source==="cellpose"&&!r.settings.cellDefinition.channel){r.clearPreparing([request.field]);return;}
     if((request.target==="nucleoli"||request.target==="nucleoplasm")&&definition.source!=="dapi_poor"&&!definition.marker){r.clearPreparing([request.field]);return;}
     setPreviewRequest(null);
+    // Nobody asked for this detection: without a nuclear stain there is nothing to preview, and nothing to report. The
+    // message would stay on screen and hold the detection that saving the stains starts. 測定 says it when it is pressed.
+    if(request.target!=="cell"&&!r.canDetectNuclei(request.field)){r.clearPreparing([request.field]);return;}
     await act(()=>r.preview(request.field,request.target)).finally(()=>r.clearPreparing([request.field]));
   });
   function selectNucleolarSource(source:RuntimeSettings["nucleolarDefinition"]["source"]){
@@ -468,7 +491,13 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     if(value!=="nuclei")setColorBy("outline");
     if(value==="cell"&&r.settings.cellDefinition?.source!=="cellpose"&&field&&!field.results.cell&&!busy)void act(()=>r.run("cell",field.id));
   }
-  const [measured,setMeasured]=useState(0);
+  const [measured,setMeasured]=useState(0),[reread,setReread]=useState(0);
+  // Another tab may have left images out, placed them in other groups or corrected them: when the researcher comes back to
+  // this one, it reads the workspace again, so that no result of before stands as the present one.
+  const lookAgain=useEffectEvent(()=>{if(demo||editing||adding||document.visibilityState!=="visible")return;
+    void r.lookAgain().then(changed=>{if(changed)setReread(value=>value+1);}).catch(()=>{/* 接続 says when the service does not answer */});});
+  useEffect(()=>{const back=()=>lookAgain();window.addEventListener("focus",back);document.addEventListener("visibilitychange",back);
+    return()=>{window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};},[]);
   async function measure(){setMeasured(value=>value+1);
     // Statistics then shows the measured region (DM-04 is for the first look only): an opening metric bound to another
     // region (such as the nucleolar eccentricity) gives way to the default metric of the measured one.
@@ -563,7 +592,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   const measureToCompare=(of:ReviewTarget)=>{if(!explicitMetric.current&&of==="nuclei")setMetric(calibrated?"area_um2":"area_px");};
   function compareAdopted(){setCompareRequest(Date.now());if(mode!=="statistics")changeMode("statistics");}
   const adoptionAction=(of:ReviewTarget)=>(kind:AdoptionAction)=>{const value=r.adoption(of);if(!value)return;
-    if(kind==="adopt")void act(async()=>{if(comparing)measureToCompare(of);await r.acceptRun(of);if(comparing)compareAdopted();});else if(kind==="rerun")void act(()=>r.rerun(of));
+    if(kind==="adopt")void act(async()=>{if(comparing)measureToCompare(of);await replacingQueuedPreview(()=>r.acceptRun(of));if(comparing)compareAdopted();});else if(kind==="rerun")void act(()=>r.rerun(of));
     else{changeMode("image");setSelected(value.blocking[0]);setTarget(of);if(kind==="background")dispatchPanel("settings");}};
   const adoptionActions=(of:ReviewTarget)=>{const value=r.adoption(of);return value?<CandidateAdoptionActions adoption={value} compare={comparing} busy={actionBusy} onAction={adoptionAction(of)}/>:null;};
   // The demo's previews are of the field shown and adopted field by field, as before.
@@ -578,9 +607,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // view the researcher did not choose; later images follow the choice already made. A second choice before that adds
   // to the waiting images instead of replacing them (#284 input 3); they are released once registered.
   function add(list:FileList|Promise<File[]>|null){
-    setCancelled(false);
+    setCancelled(false);setLocalError(previous=>DROP_PROBLEMS.includes(previous)?"":previous);
     if(demo){if(list instanceof Promise)void act(async()=>r.importFiles(await list));else if(list)void act(()=>r.importFiles(list));return;}
-    void (list instanceof Promise?list:Promise.resolve(list?Array.from(list):[])).then(files=>{if(files.length){intakeList.add(files);setIntakeShown(true);if(mode!=="image"&&mode!=="experiment")setMode("image");}else void act(()=>r.importFiles([]));});
+    void (list instanceof Promise?list:Promise.resolve(list?Array.from(list):[])).then(files=>{if(files.length){intakeList.add(files);setIntakeShown(true);if(mode!=="image"&&mode!=="experiment")setMode("image");}else void act(()=>r.importFiles([]));},()=>setLocalError(FOLDER_UNREADABLE));
   }
   // The demo classifies nuclei only by the stains its scene names (positive and negative must mean something).
   // A scene that names none (or could not be read) classifies by no stain, and its metrics leave positivity out.
@@ -741,7 +770,6 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   }
   const requestFirst=requested&&!nucleusMeasure(requested)&&requested.region_set_id===target&&(!requested.channel_id||requested.channel_id===actualChannel)?regionColumn(requested.metric):null;
   const pairRequest=requested&&requestName?{selection:nucleusSelection,request:requested,label:requestName,base:requestLabel(requested,stainName),nucleus:nucleusRequest,first:requestFirst,values:requestedValues,candidates:candidateValues,candidate:nucleolarCandidates,revisions:tableRevisions}:undefined;
-  useEffect(()=>{showFields(JSON.parse(shownKey) as string[]);},[showFields,shownKey]);
   // The selected field decides what the pair shows (V-02): its run, in its group's pane. Choosing a run
   // selects that run's first field; selecting a field (the list, a pane, a figure's source) shows its run.
   const selectedRun=field?experiment?.fields?.[field.id]?.run_id:undefined;
@@ -800,10 +828,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
           r.dismissError();break;}
       }
       if(!total.stopped){
-        const saved=await r.recordRefused(refused.map(item=>({names:[item.name],code:item.code??"unsupported_or_invalid_region_image",target:item.target})));
+        await r.recordRefused(refused.map(item=>({names:[item.name],code:item.code??"unsupported_or_invalid_region_image",target:item.target})));
         done.push(...refused.map(item=>item.id));
-        // At the record's limit the rest has no row: it is listed with its own reason, never counted as recorded.
-        total.rejected.push(...refused.map((item,index)=>({entry:index<saved?"recorded":null,names:[item.name],code:item.code??"unsupported_or_invalid_region_image",stage:"inspect" as const})));
+        total.rejected.push(...refused.map(item=>({entry:"recorded",names:[item.name],code:item.code??"unsupported_or_invalid_region_image",stage:"inspect" as const})));
         // Copies of registered images are in the workspace already: nothing is missing.
         addedAll.current=!total.rejected.length&&!total.held.length;
       }
@@ -817,7 +844,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
       if(first&&!field)setSelected("");
       // The fields just registered have their nuclei detected next (IN-05): queued here, started once nothing waits.
       const registeredIds=total.registered.map(item=>item.fieldId).filter((id):id is string=>!!id);
-      if(registeredIds.length){setAdded(previous=>[...new Set([...previous,...registeredIds])]);queueDetection(registeredIds);}
+      if(registeredIds.length){setAdded(previous=>new Set([...previous,...registeredIds]));queueDetection(registeredIds);}
     }
     if(askAi&&!total.stopped){dispatchPanel("open-ai");requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>("textarea[aria-label='AIへの指示']")?.focus());}
   }).finally(()=>setAdding(false));};
@@ -832,7 +859,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
     readOverview(key.slice(0,key.indexOf(":"))).then(value=>{if(live)setOverview({key,value});},()=>{/* The images are used without the line. */});
     return()=>{live=false;};},[overviewKey,r.busy,r.detecting,readOverview]);
   const groupOf=(id:string)=>experiment?.groups.find(group=>group.id===experiment.fields?.[id]?.group_id)?.label;
-  const setup=<ExperimentSetup design={experiment} fields={fields.filter(value=>value.kind!=="reference").map(value=>{const ch=value.nuclearChannelId||value.channels[0]?.id,nuclear=r.currentResult(value.id,"nuclei");return {id:value.id,label:value.label,preview:ch?value.previews[ch]:undefined,nuclei:nuclear?adoptedNuclei(nuclear):null,measured:!!nuclear||!!r.currentResult(value.id,"cell"),excluded:!!value.exclusionReason,
+  const setup=<ExperimentSetup design={experiment} fields={fields.filter(value=>value.kind!=="reference").map(value=>{const ch=value.nuclearChannelId||value.channels[0]?.id,nuclear=r.currentResult(value.id,"nuclei");return {id:value.id,label:value.label,preview:listImage(value,ch),nuclei:nuclear?adoptedNuclei(nuclear):null,measured:!!nuclear||!!r.currentResult(value.id,"cell"),excluded:!!value.exclusionReason,
       paths:addedNames.get(value.id)??[],channels:value.channels.map(channel=>channel.stain||channel.id),acquiredOn:value.acquiredOn};})}
     settings={overview?.key===overviewKey?overview.value.settings:null}
     onNext={()=>changeMode("statistics")} source={demo?showcase.dataset:null} loading={r.loading} aiSuggestions={r.assignmentSuggestions}
@@ -844,9 +871,9 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // What the names of the images settle is saved without asking (genellect/cytellect#337): a known nuclear stain, the runs
   // and groups of the folders and a control named as one. Each is shown with its source where it is changed (染色対応,
   // 実験, the panes' headers). Fields added in this session are also placed in a design that exists already.
-  const [added,setAdded]=useState<string[]>([]);
+  const [added,setAdded]=useState<ReadonlySet<string>>(new Set());
   const setupFields:SetupField[]=fields.map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],
-    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.includes(value.id)}));
+    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.has(value.id)}));
   const placedByFolder=!demo&&placedByFolders(experiment,setupFields);
   const pendingSetup=demo||r.loading||!data?.workspaceId?null:automaticSetup(setupFields,experiment);
   const setupKey=pendingSetup?JSON.stringify([data?.workspaceId,pendingSetup]):"";
@@ -856,7 +883,10 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // Without a known stain name the researcher picks the image that shows nuclei; only its detection waits for it.
   const undecided=demo||r.loading?undefined:undecidedNuclei(setupFields)[0];
   const undecidedField=undecided&&fields.find(value=>value.id===undecided.fieldId);
-  const undecidedIds=undecidedField?fields.filter(value=>value.channels.map(ch=>ch.id).join()===undecidedField.channels.map(ch=>ch.id).join()).map(value=>value.id):[];
+  const undecidedIds=new Set(undecidedField?fields.filter(value=>value.channels.map(ch=>ch.id).join()===undecidedField.channels.map(ch=>ch.id).join()).map(value=>value.id):[]);
+  // What is on screen is read: the picker's images while it asks, else the fields shown.
+  const readKey=undecidedField?JSON.stringify([undecidedField.id]):shownKey;
+  useEffect(()=>{showFields(JSON.parse(readKey) as string[]);},[showFields,readKey]);
   // Nuclear detection after registration (requirements IN-05, owner decision 2026-12-21, plan C): the fields just
   // registered get nuclear candidates, so their outlines and each nucleus's values show without another action, as in
   // the public demo. It starts once the runtime is idle and the names are settled: saving a nuclear stain changes the
@@ -871,16 +901,22 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
    * a result is previewed alone, as after any changed setting. */
   async function saveStains(assignments:ChannelAssignment[],of=field?.id){
     if(!of)return;const again=undetected();
+    // What was said before (a detection asked for without its stain) is answered by this, and would hold the next detection.
+    setLocalError("");
     // Saving ends a running detection early; the queue starts the next one only after the stains are saved.
     setSavingStains(true);
     try{await r.saveAssignments(assignments,of);}catch(error){queueDetection(again);throw error;}finally{setSavingStains(false);}
     if(!r.detectsNuclei()){queuePreview("nuclei");return;}
     queueDetection(again);if(!again.includes(of))queuePreview("nuclei");
+    // The detection that follows is that of the present settings: a preview of the nuclei still waiting would repeat it, after
+    // the outlines were adopted on a slow computer.
+    else setPreviewRequest(current=>current?.target==="nuclei"&&again.includes(current.field)?null:current);
   }
   /** A field whose nuclei are detected once the image that shows them is chosen (the list says so instead of 未測定). */
-  const waitingDetection=(id:string)=>undecidedIds.includes(id);
+  const waitingDetection=(id:string)=>undecidedIds.has(id);
   // Only the fields whose nuclear stain is settled leave the queue; the others wait for their nuclear image.
-  const detectable=detectQueue.filter(id=>fields.some(value=>value.id===id)&&r.canDetectNuclei(id));
+  const listed=useMemo(()=>new Set(fields.map(value=>value.id)),[fields]);
+  const detectable=detectQueue.filter(id=>listed.has(id)&&r.canDetectNuclei(id));
   const detectableKey=detectable.join("\n");
   // It never starts over the researcher's work: an outline being drawn, an AI request being sent or confirmed, or an error
   // still on screen (starting would clear it before it was read).
@@ -933,23 +969,39 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
 
   // Files and folders dropped anywhere on the workspace; the demo explains that it cannot add them. While adding is
   // unavailable a drop is refused (never opened by the browser in place of the workspace).
-  const dropFiles={onDragOver:(event:DragEvent)=>{if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();event.dataTransfer.dropEffect=demo||!intakeDisabled?"copy":"none";},
-    onDrop:(event:DragEvent)=>{if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();if(demo)showcase.requestUpload("image");else if(!intakeDisabled)add(droppedFiles(event.dataTransfer));}};
-  return <main className={styles.workspace} data-mode={mode} data-panel={ai||(mode==="image"&&!!field&&panel)} data-ai={ai} {...dropFiles}>
-    <header className={styles.header}><a className={styles.brand} href={demo||CLOUD_MODE?"/":"/workspace"}>cytellect</a>{demo&&<DemoBadge dataset={showcase.dataset} onGuide={()=>setGuide(true)}/>}{demo&&<SceneSwitcher scenes={showcase.scenes} scene={showcase.scene}/>}{demo&&showcase.scene&&<SceneIntroButton intro={intro} dataset={showcase.dataset}/>}<nav aria-label="作業の切替">{([["experiment","実験"],["image","画像"],["statistics","統計"],["figure","グラフ"]] as const).filter(([value])=>value!=="experiment"||!demo||!!experiment).map(([value,label])=><button key={value} disabled={editing} aria-current={mode===value?"page":undefined} data-lp-event={demo?`demo_${value}`:undefined} onClick={()=>changeMode(value)}>{label}</button>)}</nav><span className={styles.status} role="status" title={operationText||undefined}>{operationText}</span>{/* The line can stand still for seconds on dense or large fields (#317): the seconds since it last changed. A step that says its own seconds, and the AI panel's wait, are not counted twice. */}{!demo&&r.busy&&!!operationText&&!/\d ?秒/.test(operationText)&&r.operation!=="AIに送信中"&&<small className={styles.elapsed}><Elapsed key={operationText} after={3}/></small>}<CloudPhase running={r.busy&&!r.loading&&cellposeChosen}/>{demo&&<LiveStatus/>}{r.busy&&!r.loading&&<button className={styles.icon} aria-label="実行を中止" onClick={()=>r.stop()}><Icon name="stop"/></button>}{mode==="image"&&!!field&&<><select className={styles.range} aria-label="測定する視野" value={range} onChange={e=>setRange(e.target.value)}><option value="selected">選択視野</option><option value="all">全視野</option></select><button className={styles.primary} disabled={actionBusy||!field||field.kind==="reference"} onClick={()=>void measure()}>測定</button></>}<AccountIndicator/><button className={styles.settingsButton} aria-label="設定パネル" title="検出と測定の設定" aria-pressed={panel} onClick={showSettings}><Icon name="settings"/><span>設定</span></button>{demo&&<><button className={showcaseStyles.guideButton} aria-pressed={guide} data-lp-event="demo_guide" onClick={()=>guide?closeGuide():setGuide(true)}>使い方</button><a className={showcaseStyles.download} href={DOWNLOAD_HREF} data-lp-event="demo_download">ダウンロード</a></>}</header>
-    <aside className={styles.sidebar} aria-label={mode==="image"||mode==="experiment"?"視野一覧":"解析対象"}><div className={styles.sideHeading}>{/* The demo keeps its registered example; a new workspace could not be filled without uploads. */}{!demo&&<button className={styles.icon} disabled={busy} title="新しいワークスペース" aria-label="新しいワークスペース" onClick={newWorkspace}><Icon name="plus"/></button>}{mode==="image"||mode==="experiment"?`視野 ${fields.length}`:targets[checkedTarget]}</div>{mode==="image"||mode==="experiment"?<><input className={styles.search} aria-label="視野を検索" placeholder="検索" value={search} onChange={e=>setSearch(e.target.value)}/><div className={styles.fieldList}>{fields.filter(value=>value.label.toLowerCase().includes(search.toLowerCase())).map(value=>{const ch=value.nuclearChannelId||value.channels[0]?.id;const current=r.currentResult(value.id,target),proposed=current?undefined:r.candidateResult(value.id,target);return <button className={styles.fieldCard} disabled={editing} aria-pressed={value.id===field?.id} data-shown={pairActive&&!!pairDisplay?.fields?.includes(value.id)} key={value.id} onClick={()=>openField(value.id)} title={value.label}>{value.previews[ch]&&<img src={value.previews[ch]} alt={value.label}/>}<span className={styles.fieldName}>{shortName(value).split(/(?<=_)/).map((part,index)=><Fragment key={index}>{index>0&&<wbr/>}{part}</Fragment>)}</span><small>{value.kind==="reference"?"補助画像":value.exclusionReason?"対象外":(proposed&&r.progressOf(value.id,target)==="候補を確認"?"":progressText(r.progressOf(value.id,target),r.stageOf(value.id)))||(current?`${targets[target]} ${new Set(current.masks.regions.map(region=>region.id)).size}`:proposed?<>{`${targets[target]} ${new Set(proposed.masks.regions.map(region=>region.id)).size}`}<wbr/>（候補）</>:waitingDetection(value.id)?"核の画像を選択":"未測定")}</small></button>;})}</div>{demo&&showcase.dataset&&<SideCredit dataset={showcase.dataset}/>}<div className={styles.addMenu}><button disabled={intakeDisabled} onClick={()=>chooseFiles()}><Icon name="plus"/>画像</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダー</button></div></>:<div className={styles.resultOptions}><SubjectMetricSelect metric={metric} target={target} calibrated={calibrated} offered={resultMetricOffered} onSubject={chooseSubject} onMetric={chooseMetric} declaration={demo?undefined:{declared:declaredNow,disabled:r.busy,onToggle:()=>void declare()}}/>{<NucleolarStressList stains={(field?.channels||data?.channels||[]).map(ch=>({id:ch.id,name:ch.stain||ch.id}))} marker={r.settings.nucleolarDefinition.marker||null} unavailable={demo?"公開デモに記録のない組み合わせです":"このワークスペースでは、まだ選べません"} chosen={row=>rowVariants(row).includes(metric)&&metricStructure(metric,target)===row.subject&&(row.channel===null||row.channel===actualChannel)} offered={row=>!!themeVariant(row)} onChoose={row=>{const chosenVariant=themeVariant(row);if(!chosenVariant)return;chooseMetric(chosenVariant,row.subject,row.channel??channelFor(row.subject));if(row.channel)setChannel(row.channel);}}/>}{metricUsesChannel(metric)&&<label>染色<select value={resultChannel} onChange={e=>{setChannel(e.target.value);ask(metric,metricStructure(metric,target),e.target.value);}}>{(field?.channels||data?.channels)?.filter(ch=>resultChannelOffered(ch.id)).map(ch=><option value={ch.id} key={ch.id}>{channelLabel(ch,field?.channels||data?.channels||[])}</option>)}</select></label>}</div>}</aside>
+  // In the Web service the page around it keeps the drop until then (entry/dropped.ts).
+  const kept=CLOUD_MODE&&intakeDisabled;
+  const dropFiles={onDragOver:(event:DragEvent)=>{if(kept||!event.dataTransfer.types.includes("Files"))return;event.preventDefault();event.dataTransfer.dropEffect=demo||!intakeDisabled?"copy":"none";},
+    onDrop:(event:DragEvent)=>{if(kept||!event.dataTransfer.types.includes("Files"))return;event.preventDefault();if(demo)showcase.requestUpload("image");else if(!intakeDisabled)add(droppedFiles(event.dataTransfer));}};
+  // The end of the session is said once, by the notice over the screen. Once the person is in again, what could not be read is
+  // read; an outline being drawn is left alone.
+  const signedOut=useSyncExternalStore(sessionTrouble.subscribe,sessionTrouble.get,()=>null)==="ended";
+  const goOn=useEffectEvent(()=>{if(editing)r.dismissError();else void act(()=>r.reconnected());});
+  useEffect(()=>{if(CLOUD_MODE&&!signedOut&&r.error===SESSION_ENDED)goOn();},[signedOut,r.error]);
+  // Images and regions that did not come while the session was over are read now, also beside an outline that is drawn.
+  const wasOver=useRef(false),readMissed=useEffectEvent(()=>{r.readMissed();if(aiAccess.failed)aiAccess.refresh();});
+  useEffect(()=>{if(signedOut&&CLOUD_MODE){wasOver.current=true;return;}if(!wasOver.current)return;wasOver.current=false;readMissed();},[signedOut]);
+  const failure=[localError,r.error].find(text=>text&&!(CLOUD_MODE&&text===SESSION_ENDED))||"";
+  return <CardsInView onChange={r.showCards}><main className={styles.workspace} data-mode={mode} data-panel={ai||(mode==="image"&&!!field&&panel)} data-ai={ai} {...dropFiles}>
+    <header className={styles.header}><a className={styles.brand} href={demo||CLOUD_MODE?"/":"/workspace"}>cytellect</a>{signedIn?.environment==="staging"&&<span className={styles.staging}>検証環境</span>}{demo&&<DemoBadge dataset={showcase.dataset} onGuide={()=>setGuide(true)}/>}{demo&&<SceneSwitcher scenes={showcase.scenes} scene={showcase.scene}/>}{demo&&showcase.scene&&<SceneIntroButton intro={intro} dataset={showcase.dataset}/>}<nav aria-label="作業の切替">{([["experiment","実験"],["image","画像"],["statistics","統計"],["figure","グラフ"]] as const).filter(([value])=>value!=="experiment"||!demo||!!experiment).map(([value,label])=><button key={value} disabled={editing} aria-current={mode===value?"page":undefined} data-lp-event={demo?`demo_${value}`:undefined} onClick={()=>changeMode(value)}>{label}</button>)}</nav><span className={styles.status} role="status" title={operationText||undefined}>{operationText}</span>{/* The line can stand still for seconds on dense or large fields (#317): the seconds since it last changed. A step that says its own seconds, and the AI panel's wait, are not counted twice. */}{!demo&&r.busy&&!!operationText&&!/\d ?秒/.test(operationText)&&r.operation!=="AIに送信中"&&<small className={styles.elapsed}><Elapsed key={operationText} after={3}/></small>}<CloudPhase running={r.busy&&!r.loading&&cellposeChosen}/>{demo&&<LiveStatus/>}{r.busy&&!r.loading&&<button className={styles.icon} aria-label="実行を中止" onClick={()=>r.stop()}><Icon name="stop"/></button>}{mode==="image"&&!!field&&<><select className={styles.range} aria-label="測定する視野" value={range} onChange={e=>setRange(e.target.value)}><option value="selected">選択視野</option><option value="all">全視野</option></select><button className={styles.primary} disabled={actionBusy||!field||field.kind==="reference"} onClick={()=>void measure()}>測定</button></>}<AccountIndicator/><button className={styles.settingsButton} aria-label="設定パネル" title="検出と測定の設定" aria-pressed={panel} onClick={showSettings}><Icon name="settings"/><span>設定</span></button>{CLOUD_MODE&&signedIn&&<a className={styles.settingsButton} href={withReturn("/account/",r.workspaceId?`/workspace/?id=${r.workspaceId}`:"/")} aria-label="アカウント"><Icon name="account"/><span>アカウント</span></a>}{demo&&<><button className={showcaseStyles.guideButton} aria-pressed={guide} data-lp-event="demo_guide" onClick={()=>guide?closeGuide():setGuide(true)}>使い方</button><a className={showcaseStyles.download} href={DOWNLOAD_HREF} data-lp-event="demo_download">ダウンロード</a></>}</header>
+    <aside className={styles.sidebar} aria-label={mode==="image"||mode==="experiment"?"視野一覧":"解析対象"}><div className={styles.sideHeading}>{/* The demo keeps its registered example; a new workspace could not be filled without uploads. */}{!demo&&<button className={styles.icon} disabled={busy} title="新しいワークスペース" aria-label="新しいワークスペース" onClick={newWorkspace}><Icon name="plus"/></button>}{mode==="image"||mode==="experiment"?CLOUD_MODE&&!data?"視野":`視野 ${fields.length}`:targets[checkedTarget]}</div>{mode==="image"||mode==="experiment"?<><input className={styles.search} aria-label="視野を検索" placeholder="検索" value={search} onChange={e=>setSearch(e.target.value)}/><div className={styles.fieldList}>{fields.filter(value=>value.label.toLowerCase().includes(search.toLowerCase())).map(value=>{const ch=value.nuclearChannelId||value.channels[0]?.id;const current=r.currentResult(value.id,target),proposed=current?undefined:r.candidateResult(value.id,target);
+      return <FieldCard key={value.id} id={value.id} label={value.label} name={shortName(value)} image={listImage(value,ch)} disabled={editing} selected={value.id===field?.id} shown={pairActive&&!!pairDisplay?.fields?.includes(value.id)} onOpen={openCard} candidate={!!proposed}
+        text={value.kind==="reference"?"補助画像":value.exclusionReason?"対象外":(proposed&&r.progressOf(value.id,target)==="候補を確認"?"":progressText(r.progressOf(value.id,target),r.stageOf(value.id)))||""}
+        count={current||proposed?`${targets[target]} ${regionCount(current||proposed!)}`:waitingDetection(value.id)?"核の画像を選択":"未測定"}/>;})}</div>{demo&&showcase.dataset&&<SideCredit dataset={showcase.dataset}/>}<div className={styles.addMenu}><button disabled={intakeDisabled} onClick={()=>chooseFiles()}><Icon name="plus"/>画像</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダー</button></div></>:<div className={styles.resultOptions}><SubjectMetricSelect metric={metric} target={target} calibrated={calibrated} offered={resultMetricOffered} onSubject={chooseSubject} onMetric={chooseMetric} declaration={demo?undefined:{declared:declaredNow,disabled:r.busy,onToggle:()=>void declare()}}/>{<NucleolarStressList stains={(field?.channels||data?.channels||[]).map(ch=>({id:ch.id,name:ch.stain||ch.id}))} marker={r.settings.nucleolarDefinition.marker||null} unavailable={demo?"公開デモに記録のない組み合わせです":"このワークスペースでは、まだ選べません"} chosen={row=>rowVariants(row).includes(metric)&&metricStructure(metric,target)===row.subject&&(row.channel===null||row.channel===actualChannel)} offered={row=>!!themeVariant(row)} onChoose={row=>{const chosenVariant=themeVariant(row);if(!chosenVariant)return;chooseMetric(chosenVariant,row.subject,row.channel??channelFor(row.subject));if(row.channel)setChannel(row.channel);}}/>}{metricUsesChannel(metric)&&<label>染色<select value={resultChannel} onChange={e=>{setChannel(e.target.value);ask(metric,metricStructure(metric,target),e.target.value);}}>{(field?.channels||data?.channels)?.filter(ch=>resultChannelOffered(ch.id)).map(ch=><option value={ch.id} key={ch.id}>{channelLabel(ch,field?.channels||data?.channels||[])}</option>)}</select></label>}</div>}</aside>
 
     <div className={styles.body}>
+      {/* The empty workspace has a heading of its own (EmptyStart). */}
+      {CLOUD_MODE&&(!!field||intakeShown||mode!=="image")&&<h1 className={styles.title}>画像解析</h1>}
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}
       <CloudNotices/>
       <ConnectionNotice onReconnected={()=>void act(()=>r.reconnected())}/>
-      {(r.error||localError)&&connected&&(isShowcaseNotice(localError||r.error)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{localError||r.error}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{localError||r.error}{((localError||r.error)===NUCLEAR_STAIN_REQUIRED||(localError||r.error).includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}{(localError||r.error)===aiStopped?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
+      {failure&&connected&&(isShowcaseNotice(failure)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{failure}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{failure}<ContactLink text={failure}/>{(failure===NUCLEAR_STAIN_REQUIRED||failure.includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}{failure===aiStopped||DROP_PROBLEMS.includes(failure)?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
       {/* One instance for both views: the first save switches to the experiment view (E-01). */}
       <section hidden={!setupShown} className={styles.imageWork}>{setupShown&&!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)&&intakeView}{setupShown&&setup}</section>
       <section hidden={mode!=="image"||setupShown} className={styles.imageWork}>
         {/* While a workspace is being read there is no field yet: the start (「画像を追加」) waits for the first answer
             (also in the prerendered page), so a workspace with fields never opens on it. */}
-        {!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)?intakeView:!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">読み込み中…</p></div>:!field&&!demo?<EmptyStart onGuide={()=>setSavingGuide(true)} disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><p>TIFF・OME-TIFF</p><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} count={undecided.fields} total={fields.length} disabled={busy}
+        {!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)?intakeView:!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">{untaken>0?`受け取り：${untaken}`:"読み込み中…"}</p></div>:CLOUD_MODE&&!data?<div className={styles.start}><p role="status">{untaken>0?`受け取り：${untaken}`:""}</p></div>:!field&&!demo?<EmptyStart onGuide={()=>setSavingGuide(true)} disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><p>TIFF・OME-TIFF</p><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} count={undecided.fields} total={fields.length} disabled={busy}
           onChoose={channel=>void act(()=>saveStains(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.id===channel?"nuclear":ch.role==="unused"?"unused":"measure"})),undecidedField.id))}
           onNone={()=>void act(()=>r.saveAssignments(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.role==="unused"?"unused":"measure"})),undecidedField.id))}/>:<>
           {/* What the image shows on the left (region, stain, colour mode), how it is laid out on the right (MV-08). */}
@@ -972,15 +1024,15 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
           {assignments&&<AssignmentEditor key={field.id} field={field} runtime={r} onSave={saveStains} onDone={()=>setAssignments(false)} onError={setLocalError}/>}
           {picker&&<div className={styles.comparisonPicker}>{planes.map(value=><label key={value.key}><input type="checkbox" checked={picked.includes(value.key)} onChange={e=>setPicked(previous=>e.target.checked?[...previous,value.key]:previous.filter(key=>key!==value.key))}/>{value.field.label} · {value.channel.stain||value.channel.id}</label>)}<button className={styles.icon} aria-label="比較対象を閉じる" onClick={()=>setPicker(false)}><Icon name="close"/></button></div>}
           {pairActive?<PairStage shortName={shortName} design={experiment!} fields={fields} runtime={r} target={target} channel={actualChannel} selectedField={field.id} region={region} historical={historical} onSelect={(id,ch,n)=>{setSelected(id);setChannel(ch);setRegion(n);}} onEditing={setEditing} runId={pairRunId} linked={pairLinked} tables={pairTables} onDisplay={setPairDisplay} composite={pairMerged} overlay={overlay} demo={demo} requested={pairRequest} onControl={demo?undefined:id=>void act(()=>r.saveExperiment({...experiment!,control_group_id:id}))} controlDisabled={actionBusy}
-            colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={partitionFor}/>:<ImageStage planes={visible} target={target} fieldId={field.id} region={region} rows={rows} onRegion={setRegion} onSelect={(id,ch,n)=>{setSelected(id);setChannel(ch);setRegion(n);}} onOpen={openField} runtime={r} editing={editing} onEditing={setEditing} colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={colorShown==="compartments"?partitionFor(field):undefined} historical={historical} backgrounds={backgrounds} backgroundDraw={backgroundDraw?{field:backgroundDraw.field,requestId:backgroundDraw.id,onSave:saveBackground,onCancel:()=>setBackgroundDraw(null)}:undefined} viewport={viewport} onViewport={(fid,value)=>setViewport(previous=>({...previous,[fid]:value}))} composite={merged} demo={demo} rowsField={rowsField} nucleusTable={nucleusTableSource} sideTable={!table&&(!!result||!!nucleusTableSource)} onSideTable={setSideRoom}
+            colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={partitionFor}/>:<ImageStage planes={visible} target={target} fieldId={field.id} region={region} rows={rows} unread={unread} onRegion={setRegion} onSelect={(id,ch,n)=>{setSelected(id);setChannel(ch);setRegion(n);}} onOpen={openField} runtime={r} editing={editing} onEditing={setEditing} colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={colorShown==="compartments"?partitionFor(field):undefined} historical={historical} backgrounds={backgrounds} backgroundDraw={backgroundDraw?{field:backgroundDraw.field,requestId:backgroundDraw.id,onSave:saveBackground,onCancel:()=>setBackgroundDraw(null)}:undefined} viewport={viewport} onViewport={(fid,value)=>setViewport(previous=>({...previous,[fid]:value}))} composite={merged} demo={demo} rowsField={rowsField} nucleusTable={nucleusTableSource} sideTable={!table&&(!!result||!!nucleusTableSource)} onSideTable={setSideRoom}
             requested={pairRequest} first={requestFirst} overlay={overlay}/>}
           {/* Side by side, each pane lists its own measurements; this row then only carries the selected field's actions. */}
-          {(!demo||!pairActive||!!candidate||!!field.exclusionReason||!!field.error)&&<div className={styles.measureToggle}>{!demo&&<ImageFacts fields={fields} selected={field.id} overview={overview?.key===overviewKey?overview.value:null} groupOf={groupOf} onPlaced={placedByFolder?()=>changeMode("experiment"):undefined} disabled={busy} onPixelSize={(ids,x,y)=>act(()=>r.setPixelSize(ids,x,y))}/>}{pairActive?demo&&<strong title={field.label}>{shortName(field)}</strong>:!result&&!nucleusTableSource?null:<button aria-expanded={table} aria-label={sideRoom?`測定値${rows.length?` · ${rows.length}`:""}（${table?"画像の横に戻す":"画像の下に広げる"}）`:undefined} title={sideRoom?(table?"測定値を画像の横に戻します":"測定値を画像の下に広げます"):undefined} onClick={()=>setTable(!table)}>測定値{rows.length?` · ${rows.length}`:""}</button>}{!pairActive&&!demo&&requestName&&(nucleusRequest||!!requestFirst)&&<span className={styles.valueCaption}>画像の値：{requestName}</span>}<span>{targets[target]}{shownBasis?`（${shownBasis}）`:""}{progressText(r.progressOf(field.id,target),r.stageOf(field.id))?` · ${progressText(r.progressOf(field.id,target),r.stageOf(field.id))}`:historicResult?" · 図の保存時の版":candidate?" · 検出候補":result?"":waitingDetection(field.id)?" · 核の画像を選択":" · 未測定"}</span>{r.progress[field.id]==="失敗"&&<button disabled={busy} onClick={()=>void act(()=>r.run(runTarget,field.id))}>再試行</button>}{candidate&&(imageAdoption?.fields.includes(field.id)?imageAdoption.state!=="running"&&adoptionActions(target):<button disabled={busy} onClick={()=>void act(()=>r.acceptCandidates(field.id,target))}>{demo?"候補を採用":"この輪郭を使う"}</button>)}{field.exclusionReason?<button onClick={()=>void act(()=>r.excludeField(field.id,null))}>解析対象に戻す</button>:field.error?<button onClick={()=>void act(()=>r.excludeField(field.id,"利用者が解析対象から除外"))}>この視野を除外</button>:null}</div>}
-          {table&&!pairActive&&(!!result||!!nucleusTableSource)&&<div className={styles.tableDrawer}><MeasurementsPanel heading={headingFor(!!nucleusTableSource?.shown,rows)} rowsField={rowsField} mode={colorShown} gate={field?gateTableFor(field.id):undefined} next={nextAction} partition={colorShown==="compartments"?partitionFor(field):undefined} rows={rows} region={region} onRegion={setRegion} editing={editing} nucleusTable={nucleusTableSource} first={requestFirst}/></div>}
+          {(!demo||!pairActive||!!candidate||!!field.exclusionReason||!!field.error)&&<div className={styles.measureToggle}>{!demo&&<ImageFacts fields={fields} selected={field.id} overview={overview?.key===overviewKey?overview.value:null} groupOf={groupOf} onPlaced={placedByFolder?()=>changeMode("experiment"):undefined} disabled={busy} onPixelSize={(ids,x,y)=>act(()=>r.setPixelSize(ids,x,y))}/>}{pairActive?demo&&<strong title={field.label}>{shortName(field)}</strong>:!result&&!nucleusTableSource?null:<button aria-expanded={table} aria-label={sideRoom?`測定値${rows.length?` · ${rows.length}`:""}（${table?"画像の横に戻す":"画像の下に広げる"}）`:undefined} title={sideRoom?(table?"測定値を画像の横に戻します":"測定値を画像の下に広げます"):undefined} onClick={()=>setTable(!table)}>測定値{rows.length?` · ${rows.length}`:""}</button>}{!pairActive&&!demo&&requestName&&(nucleusRequest||!!requestFirst)&&<span className={styles.valueCaption}>画像の値：{requestName}</span>}<span>{targets[target]}{shownBasis?`（${shownBasis}）`:""}{progressText(r.progressOf(field.id,target),r.stageOf(field.id))?` · ${progressText(r.progressOf(field.id,target),r.stageOf(field.id))}`:historicResult?" · 図の保存時の版":candidate?" · 検出候補":result?"":waitingDetection(field.id)?" · 核の画像を選択":" · 未測定"}</span>{r.progress[field.id]==="失敗"&&<button disabled={busy} onClick={()=>void act(()=>r.run(runTarget,field.id))}>再試行</button>}{candidate&&(imageAdoption?.fields.includes(field.id)?imageAdoption.state!=="running"&&adoptionActions(target):<button disabled={busy} onClick={()=>void act(()=>replacingQueuedPreview(()=>r.acceptCandidates(field.id,target)))}>{demo?"候補を採用":"この輪郭を使う"}</button>)}{field.exclusionReason?<button onClick={()=>void act(()=>r.excludeField(field.id,null))}>解析対象に戻す</button>:field.error?<button onClick={()=>void act(()=>r.excludeField(field.id,"利用者が解析対象から除外"))}>この視野を除外</button>:null}</div>}
+          {table&&!pairActive&&(!!result||!!nucleusTableSource)&&<div className={styles.tableDrawer}><MeasurementsPanel heading={headingFor(!!nucleusTableSource?.shown,rows)} rowsField={rowsField} mode={colorShown} gate={field?gateTableFor(field.id):undefined} next={nextAction} partition={colorShown==="compartments"?partitionFor(field):undefined} rows={rows} unread={unread} region={region} onRegion={setRegion} editing={editing} nucleusTable={nucleusTableSource} first={requestFirst}/></div>}
 
         </>}
       </section>
-      <section className={styles.resultWork} hidden={mode==="image"||mode==="experiment"}><ConnectedResults aiOpen={ai} sideSwitch={sideSwitch} goal={firstRunGoal(r.messages)} nucleolarBasis={["nucleoli","nucleoplasm"].includes(sourceTarget)?nextNucleolarBasis(r.settings.nucleolarDefinition,field?.nuclearChannelId,stainName):""} stainName={stainName} recorded={recordedStats} primary={primary} measured={measured} compareRequest={compareRequest} onCompared={setCompared} adapter={r.adapter} workspace={data?.workspaceId||""} selection={r.adapter.selection()} items={sources} target={sourceTarget} metric={metric} channel={metricUsesChannel(metric)?resultChannel||null:null} mode={mode==="image"||mode==="experiment"?lastResultMode:mode} shown={mode==="statistics"||mode==="figure"} onOpening={(opened,openedChannel)=>{if(explicitMetric.current)return;if(metric==="mean"){setMetric(opened);openedMetric.current=opened;}if(openedChannel&&!channelId)setChannel(openedChannel);}} reclassifyRequest={reclassifyRequest} experiment={experiment} experimentSha256={r.experimentSha256()} onEditExperiment={()=>changeMode("experiment")} onRunPreparation={value=>explained(()=>r.saveExperiment(withRunPreparation(experiment!,value)))} onImages={()=>changeMode("image")} onStatistics={()=>changeMode("statistics")} onSource={(id,n,revision,source,ch,structure)=>void openSource(id,n,revision,source,ch,structure)} onAnalysisTargetChange={setTarget} onOpeningTarget={opening=>{if(!explicitMetric.current)setTarget(opening);}} onPrepareMissing={ids=>replacingQueuedPreview(()=>r.run(sourceTarget,ids))} candidates={statisticsCandidates} disabled={r.busy} gfp={gfpFilter} channelGate={channelFilter} initialSpec={storedSpec||undefined} onSaveDraft={draft=>r.saveResultDraft(draft)} onMetricChange={(nextMetric,nextChannel,chosen)=>{if(chosen)explicitMetric.current=true;setMetric(nextMetric);if(nextChannel)setChannel(nextChannel);}}/></section>
+      <section className={styles.resultWork} hidden={mode==="image"||mode==="experiment"}><ConnectedResults aiOpen={ai} sideSwitch={sideSwitch} goal={firstRunGoal(r.messages)} nucleolarBasis={["nucleoli","nucleoplasm"].includes(sourceTarget)?nextNucleolarBasis(r.settings.nucleolarDefinition,field?.nuclearChannelId,stainName):""} stainName={stainName} recorded={recordedStats} primary={primary} loading={r.loading} reread={reread} measured={measured} compareRequest={compareRequest} onCompared={setCompared} adapter={r.adapter} workspace={data?.workspaceId||""} selection={r.adapter.selection()} items={sources} target={sourceTarget} metric={metric} channel={metricUsesChannel(metric)?resultChannel||null:null} mode={mode==="image"||mode==="experiment"?lastResultMode:mode} shown={mode==="statistics"||mode==="figure"} onOpening={(opened,openedChannel)=>{if(explicitMetric.current)return;if(metric==="mean"){setMetric(opened);openedMetric.current=opened;}if(openedChannel&&!channelId)setChannel(openedChannel);}} reclassifyRequest={reclassifyRequest} experiment={experiment} experimentSha256={r.experimentSha256()} onEditExperiment={()=>changeMode("experiment")} onRunPreparation={value=>explained(()=>r.saveExperiment(withRunPreparation(experiment!,value)))} onImages={()=>changeMode("image")} onStatistics={()=>changeMode("statistics")} onSource={(id,n,revision,source,ch,structure)=>void openSource(id,n,revision,source,ch,structure)} onAnalysisTargetChange={setTarget} onOpeningTarget={opening=>{if(!explicitMetric.current)setTarget(opening);}} onPrepareMissing={ids=>replacingQueuedPreview(()=>r.run(sourceTarget,ids))} candidates={statisticsCandidates} disabled={r.busy||r.saving} gfp={gfpFilter} channelGate={channelFilter} initialSpec={storedSpec||undefined} onSaveDraft={draft=>r.saveResultDraft(draft)} onMetricChange={(nextMetric,nextChannel,chosen)=>{if(chosen)explicitMetric.current=true;setMetric(nextMetric);if(nextChannel)setChannel(nextChannel);}}/></section>
     </div>
 
     {(mode==="image"&&!!field||ai)&&(panel||ai)&&<aside className={styles.inspector} aria-label={ai?"AI":"画像解析"}><div className={styles.panelHeading}>{ai&&(mode==="statistics"||mode==="figure")&&sideSwitch}<h2>{ai?"AI":"画像解析"}</h2><button className={styles.icon} aria-label="パネルを閉じる" onClick={()=>dispatchPanel("close")}><Icon name="close"/></button></div><div className={styles.inspectorBody}>
@@ -992,7 +1044,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
           <div><button disabled={actionBusy} onClick={()=>{markProposalScopeSeen();void sendInstruction(scopePending.value,true,scopePending.retry,scopePending.message);}}>確認して送信</button>
             <button disabled={actionBusy} onClick={()=>{setIncludePreviews(false);markProposalScopeSeen();void sendInstruction(scopePending.value,true,scopePending.retry,scopePending.message);}}>縮小画像なしで送信</button>
             <button onClick={()=>{setScopePending(null);returnFocus();}}>キャンセル</button></div></section>}
-        {retryPending!==null&&<section ref={reveal} tabIndex={-1} role="group" aria-label="AIへの再送の確認"><p>{retryPending.answered?"記録済みの回答の取り直し。再送は課金の対象になり得ます。":"前回の依頼：未完了。再送は課金の対象になり得ます。"}</p>
+        {retryPending!==null&&<section ref={reveal} tabIndex={-1} role="group" aria-label="AIへの再送の確認"><p>{retryPending.answered?"記録済みの回答の取り直し。":"前回の依頼：未完了。"}{CLOUD_MODE?"今月の枠を使う場合があります。":"再送は課金の対象になり得ます。"}</p>
           <div><button disabled={actionBusy} onClick={()=>void sendInstruction(retryPending.value,false,retryPending.retry,retryPending.message)}>再送</button>
             <button onClick={()=>{setRetryPending(null);returnFocus();}}>キャンセル</button></div></section>}
         {demoReply&&<p>{demoReply}</p>}
@@ -1021,11 +1073,11 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         <section><h3>測定</h3><MetricSelect value={metric} onChange={id=>{setMetric(id);ask(id,target);}} calibrated={calibrated} offered={metricOffered}/><label>背景補正<select value={r.settings.background} disabled={busy} onChange={e=>setSetting("background",e.target.value as RuntimeSettings["background"])}><option value="raw">なし（原値）</option><option value="automatic">自動推定</option><option value="confirmed_roi">背景ROI</option></select></label>{r.settings.background==="confirmed_roi"&&field&&<ConnectedBackground fieldId={field.id} fieldLabel={field.label} channels={field.channels.map(ch=>({...ch,role:ch.role||undefined}))} backgrounds={backgrounds} confirmedChannelIds={storedSpec?.confirmed_channel_ids||[]} disabled={r.busy} drawing={!!backgroundDraw} onDraw={channels=>{setCompare(false);setBackgroundDraw({field:field.id,channels,id:crypto.randomUUID()});}} onRemove={async channels=>{const updated={...backgrounds,[field.id]:{...backgrounds[field.id]}};for(const ch of channels)delete updated[field.id][ch];await r.saveBackgrounds(updated,storedSpec?.confirmed_channel_ids||[]);}}/>}</section>
       </>}
     </div></aside>}
-    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{intakeLine&&<p role="status" className={styles.intakeResult}>{intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();submit();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={submit}><Icon name="send"/></button></footer>
+    <footer className={styles.composer}><AiAvailabilityHint onSettings={()=>dispatchPanel("open-ai")}/>{(intakeCount>0||r.importIssues.length>0)&&<button type="button" className={styles.importIssues} aria-expanded={intakeShown} onClick={()=>{setIntakeShown(!intakeShown);if(mode!=="image"&&mode!=="experiment")setMode("image");}}>{intakeCount>0?`取込 ${intakeCount}件`:"取込"}</button>}{(untaken>0&&!!fields.length||intakeLine)&&<p role="status" className={styles.intakeResult}>{untaken>0&&!!fields.length?`受け取り：${untaken}`:intakeLine}</p>}<button className={styles.icon} aria-label="AIの会話を開く" aria-pressed={ai} onClick={()=>dispatchPanel("toggle-ai")}><Icon name="ai"/></button><textarea ref={composer} disabled={!aiAccess.available} aria-label="AIへの指示" placeholder={demo&&showcase.examples.length?"AIに指示（例から選択）":"AIに指示"} value={instruction} onFocus={!ai?()=>dispatchPanel("open-ai"):undefined} onChange={e=>{setHeld(null);setInstruction(e.target.value);}} onKeyDown={e=>{if(!sendsText(e))return;e.preventDefault();submit();}} rows={1}/>{held&&<p role="status" className={styles.heldNote}>{held.note}</p>}<button className={styles.send} aria-label="AIへ送信" disabled={!canSend} onClick={submit}><Icon name="send"/></button></footer>
     {demo&&<DemoGuide open={guide} onClose={closeGuide} onStep={guideStep} dataset={showcase.dataset}/>}
     {savingGuide&&<ImageSavingGuide onClose={()=>setSavingGuide(false)}/>}
     <input hidden type="file" multiple accept={SELECTABLE} ref={fileInput} data-testid="file-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/><input hidden type="file" multiple ref={folderInput} data-testid="folder-input" disabled={intakeDisabled} onChange={e=>{setCancelled(false);add(e.target.files);e.target.value="";}}/>
-  </main>;
+  </main></CardsInView>;
 }
 
 
@@ -1036,6 +1088,12 @@ const CANDIDATE_SUMMARY:Record<string,{value:(row:CompartmentSummaryRow)=>number
 };
 
 /** The per-nucleus summaries of candidate nucleoplasm runs on screen, read once per field and revision. */
+/** One field of the list: its image, its short name and its state, or how many regions it has. */
+const FieldCard=memo(function FieldCard({id,label,name,image,text,count,candidate,disabled,selected,shown,onOpen}:{id:string;label:string;name:string;image?:string;text:string;count:string;candidate:boolean;disabled:boolean;selected:boolean;shown:boolean;onOpen:(id:string)=>void}){
+  return <button className={styles.fieldCard} disabled={disabled} aria-pressed={selected} data-shown={shown} onClick={()=>onOpen(id)} title={label}><FieldImage id={id} src={image} alt={label}/>
+    <span className={styles.fieldName}>{name.split(/(?<=_)/).map((part,index)=><Fragment key={index}>{index>0&&<wbr/>}{part}</Fragment>)}</span><small>{text||<>{count}{candidate&&<><wbr/>（候補）</>}</>}</small></button>;
+});
+
 function useCandidateSummaries(load:(revision:string,field:string)=>Promise<CompartmentSummaryFile>,sources:Array<{field:string;revision:string}>){
   const wanted=JSON.stringify(sources);
   const [state,setState]=useState<Record<string,{revision:string;rows:CompartmentSummaryRow[]}>>({});
@@ -1123,12 +1181,12 @@ function AssignmentEditor({field,runtime:r,onSave,onDone,onError}:{field:ReviewF
   return <div className={styles.assignments}>{draft.map((ch,index)=><label key={ch.channel_id}>{field.previews[ch.channel_id]&&<img src={field.previews[ch.channel_id]} alt={ch.channel_id}/>}<strong>{ch.channel_id}</strong><input aria-label={`${ch.channel_id}の染色名`} placeholder="染色名" value={ch.stain||""} onChange={e=>setDraft(previous=>previous.map((item,i)=>i===index?{...item,stain:e.target.value||null}:item))}/>{ch.stain&&fromFilename.get(ch.channel_id)===ch.stain&&<small className={styles.stainHint}>ファイル名から読み取った名前です。撮影記録の染色名と照合してください。</small>}<select aria-label={`${ch.channel_id}の役割`} value={ch.role} onChange={e=>setDraft(previous=>previous.map((item,i)=>({...item,role:i===index?e.target.value as ChannelAssignment["role"]:e.target.value==="nuclear"&&item.role==="nuclear"?"measure":item.role})))}><option value="nuclear">核検出</option><option value="measure">測定</option><option value="unused">使用しない</option></select></label>)}<button disabled={r.busy&&!r.detecting} className={styles.primary} onClick={()=>{void onSave(draft).then(onDone).catch(e=>onError(e instanceof Error?e.message:"保存できませんでした。"));}}>保存</button></div>;
 }
 
-function ImageStage({planes,target,fieldId,region,rows,rowsField,onRegion,onSelect,onOpen,runtime:r,editing,onEditing,colorBy,states,legend,fills,gateTable,heading,next,partition,historical,backgrounds,backgroundDraw,viewport,onViewport,composite=false,demo=false,nucleusTable,sideTable=true,onSideTable,requested,first,overlay}:ColorView&{partition?:ReactNode;composite?:boolean;
+function ImageStage({planes,target,fieldId,region,rows,unread,rowsField,onRegion,onSelect,onOpen,runtime:r,editing,onEditing,colorBy,states,legend,fills,gateTable,heading,next,partition,historical,backgrounds,backgroundDraw,viewport,onViewport,composite=false,demo=false,nucleusTable,sideTable=true,onSideTable,requested,first,overlay}:ColorView&{partition?:ReactNode;composite?:boolean;
   /** The stains of the colour merge (重ねる染色, #317 D5); every stain when null. */
   overlay?:string[]|null;
   /** The measure asked for (#317 B6): its values on every nucleus of the image, and its column first. `nucleus`: a value
    *  of each nucleus, written at the nuclei of the same run when the image shows their nucleoplasm or nucleoli. */
-  requested?:{label:string;values:(fieldId:string)=>RequestedValues|undefined;nucleus?:boolean;selection?:NucleusTableSource["selection"]};first?:ReturnType<typeof regionColumn>;demo?:boolean;sideTable?:boolean;onSideTable?:(shown:boolean)=>void;rowsField:string;nucleusTable?:NucleusTableSource;planes:Array<{field:ReviewField;channel:{id:string;stain:string|null};key:string}>;target:ReviewTarget;fieldId:string;region?:number;rows:MeasurementRow[];onRegion:(n:number)=>void;onSelect:(field:string,ch:string,n?:number)=>void;onOpen:(field:string,ch:string)=>void;runtime:Runtime;editing:boolean;onEditing:(v:boolean)=>void;historical:Historical|null;backgrounds:WorkspaceBackgrounds;backgroundDraw?:{field:string;requestId:string;onSave:(polygon:Point[])=>Promise<void>;onCancel:()=>void};viewport:Record<string,ReviewImageViewport|null>;onViewport:(fid:string,value:ReviewImageViewport|null)=>void}){
+  requested?:{label:string;values:(fieldId:string)=>RequestedValues|undefined;nucleus?:boolean;selection?:NucleusTableSource["selection"]};first?:ReturnType<typeof regionColumn>;demo?:boolean;sideTable?:boolean;onSideTable?:(shown:boolean)=>void;rowsField:string;nucleusTable?:NucleusTableSource;planes:Array<{field:ReviewField;channel:{id:string;stain:string|null};key:string}>;target:ReviewTarget;fieldId:string;region?:number;rows:MeasurementRow[];unread?:string;onRegion:(n:number)=>void;onSelect:(field:string,ch:string,n?:number)=>void;onOpen:(field:string,ch:string)=>void;runtime:Runtime;editing:boolean;onEditing:(v:boolean)=>void;historical:Historical|null;backgrounds:WorkspaceBackgrounds;backgroundDraw?:{field:string;requestId:string;onSave:(polygon:Point[])=>Promise<void>;onCancel:()=>void};viewport:Record<string,ReviewImageViewport|null>;onViewport:(fid:string,value:ReviewImageViewport|null)=>void}){
   const ref=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:800,height:600});
   useEffect(()=>{const node=ref.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[]);
   const single=planes.length===1;const layout=imageStageLayout(planes.map(plane=>plane.field),size);
@@ -1165,14 +1223,14 @@ function ImageStage({planes,target,fieldId,region,rows,rowsField,onRegion,onSele
           initialZoom={demo&&single?1.8:undefined} initialFocus={demo&&single?nucleus?centre(nucleus.points):densestPoint(r.currentResult(plane.field.id,"nuclei")?.masks.regions||[],plane.field.width/4):undefined}/>:<p>画像を読み込み中…</p>}
       </div>;
     })}
-    {showTable&&<div className={styles.sideMeasurements}><MeasurementsPanel heading={heading(!!nucleusTable?.shown,rows)} rowsField={rowsField} mode={colorBy} gate={gateTable(fieldId)} next={next} partition={partition} rows={rows} region={region} onRegion={onRegion} editing={editing} nucleusTable={nucleusTable} first={first}/></div>}
+    {showTable&&<div className={styles.sideMeasurements}><MeasurementsPanel heading={heading(!!nucleusTable?.shown,rows)} rowsField={rowsField} mode={colorBy} gate={gateTable(fieldId)} next={next} partition={partition} rows={rows} unread={unread} region={region} onRegion={onRegion} editing={editing} nucleusTable={nucleusTable} first={first}/></div>}
   </div>;
 }
 
 /** The table of what the image shows (MV-06, MV-07): its heading names per what, which stain and which values; the
  * colour mode decides the rows. Values come from the API. Shown once, beside the image or below it, with the next step. */
-function MeasurementsPanel({heading,mode,gate,next,rows,rowsField,region,onRegion,editing,nucleusTable,partition,first}:{heading:string;mode:ColorBy;gate?:NucleusTableGate;next?:NextAction|null;first?:ReturnType<typeof regionColumn>;
-  rows:MeasurementRow[];rowsField:string;region?:number;onRegion:(n:number)=>void;editing:boolean;nucleusTable?:NucleusTableSource;partition?:ReactNode}){
+function MeasurementsPanel({heading,mode,gate,next,rows,unread,rowsField,region,onRegion,editing,nucleusTable,partition,first}:{heading:string;mode:ColorBy;gate?:NucleusTableGate;next?:NextAction|null;first?:ReturnType<typeof regionColumn>;
+  rows:MeasurementRow[];unread?:string;rowsField:string;region?:number;onRegion:(n:number)=>void;editing:boolean;nucleusTable?:NucleusTableSource;partition?:ReactNode}){
   // In a comparison of images the table may list another field than the one in view: its heading names it.
   const field=rowsField?`${rowsField} · `:"";
   const nucleusRows=mode==="positivity"||!!nucleusTable?.shown;
@@ -1184,7 +1242,7 @@ function MeasurementsPanel({heading,mode,gate,next,rows,rowsField,region,onRegio
     :<>
     {nucleusRows&&nucleusTable?<ConnectedNucleusTable load={nucleusTable.load} save={nucleusTable.save} field={nucleusTable.field} nuclearRevision={nucleusTable.nuclearRevision} request={nucleusTable.request} nucleolarRevision={nucleusTable.nucleolarRevision} adoption={nucleusTable.adoption} candidates={nucleusTable.candidates} channels={nucleusTable.channels} exclusion={nucleusTable.exclusion} gate={mode==="positivity"?gate:undefined} selected={nucleusTable.selection?nucleusTable.selection.selected(nucleusTable.field):region} onSelect={nucleusTable.selection?n=>nucleusTable.selection!.select(nucleusTable.field,n):onRegion} aside={next?<NextStep next={next}/>:undefined}/>
     :mode==="positivity"?<p>核ごとの判定には、核の検出と採用が必要です。</p>
-    :rows.length?<MeasurementTable rows={rows} selected={region} onSelect={onRegion} first={first}/>:<p>測定値なし</p>}</>}
+    :rows.length?<MeasurementTable rows={rows} selected={region} onSelect={onRegion} first={first}/>:<p>{unread??"測定値なし"}</p>}</>}
     {editing&&<p>描画を保存するか、取り消してください。</p>}
   </>;
 }

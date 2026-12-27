@@ -2,8 +2,8 @@
 
 import json
 import secrets
-import shutil
 import time
+from contextlib import ExitStack
 from typing import Annotated, Literal
 
 import numpy as np
@@ -36,15 +36,18 @@ from cytellect_analysis.planning import CandidateId, PlanInput
 from cytellect_analysis.review import unresolved_nucleolar_failures
 from cytellect_analysis.synthetic import synthetic_field
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import DataError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .analysis_spec import register_analysis_spec_routes
 from .app_update import register_app_update_routes
+from .capacity import check_room, ended_by_full_disk, require_disk
 from .channel_assignments import register_channel_assignment_routes
 from .channel_gates import register_channel_gate_routes
 from .common_statistics import register_common_statistics_routes
@@ -53,6 +56,7 @@ from .db import (
     DIRECT_JOBS_WAITING,
     CommitUnanswered,
     Store,
+    add_job,
     digest,
     direct_jobs_waiting,
     field_snapshot,
@@ -69,22 +73,27 @@ from .db import (
 from .descriptive import register_descriptive_routes
 from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
+from .field_results import register_field_result_routes
 from .figure_render import register_figure_render_routes
+from .files import STORAGE_FAULTS
 from .imports import register_import_routes
 from .intake import register_intake_routes
+from .job_results import register_job_result_routes
 from .live_comparison import register_live_comparison_routes
 from .nucleus_tables import register_nucleus_table_routes
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution, register_planning_routes
+from .principal import Principal, make_principal
 from .proposals import register_proposal_routes
 from .region_cohorts import register_region_cohort_routes
 from .region_comparisons import register_region_comparison_routes
 from .region_partitions import register_region_partition_routes
-from .regions import is_region, register_region_routes
+from .regions import holds_other_workflow, is_region, register_region_routes
+from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
-from .views import FieldView, JobView, MasksView, RevisionView, SessionView, WorkspaceView
+from .views import FieldView, FileLink, JobView, MasksView, RevisionView, SessionView, WorkspaceView
 from .workspace_runs import register_workspace_run_routes
 from .workspace_selection import forget_wishes, register_workspace_selection_routes
 
@@ -140,12 +149,20 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         allow_headers=["Content-Type", "X-Cytellect-Request"],
         expose_headers=[PREVIEW_DISPLAY_HEADER],
     )
-    api.add_middleware(UploadGuardMiddleware, store=store, settings=settings)
+    principal = make_principal(store, settings)
+    # Called with a workspace that someone asks for who is not its owner; the answer is as if there were none. The Web service will
+    # log it (W22 of the cloud migration plan).
+    api.state.refused = lambda wid: None
+    api.add_middleware(UploadGuardMiddleware, store=store, settings=settings, principal=principal,
+                       refused=lambda wid: api.state.refused(wid))
     attempts: dict[str, list[float]] = {}
 
     @api.middleware("http")
     async def security(request: Request, call_next):
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        # The Web service's own callers prove who they are by a ticket or an ID token. Their routes read no cookie, which is
+        # what a page of another site could misuse.
+        internal = settings.runtime == "cloud" and request.scope["path"].startswith("/v1/internal/")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not internal:
             if (
                 request.headers.get("origin") != settings.app_origin
                 or request.headers.get("x-cytellect-request") != "1"
@@ -164,9 +181,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             response = JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
         except CommitUnanswered:
             response = JSONResponse({"detail": "busy_try_again"}, status_code=503)
-        except Exception:
+        except Exception as error:
             # Never send exception details or request payloads to public logs.
-            response = JSONResponse({"detail": "internal_error"}, status_code=500)
+            full = ended_by_full_disk(store, error)
+            response = JSONResponse({"detail": "disk_full" if full else "internal_error"}, status_code=413 if full else 500)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -175,6 +193,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         # directly as a document cannot run script or load anything from elsewhere.
         response.headers["Content-Security-Policy"] = API_CONTENT_SECURITY_POLICY
         return response
+
+    @api.exception_handler(StarletteHTTPException)
+    async def refused(request, error):
+        """As FastAPI answers, but an upload that the full disk did not take while it was received is not a body it cannot
+        read."""
+        if error.__cause__ is not None and ended_by_full_disk(store, error.__cause__):
+            error = HTTPException(413, "disk_full")
+        return await http_exception_handler(request, error)
 
     @api.exception_handler(RequestValidationError)
     async def invalid_request(_request, _error):
@@ -195,17 +221,15 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return JSONResponse({"detail": "invalid_analysis_input"}, status_code=422)
 
     def owner(request: Request):
-        token = request.cookies.get(settings.cookie_name)
-        session = store.one(sessions, digest=digest(token)) if token else None
-        if not session or session["revoked"] or session["expires"] <= time.time():
-            raise HTTPException(401, "session_required")
-        return session["owner"]
+        return principal(request).owner
 
     Owner = Annotated[str, Depends(owner)]
 
     def workspace(wid, who):
         value = store.one(workspaces, id=wid)
         if not store.workspace_is_live(value) or value["owner"] != who:
+            if value and value["owner"] != who:
+                api.state.refused(wid)
             raise HTTPException(404, "workspace_not_found")
         return value
 
@@ -233,23 +257,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 .values(expires=time.time() + settings.retention_seconds)
             )
 
-    def queue(conn, wid, rid, kind, payload):
+    def queue(conn, wid, rid, kind, payload, config=None):
         # The steps of a workspace run are bounded on their own and do not hold statistics or figures back (#317 A1).
-        if direct_jobs_waiting(conn) >= DIRECT_JOBS_WAITING:
+        if direct_jobs_waiting(conn, wid) >= DIRECT_JOBS_WAITING:
             raise HTTPException(429, "queue_full")
-        jid = uid()
-        conn.execute(
-            jobs.insert().values(
-                id=jid,
-                workspace_id=wid,
-                revision_id=rid,
-                kind=kind,
-                state="queued",
-                payload=payload,
-                created=time.time(),
-                attempts=0,
-            )
-        )
+        jid = add_job(conn, settings, wid, rid, kind, payload, config)
         touch(conn, wid)
         return jid
 
@@ -275,7 +287,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         }
 
     @api.post("/v1/invitations/redeem")
-    def redeem(body: InviteInput, request: Request, response: Response):
+    def redeem(body: Checked[InviteInput], request: Request, response: Response):
         key = digest(request.client.host if request.client else "unknown")
         now = time.time()
         recent = [t for t in attempts.get(key, []) if t > now - 60]
@@ -287,7 +299,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 if not any(t > now - 60 for t in attempts[old]):
                     attempts.pop(old, None)
         token = secrets.token_urlsafe(32)
-        principal = uid()
+        invited = uid()
         with store.transaction() as c:
             invitation = (
                 c.execute(select(invitations).where(invitations.c.digest == digest(body.token)))
@@ -299,7 +311,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             c.execute(update(invitations).where(invitations.c.digest == digest(body.token)).values(used=True))
             c.execute(
                 sessions.insert().values(
-                    digest=digest(token), owner=principal, expires=now + 7 * 86400, revoked=False
+                    digest=digest(token), owner=invited, expires=now + 7 * 86400, revoked=False
                 )
             )
         response.set_cookie(
@@ -339,7 +351,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         ]
 
     @api.post("/v1/workspaces", status_code=201, response_model=WorkspaceView)
-    def new_workspace(body: WorkspaceInput, who: Owner):
+    def new_workspace(body: Checked[WorkspaceInput], who: Annotated[Principal, Depends(principal)]):
         wid = uid()
         selected_plan = None
         if body.plan is not None and body.plan_candidate_id is not None:
@@ -351,7 +363,9 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             c.execute(
                 workspaces.insert().values(
                     id=wid,
-                    owner=who,
+                    owner=who.owner,
+                    lab_id=who.lab,
+                    created_by=who.user,
                     title=body.title,
                     created=time.time(),
                     expires=time.time() + settings.retention_seconds,
@@ -367,7 +381,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return store.workspace_view(workspace(wid, who))
 
     @api.patch("/v1/workspaces/{wid}", response_model=WorkspaceView)
-    def rename_workspace(wid: str, body: WorkspaceTitle, who: Owner):
+    def rename_workspace(wid: str, body: Checked[WorkspaceTitle], who: Owner):
         workspace(wid, who)
         with store.transaction() as c:
             touch(c, wid)
@@ -435,9 +449,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         ):
             raise HTTPException(422, "provide_dapi_and_ncl_or_gfp_or_one_ome")
         fid = uid()
-        folder = store.safe_path("workspaces", wid, "fields", fid)
-        folder.mkdir(parents=True)
         uploads = {"ome": ome} if ome else {r: f for r, f in {"dapi": dapi, "ncl": ncl, "gfp": gfp}.items() if f is not None}
+        with store.files.draft(wid, "fields", fid) as draft:
+            return await save_field(draft, wid, fid, md, uploads, legacy, mapping, channel_roles)
+
+    async def save_field(draft, wid, fid, md, uploads, legacy, mapping, channel_roles):
+        """Write what was sent into the draft, read it and add its row."""
+        folder = draft.folder
         total = 0
         try:
             input_info = {}
@@ -452,7 +470,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                             raise HTTPException(413, "field_upload_limit")
                         output.write(chunk)
                 input_info[role] = {"sha256": sha256(path), "bytes": path.stat().st_size}
-            if ome:
+            if "ome" in uploads:
                 indices = json.loads(mapping)
                 if not isinstance(indices, list) or any(type(v) is not int for v in indices):
                     raise ValueError("invalid_mapping")
@@ -476,23 +494,19 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 "legacy": legacy,
                 "inputs": input_info,
                 "axes": "YX",
-                "channel_mapping": json.loads(mapping) if ome else list(channels),
+                "channel_mapping": json.loads(mapping) if "ome" in uploads else list(channels),
                 "channel_roles": list(channels),
                 "channel_dtypes": {role: str(array.dtype) for role, array in channels.items()},
             }
+            require_disk(store)
+            draft.publish()
             with store.transaction() as c:
                 w = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                count = c.execute(
-                    select(func.count()).select_from(fields).where(fields.c.workspace_id == wid)
-                ).scalar_one()
                 if not store.workspace_is_live(w):
                     raise HTTPException(404, "workspace_not_found")
-                if any(is_region(existing) for existing in c.execute(
-                    select(fields).where(fields.c.workspace_id == wid)
-                ).mappings()):
+                if holds_other_workflow(c, wid, region=False):
                     raise HTTPException(409, "workflow_kind_mismatch")
-                if count >= settings.max_fields or w["bytes"] + total > settings.max_upload_bytes:
-                    raise HTTPException(413, "workspace_limit")
+                check_room(settings, w, total)
                 c.execute(
                     fields.insert().values(
                         id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=False,
@@ -502,14 +516,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 c.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 touch(c, wid)
                 saved = dict(c.execute(select(fields).where(fields.c.id == fid)).mappings().one())
+            draft.keep()
             return saved
-        except CommitUnanswered:
+        except (CommitUnanswered, HTTPException):
             raise
-        except HTTPException:
-            shutil.rmtree(folder)
-            raise
-        except Exception:
-            shutil.rmtree(folder)
+        except Exception as exc:
+            if ended_by_full_disk(store, exc):
+                raise HTTPException(413, "disk_full") from None
             raise HTTPException(422, "unsupported_or_invalid_image") from None
         finally:
             for file in uploads.values():
@@ -521,24 +534,22 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         workspace(wid, who)
         rows = []
         generated_bytes = 0
-        created_folders = []
-        try:
+        drafts = []
+        with ExitStack() as opened:
             # The images are complete before the write transaction opens; a refusal inside it removes them again.
             for i in range(6):
                 fid = uid()
-                folder = store.safe_path("workspaces", wid, "fields", fid)
-                created_folders.append(folder)
-                folder.mkdir(parents=True)
+                draft = opened.enter_context(store.files.draft(wid, "fields", fid))
+                drafts.append(draft)
+                folder = draft.folder
                 channels, nuclei, nucleoli = synthetic_field(i)
                 inputs = {}
                 for role, array in channels.items():
                     np.save(folder / f"{role}.npy", array, allow_pickle=False)
                     tifffile.imwrite(folder / f"{role}.tif", array)
-                    inputs[role] = {
-                        "sha256": sha256(folder / f"{role}.tif"),
-                        "bytes": (folder / f"{role}.tif").stat().st_size,
-                    }
-                    generated_bytes += inputs[role]["bytes"]
+                    size = (folder / f"{role}.tif").stat().st_size
+                    inputs[role] = {"sha256": sha256(folder / f"{role}.tif"), "bytes": size}
+                    generated_bytes += size
                 np.savez_compressed(folder / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
                 md = FieldMetadata(
                     condition="Control" if i % 2 == 0 else "Treatment",
@@ -558,20 +569,15 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     "channel_roles": ["dapi", "ncl", "gfp"],
                 }
                 rows.append(dict(id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=True))
+            require_disk(store)
+            for draft in drafts:
+                draft.publish()
             with store.transaction() as c:
                 current = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
                 touch(c, wid)
-                count = c.execute(
-                    select(func.count()).select_from(fields).where(fields.c.workspace_id == wid)
-                ).scalar_one()
-                if any(is_region(existing) for existing in c.execute(
-                    select(fields).where(fields.c.workspace_id == wid)
-                ).mappings()):
+                if holds_other_workflow(c, wid, region=False):
                     raise HTTPException(409, "workflow_kind_mismatch")
-                if count + 6 > settings.max_fields:
-                    raise HTTPException(413, "field_limit")
-                if current["bytes"] + generated_bytes > settings.max_upload_bytes:
-                    raise HTTPException(413, "workspace_limit")
+                check_room(settings, current, generated_bytes)
                 first = next_position(c, wid)
                 for index, row in enumerate(rows):
                     c.execute(fields.insert().values(**row, position=first + index))
@@ -580,13 +586,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + generated_bytes)
                 )
-        except CommitUnanswered:
-            raise
-        except Exception:
-            for folder in created_folders:
-                if folder.exists():
-                    shutil.rmtree(folder)
-            raise
+            for draft in drafts:
+                draft.keep()
         return {
             "field_ids": [row["id"] for row in rows],
             "synthetic": True,
@@ -618,7 +619,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         })
 
     @api.post("/v1/workspaces/{wid}/analyses", status_code=202)
-    def start_analysis(wid: str, body: AnalysisRequest, who: Owner):
+    def start_analysis(wid: str, body: Checked[AnalysisRequest], who: Owner):
         selected_workspace = workspace(wid, who)
         selected = [f for f in store.rows(fields, workspace_id=wid) if not is_region(f)]
         if body.field_ids is not None:
@@ -674,7 +675,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(c, wid, rid, "analysis", {})
+            jid = queue(c, wid, rid, "analysis", {}, config)
             c.execute(update(workspaces).where(workspaces.c.id == wid).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 
@@ -708,7 +709,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             }
 
     @api.post("/v1/revisions/{rid}/edits", status_code=202)
-    def edit(rid: str, body: MaskEdit, who: Owner):
+    def edit(rid: str, body: Checked[MaskEdit], who: Owner):
         parent = legacy_revision(rid, who)
         require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
@@ -736,12 +737,12 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(c, w["id"], child, "analysis", {})
+            jid = queue(c, w["id"], child, "analysis", {}, config)
             c.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=child))
         return {"revision_id": child, "job_id": jid}
 
     @api.post("/v1/workspaces/{wid}/current")
-    def choose_revision(wid: str, body: RevisionInput, who: Owner):
+    def choose_revision(wid: str, body: Checked[RevisionInput], who: Owner):
         workspace(wid, who)
         rev = revision(body.revision_id, who)
         if rev["workspace_id"] != wid or rev["state"] != "succeeded":
@@ -767,12 +768,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             ledger = compartment_ledger(rev["config"], read_json(result_file(store, rev, "measurements.json")),
                                         read_json(result_file(store, rev, "provenance.json")),
                                         None if field_id is None else [field_id])
+        except STORAGE_FAULTS:
+            raise
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         return {"policy": MISSING_POLICY, "fields": ledger}
 
     @api.post("/v1/revisions/{rid}/review")
-    def review(rid: str, who: Owner, body: ReviewInput = ReviewInput()):
+    def review(rid: str, who: Owner, body: Checked[ReviewInput] = ReviewInput()):
         rev = revision(rid, who)
         report = read_json(result_file(store, rev, "measurements.json"))
         if report["field_failures"]:
@@ -825,7 +828,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {"reviewed": True}
 
     @api.post("/v1/revisions/{rid}/statistics", status_code=202)
-    def statistics(rid: str, body: StatisticsRequest, who: Owner):
+    def statistics(rid: str, body: Checked[StatisticsRequest], who: Owner):
         rev = legacy_revision(rid, who)
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")
@@ -837,6 +840,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             alternate = revision(alternate_id, who)
             try:
                 validate_region_revision(store, rev, alternate)
+            except STORAGE_FAULTS:
+                raise
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from None
         with store.transaction() as c:
@@ -892,12 +897,12 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(conn, w["id"], rid, "analysis", {} if adopt is None else {"adopt": adopt})
+            jid = queue(conn, w["id"], rid, "analysis", {} if adopt is None else {"adopt": adopt}, config)
             conn.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 
     @api.post("/v1/revisions/{rid}/reconfigure", status_code=202)
-    def reconfigure(rid: str, body: AnalysisRequest, who: Owner):
+    def reconfigure(rid: str, body: Checked[AnalysisRequest], who: Owner):
         parent = legacy_revision(rid, who)
         require_result(store, parent)
         previous = Recipe.model_validate(parent["config"]["recipe"])
@@ -944,7 +949,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return child_revision(parent, config)
 
     @api.post("/v1/revisions/{rid}/resegment", status_code=202)
-    def resegment(rid: str, body: ResegmentInput, who: Owner):
+    def resegment(rid: str, body: Checked[ResegmentInput], who: Owner):
         parent = legacy_revision(rid, who)
         require_result(store, parent)
         if not set(body.field_ids).issubset(parent["config"]["field_ids"]):
@@ -992,7 +997,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         original = job_record(jid, who)
         if original["state"] not in ("failed", "cancelled"):
             raise HTTPException(409, "only_failed_or_cancelled_jobs_can_retry")
-        payload = original["payload"]
+        payload, config = original["payload"], None
         with store.transaction() as conn:
             current = conn.execute(select(jobs).where(jobs.c.id == jid)).mappings().one()
             if current["lease_until"] and current["lease_until"] > store.now(conn):
@@ -1006,6 +1011,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 if rev["state"] not in ("failed", "cancelled"):
                     raise HTTPException(409, "revision_already_retried")
                 conn.execute(update(revisions).where(revisions.c.id == rev["id"]).values(state="queued"))
+                config = rev["config"]
             else:
                 if original["kind"] == "export":
                     payload = export_payload(conn, original["revision_id"], payload.get("include_raw", False))
@@ -1020,7 +1026,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     and job["payload"].get("include_raw", False) == payload["include_raw"])), None)
                 if same:
                     return {"job_id": same, "revision_id": original["revision_id"]}
-            new_id = queue(conn, original["workspace_id"], original["revision_id"], original["kind"], payload)
+            new_id = queue(conn, original["workspace_id"], original["revision_id"], original["kind"], payload, config)
         return {"job_id": new_id, "revision_id": original["revision_id"]}
 
     @api.post("/v1/workspaces/{wid}/tables", status_code=201)
@@ -1037,17 +1043,15 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             raise HTTPException(413, "table_size_limit")
         parsed = parse_numeric_csv(content, mode=mode)
         tid = uid()
-        folder = store.safe_path("workspaces", wid, "tables", tid)
-        try:
+        with store.files.draft(wid, "tables", tid) as draft:
             # Written before the write transaction opens; a refusal inside it removes them again.
-            folder.mkdir(parents=True)
-            (folder / "input.csv").write_bytes(content)
-            write_json(folder / "table.json", parsed)
+            (draft.folder / "input.csv").write_bytes(content)
+            write_json(draft.folder / "table.json", parsed)
+            storage = draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 current = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                if current["bytes"] + len(content) > settings.max_upload_bytes:
-                    raise HTTPException(413, "workspace_limit")
+                check_room(settings, current, len(content))
                 conn.execute(
                     tables.insert().values(
                         id=tid,
@@ -1055,6 +1059,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                         metadata=parsed["metadata"],
                         row_count=len(parsed["rows"]),
                         created=time.time(),
+                        storage=storage,
                     )
                 )
                 conn.execute(
@@ -1062,22 +1067,18 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     .where(workspaces.c.id == wid)
                     .values(bytes=current["bytes"] + len(content))
                 )
-        except CommitUnanswered:
-            raise
-        except Exception:
-            if folder.exists():
-                shutil.rmtree(folder)
-            raise
+            draft.keep()
         return {"table_id": tid, "row_count": len(parsed["rows"]), "metadata": parsed["metadata"],
                 "design": table_design(parsed["rows"])}
 
     @api.get("/v1/workspaces/{wid}/tables")
     def list_tables(wid: str, who: Owner):
         workspace(wid, who)
-        return [dict(r) for r in store.rows(tables, workspace_id=wid)]
+        return [{name: row[name] for name in ("id", "workspace_id", "metadata", "row_count", "created")}
+                for row in store.rows(tables, workspace_id=wid)]
 
     @api.post("/v1/tables/{tid}/statistics", status_code=202)
-    def table_statistics(tid: str, body: StatisticsRequest, who: Owner):
+    def table_statistics(tid: str, body: Checked[StatisticsRequest], who: Owner):
         table = store.one(tables, id=tid)
         if table is None:
             raise HTTPException(404, "table_not_found")
@@ -1095,7 +1096,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {"job_id": jid}
 
     @api.post("/v1/tables/{tid}/descriptive", status_code=202)
-    def table_descriptive(tid: str, body: DescriptiveRequestType, who: Owner):
+    def table_descriptive(tid: str, body: Checked[DescriptiveRequestType], who: Owner):
         table = store.one(tables, id=tid)
         if table is None:
             raise HTTPException(404, "table_not_found")
@@ -1120,7 +1121,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {**{k: r[k] for k in ("id", "revision_id", "kind", "state", "created", "error", "attempts")},
                 "analysis_mode": r["payload"].get("mode") if r["kind"] in ("statistics", "table-statistics") else None,
                 "analysis_version": r["payload"].get("version") if r["kind"] in ("statistics", "table-statistics") else None,
-                "calculated_at": calculated_at(r, lookup)}
+                "calculated_at": calculated_at(r, lookup),
+                "source_job_id": r["payload"].get("source_job_id") if r["kind"] == "figure-render" else None}
 
     @api.get("/v1/workspaces/{wid}/jobs", response_model=list[JobView])
     def list_jobs(wid: str, who: Owner):
@@ -1156,17 +1158,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 )
         return {"cancelled": bool(result.rowcount)}
 
-    @api.get("/v1/jobs/{jid}/result")
-    def job_result(jid: str, who: Owner):
-        j = job_record(jid, who)
-        if j["state"] != "succeeded" or not j["result_dir"]:
-            raise HTTPException(409, "job_not_ready")
-        if not store.files.has(j["result_dir"], "result.json"):
-            return {"files": ["analysis.zip"]}
-        return read_json(store.files.get(j["result_dir"], "result.json"))
+    register_job_result_routes(api, store, owner, job_record)
 
-    @api.get("/v1/jobs/{jid}/files/{name}")
-    def job_file(jid: str, name: str, who: Owner):
+    def job_artifact(jid, name, who):
+        """The finished job of this owner and the type of one of its files that may be saved; 404 for any other file."""
         j = job_record(jid, who)
         allowed = {
             "figure.png": "image/png",
@@ -1221,6 +1216,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         if j["state"] != "succeeded" or not j["result_dir"]:
             raise HTTPException(404, "artifact_not_found")
         files, saved = store.files, j["result_dir"]
+        if files.expired(saved):
+            raise HTTPException(410, "export_expired")
         if name in ("figure.zip", "publication.zip"):
             record = "publication-archive.json" if name == "publication.zip" else "figure-archive.json"
             if not files.has(saved, name) or not files.has(saved, record):
@@ -1228,7 +1225,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             recorded = read_json(files.get(saved, record))
             if files.record(saved, name) != {"bytes": recorded.get("bytes"), "sha256": recorded.get("sha256")}:
                 raise HTTPException(404, "artifact_not_found")
-            return files.send(saved, name, media_type="application/zip", filename=name)
+            return j, "application/zip"
         if name != "analysis.zip" and (files.has(saved, "descriptive-output.json")
                                        or "figure_policy" in (j.get("payload") or {})):
             from cytellect_analysis.descriptive_output import (
@@ -1239,16 +1236,22 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             try:
                 index = read_descriptive_output_index(files.get(saved, "descriptive-output.json"))
                 artifact = descriptive_output_file(index, name)
+            except STORAGE_FAULTS:
+                raise
             except (ValueError, KeyError, TypeError, OSError, RecursionError):
                 raise HTTPException(404, "artifact_not_found") from None
             if (not files.has(saved, name)
                     or files.record(saved, name) != {"bytes": artifact.bytes, "sha256": artifact.sha256}):
                 raise HTTPException(404, "artifact_not_found")
-            media = allowed.get(name) or {"svg": "image/svg+xml", "pdf": "application/pdf", "png": "image/png"}[name.rsplit(".", 1)[-1]]
-            return files.send(saved, name, media_type=media, filename=name)
+            return j, allowed.get(name) or {"svg": "image/svg+xml", "pdf": "application/pdf", "png": "image/png"}[name.rsplit(".", 1)[-1]]
         if name not in allowed or not files.has(saved, name):
             raise HTTPException(404, "artifact_not_found")
-        return files.send(saved, name, media_type=allowed[name], filename=name)
+        return j, allowed[name]
+
+    @api.get("/v1/jobs/{jid}/files/{name}")
+    def job_file(jid: str, name: str, who: Owner):
+        j, media = job_artifact(jid, name, who)
+        return store.files.send(j["result_dir"], name, media_type=media, filename=name)
 
     register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision)
@@ -1267,10 +1270,17 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_analysis_spec_routes(api, store, owner, workspace, touch)
     register_workspace_run_routes(api, store, owner, workspace, touch)
     register_field_link_routes(api, store, owner, workspace, touch)
+    register_field_result_routes(api, store, owner, workspace)
     register_figure_render_routes(api, store, owner, job_record, queue)
     register_app_update_routes(api, settings, owner)
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
     register_import_routes(api, store, settings, owner, workspace, touch)
-    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult)
+    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult, FileLink)
+    if settings.runtime == "cloud":
+        from .cloud.app import install
+        from .cloud.links import register_link_routes
+
+        install(api, settings, store)
+        register_link_routes(api, store, owner, job_artifact)
     return api

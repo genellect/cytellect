@@ -248,7 +248,7 @@ export function layoutOf(live: Live, {width, height, groups, runs, percent, smal
     plot: {left, right, top, bottom}, ticks: texts.map((text, index) => ({y: toY(ticks[index]), text})), dot, xs, ys, joins, units: marks, levels,
     columns: groups.map(({condition}, index) => ({condition, x: middles[index], half, lines: names[index], slanted})),
     dots: [...paths].sort(([a], [b]) => a < b ? -1 : 1).map(([key, steps]) => ({colour: key.split(" ")[1], path: steps.join("")})),
-    means: live.means.filter(({condition}) => place.has(condition)).map(({condition, mean}) => ({x: middles[place.get(condition)!], half: Math.min(half, small ? 14 : 32), y: toY(mean)})),
+    means: live.means.flatMap(({condition, mean}) => mean === null || !place.has(condition) ? [] : [{x: middles[place.get(condition)!], half: Math.min(half, small ? 14 : 32), y: toY(mean)}]),
     own: theirs.length ? {colour: colour(live.points.unit[theirs[0]]), path: steps.join("")} : null,
     brackets: shown === "brackets" ? brackets.map(({ends, text, row}) => ({from: middles[ends[0]] + 2, to: middles[ends[1]] - 2, y: top - 10 - row * ROW, text})) : [],
     above: shown === "above" ? brackets.map(({text, over: group}) => ({x: middles[group], y: top - 8, text: text.replace("p = ", "").replace("p < ", "< ")})) : [],

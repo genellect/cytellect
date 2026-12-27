@@ -273,8 +273,8 @@ def test_a_report_that_is_read_for_several_measures_gives_what_each_measure_give
     selections = [{"source": "region", "region_set_id": "regions", "metric": metric, "channel_id": channel}
                   for metric, channel in (("area_px", None), ("mean_corrected", "actin"), ("mean_corrected", "dna"))]
     alone = [descriptive.prepare_region_observations(report, snapshot, selection) for selection in selections]
-    read, tables = descriptive.region_table_from_json, []
-    monkeypatch.setattr(descriptive, "region_table_from_json", lambda value: tables.append(value) or read(value))
+    read, tables = descriptive.table_parts, []
+    monkeypatch.setattr(descriptive, "table_parts", lambda value: tables.append(value) or read(value))
     several = descriptive.ReportOfSeveral(report)
     together = [descriptive.prepare_region_observations(several, snapshot, selection) for selection in selections]
     assert together == alone and len(tables) == 2

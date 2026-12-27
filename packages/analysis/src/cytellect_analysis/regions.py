@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import math
-from typing import Annotated, Final, Literal
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Annotated, Final, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, field_validator, model_validator
@@ -16,7 +17,19 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, fie
 from .field_bands import band_rows, let_go
 from .masks import region_boxes, validate_label_array
 from .measurement import limit_fraction, region_values
-from .pixel_values import SampleType, extremes, is_plane, largest_value, missing_pixels, numbers, sample_code
+from .pixel_values import (
+    SampleType,
+    extremes,
+    is_plane,
+    largest_value,
+    median,
+    missing_pixels,
+    numbers,
+    sample_code,
+)
+
+if TYPE_CHECKING:
+    from .saturation import Limit
 
 Id = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")]
 Label = Annotated[str, Field(min_length=1, max_length=120)]
@@ -114,6 +127,29 @@ def _absent(value) -> bool:
 # where there are any.
 MissingPixels = Annotated[int | None, Field(ge=1, exclude_if=_absent)]
 NO_NUMBERS: Final = "no_pixel_with_a_number"
+LIMIT_UNKNOWN: Final = "storage_limit_unknown"
+SATURATION_RULE: Literal["saturation/1.0.0"] = "saturation/1.0.0"
+
+
+class SaturationRecord(RegionModel):
+    """How it was found which pixels of a channel are saturated: those that ``storage_limit_fraction`` counts (saturation.py).
+    A result names it only where they are not simply those at the end of the channel's type of 8 or 16 bits."""
+    rule: Literal["saturation/1.0.0"] = SATURATION_RULE
+    limit: int | FiniteFloat | None  # a pixel that holds this value is saturated; None: nobody can know
+    found_by: Literal["type", "recorded_bits", "values"] | None
+    # The channel is a sum along Z: the limit is that of the planes that were added, and a pixel is saturated where any of them is.
+    of_added_planes: bool = Field(default=False, exclude_if=lambda value: not value)
+    # The values were calculated: a pixel at the limit is saturated, but of a region without one nobody can know it.
+    elsewhere_unknown: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def known_or_not(self):
+        if (self.limit is None) != (self.found_by is None) or self.elsewhere_unknown and self.found_by != "values":
+            raise ValueError("saturation_record_inconsistent")
+        return self
+
+
+Saturation = Annotated[SaturationRecord | None, Field(exclude_if=_absent)]
 
 
 class Calibration2D(RegionModel):
@@ -201,6 +237,7 @@ class ChannelProvenance(RegionModel):
     background_pixel_count: int
     background_median: float
     storage_maximum: int | float
+    saturation: Saturation = None
     missing_pixels: MissingPixels = None
 
 
@@ -236,7 +273,8 @@ class RegionMeasurementRow(RegionRow):
     integrated_corrected: float | None
     intensity_missing_reason: Literal["no_pixel_with_a_number"] | None = Field(default=None, exclude_if=_absent)
     missing_pixels: MissingPixels = None
-    storage_limit_fraction: float
+    storage_limit_fraction: float | None
+    storage_limit_missing_reason: Literal["storage_limit_unknown"] | None = Field(default=None, exclude_if=_absent)
     acquisition_saturation_fraction: float | None
     acquisition_saturation_missing_reason: Literal["acquisition_limit_unknown"] | None
     touches_border: bool
@@ -280,19 +318,20 @@ def check_acquisition_limit(plane: np.ndarray, limit: int | float | None) -> Non
     if limit is None:
         return
     ends = extremes(plane)
-    if limit > largest_value(plane.dtype) or ends is not None and ends[1] > limit:
+    if limit > largest_value(plane.dtype) or ends is not None and ends[1] > float(plane.dtype.type(limit)):
         raise ValueError("acquisition_limit_inconsistent_with_source")
 
 
 def measure_regions(
     channels: dict[str, np.ndarray], labels: np.ndarray, background_masks: dict[str, np.ndarray],
-    specification: RegionMeasurementSpec,
+    specification: RegionMeasurementSpec, limits: Mapping[str, Limit] | None = None,
 ) -> RegionMeasurementTable:
     """Measure all nonzero regions in every explicitly identified channel.
 
     IDs may be sparse or describe disconnected pixel unions. Neither property
     implies multiple biological cells. All backgrounds must be confirmed and
     outside the union of this region set. No unconfirmed offset is assumed zero.
+    ``limits`` tells the saturated pixels (saturation.py); without it the values of the planes alone decide.
     """
     specification = RegionMeasurementSpec.model_validate(specification)
     validate_label_array(labels)
@@ -312,6 +351,10 @@ def measure_regions(
             raise ValueError("region_background_nonempty_boolean_shape_required")
         check_acquisition_limit(image, channel.acquisition_saturation_value)
 
+    if limits is None:
+        from .saturation import limits_of_planes  # it is built on the contracts of this module
+
+        limits = limits_of_planes(channels, specification)
     backgrounds = {entry.channel_id: entry for entry in specification.backgrounds}
     provenance = tuple(ChannelProvenance(
         channel=channel,
@@ -320,8 +363,9 @@ def measure_regions(
         background_mask_sha256=_array_hash(background_masks[channel.channel_id], "|u1"),
         background_revision_id=backgrounds[channel.channel_id].roi_revision_id,
         background_pixel_count=int(background_masks[channel.channel_id].sum()),
-        background_median=float(np.median(numbers(channels[channel.channel_id][background_masks[channel.channel_id]]))),
+        background_median=median(numbers(channels[channel.channel_id][background_masks[channel.channel_id]])),
         storage_maximum=largest_value(channels[channel.channel_id].dtype),
+        saturation=limits[channel.channel_id].record,
         missing_pixels=missing_pixels(channels[channel.channel_id]) or None,
     ) for channel in specification.channels)
     by_channel = {record.channel.channel_id: record for record in provenance}
@@ -342,6 +386,7 @@ def measure_regions(
             origin = by_channel[channel.channel_id]
             saturation = channel.acquisition_saturation_value
             missing = area_px - len(numbers(pixels))
+            saturated = limits[channel.channel_id].share(pixels, box, mask)
             rows.append(RegionMeasurementRow(
                 field_id=specification.field_id, analysis_revision_id=specification.analysis_revision_id,
                 region_set_id=specification.region_set.region_set_id,
@@ -351,7 +396,7 @@ def measure_regions(
                 area_missing_reason="calibration_unknown" if calibration is None else None,
                 **region_values(channels[channel.channel_id][box], mask, origin.background_median),
                 intensity_missing_reason=NO_NUMBERS if missing == area_px else None, missing_pixels=missing or None,
-                storage_limit_fraction=limit_fraction(pixels, origin.storage_maximum),
+                storage_limit_fraction=saturated, storage_limit_missing_reason=LIMIT_UNKNOWN if saturated is None else None,
                 acquisition_saturation_fraction=limit_fraction(pixels, saturation) if saturation is not None else None,
                 acquisition_saturation_missing_reason="acquisition_limit_unknown" if saturation is None else None,
                 touches_border=border,

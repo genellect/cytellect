@@ -5,12 +5,13 @@
  *
  * Only the handler is exported: every export of the main module is a way into a Worker.
  */
+import { sha256 } from "../../proposal-worker/src/http";
 import type { WebSessions } from "../../proposal-worker/src/web-entrypoint";
 import { forgetToken, idToken, serviceAccount, type ServiceAccount } from "./google-token";
 import { Kept, type Answer, type Context } from "./kept";
 import { route, type SignIn } from "./route";
 
-type Relay = Pick<WebSessions, "code" | "verify" | "me" | "logout" | "identity">;
+type Relay = Pick<WebSessions, "googleStart" | "googleFinish" | "me" | "logout" | "end" | "identity">;
 interface Env {
   /** The files of the screens. */
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -41,23 +42,54 @@ const busy = () => refuse(503, "busy_try_again");
 
 const SESSION = /(?:^|; *)__Host-cytellect-session=([A-Za-z0-9_-]{43})(?: *;|$)/;
 const session = (request: Request) => SESSION.exec(request.headers.get("cookie") ?? "")?.[1] ?? null;
-const cookie = (value: string, seconds: number) => ({
-  "set-cookie": `__Host-cytellect-session=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Strict`,
-});
+const cookie = (value: string, seconds: number) => `__Host-cytellect-session=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Strict`;
 /**
  * Written once, at the sign-in, for the 400 days that browsers allow at most. The relay ends the session 90 days after its last
  * use. A renewal could arrive after the answer to a sign-in in another tab and put the previous session in place of the new one.
  */
-const signedIn = (value: string) => cookie(value, 400 * 24 * 60 * 60);
-const signedOut = () => cookie("", 0);
+const LASTING = 400 * 24 * 60 * 60;
+const lax = (name: string, value: string, seconds: number) => `__Host-cytellect-${name}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=Lax`;
+/**
+ * Beside the session goes its hash, which opens nothing: on the way back from Google the browser holds a `Strict` cookie back,
+ * and the entry has to know which session a new sign-in takes the place of.
+ */
+const HERE = /(?:^|; *)__Host-cytellect-here=([0-9a-f]{64})(?: *;|$)/;
+const signedOut = () => [cookie("", 0), lax("here", "", 0)];
 
-/** Identity statements by the whole value of the session cookie, each used until a minute before it ends. */
-const statements = new Kept<string | null>(500);
+/**
+ * A sign-in under way: what the browser that began brings back from Google, and where it goes then. Unlike the session it has
+ * to come along when another site leads here, so it is `Lax`; it is good for ten minutes and for one return. Its name holds the
+ * `state`: sign-ins begun in two tabs do not disturb each other.
+ */
+const attemptCookie = (state: string, value: string, seconds: number) => lax(`google-${state}`, value, seconds);
+function attemptOf(request: Request, state: string | null) {
+  if (!state || !/^[\w-]{43}$/.test(state)) return null;
+  const found = new RegExp(`(?:^|; *)__Host-cytellect-google-${state}=([\\w-]{43})\\.([\\w-]{43})\\.([\\w-]*)(?: *;|$)`).exec(request.headers.get("cookie") ?? "");
+  return found && { state, nonce: found[1], verifier: found[2], next: found[3] };
+}
+const encode = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const decode = (text: string) => new TextDecoder().decode(Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0)));
+/** Where a sign-in leads: one of the screens that ask for it (lib/web-account.ts, `nextPath`); anything else is the start. */
+function nextPath(value: string | null, origin: string): string {
+  if (!value || value.length > 1000 || !URL.canParse(value, origin)) return "/";
+  const to = new URL(value, origin);
+  // Measured as it goes into the cookie: a character can take nine there.
+  if (to.origin !== origin || to.search.length > 1000) return "/";
+  // Begun beside a screen whose session had ended: the page there closes its tab.
+  if (to.pathname + to.search === "/login/?done") return "/login/?done";
+  if (to.pathname === "/workspace/") return `/workspace/${to.search}`;
+  return to.pathname === "/account/" ? `/account/${to.search}` : "/";
+}
+const escape = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+/** Identity statements by the whole value of the session cookie, each used until a minute before it ends. `of`: the hash of the session. */
+interface Said { statement: string; of: string }
+const statements = new Kept<Said | null>(500);
 
 /** The statement for the API, or null when the session has ended. That answer is not kept. */
 const identity = (relay: Relay, value: string, ctx: Context) => statements.get(value, async () => {
   const answer = await relay.identity(value);
-  if ("statement" in answer) return { value: answer.statement, until: (answer.expires_at - 60) * 1000 };
+  if ("statement" in answer) return { value: { statement: answer.statement, of: await sha256(value) }, until: (answer.expires_at - 60) * 1000 };
   if (answer.detail === "session_required") return { value: null, until: 0 };
   throw new Error(answer.detail);
 }, ctx);
@@ -71,19 +103,10 @@ async function end(relay: Relay, value: string) {
     statements.forget(value);
   }
 }
-
-const SIGN_IN_BYTES = 4096;
-
-/** The text of a body of at most `limit` bytes, whatever its Content-Length says, or null. */
-async function boundedText(body: Request["body"], limit: number): Promise<string | null> {
-  const decoder = new TextDecoder();
-  let text = "", bytes = 0;
-  for await (const part of body ?? []) {
-    bytes += part.byteLength;
-    if (bytes > limit) return null;
-    text += decoder.decode(part, { stream: true });
-  }
-  return text + decoder.decode();
+/** The same for the session that a new one takes the place of. */
+async function endBefore(relay: Relay, hash: string) {
+  await relay.end(hash).catch(() => undefined);
+  statements.forgetThese((said) => said?.of === hash);
 }
 
 function parseObject(text: string): Record<string, unknown> | null {
@@ -95,8 +118,64 @@ function parseObject(text: string): Record<string, unknown> | null {
   }
 }
 
+function withCookies(answer: Response, cookies: string[]) {
+  for (const value of cookies) answer.headers.append("set-cookie", value);
+  return answer;
+}
+const go = (location: string, cookies: string[]) =>
+  withCookies(new Response(null, { status: 302, headers: { location, "cache-control": "no-store", "referrer-policy": "no-referrer" } }), cookies);
+/** Back to the sign-in, with what happened behind a `#`: no server and no log sees it (contracts.md, 8.2). */
+const backToLogin = (next: string, what: Record<string, string>, cookies: string[] = []) =>
+  go(`/login/?${new URLSearchParams({ next })}#${new URLSearchParams(what)}`, cookies);
+
+/** Sign-ins under way that a browser keeps beside a new one. */
+const ATTEMPTS = 4;
+/** The rest of them go: a browser sends its oldest cookies first. */
+const outdated = (request: Request) =>
+  [...(request.headers.get("cookie") ?? "").matchAll(/(?:^|; *)__Host-cytellect-google-([\w-]{43})=/g)].slice(0, -ATTEMPTS).map(([, state]) => attemptCookie(state, "", 0));
+
+/** Sends the browser to Google. */
+async function toGoogle(url: URL, request: Request, relay: Relay): Promise<Response> {
+  const next = nextPath(url.searchParams.get("next"), url.origin);
+  const begun = await relay.googleStart().catch(() => ({ failed: "account_cloud_unavailable" }));
+  if ("failed" in begun) return backToLogin(next, { failed: begun.failed });
+  const { state, nonce, verifier } = begun.attempt;
+  return go(begun.address, [...outdated(request), attemptCookie(state, `${nonce}.${verifier}.${encode(next)}`, 600)]);
+}
+
+/**
+ * Back from Google. Only the browser that began has the cookie with the same `state`: an address that somebody else made signs
+ * nobody in. The answer to a sign-in is a page of its own that leads on. A redirect would still belong to the way from Google,
+ * on which the browser does not send the session, a `Strict` cookie.
+ */
+async function fromGoogle(url: URL, request: Request, relay: Relay, ctx: Context): Promise<Response> {
+  const given = url.searchParams, attempt = attemptOf(request, given.get("state"));
+  // Too late, a second time, or in another browser: nobody can tell which.
+  if (!attempt) return backToLogin("/", { failed: "sign_in_failed" });
+  const { state, nonce, verifier } = attempt, next = nextPath(decode(attempt.next), url.origin), used = attemptCookie(state, "", 0);
+  const back = (what: Record<string, string>) => backToLogin(next, what, [used]);
+  const code = given.get("code");
+  if (!code || code.length > 2048) return back({ failed: given.get("error") === "access_denied" ? "sign_in_cancelled" : "sign_in_failed" });
+  const done = await relay.googleFinish({ code, nonce, verifier }, { ip: request.headers.get("cf-connecting-ip") ?? "" }).catch(() => ({ failed: "account_cloud_unavailable" }));
+  if ("unknown" in done) return back({ unknown: done.unknown });
+  if ("failed" in done) return back({ failed: done.failed });
+  // Whoever was signed in here before is so no longer. Their cookie is gone, so nobody could end that session later.
+  const before = HERE.exec(request.headers.get("cookie") ?? "")?.[1];
+  if (before) ctx.waitUntil(endBefore(relay, before));
+  const to = escape(next);
+  const answer = new Response(`<!doctype html><html lang="ja"><meta charset="utf-8"><title>ログイン | Cytellect</title><meta http-equiv="refresh" content="0;url=${to}"><p><a href="${to}">Cytellect を開く</a></p></html>`, {
+    headers: {
+      "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY", "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    },
+  });
+  return withCookies(answer, [cookie(done.session, LASTING), lax("here", await sha256(done.session), LASTING), used]);
+}
+
 /** The sign-in, which the relay answers. The cookie changes only as written here; while the relay does not answer, it stays. */
-async function signIn(name: SignIn, request: Request, origin: string, relay: Relay, ctx: Context): Promise<Response> {
+async function signIn(name: SignIn, request: Request, url: URL, relay: Relay, ctx: Context): Promise<Response> {
+  if (name === "google/start") return toGoogle(url, request, relay);
+  if (name === "google/callback") return fromGoogle(url, request, relay, ctx);
   const value = session(request);
   if (name === "me") {
     if (!value) return refuse(401, "session_required");
@@ -107,30 +186,12 @@ async function signIn(name: SignIn, request: Request, origin: string, relay: Rel
     return json(status, body);
   }
   // Sent by a page of this address: what the API, too, asks of every request that changes something.
-  if (request.headers.get("origin") !== origin || request.headers.get("x-cytellect-request") !== "1") {
+  if (request.headers.get("origin") !== url.origin || request.headers.get("x-cytellect-request") !== "1") {
     return refuse(403, "origin_or_csrf_invalid");
   }
-  if (name === "logout") {
-    if (!value) return json(204, null, signedOut());
-    const { status, body } = await end(relay, value);
-    return json(status, body, status === 204 ? signedOut() : {});
-  }
-  const text = await boundedText(request.body, SIGN_IN_BYTES);
-  if (text === null) return refuse(413, "upload_body_limit");
-  const input = parseObject(text);
-  if (!input) return refuse(422, "invalid_request_parameters");
-  const client = { ip: request.headers.get("cf-connecting-ip") ?? "" };
-  if (name === "code") {
-    // The name of the lab comes with a request for access.
-    const asked = { email: input.email, lab: input.lab };
-    const { status, body } = await relay.code(asked, client);
-    return json(status, body);
-  }
-  // A right code brings no session to someone who has lost access since it was sent.
-  const { status, body, session: created } = await relay.verify({ email: input.email, code: input.code }, client);
-  // Whoever was signed in here before is so no longer. Their cookie is gone, so nobody could end that session later.
-  if (created && value) ctx.waitUntil(end(relay, value).catch(() => undefined));
-  return json(status, body, created ? signedIn(created) : {});
+  if (!value) return withCookies(json(204, null), signedOut());
+  const { status, body } = await end(relay, value);
+  return withCookies(json(status, body), status === 204 ? signedOut() : []);
 }
 
 /** The only headers of a request that reach the API: not the cookie, and nothing that could pass for the entry's own. */
@@ -147,10 +208,13 @@ function pass(answer: Response): Response {
   return new Response(answer.body, { status: answer.status, headers });
 }
 
+/** Only without a body can a request be sent again: a body goes through as it arrives, and is gone then. */
+const isEmpty = ({ method, body, headers }: Request) =>
+  method === "GET" || method === "HEAD" || body === null || headers.get("content-length") === "0";
+
 /** Asks the API for `path`. `own` are the headers the entry adds to those it lets through. */
 async function forward(request: Request, path: string, own: Record<string, string>, { origin, account }: Api, ctx: Context) {
-  const { method, body } = request;
-  const empty = method === "GET" || method === "HEAD" || body === null || request.headers.get("content-length") === "0";
+  const { method, body } = request, empty = isEmpty(request);
   const headers = new Headers();
   for (const name of PASSED) {
     const value = request.headers.get(name);
@@ -175,8 +239,45 @@ async function forward(request: Request, path: string, own: Record<string, strin
     if (account && token) forgetToken(account, origin, token);
     return null;
   };
-  // A body that has been sent cannot be sent again.
   return await send() ?? (empty ? await send() : null) ?? busy();
+}
+
+/** Whom a statement speaks for, person and laboratory, as the screens name them in `x-cytellect-account`. */
+function accountOf(statement: string): string | null {
+  try {
+    const said = parseObject(atob(statement.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return said && typeof said.sub === "string" && typeof said.lab === "string" ? `${said.sub}.${said.lab}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Asks the API for someone with a session. When the API refuses the relay's statement, for example while the relay's key is
+ * being replaced, the fault is the service's: only the relay says that a session has ended. The statement is dropped, and the
+ * request sent once more with a new one. The API asks who it is before it does anything, so nothing is done twice.
+ * A tab that was opened for one person or laboratory says so. Once somebody else is signed in, in another tab, it gets nothing
+ * and changes nothing: its work would end up in the wrong laboratory.
+ */
+async function forwardAs(value: string, request: Request, path: string, relay: Relay, target: Api, ctx: Context): Promise<Response> {
+  /** Null when the API has refused the statement. */
+  const send = async (said: Said): Promise<Response | null> => {
+    const answer = await forward(request, path, { "x-cytellect-identity": said.statement }, target, ctx);
+    if (answer.status !== 401) return answer;
+    await answer.body?.cancel();
+    // A newer one that another request has fetched meanwhile stays.
+    statements.forget(value, said);
+    return null;
+  };
+  const said = await identity(relay, value, ctx);
+  if (!said) return refuse(401, "session_required");
+  const meant = request.headers.get("x-cytellect-account");
+  if (meant !== null && meant !== accountOf(said.statement)) return refuse(409, "account_changed");
+  const answer = await send(said);
+  if (answer) return answer;
+  const renewed = await identity(relay, value, ctx);
+  if (!renewed) return refuse(401, "session_required");
+  return (isEmpty(request) ? await send(renewed) : null) ?? busy();
 }
 
 interface Ready { status: number; body: string; headers: Record<string, string> }
@@ -203,7 +304,7 @@ async function handle(request: Request, env: Env, ctx: Context): Promise<Respons
   const url = new URL(request.url), path = `${url.pathname}${url.search}`;
   const chosen = route(request.method, url.pathname, request.headers);
   if (chosen.to === "files") return env.ASSETS.fetch(request);
-  if (chosen.to === "sign-in") return signIn(chosen.name, request, url.origin, env.RELAY, ctx);
+  if (chosen.to === "sign-in") return signIn(chosen.name, request, url, env.RELAY, ctx);
   const target = api(env);
   // While it is closed, the rest of /v1 has this one answer, for a path that does not exist too.
   if (!target) return busy();
@@ -212,8 +313,8 @@ async function handle(request: Request, env: Env, ctx: Context): Promise<Respons
     case "ready": return ready(target, ctx);
     case "worker": return forward(request, path, { authorization: chosen.ticket }, target, ctx);
     case "api": {
-      const value = session(request), statement = value && await identity(env.RELAY, value, ctx);
-      return statement ? forward(request, path, { "x-cytellect-identity": statement }, target, ctx) : refuse(401, "session_required");
+      const value = session(request);
+      return value ? forwardAs(value, request, path, env.RELAY, target, ctx) : refuse(401, "session_required");
     }
   }
 }

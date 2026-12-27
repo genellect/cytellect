@@ -9,23 +9,30 @@ const two = cells({Untreated: [1400, 1420, 1440], ActD: [1740, 1760, 1780]});
 
 describe("what came out", () => {
   it("says both means, the change and the p value for two groups", () => {
-    expect(wordsOf(liveOf(two, {matched: true, control: "Untreated", more: {}})).headline).toBe("平均 1,420 → 1,760（+24%、95% 信頼区間 +24%〜+24%）、p = 0.01");
+    expect(wordsOf(liveOf(two, {matched: true, control: "Untreated", more: {}})).headline).toBe("平均 1,420 → 1,760（+24%、95% 信頼区間 +23%〜+25%）、p = 0.01");
     const live = liveOf(two, {matched: true, control: "Untreated"});
-    live.comparisons[0] = {...live.comparisons[0], ci_low: -1121.8, ci_high: 1803.4, p_value: .4312};
+    live.comparisons[0] = {...live.comparisons[0], change: {kind: "percent", value: 23.94, low: -79, high: 127}, p_value: .4312};
     expect(wordsOf(live).headline).toBe("平均 1,420 → 1,760（+24%、95% 信頼区間 −79%〜+127%）、p = 0.43");
   });
   it("leaves the interval out for a test of ranks", () => {
     const live = liveOf(two, {control: "Untreated"});
-    live.comparisons[0] = {...live.comparisons[0], estimate: null, ci_low: null, ci_high: null};
+    live.comparisons[0] = {...live.comparisons[0], change: {kind: "percent", value: 23.94}};
     expect(wordsOf(live).headline).toBe("平均 1,420 → 1,760（+24%）、p = 0.01");
   });
   it("says a proportion in percent and its change in points", () => {
     const live = liveOf(cells({DMSO: [.4, .42, .38], drug: [.1, .12, .08]}), {matched: true, control: "DMSO"});
     live.spec = {...live.spec, selection: {source: "field-summary", region_set_id: "nuclei", metric: "positive_fraction"} as unknown as Live["spec"]["selection"]};
-    live.comparisons[0] = {...live.comparisons[0], percent_change: null, ci_low: -.35, ci_high: -.25};
+    live.comparisons[0] = {...live.comparisons[0], change: {kind: "points", value: -30, low: -35, high: -25}};
     const words = wordsOf(live);
     expect(words.headline).toBe("平均 40% → 10%（−30 ポイント、95% 信頼区間 −35〜−25）、p = 0.01");
     expect(words.points).toBe("大きい点：1 回の実験の陽性の割合（n = 3）。小さい点：画像 1 枚");
+  });
+  it("says a large change as how many times, a difference near zero in its unit, and none where the values cannot be compared", () => {
+    const live = liveOf(two, {control: "Untreated"}), said = (change: Live["changes"][number]["change"]) => wordsOf({...live, comparisons: [{...live.comparisons[0], change}]}).headline;
+    expect(said({kind: "times", value: 2.914, low: 1.41, high: 6.02})).toBe("平均 1,420 → 1,760（2.91 倍、95% 信頼区間 1.41〜6.02 倍）、p = 0.01");
+    expect(said({kind: "plain", value: -12.5, low: -20, high: -5})).toBe("平均 1,420 → 1,760（−12.5、95% 信頼区間 −20〜−5）、p = 0.01");
+    const apart = {...live, comparisons: [], changes: [{...live.changes[0], change: null}], notes: [note("settings_differ", {conditions: ["ActD"]})]};
+    expect(wordsOf(apart)).toMatchObject({headline: "平均 1,420 → 1,760", lines: [{text: "差が、撮影の設定によるかもしれない（p 値なし）"}]});
   });
   it("compares several groups with the control, one by one", () => {
     const words = wordsOf(liveOf(cells({DMSO: [100, 100, 100], A: [124, 124, 124], B: [94, 94, 94]}), {matched: true, control: "DMSO"}));
@@ -33,7 +40,7 @@ describe("what came out", () => {
   });
   it("names both groups when they are not all compared with one", () => {
     const live = liveOf(cells({a: [1, 1, 1], b: [2, 2, 2], c: [3, 3, 3]}), {control: "a"});
-    live.comparisons[1] = {...live.comparisons[1], group_b: "b", mean_b: 2, percent_change: 50};
+    live.comparisons[1] = {...live.comparisons[1], group_b: "b", mean_b: 2, change: {kind: "percent", value: 50}};
     expect(wordsOf(live)).toMatchObject({against: null, changes: [{name: "a → b"}, {name: "b → c", text: "+50%"}]});
   });
   it("says the change also without a test, and nothing for one group", () => {
@@ -53,15 +60,15 @@ describe("the lines beside the figure", () => {
     expect(untested([note("one_unit")]).lines).toEqual([{text: "1 回の実験とみて、p 値は出していない。何回かの実験なら、画像を選んで回ごとに分ける", action: "divide", images: all}]);
     expect(untested([note("units_needed", {conditions: ["Untreated", "ActD"], needed: 1})], {p_value: {shown: false, reason: "units_needed", from_two: true}}).lines).toEqual([{text: "あと 1 回で p 値が出る", action: "two", images: []}]);
     expect(untested([note("units_needed", {conditions: ["ActD"], needed: 2})]).lines).toEqual([{text: "ActD：あと 2 回で p 値が出る", action: null, images: []}]);
-    expect(untested([note("settings_differ", {conditions: ["ActD"]})]).lines[0].text).toBe("群の間で撮影の設定が違い、差がそのせいかもしれない（p 値なし）");
-    expect(untested([note("storage_differs", {conditions: ["ActD"]})]).lines[0].text).toBe("群の間で値の型（8-bit と 16-bit など）が違い、明るさを比べられない（p 値なし）");
+    expect(untested([note("settings_differ", {conditions: ["ActD"]})]).lines[0].text).toBe("差が、撮影の設定によるかもしれない（p 値なし）");
+    expect(untested([note("storage_differs", {conditions: ["ActD"]})]).lines[0].text).toBe("画像の数値の形式が違うので、明るさは比べられない（p 値なし）");
   });
   it("says which groups are not compared with some of the others, although they have a p value", () => {
     const four = liveOf(cells({DMSO: [1, 2, 3], A: [2, 3, 4], B: [3, 4, 5], C: [4, 5, 6]}), {control: "DMSO"}), notes = [note("settings_differ", {conditions: ["B", "C"]})];
     const lines = (rows: Live["comparisons"]) => wordsOf({...four, comparisons: rows, notes}).lines.map(({text}) => text);
     expect(lines(four.comparisons)).toEqual(["B、C：撮影の設定が違う群がある（その群とは比べない）"]);
-    expect(lines(four.comparisons.slice(0, 2))).toEqual(["C：ほかの群と撮影の設定が違い、差がそのせいかもしれない（p 値なし）", "B：撮影の設定が違う群がある（その群とは比べない）"]);
-    expect(lines(four.comparisons.slice(0, 1))).toEqual(["B、C：ほかの群と撮影の設定が違い、差がそのせいかもしれない（p 値なし）"]);
+    expect(lines(four.comparisons.slice(0, 2))).toEqual(["C：差が、撮影の設定によるかもしれない（p 値なし）", "B：撮影の設定が違う群がある（その群とは比べない）"]);
+    expect(lines(four.comparisons.slice(0, 1))).toEqual(["B、C：差が、撮影の設定によるかもしれない（p 値なし）"]);
     expect(wordsOf({...four, notes: [note("pixel_sizes_differ", {conditions: ["C"]})]}).lines[0].text).toBe("C：画素の大きさが違う群がある（その群とは比べない）");
   });
   it("says what to do where no pair was chosen, and nothing where all groups are tested together", () => {
@@ -72,21 +79,24 @@ describe("the lines beside the figure", () => {
   it("says once that a difference is that within the runs, where the lines of the figure stand otherwise", () => {
     const live = liveOf(cells({DMSO: [100, 100, 100], A: [124, 124, 124], B: [94, 94, 94]}), {matched: true, control: "DMSO"});
     expect(wordsOf(live).lines).toEqual([]);
-    live.comparisons = live.comparisons.map((row, index) => index ? row : {...row, mean_a: 110, estimate: 10, percent_change: 10});
-    expect(wordsOf(live)).toMatchObject({changes: [{name: "A", text: "+10%"}, {name: "B"}], lines: [{text: "差は、両方の群がある回の中の差", action: null}]});
+    // Another pair rests on other runs, or the size is a mean of ratios: it is not that of the two lines.
+    live.comparisons = live.comparisons.map((row, index) => index ? row : {...row, change: {kind: "percent", value: 10}});
+    expect(wordsOf(live)).toMatchObject({changes: [{name: "A", text: "+10%"}, {name: "B"}], lines: [{text: "差は、両方の群がある回の中で比べた値", action: null}]});
     live.spec = {...live.spec, unit: "animal"};
-    expect(wordsOf(live).lines[0].text).toBe("差は、両方の群がある個体の中の差");
+    expect(wordsOf(live).lines[0].text).toBe("差は、両方の群がある個体の中で比べた値");
+    live.changes = live.comparisons = live.comparisons.map((row, index) => index ? row : {...row, through: ["B"]});
+    expect(wordsOf(live).lines.map(({text}) => text)).toEqual(["DMSO と A：両方がある個体が足りないので、B を通して比べた"]);
   });
   it("names the group only where there are several to tell apart", () => {
     const live = liveOf(cells({DMSO: [1, 2, 3], A: [2, 3, 5], B: [3, 3, 4]}), {control: "DMSO"}), untested = (name: string) => ({comparisons: live.comparisons.filter(row => row.group_a !== name)});
     const three = (notes: Live["notes"], more: Partial<Live> = {}) => wordsOf({...live, notes, ...more}).lines[0].text;
-    expect(three([note("settings_differ", {conditions: ["A"]})], untested("A"))).toBe("A：ほかの群と撮影の設定が違い、差がそのせいかもしれない（p 値なし）");
+    expect(three([note("settings_differ", {conditions: ["A"]})], untested("A"))).toBe("A：差が、撮影の設定によるかもしれない（p 値なし）");
     expect(three([note("settings_differ_in_part", {conditions: ["A"]})])).toBe("A：一部の画像だけ、撮影の設定が違う");
     expect(three([note("not_recorded", {conditions: ["A"]})])).toBe("A：撮り方の記録がファイルにないので、ほかの群と同じかは分からない");
     expect(three([note("days_differ", {conditions: ["A", "B"]})])).toBe("比べる群とは別の日に撮っている");
     expect(three([note("units_not_compared", {units: ["Rep4"], conditions: ["DMSO"]})])).toBe("Rep4（DMSO）：比べる群の値が同じ回にないので、平均と n に入れていない（薄い点）");
     expect(three([note("units_without_value", {units: ["Rep4"], conditions: ["B"]})])).toBe("Rep4（B）：測れたものがない");
-    expect(three([note("pixel_sizes_differ", {conditions: ["B"]})], untested("B"))).toBe("B：ほかの群と画素の大きさが違う（p 値なし）");
+    expect(three([note("pixel_sizes_differ", {conditions: ["B"]})], untested("B"))).toBe("B：画素の大きさが違うので、比べられない（p 値なし）");
     expect(three([note("pixel_sizes_differ_in_part", {conditions: ["B"]})])).toBe("B：一部の画像だけ、画素の大きさが違う");
   });
   it("shows two lines and keeps the others", () => {
@@ -95,7 +105,7 @@ describe("the lines beside the figure", () => {
     expect(words.more.map(({text}) => text)).toEqual(["画素の大きさが分からない画像 3 枚は、入っていない", "p 値のない群：B（回数が足りない）"]);
   });
   it("says what the other settings of a run make of the difference, and offers to leave it out", () => {
-    const changes = [{group_a: "ActD", group_b: "Untreated", mean_a: 108, mean_b: 100, percent_change: 8}];
+    const changes = [{group_a: "ActD", group_b: "Untreated", mean_a: 108, mean_b: 100, through: [], change: {kind: "percent" as const, value: 8, low: 2, high: 14}}];
     expect(wordsOf(liveOf(two, {control: "Untreated", more: {notes: [note("settings_differ_in_units", {units: ["Rep2"]})], without_other_settings: {units: ["Rep2"], changes}}})).lines)
       .toEqual([{text: "Rep2：群で撮影の設定が違う（白抜き）。外すと +8%", action: "others", images: ["Untreated1", "ActD1"]}]);
     const text = (own: Live["notes"][number], more: Partial<Live> = {}) => wordsOf(liveOf(two, {more: {notes: [own], ...more}})).lines[0].text;
@@ -113,10 +123,28 @@ describe("the lines beside the figure", () => {
     expect(text({limit_from: "negatives"})).toBe("核の明るさが、陽性と陰性の 2 つに分かれない");
     expect(text({units: ["Rep3"], limit_from: "other_units"})).toBe("Rep3：核の明るさが、陽性と陰性の 2 つに分かれない。境目は、ほかの回に合わせた");
   });
+  it("never writes a code that this page does not know, and says once that there is no p value", () => {
+    const newer = (...codes: string[]) => codes.map(code => note(code as Live["notes"][number]["code"]));
+    expect(untested(newer("something_new", "something_else")).lines).toEqual([{text: "そのままでは比べられない（p 値なし。理由は図の説明）", action: null, images: []}]);
+    expect(untested(newer("threshold_types_differ")).lines[0].text).toBe("しきい値を決めた画像と数値の形式が違うので、陽性は比べられない（p 値なし）");
+    expect(wordsOf(liveOf(two, {control: "Untreated", more: {notes: newer("something_new")}})).lines[0].text).toBe("一部の画像は、そのままでは比べられない（理由は図の説明）");
+  });
+  it("has no mean for values on different scales: no line, the change within the experiments, and one sentence", () => {
+    const live = liveOf(two, {control: "Untreated", matched: true}), none = {mean: null, mean_missing_reason: "values_on_different_scales" as const};
+    const [first, second] = live.means, row = {mean_a: null, mean_b: null, mean_missing_reason: "values_on_different_scales" as const};
+    const apart: Live = {...live, means: [{...first, ...none}, {...second, ...none}], changes: live.changes.map(own => ({...own, ...row})), comparisons: live.comparisons.map(own => ({...own, ...row}))};
+    const words = wordsOf(apart), said = [...words.lines, ...words.more].map(({text}) => text);
+    expect(words.headline).toMatch(/^差 [+−].*%、95% 信頼区間 .*、p = 0\.01$/);
+    expect(said).toEqual(["画像の数値の形式がそろっていないので、平均の線はない", "差は、両方の群がある回の中で比べた値"]);
+    expect(wordsOf({...apart, comparisons: [], changes: apart.changes.map(own => ({...own, change: null}))}).headline).toBe("");
+    // One group alone: the other keeps its line.
+    const one = wordsOf({...live, means: [first, {...second, ...none}], omnibus: null});
+    expect([...one.lines, ...one.more].map(({text}) => text)).toContain(`${second.condition}：画像の数値の形式がそろっていないので、平均の線はない`);
+  });
   it("has words for everything the API can say", () => {
     const codes = ["one_unit", "units_needed", "settings_differ", "settings_differ_in_units", "pixel_sizes_differ", "without_pixel_size", "images_without_unit", "groups_not_tested", "no_variation",
       "units_not_compared", "units_without_value", "storage_differs", "days_differ", "settings_differ_in_part", "pixel_sizes_differ_in_part", "not_recorded",
-      "one_population", "exported_pictures", "exposure_differs"] as const;
+      "one_population", "exported_pictures", "exposure_differs", "threshold_types_differ"] as const;
     // Fails to compile when the API gets a further code.
     const complete: Record<Live["notes"][number]["code"], true> = Object.fromEntries(codes.map(code => [code, true])) as Record<(typeof codes)[number], true>;
     for (const code of Object.keys(complete) as Array<keyof typeof complete>) expect(untested([note(code)]).lines, code).toHaveLength(1);

@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from . import nuclear_features
+from .acquisition_record import types_differ, value_types
 from .descriptive_contracts import (
     DescriptiveResult,
     LegacySelection,
@@ -16,12 +17,20 @@ from .descriptive_contracts import (
     RegionSelection,
     parse_descriptive_request,
 )
-from .gfp_selection import finish_gated_description, gate_of, gate_record_keys, gate_source_observations
+from .gfp_selection import (
+    finish_gated_description,
+    gate_of,
+    gate_record_key,
+    gate_record_keys,
+    gate_source_observations,
+)
 from .region_contracts import DISPLAY_NAME
-from .region_measurement_v2 import region_table_from_json, require_region_metric
+from .region_measurement_v2 import require_region_metric
 from .region_policy import MEASUREMENT_POLICY, measurement_protocol
 from .regions import CHANNEL_SPEC, Calibration2D
 from .review import unresolved_nucleolar_failures
+from .saturation import by_condition, warnings_of
+from .saved_report import table_parts
 
 VERSION = "1.0.0"
 METADATA = ("condition", "experimental_unit", "sample", "acquisition_date", "pair")
@@ -322,18 +331,19 @@ def _checked_rows(table, channel_ids):
     return dict(rows)
 
 
-def _checked_regions(report, field_snapshot, region_set_id):
-    """Every table of a report with its rows by region and channel, after everything that holds for all of its measures."""
+def _checked_regions(report, field_snapshot, region_set_id, only=None):
+    """Every table of a report with its rows by region and channel, after everything that holds for all of its measures. ``only``: the one
+    channel (or None for any) of which the rows are wanted; the others are not kept, because an analysis can have millions."""
     measurement = region_report_measurement_policy(report)
-    tables = {fid: _kept_with(value, "table", lambda value=value: region_table_from_json(json.dumps(value)))
-              for fid, value in report.get("field_tables", {}).items()}
-    for table in tables.values():
+    tables = report.get("field_tables", {})
+    excluded = _coverage(report, field_snapshot, tables)
+    fields: list[dict[str, Any]] = []
+    regions, channel_maps, definitions = {}, {}, set()
+    for fid, number, table in ((fid, number, part) for fid in sorted(tables) for number, part in enumerate(
+            _kept_with(tables[fid], "table", lambda value=tables[fid]: list(table_parts(value))) if isinstance(tables[fid], CheckedTable) else table_parts(tables[fid]))):
         if (table.protocol_version != measurement_protocol(measurement)
                 or getattr(table, "measurement", None) != measurement):
             raise ValueError("region_measurement_protocol_mismatch")
-    excluded = _coverage(report, field_snapshot, tables)
-    fields, regions, channel_maps, definitions = [], {}, {}, set()
-    for fid, table in sorted(tables.items()):
         if table.field_id != fid or table.region_set.region_set_id != region_set_id:
             raise ValueError("descriptive_region_identity_mismatch")
         if report.get("revision_id") is not None and table.analysis_revision_id != report["revision_id"]:
@@ -357,9 +367,11 @@ def _checked_regions(report, field_snapshot, region_set_id):
             raise ValueError("descriptive_channel_identity_mismatch")
         channel_maps[fid] = channel_map
         # The same table was checked against the same colours before: its rows say the same again.
-        rows = _kept_with(report["field_tables"][fid], ("rows", frozenset(channel_map)), lambda table=table, ids=set(channel_map): _checked_rows(table, ids))
+        rows = _kept_with(report["field_tables"][fid], ("rows", number, frozenset(channel_map)), lambda table=table, ids=set(channel_map): _checked_rows(table, ids))
         for rid, channels in rows.items():
-            regions[fid, rid] = channels
+            regions[fid, rid] = channels if only is None else {only[0]: channels[only[0]]} if only[0] in channels else dict([next(iter(channels.items()))])
+        if fields and fields[-1]["field_id"] == fid:  # more regions of the same table
+            continue
         fields.append({"field_id": fid, "metadata": _metadata(field_snapshot[fid]),
                        "image_info": image_info,
                        "analysis_revision_id": table.analysis_revision_id,
@@ -389,10 +401,11 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
     """
     selector = RegionSelection.model_validate(selector)
     require_region_metric(region_report_measurement_policy(report), selector.metric)
-    kept = report.checked if isinstance(report, ReportOfSeveral) else {}
-    if selector.region_set_id not in kept:
-        kept[selector.region_set_id] = _checked_regions(report, field_snapshot, selector.region_set_id)
-    tables, checked, regions, channel_maps, excluded = kept[selector.region_set_id]
+    if not isinstance(report, ReportOfSeveral):
+        found = _checked_regions(report, field_snapshot, selector.region_set_id, (selector.channel_id,))
+    elif (found := report.checked.get(selector.region_set_id)) is None:
+        found = report.checked[selector.region_set_id] = _checked_regions(report, field_snapshot, selector.region_set_id)
+    tables, checked, regions, channel_maps, excluded = found
     fields = [dict(field) for field in checked]
     identities = set()
     for fid, channel_map in channel_maps.items() if selector.channel_id is not None else ():
@@ -409,7 +422,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
         raise ValueError("descriptive_failure_exclusion_mismatch")
     feature_values: dict[str, dict[int, dict[str, Any]]] = {}
     if nuclear_features.is_feature(selector.metric):
-        if any(table.region_set.source != nuclear_features.NUCLEAR_SOURCE for table in tables.values()):
+        if any(field["region_set"]["source"] != nuclear_features.NUCLEAR_SOURCE for field in fields):
             raise ValueError("nuclear_features_nuclei_only")
         key = (selector.metric, None if selector.metric in nuclear_features.SHAPE_METRICS else selector.channel_id)
         by_field = (features or {}).get(key)
@@ -448,11 +461,28 @@ def describe_regions(report, field_snapshot, request, nuclear=None, features=Non
     observations, fields, unit, excluded = prepare_region_observations(report, field_snapshot, request.selection,
                                                                        features)
     if gate_of(request.selection) is None:
-        return _finish(observations, fields, request, "region-2d", "regions", unit, excluded)
+        return _with_the_images(_finish(observations, fields, request, "region-2d", "regions", unit, excluded), report)
     observations, record = gate_source_observations(report, report.get("recipe"), field_snapshot, request.selection,
                                                     observations, excluded, nuclear=nuclear)
+    if record.get("value_types_differ") and not any(row["gate_selected"] and not row["excluded"] for row in observations):
+        raise ValueError(f"{gate_record_key(record)}_value_types_differ")
     result = _finish(observations, fields, request, "region-2d", "regions", unit, excluded, gate_record_keys(record))
-    return finish_gated_description(result, record)
+    return _with_the_images(finish_gated_description(result, record), report)
+
+
+def _with_the_images(result, report):
+    """Say whether the images of the shown regions hold different types of numbers, and how many of the regions have saturated pixels,
+    where any has or nobody can know."""
+    if nuclear_features.reads_no_stain(result["metric"]):
+        return result
+    channel = result["spec"]["selection"]["channel_id"]
+    if types_differ(value_types(result["source_fields"], {row["field_id"] for row in result["plot_data"]}, channel)):
+        result["warnings"].append("acquisition_value_types_differ")
+    counts = by_condition(result["plot_data"], report["field_tables"], channel)
+    if counts:
+        result["selection"]["saturation"] = counts
+        result["warnings"].extend(warnings_of(counts))
+    return result
 
 
 def describe_numeric(rows, request):

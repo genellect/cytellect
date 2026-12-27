@@ -23,9 +23,11 @@ class LiveTables:
         self._rows = 0
         self._lock = threading.Lock()
 
-    def report(self, result: dict[str, Any], fid: str, calibration: dict[str, Any] | None, name: str, read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    def report(self, result: dict[str, Any], fid: str, calibration: dict[str, Any] | None, name: str, read: Callable[[], dict[str, Any]],
+               history: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         """The report of one image alone, with its areas for the pixel size that it has now, under the ``name`` that all images
-        of a figure share. ``read`` gives the saved report of the result; one that has nothing of the image is not kept."""
+        of a figure share. ``read`` gives the saved report of the result; one that has nothing of the image is not kept. ``history``: how the
+        outlines of its images came about, which stands beside the report under this name."""
         size = None if calibration is None else tuple(sorted(calibration.items()))
         key = (result["id"], result["result_dir"], fid, size, name)
         with self._lock:
@@ -37,7 +39,8 @@ class LiveTables:
             return {**report, "field_tables": {}}
         table = report["field_tables"][fid]
         own = {**{part: report[part] for part in ("protocol_version", "measurement") if part in report}, "field_tables": {fid: CheckedTable({
-            **table, "analysis_revision_id": name, "rows": [{**row, "analysis_revision_id": name} for row in table["rows"]]})}}
+            **table, "analysis_revision_id": name, "rows": [{**row, "analysis_revision_id": name} for row in table["rows"]]})},
+            "field_masks": {fid: report["field_masks"][fid]}, "history": history().get(fid, {})}
         with self._lock:
             if key not in self._held:
                 self._held[key] = own

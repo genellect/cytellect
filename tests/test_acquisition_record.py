@@ -219,6 +219,22 @@ def test_images_with_different_types_of_numbers_are_described_and_not_tested():
     assert untested_reason(result) == "the images hold different types of numbers, whose scales can differ"
 
 
+def test_fractions_that_may_lie_on_other_scales_are_said_and_tested():
+    """In 2.x as in 3.0.0: an image that ends at 1 beside one whose background lies above 1. It can be right, so nothing is withheld."""
+    report, config = with_records(1000.0)
+    for table in report["field_tables"].values():
+        table["channel_provenance"][0].update(dtype="float64" if table is report["field_tables"]["B1"] else "float32")
+    channel = report["field_tables"]["A1"]["channel_provenance"][0]["channel"]["channel_id"]
+    before = analyze_region_comparison(report, config, recorded())
+    assert before["acquisition"]["test_withheld"] == [] and "scales_may_differ" not in before["acquisition"]
+    for fid, (background, largest) in {"A1": (20.0, 300.0), "B1": (0.01, 1.0)}.items():
+        config["field_snapshot"][fid]["image_info"]["value_ranges"] = {channel: {"smallest": 0.0, "background": background, "largest": largest}}
+    result = analyze_region_comparison(report, config, recorded())
+    assert result["comparisons"] == before["comparisons"] != [] and result["warnings"] == before["warnings"]
+    said = "hold only values from 0 to 1, while the background of others lies above 1"
+    assert common_statistics_methods(result).count(said) == 1 and said not in common_statistics_methods(before)
+
+
 @pytest.mark.parametrize("exposures, warning", [(None, "acquisition_records_absent"),
                                                 ([1000.0, 1000.0, None, 1000.0, 1000.0, None], "acquisition_records_partial")])
 def test_missing_records_never_stop_a_comparison(exposures, warning):

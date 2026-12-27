@@ -101,8 +101,8 @@ class ExperimentLayout(RegionModel):
     second: FurtherDifference | None = None
     # What n counts.
     unit: Literal["run", "animal"] = "run"
-    units: Annotated[list[ExperimentLabel], Field(max_length=5000)] = Field(default_factory=list)
-    fields: Annotated[dict[Id, ImagePlace], Field(max_length=5000)] = Field(default_factory=dict)
+    units: list[ExperimentLabel] = Field(default_factory=list)
+    fields: dict[Id, ImagePlace] = Field(default_factory=dict)
     # What the researcher calls a stain, by channel, where the file has another name for it or none (Cy3: NPM1). It is a
     # name alone: outlines and values do not change with it.
     stains: Annotated[dict[Id, Name], Field(max_length=64)] = Field(default_factory=dict, exclude_if=_empty)

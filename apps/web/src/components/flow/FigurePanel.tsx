@@ -51,7 +51,7 @@ function Lines({lines, onAction}: {lines: readonly Line[]; onAction: FigureProps
 }
 
 /** While images are still measured, the points and means that there are: a p value of a part would only change again. */
-const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, notes: []});
+const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, notes: [], legend: []});
 
 /** What came out: the figure of one measure, its words, and the other measures as small figures to choose from. */
 export function FigurePanel({measures, offered, answers, groups, runs, height, missing, measured, waiting, asking, pending, part, out, error, selected, imageName, onImage, onMeasure, onAction, onKeep, note, shift, onShift, pairs, before = null}: FigureProps) {
@@ -87,6 +87,7 @@ export function FigurePanel({measures, offered, answers, groups, runs, height, m
       {!before && left}
       <Lines lines={words.lines} onAction={before ? null : onAction}/>
       {words.more.length > 0 && <details><summary>ほか {words.more.length} つ</summary><Lines lines={words.more} onAction={before ? null : onAction}/></details>}
+      {!before && shown!.legend.length > 0 && <details className={styles.legend}><summary>図の説明（論文用、英語）</summary><p lang="en">{shown!.legend.map(sentence => /[.!?]$/.test(sentence) ? sentence : `${sentence}.`).join(" ")}</p></details>}
     </div>}
     {shown?.positive && !before && <PositiveLimit positive={shown.positive} runs={runs} shift={shift} onShift={onShift}/>}
     {others.length > 0 && !before && <div className={styles.others}><h3>ほかに測れるもの</h3><div>{others.map((measure, index) => {

@@ -1,14 +1,28 @@
 """The comparison answered at once: the same numbers as a saved one, with nothing stored and no job."""
+import copy
+import csv
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
 import pytest
 from cytellect_analysis import descriptive
+from cytellect_analysis.experiment_comparison_text import acquisition_sentences, methods
+from cytellect_analysis.experiment_comparison_text import test_annotations as annotations
+from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
 from cytellect_analysis.region_exports import replay_region_bundle
-from cytellect_analysis.region_measurement_v2 import region_table_from_json
+from cytellect_analysis.saturation import methods_lines as saturation_lines
+from cytellect_analysis.saved_report import table_parts
 from cytellect_api import live_comparison
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.live_tables import LiveTables
 from cytellect_api.storage import read_json
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from open_files import answers_close_files  # noqa: F401
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_region_comparison_api import comparison_request, reviewed_units
@@ -59,11 +73,15 @@ def live(experiment, *measures, design=None, results=None, status=200, **more):
 
 def same(answer, saved):
     """Everything the screen has is in the saved result, with the same values."""
-    for key in ("comparisons", "counts", "means"):
-        assert answer[key] == [{name: row[name] for name in shown} for shown, row in zip(answer[key], saved[key], strict=True)], key
+    for key in ("comparisons", "changes", "counts", "means"):
+        assert answer[key] == [{name: row.get(name) for name in shown} for shown, row in zip(answer[key], saved[key], strict=True)], key
     for key in ("p_value", "notes"):
         assert answer[key] == saved[key], key
     assert (answer["omnibus"] is None) == (saved["omnibus"] is None)
+    # What stands beside the figure is that of the saved one, and nothing of it twice.
+    legend = [*saturation_lines(saved["selection"]), *annotations(saved, saved["spec"]["conditions"], "value").legend, *acquisition_sentences(saved)]
+    assert answer["legend"] == legend and len(set(legend)) == len(legend)
+    assert len({note["code"] for note in answer["notes"]}) == len(answer["notes"])
 
 
 def test_the_answer_is_the_one_a_saved_comparison_has(experiment):
@@ -83,6 +101,241 @@ def test_the_answer_is_the_one_a_saved_comparison_has(experiment):
     shown = answer["points"]
     assert sorted((answer["images"][image], region, value) for image, region, value in zip(shown["image"], shown["region"], shown["value"], strict=True)) \
         == sorted((row["field_id"], row["region_id"], row["value"]) for row in saved["plot_data"])
+
+
+def of_other_numbers(experiment, change):
+    """The images of these fields as another program saved them: ``change`` gives the new pixels by the place of the image, or None. A
+    new result is measured from them by the worker."""
+    _, app, _, wid, _, fids = experiment
+    store = app.state.store
+    for place, fid in enumerate(fids):
+        info, path = store.one(fields, id=fid)["image_info"], store.safe_path("workspaces", wid, "fields", fid, "channel-marker.npy")
+        if (plane := change(place, np.load(path).astype(np.float64))) is not None:
+            np.save(path, plane, allow_pickle=False)
+            info = {**info, "channel_arrays": {"marker": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "bytes": path.stat().st_size}}}
+            with store.transaction() as conn:
+                conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info))
+    return measured_anew(experiment, fids, "raw_intensity", "1.1.0")
+
+
+def fractions(only):
+    return lambda place, plane: (plane / 1000).astype(np.float32) if place in only else None
+
+
+@pytest.mark.parametrize("change,units,reason,words,without", [
+    (fractions(range(6)), "123123", None, "Whether pixels are saturated is unknown", ""),
+    (fractions((2, 5)), "123123", None, "the groups are compared within the experiments", "AB"),
+    (fractions((3, 4, 5)), "123456", "storage_differs", "so that their values can lie on different scales", ""),
+    (fractions((3,)), "123123", "storage_differs", "so that their values can lie on different scales", "B"),
+    (lambda place, plane: np.where(plane > 10, 65535, 10).astype(np.uint16) if place == 5 else None, "123123", None, "Saturated pixels, which hold the largest value", "")],
+    ids=["fractions", "one experiment in fractions", "one group in fractions", "one image in fractions", "saturated"])
+def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_factory, answers_close_files, change, units, reason, words, without):  # noqa: F811
+    """Measured by the worker from their pixels. The numbers, the reasons and the sentences are those of the saved figure, each of
+    them stands in its legend, and none twice."""
+    client, app, settings = authenticated(tmp_path_factory.mktemp("types"))
+    wid, rid, fids = reviewed_units(client, app, settings, values=(200, 230, 185, 260, 280, 235))
+    own = (client, app, settings, wid, rid, fids)
+    result = of_other_numbers(own, change)
+    design = layout(fids, "AAABBB", units)
+    answer = live(own, measure(selection={**SELECTION, "metric": "mean"}, p_from=3), design=design, results=images(result, fids))["comparisons"][0]
+    assert answer["p_value"]["reason"] == reason and sum(words in sentence for sentence in answer["legend"]) == 1, answer["legend"]
+    places = {fid: place.model_dump(mode="json") for fid, place in field_metadata(ExperimentLayout.model_validate(design), fids).items()}
+    config = copy.deepcopy(app.state.store.one(revisions, id=result)["config"])
+    for fid in fids:
+        config["field_snapshot"][fid]["metadata"] = places[fid]
+    with app.state.store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == result).values(config=config))
+    assert client.post(f"/v1/revisions/{result}/review", headers=HEADERS, json={}).status_code == 200
+    response = client.post(f"/v1/revisions/{result}/common-statistics", headers=HEADERS, json=answer["spec"])
+    assert response.status_code == 202, response.text
+    process_one(app.state.store, settings)
+    job = app.state.store.one(jobs, id=response.json()["job_id"])
+    assert job["state"] == "succeeded", job["error"]
+    same(answer, read_json(app.state.store.files.get(job["result_dir"], "result.json")))
+    # A mean of values on different scales is nowhere: not for the screen, and not in the tables.
+    assert {row["condition"] for row in answer["means"] if row["mean"] is None} == {*without}
+    assert all((row["mean"] is None) == (row["mean_missing_reason"] == "values_on_different_scales") for row in answer["means"])
+    if without and reason is None:
+        with (app.state.store.files.get(job["result_dir"], "comparisons.csv")).open(encoding="utf-8-sig") as file:
+            row, = csv.DictReader(file)
+        assert (row["mean_a"], row["mean_b"], row["mean_missing_reason"]) == ("", "", "values_on_different_scales") and float(row["p_value"]) < .05
+    figure = app.state.store.files.get(job["result_dir"], "figure-legend.md").read_text(encoding="utf-8")
+    assert [figure.count(sentence.rstrip(".")) for sentence in answer["legend"]] == [1] * len(answer["legend"])
+    # Nothing stays open after an error either: with a result that is not there, and with a measure that has no value.
+    live(own, design=design, results=images("nothing", fids), status=404)
+    assert isinstance(live(own, measure(selection={**SELECTION, "metric": "area_um2", "channel_id": None}), design=design, results=images(result, fids))["comparisons"][0], str)
+
+
+def recorded(app, name, rid, fids, metadata, gains):
+    """The result ``rid`` under another name, as if the images had been placed so and their files recorded these gains, which nothing makes up for."""
+    store = app.state.store
+    own = store.one(revisions, id=rid)
+    config = copy.deepcopy(own["config"])
+    with store.transaction() as conn:
+        for fid, gain in zip(fids, gains, strict=True):
+            info = {**store.one(fields, id=fid)["image_info"], "acquisition": {"version": "acquisition-record/1.0.0", "channels": {"marker": {"gain": gain}}}}
+            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info))
+            config["field_snapshot"][fid].update(image_info=info, metadata=metadata[fid].model_dump(mode="json"))
+        conn.execute(revisions.insert().values(**{**own, "id": name, "config": config}))
+
+
+def test_random_experiments_have_the_same_answer_at_once_and_saved(tmp_path_factory):
+    """Up to three groups in up to six experiments or animals with gaps, some images with a higher gain, of a brightness:
+    the numbers, the reasons, the lines and the sentences are those of the statistics job."""
+    client, app, settings = authenticated(tmp_path_factory.mktemp("random"))
+    rng, seen = np.random.default_rng(417), Counter()
+    wid, rid, fids = reviewed_units(client, app, settings, values=[int(value) for value in rng.integers(40, 160, 18)])
+    for number in range(14):
+        groups, longer = "ABC"[:int(rng.integers(2, 4))], float(rng.choice([1, 1.04, 2]))
+        places = [(group, unit) for unit in range(18 // len(groups)) for group in groups]
+        fields_ = {fid: {"group_id": group if rng.random() < .93 else None, "unit_id": f"u{unit}" if rng.random() < .95 else None} for fid, (group, unit) in zip(fids, places, strict=True)}
+        design = {"version": "2.0.0", "control_group_id": "A", "unit": str(rng.choice(["run", "run", "animal"])), "groups": [{"id": name, "label": name} for name in groups],
+                  "units": [{"id": f"u{unit}", "label": f"Rep {unit}"} for unit in range(9)], "fields": fields_}
+        name = f"random-{number}"
+        recorded(app, name, rid, fids, field_metadata(ExperimentLayout.model_validate(design), fids),
+                 [100.0 * (longer if group == "B" and (longer < 2 or unit < number % 3) else 1) for group, unit in places])
+        selection = {**SELECTION, "metric": "mean"}
+        answer = live((client, app, settings, wid, rid, fids), measure(selection=selection, p_from=int(rng.choice([2, 3])), method=str(rng.choice(["automatic", "automatic", "rank"]))),
+                      design=design, results=images(name, fids))["comparisons"][0]
+        response = client.post(f"/v1/revisions/{name}/common-statistics", headers=HEADERS, json=answer["spec"])
+        assert response.status_code == 202, response.text
+        process_one(app.state.store, settings)
+        job = app.state.store.one(jobs, id=response.json()["job_id"])
+        assert job["state"] == "succeeded", (number, job["error"])
+        # Read as it was saved: to the service the files of this copy belong to another result.
+        saved = read_json(app.state.store.files.get(job["result_dir"], "result.json"))
+        same(answer, saved)
+        assert answer["spec"] == saved["spec"]
+        seen.update([*(row["test"] for row in saved["comparisons"]), *(note["code"] for note in answer["notes"]), ])
+    assert {"paired-t", "settings_differ", "settings_differ_in_units"} <= seen.keys(), seen
+
+
+def told(design, fids, away, corrected, shown):
+    """What the legend says about the images left out and the outlines corrected, counted here from the design alone; empty where there was nothing."""
+    number, animal = ["no", "one", "two", "three", "four", "five"], design["unit"] == "animal"
+    grouped = any(own["group_id"] for own in design["fields"].values())
+    label = {own["id"]: own["label"] for own in design["units"]}
+    placed = {fid: (own["group_id"], label.get(own["unit_id"])) for fid in fids if (own := design["fields"].get(fid, {"group_id": None, "unit_id": None})) and (own["group_id"] or not grouped)}
+    kept = {unit for fid, (_, unit) in placed.items() if fid not in away}
+    units, groups = Counter(placed[fid][1] for fid in away if fid in placed and placed[fid][1]), Counter(placed[fid][0] for fid in away if fid in placed and placed[fid][0] and not placed[fid][1])
+    whole, part = sorted(set(units) - kept), sorted(set(units) & kept)
+    parts, named = [], lambda names: ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else names[0]
+    def left(count, words):
+        parts.append(f"{number[count]} {words} {'was' if count == 1 else 'were'} left out by the researcher")
+    if whole:
+        left(len(whole), ("animal" if animal else "experiment") + ("" if len(whole) == 1 else "s") + " (" + "; ".join(f"{unit}, {units[unit]} image{'' if units[unit] == 1 else 's'}" for unit in whole) + ")")
+    for own, names in ((units, part), (groups, sorted(groups))):
+        if names:
+            count = sum(own[name] for name in names)
+            left(count, f"image{'' if count == 1 else 's'} of {named(names)}")
+    if rest := len(away) - sum(units.values()) - sum(groups.values()):
+        left(rest, f"{'further ' if parts else ''}image{'' if rest == 1 else 's'}")
+    if corrected:
+        parts.append(f"outlines were corrected by hand in {corrected} of {shown} images")
+    return "; ".join(parts)[:1].upper() + "; ".join(parts)[1:]
+
+
+def test_images_left_out_are_named_and_counted_at_once_and_saved(tmp_path_factory):
+    """Groups, runs or animals known for all, some or no image, up to three images left out, also ones that the design does not
+    name: through the set of results that the screen keeps, the legend is that of the quick answer, and it counts right."""
+    client, app, settings = authenticated(tmp_path_factory.mktemp("away"))
+    store, rng, seen = app.state.store, np.random.default_rng(4170), Counter()
+    wid, rid, fids = reviewed_units(client, app, settings, values=[int(value) for value in rng.integers(40, 160, 9)])
+    own = (client, app, settings, wid, rid, fids)
+    revision = {fid: measured_anew(own, [fid], "raw_intensity", "1.1.0") for fid in (fids[0], *fids[2:], fids[1])}
+    # The outlines of one image were corrected by hand.
+    mask = read_json(store.files.get(store.one(revisions, id=revision[fids[1]])["result_dir"], "measurements.json"))["field_masks"][fids[1]]
+    edit = client.post(f"/v1/revisions/{revision[fids[1]]}/region-edits", headers=HEADERS, json={
+        "field_id": fids[1], "region_set_id": "objects", "operation": "add", "ids": [], "polygon": [[7, 7], [10, 7], [10, 10], [7, 10]], "expected_mask_revision_id": mask["mask_revision_id"]})
+    assert edit.status_code == 202, edit.text
+    process_one(store, settings)
+    revision[fids[1]] = edit.json()["revision_id"]
+    version = 0
+    for number in range(18):
+        knows, runs, count = ("all", "some", "none")[number % 3], ("all", "some", "none")[number // 3 % 3], (number + number // 9) % 4
+        # Two images are those of one experiment or animal, which is then not in the figure at all.
+        away = sorted(fids[2:4] if count == 2 else (str(fid) for fid in rng.choice(fids, count, replace=False)))
+        chance = {"all": 1, "some": .7, "none": 0}
+        unit, places = ("run", "animal")[number % 2], {}
+        for index, fid in enumerate(fids):
+            place = {"group_id": "AB"[index % 2] if rng.random() < chance[knows] else None, "unit_id": f"u{index // 2 % 4}" if rng.random() < chance[runs] else None}
+            if any(place.values()) or rng.random() < .5:
+                places[fid] = place
+        design = {"version": "2.0.0", "control_group_id": "A", "unit": unit, "groups": named_ones("A", "B"), "units": [{"id": f"u{index}", "label": f"p{index}"} for index in range(4)], "fields": places}
+        path = f"/v1/workspaces/{wid}/analysis-spec"
+        saved = client.put(path, headers=HEADERS, json={"version": version, "spec": {"channel_assignment_version": 0, "experiment": design}})
+        assert saved.status_code == 200, saved.text
+        version = saved.json()["version"]
+        selection = client.get(f"/v1/workspaces/{wid}/selection").json()
+        for entry in selection["entries"]:
+            entry.update(revision_id=revision[entry["field_id"]], exclusion_reason="out of focus" if entry["field_id"] in away else None)
+        selection = client.post(f"/v1/workspaces/{wid}/selection", headers=HEADERS, json=selection)
+        assert selection.status_code == 200, selection.text
+        kept = [fid for fid in fids if fid not in away]
+        sources = [{"field_id": fid, "revision_id": revision[fid]} for fid in kept]
+        whole = live(own, measure(selection={**SELECTION, "metric": "mean"}), design=design, results=sources, left_out=away)
+        answer = whole["comparisons"][0]
+        if isinstance(answer, str):
+            continue
+        cohort = client.post(f"/v1/workspaces/{wid}/region-cohorts", headers=HEADERS, json={
+            "sources": sources, "expected_active_revision_id": client.get(f"/v1/workspaces/{wid}").json()["active_revision"],
+            "experiment_sha256": whole["experiment_sha256"], "workspace_selection": selection.json()})
+        assert cohort.status_code == 202, cohort.text
+        process_one(store, settings)
+        cohort = cohort.json()["revision_id"]
+        assert client.post(f"/v1/revisions/{cohort}/review", headers=HEADERS, json={}).status_code == 200
+        response = client.post(f"/v1/revisions/{cohort}/common-statistics", headers=HEADERS, json=answer["spec"])
+        assert response.status_code == 202, response.text
+        process_one(store, settings)
+        saved = client.get(f"/v1/jobs/{response.json()['job_id']}/common-statistics").json()
+        same(answer, saved)
+        corrected, shown = saved["record"]["corrected"], saved["record"]["images"]
+        assert corrected == (fids[1] in answer["images"]) and saved["record"]["left_out_complete"]
+        sentence, where = told(design, fids, away, corrected, shown), (number, knows, runs, away)
+        assert [own for own in answer["legend"] if "left out by the researcher" in own or "corrected by hand" in own] == ([f"{sentence}."] if sentence else []), where
+        text = methods(saved, [])
+        assert ("No image was left out" in text) == (not away) and sentence[1:] in text and text.count("corrected by hand") == 1, where
+        assert "All images were left" not in text and " of All images" not in sentence
+        seen.update([f"{len(away)} away", *(word for word in ("experiment", "animal", "of A", "further", "corrected") if word in sentence)])
+    assert {"0 away", "1 away", "2 away", "3 away", "experiment", "animal", "of A", "further", "corrected"} <= seen.keys(), seen
+
+
+def named_ones(*names):
+    return [{"id": name, "label": name} for name in names]
+
+
+def test_nothing_is_said_about_images_left_out_where_nobody_told(experiment):
+    """An analysis of a part of the images does not know why the others are not in it, and a request need not say it."""
+    client, app, settings, wid, rid, fids = experiment
+    answer = live(experiment)["comparisons"][0]
+    job = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=answer["spec"]).json()["job_id"]
+    process_one(app.state.store, settings)
+    saved = client.get(f"/v1/jobs/{job}/common-statistics").json()
+    text = methods(saved, [])
+    assert not saved["record"]["left_out_complete"] and "No outline was corrected by hand." in text and "left out by the researcher" not in text
+    live(experiment, left_out=[fids[0]], status=422)
+    live(experiment, left_out=["nothing"], status=404)
+
+
+def test_settings_that_can_make_the_difference_leave_no_p_value_and_no_size(experiment):
+    """Group B was taken with twice the gain in every culture: the reason is the one of the saved comparison, said once."""
+    client, app, settings, wid, rid, fids = experiment
+    design = layout(fids, units="1212")
+    kept = {fid: app.state.store.one(fields, id=fid)["image_info"] for fid in fids}
+    recorded(app, "exposed-longer", rid, fids, field_metadata(ExperimentLayout.model_validate(design), fids), [100.0, 100.0, 200.0, 200.0])
+    try:
+        answer = live(experiment, design=design, results=images("exposed-longer", fids))["comparisons"][0]
+    finally:
+        with app.state.store.transaction() as conn:
+            for fid, info in kept.items():
+                conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info))
+    assert answer["p_value"]["reason"] == "settings_differ" and answer["comparisons"] == [] and [row["change"] for row in answer["changes"]] == [None]
+    assert [(note["code"], note["conditions"]) for note in answer["notes"]].count(("settings_differ", ["B"])) == 1
+    assert sum("so that a difference may come from the settings" in sentence for sentence in answer["legend"]) == 1
+
+
+def test_a_choice_of_the_test_that_is_gone_is_refused(experiment):
+    live(experiment, measure(method="separate-variance"), status=422)
 
 
 def test_moving_an_image_changes_the_figure_at_once(experiment):
@@ -123,10 +376,16 @@ def test_the_brightness_is_above_the_background_where_every_image_has_one(experi
     assert live(experiment, measure(selection={**SELECTION, "metric": "mean_corrected"}))["comparisons"] == ["live_comparison_unsupported"]
 
 
+def tables_read(monkeypatch):
+    """The tables of saved results that are read from here on, one after the other."""
+    read = []
+    monkeypatch.setattr(live_comparison, "read_json", lambda path: (read.append(path) if path.name == "measurements.json" else None, read_json(path))[1])
+    return read
+
+
 def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_again(experiment, monkeypatch, tmp_path):
     client, app, settings, wid, rid, fids = experiment
-    read = []
-    monkeypatch.setattr(live_comparison, "read_json", lambda path: read.append(path) or read_json(path))
+    read = tables_read(monkeypatch)
     positive = measure(selection=POSITIVE)
     found = live(experiment, positive)["comparisons"][0]
     decided = found["positive"]
@@ -156,7 +415,7 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
     # With the analysis it is written into the ZIP, from which both are calculated again.
     exported = client.post(f"/v1/revisions/{rid}/export?include_raw=true", headers=HEADERS).json()["job_id"]
     process_one(app.state.store, settings)
-    bundle = app.state.store.safe_path(app.state.store.one(jobs, id=exported)["result_dir"], "bundle")
+    bundle = unpacked(app.state.store.safe_path(app.state.store.one(jobs, id=exported)["result_dir"]))
     again = replay_region_bundle(bundle, bundle / "raw", tmp_path / "again")
     assert again["matched_saved_measurements"] and again["matched_saved_comparisons"] and len(list(bundle.glob("statistics/*/positive-nuclei.csv"))) == 1
     # Another experiment is made of the same tables.
@@ -167,9 +426,8 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
 def test_after_a_correction_only_the_image_that_was_corrected_is_read(experiment, monkeypatch):
     """The other images are used as they were read and checked, for every measure, and the numbers are those of a first reading."""
     _, app, _, _, rid, fids = experiment
-    read, checked = [], []
-    monkeypatch.setattr(live_comparison, "read_json", lambda path: read.append(path) or read_json(path))
-    monkeypatch.setattr(descriptive, "region_table_from_json", lambda text: checked.append(text) or region_table_from_json(text))
+    read, checked = tables_read(monkeypatch), []
+    monkeypatch.setattr(descriptive, "table_parts", lambda table: checked.append(table) or table_parts(table))
     results = [{"field_id": fid, "revision_id": copied(experiment, f"own-{index}")} for index, fid in enumerate(fids)]
     area = measure(selection={**SELECTION, "metric": "area_px", "channel_id": None})
     before = live(experiment, measure(), area, results=results)
@@ -187,7 +445,7 @@ def test_the_tables_that_were_not_used_for_longest_go_first():
 
     def report(name, rows=2):
         return tables.report({"id": name, "result_dir": "d"}, "f", None, "live", lambda: read.append(name) or {
-            "protocol_version": "3.0.0", "field_tables": {"f": {"calibration": None, "rows": [{"region_id": at} for at in range(rows)]}} if rows else {}})
+            "protocol_version": "3.0.0", "field_tables": {"f": {"calibration": None, "rows": [{"region_id": at} for at in range(rows)]}} if rows else {}, "field_masks": {"f": {}}}, dict)
     for name in ("a", "b", "a", "c", "a", "b"):
         assert report(name)["field_tables"]["f"]["rows"][0] == {"region_id": 0, "analysis_revision_id": "live"}
     assert read == ["a", "b", "c", "b"]
@@ -235,8 +493,7 @@ def test_an_image_whose_colours_were_named_since_is_named_and_not_compared(exper
 def test_the_slider_names_the_images_that_are_not_in_the_figure_each_time(experiment, monkeypatch):
     """What was read is held while the limit moves, and with it which images it does not hold."""
     _, app, _, _, rid, fids = experiment
-    recipe, read = app.state.store.one(revisions, id=rid)["config"]["recipe"], []
-    monkeypatch.setattr(live_comparison, "read_json", lambda path: read.append(path) or read_json(path))
+    recipe, read = app.state.store.one(revisions, id=rid)["config"]["recipe"], tables_read(monkeypatch)
     other = copied(experiment, "found-otherwise", recipe={**recipe, "label": "Found with yet another threshold"})
     with app.state.store.transaction() as conn:
         conn.execute(revisions.insert().values(**{**app.state.store.one(revisions, id=rid), "id": "files-gone", "result_dir": "results/files-gone"}))
@@ -280,7 +537,7 @@ def test_a_line_is_the_mean_of_the_points_that_are_drawn_full(experiment, groups
     answer = live(experiment, design=layout(experiment[-1], groups, units))["comparisons"][0]
     full = {group: [row["value"] for row in answer["units"] if row["condition"] == group and row["compared"]] for group in "AB"}
     assert {row["condition"]: row["mean"] for row in answer["means"]} == {group: pytest.approx(sum(own) / len(own)) for group, own in full.items()}
-    assert all(row["percent_change"] == pytest.approx(100 * (row["mean_a"] - row["mean_b"]) / row["mean_b"]) for row in answer["changes"])
+    assert all(row["change"]["kind"] in ("percent", "times") and row["through"] == [] for row in answer["changes"])
 
 
 def test_values_that_were_cut_off_are_counted(experiment, monkeypatch):
@@ -295,6 +552,36 @@ def test_values_that_were_cut_off_are_counted(experiment, monkeypatch):
     monkeypatch.setattr(live_comparison, "read_json", cut)
     answer = live(experiment)["comparisons"][0]
     assert (answer["saturated_observations"], answer["saturated_fields"]) == (1, 1) and len(answer["units"]) == 4
+
+
+MATCHED = json.loads((Path(__file__).parents[1] / "apps/web/src/lib/flow/matched-cases.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", MATCHED, ids=[case["name"] for case in MATCHED])
+def test_the_count_the_lines_and_the_test_come_from_one_decision(experiment, case):
+    """The screen counts the units of the design; the figure joins what the comparison matched. Both name the same animals."""
+    *_, fids = experiment
+    design = layout(fids, case["groups"], unit=case["unit"], units_=[{"id": own, "label": label} for own, label in case["units"]])
+    design["units"] = design.pop("units_")
+    for fid, own in zip(fids, case["of"], strict=True):
+        design["fields"][fid]["unit_id"] = own
+    levels = case.get("levels", "")
+    if levels:
+        design["second"] = {"label": "line", "levels": [{"id": name, "label": name} for name in sorted(set(levels))]}
+        for fid, level in zip(fids, levels, strict=True):
+            design["fields"][fid]["level_id"] = level
+    whole = live(experiment, design=design)
+    answer = whole["comparisons"][0]
+    assert {own["unit_id"]: own["unit"] for own in whole["units"]} == case["called"]
+    assert answer["spec"]["design"]["kind"] == case["kind"]
+    assert {(own["unit"], own["condition"], own["pair"]) for own in answer["units"]} == {
+        (case["called"][own], group, case["called"][own] if own in case["matched"] else None)
+        for own, group in zip(case["of"], [f"{level} · {group}" for level, group in zip(levels, case["groups"], strict=True)] if levels else case["groups"], strict=True)}
+    # n of every group is the number of its mice, and the test is the one for matched or for different mice.
+    assert [row["experimental_units"] for row in answer["counts"]] == ([1] * 4 if levels else [2, 2])
+    if levels:
+        return  # One mouse in each has no test.
+    assert answer["spec"]["test"] == ("paired-t" if case["kind"] == "paired" else "welch-t")
 
 
 def test_an_animal_matches_groups_only_when_it_holds_both(experiment):

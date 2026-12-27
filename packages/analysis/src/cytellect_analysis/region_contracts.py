@@ -92,7 +92,7 @@ class RegionFieldMetadata(RegionModel):
 
 class RegionMetadataEdit(RegionModel):
     version: Literal["1.0.0"] = "1.0.0"
-    fields: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1, max_length=100)]
+    fields: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1)]
 
 
 class RegionMetadataChange(RegionMetadataEdit):
@@ -133,6 +133,13 @@ class RegionStoredFile(RegionModel):
     bytes: Annotated[int, Field(gt=0)]
 
 
+class ValueRange(RegionModel):
+    """The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it."""
+    smallest: FiniteFloat
+    background: FiniteFloat
+    largest: FiniteFloat
+
+
 class RegionImageInfo(RegionModel):
     input_mode: Literal["native", "display-rgb"] = "native"
     kind: Literal["region-2d"] = "region-2d"
@@ -154,6 +161,11 @@ class RegionImageInfo(RegionModel):
     # The plane that outlines are detected on, for the channels where it is another one than the plane that is measured: the
     # largest value of a stack beside its sum (`outline-<channel>.npy`).
     outline_arrays: dict[Id, RegionStoredFile] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The bits of the numbers in the file, for the channels that have fewer than the plane they are stored in: 12 for a 12-bit
+    # detector, 8 for a colour of 8 bits beside one of 16. The largest of them is a saturated pixel (saturation.py).
+    recorded_bits: dict[Id, Annotated[int, Field(ge=1, le=64)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # Of the channels that the file holds as fractions: in which range their values lie (acquisition_record.scales_may_differ).
+    value_ranges: dict[Id, ValueRange] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # How an import made this field from the files that were chosen; absent for a field registered in another way.
     reading: FieldReading | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -161,7 +173,7 @@ class RegionImageInfo(RegionModel):
     def stored_channel_mapping(self):
         ids = [channel.channel_id for channel in self.channels]
         if (len(ids) != len({cid.casefold() for cid in ids}) or set(ids) != set(self.channel_arrays)
-                or not set(self.outline_arrays) <= set(ids)):
+                or not set(self.outline_arrays) <= set(ids) or not set(self.recorded_bits) <= set(ids)):
             raise ValueError("region_stored_channel_mapping_invalid")
         slots = {f"ch{index}" for index in range(len(ids))}
         if self.labels_array is not None:
@@ -395,14 +407,14 @@ class RegionExclusion(RegionModel):
 
 
 class RegionAnalysisRequest(RegionModel):
-    field_ids: Annotated[list[Id], Field(min_length=1, max_length=100)] | None = None
+    field_ids: Annotated[list[Id], Field(min_length=1)] | None = None
     reuse_revision: Id | None = None
     plan_resolution: PlanResolution | None = None
     measurement: MeasurementPolicy | None = None
     recipe: RegionRecipeType
     backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict)
     confirmed_channel_ids: list[Id] = Field(default_factory=list)
-    exclusions: Annotated[list[RegionExclusion], Field(max_length=10000)] = Field(default_factory=list)
+    exclusions: list[RegionExclusion] = Field(default_factory=list)
 
     @field_validator("recipe", mode="before")
     @classmethod

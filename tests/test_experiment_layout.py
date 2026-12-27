@@ -1,18 +1,22 @@
 """Experiment design 2.0.0: groups and experiments as they were read and corrected, and what the comparison makes of them."""
 import random
+from pathlib import Path
 
 import pytest
 from cytellect_analysis.common_statistics import analyze_region_comparison
 from cytellect_analysis.experiment_design import field_metadata, parse_design
 from cytellect_analysis.experiment_layout import ComparedGroup, ExperimentLayout, comparison_of
 from cytellect_analysis.experiment_layout import field_metadata as metadata_of
+from cytellect_analysis.experiment_strata import design_sha256
 from cytellect_api import region_cohorts
 from cytellect_api.db import jobs, revisions
+from cytellect_api.region_cohorts import AUTOMATIC_REASONS
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from test_api_worker import HEADERS, authenticated
 from test_live_comparison import images, layout, measure, same
+from test_region_cohorts import setup_cohort
 from test_region_comparison import comparison_fixture, comparison_request
 from test_region_comparison_api import reviewed_units
 
@@ -174,9 +178,10 @@ def test_a_second_cell_line_takes_nothing_from_the_comparison_of_the_first():
         return analyze_region_comparison(report, config, {"mode": "region-experimental-unit", "version": "3.0.0", "selection": selection, **comparison_of(saved)})
 
     both, alone = compared((0, 1)), compared((0,))
-    assert [row["test"] for row in both["comparisons"]] == ["block-anova-t"] * 2 and [row["test"] for row in alone["comparisons"]] == ["paired-t"]
+    assert [row["test"] for row in both["comparisons"]] == ["paired-t"] * 2 and [row["test"] for row in alone["comparisons"]] == ["paired-t"]
     assert both["comparisons"][0]["estimate"] == pytest.approx(alone["comparisons"][0]["estimate"])
-    assert max(row["p_holm"] for row in both["comparisons"]) < alone["comparisons"][0]["p_value"] < .05
+    # The first line has the P value that it has alone; only the adjustment counts both.
+    assert both["comparisons"][0]["p_value"] == alone["comparisons"][0]["p_value"] < both["comparisons"][0]["p_holm"]
     # Nothing is missing: whether the four groups are all equal is no question of this design.
     assert (both["omnibus"], both["notes"], both["p_value"]["shown"]) == (None, [], True)
 
@@ -285,3 +290,42 @@ def test_a_saved_figure_has_the_numbers_of_the_screen(tmp_path, monkeypatch):
     foreign = TestClient(app)
     foreign.post("/v1/invitations/redeem", headers=HEADERS, json={"token": app.state.store.invite()})
     assert foreign.post(path, headers=HEADERS, json=body).status_code == 404
+
+
+def test_the_screen_and_the_api_know_the_same_reasons_that_nobody_chose():
+    screen = (Path(__file__).parents[1] / "apps/web/src/lib/flow/left-out.ts").read_text(encoding="utf-8")
+    assert all(f'"{reason}"' in screen for reason in AUTOMATIC_REASONS)
+
+
+@pytest.mark.parametrize("reason", ["out of focus", *sorted(AUTOMATIC_REASONS)])
+def test_an_image_that_the_researcher_left_out_is_named_with_its_place(tmp_path, reason):
+    """The set of results does not hold it; the legend and Methods say from which experiment it was."""
+    client, app, settings, wid, body, _ = setup_cohort(tmp_path)
+    fids = [source["field_id"] for source in body["sources"]]
+    design = {"version": "2.0.0", "control_group_id": "i0", "groups": named("A", "B"), "units": [{"id": "u", "label": "Rep1"}],
+              "fields": {fid: {"group_id": group, "unit_id": "u"} for fid, group in zip(fids, ("i0", "i1"), strict=True)}}
+    saved = client.put(f"/v1/workspaces/{wid}/analysis-spec", headers=HEADERS, json={"version": 0, "spec": {"channel_assignment_version": 0, "experiment": design}})
+    assert saved.status_code == 200, saved.text
+    path = f"/v1/workspaces/{wid}/selection"
+    selection = client.get(path).json()
+    next(entry for entry in selection["entries"] if entry["field_id"] == fids[0])["exclusion_reason"] = reason
+    selection = client.post(path, headers=HEADERS, json=selection)
+    assert selection.status_code == 200, selection.text
+    queued = client.post(f"/v1/workspaces/{wid}/region-cohorts", headers=HEADERS, json={
+        "sources": body["sources"][1:], "expected_active_revision_id": body["expected_active_revision_id"],
+        "experiment_sha256": design_sha256(parse_design(design)), "workspace_selection": selection.json()})
+    assert queued.status_code == 202, queued.text
+    cohort = queued.json()["revision_id"]
+    chosen = reason not in AUTOMATIC_REASONS
+    assert app.state.store.one(revisions, id=cohort)["config"]["left_out"] == [{"field_id": fids[0], "condition": "A", "experimental_unit": "Rep1", "pair": "Rep1"}][:chosen]
+    process_one(app.state.store, settings)
+    assert client.post(f"/v1/revisions/{cohort}/review", headers=HEADERS, json={}).status_code == 200
+    recipe = app.state.store.one(revisions, id=cohort)["config"]["recipe"]
+    asked = {**measure()["selection"], "region_set_id": recipe["region_set_id"], "channel_id": None, "metric": "area_px"}
+    response = client.post(f"/v1/revisions/{cohort}/common-statistics", headers=HEADERS, json={
+        "mode": "region-experimental-unit", "version": "3.0.0", "selection": asked, "conditions": ["A", "B"], "control": "A"})
+    assert response.status_code == 202, response.text
+    process_one(app.state.store, settings)
+    assert client.get(f"/v1/jobs/{response.json()['job_id']}").json()["error"] is None
+    result = client.get(f"/v1/jobs/{response.json()['job_id']}/common-statistics").json()
+    assert [(own["unit"], own["images"], own["kept"]) for own in result["record"]["left_out"]] == [("Rep1", 1, 1)][:chosen] and result["record"]["left_out_complete"]

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import numpy as np
-from cytellect_analysis.field_bands import label_areas
+from cytellect_analysis.field_bands import closing_files, label_areas
 from cytellect_analysis.images import sha256
 from cytellect_analysis.masks import polygon_mask, validate_labels
 from cytellect_analysis.pixel_values import is_plane, numbers
@@ -23,7 +23,7 @@ from cytellect_analysis.region_partition_table import RegionPartitionTable, part
 from cytellect_analysis.regions import _array_hash, plane_hash
 from fastapi import Depends, HTTPException, Query, Response
 
-from .files import StoredLinkError
+from .files import STORAGE_FAULTS, StoredLinkError
 from .results import require_result
 from .workspace_runs import adopted_for
 from .workspace_selection import selection_at
@@ -35,6 +35,8 @@ def _source_file(find, *parts: str) -> Path:
     """A saved file from `store.files.get` or `store.files.field`, or the reason why the source is refused."""
     try:
         return find(*parts)
+    except STORAGE_FAULTS:
+        raise
     except StoredLinkError:
         raise ValueError("partition_source_link_forbidden") from None
     except FileNotFoundError:
@@ -233,6 +235,7 @@ def _missing_region(reason):
             "raw_missing_reason": reason, "corrected_missing_reason": reason}
 
 
+@closing_files()
 def build_partition_table(store, nuclear, target, reference, field_record, fid, cid) -> RegionPartitionTable:
     """All records are owner-checked before this source-integrity boundary is entered."""
     sources = [_load_source(store, rev, fid) for rev in (nuclear, target, reference)]
@@ -363,6 +366,8 @@ def register_region_partition_routes(api, store, owner, revision, field_record):
             for rev in revisions:
                 require_result(store, rev)
             return build_partition_table(store, nuclear, target, reference, record, field_id, channel_id)
+        except STORAGE_FAULTS:
+            raise
         except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
             detail = str(exc) if str(exc).startswith("partition_") else "partition_source_invalid"
             raise HTTPException(409, detail) from None

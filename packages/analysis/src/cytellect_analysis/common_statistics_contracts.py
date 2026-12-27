@@ -161,7 +161,7 @@ class ComparedDesign(RegionModel):
     runs: Literal["separate"] = "separate"
 
 
-ComparedTest = Literal["welch-t", "paired-t", "anova-t", "block-anova-t", "mann-whitney-u", "wilcoxon", "none"]
+ComparedTest = Literal["welch-t", "paired-t", "joined-welch-t", "mann-whitney-u", "wilcoxon", "none"]
 
 
 class RegionComparisonRequestV3(RegionModel):
@@ -179,17 +179,16 @@ class RegionComparisonRequestV3(RegionModel):
     # The differences a − b wanted as [a, b]; absent: every group against the control.
     contrasts: Annotated[list[Annotated[list[Condition], Field(min_length=2, max_length=2)]], Field(max_length=100)] | None = None
     unit: Literal["run", "animal"] = "run"
-    # "separate-variance": Welch's tests, or paired tests each with its own spread; "rank": tests of ranks.
-    method: Literal["automatic", "separate-variance", "rank"] = "automatic"
+    # "automatic": t tests, each with the spread of the values that it compares; "rank": tests of ranks.
+    method: Literal["automatic", "rank"] = "automatic"
     # The fewest experiments or animals a tested group has; 2 when the researcher asked for the p value from two.
     p_from: Literal[2, 3] = 3
     plot: CommonComparisonPlot = Field(default_factory=CommonComparisonPlot)
     design: ComparedDesign | None = None
     comparison_family: ComparisonFamily | None = None
     test: ComparedTest | None = None
-    omnibus: Literal["anova", "block-anova", "welch-anova", "kruskal-wallis", "friedman"] | None = None
+    omnibus: Literal["brown-forsythe", "block-anova", "kruskal-wallis", "friedman"] | None = None
     aggregation: Literal["unit-mean-of-observations-v1"] = "unit-mean-of-observations-v1"
-    estimates: Literal["comparison-estimates/1.0.0"] | None = None
 
     @model_validator(mode="after")
     def known_groups(self):
@@ -213,7 +212,7 @@ class PValueState(RegionModel):
     """Whether the comparison has a p value, and if not why."""
     shown: bool
     reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs",
-                    "pixel_sizes_differ"] | None = None
+                    "threshold_types_differ", "pixel_sizes_differ"] | None = None
     # Two experiments per group would give a p value that is not shown now; the researcher can ask for it.
     from_two: bool = False
 
@@ -222,7 +221,8 @@ class ComparisonNote(RegionModel):
     """One line beside the figure. The screen writes the words; the facts are here.
 
     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
-    ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than
+    ``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.
+    ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
     part differs, and they are compared.
@@ -234,8 +234,8 @@ class ComparisonNote(RegionModel):
     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
     exposure than the others; what the brightness does about it is in ``BrightnessDecision``."""
     code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
-                  "one_population", "storage_differs", "settings_differ", "settings_differ_in_units", "settings_differ_in_part", "exported_pictures",
-                  "exposure_differs", "pixel_sizes_differ", "pixel_sizes_differ_in_part", "days_differ", "not_recorded", "without_pixel_size"]
+                  "one_population", "threshold_types_differ", "storage_differs", "settings_differ", "settings_differ_in_units", "settings_differ_in_part",
+                  "exported_pictures", "exposure_differs", "pixel_sizes_differ", "pixel_sizes_differ_in_part", "days_differ", "not_recorded", "without_pixel_size"]
     conditions: list[str] = Field(default_factory=list)
     units: list[str] = Field(default_factory=list)
     needed: int | None = None
@@ -243,21 +243,68 @@ class ComparisonNote(RegionModel):
     limit_from: Literal["other_units", "control", "negatives"] | None = None
 
 
+class ChangeSize(RegionModel):
+    """The size of a difference as it is read: in ``percent`` of the second group, as how many ``times`` the second group (from
+    twofold on), in percentage ``points`` of a proportion, or ``plain`` in the unit of the values, where the second group is near
+    zero. ``low`` to ``high`` is its 95% interval, not adjusted for the number of comparisons: it leaves out "no change" exactly
+    when P < 0.05 before the adjustment. None without a P value, and for tests of ranks."""
+    kind: Literal["percent", "times", "points", "plain"]
+    value: FiniteFloat
+    low: FiniteFloat | None = None
+    high: FiniteFloat | None = None
+
+
+MeanMissing = Literal["values_on_different_scales"]
+
+
 class ComparedChange(RegionModel):
-    """What changes from group b to group a, whether or not it is tested: the means of both over the values that are compared.
-    The figure can show others: a group can have further experiments, which another difference compares or none."""
+    """What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and
+    ``mean_b`` are their plain means. The figure can show others: a group can have further experiments."""
     group_a: str
     group_b: str
-    mean_a: FiniteFloat
-    mean_b: FiniteFloat
-    # Of ``mean_b``, where the values are amounts clearly above zero; a proportion changes by points, a logarithm by a difference.
-    percent_change: FiniteFloat | None
+    mean_a: FiniteFloat | None
+    mean_b: FiniteFloat | None
+    # Why a mean is absent: the images behind its values hold different types of numbers. ``change`` compares them by ratios all the same.
+    mean_missing_reason: MeanMissing | None = Field(default=None, exclude_if=_omit_none)
+    # None where the images of the two were taken differently: the values cannot be compared.
+    change: ChangeSize | None
+    # The third group that joins the two, where too few experiments hold both; else empty.
+    through: list[str] = Field(default_factory=list)
+
+
+class LeftOutUnit(RegionModel):
+    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared. It can hold
+    several groups, so its group is not named. ``unit`` None: images of a group (``condition``) whose experiment is not known;
+    without either, images of which nothing is known."""
+    unit: str | None
+    condition: str | None = Field(default=None, exclude_if=_omit_none)
+    images: int
+    kept: int
+
+
+class NucleusDetector(RegionModel):
+    """How StarDist outlined the nuclei; ``diameter_px``: the width of a nucleus in the copies that it saw, where they were sized."""
+    model: str
+    versions: list[str]
+    stain: str
+    diameter_px: int | None
+
+
+class ComparisonRecord(RegionModel):
+    """What the saved analysis knows about how the compared values came about, for the legend and Methods."""
+    left_out: list[LeftOutUnit]
+    # Whether these are all: only a set of results is made of every image of the workspace that was not left out. Not where images
+    # of groups that are not in the figure were left out too. None in results that were saved before this was told.
+    left_out_complete: bool | None = Field(default=None, exclude_if=_omit_none)
+    # Images whose outlines were corrected by hand, among the ``images`` compared; None where the history of one is not known.
+    corrected: int | None
+    images: int
+    detector: NucleusDetector | None
 
 
 class WithoutOtherSettings(RegionModel):
-    """What the wanted differences would be without the ``units`` whose groups were taken with other settings, or that were
-    themselves taken in another way than most (``other_settings`` of a unit: drawn hollow). A difference that they leave no
-    value for is absent."""
+    """What the wanted differences would be without the ``units`` in which groups were taken with other settings than others
+    (``other_settings`` of a unit: drawn hollow). A difference that they leave no value for is absent."""
     units: list[str]
     changes: list[ComparedChange]
 
@@ -274,6 +321,7 @@ class RegionComparisonResultV3(RegionComparisonResultV2):
     nucleus_ledger: list[dict[str, Any]] = Field(default_factory=list)
     changes: list[ComparedChange]
     without_other_settings: WithoutOtherSettings | None = None
+    record: ComparisonRecord | None = None
     p_value: PValueState
     # In the order in which they matter; the screen shows the first two.
     notes: list[ComparisonNote]

@@ -10,6 +10,7 @@ from typing import Any, get_args
 
 import numpy as np
 
+from .acquisition_record import image_type
 from .brightness import (
     BrightnessDecision,
     BrightnessImage,
@@ -41,9 +42,8 @@ def recorded_background(provenance: Mapping[str, Any]) -> float | None:
 def _settings(image_info: Mapping[str, Any], channel_id: str, kind: str) -> ImageSettings:
     """``kind``: the type of the measured values. That of a sum is wider than the one in which the file holds its planes."""
     own = settings_of(image_info, channel_id, kind)
-    if own.planes == 1:
-        return own
-    return own.model_copy(update={"storage": next((name for name in get_args(SampleType) if type_of_sum(np.dtype(name), own.planes) == kind), kind)})
+    held = kind if own.planes == 1 else next((name for name in get_args(SampleType) if type_of_sum(np.dtype(name), own.planes) == kind), kind)
+    return own.model_copy(update={"storage": image_type(held, image_info, channel_id)})
 
 
 def decide(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mapping[str, str]) -> BrightnessDecision:

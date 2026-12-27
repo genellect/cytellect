@@ -77,6 +77,9 @@ describe("the figure", () => {
     const figure = draw(matched), {left, right, top, bottom} = figure.plot;
     expect(figure.units).toHaveLength(12);
     expect(figure.means).toHaveLength(4);
+    // Values on different scales have no mean: their points are drawn, and no line.
+    const [first, ...others] = matched.means, lineless = draw({...matched, means: [{...first, mean: null, mean_missing_reason: "values_on_different_scales"}, ...others]});
+    expect([lineless.means.length, lineless.units.length]).toEqual([3, figure.units.length]);
     expect(figure.dots.map(({path}) => path.split("M").length - 1).reduce((a, b) => a + b)).toBe(24);
     for (const [x, y] of [...figure.units.map(({x, y}) => [x, y]), ...[...figure.xs].map((x, index) => [x, figure.ys[index]])]) {
       expect(x).toBeGreaterThan(left);expect(x).toBeLessThan(right);expect(y).toBeGreaterThanOrEqual(top);expect(y).toBeLessThanOrEqual(bottom);

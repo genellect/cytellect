@@ -1,7 +1,9 @@
 import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport} from "./showcase";
 import {reportConnection} from "./local-connection";
 import {cloudMessage} from "./cloud-messages";
+import {ACCOUNT_HEADER, noteAnswer, noteRefusal, openedFor} from "./web-session";
 import {refusalMessage} from "./workspace/intake-reasons";
+import type {components} from "./generated";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
 /** The Web service: a static export whose address also answers /v1 (docs/web.md). None of the PC edition's own routes exist there. */
 export const CLOUD_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "cloud";
@@ -84,9 +86,15 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  const headers = new Headers(options.headers);
  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
+ if (openedFor()) headers.set(ACCOUNT_HEADER, openedFor());
  const send = () => fetch(API + path, {...options, headers, credentials: "include", cache: "no-store"});
  const result = showcase ? await showcaseTransport()!.fetch(path, {...options, headers}) : LOCAL_MODE ? await localExchange(send, path, (options.method || "GET").toUpperCase()) : await sent(send);
- if (!result.ok) throw new ApiError(await detailCode(result, "request_failed"), result.status, await detailReasons(result), await detailFields(result));
+ if (!result.ok) {
+   const code = await detailCode(result, "request_failed");
+   noteRefusal(result.status, code);
+   throw new ApiError(code, result.status, await detailReasons(result), await detailFields(result));
+ }
+ noteAnswer();
  if (result.status === 204) return undefined as T; // No content (e.g. the engine warm-up hint).
  return result.json() as Promise<T>;
 }
@@ -106,14 +114,25 @@ export async function fetchPrivateResponse(path: string, signal?: AbortSignal): 
  }
  if(!API_CONFIGURED) throw new ApiError("server_not_configured",503);
  assertLocalHost();
- const send = () => fetch(API + path, {credentials:"include",cache:"no-store",signal});
+ const headers = openedFor() ? {[ACCOUNT_HEADER]: openedFor()} : undefined;
+ const send = () => fetch(API + path, {credentials:"include",cache:"no-store",signal,headers});
  const result = LOCAL_MODE ? await localExchange(send, path) : await sent(send);
- if (!result.ok) throw new ApiError("artifact_unavailable", result.status);
+ if (!result.ok) {
+  // The Web service says why: the time of an export is over, its storage does not answer now, or the session has ended.
+  const code = await detailCode(result, "artifact_unavailable");
+  noteRefusal(result.status, code);
+  throw new ApiError(CLOUD_MODE ? code : "artifact_unavailable", result.status);
+ }
+ noteAnswer();
  return result;
 }
+/** A ZIP that a job has made: in the Web service the browser takes it from the storage, whose answer names the file. */
+const JOB_ZIP = /^\/v1\/jobs\/[^/?]+\/files\/[^/?]+\.zip$/;
 export async function download(path: string, name: string) {
+ const anchor = document.createElement("a"); anchor.download=name;
+ if (CLOUD_MODE && JOB_ZIP.test(path)) {anchor.href=(await request<components["schemas"]["FileLink"]>(`${path}/link`)).url;anchor.click();return;}
  const blob = await fetchBlob(path); const url = URL.createObjectURL(blob);
- const anchor = document.createElement("a"); anchor.href=url;anchor.download=name;anchor.click();
+ anchor.href=url;anchor.click();
  setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 /** The texts by code. The Web service reads its own first (`cloud-messages.ts`, whose test reads every text here). */
@@ -431,7 +450,9 @@ export const messages:Record<string,string> = {
  demo_accepts_synthetic_only:"この環境では実画像の解析を実行できません。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",
  // Also of tables and analyses; the image list has a reason and a next step of its own for these two.
- workspace_limit:"作業の容量または視野数の上限を超えています。",
+ workspace_limit:"作業の容量の上限を超えています。",
+ disk_full:"ディスクの空きが足りません。使わないファイルを削除して、もう一度実行してください。",
+ request_body_limit:"一度に扱える画像の数を超えています。画像を分けて、もう一度実行してください。",
  invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
  workspace_selection_changed:"別のタブで採用状態が更新されました。再読み込みして比較対象を確認してください。",
  workspace_selection_incomplete:"比較には、各視野の測定結果の採用、または理由を付けた対象外の指定が必要です。",

@@ -18,8 +18,9 @@ from cytellect_analysis.cellpose_engine import detect_cellpose
 from cytellect_analysis.compartment_engine import detect_compartments, nucleoplasm_from_adopted_nucleoli
 from cytellect_analysis.compartment_review import comparable_region_recipe
 from cytellect_analysis.compartment_summary import compartment_regions, compartment_summary
+from cytellect_analysis.detector_units import for_the_copy, levels, of_the_image, recorded, sees_the_image
 from cytellect_analysis.engine import ONE_RUN_FIELD_SIDE, detect_nuclei, needs_tiles, stop_kept_engine
-from cytellect_analysis.field_bands import in_bands, label_areas, let_go, save_plane
+from cytellect_analysis.field_bands import in_bands, label_areas, let_go, on_disk, save_plane
 from cytellect_analysis.images import sha256
 from cytellect_analysis.masks import (
     apply_compartment_edit,
@@ -29,10 +30,9 @@ from cytellect_analysis.masks import (
     validate_label_array,
     without_labels,
 )
-from cytellect_analysis.nuclear_detection import PROTOCOLS as NUCLEAR_SCALE_PROTOCOLS
 from cytellect_analysis.nuclear_detection import detect_sized_field, detect_sized_nuclei
 from cytellect_analysis.nuclear_scale import automatic_detection_max_side, estimate_nuclear_diameter
-from cytellect_analysis.pixel_values import detector_copy, is_plane, threshold_on_the_line
+from cytellect_analysis.pixel_values import detector_copy, is_plane
 from cytellect_analysis.plan_adoption import validate_revision_plan
 from cytellect_analysis.region_contracts import (
     AdoptedNuclearRecipe,
@@ -57,14 +57,25 @@ from cytellect_analysis.region_measurement_v2 import measure_regions_versioned
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
 from cytellect_analysis.region_policy import finds_background, measurement_protocol
 from cytellect_analysis.regions import _array_hash, plane_hash
+from cytellect_analysis.saturation import limits_of
 from cytellect_analysis.saved_files import statistics_files
+from cytellect_analysis.saved_report import read_report
 from cytellect_analysis.signal_engine import detect_positive_regions
+from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.db import jobs, revisions
+from cytellect_api.files import STORAGE_FAULTS
 from cytellect_api.mask_dependencies import can_rebind_compartment
+from cytellect_api.observations import saved_without_observations
 from cytellect_api.storage import read_json, write_json
 
+from .kept_files import keep_file
+from .leftovers import drop_planes
 from .provenance import software_identity
+from .report_files import checked_outlines, write_report, write_table
 
+# Rows of a table (regions x colours) beside which the JVM of the detections, two gigabytes, may stay in memory; and what a row
+# needs while the table of its field is made and written.
+ROWS_BESIDE_THE_ENGINE, ROW_BYTES = 200_000, 2_300
 REGION_FIELD_ERRORS = {
     "cellpose_adapter_missing", "cellpose_runtime_missing", "cellpose_model_missing",
     "cellpose_adapter_integrity_failed", "cellpose_model_integrity_failed", "cellpose_input_invalid",
@@ -100,7 +111,7 @@ REGION_FIELD_ERRORS = {
     "fiji_temporary_path_invalid", "fiji_temporary_path_too_long",
     "region_area_only_backgrounds_forbidden", "region_measurement_protocol_mismatch",
     "region_automatic_background_roi_conflict", "region_background_exclusion_invalid",
-    "region_metric_not_measured", "signal_threshold_indeterminate",
+    "region_metric_not_measured", "region_rows_exceed_memory", "signal_threshold_indeterminate",
     "compartment_nuclear_source_invalid", "compartment_source_image_mismatch",
     "compartment_nuclear_mask_mismatch", "compartment_nuclear_source_excluded",
     "nuclear_recorded_stain_required", "unknown_defining_channel",
@@ -135,22 +146,41 @@ def _file_record(path: Path) -> dict:
     return {"sha256": sha256(path), "bytes": path.stat().st_size}
 
 
-def _drop_planes(folder: Path) -> None:
-    """Remove the planes that a detector worked on for a large field: each is as large as the image. What it says about the
-    outlines stays, and so do the labels that a model itself gave."""
-    for path in folder.rglob("*"):
-        if path.suffix in (".npy", ".tif") and not path.name.startswith("cellpose-") and path.is_file():
-            with suppress(OSError):  # Windows keeps a file that is still open
-                path.unlink()
-
-
 def _has_large_field(config: dict) -> bool:
     return any(in_bands(snapshot["image_info"]["shape"]) for snapshot in config["field_snapshot"].values())
 
 
-def _without_rows(report: dict) -> dict:
-    """A report that was checked, for its outlines only: which fields have a table, without what the tables hold."""
-    return {**report, "field_tables": dict.fromkeys(report["field_tables"])}
+def _make_room(labels: np.ndarray, colours: int, settings) -> None:
+    """For a table with very many rows the engine ends. One that would still end the job at its limit of memory is not made: the
+    outlines of the field stay, and the other fields are measured."""
+    if int(labels.max()) * colours <= ROWS_BESIDE_THE_ENGINE:
+        return
+    import psutil  # the public demo has none, and no such field
+
+    stop_kept_engine()
+    if psutil.Process().memory_info().rss + len(label_areas(labels)) * colours * ROW_BYTES > settings.worker_memory_mb * 1024 ** 2:
+        raise ValueError("region_rows_exceed_memory")
+
+
+# What a detector leaves that says how the outlines were made: Cellpose's own labels and its receipt.
+ENGINE_RECORDS = frozenset({"cellpose-raw-labels.npy", "cellpose-anchor-labels.npy", "cellpose-signal-support-labels.npy",
+                            "cellpose-receipt.json"})
+
+
+def _drop_working_files(folder: Path) -> None:
+    """Removes the copies a detector worked on, once its outlines are saved. Nothing reads them again, and they take more
+    room than the image. One that another program holds stays. The detection that sets the size of the nuclei by itself works in
+    a folder of its own in here."""
+    if not folder.is_dir():
+        return
+    for path in list(folder.iterdir()):
+        if path.is_dir() and not path.is_symlink():
+            _drop_working_files(path)
+        elif path.name not in ENGINE_RECORDS and path.is_file():
+            with suppress(OSError):
+                path.unlink()
+    with suppress(OSError):
+        folder.rmdir()
 
 
 def _initial_labels(original_file: Callable[[str], Path], image_info: RegionImageInfo, source: str) -> np.ndarray:
@@ -178,8 +208,7 @@ def _compartment_nuclei(store, recipe, workspace_id, fid, image_info, folder: Pa
     if (original is None or image_content(RegionImageInfo.model_validate(original["image_info"]).model_dump(mode="json"))
             != image_content(image_info.model_dump(mode="json"))):
         raise ValueError("compartment_source_image_mismatch")
-    report = read_json(store.files.get(source["result_dir"], "measurements.json"))
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), source["config"])
+    report = checked_outlines(store.files.get(source["result_dir"], "measurements.json"), source["config"])
     mask = report.get("field_masks", {}).get(fid)
     if (not mask or fid not in report.get("field_tables", {}) or mask["source"] != "stardist_nuclear"
             or mask["shape"] != image_info.shape):
@@ -236,8 +265,7 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info, folder: Path
             or source_recipe.get("nuclear_channel_id") != recipe.nuclear_channel_id
             or source_recipe.get("defining_channel_id") != recipe.defining_channel_id):
         raise ValueError("compartment_nucleolar_source_invalid")
-    report = read_json(store.files.get(source["result_dir"], "measurements.json"))
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), source["config"])
+    report = checked_outlines(store.files.get(source["result_dir"], "measurements.json"), source["config"])
     mask = report.get("field_masks", {}).get(fid)
     if not mask or mask["shape"] != image_info.shape:
         raise ValueError("compartment_nucleolar_source_invalid")
@@ -320,9 +348,7 @@ def run_region_analysis(store, settings, job, output):
         )
         validate_region_reuse(parent, config, request.recipe.model_dump(mode="json"),
                               verified_dependency_rebind=dependency_rebind)
-        previous_report = read_json(store.files.get(parent["result_dir"], "measurements.json"))
-        validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
-        previous_report = _without_rows(previous_report)
+        previous_report = checked_outlines(store.files.get(parent["result_dir"], "measurements.json"), parent["config"])
         previous_provenance = read_json(store.files.get(parent["result_dir"], "provenance.json"))
     elif edit:
         raise ValueError("region_edit_requires_parent")
@@ -333,6 +359,7 @@ def run_region_analysis(store, settings, job, output):
         raise ValueError("cohort_source_invalid")
     output.mkdir(parents=True, exist_ok=False)
     field_tables, field_masks, provenance_fields = {}, {}, {}
+    table_files: dict[str, Path] = {}  # with all their rows; field_tables has those of one region of each
     outcomes: dict[str, str] = {}
     failures, excluded_failures = [], []
     detector_executed = False
@@ -341,6 +368,8 @@ def run_region_analysis(store, settings, job, output):
         field_exclusion = next((item.reason for item in request.exclusions
                                 if item.field_id == fid and item.region_id is None), None)
         detection_started = False
+        image: np.ndarray | None = None  # the plane that the detector sees
+        labels: np.ndarray | None = None
         scratch = output.parent / "scratch" / fid  # planes that only this run needs: those of a large field lie on disk
         scratch.mkdir(parents=True, exist_ok=True)
         try:
@@ -356,10 +385,8 @@ def run_region_analysis(store, settings, job, output):
                 if (sha256(saved("measurements.json")) != pin["report_sha256"]
                         or sha256(saved("provenance.json")) != pin["provenance_sha256"]):
                     raise ValueError("cohort_source_changed")
-                previous_report = read_json(saved("measurements.json"))
+                previous_report = checked_outlines(saved("measurements.json"), parent["config"])
                 previous_provenance = read_json(saved("provenance.json"))
-                validate_region_report_policy(region_report_from_json(json.dumps(previous_report)), parent["config"])
-                previous_report = _without_rows(previous_report)
                 original = parent["config"].get("field_snapshot", {}).get(fid)
                 supplied = config["field_snapshot"][fid]
                 # A cohort supplies the experimental metadata and the field's current pixel size and acquisition record.
@@ -439,10 +466,11 @@ def run_region_analysis(store, settings, job, output):
                         raise ValueError("compartment_nuclear_mask_mismatch")
             destination = output / fid
             destination.mkdir()
+            kept: tuple[Path, dict] | None = None
             if old_mask is not None:
                 assert parent is not None
-                labels = _load_array(_stored(store.files.has, store.files.get, parent["result_dir"], fid, "labels.npy"),
-                                     RegionStoredFile.model_validate(old_mask["file"]))
+                kept = _stored(store.files.has, store.files.get, parent["result_dir"], fid, "labels.npy"), old_mask["file"]
+                labels = _load_array(kept[0], RegionStoredFile.model_validate(old_mask["file"]))
                 validate_label_array(labels)
                 if (list(labels.shape) != image_info.shape or old_mask["shape"] != image_info.shape
                         or old_mask["region_set_id"] != request.recipe.region_set_id
@@ -478,10 +506,9 @@ def run_region_analysis(store, settings, job, output):
                             and detector.get("detection_max_side_px") != request.recipe.detection_max_side_px):
                         raise ValueError("region_parent_detector_provenance_invalid")
                     if isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
-                        # Fields of a cohort keep the way in which the size of their own detection copy was chosen.
-                        allowed = (NUCLEAR_SCALE_PROTOCOLS if config.get("cohort_sources")
-                                   else (request.recipe.detection_scale,))
-                        if (detector.get("detection_scale") or {}).get("protocol") not in allowed:
+                        # That of the recipe; a set of nuclei that were sized in different ways names that of every field.
+                        way = (config.get("nuclear_scales") or {}).get(fid, request.recipe.detection_scale)
+                        if (detector.get("detection_scale") or {}).get("protocol") != way:
                             raise ValueError("region_parent_detector_provenance_invalid")
                     detector["executed_this_attempt"] = False
                     provenance_fields[fid]["detector"] = detector
@@ -493,13 +520,15 @@ def run_region_analysis(store, settings, job, output):
                     detection_started = True
                     detector_attempted = True
                     # A detector takes 8 or 16 bits. It sees any other plane as a 16-bit copy; the measurement never does.
+                    given = request.recipe.detector  # with its brightnesses in values of the image
                     looked_at = {channel.channel_id}
                     if isinstance(request.recipe, RegionCompartmentRecipe):
-                        looked_at = ({channel.channel_id, request.recipe.nuclear_channel_id}
-                                     if request.recipe.nucleolar_revision_id is None else set())
+                        looked_at = {channel.channel_id, request.recipe.nuclear_channel_id}
+                    if sees_the_image(given) or getattr(request.recipe, "nucleolar_revision_id", None) is not None:
+                        looked_at = set()
                     for cid in sorted(looked_at):
-                        seen[cid] = detector_copy(outlines[cid], scratch / f"seen-{cid}.npy")
-                    image, line = seen.get(channel.channel_id, (outlines[channel.channel_id], None))
+                        seen[cid] = detector_copy(outlines[cid], scratch / f"seen-{cid}.npy", levels(given) if cid == channel.channel_id else ())
+                    image, line = seen.setdefault(channel.channel_id, (outlines[channel.channel_id], None))
                     if (isinstance(request.recipe, RegionCompartmentRecipe)
                             and request.recipe.nucleolar_revision_id is not None):
                         assert source_nuclei is not None
@@ -512,11 +541,10 @@ def run_region_analysis(store, settings, job, output):
                         provenance_fields[fid]["nucleolar_source"] = nucleolar_identity
                     elif isinstance(request.recipe, RegionCompartmentRecipe):
                         assert source_nuclei is not None
-                        detector = request.recipe.detector
+                        stained = request.recipe.nuclear_channel_id
                         masks, engine_info = detect_compartments(
-                            channels={"dapi": seen[request.recipe.nuclear_channel_id][0], "ncl": image},
-                            nuclei=source_nuclei,
-                            parameters=threshold_on_the_line(detector, line) if hasattr(detector, "threshold") else detector,
+                            channels={"dapi": seen[stained][0] if stained in seen else outlines[stained], "ncl": image},
+                            nuclei=source_nuclei, parameters=for_the_copy(request.recipe.detector, line),
                             output_dir=destination / "engine", executable=settings.fiji_executable or "",
                             scratch_root=output.parent,
                             # Only marker protocol 2.2.0 reads the calibration (its physical minimum area).
@@ -534,7 +562,7 @@ def run_region_analysis(store, settings, job, output):
                             engine_info["nuclear_association_policy"] = "record_all_overlaps_no_forced_one_to_one"
                     elif isinstance(request.recipe, RegionSignalRecipe):
                         labels, engine_info = detect_positive_regions(
-                            image, threshold_on_the_line(request.recipe.detector, line), destination / "engine",
+                            image, for_the_copy(request.recipe.detector, line), destination / "engine",
                             settings.fiji_executable or "",
                             scratch_root=output.parent,
                         )
@@ -543,7 +571,7 @@ def run_region_analysis(store, settings, job, output):
                             image, request.recipe, destination, settings.fiji_executable or "", output.parent)
                     elif isinstance(request.recipe, AutoScaledNuclearRecipe):
                         # The detection copy is sized from this field's own nuclear pixels.
-                        scale_record = estimate_nuclear_diameter(image, request.recipe.detection_scale)
+                        scale_record = of_the_image(estimate_nuclear_diameter(image, request.recipe.detection_scale), recorded(given), line)
                         scale_record["detection_max_side_px"] = automatic_detection_max_side(
                             image.shape, scale_record["diameter_px"])
                         labels, engine_info = detect_nuclei(
@@ -564,6 +592,10 @@ def run_region_analysis(store, settings, job, output):
                     if list(labels.shape) != image_info.shape:
                         raise ValueError("fiji_invalid_output_labels")
                     detector_executed = True
+                    if line is not None:
+                        engine_info = of_the_image(engine_info, recorded(given), line)
+                        if "parameters" in engine_info:
+                            engine_info["parameters"] = given.model_dump(mode="json")
                     provenance_fields[fid]["detector"] = {
                         "protocol_version": "1.0.0", "origin_revision_id": revision["id"],
                         "defining_channel": channel.model_dump(mode="json"),
@@ -588,6 +620,7 @@ def run_region_analysis(store, settings, job, output):
                 if (edit.expected_mask_revision_id is not None
                         and edit.expected_mask_revision_id != mask_revision_id):
                     raise ValueError("region_stale_mask_revision")
+                kept = None
                 mask_revision_id = revision["id"]
                 for number, step in enumerate(edit.steps()):
                     # The plane of a large field is read from the file of the step before while the next one is written.
@@ -601,18 +634,25 @@ def run_region_analysis(store, settings, job, output):
                     history.append({"revision_id": revision["id"], "operation": "edit",
                                     "edit": step.model_dump(mode="json")})
             label_path = destination / "labels.npy"
-            save_plane(label_path, labels, np.uint32)
+            if kept is not None and labels.dtype == np.uint32:
+                keep_file(kept[0], label_path)
+                label_file = {"sha256": kept[1]["sha256"], "bytes": kept[1]["bytes"]}
+            else:
+                save_plane(label_path, labels, np.uint32)
+                label_file = _file_record(label_path)
             seen.clear()
-            if in_bands(labels.shape):
-                labels = np.load(label_path, mmap_mode="r", allow_pickle=False)  # the detector's own files go
-                _drop_planes(destination / "engine")
+            # The detector's own files go, and Windows deletes none that is open. The labels of a smaller field are in such a
+            # file, too, when small nuclei were detected in tiles of an enlarged copy.
+            if on_disk(labels) or in_bands(labels.shape) or max(labels.shape) > ONE_RUN_FIELD_SIDE:
+                labels = np.load(label_path, mmap_mode="r", allow_pickle=False)
                 let_go(labels, *channels.values(), *outlines.values())
             # Geometry survives background/measurement errors for recovery and review.
             field_masks[fid] = {
                 "mask_revision_id": mask_revision_id, "mask_sha256": _array_hash(labels, "<u4"),
                 "region_set_id": request.recipe.region_set_id, "source": request.recipe.source,
-                "shape": list(labels.shape), "file": _file_record(label_path),
+                "shape": list(labels.shape), "file": label_file,
             }
+            _drop_working_files(destination / "engine")
             excluded_objects = {item.region_id for item in request.exclusions
                                 if item.field_id == fid and item.region_id is not None}
             if excluded_objects and not excluded_objects.issubset(label_areas(labels)):
@@ -629,8 +669,11 @@ def run_region_analysis(store, settings, job, output):
                 recipe=request.recipe, image_info=image_info,
                 measurement=request.measurement,
             )
+            _make_room(labels, len(channels), settings)
+            intensities = request.measurement is None or request.measurement.mode != "area_only"
             table = measure_regions_versioned(channels, labels, background_masks, specification,
-                                              background_exclusion=background_exclusion if finds_background(request.measurement) else None)
+                                              background_exclusion=background_exclusion if finds_background(request.measurement) else None,
+                                              limits=limits_of(image_info, channels, outlines) if intensities else None)
             if (summary_inputs is None and isinstance(request.recipe, RegionCompartmentRecipe)
                     and isinstance(source_recipe, RegionCompartmentRecipe)
                     and source_recipe.nucleolar_revision_id is not None):
@@ -647,10 +690,15 @@ def run_region_analysis(store, settings, job, output):
             if summary_inputs is not None:
                 write_json(destination / "compartment-summary.json",
                            _compartment_summary_report(summary_inputs, labels, channels, table))
-            field_tables[fid] = table.model_dump(mode="json")
+            table_files[fid] = output.parent / "scratch" / f"{fid}.table.json"
+            field_tables[fid] = write_table(table_files[fid], table)
             outcomes[fid] = table.status
-            del table  # the same rows once more
+            del table
+        except STORAGE_FAULTS:
+            raise  # It says nothing about this field: the job ends, and none of the others is saved without it.
         except Exception as exc:
+            if ended_by_full_disk(store, exc):
+                raise  # Not this field's failure: the job ends as `disk_full`.
             error = str(exc) if str(exc) in REGION_FIELD_ERRORS else "region_field_analysis_failed"
             if detection_started:
                 provenance_fields[fid]["history"].append({
@@ -663,11 +711,14 @@ def run_region_analysis(store, settings, job, output):
                 failures.append({"field_id": fid, "reason": error})
                 outcomes[fid] = "failed"
         finally:
+            # Every name that a plane of this run may have: Windows deletes no file that is open.
             seen = {}
-            source_nuclei = background_exclusion = summary_inputs = None  # closes the files that are to go
+            source_nuclei = background_exclusion = summary_inputs = image = adopted = labels = None
             shutil.rmtree(scratch, ignore_errors=True)
             with suppress(OSError):
                 scratch.parent.rmdir()  # empty again, unless a file of it is still open
+            if fid not in field_masks:
+                drop_planes(output / fid / "engine")  # of a detection that failed on its way
     protocol = measurement_protocol(request.measurement)
     policy = {"measurement": request.measurement.model_dump(mode="json")} if request.measurement is not None else {}
     report = {
@@ -678,16 +729,23 @@ def run_region_analysis(store, settings, job, output):
         "exclusions": [item.model_dump(mode="json") for item in request.exclusions],
         **policy,
     }
-    # Refuse mixed or unknown table protocols before publishing a result. JSON
-    # validation preserves the strict tuple-bearing scientific models.
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
-    write_json(output / "measurements.json", report)
+    try:
+        # Refuse mixed or unknown table protocols before publishing a result. JSON
+        # validation preserves the strict tuple-bearing scientific models. Every row was checked when its table was made.
+        validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
+        write_report(output / "measurements.json", report, table_files)
+    finally:
+        for file in table_files.values():
+            file.unlink(missing_ok=True)
+        with suppress(OSError):
+            (output.parent / "scratch").rmdir()
     write_json(output / "provenance.json", {
         "analysis_kind": "region-2d", "revision_id": revision["id"], "fields": provenance_fields,
         "software": software_identity(), "recipe": request.recipe.model_dump(mode="json"),
         "measurement_protocol": protocol, "detector_executed": detector_executed,
         "detector_attempted": detector_attempted,
         **({"cohort_sources": cohort, "cohort_version": config["cohort_version"]} if cohort is not None else {}),
+        **({"nuclear_scales": config["nuclear_scales"]} if config.get("nuclear_scales") else {}),
         **policy,
     })
     return output
@@ -709,7 +767,7 @@ def run_region_export(store, job, output):
     from .region_export_sources import bundle_file, collect_dependencies
 
     files = store.files
-    report = read_json(files.get(revision["result_dir"], "measurements.json"))
+    report = read_report(files.get(revision["result_dir"], "measurements.json"))
     raw = []
     include_raw = bool(job["payload"].get("include_raw", False))
     if include_raw:
@@ -719,17 +777,21 @@ def run_region_export(store, job, output):
     records = store.rows(jobs, revision_id=revision["id"], kind="statistics", state="succeeded")
     provenance = read_json(files.get(revision["result_dir"], "provenance.json"))
     dependencies = collect_dependencies(store, revision, report, provenance)
-    statistics = [read_json(files.get(record["result_dir"], "result.json")) for record in records]
+    # Without their regions, which `build_region_bundle` reads one result at a time.
+    described = [saved_without_observations(files, record["result_dir"]) for record in records]
     statistics_roots = [(index, files.folder(record["result_dir"], statistics_files(result, config["field_ids"])))
-                        for index, (record, result) in enumerate(zip(records, statistics, strict=True))]
+                        for index, (record, result) in enumerate(zip(records, described, strict=True))]
     build_region_bundle(
         output, report=report, config={**config, "review_record": revision["review_record"] or {}},
         provenance=provenance,
         mask_files={fid: bundle_file(files.get, output, revision["result_dir"], fid, "labels.npy")
                     for fid in report["field_masks"]},
-        raw_files=raw, statistics_results=statistics, statistics_roots=statistics_roots, include_raw=include_raw,
-        dependencies=dependencies,
-        features=load_nuclear_features(store, revision, report, [result.get("spec") for result in statistics]),
+        raw_files=raw, statistics_results=(read_json(files.get(record["result_dir"], "result.json")) for record in records),
+        statistics_roots=statistics_roots, include_raw=include_raw, dependencies=dependencies,
+        outline_files={fid: {cid: bundle_file(files.field, output, revision["workspace_id"], fid, f"outline-{cid}.npy")
+                             for cid in snapshot["image_info"].get("outline_arrays", {})}
+                       for fid, snapshot in config["field_snapshot"].items()},
+        features=load_nuclear_features(store, revision, report, [result.get("spec") for result in described]),
     )
     summary = {"files": ["analysis.zip", "methods.md"], "raw_included": include_raw, "revision_id": revision["id"]}
     write_json(output / "result.json", summary)

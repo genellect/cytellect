@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {expect,type BrowserContext,type Page} from "@playwright/test";
 import type {Live} from "../src/lib/flow/figure";
 import {liveOf,positiveOf,type Cells} from "../src/lib/flow/live-fixture";
@@ -49,6 +50,7 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     if(!placed)for(const {field_id} of body.images)((cells["All images"]??={})[units.find(({id})=>id===fields[field_id]?.unit_id)?.label??"1"]??={})[field_id]=[100,110];
     return {experiment_sha256:"5".repeat(64),without_result:[],measured_otherwise:[],
       groups:placed?groups.filter(({label})=>cells[label]).map(({id,label})=>({condition:label,group_id:id,level_id:null})):[{condition:"All images",group_id:null,level_id:null}],comparisons:body.measures.map(({p_from,selection:{positivity}})=>{const without=three&&p_from===3,live=liveOf(cells,{matched:true,control:chosen?null:control,chosen,tested:!without,more:without?{p_value:{shown:false,reason:"units_needed",from_two:true},notes:[{code:"units_needed",needed:1,conditions:Object.keys(cells)}] as Live["notes"]}:{notes:said}});return positivity?positiveOf(live,positivity.channel_id,positivity.shift):live;})};};
+  await lightReads(page);context.on("page",next=>{void lightReads(next);});
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
@@ -115,12 +117,11 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     if(path.endsWith("/accept")){run!.state="adopted";selection={version:selection.version+1,entries:selection.entries.map(entry=>{const own=run!.steps.find(step=>step.field_id===entry.field_id)?.revision_id as string|undefined;return own?{...entry,revision_id:own,target_revisions:{nuclei:own}}:entry;})};return json(run);}
     if(path.endsWith("/runs"))return json(run?[run]:[]);
     if(/\/runs\/run\d$/.test(path))return json(run);
-    if(path.endsWith("/jobs"))return json(revisions.map(id=>({id:`job-${id}`,kind:"analysis",state:held&&corrections.has(id)&&!Object.values(selection.entries).some(({revision_id})=>revision_id===id)?"running":"succeeded",revision_id:id})));
+    if(path.endsWith("/jobs"))return json([...["set","statistics"].map(id=>({id,kind:"statistics",state:"succeeded",error:null,revision_id:"all"})),...revisions.map(id=>({id:`job-${id}`,kind:"analysis",state:held&&corrections.has(id)&&!Object.values(selection.entries).some(({revision_id})=>revision_id===id)?"running":"succeeded",revision_id:id}))]);
     if(path.endsWith("/current")||path.endsWith("/review"))return json({});
     // The figure that is kept: one set of results, the comparison of it, and its files.
     if(path.endsWith("/region-cohorts"))return json({job_id:"set",revision_id:"all"},202);
     if(path.endsWith("/revisions/all/common-statistics")){kept.push(body.selection);return json({job_id:"statistics"},202);}
-    if(/\/jobs\/(set|statistics)$/.test(path))return json({state:"succeeded",error:null});
     if(path.endsWith("/jobs/statistics/common-statistics"))return json({figure:{source_files:["figure.svg","figure.pdf","figure.png"]}});
     if(path.endsWith("/files/figure.svg"))return route.fulfill({headers,contentType:"image/svg+xml",body:"<svg xmlns='http://www.w3.org/2000/svg'/>"});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});

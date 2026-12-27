@@ -1499,6 +1499,7 @@
     "/v1/jobs/{jid}/result": {
       "get": {
         "summary": "Job Result",
+        "description": "The saved result. `observations=false`: without the rows of single regions (`observations` of the answer says\nhow many there are; `/observations` returns them).",
         "operationId": "job_result_v1_jobs__jid__result_get",
         "parameters": [
           {
@@ -1509,6 +1510,16 @@
               "type": "string",
               "title": "Jid"
             }
+          },
+          {
+            "name": "observations",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Observations"
+            }
           }
         ],
         "responses": {
@@ -1517,6 +1528,117 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{jid}/observations": {
+      "get": {
+        "summary": "Job Observations",
+        "description": "The rows a saved figure is drawn from, all or those of one run (`RUN_KEYS`).",
+        "operationId": "job_observations_v1_jobs__jid__observations_get",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 1000,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Condition"
+            }
+          },
+          {
+            "name": "sample",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sample"
+            }
+          },
+          {
+            "name": "experimental_unit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Experimental Unit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationRows"
+                }
               }
             }
           },
@@ -3838,6 +3960,44 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/runs/current": {
+      "get": {
+        "summary": "Current Run",
+        "description": "The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of\nthe list), with the results of its finished steps; null when there is none.",
+        "operationId": "current_run_v1_workspaces__wid__runs_current_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/runs": {
       "get": {
         "summary": "List Runs",
@@ -3923,6 +4083,7 @@
     "/v1/workspaces/{wid}/runs/{run_id}": {
       "get": {
         "summary": "Get Run",
+        "description": "`since`: the `sequence` the caller has read the run to; only the steps that changed after it are returned.\n`results`: with what each finished step measured, without its regions.",
         "operationId": "get_run_v1_workspaces__wid__runs__run_id__get",
         "parameters": [
           {
@@ -3941,6 +4102,32 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "results",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Results"
             }
           }
         ],
@@ -4135,6 +4322,50 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/adopted-results": {
+      "get": {
+        "summary": "Adopted Results",
+        "description": "The results the workspace's fields use (every region of every field), without their regions.",
+        "operationId": "adopted_results_v1_workspaces__wid__adopted_results_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FieldResult"
+                  },
+                  "title": "Response Adopted Results V1 Workspaces  Wid  Adopted Results Get"
+                }
               }
             }
           },
@@ -4655,7 +4886,7 @@
       },
       "post": {
         "summary": "Add Import Files",
-        "description": "Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes\nand time of change) keeps its number; one without a time of change is always another file. Answers the asked files in\ntheir order; start the reading again when they have been sent.",
+        "description": "Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes\nand time of change) keeps its number; one without a time of change is always another file. One that gave no picture is\ntaken once more: it has its number, and 0 bytes of it have arrived. Answers the asked files in their order; start the reading\nagain when they have been sent.",
         "operationId": "add_import_files_v1_workspaces__wid__imports__iid__files_post",
         "parameters": [
           {
@@ -4716,6 +4947,62 @@
       }
     },
     "/v1/workspaces/{wid}/imports/{iid}/files/{number}": {
+      "delete": {
+        "summary": "Take Out File",
+        "description": "Take a file out of an import: one that is too large, or that nobody can read. The others stay as they are, and keep their\nnumbers. A reading that has it open goes on with the others.",
+        "operationId": "take_out_file_v1_workspaces__wid__imports__iid__files__number__delete",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "summary": "Receive File",
         "description": "The bytes of a file from `offset` on, at most `piece_bytes` in one request. The answer says how much has arrived;\na piece that is sent twice changes nothing.",
@@ -4798,7 +5085,7 @@
     "/v1/workspaces/{wid}/imports/{iid}/start": {
       "post": {
         "summary": "Start Import",
-        "description": "Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting\nagain reads what is new and keeps what was read.",
+        "description": "Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting\nagain reads what is new, tries again what failed, and keeps what was read.",
         "operationId": "start_import_v1_workspaces__wid__imports__iid__start_post",
         "parameters": [
           {
@@ -4847,7 +5134,7 @@
     "/v1/workspaces/{wid}/imports/{iid}/arrangement": {
       "put": {
         "summary": "Change Arrangement",
-        "description": "Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when\nthe new ones are there; results that were saved with them stay.",
+        "description": "Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when\nthe new ones are there, all in one step; results that were saved with them stay. A field that is wanted again is the same\none, with all that was said of it. 409 `import_arrangement_changed` when the import has another `version` by now.",
         "operationId": "change_arrangement_v1_workspaces__wid__imports__iid__arrangement_put",
         "parameters": [
           {
@@ -5264,7 +5551,6 @@
                   "type": "string"
                 },
                 "type": "array",
-                "maxItems": 100,
                 "minItems": 1
               },
               {
@@ -5300,7 +5586,6 @@
               "$ref": "#/components/schemas/Exclusion"
             },
             "type": "array",
-            "maxItems": 10000,
             "title": "Exclusions"
           },
           "plan_resolution": {
@@ -5328,7 +5613,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Field Ids"
           },
           "gfp": {
@@ -5431,7 +5715,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Backgrounds"
           },
           "confirmed_channel_ids": {
@@ -5541,6 +5824,18 @@
                 "type": "null"
               }
             ]
+          },
+          "threshold_reset": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_not_comparable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Reset"
           }
         },
         "additionalProperties": false,
@@ -5577,6 +5872,17 @@
               }
             ],
             "title": "Experiment Sha256"
+          },
+          "threshold_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Note"
           }
         },
         "additionalProperties": false,
@@ -5871,7 +6177,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -7244,6 +7549,54 @@
         "type": "object",
         "title": "CellposeDetectorSpec"
       },
+      "ChangeSize": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "percent",
+              "times",
+              "points",
+              "plain"
+            ],
+            "title": "Kind"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "title": "ChangeSize",
+        "description": "The size of a difference as it is read: in ``percent`` of the second group, as how many ``times`` the second group (from\ntwofold on), in percentage ``points`` of a proportion, or ``plain`` in the unit of the values, where the second group is near\nzero. ``low`` to ``high`` is its 95% interval, not adjusted for the number of comparisons: it leaves out \"no change\" exactly\nwhen P < 0.05 before the adjustment. None without a P value, and for tests of ranks."
+      },
       "ChannelAcquisition": {
         "properties": {
           "exposure_ms": {
@@ -7405,7 +7758,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Field Ids"
           },
           "channel_ids": {
@@ -7458,7 +7810,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Global Field Ids"
           },
           "groups": {
@@ -7466,7 +7817,6 @@
               "$ref": "#/components/schemas/ChannelAssignmentGroup"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Groups"
           }
         },
@@ -7501,8 +7851,7 @@
                   "minLength": 1,
                   "pattern": "^[A-Za-z0-9_-]+$"
                 },
-                "type": "array",
-                "maxItems": 100
+                "type": "array"
               },
               {
                 "type": "null"
@@ -7723,7 +8072,6 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "type": "string"
             },
-            "maxItems": 100,
             "title": "Control Field Ids",
             "type": "array"
           },
@@ -7861,7 +8209,6 @@
               "$ref": "#/components/schemas/ChannelGateField"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Fields"
           }
@@ -7990,6 +8337,16 @@
             ],
             "title": "Storage Maximum"
           },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "missing_pixels": {
             "anyOf": [
               {
@@ -8063,6 +8420,16 @@
             ],
             "title": "Storage Maximum"
           },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "missing_pixels": {
             "anyOf": [
               {
@@ -8135,6 +8502,16 @@
               }
             ],
             "title": "Storage Maximum"
+          },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "missing_pixels": {
             "anyOf": [
@@ -8216,6 +8593,16 @@
               }
             ],
             "title": "Storage Maximum"
+          },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "missing_pixels": {
             "anyOf": [
@@ -8440,6 +8827,7 @@
             "enum": [
               "new",
               "name",
+              "shade",
               "wavelength",
               "number",
               "position"
@@ -8550,7 +8938,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -8914,14 +9301,6 @@
             "title": "Group B"
           },
           "mean_a": {
-            "type": "number",
-            "title": "Mean A"
-          },
-          "mean_b": {
-            "type": "number",
-            "title": "Mean B"
-          },
-          "percent_change": {
             "anyOf": [
               {
                 "type": "number"
@@ -8930,7 +9309,47 @@
                 "type": "null"
               }
             ],
-            "title": "Percent Change"
+            "title": "Mean A"
+          },
+          "mean_b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean B"
+          },
+          "mean_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_on_different_scales"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Missing Reason"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "through": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Through"
           }
         },
         "additionalProperties": false,
@@ -8940,10 +9359,10 @@
           "group_b",
           "mean_a",
           "mean_b",
-          "percent_change"
+          "change"
         ],
         "title": "ComparedChange",
-        "description": "What changes from group b to group a, whether or not it is tested: the means of both over the values that are compared.\nThe figure can show others: a group can have further experiments, which another difference compares or none."
+        "description": "What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and\n``mean_b`` are their plain means. The figure can show others: a group can have further experiments."
       },
       "ComparedDesign": {
         "properties": {
@@ -9265,6 +9684,7 @@
               "units_without_value",
               "images_without_unit",
               "one_population",
+              "threshold_types_differ",
               "storage_differs",
               "settings_differ",
               "settings_differ_in_units",
@@ -9338,7 +9758,64 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were mostly taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
+      },
+      "ComparisonRecord": {
+        "properties": {
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutUnit"
+            },
+            "type": "array",
+            "title": "Left Out"
+          },
+          "left_out_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Out Complete"
+          },
+          "corrected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrected"
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images"
+          },
+          "detector": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NucleusDetector"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "left_out",
+          "corrected",
+          "images",
+          "detector"
+        ],
+        "title": "ComparisonRecord",
+        "description": "What the saved analysis knows about how the compared values came about, for the legend and Methods."
       },
       "CompartmentMissingConfirmation": {
         "properties": {
@@ -9356,7 +9833,6 @@
               "type": "object"
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Confirmed"
           }
         },
@@ -9835,7 +10311,6 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 30,
             "title": "Group Order",
             "type": "array"
           },
@@ -11139,6 +11614,16 @@
               }
             ]
           },
+          "record": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "p_value": {
             "$ref": "#/components/schemas/PValueState"
           },
@@ -11236,7 +11721,6 @@
               "$ref": "#/components/schemas/ExperimentRun"
             },
             "type": "array",
-            "maxItems": 50,
             "title": "Runs"
           },
           "independence_confirmed": {
@@ -11276,7 +11760,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Fields"
           }
         },
@@ -11400,7 +11883,6 @@
               "$ref": "#/components/schemas/ExperimentLabel"
             },
             "type": "array",
-            "maxItems": 5000,
             "title": "Units"
           },
           "fields": {
@@ -11414,7 +11896,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 5000,
             "title": "Fields"
           },
           "stains": {
@@ -12032,6 +12513,11 @@
             "title": "Lines Over Time",
             "default": false
           },
+          "upright": {
+            "type": "boolean",
+            "title": "Upright",
+            "default": false
+          },
           "cut_off": {
             "type": "boolean",
             "title": "Cut Off",
@@ -12070,6 +12556,22 @@
             },
             "type": "array",
             "title": "Other Size"
+          },
+          "how": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "one_place",
+                  "several_places",
+                  "undecided"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "How"
           }
         },
         "additionalProperties": false,
@@ -12083,6 +12585,146 @@
           "colours"
         ],
         "title": "FieldReading"
+      },
+      "FieldResult": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "title": "Field Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "recipe": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Recipe"
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurement"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "exclusions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Exclusions"
+          },
+          "backgrounds": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Backgrounds"
+          },
+          "confirmed_channel_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Confirmed Channel Ids"
+          },
+          "mask_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask Revision Id"
+          },
+          "regions": {
+            "type": "integer",
+            "title": "Regions",
+            "description": "The outlined regions, excluded ones included"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Channels",
+            "description": "The channels measured"
+          },
+          "saturated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Saturated",
+            "description": "The channels with a saturated pixel in a region that is not excluded"
+          },
+          "channel_provenance": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Channel Provenance",
+            "description": "What each channel, named by its ID, was measured from"
+          },
+          "stains": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Stains",
+            "description": "Each channel's stain as the analysis recorded it"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field_id",
+          "revision_id",
+          "recipe",
+          "measurement",
+          "protocol_version",
+          "exclusions",
+          "backgrounds",
+          "confirmed_channel_ids",
+          "mask_revision_id",
+          "regions",
+          "channels",
+          "saturated",
+          "channel_provenance",
+          "stains",
+          "failure"
+        ],
+        "title": "FieldResult",
+        "description": "The result a finished analysis holds for one field. `failure`: why it has none; its counts are then 0."
       },
       "FieldSummarySelection": {
         "additionalProperties": false,
@@ -12519,7 +13161,6 @@
               "pattern": "^#[0-9a-fA-F]{6}$",
               "type": "string"
             },
-            "maxProperties": 100,
             "propertyNames": {
               "maxLength": 200,
               "minLength": 1
@@ -12634,7 +13275,6 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "type": "string"
             },
-            "maxItems": 100,
             "minItems": 1,
             "title": "Control Field Ids",
             "type": "array"
@@ -12678,7 +13318,6 @@
               "$ref": "#/components/schemas/GfpGateField"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Fields"
           },
@@ -13083,6 +13722,12 @@
       },
       "ImportArrangement": {
         "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version",
+            "description": "`version` of the import as the window has it: another one may have changed it meanwhile"
+          },
           "plan": {
             "anyOf": [
               {
@@ -13092,7 +13737,7 @@
                 "type": "null"
               }
             ],
-            "description": "Instead of the plan that was sent"
+            "description": "Instead of the plan that was sent, for the files that are announced by now. It speaks of those that are no field yet, and of those of the fields in `change`: every other field stays as it is, whatever the plan says of its files. It may complete a field with new files"
           },
           "use": {
             "anyOf": [
@@ -13110,10 +13755,24 @@
             ],
             "title": "Use",
             "description": "The ids of all pictures that are used although they were set aside"
+          },
+          "change": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Change",
+            "description": "The fields whose files the plan puts together or takes apart"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "version"
+        ],
         "title": "ImportArrangement",
         "description": "Which files are one field, and what is used of the pictures that were set aside. What is not given stays."
       },
@@ -13334,6 +13993,11 @@
             ],
             "title": "State"
           },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Counts the changes of the plan and of the pictures that are used. Whoever changes them says which one it has seen"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -13393,6 +14057,7 @@
           "client_import_id",
           "created",
           "state",
+          "version",
           "job_id",
           "progress",
           "fields",
@@ -13724,6 +14389,17 @@
               }
             ],
             "title": "Calculated At"
+          },
+          "source_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Job Id"
           }
         },
         "type": "object",
@@ -13764,6 +14440,49 @@
         ],
         "title": "LabelSource",
         "description": "Where a name was read, as it is written there. The researcher's own words have none."
+      },
+      "LeftOutUnit": {
+        "properties": {
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images"
+          },
+          "kept": {
+            "type": "integer",
+            "title": "Kept"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit",
+          "images",
+          "kept"
+        ],
+        "title": "LeftOutUnit",
+        "description": "An experiment (or animal) of which the researcher left images out, and how many of its images are compared. It can hold\nseveral groups, so its group is not named. ``unit`` None: images of a group (``condition``) whose experiment is not known;\nwithout either, images of which nothing is known."
       },
       "LegacyParameters": {
         "properties": {
@@ -13933,14 +14652,6 @@
             "title": "Group B"
           },
           "mean_a": {
-            "type": "number",
-            "title": "Mean A"
-          },
-          "mean_b": {
-            "type": "number",
-            "title": "Mean B"
-          },
-          "percent_change": {
             "anyOf": [
               {
                 "type": "number"
@@ -13949,7 +14660,47 @@
                 "type": "null"
               }
             ],
-            "title": "Percent Change"
+            "title": "Mean A"
+          },
+          "mean_b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean B"
+          },
+          "mean_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_on_different_scales"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Missing Reason"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "through": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Through"
           }
         },
         "additionalProperties": false,
@@ -13959,7 +14710,9 @@
           "group_b",
           "mean_a",
           "mean_b",
-          "percent_change"
+          "mean_missing_reason",
+          "change",
+          "through"
         ],
         "title": "LiveChange",
         "description": "What changes from b to a, whether or not it is tested, with the means of both over the values that this difference\ncompares. The lines of the figure (``means``) can be others: a group can have further units, which another difference\ncompares or none, so a line can even stand below another one of which its group is higher in every experiment."
@@ -14053,20 +14806,27 @@
             "type": "array",
             "title": "Notes"
           },
-          "brightness": {
+          "legend": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Legend"
+          },
+          "without_other_settings": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/LiveBrightness"
+                "$ref": "#/components/schemas/WithoutOtherSettings"
               },
               {
                 "type": "null"
               }
             ]
           },
-          "without_other_settings": {
+          "brightness": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/WithoutOtherSettings"
+                "$ref": "#/components/schemas/LiveBrightness"
               },
               {
                 "type": "null"
@@ -14102,8 +14862,9 @@
           "saturated_fields",
           "p_value",
           "notes",
-          "brightness",
+          "legend",
           "without_other_settings",
+          "brightness",
           "positive"
         ],
         "title": "LiveComparison"
@@ -14120,6 +14881,13 @@
             },
             "type": "array",
             "title": "Groups"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/LiveUnitName"
+            },
+            "type": "array",
+            "title": "Units"
           },
           "comparisons": {
             "items": {
@@ -14155,6 +14923,7 @@
         "required": [
           "experiment_sha256",
           "groups",
+          "units",
           "comparisons",
           "without_result",
           "measured_otherwise"
@@ -14171,9 +14940,25 @@
               "$ref": "#/components/schemas/LiveImage"
             },
             "type": "array",
-            "maxItems": 5000,
             "minItems": 1,
             "title": "Images"
+          },
+          "left_out": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Out"
           },
           "measures": {
             "items": {
@@ -14260,14 +15045,6 @@
             "title": "Group B"
           },
           "mean_a": {
-            "type": "number",
-            "title": "Mean A"
-          },
-          "mean_b": {
-            "type": "number",
-            "title": "Mean B"
-          },
-          "percent_change": {
             "anyOf": [
               {
                 "type": "number"
@@ -14276,7 +15053,47 @@
                 "type": "null"
               }
             ],
-            "title": "Percent Change"
+            "title": "Mean A"
+          },
+          "mean_b": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean B"
+          },
+          "mean_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_on_different_scales"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Missing Reason"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "through": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Through"
           },
           "n_a": {
             "type": "integer",
@@ -14285,39 +15102,6 @@
           "n_b": {
             "type": "integer",
             "title": "N B"
-          },
-          "estimate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimate"
-          },
-          "ci_low": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ci Low"
-          },
-          "ci_high": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ci High"
           },
           "p_value": {
             "type": "number",
@@ -14335,12 +15119,11 @@
           "group_b",
           "mean_a",
           "mean_b",
-          "percent_change",
+          "mean_missing_reason",
+          "change",
+          "through",
           "n_a",
           "n_b",
-          "estimate",
-          "ci_low",
-          "ci_high",
           "p_value",
           "p_holm"
         ],
@@ -14448,18 +15231,38 @@
             "title": "Condition"
           },
           "mean": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean"
+          },
+          "mean_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_on_different_scales"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Missing Reason"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "condition",
-          "mean"
+          "mean",
+          "mean_missing_reason"
         ],
         "title": "LiveMean",
-        "description": "The line of a group: the mean over the units that are ``compared``."
+        "description": "The line of a group: the mean over the units that are ``compared``. A group whose values lie on different scales has none, and is\ndrawn without a line."
       },
       "LiveMeasure": {
         "properties": {
@@ -14484,7 +15287,6 @@
             "type": "string",
             "enum": [
               "automatic",
-              "separate-variance",
               "rank"
             ],
             "title": "Method",
@@ -14763,6 +15565,26 @@
           "other_settings"
         ],
         "title": "LiveUnit"
+      },
+      "LiveUnitName": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit_id",
+          "unit"
+        ],
+        "title": "LiveUnitName",
+        "description": "What a run or an animal of the experiment is called in the figure: two animals of one number are two, and are told\napart there by their groups. So the screen joins, colours and counts the same ones as the comparison."
       },
       "MaskEdit": {
         "properties": {
@@ -16250,6 +17072,19 @@
             ],
             "title": "Storage Limit Fraction"
           },
+          "storage_limit_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[a-z0-9_]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Limit Missing Reason"
+          },
           "acquisition_saturation_fraction": {
             "anyOf": [
               {
@@ -16293,6 +17128,46 @@
           "acquisition_saturation_missing_reason"
         ],
         "title": "NucleusChannelValues"
+      },
+      "NucleusDetector": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Versions"
+          },
+          "stain": {
+            "type": "string",
+            "title": "Stain"
+          },
+          "diameter_px": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter Px"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "versions",
+          "stain",
+          "diameter_px"
+        ],
+        "title": "NucleusDetector",
+        "description": "How StarDist outlined the nuclei; ``diameter_px``: the width of a nucleus in the copies that it saw, where they were sized."
       },
       "NucleusRow": {
         "properties": {
@@ -16552,6 +17427,30 @@
         "title": "NumericalSelection",
         "type": "object"
       },
+      "ObservationRows": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "The rows that match, of which `rows` are a part"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "rows"
+        ],
+        "title": "ObservationRows",
+        "description": "Observations of a saved result, in its order."
+      },
       "ObservedChannelSpec": {
         "properties": {
           "channel_id": {
@@ -16643,6 +17542,7 @@
                   "no_variation",
                   "settings_differ",
                   "storage_differs",
+                  "threshold_types_differ",
                   "pixel_sizes_differ"
                 ]
               },
@@ -17846,6 +18746,10 @@
             },
             "type": "array",
             "title": "Overlays"
+          },
+          "sure": {
+            "type": "boolean",
+            "title": "Sure"
           }
         },
         "additionalProperties": false,
@@ -18009,7 +18913,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -19045,7 +19948,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Gfp Negative Control Fields"
           },
           "gfp_negative_control_confirmed": {
@@ -19201,7 +20103,6 @@
                   "pattern": "^[A-Za-z0-9_-]+$"
                 },
                 "type": "array",
-                "maxItems": 100,
                 "minItems": 1
               },
               {
@@ -19334,7 +20235,6 @@
               "$ref": "#/components/schemas/RegionExclusion"
             },
             "type": "array",
-            "maxItems": 10000,
             "title": "Exclusions"
           }
         },
@@ -19581,7 +20481,6 @@
               "$ref": "#/components/schemas/CohortSource"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Sources"
           },
@@ -19598,7 +20497,6 @@
                   "minLength": 1
                 },
                 "type": "object",
-                "maxProperties": 100,
                 "minProperties": 1
               },
               {
@@ -19762,7 +20660,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -20128,7 +21025,6 @@
             "type": "string",
             "enum": [
               "automatic",
-              "separate-variance",
               "rank"
             ],
             "title": "Method",
@@ -20173,8 +21069,7 @@
                 "enum": [
                   "welch-t",
                   "paired-t",
-                  "anova-t",
-                  "block-anova-t",
+                  "joined-welch-t",
                   "mann-whitney-u",
                   "wilcoxon",
                   "none"
@@ -20191,9 +21086,8 @@
               {
                 "type": "string",
                 "enum": [
-                  "anova",
+                  "brown-forsythe",
                   "block-anova",
-                  "welch-anova",
                   "kruskal-wallis",
                   "friedman"
                 ]
@@ -20209,18 +21103,6 @@
             "const": "unit-mean-of-observations-v1",
             "title": "Aggregation",
             "default": "unit-mean-of-observations-v1"
-          },
-          "estimates": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "comparison-estimates/1.0.0"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimates"
           }
         },
         "additionalProperties": false,
@@ -21153,6 +22035,34 @@
             "type": "object",
             "title": "Outline Arrays"
           },
+          "recorded_bits": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "integer",
+                "maximum": 64.0,
+                "minimum": 1.0
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Recorded Bits"
+          },
+          "value_ranges": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "$ref": "#/components/schemas/ValueRange"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Value Ranges"
+          },
           "reading": {
             "anyOf": [
               {
@@ -21399,8 +22309,27 @@
             "title": "Missing Pixels"
           },
           "storage_limit_fraction": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
+          },
+          "storage_limit_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
             "anyOf": [
@@ -21736,13 +22665,28 @@
             "title": "Intensity Missing Reason"
           },
           "storage_limit_fraction": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
           },
           "storage_limit_missing_reason": {
-            "type": "null",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
@@ -21969,13 +22913,28 @@
             "title": "Intensity Missing Reason"
           },
           "storage_limit_fraction": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
           },
           "storage_limit_missing_reason": {
-            "type": "null",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
@@ -22496,7 +23455,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "minProperties": 1,
             "title": "Fields"
           }
@@ -23792,7 +24750,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           },
@@ -23816,8 +24773,7 @@
                 "items": {
                   "$ref": "#/components/schemas/Exclusion"
                 },
-                "type": "array",
-                "maxItems": 10000
+                "type": "array"
               },
               {
                 "type": "null"
@@ -23850,7 +24806,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Accept Invalidated Fields"
           },
           "compartment_missing": {
@@ -24081,6 +25036,64 @@
         "type": "object",
         "title": "RuntimeSettingsDraft",
         "description": "Names deliberately match the workspace runtime; null keeps versioned detector defaults."
+      },
+      "SaturationRecord": {
+        "properties": {
+          "rule": {
+            "type": "string",
+            "const": "saturation/1.0.0",
+            "title": "Rule",
+            "default": "saturation/1.0.0"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "found_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "type",
+                  "recorded_bits",
+                  "values"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found By"
+          },
+          "of_added_planes": {
+            "type": "boolean",
+            "title": "Of Added Planes",
+            "default": false
+          },
+          "elsewhere_unknown": {
+            "type": "boolean",
+            "title": "Elsewhere Unknown",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "limit",
+          "found_by"
+        ],
+        "title": "SaturationRecord",
+        "description": "How it was found which pixels of a channel are saturated: those that ``storage_limit_fraction`` counts (saturation.py).\nA result names it only where they are not simply those at the end of the channel's type of 8 or 16 bits."
       },
       "SavedCellProcessing": {
         "properties": {
@@ -24692,7 +25705,8 @@
               "computed",
               "repeats",
               "reference",
-              "copy"
+              "copy",
+              "instead"
             ],
             "title": "Why"
           },
@@ -24704,6 +25718,7 @@
           "count": {
             "type": "integer",
             "title": "Count",
+            "description": "Pictures of the file that are set aside for this reason; for `instead`, how many would leave",
             "default": 1
           },
           "of": {
@@ -24734,7 +25749,7 @@
           "reason"
         ],
         "title": "SetAside",
-        "description": "A picture that was found and is not a field, because another one shows the same, or because it is none to measure."
+        "description": "A picture that was found and is not a field, because another one shows the same, or because it is none to measure. `instead`: it\nwas added later and shows what others show that were there before; they leave when it is used."
       },
       "SettingLeft": {
         "properties": {
@@ -25227,7 +26242,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Field Metadata"
           }
         },
@@ -25450,7 +26464,6 @@
               "$ref": "#/components/schemas/ExperimentRun"
             },
             "type": "array",
-            "maxItems": 50,
             "title": "Runs"
           },
           "independence_confirmed": {
@@ -25507,7 +26520,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Fields"
           }
         },
@@ -26049,6 +27061,31 @@
         ],
         "title": "ValidationError"
       },
+      "ValueRange": {
+        "properties": {
+          "smallest": {
+            "type": "number",
+            "title": "Smallest"
+          },
+          "background": {
+            "type": "number",
+            "title": "Background"
+          },
+          "largest": {
+            "type": "number",
+            "title": "Largest"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "smallest",
+          "background",
+          "largest"
+        ],
+        "title": "ValueRange",
+        "description": "The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it."
+      },
       "WithoutOtherSettings": {
         "properties": {
           "units": {
@@ -26073,7 +27110,7 @@
           "changes"
         ],
         "title": "WithoutOtherSettings",
-        "description": "What the wanted differences would be without the ``units`` whose groups were taken with other settings, or that were\nthemselves taken in another way than most (``other_settings`` of a unit: drawn hollow). A difference that they leave no\nvalue for is absent."
+        "description": "What the wanted differences would be without the ``units`` in which groups were taken with other settings than others\n(``other_settings`` of a unit: drawn hollow). A difference that they leave no value for is absent."
       },
       "WithoutPicture": {
         "properties": {
@@ -26087,9 +27124,12 @@
               "empty",
               "cut_off",
               "damaged",
+              "held",
               "failed",
               "memory",
               "time",
+              "too_many_colours",
+              "too_large",
               "password",
               "archive",
               "reader_missing",
@@ -26122,6 +27162,14 @@
             "type": "array",
             "title": "Files"
           },
+          "numbers": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Numbers",
+            "description": "The files of the import that they are, to take one out or to choose it again. A file in a ZIP has the number of that"
+          },
           "needs": {
             "items": {
               "type": "string"
@@ -26129,6 +27177,12 @@
             "type": "array",
             "title": "Needs",
             "description": "Names of the files or folders that belong to them and were not chosen"
+          },
+          "kept": {
+            "type": "boolean",
+            "title": "Kept",
+            "description": "An image of them is there all the same: from an earlier reading, read in another way than the one that was chosen, or without the planes that could not be read now (`held`)",
+            "default": false
           }
         },
         "type": "object",
@@ -26136,7 +27190,8 @@
           "why",
           "reason",
           "next",
-          "files"
+          "files",
+          "numbers"
         ],
         "title": "WithoutPicture",
         "description": "Files that gave no picture, for one reason."
@@ -26162,7 +27217,6 @@
               "minLength": 1
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           }
@@ -26343,7 +27397,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           },
@@ -26361,7 +27414,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Nuclear Channels"
           }
         },
@@ -26387,7 +27439,6 @@
               "$ref": "#/components/schemas/WorkspaceSelectionEntry"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Entries"
           }
         },
@@ -27553,6 +28604,26 @@
           "warnings"
         ],
         "title": "PagedDescriptiveResult",
+        "type": "object"
+      },
+      "FileLink": {
+        "description": "Where a browser takes a ZIP of the Web service: from its storage, at an address that is good for a few minutes.",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "expires": {
+            "description": "When the address ends, in seconds since 1970",
+            "title": "Expires",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "url",
+          "expires"
+        ],
+        "title": "FileLink",
         "type": "object"
       }
     }

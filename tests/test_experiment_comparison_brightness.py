@@ -124,8 +124,8 @@ def test_without_a_background_in_one_image_no_value_is_changed(tmp_path):
     result = analyze_region_comparison(report, config, asked(["DMSO", "Drug"]))
     assert result["brightness"]["basis"] == "as_recorded" and result["brightness"]["without_background"] == [fid] and result["brightness"]["exposure_ms"] is None
     assert all(row["measured"] == row["value"] for row in result["observation_ledger"])
-    # The exposure is not made up for: it is one of the settings, and the run in which only it differs is named.
-    assert noted(result) == [("settings_differ_in_units", ["Drug"], ["day 3"]), ("exposure_differs", [], ["day 2"])]
+    # The exposure is not made up for: it is one of the settings. That of day 2 is the same for both groups.
+    assert noted(result) == [("settings_differ_in_units", ["Drug"], ["day 3"])]
     legend, methods = told(result, tmp_path)
     assert "was not subtracted from any image, because it is not known for 1 of the 6" in legend and "this was not corrected for" in methods
     # Tables that hold no background at all say the same.
@@ -156,7 +156,7 @@ def test_the_interval_of_a_share_ends_where_shares_end(tmp_path):
               for day, count in zip(("day 1", "day 2", "day 3"), counts, strict=True)}
     result = compared(images, "positive_fraction")
     legend, _ = told(result, tmp_path)
-    assert numbers_on_the_axis(tmp_path)[0] == "0" and "confidence interval of the mean of experiments, drawn from 0% to 100%." in legend
+    assert numbers_on_the_axis(tmp_path)[0] == "0" and "confidence interval of the mean of experiments, drawn from 0% to 100%; they also hold" in legend
     summary = (tmp_path / "graphical-summary.csv").read_text(encoding="utf-8-sig")
     assert float(summary.splitlines()[1].split(",")[2]) < 0  # the table holds the interval as it is
 
@@ -190,7 +190,10 @@ def test_a_stack_is_compared_by_its_light_and_not_by_its_steps(tmp_path):
 
 
 def test_numbers_of_other_bits_and_pictures_for_looking_at_are_named():
-    mixed = compared(days(lambda group, run: {"dtype": np.uint8, "exposure": 50.0, "background": 10} if run == "day 1" else {}))
+    images = days(lambda group, run: {"dtype": np.uint8, "exposure": 50.0, "background": 10} if run == "day 1" else {})
+    # Within a day both groups are of one kind; values of days of their own have no common unit.
+    assert compared(images)["p_value"]["shown"]
+    mixed = compared(images, places={"pair": None})
     assert mixed["p_value"]["reason"] == "storage_differs" and noted(mixed)[0] == ("storage_differs", ["Drug"], [])
     pictures = compared(days(lambda group, run: {"reading": {"format": "JPEG", "reader": "Pillow", "colours": [{"channel_id": "edu"}]}, "exposure": 100.0}))
     assert [(note["code"], note["fields"]) for note in pictures["notes"]] == [("exported_pictures", 6)] and pictures["p_value"]["shown"]

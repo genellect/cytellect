@@ -18,6 +18,7 @@ import type {AxisGroup, Live} from "@/lib/flow/figure";
 import type {Point} from "@/lib/types";
 import {measuresOf, nuclearIn, positiveChannel, stainsOf, type Selection} from "@/lib/flow/measures";
 import {draftsOf} from "@/lib/flow/outline-drafts";
+import {OTHERWISE, UNMEASURED, byResearcher} from "@/lib/flow/left-out";
 import {createOutlineQueue} from "@/lib/flow/outline-queue";
 import type {OutlineStep} from "@/lib/flow/outline-steps";
 import {keepFigure} from "@/lib/flow/save-figure";
@@ -95,7 +96,6 @@ function useHeight<T extends HTMLElement>() {
 }
 
 /** Why an image that could not be measured is not in a figure that was kept. It stays where it stands, to be tried again. */
-const UNMEASURED = "輪郭を検出できなかった";
 /** The focus goes to a picture, or to the one where the Tab key stops, when what had it is gone. ``scroll``: it comes into view. */
 const backTo = (image?: string, scroll = false) => requestAnimationFrame(() => {
   if (document.activeElement && document.activeElement !== document.body) return;
@@ -107,7 +107,7 @@ const backTo = (image?: string, scroll = false) => requestAnimationFrame(() => {
 const useImages = (data: ReviewData | null, names: ReadonlyMap<string, readonly string[]>) => useMemo(() => {
   const own = (data?.fields ?? []).filter(field => field.kind !== "reference"), byId = new Map(own.map(field => [field.id, field]));
   const plain: CalledImage[] = own.map(({id, label, acquiredOn: day}) => ({id, label, day, paths: names.get(id) ?? [label]})), tree = new Map(inOneTree(plain).map(image => [image.id, image.paths]));
-  const laid = plain.map(image => ({...image, paths: tree.get(image.id)!})), called = calledApart(laid), fields = inFolders(laid).map(({id}) => ({...byId.get(id)!, label: called.get(id)!})), out = fields.filter(field => field.exclusionReason && field.exclusionReason !== UNMEASURED);
+  const laid = plain.map(image => ({...image, paths: tree.get(image.id)!})), called = calledApart(laid), fields = inFolders(laid).map(({id}) => ({...byId.get(id)!, label: called.get(id)!})), out = fields.filter(field => byResearcher(field.exclusionReason));
   return {fields, used: fields.filter(field => !out.includes(field)), out, plain, called};
 }, [data, names]);
 
@@ -265,7 +265,7 @@ export function FlowWorkspace() {
   const offered = measuresOf(stains, {sized: measured.length > 0 && measured.every(field => field.pixelSizeUm), shifts: experiment.shifts}), measure = offered.find(({key}) => key === experiment.measure) ?? offered[0];
   // Nothing is offered for a choice before the saved experiment is there: it would take the place of what was chosen.
   const measures = known && measure ? [measure, ...offered.filter(own => own !== measure)] : [];
-  const request: LiveRequest | null = known && !r.loading && measured.length && measures.length ? {experiment: ofImages(experiment, here), images: measured.map(field => ({field_id: field.id, revision_id: results.get(field.id)!.revision})), measures: measures.slice(0, ASKED).map(({selection}) => ({selection, method: "automatic", p_from: experiment.p_from ?? 3})), contrasts: null} : null;
+  const request: LiveRequest | null = known && !r.loading && measured.length && measures.length ? {experiment: ofImages(experiment, here), images: measured.map(field => ({field_id: field.id, revision_id: results.get(field.id)!.revision})), left_out: out.map(({id: own}) => own), measures: measures.slice(0, ASKED).map(({selection}) => ({selection, method: "automatic", p_from: experiment.p_from ?? 3})), contrasts: null} : null;
   const toCome = used.length - measured.length - unmeasured.length, about = `${stains.nuclear?.id ?? ""} ${measure?.key ?? ""}`, live = useLive(r.workspaceId, request, toCome > 0, about);
   // While the slider moves, the figure and the outlines follow it, and nothing is kept before it is let go.
   const counted = measure ? positiveChannel(measure.selection) : null, limit = counted ? experiment.shifts?.[counted] ?? 0 : 0, answered = live.answer?.comparisons[0] ?? null;
@@ -440,7 +440,7 @@ export function FlowWorkspace() {
           await save();
           const failing = unmeasured.flatMap(({id: own, exclusionReason}) => exclusionReason ? [] : [own]);
           if (failing.length) await r.excludeFields(failing, UNMEASURED);
-          if (otherwise.length) await r.excludeFields(otherwise, "ほかの画像と違う設定で検出した");
+          if (otherwise.length) await r.excludeFields(otherwise, OTHERWISE);
           const images = measured.filter(({id: own}) => !otherwise.includes(own)).map(({id: own}) => ({field: own, revision: results.get(own)!.revision}));
           return keepFigure(r.workspaceId!, shown, shownWith, images, await adapter.selectRevisions(r.workspaceId!, images));
         })} shift={limit} onShift={(shift, moving) => {if (!counted) return;setSlid({channel: counted, shift, moving});if (!moving) change(shiftLimit(experiment, counted, shift));}} note={axisNote(measured)} pairs={pairs} measures={measures} offered={offered} answers={answers} groups={groups} runs={runs} missing={{loose: grid.columns.length ? grid.loose : [], runless: measured.map(({id: own}) => own).filter(own => !grid.loose.includes(own) && !experiment.fields?.[own]?.unit_id), unmeasured: unmeasured.map(({id: own}) => own), otherwise}} waiting={r.loading ? 0 : done - asks} asking={asks > 0 && !measured.length} pending={live.pending || !known || correcting.unsaved > 0} part={live.pending && live.part} out={out.length ? {text: leftOut(out.map(({id: own}) => own), used.map(({id: own}) => own), runOf, own => fields.find(({id: at}) => at === own)?.label ?? ""), onShow: showOut} : null} error={live.error} selected={opened}

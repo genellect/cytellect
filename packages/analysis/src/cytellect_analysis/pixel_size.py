@@ -28,11 +28,10 @@ CENTIMETRE = 3  # ResolutionUnit of TIFF
 
 
 def plausible_size(x_um: float | None, y_um: float | None) -> tuple[float, float] | None:
-    """The size, or None when it is none of a light microscope, the resolution of a screen or a print, or the 1 µm that
-    Bio-Formats writes for an image without a size."""
+    """The size, or None when it is none of a light microscope, or the resolution of a screen or a print."""
     if x_um is None or y_um is None or not all(math.isfinite(value) and MIN_UM <= value < MAX_UM for value in (x_um, y_um)):
         return None
-    return None if x_um == y_um == 1 or any(math.isclose(x_um * dpi, 25400, rel_tol=1e-4) for dpi in PRINT_DPI) else (x_um, y_um)
+    return None if any(math.isclose(x_um * dpi, 25400, rel_tol=1e-4) for dpi in PRINT_DPI) else (x_um, y_um)
 
 
 def _size(x: tuple, y: tuple, source: str) -> dict | None:

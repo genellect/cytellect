@@ -7,7 +7,7 @@ interface Stored {path: string; bytes: number; modified?: number | null; got: nu
 function service() {
   const imports = new Map<string, {view: ImportView; files: Stored[]; ready: string[]}>(), asked: string[] = [], plans: unknown[] = [];
   let lost = 0;
-  const view = (id: string): ImportView => ({id, client_import_id: id, created: 1, state: "receiving", job_id: null, piece_bytes: 4, progress: {files: 0, bytes: 0, read: 0, fields: 0, now: null}, fields: [], aside: [], without_picture: [], problem: null});
+  const view = (id: string): ImportView => ({id, client_import_id: id, created: 1, version: 0, state: "receiving", job_id: null, piece_bytes: 4, progress: {files: 0, bytes: 0, read: 0, fields: 0, now: null}, fields: [], aside: [], without_picture: [], problem: null});
   const listed = (files: Stored[]) => files.map((file, number) => ({number, path: file.path, bytes: file.bytes, modified: file.modified, received: file.got.length}));
   const send = vi.fn(async (path: string, options: RequestInit = {}): Promise<unknown> => {
     const [, id, rest = ""] = /\/imports(?:\/([^/?]+))?(.*)$/.exec(path) ?? [], method = options.method ?? "GET";
@@ -43,7 +43,7 @@ function service() {
     if (own.view.state !== "receiving" && own.view.fields.length < own.ready.length) {
       const path = own.ready[own.view.fields.length];
       own.view = {...own.view, state: "reading", fields: [...own.view.fields, {field_id: `${id}:${path}`, name: null, path, form: "f", replaces: []}]};
-    } else if (own.view.state !== "receiving") own.view = {...own.view, state: "done", without_picture: own.files.filter(file => !own.ready.includes(file.path)).map(file => ({why: "not_an_image" as const, reason: "画像ではない", next: null, files: [file.path], needs: []}))};
+    } else if (own.view.state !== "receiving") own.view = {...own.view, state: "done", without_picture: own.files.filter(file => !own.ready.includes(file.path)).map(file => ({why: "not_an_image" as const, reason: "画像ではない", next: null, files: [file.path], numbers: [], kept: false, needs: []}))};
     own.view = {...own.view, progress: {...own.view.progress, files: own.files.length, read: own.view.state === "done" ? own.files.length : own.view.fields.length, fields: own.view.fields.length}};
     return {...own.view, fields: own.view.fields.slice(from)};
   });

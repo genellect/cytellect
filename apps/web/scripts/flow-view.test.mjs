@@ -64,7 +64,7 @@ test("every sentence beside the figure is known, with the number it speaks of", 
   for (const code of ["no_variation", "one_population"]) assert.equal(one(code), null, "it speaks of the values");
   // So does what is said without a code of the answer: no pair was chosen, or the differences are not those of the lines.
   const none = liveOf({a: CELLS.DMSO, b: CELLS.Drug, c: CELLS.Drug}, {chosen: [], tested: false, more: {p_value: {shown: false, reason: "none_chosen", from_two: false}}}), within = liveOf(CELLS, {matched: true, control: "DMSO"});
-  within.comparisons = within.comparisons.map(row => ({...row, mean_a: 2 * row.mean_a, estimate: 2 * row.mean_a - row.mean_b, percent_change: 9}));
+  within.comparisons = within.comparisons.map(row => ({...row, change: {kind: "percent", value: 9}}));
   for (const live of [none, within]) for (const {text} of wordsOf(live).lines) assert.deepEqual(figureOf({asked: {measures: [{selection: live.spec.selection, p_from: 3}], images: []}, answer: {groups: [], comparisons: [live]}}, {}, [], [text]).beside.map(line => line.about), ["value"], text);
   // A run without a value is not in the answer: its images are those that were asked for.
   const empty = shownOf({notes: [note("units_without_value", {units: ["Rep4"], conditions: ["Drug"]})]}, {images: [...IMAGES, image("g", "Drug", "Rep4")]});

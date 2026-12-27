@@ -16,6 +16,7 @@ from matplotlib.layout_engine import ConstrainedLayoutEngine
 from matplotlib.text import Text
 from matplotlib.ticker import MaxNLocator
 
+from .acquisition_record import SCALES_MAY_DIFFER
 from .common_statistics_contracts import CommonStatisticsResult
 from .compartment_observations import DEFINITIONS as COMPARTMENT_DEFINITIONS
 from .compartment_review import compartment_missing_lines, compartment_missing_tables
@@ -41,10 +42,12 @@ from .figures import (
 )
 from .gfp_selection import recorded_gate_lines
 from .import_words import methods_lines
+from .json_files import write_text_json
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
 from .regions import RegionModel
+from .saturation import methods_lines as saturation_lines
 from .untested import runs_independent, untested_reason
 
 # 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 2.1.0: the scale bar stands under the images, in
@@ -142,8 +145,13 @@ def estimate_lines(estimates, result=None):
     return lines
 
 
-def acquisition_line(axis, acquisition, *, decided=False):
-    """What the result holds about its acquisition: the files' records, or the researcher's earlier statement. ``decided``: what
+_SETTING_NAMES = {"exposure_ms": "exposure", "gain": "gain", "binning": "binning", "detector": "detector",
+                  "objective_na": "objective NA", "objective_magnification": "objective magnification"}
+
+
+def acquisition_line(axis, acquisition, *, scales=True, decided=False):
+    """What the result holds about its acquisition: the files' records, or the researcher's earlier statement. ``scales``: also that the
+    images may lie on different scales, where no other sentence says so. ``decided``: what
     was done about them is said on its own (3.0.0)."""
     if "test_withheld" not in acquisition:
         return (f"{axis} acquisition basis: {acquisition['review']['basis']}; "
@@ -161,7 +169,8 @@ def acquisition_line(axis, acquisition, *, decided=False):
         found.append("the pixel size differs between images")
     return (f"{axis} acquisition: " + ("; ".join(found) or "the pixel size is the same in all images"
                                        if found or sizes["state"] == "same" else "the pixel size is not known for every image")
-            + ". The settings were read from the files" + ("." if decided else "; no intensity normalization was applied."))
+            + ". The settings were read from the files" + ("." if decided else "; no intensity normalization was applied.")
+            + (f" {SCALES_MAY_DIFFER}" if scales and acquisition.get("scales_may_differ") else ""))
 
 
 def pixel_area_words(source):
@@ -224,11 +233,14 @@ def common_statistics_methods(result):
         if pooled:
             lines.extend([*brightness_methods(source), *positive_methods(source)])
         lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
-        lines.extend(recorded_gate_lines(source.get("selection")))
-        lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
-                     f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
+        said = pooled and any(item["code"] == "threshold_types_differ" for item in source["acquisition"]["differences"])
+        lines.extend(recorded_gate_lines(source.get("selection"), types=not said))
+        lines.extend(saturation_lines(source.get("selection")))
+        if not pooled:
+            lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
+                         f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))
-        lines.append(acquisition_line(axis, source["acquisition"], decided=pooled and source["brightness"] is not None))
+        lines.append(acquisition_line(axis, source["acquisition"], scales=not pooled, decided=pooled and source["brightness"] is not None))
     if pooled:
         return experiment_comparison_methods(result, [*stratum_methods_lines(result.get("stratum")), *lines])
     if association:
@@ -382,9 +394,12 @@ RUN_VALUE_KINDS = frozenset({"box", "violin", "histogram", "paired", "distributi
 
 
 def render_common_statistics(result, output: Path, *, methods_template=None, figure_version=FIGURE_VERSION,
-                             images=None, formats=FIGURE_FORMATS):
+                             images=None, formats=FIGURE_FORMATS, validated=False):
     """``images``: original channel arrays and saved labels of the fields a publication figure may show
     (``{field_id: {"channels": {...}, "labels": ...}}``), loaded by the worker.
+
+    ``validated``: the caller has just made ``result`` with ``CommonStatisticsResult``; it is drawn as it is. Checking it once
+    more makes a second copy of every region, which a comparison of a thousand images has no memory for.
 
     ``formats``: the files drawn, SVG first. The statistics job of the workspace draws ``SCREEN_FORMATS`` (the SVG the
     screen shows), and the PDF and PNG are drawn from the same saved result when the figure is saved (a figure-render
@@ -397,8 +412,11 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
         raise ValueError("common_statistics_figure_formats_invalid")
     template = CommonStatisticsMethodsTemplate.model_validate(
         CURRENT_COMMON_METHODS_TEMPLATE if methods_template is None else methods_template)
-    canonical: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(
-        {k: v for k, v in result.items() if k != "figure"}).model_dump(mode="json")
+    canonical: dict[str, Any] = {k: v for k, v in result.items() if k != "figure"}
+    if validated:
+        canonical["spec"] = dict(canonical["spec"])  # The drawing may replace its plot; the caller's stays.
+    else:
+        canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     spec, rows = canonical["spec"], canonical["unit_summary"]
@@ -594,7 +612,7 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
                         default_form=forms["default"], compositions=[])
     source = {**canonical, **metadata, "unit_glyphs": glyphs, "graphical_summary": graphical_summary,
               "jitter_seed": 0, "source_hashes": {n: hashlib.sha256((output / n).read_bytes()).hexdigest() for n in csv_files}}
-    (output / "figure-data.json").write_text(json.dumps(source, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    write_text_json(output / "figure-data.json", source)
     return {**metadata, "figure_version": figure_version, "formats": list(formats), "svg_text": "editable",
             "source_files": [*(f"figure.{suffix}" for suffix in formats), *csv_files, "figure-data.json", "figure-caption.md", "methods.md"]}
 
@@ -783,7 +801,8 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
     if image_figure is not None:
         from .figure_images import legend_sentence
 
-        panels = ["a, " + (legend_sentence(image_figure, "the mean shown in b") if over_units(canonical) else legend_sentence(image_figure)), "b,"]
+        middle = "the mean shown in b" + (", or where none is shown to the middle one" if canonical["acquisition"].get("without_mean") else "") if over_units(canonical) else ""
+        panels = ["a, " + (legend_sentence(image_figure, middle) if over_units(canonical) else legend_sentence(image_figure)), "b,"]
         arrays: dict[str, Any] = {f"{index}-{cid}": array for index, panel in enumerate(image_figure.panels)
                                   for cid, array in panel.channels.items()}
         arrays.update({f"{index}-labels": panel.labels for index, panel in enumerate(image_figure.panels)})
@@ -813,7 +832,7 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
               "annotations": annotations, "layout": "deterministic beeswarm",
               "source_hashes": {n: hashlib.sha256((output / n).read_bytes()).hexdigest()
                                 for n in [*csv_files, *((fields or {}).get("files") or [])]}}
-    (output / "figure-data.json").write_text(json.dumps(source, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    write_text_json(output / "figure-data.json", source)
     return {**metadata, "figure_version": figure_version, "formats": list(formats), "svg_text": "editable",
             "source_files": [*(f"figure.{suffix}" for suffix in formats), *csv_files, "figure-data.json",
                              "figure-legend.md", "figure-caption.md", "methods.md",
