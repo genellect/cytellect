@@ -260,7 +260,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     // The place of an image goes to the one that is made of its files.
     const after = (field: StoredField<T>) => held(field.key) ?? next.find(one => one.files.some(number => field.files.includes(number)));
     // One that is set aside again leaves its place to the image that shows the same.
-    const instead = ({key}: StoredField<T>) => {const picture = now.aside.find(({set}) => set === key);return next.find(({id}) => id === picture?.instead);};
+    const instead = ({key}: StoredField<T>) => {const picture = now.aside.find(({set}) => set === key);return [...next, ...fields].find(({id}) => id === picture?.instead);};
     for (const field of gone) successor.set(field.id, (after(field) ?? instead(field))?.id ?? null);
     for (const {id} of next) successor.delete(id);
     const placed = new Set<string>();

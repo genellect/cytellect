@@ -6672,7 +6672,9 @@
          "name": "A01",
          "path": "A01_c1.tif",
          "form": "{form 2}",
-         "replaces": []
+         "replaces": [
+          "{field 3}"
+         ]
         }
        ],
        "aside": [],

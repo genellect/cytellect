@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
-import {automaticSetup, controlGroup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedByFolders, rolesOf, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
+import {automaticSetup, controlGroup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedByFolders, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
 // runs in folders (Rep1/未処理/…).
@@ -64,6 +64,42 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     // The name of the nuclear stain is lent to no other colour.
     const item = undecidedNuclei([named("before", ["Hoechst", null], ["nuclear", "measure"]), named("later", [null, "DAPI"])])[0];
     expect(rolesOf(item, "c2")).toEqual([{channel_id: "c1", stain: null, role: "measure"}, {channel_id: "c2", stain: "DAPI", role: "nuclear"}]);
+  });
+  it("writes a stain as the images before do, whatever the case: one that is written in two ways could not be compared", () => {
+    const before = named("before", ["DAPI", "NPM1"], ["nuclear", "measure"]);
+    expect(saved([before, named("a", ["dapi", "npm1"])])).toEqual([[["a"], "c1 DAPI nuclear", "c2 NPM1 measure"]]);
+    // Also among images that come together; and where the service knows it is the same (Hoechst 33342, Hoechst).
+    expect(saved([named("a", ["DAPI", "GFP"]), named("b", ["dapi", "gfp"])])).toEqual([[["a", "b"], "c1 DAPI nuclear", "c2 GFP measure"]]);
+    const later = named("b", ["Hoechst", "NPM1"]);later.channels[0].matched = "name";
+    expect(saved([named("a", ["Hoechst 33342", "NPM1"], ["nuclear", "measure"]), later])).toEqual([[["b"], "c1 Hoechst 33342 nuclear", "c2 NPM1 measure"]]);
+    // Two stains of the nuclei are two stains.
+    expect(saved([before, named("a", ["Hoechst", "NPM1"])])).toEqual([[["a"], "c1 Hoechst nuclear", "c2 NPM1 measure"]]);
+  });
+  /** The same, taken in another way: with another microscope, in another kind of file, or in other pixels. */
+  const taken = (how: string, field: SetupField, matched: SetupChannel["matched"] = "position"): SetupField => ({...field, taken: how, channels: field.channels.map(channel => ({...channel, matched}))});
+  it("never lets the number of a colour say which one shows the nuclei: only images that were taken alike follow it", () => {
+    const day1 = taken("A", named("day1", [null, null], ["nuclear", "measure"])), plain = named("later", [null, null]);
+    expect(saved([day1, taken("A", plain)])).toEqual([[["later"], "c1 null nuclear", "c2 null measure"]]);
+    for (const matched of ["position", "number"] as const) {
+      expect(saved([day1, taken("B", plain, matched)])).toEqual([]);
+      expect(undecidedNuclei([day1, taken("B", plain, matched)])).toMatchObject([{fieldId: "later", proposed: ""}]);
+    }
+    // Wavelengths that the files record, and the colour in which they show it, are more than a number.
+    for (const matched of ["wavelength", "shade"] as const) expect(saved([day1, taken("B", plain, matched)])).toHaveLength(1);
+    // Names that the researcher gave to numbers are not lent either.
+    expect(undecidedNuclei([taken("A", named("day1", ["DAPI", "NPM1"], ["nuclear", "measure"])), taken("B", plain)])[0].channels.map(({stain}) => stain)).toEqual([null, null]);
+    // Once it is said for one of them, the others of that microscope follow it, and those of the first one theirs.
+    const day2 = taken("B", named("day2", [null, null], ["measure", "nuclear"]));
+    expect(saved([day1, day2, taken("B", plain), taken("A", named("more", [null, null]))])).toEqual([[["later"], "c1 null measure", "c2 null nuclear"], [["more"], "c1 null nuclear", "c2 null measure"]]);
+  });
+  it("follows most of the images before, not one that was corrected alone", () => {
+    const some = (count: number, ...roles: Array<SetupChannel["role"]>) => Array.from({length: count}, (_, at) => named(`${roles[0]}${at}`, [null, null], roles)), later = named("later", [null, null]);
+    expect(saved([...some(1, "measure", "nuclear"), ...some(3, "nuclear", "measure"), later])).toEqual([[["later"], "c1 null nuclear", "c2 null measure"]]);
+    expect(undecidedNuclei([...some(1, "measure", "nuclear"), ...some(1, "nuclear", "measure"), later])).toHaveLength(1);
+  });
+  it("decides for each image: one that says something else holds none of the others back", () => {
+    const day1 = named("day1", [null, null], ["nuclear", "measure"]);
+    expect(saved([day1, named("a", [null, null]), named("turned", ["GFP", "DAPI"]), named("b", [null, null])])).toEqual([[["a", "b"], "c1 null nuclear", "c2 null measure"], [["turned"], "c1 GFP measure", "c2 DAPI nuclear"]]);
   });
   it("asks nothing where the researcher said that no image shows nuclei, unless a later file names a nuclear stain that was not there", () => {
     const none = named("before", ["DAPI", null], ["measure", "measure"]);
@@ -165,5 +201,14 @@ describe("a workspace analysed before (genellect/cytellect#337 review)", () => {
   it("is not given a design by opening it, and is once images are added", () => {
     expect(automaticSetup(analysed, null)).toBeNull();
     expect(automaticSetup(analysed.map((field, index) => ({...field, added: index === 0})), null)?.design?.layout).toBe("pair");
+  });
+});
+
+describe("how an image was taken", () => {
+  const read = (form: string) => ({read: {lines: [], note: null, how: {form} as never}, width: 512, height: 512});
+  it("is its form with the size of its pixels, and that of the picture only where the file does not say theirs", () => {
+    expect(takenAs({...read("CZI C2"), pixelSizeUm: {x: .1032, y: .1032}, width: 10})).toEqual(takenAs({...read("CZI C2"), pixelSizeUm: {x: .10321, y: .10321}}));
+    expect(takenAs({...read("CZI C2"), pixelSizeUm: {x: .2, y: .2}})).not.toEqual(takenAs({...read("CZI C2"), pixelSizeUm: {x: .1, y: .1}}));
+    expect(takenAs({...read("TIFF C2"), pixelSizeUm: null})).not.toEqual(takenAs({...read("TIFF C2"), pixelSizeUm: null, width: 1024}));
   });
 });

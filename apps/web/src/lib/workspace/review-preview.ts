@@ -16,6 +16,8 @@ export interface ReviewChannel {
   role: "nuclear" | "measure" | "unused" | null;
   /** Where `stain` came from: a saved assignment, or the registered channel's identity source. */
   stainSource?: StainSource | "assignment";
+  /** By what the service knows that it is the colour of this ID in the other images (an import). */
+  matched?: NonNullable<ImportedField["image_info"]["reading"]>["colours"][number]["matched"];
 }
 /** What a colour is called: by its stain, else as its file calls it (AF647, Cy3), else by its ID. */
 export const channelName = ({id, label, stain}: {id: string; label?: string; stain?: string | null}): string => stain || label || id;
@@ -102,12 +104,13 @@ export async function newestWorkspaceId(): Promise<string | undefined> {
  * read apart. `position`: its place in the order of registration, which names a field without a name. */
 export function reviewField(input: ImportedField, position: number, assignments: ChannelAssignments, link?: FieldLinks["entries"][number]): ReviewField {
   const assigned = new Map(effectiveChannelAssignments(assignments, input.id).map(value => [value.channel_id, value]));
+  const matched = new Map(input.image_info.reading?.colours.map(colour => [colour.channel_id, colour.matched]));
   const channels = input.image_info.channels.map(channel => {
     const assignment = assigned.get(channel.channel_id);
     // Without a stain a channel is called as its file calls it (AF647, Cy3); a stain that was taken away is not named again.
     return {id: channel.channel_id, label: assignment ? assignment.stain || (channel.stain ? channel.channel_id : channel.label) : channel.label,
       stain: assignment ? assignment.stain : channel.stain, role: assignment?.role ?? null,
-      stainSource: assignment ? "assignment" as const : channel.identity_source};
+      stainSource: assignment ? "assignment" as const : channel.identity_source, ...(matched.has(channel.channel_id) ? {matched: matched.get(channel.channel_id)} : {})};
   });
   const displayName = input.display_name;
   return {id: input.id, label: typeof displayName === "string" && displayName.trim() ? displayName : `視野 ${position + 1}`,

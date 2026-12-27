@@ -224,12 +224,10 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     blob: (path, signal) => {check(); return transport.blob(path, signal);},
   };
   let selection: WorkspaceSelection | null = null;
-  /** `settleImport` changed the rows held here, and they are not saved yet. */
-  let unsaved = false;
-  async function loadSelection(workspace: string) {selection = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`); unsaved = false; return selection;}
+  async function loadSelection(workspace: string) {selection = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`); return selection;}
   async function saveSelection(workspace: string, entries: SelectionEntry[]) {
     if (!selection) throw new Error("保存状態を再読み込みしてください。");
-    selection = await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries}); unsaved = false;
+    selection = await client.post<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`, {version: selection.version, entries});
     return selection;
   }
   /** Whether the saved selection is the one that this page has. The images that came or went meanwhile are taken over, so
