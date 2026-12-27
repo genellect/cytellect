@@ -745,7 +745,7 @@ def test_the_words_say_what_was_done(tmp_path, unit, noun):
     for text in (legend, methods):
         assert noun in text and "median within" not in text and "median of" not in text and "a versus DMSO" in text
     assert f"n = 3 {noun} per condition" in legend and "the mean of all its regions" in legend
-    assert ("blocks" in legend) == (unit == "run") and "(Holm)" in legend and "upper limit" in legend
+    assert ("blocks" in legend) == (unit == "run") and "(Holm)" in legend and "Saturated pixels" in legend
 
 
 @pytest.mark.parametrize("values,shown", [({"DMSO": [1, 2], "drug": [4, 5.5]}, "DMSO has 2 experiments and drug has 2 experiments, and a P value needs 3"),
@@ -1612,3 +1612,68 @@ def test_random_experiments_are_compared_by_the_rules(monkeypatch):
             assert all(two[pair].row and two[pair].row["p_value"] == own.row["p_value"] and two[pair].estimate == own.estimate for pair, own in found["differences"].items() if own.row), where
     assert all(seen[kind] > 9 for kind in ("within", "independent", "through", STORAGE, SETTINGS, PIXELS, "paired-t", "welch-t", "joined-welch-t", "wilcoxon", "mann-whitney-u",
                                            "block-anova", "brown-forsythe", "kruskal-wallis", "friedman", "near zero", "other bits", "chance", "shifts")), seen
+
+
+def of_type(report, fids, dtype):
+    """The files of these images hold numbers of this type; of calculated ones nobody knows whether they were saturated."""
+    for fid in fids:
+        for channel in report["field_tables"][fid]["channel_provenance"]:
+            channel["dtype"] = dtype
+        for row in report["field_tables"][fid]["rows"]:
+            row.update(storage_limit_fraction=None, acquisition_saturation_fraction=None)
+
+
+OTHER_TYPES = "not all images of drug hold the same type of numbers as those of DMSO, so that their values can lie on different scales"
+
+
+def test_numbers_of_as_many_bits_and_another_type_are_not_compared(tmp_path):
+    """Fractions beside whole numbers, both of 32 bits: it is their scales that can differ, not the number of bits."""
+    report, config, asked = measured({"DMSO": [10, 11, 9.5], "drug": [14, 15, 13.5]}, shared=False, control="DMSO")
+    of_type(report, ("DMSO0", "DMSO1", "DMSO2"), "uint32")
+    of_type(report, ("drug0", "drug1", "drug2"), "float32")
+    result = analyze_region_comparison(report, config, asked)
+    assert (result["comparisons"], result["p_value"]["reason"]) == ([], "storage_differs") and result["changes"][0]["change"] is None
+    legend, methods, _ = pictured(result, tmp_path)
+    for words in (legend, methods):
+        assert words.count(OTHER_TYPES) == 1 and "number of bits" not in words and words.count("Whether pixels are saturated is unknown") == 1
+    size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
+    assert "storage_differs" not in [note["code"] for note in size["notes"]] and size["p_value"]["reason"] != "storage_differs"
+
+
+@pytest.mark.parametrize("scale,compared", [(1 / 1000, True), (1 / 1000, False)])
+def test_experiments_on_other_scales_are_compared_by_ratios_only(tmp_path, scale, compared):
+    """The third experiment was saved as fractions of a thousand. Beside the others its values are nearly zero, but no group is: the
+    ratios within the experiments have their P value. A group that is near zero has no ratios, and plain values of two scales no mean."""
+    values = {"DMSO": [200, 230, 185], "drug": [260, 280, 235] if compared else [1, 280, 235]}
+    units = [Unit(group, f"{group}{run}", value * (scale if run == 2 else 1), f"run {run}") for group, own in values.items() for run, value in enumerate(own)]
+    images = {(unit.group, unit.unit): [unit.unit] for unit in units}
+    if not compared:  # near zero among the images of one type
+        units.append(Unit("drug", "drug3", 250.0, "run 3"))
+        units.append(Unit("DMSO", "DMSO3", 210.0, "run 3"))
+        images.update({("drug", "drug3"): ["drug3"], ("DMSO", "DMSO3"): ["DMSO3"]})
+    taken = Taken(images, {STORAGE: [{own[0]: "float32" if own[0].endswith("2") else "uint16" for own in images.values()}]})
+    found = compare_units(units, ["DMSO", "drug"], contrasts=[("drug", "DMSO")], taken=taken, scale="log")
+    if compared:
+        alike = compare_units([Unit(unit.group, unit.unit, values[unit.group][int(unit.unit[-1])], unit.block) for unit in units], ["DMSO", "drug"], contrasts=[("drug", "DMSO")], scale="log")
+        assert found["comparisons"][0]["p_value"] == pytest.approx(alike["comparisons"][0]["p_value"]) and found["taken"] == []
+    else:
+        assert found["comparisons"] == [] and found["reason"] == STORAGE
+
+
+def test_values_on_other_scales_in_other_experiments_are_said(tmp_path):
+    report, config, asked = measured({"DMSO": [10, 11, 9.5], "drug": [14, 15, 13.5]}, control="DMSO")
+    of_type(report, ("DMSO2", "drug2"), "float32")
+    result = analyze_region_comparison(report, config, asked)
+    assert result["p_value"]["shown"] and result["notes"] == []
+    for words in pictured(result, tmp_path)[:2]:
+        assert words.count("The images of different experiments hold different types of numbers, so that the values of these experiments can lie on "
+                           "different scales; the groups are compared within the experiments") == 1
+
+
+def test_the_saturated_cells_are_said_once_and_the_unknown_ones_too(tmp_path):
+    report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO")
+    cut_and_saturate(report, "drug2", 19, storage_limit_fraction=.25)
+    result = analyze_region_comparison(report, config, asked)
+    for words in pictured(result, tmp_path)[:2]:
+        assert words.count("Saturated pixels, which hold the largest value") == 1 and "upper limit of the camera" not in words
+    assert [(own["condition"], own["saturated"], own["unknown"]) for own in result["selection"]["saturation"]] == [("DMSO", 0, 0), ("drug", 1, 0)]

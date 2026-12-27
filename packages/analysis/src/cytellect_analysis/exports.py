@@ -13,7 +13,8 @@ import tifffile
 
 from .exports_csv import write_csv
 from .plan_adoption import planning_methods, validate_revision_plan
-from .roi import export_roi_zip
+from .roi import write_rois
+from .steps import copy_stream, step_done
 
 ENVIRONMENT_PACKAGES = ("cytellect", "numpy", "scipy", "pandas", "statsmodels", "matplotlib",
                         "scikit-image", "tifffile", "roifile", "pydantic")
@@ -226,7 +227,7 @@ def build_export_bundle(destination: Path, *, report, config, provenance, field_
         np.savez_compressed(folder / "labels.npz", **masks)
         for layer, labels in masks.items():
             tifffile.imwrite(folder / f"{layer}.tif", np.asarray(labels, dtype=np.uint32), metadata={"axes": "YX"})
-            export_roi_zip(labels, folder / f"{layer}-rois.zip")
+            write_rois(labels, folder / f"{layer}-rois.zip")
     raw_manifest = []
     if include_raw:
         raw_files = list(raw_files)
@@ -248,6 +249,7 @@ def build_export_bundle(destination: Path, *, report, config, provenance, field_
                 while block := src.read(1024 * 1024):
                     dst.write(block)
                     digest.update(block)
+                    step_done()
             if digest.hexdigest() != expected_raw[name]:
                 raise ValueError("raw_export_hash_mismatch")
             raw_manifest.append({"path": f"raw/{name}", "sha256": digest.hexdigest()})
@@ -318,6 +320,5 @@ def build_export_bundle(destination: Path, *, report, config, provenance, field_
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.external_attr = 0o600 << 16
             with path.open("rb") as source, archive.open(entry, "w") as target:
-                while block := source.read(1024 * 1024):
-                    target.write(block)
+                copy_stream(source, target)
     return archive_path

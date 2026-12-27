@@ -138,7 +138,7 @@ def test_no_sentence_denies_a_p_value_that_is_there():
     result = compared([*runs("DMSO", [200, 220, 210]), *runs("A", [280, 300, 295]), *runs("C", [90, 101, 95], bits="uint8")], control="DMSO")
     assert [row["group_a"] for row in result["comparisons"]] == ["A"] and result["omnibus"] is None
     for sentences in told(result):
-        assert "Without a P value, because the images of C are not all stored with the same number of bits as those of DMSO" in sentences
+        assert "Without a P value, because not all images of C hold the same type of numbers as those of DMSO, so that their values can lie on different scales" in sentences
 
 
 def test_why_a_value_is_pale_is_true_for_a_test_of_all_groups_alone():
@@ -488,7 +488,9 @@ class Raw:
 # Every clause that can be said, and the claim that it makes.
 CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (rf"(?:[Ii]n {RUNS} )?[Nn]ot all images of {NAMES} were taken with the same settings of the microscope as those of {NAMES}(, so that a difference may come from the settings)?", Raw.partly),
-    (rf"[Tt]he images of {NAMES} are not all stored with the same number of bits as those of {NAMES}", lambda raw, *own: raw.taken(STORAGE, *own)),
+    (rf"[Nn]ot all images of {NAMES} hold the same type of numbers as those of {NAMES}, so that their values can lie on different scales", lambda raw, *own: raw.taken(STORAGE, *own)),
+    (r"The images of different experiments hold different types of numbers, so that the values of these experiments can lie on different scales; the groups are compared within the experiments",
+     lambda raw: any(own.why is None and len(raw.rules.scales([*own.first, *own.second])) > 1 for own in raw.all.values()) or pytest.fail("one type")),
     (rf"[Oo]n average ([\d.]+)% of the images of ({ONE}) were taken with other settings of the microscope than those of ({ONE})", Raw.on_average),
     (rf"{NAMES} (?:was|were) imaged on other days than {NAMES}", lambda raw, *own: raw.taken("days_differ", *own)),
     (rf"[Tt]he image files of {NAMES} record no settings of the microscope, those of {NAMES} do", lambda raw, *own: raw.taken("not_recorded", *own)),
@@ -504,7 +506,7 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (r"there is one group", lambda raw: len(raw.count) == 1 or pytest.fail("one group")),
     (r"no groups were chosen to be compared", Raw.nothing_chosen),
     (rf"the values of {NAMES} are the same in every experiment", lambda raw, listed: all(len({unit.value for unit in raw.rules.of[group]}) == 1 for group in raw.names(listed)) or pytest.fail("the same")),
-    (r"not all groups are stored with the same number of bits|some groups were imaged with other settings of the microscope than others, so that a difference may come from the settings", lambda raw: any(
+    (r"the images of some groups hold another type of numbers than those of others, so that their values can lie on different scales|some groups were imaged with other settings of the microscope than others, so that a difference may come from the settings", lambda raw: any(
         raw.rules.pair(a, b).why for a, b in itertools.combinations(raw.groups, 2)) or pytest.fail("taken alike")),
     (r"fewer than (\d) experiments hold all groups", lambda raw, least: len(set.intersection(*raw.held.values())) < int(least) or pytest.fail("hold all")),
     (r"The groups were compared (.+?) \((.+)\)(; P values were adjusted for the number of comparisons \(Holm\), confidence intervals were not)?$",

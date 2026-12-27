@@ -19,7 +19,7 @@ P values depend on the processor."""
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import combinations
@@ -127,12 +127,22 @@ class _Figure:
         self.runs = {group: {unit.block: unit for unit in own if unit.block is not None} for group, own in self.of.items()}
         held = Counter(run for own in self.runs.values() for run in own)
         self.shared = {run for run, count in held.items() if count > 1}
-        self._zero = {group for group, own in self.of.items() if scale == "log" and near_zero([unit.value for unit in own])}
+        self._zero = {group for group, own in self.of.items() if scale == "log" and self._near_zero(own)}
         self._found: dict[tuple[str, str], Compared] = {}
+
+    def _near_zero(self, own: Sequence[Unit]) -> bool:
+        """Whether a group is near zero, among the values that can stand beside each other: an image of fractions, such as one divided by
+        its largest value, is not nearly dark beside one of 16 bits."""
+        if self.taken.on_one_scale(own):
+            return near_zero([unit.value for unit in own])
+        scales = defaultdict[frozenset[Any], list[float]](list)
+        for unit in own:
+            scales[self.taken.types(unit)].append(unit.value)
+        return any(map(near_zero, scales.values()))
 
     def _record(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> Compared:
         own = Compared(first, second, within, "plain" if self._zero & {first[0].group, second[0].group} else self.scale)
-        return replace(own, why=self.taken.why_not(first, second, within))
+        return replace(own, why=self.taken.why_not(first, second, within, ratios=own.scale != "plain"))
 
     def _through(self, a: str, b: str, enough: int) -> Compared | None:
         """Two groups of which too few experiments hold both, joined by the group that most experiments of each hold as well, taken

@@ -203,8 +203,10 @@ def _some(names: Sequence[str], most: int = 3) -> str:
     return shown if len(names) <= most else f"{shown} ほか {len(names) - most}"
 
 
+# The analysis takes any number of colours and pixels now. An import that an earlier version read can still name a picture for these.
+OF_AN_EARLIER_VERSION = frozenset({"too_many_colours", "too_large"})
 # Reasons that may have gone when the researcher starts an import again.
-MAY_HAVE_GONE = frozenset({"held", "disk_full", "failed", "reader_missing"})
+MAY_HAVE_GONE = frozenset({"held", "disk_full", "failed", "reader_missing", *OF_AN_EARLIER_VERSION})
 
 
 def aside_reason(why: str, of: str | None = None, count: int = 1) -> str:
@@ -278,10 +280,10 @@ def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str
     if why == "time":
         return "時間内に読み終わらなかったファイル", f"もう一度読む。同じ時は、{EXPORT}"
     if why == "too_many_colours":
-        return f"{count} 色の画像。今は 4 色まで", "使う色を 4 色まで選んで書き出し、それを選ぶ。"
+        return f"{count} 色の画像。前の版の Cytellect は 4 色まで", "もう一度読む。"
     if why == "too_large":
         width, height = pixels
-        return f"{'最大 ' if len(names) > 1 else ''}{width:,} × {height:,} 画素の画像。今は 1 辺 4,096 画素まで", "使う範囲を切り出して書き出し、それを選ぶ。"
+        return f"{'最大 ' if len(names) > 1 else ''}{width:,} × {height:,} 画素の画像。前の版の Cytellect は 1 辺 4,096 画素まで", "もう一度読む。"
     if why == "password":
         return "パスワードの付いた ZIP", "パスワードを外して選ぶ。"
     if why == "archive":

@@ -105,7 +105,7 @@ class RegionFieldInput(RegionModel):
     client_upload_id: Annotated[str, Field(
         pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     )] | None = None
-    channels: Annotated[list[ChannelSpecType], Field(min_length=1, max_length=4)]
+    channels: Annotated[list[ChannelSpecType], Field(min_length=1)]
     metadata: RegionFieldMetadata = Field(default_factory=RegionFieldMetadata)
     calibration: Calibration2D | None = None
     display_name: DisplayName | None = None
@@ -136,9 +136,9 @@ class RegionStoredFile(RegionModel):
 class RegionImageInfo(RegionModel):
     input_mode: Literal["native", "display-rgb"] = "native"
     kind: Literal["region-2d"] = "region-2d"
-    shape: Annotated[list[Annotated[int, Field(ge=1, le=4096)]], Field(min_length=2, max_length=2)]
+    shape: Annotated[list[Annotated[int, Field(ge=1)]], Field(min_length=2, max_length=2)]
     axes: Literal["YX"] = "YX"
-    channels: Annotated[list[ChannelSpecType], Field(min_length=1, max_length=4)]
+    channels: Annotated[list[ChannelSpecType], Field(min_length=1)]
     inputs: dict[Id, RegionStoredFile]
     channel_arrays: dict[Id, RegionStoredFile]
     labels_array: RegionStoredFile | None = None
@@ -154,6 +154,9 @@ class RegionImageInfo(RegionModel):
     # The plane that outlines are detected on, for the channels where it is another one than the plane that is measured: the
     # largest value of a stack beside its sum (`outline-<channel>.npy`).
     outline_arrays: dict[Id, RegionStoredFile] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The bits of the numbers in the file, for the channels that have fewer than the plane they are stored in: 12 for a 12-bit
+    # detector, 8 for a colour of 8 bits beside one of 16. The largest of them is a saturated pixel (saturation.py).
+    recorded_bits: dict[Id, Annotated[int, Field(ge=1, le=64)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # How an import made this field from the files that were chosen; absent for a field registered in another way.
     reading: FieldReading | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -161,7 +164,7 @@ class RegionImageInfo(RegionModel):
     def stored_channel_mapping(self):
         ids = [channel.channel_id for channel in self.channels]
         if (len(ids) != len({cid.casefold() for cid in ids}) or set(ids) != set(self.channel_arrays)
-                or not set(self.outline_arrays) <= set(ids)):
+                or not set(self.outline_arrays) <= set(ids) or not set(self.recorded_bits) <= set(ids)):
             raise ValueError("region_stored_channel_mapping_invalid")
         slots = {f"ch{index}" for index in range(len(ids))}
         if self.labels_array is not None:
@@ -247,7 +250,7 @@ class ScaledNuclearRecipe(RegionModel):
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
     nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
-    detection_max_side_px: Annotated[StrictInt, Field(ge=64, le=2048)]
+    detection_max_side_px: Annotated[StrictInt, Field(ge=64)]
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
 
@@ -276,8 +279,8 @@ class SizedNuclearRecipe(RegionModel):
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
     nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
-    detection_scale: Literal["nuclear-size/1.2.0"] = "nuclear-size/1.2.0"
-    nucleus_diameter_px: Annotated[FiniteFloat, Field(ge=2, le=4096)] | None = None
+    detection_scale: Literal["nuclear-size/1.2.0", "nuclear-size/1.3.0"] = "nuclear-size/1.3.0"
+    nucleus_diameter_px: Annotated[FiniteFloat, Field(ge=2)] | None = None
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
 
@@ -401,7 +404,7 @@ class RegionAnalysisRequest(RegionModel):
     measurement: MeasurementPolicy | None = None
     recipe: RegionRecipeType
     backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict)
-    confirmed_channel_ids: Annotated[list[Id], Field(max_length=6)] = Field(default_factory=list)
+    confirmed_channel_ids: list[Id] = Field(default_factory=list)
     exclusions: list[RegionExclusion] = Field(default_factory=list)
 
     @field_validator("recipe", mode="before")
@@ -498,7 +501,7 @@ class RegionFieldMask(RegionModel):
     mask_sha256: Digest
     region_set_id: Id
     source: Literal["manual", "imported", "stardist_nuclear", "fiji_positive_regions", "fiji_nuclear_compartment", "cellpose_cell"]
-    shape: Annotated[list[Annotated[int, Field(ge=1, le=4096)]], Field(min_length=2, max_length=2)]
+    shape: Annotated[list[Annotated[int, Field(ge=1)]], Field(min_length=2, max_length=2)]
     file: RegionStoredFile
 
 

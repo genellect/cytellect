@@ -28,13 +28,13 @@ class ChannelAssignment(RegionModel):
 class ChannelAssignmentGroup(RegionModel):
     id: Id
     field_ids: list[Id]
-    channel_ids: list[Id] = Field(max_length=6)
-    assignments: list[ChannelAssignment] = Field(max_length=6)
+    channel_ids: list[Id]
+    assignments: list[ChannelAssignment]
 
 
 class ChannelAssignments(RegionModel):
     version: int = Field(ge=0)
-    assignments: list[ChannelAssignment] = Field(max_length=6)
+    assignments: list[ChannelAssignment]
     global_field_ids: list[Id] = Field(default_factory=list)
     groups: list[ChannelAssignmentGroup] = Field(default_factory=list)
 
@@ -49,7 +49,7 @@ class ChannelAssignments(RegionModel):
 
 class ChannelAssignmentsWrite(RegionModel):
     version: int = Field(ge=0)
-    assignments: list[ChannelAssignment] = Field(max_length=6)
+    assignments: list[ChannelAssignment]
     field_ids: list[Id] | None = None
 
     @model_validator(mode="after")
