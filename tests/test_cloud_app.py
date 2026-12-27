@@ -301,10 +301,11 @@ def test_the_calculations_do_not_know_where_they_run():
 
 # The routes
 
-def test_the_service_has_the_routes_of_the_pc_version_but_four(tmp_path):
+def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):
     here, there = create_app(Settings(tmp_path / "pc")), service(tmp_path / "service")
     removed = {("POST", "/v1/invitations/redeem"): 404, ("DELETE", "/v1/session"): 405,
-              ("POST", "/v1/workspaces/{wid}/synthetic"): 404, ("POST", "/v1/workspaces/{wid}/fields"): 405}
+              ("POST", "/v1/workspaces/{wid}/synthetic"): 404, ("POST", "/v1/workspaces/{wid}/fields"): 405,
+              ("POST", "/v1/workspaces/{wid}/imports"): 405}
     assert operations(here) - operations(there) == set(removed)
     assert operations(there) - operations(here) == {("GET", "/v1/ready")}
     assert [route.path for route in there.routes if not route.include_in_schema] == ["/v1/ready"]  # No screen asks for it.

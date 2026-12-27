@@ -145,7 +145,7 @@ const picked = (id:string, choice?:FieldChoice) => choice===undefined || (typeof
 const READING_ONLY=["primary_outcome","requested_metric","metrics","selection","statistics","additional_analyses","figure_proposals","figure","figure_presentation","experiment"] as const;
 export interface RuntimeSpecification {version:number; experiment_sha256?:string; spec:({channel_assignment_version:number;target:ReviewTarget;settings:RuntimeSettings;processing:ProposalProcessing|null;measurement:typeof rawMeasurement|null;selection?:unknown;statistics?:unknown;figure?:unknown;metrics?:unknown[];additional_analyses?:unknown[];figure_proposals?:unknown[];figure_presentation?:unknown;experiment?:ExperimentDesign|null;requested_metric?:RequestedMetric|null;backgrounds?:Record<string,Record<string,{polygon:Point[];confirmed:true}>>;confirmed_channel_ids?:string[]})|null}
 
-type Dependencies = {adapter?:Adapter; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
+type Dependencies = {adapter?:Adapter; /** The name a new workspace gets. */ title?:string; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
   readSpecification?:(workspace:string)=>Promise<RuntimeSpecification>; writeSpecification?:(workspace:string,value:RuntimeSpecification)=>Promise<RuntimeSpecification>};
 const emptyData = (): ReviewData => ({workspaceId:"",title:"画像解析",fields:[],channels:[]});
 const labels = {nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞ROI"};
@@ -1055,7 +1055,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const batchOme=[...omeFiles.keys()].filter(key=>!uploaded.has(key)&&(!options.entry||freshOme.includes(key)));
     if(options.entry&&batchFields.length+batchOme.length!==1){for(const field of batchFields)dropImport(field.key,Object.values(field.files).map(file=>file.path));for(const key of batchOme)dropImport(key,[key]);
       throw new Error("差し替えには、この行と同じ 1 視野の画像が必要です。");}
-    if(!state.data?.workspaceId){const created=await adapter.create();replaceData({...emptyData(),workspaceId:created.id,title:created.title});}else await checkCurrent();
+    if(!state.data?.workspaceId){const created=await adapter.create(dependencies.title);replaceData({...emptyData(),workspaceId:created.id,title:created.title});}else await checkCurrent();
     if(options.entry)forgetEntry(options.entry);
     try{
       type Sending={key:string;paths:string[];entry:string;shown:string[];refusal:string|null;row:IntakeRecord;upload:(entry:string)=>Promise<ImportedField>};
@@ -1146,7 +1146,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(left())return;
       try{
         if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());if(left())return;}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();if(await placeAfterRestart())await refresh(workspace());await recoverRun(left);}catch(error){if(left())return;publish({error:message(error)});throw error;}finally{if(!left()){publish({busy:false,loading:false,operation:""});saveDeferredRequest();}}},
-    reload(){return exclusive("保存結果を再読み込み中",reloadSaved);},
+    /** Reads the saved state again; if the first reading failed, that one. */
+    reload(){return state.data?exclusive("保存結果を再読み込み中",reloadSaved):runtime.load(opened);},
     /** Reads the workspace again when another tab changed its images, stains or settings since; says whether it did. It never
      * interrupts: with an operation running, the next look finds the change. */
     async lookAgain():Promise<boolean>{
@@ -1247,7 +1248,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     saveSettings(target:ReviewTarget=specification.spec?.target || "nuclei"){return exclusive("解析条件を保存中",async()=>{await checkCurrent();await persistSpecification(target);});},
     specification:()=>specification,
-    ensureWorkspace(){return exclusive("ワークスペースを準備中",async()=>{if(state.data?.workspaceId)return state.data.workspaceId;const created=await adapter.create();replaceData({...emptyData(),workspaceId:created.id,title:created.title});return created.id;});},
+    ensureWorkspace(){return exclusive("ワークスペースを準備中",async()=>{if(state.data?.workspaceId)return state.data.workspaceId;const created=await adapter.create(dependencies.title);replaceData({...emptyData(),workspaceId:created.id,title:created.title});return created.id;});},
     saveResultDraft(draft:{statistics?:unknown;figure?:unknown;additional_analyses?:unknown[];figure_proposals?:unknown[]}){return exclusive("統計・図の条件を保存中",async()=>{await checkCurrent();const spec={...currentSpecification(specification.spec?.target??state.activeTarget),...draft};specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;publish({});return specification.spec;});},
     saveBackgrounds(backgrounds:Record<string,Record<string,{polygon:Point[];confirmed:true}>>,confirmed_channel_ids:string[]){return exclusive("背景領域を保存中",async()=>{await checkCurrent();publish({settings:{...state.settings,background:"confirmed_roi"}});specificationDirty=true;specification={...specification,spec:{...(specification.spec??{channel_assignment_version:state.assignments.version,target:state.activeTarget,settings:state.settings,processing:state.processing,measurement:null}),backgrounds,confirmed_channel_ids}};await persistSpecification(state.activeTarget);publish({});});},
     saveSelection(selection:unknown){return exclusive("対象選択を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);specification=await writeSpecification(workspace(),{version:specification.version,spec:{...specification.spec!,selection}});publish({});});},
@@ -1270,7 +1271,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     reportIntake(outcome:IntakeOutcome){publish({intake:outcome});},
     /** Records files the judgement before adding found unreadable, as rows with their reason (stage inspect, W5). */
     async recordRefused(refused:Array<{names:string[];code:string;target:IntakeTarget|null}>):Promise<void>{if(refused.length)await exclusive("取り込みの記録を保存中",async()=>{
-      if(!state.data?.workspaceId){const created=await adapter.create();replaceData({...emptyData(),workspaceId:created.id,title:created.title});}else await checkCurrent();
+      if(!state.data?.workspaceId){const created=await adapter.create(dependencies.title);replaceData({...emptyData(),workspaceId:created.id,title:created.title});}else await checkCurrent();
       await adapter.recordRefusals(workspace(),refused.map(item=>({names:item.names.map(recordedName),state:"rejected",stage:"inspect",code:item.code,...(item.target?{target:item.target}:{})})));
       await refresh(workspace());
     });},
@@ -1368,7 +1369,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * is applied, or applied and tried, only by `applyAnswer`, from the researcher's own action (decision 4). */
     requestProposal(goal:string,selectedFieldId?:string,retryFailed=false,messageId?:string){return ask(async()=>{
       if(!state.data?.fields.length&&!goal.trim())throw new Error("AI への送信には、画像または指示が必要です。");
-      if(!state.data?.workspaceId){const created=await adapter.create();replaceData({...emptyData(),workspaceId:created.id,title:created.title});}
+      if(!state.data?.workspaceId){const created=await adapter.create(dependencies.title);replaceData({...emptyData(),workspaceId:created.id,title:created.title});}
       if(state.data?.fields.length)warmEngine();
       if(detectionStart)await detectionStart;
       await checkCurrent();await persistSpecification(state.activeTarget);
@@ -1393,6 +1394,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     stageOf(field:string):string|undefined{return state.stages[field];},
     /** The fields on screen: a run reads their results first (#317 A2), and their images and regions are read now. */
     showFields(ids:readonly string[]){for(const id of ids)if(!displayed.has(id))unread.delete(`${id}\u0000screen`);displayed=new Set(ids);keepSeen(ids);readShown();},
+    /** Reads again what the fields and cards on screen lack because it did not come: the session was over meanwhile. */
+    readMissed(){unread.clear();readShown();readCards();},
     /** The cards in view in a list of fields: their images are read now. */
     showCards(ids:readonly string[]){for(const id of ids)if(!cards.has(id))unread.delete(`${id}\u0000card`);cards=new Set(ids);keepSeen(ids.filter(id=>!displayed.has(id)));readCards();},
     /** Shows 準備中 on fields whose preview or measurement is about to be requested (#284 W8). */
@@ -1516,8 +1519,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   return runtime;
 }
 
-export function useWorkspaceRuntime(initialWorkspaceId?:string){
-  const [runtime]=useState(()=>createWorkspaceRuntime());
+/** `title`: the name of the analysis, if this workspace is a new one that already has a name. */
+export function useWorkspaceRuntime(initialWorkspaceId?:string,title?:string){
+  const [runtime]=useState(()=>createWorkspaceRuntime({title}));
   const state=useSyncExternalStore(runtime.subscribe,runtime.getSnapshot,runtime.getSnapshot);
   useEffect(()=>()=>runtime.dispose(),[runtime]);
   useEffect(()=>{

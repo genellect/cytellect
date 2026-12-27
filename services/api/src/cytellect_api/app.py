@@ -75,6 +75,7 @@ from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
 from .field_results import register_field_result_routes
 from .figure_render import register_figure_render_routes
+from .imports import register_import_routes
 from .intake import register_intake_routes
 from .job_results import register_job_result_routes
 from .nucleus_tables import register_nucleus_table_routes
@@ -258,7 +259,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return jid
 
     def field_record(fid, who):
-        f = store.one(fields, id=fid)
+        f = store.field(fid)
         if not f:
             raise HTTPException(404, "field_not_found")
         workspace(f["workspace_id"], who)
@@ -1232,6 +1233,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_app_update_routes(api, settings, owner)
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
+    register_import_routes(api, store, settings, owner, workspace, touch)
     register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult)
     if settings.runtime == "cloud":
         from .cloud.app import install

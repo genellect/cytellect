@@ -31,10 +31,12 @@ from cytellect_api.db import (
     direct_jobs_waiting,
     field_snapshot,
     fields,
+    imports,
     jobs,
     meta,
     migrations,
     next_position,
+    replaced_fields,
     revisions,
     schema_head,
     tables,
@@ -46,7 +48,7 @@ from cytellect_api.proposals import _source_stamp
 from cytellect_api.region_enqueue import enqueue_region
 from fastapi.testclient import TestClient
 from older_database import older_database
-from sqlalchemy import Float, Integer, String, func, select, update
+from sqlalchemy import Float, Integer, String, func, inspect, select, update
 from test_api_optional_channels import metadata, tif_bytes
 from test_api_worker import HEADERS, authenticated
 from test_concurrent_actions import IMAGES, upload
@@ -153,7 +155,7 @@ def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
 
 # The migrations as they came into `main`, and from there to the computers of researchers. Only the end of this list changes. A
 # database whose number is behind another one is never asked for that one again: its tables would be missing for good.
-RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018", "0019"]
+RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018", "0019", "0020"]
 
 
 def test_a_new_migration_comes_after_all_that_were_released():
@@ -162,21 +164,23 @@ def test_a_new_migration_comes_after_all_that_were_released():
 
 
 @pytest.mark.sqlite_only
-@pytest.mark.parametrize("own", [[], ["storage JSON"]], ids=["without", "with"])
-def test_the_tables_of_the_imports_get_the_places_of_their_files_once(tmp_path, own):
-    """They come from another migration, before 0018 or after it. Before it, they may have the column already."""
-    path = older_database(tmp_path, "0016")
+@pytest.mark.parametrize("number", ["0016", "0018", "0019"])
+def test_a_data_folder_of_each_released_version_gets_the_tables_of_the_imports(tmp_path, number):
+    """With what was saved in it: its images have no import, and an import can be added to them."""
+    path = older_database(tmp_path, number)
     with contextlib.closing(sqlite3.connect(path)) as older:
-        for table in ("imports", "replaced_fields"):
-            older.execute(f"CREATE TABLE {table} ({', '.join(['id VARCHAR', *own, 'files JSON'])})")
-            older.execute(f"INSERT INTO {table} (id, files) VALUES ('one', '[1]')")
+        older.execute("INSERT INTO workspaces (id, owner, title, created, expires, deleted, bytes) VALUES ('w', 'o', 't', 1, 9e9, 0, 5)")
+        older.execute("INSERT INTO fields (id, workspace_id, metadata, image_info, synthetic, position) VALUES ('f', 'w', '{}', '{}', 0, 0)")
         older.commit()
-    Store(tmp_path)
-    with contextlib.closing(sqlite3.connect(path)) as updated:
-        for table in ("imports", "replaced_fields"):
-            assert updated.execute(f"SELECT id, files, storage FROM {table}").fetchall() == [("one", "[1]", None)]
-            assert sorted(column[1:3] for column in updated.execute(f"PRAGMA table_info({table})")) == [
-                ("files", "JSON"), ("id", "VARCHAR"), ("storage", "JSON")]
+    store = Store(tmp_path)
+    assert [(row["id"], row["position"], row["import_id"], row["made_of"], row["storage"]) for row in store.rows(fields, workspace_id="w")] == [("f", 0, None, None, None)]
+    with store.transaction() as conn:
+        conn.execute(imports.insert().values(id="i", workspace_id="w", client_import_id="c", fingerprint="f", created=1.0, files=[], choices={}, progress={}, found={}, seen={}))
+        conn.execute(replaced_fields.insert().values(**store.one(fields, id="f"), replaced_by="g", replaced_at=2.0, said={}))
+    assert store.one(imports, id="i")["storage"] is None and store.field("f") is not None
+    with store.read() as conn:  # the tables of the database are those that the code knows
+        for table in (fields, replaced_fields, imports, workspaces):
+            assert {column["name"] for column in inspect(conn).get_columns(table.name)} == {column.name for column in table.columns}, table.name
 
 
 def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tmp_path):
@@ -236,13 +240,21 @@ ANY_ORDER = {
     "db.py execute": ["passes on what it was given (_SqliteConnection)"],
     "analysis_spec.py save_spec": ["a set"],
     "channel_assignments.py save_assignments": ["sets"],
-    "db.py claim": ["each is written by itself", "their number"],
+    "db.py _recover_leases": ["each is written by itself"],
+    "db.py claim": ["their number"],
+    "db.py claim_import": ["whether there is one"],
     "db.py direct_jobs_waiting": ["their number"],
     "db.py rows_by_id": ["put in the order they were asked for"],
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
+    "imports.py delete_import": ["whether there is one", "whether there is one"],
+    "imports.py _without_pixels": ["a set", "a set"],
+    "imports.py without_rows": ["a set"],
     "outcomes.py _missing": ["each is written by itself"],
     "region_cohorts.py assemble": ["a set"],
+    "replacement.py _results": ["a set"],
+    "replacement.py _saved": ["the one row that a workspace has in each of these tables"],
+    "replacement.py carry_over": ["a set"],
     "regions.py holds_other_workflow": ["all images of a workspace are of one kind"],
     "workspace_runs.py nuclear_scale_of": ["sets, and the latest time of each"],
     "workspace_runs.py run_view": ["each belongs to its own step"],

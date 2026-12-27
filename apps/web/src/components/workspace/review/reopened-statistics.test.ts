@@ -53,7 +53,8 @@ async function open(change: (items: Item[]) => Item[] = value => value, rest: ob
 const EARLIER = "変更する前の結果です";
 const shown = () => ({figure: host.querySelector("[data-calculate]") ? "none" : "saved", p: host.textContent!.includes("Welch t-test")});
 
-describe("an analysis that is opened again", () => {
+// Each opening waits as long as the view itself does before it calculates: some tests wait for seconds, also on a quiet computer.
+describe("an analysis that is opened again", {timeout: 30_000}, () => {
   // The saved results arrive in the commit of the opening steps, and nothing changes after it that would look for them again.
   it("shows its saved comparison, not a button to calculate it", async () => {
     await open();
