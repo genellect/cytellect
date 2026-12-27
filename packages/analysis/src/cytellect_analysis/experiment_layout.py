@@ -89,8 +89,8 @@ class ExperimentLayout(RegionModel):
     second: FurtherDifference | None = None
     # What n counts.
     unit: Literal["run", "animal"] = "run"
-    units: Annotated[list[ExperimentLabel], Field(max_length=5000)] = Field(default_factory=list)
-    fields: Annotated[dict[Id, ImagePlace], Field(max_length=5000)] = Field(default_factory=dict)
+    units: list[ExperimentLabel] = Field(default_factory=list)
+    fields: dict[Id, ImagePlace] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def consistent(self):

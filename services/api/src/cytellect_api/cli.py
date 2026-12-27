@@ -1,13 +1,30 @@
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from .config import Settings, configure_private_tmp
 from .db import Store
 
 
 def main():
+    try:
+        if os.environ.get("CYTELLECT_RUNTIME") == "cloud":
+            from .cloud.start import prepare
+
+            prepare()
+        return run()
+    except ValueError as error:
+        # The name of a setting that the Web service needs (cloud/start.py, config.check_cloud_settings), and never its value.
+        if not str(error).startswith(("cloud_setting_", "cloud_secrets_")):
+            raise
+        print(error, file=sys.stderr)
+        return 2
+
+
+def run():
     if len(sys.argv) > 1 and sys.argv[1] == "local":
         from .local import main as local_main
 
@@ -59,8 +76,13 @@ def main():
     else:
         import uvicorn
 
+        options: dict[str, Any] = {}
+        if settings.runtime == "cloud":
+            # Cloud Run ends a container 10 seconds after it asked it to stop. After 8 the server drops the asynchronous requests
+            # that are still open. A synchronous one runs in a thread: it goes on until it is done or the container is ended.
+            options = {"log_config": None, "server_header": False, "timeout_graceful_shutdown": 8}
         uvicorn.run(
-            "cytellect_api.app:create_app", factory=True, host=args.host, port=args.port, access_log=False
+            "cytellect_api.app:create_app", factory=True, host=args.host, port=args.port, access_log=False, **options
         )
 
 

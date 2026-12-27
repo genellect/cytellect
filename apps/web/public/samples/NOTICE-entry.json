@@ -1,0 +1,27 @@
+{
+  "scope": "Pictures on the entry screens of the Web service. Nothing is measured from them.",
+  "entries": [
+    {
+      "shows": "The emission of GFP and mCherry on the sign-in screen (apps/web/src/components/workspace/entry/emission.ts)",
+      "source": "https://doi.org/10.5281/zenodo.580169",
+      "source_file": "Goedhart_Mastop_Abs-Em_Spectra-FPs.csv (columns Emission EGFP and Emission mCherry)",
+      "source_sha256": "b9a1f5dda187e2083357b320e54dd3fb8aa31c9de825b201dacda4447a5a9315",
+      "attribution": "Mastop, M.; Bindels, D.S.; Gadella Jr., T.W.J.; Goedhart, J., Absorption and Emission spectra of fluorescent proteins (2017)",
+      "license": "CC-BY-4.0",
+      "processing": "Averaged over 7 nm (EGFP) and 11 nm (mCherry; from 670 nm on up to 43 nm), taken every 4 nm, scaled to the highest value and joined by a smooth line."
+    },
+    {
+      "shows": "The emission of DAPI and Cy5 on the sign-in screen",
+      "source": "Drawn for Cytellect. The peaks are at 461 and 670 nm; the shapes are not measured."
+    },
+    {
+      "file": "example-figure.svg",
+      "sha256": "de1fb7bfee21c287385d52a01e25d58b84a296067c490bb6a1d85af8229a8b4f",
+      "shows": "Nuclei per image in 60 images of cells treated with paclitaxel",
+      "source": "https://doi.org/10.5281/zenodo.11237850",
+      "attribution": "Calistri, N.; Heiser, L., Impact of paclitaxel treatment on the Triple Negative Breast Cancer Cell line HCC1143",
+      "license": "CC-BY-4.0",
+      "processing": "One 640 x 640 px region of each of the 60 wells of plate 230622 (fixtures/public/flow/experiments.json, F18), nuclei counted by Cytellect, and its exported plot-data.csv drawn for this screen."
+    }
+  ]
+}

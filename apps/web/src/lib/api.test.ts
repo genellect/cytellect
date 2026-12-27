@@ -21,6 +21,22 @@ describe("private API transport",()=>{
  });
 });
 
+it("saves a ZIP through the API in every other edition, and tells a refusal as before",async()=>{
+ const clicked:string[]=[],fetch=vi.fn().mockImplementation(async()=>new Response("zip",{status:200}));vi.stubGlobal("fetch",fetch);
+ vi.stubGlobal("document",{createElement:()=>{const anchor={href:"",download:"",click(){clicked.push(`${anchor.href} ${anchor.download}`);}};return anchor;}});
+ vi.stubGlobal("URL",Object.assign(class extends URL{},{createObjectURL:()=>"blob:here",revokeObjectURL:()=>undefined}));
+ for(const mode of ["local",""]){
+  vi.resetModules();vi.stubEnv("NEXT_PUBLIC_CYTELLECT_WEB_MODE",mode);vi.stubEnv("NEXT_PUBLIC_API_ORIGIN","http://localhost:8000");
+  const api=await import("./api");await api.download("/v1/jobs/j/files/analysis.zip","cytellect-regions.zip");
+  expect(fetch.mock.lastCall?.[0]).toBe(`${mode?"":"http://localhost:8000"}/v1/jobs/j/files/analysis.zip`);
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({detail:"export_expired"}),{status:410})));
+  await expect(api.download("/v1/jobs/j/files/analysis.zip","x.zip")).rejects.toMatchObject({code:"artifact_unavailable",status:410});
+  vi.stubGlobal("fetch",fetch);
+ }
+ expect(clicked).toEqual(["blob:here cytellect-regions.zip","blob:here cytellect-regions.zip"]);expect(fetch).toHaveBeenCalledTimes(2);
+ vi.unstubAllEnvs();vi.resetModules();
+});
+
 describe("the Web service build",()=>{
  // Values left in the environment of the build change nothing: the same files serve every address.
  const load=async()=>{
@@ -44,6 +60,29 @@ describe("the Web service build",()=>{
   await api.request("/v1/workspaces");
   await expect(api.request("/v1/workspaces")).rejects.toMatchObject({code:"session_required",status:401});
   expect(fetch).toHaveBeenCalledTimes(2);expect(connection.localConnection()).toBe("connected");
+ });
+ /** What the browser is made to open: the address and the name of each click. */
+ const clicks=()=>{const clicked:{href:string;download:string}[]=[];
+  vi.stubGlobal("document",{createElement:()=>{const anchor={href:"",download:"",click(){clicked.push({href:anchor.href,download:anchor.download});}};return anchor;}});
+  vi.stubGlobal("URL",Object.assign(class extends URL{},{createObjectURL:()=>"blob:here",revokeObjectURL:()=>undefined}));return clicked;};
+ it("opens the address of a ZIP in the storage, and saves every other file through the API",async()=>{
+  const api=await load(),clicked=clicks(),address="https://bucket.storage.example/labs/1/runs/2/0.zip?X-Amz-Signature=3";
+  const fetch=vi.fn().mockImplementation(async(path:string)=>path.endsWith("/link")?new Response(JSON.stringify({url:address,expires:1}),{status:200}):new Response("file",{status:200}));vi.stubGlobal("fetch",fetch);
+  await api.download("/v1/jobs/j/files/publication.zip","Cytellect-publication.zip");
+  expect(clicked).toEqual([{href:address,download:"Cytellect-publication.zip"}]);
+  await api.download("/v1/jobs/j/files/figure.svg","figure.svg");await api.download("/v1/revisions/r/nucleus-table.zip?channel_id=c","table.zip");
+  expect(fetch.mock.calls.map(([path])=>path)).toEqual(["/v1/jobs/j/files/publication.zip/link","/v1/jobs/j/files/figure.svg","/v1/revisions/r/nucleus-table.zip?channel_id=c"]);
+  expect(clicked.slice(1).map(({href})=>href)).toEqual(["blob:here","blob:here"]);
+ });
+ it("says that an export has ended, and that the storage does not answer now",async()=>{
+  const api=await load(),clicked=clicks();
+  for(const [status,code,text] of [[410,"export_expired","もう一度書き出してください"],[503,"busy_try_again","少し待ってから"],[500,"stored_file_damaged","読めませんでした"]] as const)
+   for(const file of ["analysis.zip","methods.md"]){
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({detail:code}),{status})));
+    const error=await api.download(`/v1/jobs/j/files/${file}`,file).catch((value:unknown)=>value);
+    expect(error,file).toMatchObject({code,status});expect(api.errorMessage(error)).toContain(text);
+   }
+  expect(clicked).toEqual([]);
  });
  it("is no installation on a PC, offers neither the demo nor a download, and reads a run once a second",async()=>{
   const api=await load(),site=await import("./site"),release=await import("./release"),adapter=await import("./workspace/api-adapter");

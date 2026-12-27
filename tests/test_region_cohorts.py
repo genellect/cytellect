@@ -9,6 +9,7 @@ from cytellect_api.region_cohorts import channel_meanings, image_identity
 from cytellect_api.storage import read_json
 from cytellect_worker.regions import run_region_analysis
 from fastapi.testclient import TestClient
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field, region_request, tiff_bytes
@@ -47,7 +48,7 @@ def finish_analysis(app, settings):
     return read_json(output / "measurements.json")
 
 
-def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recipes=({}, {})):
+def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recipes=({}, {}), pixels=None):
     client, app, settings = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", json={"title": "cohort"}, headers=HEADERS).json()["id"]
     sources, originals, metadata = [], {}, {}
@@ -60,7 +61,7 @@ def setup_cohort(tmp_path, *, nuclear=False, monkeypatch=None, mode="raw", recip
             upload = client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS,
                 data={"specification": json.dumps({"version": "1.1.0", "channels": [{
                     "channel_id": "ch1", "label": "DAPI", "stain": "DAPI", "identity_source": "filename"}]})},
-                files={"ch0": ("fixture.tif", tiff_bytes(np.arange(144, dtype=np.uint16).reshape(12, 12)), "image/tiff")})
+                files={"ch0": ("fixture.tif", tiff_bytes(np.arange(144, dtype=np.uint16).reshape(12, 12) if pixels is None else pixels), "image/tiff")})
             assert upload.status_code == 201, upload.text
             fid = upload.json()["id"]
             request = {"field_ids": [fid], "recipe": {"version": "1.2.0", "region_set_id": "nuclei", "label": "Nuclei",
@@ -235,7 +236,7 @@ def test_cohort_bundle_replays_pinned_masks_and_preserves_sources_without_redete
     def forbid_detection(*args, **kwargs):
         raise AssertionError("cohort replay must use canonical masks")
     monkeypatch.setattr("cytellect_worker.regions.detect_nuclei", forbid_detection)
-    bundle = output / "bundle"
+    bundle = unpacked(output)
     result = replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")
     assert result["matched_saved_measurements"]
     assert read_json(tmp_path / "replay" / "measurements.json")["field_tables"] == report["field_tables"]

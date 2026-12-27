@@ -331,8 +331,30 @@ def inventory_digest(inventory: dict) -> str:
 
 # --- wheels ---------------------------------------------------------------------------------
 
+def is_license_file(name: str) -> bool:
+    return bool(LICENSE_FILE.match(PurePosixPath(name).name)) or "/licenses/" in name
+
+
+def package_licenses(metadata, license_files: Iterable[bytes]) -> list[str]:
+    """Declared license of one Python package plus the SPDX License: lines of its vendored libraries."""
+    statements = []
+    expression = str(metadata.get("License-Expression") or "").strip()
+    if expression:
+        statements.append(expression)
+    else:
+        classifiers = [str(value).split("::")[-1].strip() for value in metadata.get_all("Classifier", [])
+                       if str(value).startswith("License ::") and "OSI Approved" != str(value).split("::")[-1].strip()]
+        legacy = str(metadata.get("License") or "").strip().splitlines()
+        statements += classifiers or legacy[:1]
+    for data in license_files:
+        for line in data.decode("utf-8", "replace").splitlines():
+            match = re.match(r"^License:\s*(\S.*)$", line)
+            if match:
+                statements.append(match.group(1).strip())
+    return statements
+
+
 def wheel_licenses(path: Path) -> list[str]:
-    """Declared license of one wheel plus the SPDX License: lines of its vendored libraries."""
     import email.parser
 
     with zipfile.ZipFile(path) as wheel:
@@ -341,23 +363,7 @@ def wheel_licenses(path: Path) -> list[str]:
         if len(info) != 1:
             raise SourceError("wheel_metadata_missing:" + path.name)
         metadata = email.parser.BytesParser().parsebytes(wheel.read(info[0] + "/METADATA"))
-        statements = []
-        expression = str(metadata.get("License-Expression") or "").strip()
-        if expression:
-            statements.append(expression)
-        else:
-            classifiers = [str(value).split("::")[-1].strip() for value in metadata.get_all("Classifier", [])
-                           if str(value).startswith("License ::") and "OSI Approved" != str(value).split("::")[-1].strip()]
-            legacy = str(metadata.get("License") or "").strip().splitlines()
-            statements += classifiers or legacy[:1]
-        for name in names:
-            if name.endswith("/") or not (LICENSE_FILE.match(PurePosixPath(name).name) or "/licenses/" in name):
-                continue
-            for line in wheel.read(name).decode("utf-8", "replace").splitlines():
-                match = re.match(r"^License:\s*(\S.*)$", line)
-                if match:
-                    statements.append(match.group(1).strip())
-    return statements
+        return package_licenses(metadata, (wheel.read(name) for name in names if not name.endswith("/") and is_license_file(name)))
 
 
 def sdists(uv_lock: str) -> dict[tuple[str, str], dict]:

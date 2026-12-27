@@ -7,6 +7,8 @@ import math
 import re
 import shutil
 import zipfile
+from collections import Counter
+from contextlib import suppress
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +25,7 @@ from .masks import polygon_mask, validate_label_array
 from .nuclear_detection import (
     ENLARGED_DIAMETER_PX,
     LARGEST_ENLARGEMENT,
+    OUTSIZED,
     PROTOCOL_1_2,
     SMALL_DIAMETER_PX,
     WINDOW_PX,
@@ -31,6 +34,7 @@ from .nuclear_detection import (
 from .nuclear_detection import PROTOCOL as SIZED_PROTOCOL
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
+from .older_results import EARLIER, as_before
 from .plan_adoption import planning_methods, validate_revision_plan
 from .region_contracts import (
     AdoptedNuclearRecipe,
@@ -43,14 +47,15 @@ from .region_contracts import (
     RegionSignalRecipe,
     ScaledNuclearRecipe,
     SizedNuclearRecipe,
-    region_report_from_json,
     scientific_specification,
-    validate_region_report_policy,
 )
 from .region_measurement_v2 import measure_regions_versioned
 from .region_policy import finds_background, has_rings
-from .regions import _array_hash
+from .regions import SATURATION_RULE, SaturationRecord, _array_hash
 from .roi import write_rois
+from .saturation import Limit, saturated_pixels, saved_limits
+from .saved_report import check_report, json_pieces, read_report
+from .steps import copy_stream
 
 FORMAT = "cytellect-region-reproducibility/1"
 METHODS_VERSION = "1.1.0"
@@ -69,8 +74,9 @@ def bundle_format(policy):
 
 def _json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8")
+    with path.open("w", encoding="utf-8") as stream:
+        stream.writelines(json_pieces(value))
+        stream.write("\n")
 
 
 def _safe_path(root: Path, relative: str) -> Path:
@@ -190,42 +196,106 @@ def _cellpose_initial(detector, *, nucleolar=False) -> str:
             + json.dumps(detector.model_dump(mode="json"), sort_keys=True) + ".")
 
 
+SCALE_RECIPES = {"nuclear-size/1.0.0": "1.7.0", "nuclear-size/1.1.0": "1.7.0", PROTOCOL_1_2: "1.9.0", SIZED_PROTOCOL: "1.9.0"}
+SIZE_ORIGINS = {"given": "given", "components": "estimated from the connected foreground",
+                "parts": "estimated from the separated parts"}
+COPY_REASONS = {"finest": "on the finest copy", "coarser": "on a three times coarser copy", "windows": "at the scale of the windows"}
+KEPT_REASONS = {"only_detection": "the only detection", "explains_most": "it explains most",
+                "explains_as_much": "it explains about as much as the best one, with fewer or better resolved nuclei",
+                "nearest_to_the_given": "its nuclei are nearest to the given diameter"}
+
+
 def _sized_methods(protocol):
-    smaller = "small images are not enlarged" if protocol == PROTOCOL_1_2 else (
-        f"nuclei narrower than {SMALL_DIAMETER_PX} px in the finest copy that one run of the detector takes were also looked "
-        f"for in a copy in which they are about {ENLARGED_DIAMETER_PX} px wide, enlarged {LARGEST_ENLARGEMENT} times at most")
-    windows = "" if protocol == PROTOCOL_1_2 else (
-        f" A field with a side of more than 4096 px was searched in this way in up to {WINDOWS} windows of {WINDOW_PX} px, "
-        "those with the strongest contrast between neighbouring pixels; the whole field was then detected once, at the "
-        "scale of the window whose nuclei had the middle size.")
-    return (f"Detection scale: {protocol}. Per field, the typical nucleus diameter was estimated from the nuclear channel "
-            "(block mean to a <=1024 px grid; foreground above the Otsu threshold after subtraction of a grey opening and "
-            "brighter than its surroundings; touching nuclei separated by a watershed on the distance map; area-weighted "
-            "median size) or given, and the detection copy was reduced so that this diameter is about "
-            f"{TARGET_DIAMETER_PX} px; {smaller}. The nuclei found were checked by the share of the "
-            "image's structure that they explain, by their size and by their width relative to the field. Where they did "
-            "not pass, detection was repeated on the finest copy and on a three times coarser one (three detections at "
-            f"most{'' if protocol == PROTOCOL_1_2 else ', besides that of an enlarged copy'}), and the detection that "
-            f"explained the image best was kept.{windows} StarDist segments nuclei of the size range "
-            "of its training data (Schmidt et al. 2018). Label edges are coarser by the reduction factor and can be "
-            "corrected; measurements retain original pixels.")
+    small, most, windows, wide, beside = "small images are not enlarged", "three detections at most", "", "", ""
+    if protocol != PROTOCOL_1_2:
+        small = (f"nuclei narrower than {SMALL_DIAMETER_PX} px in the finest copy that one run of the detector takes were also "
+                 f"looked for in a copy in which they are about {ENLARGED_DIAMETER_PX} px wide, enlarged {LARGEST_ENLARGEMENT} "
+                 "times at most")
+        most += ", besides that of an enlarged copy"
+        wide = (f" Objects more than {OUTSIZED:g} times wider than the median of their detection (bands of tissue, folds) counted "
+                "neither in the typical diameter, which is then that median, nor in the share.")
+        beside = ", covered at least half of the nuclei of that best one"
+        windows = (f" A field with a side of more than 4096 px was searched in this way in up to {WINDOWS} windows of "
+                   f"{WINDOW_PX} px, those with the strongest contrast between neighbouring pixels; the whole field was then "
+                   "detected once, at the scale of the window whose nuclei had the middle size.")
+    return (f"Detection scale: {protocol}. The typical nucleus diameter of a field was given, or estimated from the nuclear "
+            "channel in two ways. Connected foreground, the estimate of nuclear-size/1.1.0: block mean to a <=512 px grid, "
+            "Gaussian sigma 2 grid px, subtraction of the large-scale background by a grey opening with a square of a "
+            "quarter of the grid's long side, Otsu threshold, hole filling, area-weighted median component. Separated "
+            "parts: <=1024 px grid, Gaussian sigma 1 grid px, the same subtraction and threshold, only pixels brighter than "
+            "the mean of the window of a tenth of the long side around them, hole filling, touching parts divided by a "
+            "watershed on the smoothed distance map, area-weighted median part. Where the two differed by a factor of no "
+            "more than 1.6, the first was used; otherwise nuclei were detected at both sizes. The detection copy was reduced "
+            f"so that the diameter is about {TARGET_DIAMETER_PX} px; {small}. The nuclei found were "
+            "judged by the share of the image's structure that they explain, on the <=1024 px grid: 1 minus the squared "
+            "differences from a model (the mean brightness of every nucleus, and between them a background smoothed with a "
+            "Gaussian of twice their typical diameter) divided by the squared differences from that background without "
+            "nuclei. Brightness beyond 1.5 times that of the usual nucleus above the background did not count, so that a few "
+            f"bright spots do not decide.{wide} Where the nuclei explained less than 0.65, were typically wider than a quarter of "
+            "the field's long side, or were narrower than 0.6 of the diameter looked for, detection was repeated on the "
+            f"finest copy or on one three times coarser, {most}. The one that explained most was kept, each "
+            "judged against the backgrounds that belong to all of them (root mean square of the unexplained parts); of those "
+            f"that explained at least 0.9 as much as the best{beside} and had no more than 1.5 times the fewest nuclei, the one with "
+            f"nuclei nearest to {TARGET_DIAMETER_PX} px on its copy. With a given diameter, the detection whose nuclei are "
+            "nearest to it was kept. Nuclei that explained no more than an uneven background would, and less than half on "
+            f"their own terms, were discarded.{windows} StarDist segments nuclei of "
+            "the size range of its training data (Schmidt et al. 2018). Label edges are coarser by the reduction factor and "
+            "can be corrected; measurements retain original pixels.")
+
+
+def _mixed_ways(scales):
+    """A set whose nuclei were sized in different ways: which way every field has."""
+    fields_of: dict[str, list[str]] = {}
+    for fid, scale in sorted(scales.items()):
+        fields_of.setdefault(scale.get("protocol") or "not recorded", []).append(fid)
+    return ("The nuclei of this set were sized in different ways: "
+            + "; ".join(f"{way}{f' (nuclear recipe {SCALE_RECIPES[way]})' if way in SCALE_RECIPES else ''}: "
+                        f"field{'s' if len(fids) > 1 else ''} {', '.join(fids)}" for way, fids in sorted(fields_of.items()))
+            + ". The number and the area of the nuclei found can differ between these ways, and with them the values of "
+            "groups that hold different shares of each.")
 
 
 def _sized_field(fid, scale):
+    """What was done for one field to find the size of its nuclei: every estimate, every detection, and why one was kept."""
+    begin = f"Field {fid} detection scale {scale['protocol']}: "
+    if "looks" not in scale:  # nuclear-size/1.0.0 and 1.1.0: one estimate, one detection
+        side = scale.get("detection_max_side_px")
+        copy = "detection on the image as it is" if side is None else f"long side of the detection copy at most {side} px"
+        if scale.get("diameter_px") is None:
+            return begin + f"no nucleus diameter could be estimated ({scale.get('missing_reason') or 'not recorded'}); {copy}."
+        return begin + f"nucleus diameter used {scale['diameter_px']:.1f} px (estimated from the connected foreground); {copy}."
     looks, kept = scale["looks"], scale["looks"][scale["kept"]]
+    if "windows" in scale:  # A field beyond one run: each window was searched like a field, and says so in its provenance.
+        nuclei = f"{kept['nuclei']} nuclei" if kept["nuclei"] != 1 else "1 nucleus"
+        size = "no nuclei found in them" if kept["looked_for_diameter_px"] is None else f"nucleus diameter {kept['looked_for_diameter_px']:.1f} px"
+        return (begin + f"{size}, looked for in {len(scale['windows'])} window{'' if len(scale['windows']) == 1 else 's'} "
+                f"({sum(len(window['looks']) for window in scale['windows'])} detections); the whole field was detected once, on a "
+                f"copy with a long side of {kept['detection_long_side_px']} px: {nuclei}.")
     if scale.get("diameter_px") is None:
         size = "no nuclei found"
     else:
-        origin = ("typical size of the nuclei found" if kept["looked_for_diameter_px"] is None
-                  else "given" if scale["diameter_source"] == "given" else "estimated from the image")
+        origin = SIZE_ORIGINS.get(kept.get("reason"), "typical size of the nuclei found")
         size = f"nucleus diameter used {scale['diameter_px']:.1f} px ({origin})"
-    if "windows" in scale:
-        return (f"Field {fid} detection scale {scale['protocol']}: {size}, looked for in {len(scale['windows'])} windows "
-                f"({sum(len(window['looks']) for window in scale['windows'])} detections); long side of the detection copy "
-                f"of the whole field {kept['detection_long_side_px']} px.")
-    return (f"Field {fid} detection scale {scale['protocol']}: {size}; long side of the detection copy "
-            f"{kept['detection_long_side_px']} px; {len(looks)} detection{'s' if len(looks) > 1 else ''}, "
-            f"number {scale['kept'] + 1} kept.")
+    estimates = ", ".join(f"{name} {scale[key]:.1f} px" if scale.get(key) else f"{name} none" for key, name in
+                          (("component_diameter_px", "connected foreground"), ("separated_diameter_px", "separated parts"))
+                          if key in scale)
+    given = f"Given diameter: {scale['diameters_px'][0]:.1f} px" if scale["diameter_source"] == "given" else None
+    lines = [begin + size, *filter(None, [given or estimates and f"Estimates: {estimates}"])]
+    for number, look in enumerate(looks, start=1):
+        wanted = (f"for {look['looked_for_diameter_px']:.1f} px" if look["looked_for_diameter_px"] is not None
+                  else COPY_REASONS.get(look.get("reason"), "at another size"))
+        apart = f", {look['outsized']} of them too wide for nuclei" if look.get("outsized") else ""
+        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}{apart}, typical diameter {look['typical_diameter_px']:.1f} px"
+                 + (f", explaining {look['explained_share']:.2f}" if look["explained_share"] is not None else "")
+                 if look["nuclei"] else "no objects")
+        lines.append(f"Detection {number} {wanted}, copy with a long side of {look['detection_long_side_px']} px: {found}")
+    because = scale.get("kept_because")
+    if because == "nothing_explained":
+        lines.append("What was found explains no more than an uneven background and was discarded"
+                     if any(look["nuclei"] for look in looks) else "No nuclei is the result")
+    else:
+        lines.append(f"Detection {scale['kept'] + 1} was kept" + (f": {KEPT_REASONS[because]}" if because in KEPT_REASONS else ""))
+    return ". ".join(lines) + "."
 
 
 def _tiles_field(fid, engine):
@@ -253,7 +323,8 @@ def _copies_field(fid, copies):
         + (f"; {record['pixels_without_a_number']} pixels without a number as step 0" if record["pixels_without_a_number"] else "")
         + (f"; {record['values_below_the_line'] + record['values_above_the_line']} values beyond the ends cut to them"
            if record["values_below_the_line"] + record["values_above_the_line"] else "")
-        + "). The measurement used the original values." for cid, record in sorted(copies.items()))
+        + "). The measurement used the original values." for cid, record in sorted(copies.items())
+    ) + " Thresholds and other brightnesses in the settings and records of the detector are values of the image, not steps."
 
 
 def _values_line(report):
@@ -271,9 +342,30 @@ def _values_line(report):
                "region (missing_pixels)." if missing else ""))
 
 
+def _saturation_lines(report):
+    """Which pixels count as saturated, for the channels where they are not simply those at the end of 8 or 16 bits."""
+    found = Counter((entry["channel"]["channel_id"], record["limit"], record["found_by"], record.get("of_added_planes", False),
+                     record.get("elsewhere_unknown", False))
+                    for table in report["field_tables"].values() for entry in table["channel_provenance"]
+                    if (record := entry.get("saturation")))
+    words = {"type": "the end of the type of the file", "recorded_bits": "the end of the bits that the file records",
+             "values": "a limit that shows in the values: far more pixels hold it than the values just below it"}
+    said = [f"channel {cid} of {count} field{'' if count == 1 else 's'}: "
+            + ("unknown, because the values were calculated after the image was taken and show no limit" if limit is None else
+               f"{limit:.10g}, {words[found_by]}" + (", in any of the planes that were added along Z" if added else "")
+               + (" (unknown for regions without such a pixel, because the values were calculated after the image was taken)" if hidden else ""))
+            for (cid, limit, found_by, added, hidden), count in sorted(found.items(), key=str)]
+    return [f"The storage-limit fraction counts the pixels at the largest value that the image can hold (rule {SATURATION_RULE}). "
+            "Where that is not the end of an 8 or 16-bit file: " + "; ".join(said) + "."] if said else []
+
+
 def region_methods(config, report, provenance):
+    check_report(report, config)
+    return _region_methods(config, report, provenance)
+
+
+def _region_methods(config, report, provenance):
     request = _request(config)
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
     area_only = request.measurement is not None and request.measurement.mode == "area_only"
     raw_only = request.measurement is not None and request.measurement.mode == "raw_intensity"
     nuclear = isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe))
@@ -309,7 +401,8 @@ def region_methods(config, report, provenance):
               "Negative corrected intensities remain signed; integrated intensity is not concentration."),
              ("Physical area requires confirmed X and Y pixel sizes; otherwise only pixel area is available." if area_only else
               "Physical area requires confirmed X and Y pixel sizes; otherwise only pixel area is available. "
-              "Storage-limit and confirmed acquisition-saturation fractions are distinct; unknown limits remain missing."), ""]
+              "Storage-limit and confirmed acquisition-saturation fractions are distinct; unknown limits remain missing."),
+             *_saturation_lines(report), ""]
     if raw_only:
         lines[4] = f"Methods template {'1.6.0' if has_rings(request.measurement, request.recipe.region_set_id) else '1.5.0' if finds_background(request.measurement) else '1.3.0'}; region measurement protocol 3.0.0."
         lines = [line for line in lines if not line.startswith("For each channel, a user-confirmed ROI")]
@@ -339,10 +432,18 @@ def region_methods(config, report, provenance):
     if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         lines = [line.replace("a confirmed nuclear-stain channel", "the adopted nuclear-role channel") for line in lines]
         lines.append(f"Nuclear role evidence: {request.recipe.nuclear_role_source}; adoption does not certify segmentation quality.")
+    # How the size of the detection copy was chosen. Every field says so itself: a set can hold fields that were sized
+    # in different ways, each of which belongs to a version of the recipe.
+    scales = {fid: (provenance.get("fields", {}).get(fid, {}).get("detector") or {}).get("detection_scale") or {}
+              for fid in request.field_ids}
+    protocols = {scale["protocol"] for scale in scales.values() if scale.get("protocol")}
+    if not protocols and isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
+        protocols = {request.recipe.detection_scale}
     if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         detector = request.recipe.detector
+        versions = " and ".join(sorted({SCALE_RECIPES.get(protocol, request.recipe.version) for protocol in protocols})) or request.recipe.version
         lines.extend([
-            (f"Nuclear recipe {request.recipe.version}; defining channel {request.recipe.defining_channel_id}."
+            (f"Nuclear recipe {versions}; defining channel {request.recipe.defining_channel_id}."
              if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)) else
              f"Nuclear recipe {request.recipe.version}; confirmed defining channel {request.recipe.defining_channel_id}."),
             f"Detection normalization percentiles {detector.percentile_low:g}–{detector.percentile_high:g}; "
@@ -354,12 +455,8 @@ def region_methods(config, report, provenance):
         lines.append(f"Requested detection maximum side: {request.recipe.detection_max_side_px} px; "
                      "no upscaling. Runtime capacity can reduce detection further. "
                      "The actual transform is recorded per field; measurements retain original pixels.")
-    # Fields of one cohort can differ in how the size of their detection copy was chosen; each says so itself.
-    scales = {fid: (provenance.get("fields", {}).get(fid, {}).get("detector") or {}).get("detection_scale") or {}
-              for fid in request.field_ids}
-    protocols = {scale["protocol"] for scale in scales.values() if scale.get("protocol")}
-    if not protocols and isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
-        protocols = {request.recipe.detection_scale}
+    if len(protocols) > 1:
+        lines.append(_mixed_ways(scales))
     for protocol in sorted(protocols):
         if protocol in (PROTOCOL_1_2, SIZED_PROTOCOL):
             lines.append(_sized_methods(protocol))
@@ -409,7 +506,7 @@ def region_methods(config, report, provenance):
                     "Reduced detection resolution may change segmentation and requires inspection.")
             if engine.get("nuclear_detector_protocol_version") == "1.3.0":
                 lines.append(_tiles_field(fid, engine))
-            if scales[fid].get("looks"):
+            if scales[fid]:
                 lines.append(_sized_field(fid, scales[fid]))
             lines.append(f"Field {fid} detector origin: revision {event.get('origin_revision_id')}; "
                          f"executed in this attempt: {event.get('executed_this_attempt')}; "
@@ -451,19 +548,23 @@ def _intensity_source(info):
 
 def _long_rows(report, config):
     exclusions = {(item["field_id"], item.get("region_id")): item["reason"] for item in report["exclusions"]}
-    rows = []
-    for fid, table in sorted(report["field_tables"].items()):
+    for fid in sorted(report["field_tables"]):
+        table = report["field_tables"][fid]
         channels = {item["channel"]["channel_id"]: item["channel"] for item in table["channel_provenance"]}
         metadata = config["field_snapshot"][fid]["metadata"]
         for row in table["rows"]:
             channel = channels[row["channel_id"]]
             reason = exclusions.get((fid, None)) or exclusions.get((fid, row["region_id"]))
-            rows.append({**row, "region_label": table["region_set"]["label"],
-                         "channel_label": channel["label"], "stain": channel["stain"],
-                         "input_mode": config["field_snapshot"][fid]["image_info"].get("input_mode", "native"),
-                         "intensity_source": _intensity_source(config["field_snapshot"][fid]["image_info"]),
-                         **metadata, "excluded": bool(reason), "exclusion_reason": reason})
-    return rows
+            yield {**row, "region_label": table["region_set"]["label"],
+                   "channel_label": channel["label"], "stain": channel["stain"],
+                   "input_mode": config["field_snapshot"][fid]["image_info"].get("input_mode", "native"),
+                   "intensity_source": _intensity_source(config["field_snapshot"][fid]["image_info"]),
+                   **metadata, "excluded": bool(reason), "exclusion_reason": reason}
+
+
+def _write_long_rows(path: Path, report, config) -> None:
+    columns = dict.fromkeys(key for row in _long_rows(report, config) for key in row)
+    write_csv(path, _long_rows(report, config), columns=list(columns))
 
 
 def uses_compartment_summary(spec):
@@ -506,6 +607,22 @@ def _descriptive_shapes(result, dependencies, config):
 
 
 def _recompute_statistics(report, config, result, dependencies=None, provenance=None, features=None):
+    """A saved result, calculated again: by the rules of today, or by those of its time if it was saved before (older_results.py)."""
+    calculated = _calculate_statistics(report, config, result, dependencies, provenance, features)
+    if not _matches(result, calculated):
+        for said in EARLIER:
+            with as_before(said):
+                older = _calculate_statistics(report, config, result, dependencies, provenance, features)
+            if _matches(result, older):
+                return older
+    return calculated
+
+
+def _matches(saved, calculated) -> bool:
+    return all(saved.get(key) == value for key, value in calculated.items())
+
+
+def _calculate_statistics(report, config, result, dependencies, provenance, features):
     from .descriptive import describe_regions
     from .descriptive_contracts import parse_descriptive_request
     from .region_export_dependencies import inputs
@@ -571,6 +688,12 @@ def _recompute_statistics(report, config, result, dependencies=None, provenance=
         if provenance is None:
             raise ValueError("region_export_statistics_source_mismatch")
         with_mask_corrections(calculated, report, provenance)
+    if result.get("record") is not None:
+        from .experiment_comparison_result import with_record
+
+        if provenance is None:
+            raise ValueError("region_export_statistics_source_mismatch")
+        with_record(calculated, report, config, provenance, result["record"])
     if set(result) - (set(calculated) | {"figure"}):
         raise ValueError("region_export_statistics_unrecognized_fields")
     return calculated
@@ -594,17 +717,20 @@ def _render_statistics(calculated, folder, *, methods_template=None, saved_figur
 
 def build_region_bundle(destination: Path, *, report, config, provenance, mask_files,
                         raw_files=(), statistics_results=(), statistics_roots=(), include_raw=False,
-                        omitted_statistics=(), dependencies=None, features=None):
+                        omitted_statistics=(), dependencies=None, features=None, outline_files=None):
     """Bundle owned server paths only; public URL/access checks belong to the API. ``features`` carries the
-    nuclear-features/1.0.0 values of nuclear shape or signal results (worker ``load_nuclear_features``)."""
+    nuclear-features/1.0.0 values of nuclear shape or signal results (worker ``load_nuclear_features``). ``outline_files``: field ->
+    channel -> the plane with the largest values along Z, for channels that are sums; it shows their saturated pixels.
+
+    ``statistics_results`` are taken one at a time, and may be read as they are asked for: each names every region of the
+    experiment, and the memory of a job has no room for those of several measures of a thousand images together."""
     request = _request(config)
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
+    check_report(report, config)
     if report.get("analysis_kind") != "region-2d" or report.get("recipe") != request.recipe.model_dump(mode="json"):
         raise ValueError("region_bundle_report_mismatch")
     mask_files = dict(mask_files)
     if set(mask_files) != set(report["field_masks"]):
         raise ValueError("region_bundle_masks_incomplete")
-    statistics_results = list(statistics_results)
     statistics_roots = dict(statistics_roots)
     dependencies = dependencies or {}
     for fid, entry in dependencies.items():
@@ -621,15 +747,100 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
                 bg = channel["background"]
                 if bg["additional_exclusion"] != (extra is not None) or bg["exclusion_mask_sha256"] != excluded:
                     raise ValueError("region_bundle_background_exclusion_mismatch")
-    descriptions = []
-    for result in statistics_results:
-        calculated = _recompute_statistics(report, config, result, dependencies, provenance, features)
-        if any(result.get(key) != value for key, value in calculated.items()):
-            raise ValueError("region_export_statistics_source_mismatch")
-        descriptions.append(calculated)
+    created = not destination.exists()
     destination.mkdir(parents=True, exist_ok=True)
-    content = destination / "bundle"
-    content.mkdir(exist_ok=False)
+    archive_path = destination / "analysis.zip"
+    try:
+        with _Bundle(archive_path, destination / "bundle") as bundle:
+            _fill_bundle(bundle, destination, report=report, config=config, provenance=provenance, request=request,
+                         mask_files=mask_files, raw_files=raw_files, statistics_results=statistics_results,
+                         statistics_roots=statistics_roots, include_raw=include_raw, omitted_statistics=omitted_statistics,
+                         dependencies=dependencies, features=features, outline_files=outline_files or {})
+    except BaseException:
+        # A refused export leaves nothing that could be taken for one, unless another program holds it.
+        for path in (archive_path, destination / "methods.md"):
+            with suppress(OSError):
+                path.unlink()
+        if created:
+            with suppress(OSError):
+                destination.rmdir()
+        raise
+    return archive_path
+
+
+class _Bundle:
+    """The ZIP of an export, written while its files are made. They are made below `content` and leave it with `pack`, so
+    that the outlines of a thousand fields are never on the disk a second time beside the archive."""
+
+    def __init__(self, archive_path: Path, content: Path):
+        self.archive_path, self.content = archive_path, content
+        self.hashes: dict[str, str] = {}
+
+    def __enter__(self):
+        self.content.mkdir(exist_ok=False)
+        self.archive = zipfile.ZipFile(self.archive_path, "w", compression=zipfile.ZIP_DEFLATED)
+        return self
+
+    def __exit__(self, *failure):
+        try:
+            # Listed by name, whatever order they were made in.
+            self.archive.infolist().sort(key=lambda entry: entry.filename.split("/"))
+            self.archive.close()
+        finally:
+            shutil.rmtree(self.content, ignore_errors=True)
+
+    def add(self, name: str, source: Path, digest: str | None = None) -> None:
+        """A file that stays where it is. `digest`: its SHA-256, when the caller has just checked it."""
+        entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        entry.compress_type = zipfile.ZIP_DEFLATED
+        entry.external_attr = 0o600 << 16
+        self.hashes[name] = digest or sha256(source)
+        with source.open("rb") as stream, self.archive.open(entry, "w", force_zip64=source.stat().st_size > ZIP_WITHOUT_LARGE_FILES) as target:
+            copy_stream(stream, target)
+
+    def pack(self) -> None:
+        """Moves the files made so far into the archive. One that another program holds (Windows; `held_files`) is in it all
+        the same, and is deleted by a later call or at the end."""
+        for path in sorted(path for path in self.content.rglob("*") if path.is_file()):
+            name = path.relative_to(self.content).as_posix()
+            if name not in self.hashes:
+                self.add(name, path)
+            with suppress(PermissionError):
+                path.unlink()
+        for folder in self.content.iterdir():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _add_statistics(bundle: _Bundle, *, report, config, provenance, statistics_results, statistics_roots, dependencies, features):
+    """Each saved result, calculated again from the measurements and drawn; one that differs refuses the export."""
+    content = bundle.content
+    results, index = iter(statistics_results), 0
+    while (result := next(results, None)) is not None:
+        calculated = _recompute_statistics(report, config, result, dependencies, provenance, features)
+        if not _matches(result, calculated):
+            raise ValueError("region_export_statistics_source_mismatch")
+        folder = content / "statistics" / str(index)
+        if calculated["analysis_kind"] == "descriptive" and "figure_policy" in calculated["spec"]:
+            from .descriptive_output import copy_descriptive_output
+
+            if index not in statistics_roots:
+                raise ValueError("descriptive_output_source_required")
+            figure = copy_descriptive_output(result, Path(statistics_roots[index]), folder)
+        else:
+            template, saved_figure = _statistics_methods_template(result), result.get("figure")
+            del result  # Its regions are the calculated ones, which are drawn next.
+            figure = _render_statistics(calculated, folder, methods_template=template, saved_figure=saved_figure)
+        _json(folder / "result.json", {**calculated, "figure": figure})
+        bundle.pack()
+        index += 1
+
+
+def _fill_bundle(bundle: _Bundle, destination: Path, *, report, config, provenance, request, mask_files, raw_files,
+                 statistics_results, statistics_roots, include_raw, omitted_statistics, dependencies, features, outline_files):
+    content = bundle.content
+    # First: what refuses the export is found before anything else is made.
+    _add_statistics(bundle, report=report, config=config, provenance=provenance, statistics_results=statistics_results,
+                    statistics_roots=statistics_roots, dependencies=dependencies, features=features)
     _json(content / "measurements.json", report)
     _json(content / "revision.json", {"id": report["revision_id"], "config": config})
     _json(content / "provenance.json", provenance)
@@ -642,7 +853,8 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             for kind in ("nuclear", "nucleolar"):
                 if kind in entry:
                     save_plane(folder / f"{kind}.npy", entry[kind + "_labels"], np.uint32)
-    write_csv(content / "regions.csv", _long_rows(report, config))
+            bundle.pack()
+    _write_long_rows(content / "regions.csv", report, config)
     write_csv(content / "field-outcomes.csv", [{"field_id": fid, "outcome": status}
                                                 for fid, status in report["field_outcomes"].items()])
     for fid, source in sorted(mask_files.items()):
@@ -656,15 +868,18 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
             raise ValueError("region_bundle_mask_pixels_mismatch")
         folder = _safe_path(content, f"masks/{fid}")
         folder.mkdir(parents=True)
-        shutil.copyfile(source, folder / "labels.npy")
+        bundle.add(f"masks/{fid}/labels.npy", source, record["file"]["sha256"])
         _write_label_tiff(folder / "labels.tif", labels)
         write_rois(labels, folder / "regions-rois.zip")
+        for cid, where in _saturated_planes(fid, report, config, dependencies, outline_files).items():
+            np.save(_safe_path(folder, f"saturated-{cid}.npy"), where, allow_pickle=False)
         # Failed fields may have invalid background geometry; its original input
         # is retained in config, without falsely exporting a confirmed raster.
         if fid in report["field_tables"] and request.measurement is None:
             for cid, background in request.backgrounds[fid].items():
                 mask = polygon_mask(labels.shape, background.polygon)
                 np.save(_safe_path(folder, f"background-{cid}.npy"), mask, allow_pickle=False)
+        bundle.pack()
     raw_manifest = []
     if include_raw:
         raw_files = list(raw_files)
@@ -673,29 +888,16 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         if len(raw_files) != len(expected) or {name for name, _ in raw_files} != set(expected):
             raise ValueError("region_raw_inputs_incomplete")
         for name, source in raw_files:
-            target = _safe_path(content, f"raw/{name}")
+            _safe_path(content, f"raw/{name}")
             source = Path(source)
             if source.stat().st_size != expected[name]["bytes"] or sha256(source) != expected[name]["sha256"]:
                 raise ValueError("region_raw_input_mismatch")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+            bundle.add(f"raw/{name}", source, expected[name]["sha256"])
             raw_manifest.append({"path": f"raw/{name}", "sha256": expected[name]["sha256"]})
-    for index, calculated in enumerate(descriptions):
-        folder = content / "statistics" / str(index)
-        if calculated["analysis_kind"] == "descriptive" and "figure_policy" in calculated["spec"]:
-            from .descriptive_output import copy_descriptive_output
-
-            if index not in statistics_roots:
-                raise ValueError("descriptive_output_source_required")
-            figure = copy_descriptive_output(statistics_results[index], Path(statistics_roots[index]), folder)
-        else:
-            figure = _render_statistics(calculated, folder, methods_template=_statistics_methods_template(statistics_results[index]),
-                                        saved_figure=statistics_results[index].get("figure"))
-        _json(folder / "result.json", {**calculated, "figure": figure})
     if omitted_statistics:
         # Recorded, not silently dropped: these saved results cannot be replayed from this bundle.
         _json(content / "statistics-omitted.json", list(omitted_statistics))
-    methods = region_methods(config, report, provenance)
+    methods = _region_methods(config, report, provenance)
     (content / "methods.md").write_text(methods, encoding="utf-8")
     (destination / "methods.md").write_text(methods, encoding="utf-8")
     (content / "replay.py").write_text(
@@ -712,23 +914,34 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
         "from the recorded selector, design and source metadata. A zero exit status confirms regenerated "
         "measurements and statistical values equal the saved values. "
         "It does not confirm biological annotation correctness. Keep input and output directories private.\n", encoding="utf-8")
-    members = sorted(path for path in content.rglob("*") if path.is_file())
+    bundle.pack()
     _json(content / "manifest.json", {
         "format": DEPENDENT_FORMAT if dependencies else bundle_format(request.measurement),
         "revision_id": report["revision_id"], "raw_included": include_raw, "raw_files": raw_manifest,
         "replay_scope": "saved masks of measured fields -> measurements -> recorded statistics and figures; failures preserved",
-        "files": {path.relative_to(content).as_posix(): sha256(path) for path in members},
+        "files": dict(bundle.hashes),
     })
-    archive_path = destination / "analysis.zip"
-    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(path for path in content.rglob("*") if path.is_file()):
-            entry = zipfile.ZipInfo(path.relative_to(content).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            entry.external_attr = 0o600 << 16
-            with path.open("rb") as source_stream, archive.open(
-                    entry, "w", force_zip64=path.stat().st_size > ZIP_WITHOUT_LARGE_FILES) as archive_target:
-                shutil.copyfileobj(source_stream, archive_target, length=1024 * 1024)
-    return archive_path
+    bundle.pack()
+
+
+def _saturated_planes(fid, report, config, dependencies, outline_files) -> dict[str, np.ndarray]:
+    """Of the channels of a field that are sums along Z: which pixels are saturated. The bundle has the sums, and not the planes."""
+    source = dependencies.get(fid, {}).get("nuclear", {}).get("report", {})
+    entries = [entry for tables in (report["field_tables"], source.get("field_tables", {})) if fid in tables
+               for entry in tables[fid]["channel_provenance"] if (entry.get("saturation") or {}).get("of_added_planes")]
+    planes = {}
+    for entry in entries:
+        record, cid = SaturationRecord.model_validate(entry["saturation"]), entry["channel"]["channel_id"]
+        if record.limit is None:
+            continue
+        file = Path(outline_files[fid][cid])
+        saved = config["field_snapshot"][fid]["image_info"]["outline_arrays"][cid]
+        if file.stat().st_size != saved["bytes"] or sha256(file) != saved["sha256"]:
+            raise ValueError("region_raw_input_mismatch")
+        where = saturated_pixels(Limit(record, record.limit, np.load(file, mmap_mode="r", allow_pickle=False)))
+        if where is not None:
+            planes[cid] = where
+    return planes
 
 
 def _write_label_tiff(path: Path, labels: np.ndarray) -> None:
@@ -772,8 +985,8 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
     record = json.loads((bundle_dir / "revision.json").read_text(encoding="utf-8"))
     config = record["config"]
     request = _request(config)
-    report = json.loads((bundle_dir / "measurements.json").read_text(encoding="utf-8"))
-    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
+    report = read_report(bundle_dir / "measurements.json")
+    check_report(report, config)
     dependencies = {}
     for fid in report["field_tables"]:
         folder = _safe_path(bundle_dir, f"dependencies/{fid}")
@@ -821,16 +1034,19 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
         backgrounds = ({cid: polygon_mask(labels.shape, background.polygon)
                         for cid, background in request.backgrounds[fid].items()}
                        if request.measurement is None else {})
+        saturated = {cid: np.load(bundle_dir / name, allow_pickle=False) for cid in channels
+                     if (name := f"masks/{fid}/saturated-{cid}.npy") in manifest["files"]}
         table = measure_regions_versioned(channels, labels, backgrounds, scientific_specification(
             field_id=fid, revision_id=report["revision_id"], mask_revision_id=mask_record["mask_revision_id"],
             recipe=request.recipe, image_info=info, measurement=request.measurement,
-        ), background_exclusion=background_exclusions.get(fid) if finds_background(request.measurement) else None)
+        ), background_exclusion=background_exclusions.get(fid) if finds_background(request.measurement) else None,
+           limits=saved_limits(report["field_tables"][fid], info, channels, saturated))
         tables[fid] = table.model_dump(mode="json")
         if fid in dependencies:
-            dependencies[fid] = replay_field(dependencies[fid], fid, channels, labels, table)
+            dependencies[fid] = replay_field(dependencies[fid], fid, channels, labels, table, saturated)
     reproduced = {**report, "field_tables": tables}
     _json(output_dir / "measurements.json", reproduced)
-    write_csv(output_dir / "regions.csv", _long_rows(reproduced, config))
+    _write_long_rows(output_dir / "regions.csv", reproduced, config)
     descriptions_match = True
     comparisons_match = True
     has_comparisons = False
@@ -842,7 +1058,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
         replayed = _recompute_statistics(reproduced, config, result, dependencies, provenance, compute_features(
             selections_of(result.get("spec")), reproduced, config["field_snapshot"], replay_labels.__getitem__,
             lambda fid, channel: replay_channels[fid][channel]))
-        matches = all(result.get(key) == value for key, value in replayed.items())
+        matches = _matches(result, replayed)
         if result["analysis_kind"] == "region-comparison":
             has_comparisons = True
             comparisons_match &= matches

@@ -12,10 +12,10 @@ import pytest
 from cytellect_analysis.common_statistics import analyze_region_comparison
 from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonRequestV2,
-    RegionComparisonRequestV3,
 )
 from cytellect_analysis.common_statistics_figures import render_common_statistics
 from cytellect_analysis.descriptive_contracts import DescriptiveRequest
+from cytellect_analysis.older_results import EARLIER, as_before
 from cytellect_analysis.positive_nuclei import decide_positive
 from cytellect_analysis.region_measurement_v2 import RegionMeasurementSpecV3, measure_regions_versioned
 from cytellect_analysis.region_policy import RawIntensityPolicy
@@ -74,6 +74,9 @@ def compared(images, metric="mean", *, more=None, **settings):
 def light(brightness, exposure=100.0, **more):
     """What a camera records of a sample that gives ``brightness`` in 100 ms, on an offset of 100."""
     return {"values": np.array(brightness) * exposure / 100, "background": 100, "settings": {"exposure_ms": exposure}, **more}
+
+
+EIGHT = {"dtype": np.uint8, "exposure": 50.0, "background": 10}
 
 
 def days(change=lambda group, run: {}):
@@ -156,7 +159,7 @@ def test_the_interval_of_a_share_ends_where_shares_end(tmp_path):
               for day, count in zip(("day 1", "day 2", "day 3"), counts, strict=True)}
     result = compared(images, "positive_fraction")
     legend, _ = told(result, tmp_path)
-    assert numbers_on_the_axis(tmp_path)[0] == "0" and "confidence interval of the mean of experiments, drawn from 0% to 100%." in legend
+    assert numbers_on_the_axis(tmp_path)[0] == "0" and "confidence interval of the mean of experiments, drawn from 0% to 100%; they also hold the differences between experiments, and the P value does not." in legend
     summary = (tmp_path / "graphical-summary.csv").read_text(encoding="utf-8-sig")
     assert float(summary.splitlines()[1].split(",")[2]) < 0  # the table holds the interval as it is
 
@@ -190,16 +193,23 @@ def test_a_stack_is_compared_by_its_light_and_not_by_its_steps(tmp_path):
 
 
 def test_numbers_of_other_bits_and_pictures_for_looking_at_are_named():
-    mixed = compared(days(lambda group, run: {"dtype": np.uint8, "exposure": 50.0, "background": 10} if run == "day 1" else {}))
+    # The numbers of one day are of one type: the changes within the days are compared, and no mean is drawn over two scales.
+    mixed = compared(days(lambda group, run: EIGHT if run == "day 1" else {}))
+    alike = compared(days(lambda group, run: {"exposure": 50.0, "background": 10} if run == "day 1" else {}))
+    assert mixed["comparisons"][0]["p_value"] == pytest.approx(alike["comparisons"][0]["p_value"]) and noted(mixed) == noted(alike) == [("exposure_differs", [], ["day 1"])]
+    assert [row["mean"] for row in mixed["means"]] == [None, None] and mixed["acquisition"]["without_mean"] == ["DMSO", "Drug"] and mixed["brightness"]["basis"] == "above_background"
+    # Within a day the two groups have no common unit.
+    mixed = compared(days(lambda group, run: EIGHT if (group, run) == ("Drug", "day 1") else {}))
     assert mixed["p_value"]["reason"] == "storage_differs" and noted(mixed)[0] == ("storage_differs", ["Drug"], [])
     pictures = compared(days(lambda group, run: {"reading": {"format": "JPEG", "reader": "Pillow", "colours": [{"channel_id": "edu"}]}, "exposure": 100.0}))
     assert [(note["code"], note["fields"]) for note in pictures["notes"]] == [("exported_pictures", 6)] and pictures["p_value"]["shown"]
 
 
-def test_the_background_is_not_asked_for():
-    for metric in ("mean_corrected", "integrated_corrected"):
-        with pytest.raises(ValidationError, match="comparison_brightness_named_by_its_measure"):
-            RegionComparisonRequestV3.model_validate(asked(["DMSO", "Drug"], metric))
+def test_corrected_values_are_those_of_the_tables():
+    """Whether the background is subtracted from a brightness follows from all its images. Who asks for the corrected values of the
+    tables gets these, or that they were not measured where nobody outlined a background."""
+    with pytest.raises(ValueError, match="region_metric_not_measured"):
+        compared(days(), "mean_corrected")
 
 
 # --- Positive nuclei ---
@@ -314,3 +324,72 @@ def test_only_a_comparison_3_judges_nuclei_together():
             "design": {"kind": "independent", "confirmed": True, "unit_definition": "cultures"}, "missingness_confirmed": True,
             "comparison_family": {"family_id": "primary", "kind": "control", "control": "a", "contrasts": [["b", "a"]]},
             "acquisition_review": {"confirmed": True, "basis": "same-settings"}})
+
+
+# --- Types of numbers ---
+
+def test_an_8_bit_colour_is_one_wherever_it_is_kept_and_all_fractions_are_one_type():
+    """A colour of 8 bits that lies in a file with one of 16 is kept as uint16, and fractions with 32 or 64 bits are the same numbers."""
+    for ways in (({"dtype": np.uint8}, {"dtype": np.uint16, "bits": 8}), ({"dtype": np.float32}, {"dtype": np.float64})):
+        images = days(lambda group, run, ways=ways: {**ways[run == "day 1"], "exposure": 20.0, "background": 10})
+        report, config = saved(images)
+        for field, image in zip(config["field_snapshot"].values(), images.values(), strict=True):
+            if "bits" in image:
+                field["image_info"]["recorded_bits"] = {"edu": image["bits"]}
+        result = analyze_region_comparison(report, config, asked(["DMSO", "Drug"]))
+        assert result["brightness"]["settings_left"] == [] and "without_mean" not in result["acquisition"] and result["comparisons"]
+
+
+def test_every_day_has_a_limit_in_its_own_numbers():
+    """The nuclei of three plates, of which one was saved with 8 bits: its limit is found from its own nuclei, and no plate borrows
+    the number of another one."""
+    def smaller(image):
+        return {"values": (image["values"] / 300).round(), "background": 10, "dtype": np.uint8}
+    images = plates()
+    first = next(iter(PLATES))
+    mixed = compared({key: smaller(image) if key[1] == first else image for key, image in images.items()}, "positive_fraction")
+    alike = compared(images, "positive_fraction")
+    assert mixed["comparisons"] and "without_mean" not in mixed["acquisition"] and not mixed["brightness"]["comparable"]
+    limits = {own["unit"]: own for own in mixed["positive"]["units"]}
+    assert limits[first]["divided"] and limits[first]["limit"] < 255 and all(
+        own["limit"] == limits[own["unit"]]["limit"] for own in alike["positive"]["units"] if own["unit"] != first)
+    assert units(mixed) == pytest.approx(units(alike), abs=.03)
+
+
+def test_nuclei_with_saturated_pixels_are_judged_and_counted(tmp_path):
+    """Their brightness is too low by an unknown amount, which can put them on the other side of a limit."""
+    images = plates(lambda group, plate: {"exposure": 100.0})
+    key = next(iter(images))
+    images[key]["values"] = np.minimum(images[key]["values"] * 1000, 65535 - 500)
+    cut = int((images[key]["values"] == 65535 - 500).sum())
+    result = compared(images, "positive_fraction")
+    assert cut and (result["selection"]["saturated_observations"], result["selection"]["saturated_fields"]) == (cut, 1)
+    legend, methods = told(result, tmp_path)
+    assert all(f"lie in {cut:,} of " in text and "regions (" in text and "These regions are included" in text for text in (legend, methods))
+    assert "saturation" not in compared(plates(), "positive_fraction")["selection"]
+
+
+def test_images_of_two_types_that_share_a_limit_are_not_compared():
+    """One group of one plate was saved with 8 bits. The limit of the plate is found from all its nuclei, so it means nothing for the
+    two other groups either."""
+    images = plates()
+    last, (first, *_) = list(dict.fromkeys(group for group, _ in images))[-1], PLATES
+    image = images[last, first]
+    images[last, first] = {"values": (image["values"] / 300).round(), "background": 10, "dtype": np.uint8}
+    result = compared(images, "positive_fraction")
+    assert result["comparisons"] == [] and result["omnibus"] is None and result["p_value"]["reason"] == "threshold_types_differ"
+    assert result["acquisition"]["test_withheld"] == ["acquisition_value_types_differ"] and len(units(result)) == len(images)
+
+
+# --- Results from before ---
+
+def test_a_result_from_before_the_brightness_was_decided_is_calculated_as_it_was():
+    """A comparison 3.0.0 of the first days was saved without any of this; an export has to find the same numbers (older_results.py)."""
+    report, config = saved(days(lambda group, run: {"exposure": 200.0} if run == "day 2" else {}), version="1.1.0")
+    now = analyze_region_comparison(report, config, asked(["DMSO", "Drug"]))
+    for said in EARLIER:
+        with as_before(said):
+            before = analyze_region_comparison(report, config, asked(["DMSO", "Drug"]))
+        assert before["brightness"] is None and before["positive"] is None and "nucleus_ledger" not in before
+        assert not any({"measured", "other_settings"} & row.keys() for name in ("plot_data", "unit_summary", "observation_ledger") for row in before[name])
+        assert before["comparisons"] == now["comparisons"]

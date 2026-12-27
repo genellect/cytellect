@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
+from .acquisition_record import SCALES_MAY_DIFFER
 from .experiment_comparison_text import (
     above_background,
     acquisition_sentences,
     brightness_sentences,
+    error_bars,
     headline,
     numbers,
     over_units,
@@ -22,6 +24,7 @@ from .experiment_comparison_text import (
 from .experiment_comparison_text import left_out as cut_by_edge
 from .figure_annotations import _grouped
 from .publication_figure import axis_title
+from .saturation import methods_lines as saturation_lines
 from .untested import runs_independent, untested_reason
 
 GAPS = ("[Cell line]", "[treatment and duration]", "[antibody or dye for each stain]")
@@ -146,8 +149,8 @@ def _run_value(spec, counts, order, nouns: str) -> str:
     return f"the mean of its samples, each sample the mean of its fields{field}"
 
 
-def _counts(counts, order, nouns: str, unit_word: str) -> str:
-    """n and what it is made of: runs, then the observations and fields behind them."""
+def _counts(counts, order, nouns: str, unit_word: str, *, one: bool = False) -> str:
+    """n and what it is made of: runs, then the observations and fields behind them; ``one``: a single one has no plural."""
     rows = [(c, counts[c]) for c in order if c in counts]
 
     def each(key: str, noun: str) -> str:
@@ -155,7 +158,7 @@ def _counts(counts, order, nouns: str, unit_word: str) -> str:
         if any(value is None for value in values):
             return ""
         if len(set(values)) == 1:
-            return f"{values[0]:,} {noun} per condition"
+            return f"{values[0]:,} {noun[:-1] if one and values[0] == 1 else noun} per condition"
         return _join([f"{value:,} ({c})" for (c, _), value in zip(rows, values, strict=True)]) + f" {noun}"
 
     units = each("experimental_units", unit_word)
@@ -238,30 +241,35 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     if shape and not description.get("shape_in_every_group", True):
         # A box or an outline needs at least three values (an outline, values that differ); a histogram, a value.
         parts[-1] += " (where a group has enough values to summarise)"
-    parts.append(("bars" if description.get("bars") else "horizontal lines") + f" show the mean of {unit_word}")
+    if not drawn.summary or any(row.get("mean") is not None for row in drawn.summary):
+        parts.append(("bars" if description.get("bars") else "horizontal lines") + f" show the mean of {unit_word}")
     sentence = "; ".join(parts)
     if lines[-1] == "b,":
         lines[-1] = "b, " + sentence[0].upper() + sentence[1:] + "."
     else:
         lines.append(sentence[0].upper() + sentence[1:] + ".")
-    n = _counts(counts, order, nouns, unit_word)
+    n = _counts(counts, order, nouns, unit_word, one=pooled)
     if n:
         lines.append(n)
     lines.extend([*_selection_sentence(canonical), *brightness_sentences(canonical, said=above_background(canonical)), *positive_sentences(canonical)])
+    lines.extend(saturation_lines(canonical.get("selection")))
     groups = drawn.summary
     if groups and any(g.get("ci_low") is not None for g in groups):
+        # Bars that overlap widely beside a small P value are no contradiction where the comparison is one within experiments.
         cut = ", drawn from 0% to 100%" if drawn.description.get("interval_cut") else ""
-        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{cut}.")
+        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{cut}{error_bars(canonical) if pooled else ''}.")
     lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in drawn.annotations.legend)
     if pooled:
         lines.extend(acquisition_sentences(canonical))
+    elif any((source.get("acquisition") or {}).get("scales_may_differ") for source in (canonical, canonical.get("x_source") or {}, canonical.get("y_source") or {})):
+        lines.append(SCALES_MAY_DIFFER)
     excluded = sum(row.get("explicitly_excluded_units", 0) for row in canonical.get("counts") or [])
     missing = len(canonical.get("missingness") or [])
     left_out = cut_by_edge(canonical, nouns) if pooled else []
     if missing:
         noun = description.get("observation", "observation") if missing == 1 else nouns
         left_out.append(f"{missing:,} {noun} without a value for this measure")
-    if excluded:
+    if excluded and not canonical.get("record"):
         left_out.append(f"{excluded:,} excluded {unit_word[:-1] if excluded == 1 else unit_word}")
     if left_out:
         lines.append(f"Not shown: {_join(left_out)} (listed in the source tables).")
@@ -281,6 +289,7 @@ def association_legend(canonical, order, drawn) -> tuple[str, list[str]]:
             f"Each point is one {'independent' if runs_independent(canonical) else 'recorded'} experimental unit (the mean of its samples, each sample the mean of its "
             f"fields, each field summarised by its median); n = {n}.",
             *([f"{method_name} correlation was calculated {scope}."] if method_name else []),
+            *[line for axis in ("x_source", "y_source") for line in saturation_lines(canonical[axis].get("selection"))],
             *[line + "." for line in drawn.annotations.legend],
             *([] if method else [f"No correlation coefficient or test was calculated because {untested_reason(canonical)}."]),
             "No line is fitted and no confidence band is shown; an association does not establish causation."]

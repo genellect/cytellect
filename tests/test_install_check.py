@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from cytellect_analysis import install_check
+from cytellect_analysis import held_files, install_check
 from cytellect_analysis.engine_diagnostics import current_policy
 
 
@@ -127,7 +127,7 @@ def finished(argv, monkeypatch):
         return {"nuclei": 350}
 
     monkeypatch.setattr(install_check, "verify_installation", passes)
-    monkeypatch.setattr(install_check, "REPLACE_WAITS", (0, 0))
+    monkeypatch.setattr(held_files, "WAITS", (0, 0))
     monkeypatch.setattr("sys.argv", ["install_check", "--fiji", "unused", *map(str, argv)])
     return install_check.main()
 

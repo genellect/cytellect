@@ -1,4 +1,5 @@
 """Persistent editable analysis intent; saving a draft never executes or adopts results."""
+import json
 import time
 from typing import Annotated, Literal, get_args
 
@@ -27,6 +28,7 @@ from sqlalchemy import select
 
 from .channel_assignments import assignments_at
 from .db import fields, workspace_analysis_specs
+from .request_body import Checked
 
 
 class NucleolarDefinitionDraft(RegionModel):
@@ -67,7 +69,7 @@ class RuntimeSettingsDraft(RegionModel):
 
 
 class AnalysisSelectionDraft(RegionModel):
-    field_ids: list[Id] = Field(default_factory=list, max_length=100)
+    field_ids: list[Id] = Field(default_factory=list)
     gfp: GfpFilter | None = None
     channel_gate: ChannelGateFilter | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -112,7 +114,7 @@ class StatisticsDraft(RegionModel):
     conditions: list[Label] = Field(default_factory=list, max_length=30)
     comparisons: list[Annotated[list[Label], Field(min_length=2, max_length=2)]] = Field(
         default_factory=list, max_length=100)
-    field_metadata: dict[Id, RegionFieldMetadata] = Field(default_factory=dict, max_length=100)
+    field_metadata: dict[Id, RegionFieldMetadata] = Field(default_factory=dict)
     # Drafts may be incomplete. Scientific confirmations remain in the execution contracts.
 
 
@@ -148,6 +150,9 @@ class SavedProcessing(RegionModel):
     nucleoli: SavedNucleolarProcessing | None
     signal: SavedSignalProcessing | None
     cells: SavedCellProcessing | None = None
+
+
+THRESHOLD_NOTES = {"values_not_comparable": "画像の読み方が変わって明るさを比べられないため、入力したしきい値を自動に戻しました。"}
 
 
 def _now() -> float:
@@ -208,7 +213,7 @@ class AnalysisSpec(RegionModel):
     settings: RuntimeSettingsDraft = Field(default_factory=RuntimeSettingsDraft)
     processing: SavedProcessing | None = None
     measurement: RawIntensityPolicy | AutomaticBackgroundPolicy | None = None
-    backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict, max_length=100)
+    backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict)
     confirmed_channel_ids: list[Id] = Field(default_factory=list)
     metrics: list[SavedDraftMetric] = Field(default_factory=list, max_length=8)
     selection: AnalysisSelectionDraft = Field(default_factory=AnalysisSelectionDraft)
@@ -225,6 +230,9 @@ class AnalysisSpec(RegionModel):
     primary_outcome: PrimaryOutcome | None = Field(default=None, exclude_if=lambda value: value is None)
     # Requested metric 1.0.0 (additive, #317 B6): what the image screen shows; omitted until one is requested.
     requested_metric: RequestedMetric | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Why a brightness that was typed in as a threshold is found automatically now (additive; replacement.py). Omitted
+    # until that happens, and again when a threshold is typed in.
+    threshold_reset: Literal["values_not_comparable"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def consistent_measurement(self):
@@ -261,6 +269,8 @@ class AnalysisSpecView(RegionModel):
     spec: AnalysisSpec | None
     # Hash of the saved experiment design; a stratified cohort request names it (experiment design 1.1.0).
     experiment_sha256: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The same as `threshold_reset` of the settings, in words.
+    threshold_note: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def analysis_spec_at(conn, wid):
@@ -272,9 +282,12 @@ def analysis_spec_at(conn, wid):
 
 
 def with_experiment_sha256(view):
-    """Add the hash of a stratified saved design (1.1.0); other responses keep their earlier shape."""
+    """Add the hash of a stratified saved design (1.1.0), and why a threshold is found automatically now; other responses keep
+    their earlier shape."""
     from cytellect_analysis.experiment_strata import design_sha256, stratified
 
+    if note := THRESHOLD_NOTES.get((view["spec"] or {}).get("threshold_reset", "")):
+        view = {**view, "threshold_note": note}
     experiment = (view["spec"] or {}).get("experiment")
     if experiment is not None and stratified(experiment) is not None:
         return {**view, "experiment_sha256": design_sha256(experiment)}
@@ -317,7 +330,7 @@ def register_analysis_spec_routes(api, store, owner, workspace, touch):
             return analysis_spec_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/analysis-spec", response_model=AnalysisSpecView)
-    def save_spec(wid: str, body: AnalysisSpecWrite, who: Owner):
+    def save_spec(wid: str, body: Checked[AnalysisSpecWrite], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             touch(conn, wid)
@@ -335,9 +348,13 @@ def register_analysis_spec_routes(api, store, owner, workspace, touch):
                 referenced.update(body.spec.statistics.field_metadata)
             if body.spec.experiment is not None:
                 referenced.update(body.spec.experiment.fields)
-            if referenced - set(registered):
+            unknown = referenced - set(registered)
+            saved = json.dumps(previous["spec"]) if unknown else ""
+            if any(f'"{name}"' not in saved for name in unknown):  # saved settings may name an image that is gone (replacement.py)
                 raise HTTPException(422, "analysis_spec_unknown_field")
             spec = body.spec.model_dump(mode="json")
+            if any((spec["selection"].get(name) or {}).get("method") == "manual" for name in ("channel_gate", "gfp")):
+                spec.pop("threshold_reset", None)
             spec_primary = spec.get("primary_outcome")
             if spec_primary is not None:
                 earlier = (previous["spec"] or {}).get("primary_outcome") or {}

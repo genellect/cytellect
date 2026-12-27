@@ -23,8 +23,11 @@ function codes(): string[] {
   return [...new Set([
     ...all(between(inputs, "GENERIC_IMAGE_CODE =", "class RegionReadError"), /(?::|=) "([a-z_0-9]+)"/g),
     ...routes.flatMap(route => all(route, /HTTPException\(4(?:13|22), "([a-z_0-9]+)"\)/g)), "region_upload_id_conflict",
+    ...all(api("capacity"), /_refused\("([a-z_]+)"\)/g),
     ...all(runtime, /code:"([a-z_0-9]+)"/g).filter(code => code !== "file_unreadable"), "file_unreadable",
-    ...all(between(runtime, "const refusal=paths.some(", ":null;"), /"([a-z]+(?:_[a-z]+)+)"/g)])];
+    ...all(between(runtime, "const refusal=paths.some(", ":null;"), /"([a-z]+(?:_[a-z]+)+)"/g)])]
+    // A full disk ends the addition: it is said once, and is no reason of an image.
+    .filter(code => code !== "disk_full");
 }
 
 describe("why an image cannot be used, and what to do next", () => {
@@ -35,8 +38,8 @@ describe("why an image cannot be used, and what to do next", () => {
     for (const [code, {reason, next, limit}] of Object.entries(REFUSALS)) {
       expect(reason, code).toMatch(/^[^。]{3,30}$/);
       expect(next, code).toMatch(/^[^。]{5,40}。$/);
-      // The service sets the limits of a workspace: the page does not know their values.
-      if (/limit|full/.test(code)) expect(limit ?? "", code).toMatch(code === "workspace_limit" ? /^$/ : /^上限：/);
+      // The operator sets the limit of a workspace: the page does not know its value.
+      if (/limit/.test(code)) expect(limit ?? "", code).toMatch(code === "workspace_limit" ? /^$/ : /^上限：/);
       // Tables and analyses, and the older form for one field, answer these two codes as well.
       const shared = ["workspace_limit", "invalid_region_field_specification"].includes(code);
       expect(errorCodeMessage(code) === refusalMessage(code), code).toBe(!shared);
@@ -48,8 +51,10 @@ describe("why an image cannot be used, and what to do next", () => {
     expect(REFUSALS.region_image_side_limit.limit).toBe(`上限：${side.toLocaleString("ja-JP")} × ${side.toLocaleString("ja-JP")} 画素`);
     expect(api("intake")).toContain("FILE_LIMIT = 256 * 1024**2");
     expect(REFUSALS.field_upload_limit.limit).toBe("上限：1 視野 256 MiB");
-    expect(source("apps/web/src/lib/workspace/use-workspace-runtime.ts")).toContain("LEDGER_LIMIT=100;");
-    expect(REFUSALS.ledger_full.limit).toBe("上限：100 件");
+  });
+  it("says once that the disk is full, for an addition and for an analysis", () => {
+    expect(REFUSALS.disk_full).toBeUndefined();
+    expect(errorCodeMessage("disk_full")).toMatch(/^ディスクの空きが足りません。.{5,40}。$/);
   });
   it("tells the files of one reason together, each with its own numbers", () => {
     const stacks = Array.from({length: 12}, (_, index) => ({id: `z${index}`, name: `z${index}.tif`, code: "region_image_not_2d", found: {z: index + 2, t: 1}}));

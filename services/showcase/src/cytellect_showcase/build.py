@@ -439,7 +439,7 @@ def execute_job(store, settings, job) -> None:
         stop.set()
         beat.join()
     store.heartbeat(job)
-    relative = store.relative_path(output) if error is None and output.is_dir() else None
+    relative = store.files.publish_run(job, output) if error is None and output.is_dir() else None
     if error is None and relative is None:
         error = "worker_process_failed"
     if not store.finish(job, relative, error):

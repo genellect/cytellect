@@ -4,8 +4,14 @@ import json
 
 import numpy as np
 import pytest
-from cytellect_analysis.brightness import BrightnessImage, ImageSettings, decide_brightness, taken_alike
-from cytellect_analysis.experiment_comparison_images import SETTINGS, Taken
+from cytellect_analysis.brightness import (
+    EXPOSURE_ALIKE,
+    BrightnessImage,
+    ImageSettings,
+    decide_brightness,
+    taken_alike,
+)
+from cytellect_analysis.experiment_comparison_images import NAMED_EXPOSURE, SETTINGS, Taken
 from cytellect_analysis.positive_nuclei import decide_positive, decide_positive_alike, is_positive
 from cytellect_analysis.positive_nuclei_contracts import PositiveDecisionAlike
 from test_positive_nuclei import PUBLIC, mixed, runs
@@ -85,19 +91,26 @@ def test_a_group_with_settings_of_its_own_in_every_run_is_not_compared():
     assert why_not(alike) is None
 
 
-def test_settings_that_differ_crosswise_are_seen_only_in_the_classes():
+def test_settings_that_differ_crosswise_are_seen_by_the_comparison():
     """Half of the images of B have another gain, the other half another laser: setting by setting half of the two groups is alike,
-    while they share no limit at all. The comparison has to be given the classes, not each setting."""
+    while they share no limit at all. The comparison looks at the combinations, as the limits do."""
     crossed = {"A_1": {"gain": 50.0, "light_power": 2.0, "scanned": True}, "B_1": {"gain": 60.0, "light_power": 2.0, "scanned": True},
                "A_2": {"gain": 50.0, "light_power": 2.0, "scanned": True}, "B_2": {"gain": 50.0, "light_power": 4.0, "scanned": True}}
-    assert why_not(crossed, within=False, classes=False) is None and why_not(crossed, within=False) == SETTINGS
+    assert why_not(crossed, within=False, classes=False) == why_not(crossed, within=False) == SETTINGS
 
 
-def test_what_the_comparison_still_lets_through():
-    """Known, and to be decided with the comparison: within runs it asks for one run in which the groups were taken alike. The other
-    two of these three have limits of their own, and shares that say less than they should."""
+def test_one_run_of_three_that_was_taken_alike_does_not_let_the_others_through():
+    """The other two have limits of their own, and shares that say less than they should."""
     partly = {f"{group}_{run}": {"gain": 60.0 if group == "B" and run != "1" else 50.0, "scanned": True} for run in "123" for group in "AB"}
-    assert why_not(partly) is None and why_not(partly, within=False) == SETTINGS
+    assert why_not(partly) == why_not(partly, classes=False) == why_not(partly, within=False) == SETTINGS
+
+
+def test_exposures_that_were_not_corrected_for_part_no_class_while_they_are_nearly_the_same():
+    """An automatic exposure writes another time in every file. Where it cannot be divided by, times within a tenth share a limit."""
+    assert EXPOSURE_ALIKE == NAMED_EXPOSURE
+    times = [100.0, 101.5, 104.0, 109.0, 180.0, 185.0]
+    own = decide_brightness([BrightnessImage(field_id=f"A_{index}", unit="1", settings=ImageSettings(exposure_ms=time)) for index, time in enumerate(times)])
+    assert own.exposure_ms is None and [taken_alike(own)[f"A_{index}"] for index in range(6)] == [0, 0, 0, 0, 1, 1]
 
 
 def test_no_class_without_a_nucleus_to_judge_stops_the_others():

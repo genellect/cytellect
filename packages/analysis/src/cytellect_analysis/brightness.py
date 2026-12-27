@@ -13,7 +13,6 @@ The definitions and the images that they were tried on: docs/methods.md, "How br
 from __future__ import annotations
 
 import statistics
-from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, Literal
 
@@ -27,12 +26,16 @@ from .acquisition_record import (
     record_of,
     tolerance_of,
 )
+from .acquisition_record import taken_alike as classes_of
 from .import_words import for_a_screen
 from .regions import Id, RegionModel
 
 VERSION: Literal["brightness/1.0.0"] = "brightness/1.0.0"
 # A stack that shows this much less of the depth than another one lacks a part of the light (docs/methods.md).
 DEPTH_TOLERANCE = .25
+# How far two exposure times that nothing was corrected for may lie apart for one limit between positive and negative nuclei: from
+# there on an experiment is named for them (experiment_comparison_images.NAMED_EXPOSURE).
+EXPOSURE_ALIKE = .10
 
 Positive = Annotated[FiniteFloat, Field(gt=0)]
 Name = Annotated[str, Field(min_length=1, max_length=200)]
@@ -129,18 +132,16 @@ class BrightnessDecision(RegionModel):
 
 def taken_alike(decision: BrightnessDecision) -> dict[str, int]:
     """The images in classes that were taken with the same settings, the largest class as 0: by ``settings_left``, so that what
-    was corrected for divides nothing, and the comparison of the groups looks at the same settings. A setting that a file does
-    not record says nothing: its image goes to the largest class that it does not contradict."""
-    ways = [{fid: index for index, value in enumerate(own.values) for fid in value.field_ids} for own in decision.settings_left]
-    known = {fid: tuple(way.get(fid) for way in ways) for fid in decision.images}
-    classes = sorted(Counter(known.values()).items(), key=lambda own: (-own[1], [-1 if value is None else value for value in own[0]]))
-    whole = [key for key, _ in classes if None not in key]
-
-    def of(key: tuple[int | None, ...]) -> tuple[int | None, ...]:
-        return key if None not in key else next((other for other in whole if all(a is None or a == b for a, b in zip(key, other, strict=True))), key)
-    held = Counter(of(key) for key in known.values())
-    places = {key: index for index, key in enumerate(sorted(held, key=lambda key: (-held[key], [-1 if value is None else value for value in key])))}
-    return {fid: places[of(key)] for fid, key in known.items()}
+    was corrected for divides nothing, in the combinations in which the comparison of the groups looks at them
+    (acquisition_record.taken_alike). An image whose file records none of them contradicts nothing and is in the largest class. An
+    automatic exposure is hardly ever the same twice: where it is left, times within ``EXPOSURE_ALIKE`` are one setting."""
+    ways = []
+    for own in decision.settings_left:
+        groups = [(value.value, value.field_ids) for value in own.values]
+        if own.item == "exposure_ms":
+            groups = _groups({fid: value for value, members in groups for fid in members}, EXPOSURE_ALIKE)
+        ways.append({fid: index for index, (_, members) in enumerate(groups) for fid in members})
+    return {**dict.fromkeys(decision.images, 0), **classes_of(decision.images, ways)}
 
 
 def settings_of(image_info: Mapping[str, Any], channel_id: str, storage: str | None = None) -> ImageSettings:

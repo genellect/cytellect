@@ -6,9 +6,11 @@ import pandas as pd
 from skimage.filters import threshold_otsu
 
 from .contracts import Recipe, required_channel_roles
+from .field_bands import in_bands
 from .masks import region_boxes, validate_label_array, validate_labels
-from .pixel_values import is_plane, largest_value, mean, numbers, total
+from .pixel_values import is_plane, largest_value, mean, median, numbers, reaches, total
 from .signal_qc import native_signal_quality
+from .steps import step_done
 
 
 def robust_sigma(values):
@@ -16,15 +18,20 @@ def robust_sigma(values):
 
 def region_values(raw, mask, background, legacy=False):
     """The values of the pixels that hold a number; None where there is none."""
+    step_done()
     pixels = numbers(raw[mask]) if raw is not None else np.array([], dtype=float)
     if not len(pixels):
         return {k: None for k in ("mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected")}
+    small = pixels.dtype in (np.uint8, np.uint16)
+    if not legacy and (not small or in_bands(pixels.shape)):
+        # Large values of both signs: what the subtraction of every pixel would round is not in the sum of the values. And a
+        # region that is larger than any field was needs no copies of its pixels in 64 bits.
+        middle, whole, average = median(pixels), total(pixels), mean(pixels)
+        rest = whole - len(pixels) * background
+        return {"mean": average, "median": middle, "integrated": whole,
+                "mean_corrected": rest / len(pixels) if small else average - background,
+                "median_corrected": middle - background, "integrated_corrected": rest}
     values = pixels.astype(np.float64)
-    if pixels.dtype not in (np.uint8, np.uint16) and not legacy:
-        # Large values of both signs: what the subtraction of every pixel would round is not in the sum of the values.
-        middle, whole, average = float(np.median(values)), total(pixels), mean(pixels)
-        return {"mean": average, "median": middle, "integrated": whole, "mean_corrected": average - background,
-                "median_corrected": middle - background, "integrated_corrected": whole - len(pixels) * background}
     corrected = values - background
     if legacy:
         corrected = np.maximum(corrected, 0)
@@ -38,7 +45,7 @@ def region_values(raw, mask, background, legacy=False):
 def limit_fraction(pixels: np.ndarray, limit: int | float) -> float:
     """The part of the pixels with a number that reach the limit of the type or of the detector."""
     pixels = numbers(pixels)
-    return float(np.mean(pixels >= limit)) if len(pixels) else 0.0
+    return float(np.mean(reaches(pixels, limit))) if len(pixels) else 0.0
 
 
 NUCLEOLAR_STATES = frozenset({"candidate", "no_candidate", "indeterminate", "unclassified",

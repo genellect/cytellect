@@ -16,8 +16,10 @@ from functools import cache
 from typing import Annotated, Any, Literal
 
 from cytellect_analysis.common_statistics_contracts import (
+    ChangeSize,
     ComparisonNote,
     ComparisonSelection,
+    MeanMissing,
     PValueState,
     RegionComparisonRequestV3,
     WithoutOtherSettings,
@@ -39,12 +41,13 @@ from cytellect_analysis.region_metadata import current_annotations
 from cytellect_analysis.regions import Id, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
-from sqlalchemy import select
 
 from .acquisition import read_missing_records
-from .db import fields, revisions
+from .db import fields, revisions, rows_by_id
+from .files import STORAGE_FAULTS
 from .region_cohorts import channel_meanings
 from .regions import is_region
+from .request_body import Checked
 from .storage import read_json
 
 LIVE = "live"
@@ -62,13 +65,15 @@ class LiveImage(RegionModel):
 class LiveMeasure(RegionModel):
     """What is measured, and the choices a researcher can make about its test (RegionComparisonRequestV3)."""
     selection: ComparisonSelection
-    method: Literal["automatic", "separate-variance", "rank"] = "automatic"
+    method: Literal["automatic", "rank"] = "automatic"
     p_from: Literal[2, 3] = 3
 
 
 class LiveComparisonRequest(RegionModel):
     experiment: ExperimentLayout
-    images: Annotated[list[LiveImage], Field(min_length=1, max_length=5000)]
+    images: Annotated[list[LiveImage], Field(min_length=1)]
+    # The images that the researcher left out, which the legend names. Absent: not known.
+    left_out: list[Id] | None = None
     # The measure of the figure, and those of the small figures beside it.
     measures: Annotated[list[LiveMeasure], Field(min_length=1, max_length=16)]
     # The differences a − b that the researcher chose as [a, b]; absent: every group against the control.
@@ -78,6 +83,8 @@ class LiveComparisonRequest(RegionModel):
     def one_result_per_image(self):
         if len({image.field_id for image in self.images}) != len(self.images):
             raise ValueError("live_comparison_duplicate_image")
+        if {image.field_id for image in self.images} & {*(self.left_out or ())}:
+            raise ValueError("live_comparison_left_out_image")
         return self
 
 
@@ -118,9 +125,11 @@ class LiveCount(RegionModel):
 
 
 class LiveMean(RegionModel):
-    """The line of a group: the mean over the units that are ``compared``."""
+    """The line of a group: the mean over the units that are ``compared``. A group whose values lie on different scales has none, and is
+    drawn without a line."""
     condition: str
-    mean: float
+    mean: float | None
+    mean_missing_reason: MeanMissing | None
 
 
 class LiveChange(RegionModel):
@@ -129,20 +138,20 @@ class LiveChange(RegionModel):
     compares or none, so a line can even stand below another one of which its group is higher in every experiment."""
     group_a: str
     group_b: str
-    mean_a: float
-    mean_b: float
-    # Where the values are amounts; a proportion changes by points, a logarithm by a difference.
-    percent_change: float | None
+    mean_a: float | None
+    mean_b: float | None
+    mean_missing_reason: MeanMissing | None
+    # The size as it is read, with its interval where it was tested; absent where the images were taken so differently that the
+    # difference may come from it.
+    change: ChangeSize | None
+    # The third group that joins the two, where too few experiments hold both.
+    through: list[str]
 
 
 class LiveDifference(LiveChange):
     """The difference a − b with its test."""
     n_a: int
     n_b: int
-    # Tests of ranks have no interval.
-    estimate: float | None
-    ci_low: float | None
-    ci_high: float | None
     p_value: float
     p_holm: float
 
@@ -217,7 +226,11 @@ class LiveComparison(RegionModel):
     saturated_observations: int
     saturated_fields: int
     p_value: PValueState
+    # What the screen says beside the figure, in its own words.
     notes: list[ComparisonNote]
+    # The sentences of the legend about the brightness, the positive nuclei, saturated cells, the differences, the tests, how the images were
+    # taken, and what the researcher left out and corrected, as a saved figure has them.
+    legend: list[str]
     # None for a measure that reads no stain.
     brightness: LiveBrightness | None
     # What the differences would be without the experiments that are drawn hollow; None when there are none.
@@ -253,6 +266,14 @@ def _positive(judged, nuclei, place: dict[str, int]) -> dict[str, Any]:
 
 
 def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
+    from cytellect_analysis.experiment_comparison_text import (
+        acquisition_sentences,
+        brightness_sentences,
+        positive_sentences,
+        test_annotations,
+    )
+    from cytellect_analysis.saturation import methods_lines as saturation_lines
+
     images = sorted({row["field_id"] for row in value["plot_data"]})
     place = {fid: index for index, fid in enumerate(images)}
     unit = {(row["condition"], row["experimental_unit"]): index for index, row in enumerate(value["unit_summary"])}
@@ -268,7 +289,10 @@ def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
-        "p_value": value["p_value"], "notes": value["notes"], "without_other_settings": value["without_other_settings"],
+        "p_value": value["p_value"], "notes": value["notes"], "legend": [
+            *brightness_sentences(value), *positive_sentences(value), *saturation_lines(value["selection"]),
+            *test_annotations(value, value["spec"]["conditions"], "value").legend, *acquisition_sentences(value)],
+        "without_other_settings": value["without_other_settings"],
         "brightness": _part(LiveBrightness, value["brightness"]) if value["brightness"] else None,
         "positive": None if judged is None else _positive(judged, nuclei, place)})
 
@@ -283,12 +307,25 @@ def way_of(result: dict[str, Any], report: dict[str, Any], fid: str) -> str:
 
 
 def supported(selection) -> bool:
-    """The measures that the saved tables hold. The others need the outlines as well and are left to the statistics job.
-    Whether a background is subtracted is not asked for: it follows from the images (brightness.py)."""
+    """The measures that the saved tables hold. The others need the outlines as well and are left to the statistics job."""
     if selection.source == "field-summary":
         return selection.positivity is None or positive_nuclei_of(selection) is not None
-    return (selection.source == "region" and gate_of(selection) is None and not is_feature(selection.metric)
-            and not selection.metric.endswith("_corrected"))
+    return selection.source == "region" and gate_of(selection) is None and not is_feature(selection.metric)
+
+
+class Read:
+    """What was read for one measure. ``left``: the images without values, and those measured in another way."""
+
+    def __init__(self, source: Any, left: tuple[list[str], list[str]], record: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        self.source, self.left = source, left
+        self._record: Callable[[dict[str, Any]], dict[str, Any]] | None = record
+        self._told: dict[str, Any] | None = None
+
+    def told(self, value: dict[str, Any]) -> dict[str, Any]:
+        """The result with how its values came about. No limit and no test changes this, so the tables are let go after the first."""
+        if self._record is not None:
+            self._told, self._record = self._record(value), None
+        return {**value, "record": self._told}
 
 
 class Kept:
@@ -297,10 +334,10 @@ class Kept:
     MOST = 4
 
     def __init__(self) -> None:
-        self._sources: OrderedDict[str, Any] = OrderedDict()
+        self._sources: OrderedDict[str, Read] = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, key: str, read: Callable[[], Any]) -> Any:
+    def get(self, key: str, read: Callable[[], Read]) -> Read:
         with self._lock:
             if key in self._sources:
                 self._sources.move_to_end(key)
@@ -317,20 +354,30 @@ def register_live_comparison_routes(api, store, owner, workspace):
     Owner = Annotated[str, Depends(owner)]
     kept = Kept()
 
-    def saved(wid: str, images: list[LiveImage]) -> tuple[dict[str, dict], dict[str, dict]]:
-        """The results that the images are shown with, and the images as they are registered now."""
+    def histories(result: dict[str, Any]) -> dict[str, Any]:
+        """How the outlines of every image of a result came about; empty where nothing tells it."""
+        try:
+            return read_json(store.files.get(result["result_dir"], "provenance.json"))["fields"]
+        except STORAGE_FAULTS:
+            raise
+        except (KeyError, OSError, TypeError, ValueError):
+            return {}
+
+    def saved(wid: str, images: list[LiveImage], away: list[str] | None) -> tuple[dict[str, dict], dict[str, dict]]:
+        """The results that the images are shown with, and the images as they are registered now. ``away``: those that the researcher
+        left out."""
         with store.read() as conn:
-            wanted = {image.revision_id for image in images}
-            results = {row["id"]: dict(row) for row in conn.execute(select(revisions).where(
-                revisions.c.workspace_id == wid, revisions.c.id.in_(wanted))).mappings()}
-            registered = {row["id"]: dict(row) for row in conn.execute(select(fields).where(
-                fields.c.workspace_id == wid, fields.c.id.in_({image.field_id for image in images}))).mappings()}
-        if wanted - set(results):
+            results = rows_by_id(conn, revisions, [image.revision_id for image in images])
+            registered = {fid: row for fid, row in rows_by_id(conn, fields, [*(image.field_id for image in images), *(away or ())]).items() if row["workspace_id"] == wid}
+        if any((result := results.get(image.revision_id)) is None or result["workspace_id"] != wid for image in images):
             raise HTTPException(404, "revision_not_found")
+        if any(fid not in registered for fid in away or ()):
+            raise HTTPException(404, "field_not_found")
         return results, registered
 
-    def joined(images: list[LiveImage], places: dict[str, dict], results: dict[str, dict], registered: dict[str, dict]):
-        """The measured tables of the images as one source, with their place in the experiment and their current pixel size."""
+    def joined(images: list[LiveImage], places: dict[str, dict], away: list[str] | None, results: dict[str, dict], registered: dict[str, dict]):
+        """The measured tables of the images as one source, with their place in the experiment and their current pixel size, and
+        with how their outlines came about."""
         reports: dict[str, dict] = {}
         found: dict[str, tuple[LiveImage, dict, dict]] = {}
         missing = []
@@ -344,6 +391,8 @@ def register_live_comparison_routes(api, store, owner, workspace):
             if result["id"] not in reports:
                 try:
                     reports[result["id"]] = read_json(store.files.get(result["result_dir"], "measurements.json"))
+                except STORAGE_FAULTS:
+                    raise
                 except (OSError, ValueError):
                     reports[result["id"]] = {"field_tables": {}}  # its file is gone or broken: an image without a result
             report = recalibrated_report(reports[result["id"]], fid, registered[fid]["image_info"].get("calibration"))
@@ -359,35 +408,45 @@ def register_live_comparison_routes(api, store, owner, workspace):
         otherwise = [fid for fid, way in ways.items() if way != usual]
         _, first, report = found[next(fid for fid, way in ways.items() if way == usual)]
         recipe, protocol, policy = first["config"]["recipe"], report.get("protocol_version", "1.0.0"), report.get("measurement")
-        tables, snapshot, exclusions = {}, {}, []
+        tables, masks, snapshot, exclusions = {}, {}, {}, []
+        told = {result["id"]: result for fid, (_, result, _) in found.items() if ways[fid] == usual}
+        history = {rid: histories(result) for rid, result in told.items()}
         for fid, (image, result, report) in found.items():
             if ways[fid] != usual:
                 continue
             table, current, original = report["field_tables"][fid], registered[fid]["image_info"], result["config"]["field_snapshot"][fid]
             tables[fid] = {**table, "analysis_revision_id": LIVE, "rows": [{**row, "analysis_revision_id": LIVE} for row in table["rows"]]}
+            masks[fid] = report["field_masks"][fid]
             snapshot[fid] = {**original, "image_info": current_annotations(original["image_info"], current),
                              "metadata": places.get(fid, {})}
             exclusions += [item for item in result["config"].get("exclusions", []) if item["field_id"] == fid]
-        joint = {"analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_failures": [],
+        joint = {"analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_masks": masks, "field_failures": [],
                  "excluded_failed_fields": [], "exclusions": exclusions, **({"measurement": policy} if policy is not None else {})}
         # The shared code reads reviewed results only; here the researcher is looking at them.
         config = {"recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
                   "review_record": {"confirmed_at": time.time()}, **({"measurement": policy} if policy is not None else {})}
-        return joint, config, sorted(missing), sorted(otherwise)
+        if away is not None:
+            config["left_out"] = [{"field_id": fid, **{name: places[fid][name] for name in ("condition", "experimental_unit", "pair")}} for fid in sorted(away)]
+        provenance = {"revision_id": LIVE, "fields": {fid: history[found[fid][1]["id"]].get(fid, {}) for fid in tables}}
+        return joint, config, provenance, sorted(missing), sorted(otherwise)
 
     @api.post("/v1/workspaces/{wid}/live-comparison", response_model=LiveComparisonAnswer)
-    def compare(wid: str, body: LiveComparisonRequest, who: Owner):
+    def compare(wid: str, body: Checked[LiveComparisonRequest], who: Owner):
         from cytellect_analysis.common_statistics import SAFE_ERROR_CODES, comparison_source
-        from cytellect_analysis.experiment_comparison_result import compare_source, judge_source
+        from cytellect_analysis.experiment_comparison_result import (
+            compare_source,
+            judge_source,
+            with_record,
+        )
 
         workspace(wid, who)
         read_missing_records(store, wid)
-        places = {fid: own.model_dump(mode="json") for fid, own in field_metadata(body.experiment, [image.field_id for image in body.images]).items()}
+        places = {fid: own.model_dump(mode="json") for fid, own in field_metadata(body.experiment, [*(image.field_id for image in body.images), *(body.left_out or ())]).items()}
         request = comparison_of(body.experiment, body.contrasts)
-        results, registered = saved(wid, body.images)
+        results, registered = saved(wid, body.images, body.left_out)
         # Nucleoli and nucleoplasm are results of their own; a figure is of one kind of outlines.
         inside = any((results[image.revision_id]["config"].get("recipe") or {}).get("source") == INSIDE_NUCLEI for image in body.images)
-        tables = cache(lambda: joined(body.images, places, results, registered))
+        tables = cache(lambda: joined(body.images, places, body.left_out, results, registered))
         answers: list[LiveComparison | str] = []
         left: tuple[list[str], list[str]] | None = None  # the images without values, and those measured in another way
         for measure in body.measures:
@@ -397,24 +456,25 @@ def register_live_comparison_routes(api, store, owner, workspace):
             comparison = RegionComparisonRequestV3(mode="region-experimental-unit", version="3.0.0", selection=measure.selection,
                                                    method=measure.method, p_from=measure.p_from, **request)
             def read(comparison=comparison):
-                report, config, *left = tables()
-                return comparison_source(report, config, comparison), tuple(left)
+                report, config, provenance, *left = tables()
+                return Read(comparison_source(report, config, comparison), tuple(left), lambda value: with_record(value, report, config, provenance)["record"])
             try:
                 if positive_nuclei_of(measure.selection) is not None:
-                    key = [wid, measure.selection.model_dump(mode="json", exclude={"positivity": {"shift"}}), comparison.conditions, places,
+                    key = [wid, measure.selection.model_dump(mode="json", exclude={"positivity": {"shift"}}), comparison.conditions, places, body.left_out,
                            [(image.field_id, image.revision_id, results[image.revision_id]["state"], registered.get(image.field_id, {}).get("image_info"))
                             for image in body.images]]
-                    source, left = kept.get(hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest(), read)
-                    judged = judge_source(source, comparison)
+                    held = kept.get(hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest(), read)
+                    judged = judge_source(held.source, comparison)
                 else:
-                    (source, left), judged = read(), None
-                answers.append(_answer(compare_source(source, comparison, judged=judged, nuclei=False), judged, source.nuclei))
+                    held, judged = read(), None
+                left = held.left
+                answers.append(_answer(held.told(compare_source(held.source, comparison, judged=judged, nuclei=False)), judged, held.source.nuclei))
             except ValueError as error:
                 code = str(error)
                 if code not in SAFE_ERROR_CODES:
                     raise
                 answers.append(code)
         groups = [LiveGroup(**own.model_dump(), condition=body.experiment.name_of(own)) for own in body.experiment.compared()]
-        without, otherwise = tables()[2:] if left is None else left
+        without, otherwise = tables()[3:] if left is None else left
         return LiveComparisonAnswer(experiment_sha256=design_sha256(body.experiment), groups=groups, comparisons=answers, without_result=without,
                                     measured_otherwise=otherwise)

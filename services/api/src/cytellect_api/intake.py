@@ -118,17 +118,18 @@ STALE_INTAKE_SECONDS = 3600
 
 
 def remove_stale_intake(store, now: float | None = None) -> int:
-    """Removes inspection copies a stopped process left behind (a crash or power loss mid-inspection).
+    """Removes inspection copies a stopped process left behind (a crash or power loss mid-inspection), and what the Web
+    service was about to send (`files-*`, cloud/files.py).
 
-    The copy belongs to no workspace, so neither deleting a workspace nor retention would remove it. Called
+    They belong to no workspace, so neither deleting a workspace nor retention would remove them. Called
     when the API starts and by the worker's cleanup; folders in use (younger than an hour) are left.
     """
-    root = store.safe_path("tmp")
+    root = store.files.work("tmp")
     if not root.is_dir():
         return 0
     limit = (time.time() if now is None else now) - STALE_INTAKE_SECONDS
     removed = 0
-    for folder in root.glob("intake-*"):
+    for folder in (*root.glob("intake-*"), *root.glob("files-*")):
         try:
             if folder.is_dir() and not folder.is_symlink() and folder.stat().st_mtime < limit:
                 shutil.rmtree(folder)
@@ -145,7 +146,7 @@ def register_intake_routes(api, store, settings, owner):
     @api.post(INTAKE_ROUTE, response_model=IntakeInspection)
     async def inspect_intake(_owner: Owner, file: UploadFile = File(...), kind: IntakeKind = Form(...)):
         # A fixed name in a fresh private folder: the client's file name never becomes a path.
-        folder = store.safe_path("tmp", f"intake-{uid()}")
+        folder = store.files.work("tmp", f"intake-{uid()}")
         try:
             folder.mkdir(parents=True, mode=0o700)
             path = folder / "upload.tif"

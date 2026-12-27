@@ -7,8 +7,9 @@ import math
 
 import numpy as np
 import pytest
-from cytellect_analysis import field_bands, pixel_values
-from cytellect_analysis.masks import region_boxes
+from cytellect_analysis import background_candidate, field_bands, masks, pixel_values
+from cytellect_analysis.masks import label_pairs, polygon_window, region_boxes
+from cytellect_analysis.measurement import region_values
 from cytellect_analysis.pixel_values import (
     detector_copy,
     detector_line,
@@ -78,7 +79,9 @@ def test_every_type_is_measured_with_its_own_values(protocol, dtype):
         exact = [float(value) for value in inside]
         assert (row.mean, row.median, row.integrated) == (sum(exact) / len(exact), sorted(exact)[(len(exact) - 1) // 2]
                                                           if len(exact) % 2 else sum(exact) / 2, sum(exact))
-        assert row.storage_limit_fraction == 0 and "missing_pixels" not in row.model_dump()
+        # Nobody can know it of fractions, and of whole numbers in a type that no detector gives (saturation.py).
+        assert row.storage_limit_fraction == (0 if dtype in (np.int8, np.int16) else None)
+        assert "missing_pixels" not in row.model_dump()
         if protocol == "1.0.0":
             assert row.mean_corrected == pytest.approx(row.mean - 1) and row.integrated_corrected == row.integrated - len(exact)
     assert type(table).model_validate_json(table.model_dump_json()) == table
@@ -92,6 +95,53 @@ def test_sums_do_not_lose_whole_numbers():
     assert total(unsigned) == float(sum(int(value) for value in unsigned)) and mean(unsigned) == total(unsigned) / 3
     counts = np.full(100_000, 4_294_967_295, np.uint32)
     assert total(counts) == 4_294_967_295 * 100_000 and mean(counts) == 4_294_967_295
+
+
+def test_the_background_is_the_median_in_64_bits():
+    """The middle between two values of 32 bits has no number of 32 bits here. In bands it was taken in 64 already."""
+    plane = np.full((8, 8), 16_777_216, np.float32)
+    plane[:, 4:] = 16_777_218
+    assert pixel_values.median(plane) == background_candidate.pixel_median(plane) == 16_777_217
+    assert pixel_values.median(np.array([3, 4], np.uint8)) == 3.5
+    labels = np.zeros((8, 8), np.uint32)
+    labels[0, 0] = 1
+    table = measured("1.0.0", {"a": plane}, labels)
+    assert table.channel_provenance[0].background_median == 16_777_217
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "uint16", "int32", "uint64", "float32", "float64"])
+def test_a_region_larger_than_a_band_has_the_values_of_one_that_is_not(dtype, monkeypatch):
+    """It is measured without copies in 64 bits. Fractions are added in pieces: their sum may differ in the last digit."""
+    random = np.random.default_rng(1)
+    for size in (999, 1000):
+        plane = random.integers(0, np.iinfo(dtype).max, (1, size), dtype, endpoint=True) if dtype[0] != "f" else random.normal(5, 900, (1, size)).astype(dtype)
+        for background in (0.0, 17.5, 901.25):
+            monkeypatch.undo()
+            one = region_values(plane, np.ones((1, size), bool), background)
+            monkeypatch.setattr(field_bands, "BAND_PIXELS", 7)
+            assert region_values(plane, np.ones((1, size), bool), background) == one  # the size of a band changes no digit
+            monkeypatch.setattr(pixel_values, "PIECE", 7)
+            pieces = region_values(plane, np.ones((1, size), bool), background)
+            assert pieces["median"] == one["median"] == np.median(plane.astype(np.float64)) and pieces["median_corrected"] == one["median_corrected"]
+            assert pieces == (one if dtype[0] != "f" else pytest.approx(one, rel=1e-14))
+
+
+def test_an_outline_around_a_large_part_of_a_field_holds_the_same_pixels(monkeypatch):
+    random = np.random.default_rng(2)
+    drawings = [random.uniform(0, 200, (points, 2)) for points in (3, 4, 9, 40)] + [np.array([[0, 0], [200, 0], [200, 150], [0, 150]]),
+               np.array([[3.5, 7.5], [90.5, 7.5], [90.5, 60.5], [3.5, 60.5]])]
+    drawings = [np.minimum(drawing, (200, 150)) for drawing in drawings]
+    plain = [polygon_window((150, 200), drawing) for drawing in drawings]
+    monkeypatch.setattr(field_bands, "BAND_PIXELS", 100)
+    rows, asked = field_bands.band_rows, []
+    monkeypatch.setattr(masks, "band_rows", lambda shape, pixels: asked.append(1) or rows(shape, 7 * shape[1]))
+    for drawing, (window, inside) in zip(drawings, plain, strict=True):
+        found, mask = polygon_window((150, 200), drawing)
+        assert found == window
+        np.testing.assert_array_equal(mask, inside)
+    assert len(asked) == len(drawings)
+    with pytest.raises(ValueError, match="empty_polygon"):
+        polygon_window((150, 200), [[10.1, 0], [10.2, 0], [10.2, 150], [10.1, 150]])
 
 
 def test_large_values_of_both_signs_have_consistent_values():
@@ -142,7 +192,9 @@ def test_a_field_read_in_bands_gives_the_record_of_the_field_in_one_piece(protoc
     plane = plane.astype(dtype) if np.dtype(dtype).kind != "f" else (plane / 3000 - 0.03).astype(dtype)
     if np.dtype(dtype).kind == "f":
         plane[random.random(shape) < 0.01] = np.nan
-    labels = np.where((np.indices(shape) // 20 % 5 == 0).all(axis=0), 1 + np.indices(shape)[0] // 100 * 3 + np.indices(shape)[1] // 100, 0)
+    y, x = np.indices(shape)
+    # Slanted: a region begins and ends at another column in every band.
+    labels = np.where((np.indices(shape) // 20 % 5 == 0).all(axis=0) & (abs(y % 20 - x % 20) < 14), 1 + y // 100 * 3 + x // 100, 0)
     labels = (labels * 9_000_000).astype(np.uint32)
     extra = np.roll(labels, 30, axis=0)
     more = {"background_exclusion": extra} if protocol == "4.0.0" else {}
@@ -151,10 +203,12 @@ def test_a_field_read_in_bands_gives_the_record_of_the_field_in_one_piece(protoc
     for name, array in {"a": plane, "b": plane[::-1], "labels": labels, "extra": extra}.items():
         np.save(tmp_path / f"{name}.npy", array)
     saved = {name: np.load(tmp_path / f"{name}.npy", mmap_mode="r") for name in ("a", "b", "labels", "extra")}
-    monkeypatch.setattr(field_bands, "BAND_PIXELS", 260 * 50)
+    pairs = label_pairs(labels, extra + labels // 9_000_000)
+    monkeypatch.setattr(field_bands, "BAND_PIXELS", 260 * 7)  # every region, 20 rows high, lies in three bands or four
     more = {"background_exclusion": saved["extra"]} if more else {}
     banded = measured(protocol, {name: saved[name] for name in "ab"}, saved["labels"], **more)
     assert banded.model_dump_json() == whole.model_dump_json() and region_boxes(saved["labels"]) == boxes
+    assert label_pairs(saved["labels"], extra + labels // 9_000_000) == pairs and {sum(under.values()) for under in pairs.values()} == {358}
     if protocol == "4.0.0":
         assert isinstance(whole, RegionMeasurementTableV4)
         assert {item.background.status for item in whole.channel_provenance} == {"established"}
@@ -212,7 +266,7 @@ def test_a_stray_value_does_not_press_the_image_into_a_few_steps():
     assert copy[5, 5] == 65535 and copy[7, 7] == 0 and copy[9, 9] == 0 and record["pixels_without_a_number"] == 1
     kept = np.ones(plane.shape, bool)
     kept[[5, 7, 9], [5, 7, 9]] = False
-    assert np.unique(copy[kept]).size > 30_000
+    assert np.unique(copy[kept]).size > 300  # as many steps as an image of 8 bits has, and more
     # A bright object that covers little of a dark image is no stray value.
     dark = np.full((200, 300), 0.01, np.float32) + np.random.default_rng(2).random((200, 300)).astype(np.float32) * 0.01
     dark[50:60, 50:60] = 0.9

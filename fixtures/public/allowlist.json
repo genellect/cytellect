@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "2f36376aa657622eafc675de5f5c9d83e976802eb99651b5780b301d4d4b311b",
+    "sha256": "2405c60417e426800f9e9be428acede5b06deedbc4bbfbff33f5ee49f24b6055",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "ac2d5daaf9e55932a4185769fd7646d0c91bcecc8b18220e8e05b16d26d10396",
+    "sha256": "a8679f24e460cf3d847c2e18b2832177f4d125375218bfbbc340623af8f5603a",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1850,5 +1850,85 @@
     "sha256": "6124cdbba6174dd878398587a035dadbf79a872c3cefe2f305ec0889bbcdf3fc",
     "source": "https://zenodo.org/records/7779321",
     "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/chromocentres-48h.tif": {
+    "sha256": "7f0831f84ac6b2883f7cee3f46dcc33f5f224ec4e9ca1042bed16a2f5fc636ee",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1495 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/chromocentres-24h.tif": {
+    "sha256": "0358b55f1f2348897914f240e452f08d23d1173ce3dd9aa741f0af1809379ef0",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1495 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/organoid.tif": {
+    "sha256": "065733f47fb9a17fc6b8820759d651324af1c445846be2df76beaa84b02d9153",
+    "source": "https://zenodo.org/records/17587777 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/wide-nucleus.tif": {
+    "sha256": "175e5320d5a8cf33e9859bb386e7ce09cd5085d9a6bbd6830d4566d1a8f9bcfe",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/wide-nuclei.tif": {
+    "sha256": "3a02865618c36bd4f0e1c0d8f9529ccfff54e8f87aa7c7c9bd8326fbd823fde4",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/one-small-nucleus.tif": {
+    "sha256": "600ddcc8b4c29b84516585436744759de6534fdf8e8387caed269827b087c471",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/detections.npz": {
+    "sha256": "6561fd92749de74883f03127d9c21f98c0fd1050a6af0b113c987d9e22f415a2",
+    "source": "Outlines that Fiji/StarDist found in the adjacent crops, and those that S-BSST265 publishes; adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/noisy-plane-12.tif": {
+    "sha256": "615b64003ffe86cafb049ac4d6b8e321790e01ea5be12572bb901ff949054912",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/noisy-plane-10.tif": {
+    "sha256": "3e7859b90bbccae98e834e24cf95f5bfede512403c50505a14ad60ec213cca92",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/empty-plane-6.tif": {
+    "sha256": "d5a3e8359a261b016dca511718fae6b887ba3340b84aaebf31dca5cd27c0af42",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/touching-wide-nuclei.tif": {
+    "sha256": "1804cec3561532dbeb0132c02cea42aebbb698aac7977d0c283d22eed784540f",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/empty-plane-3.tif": {
+    "sha256": "e0c9aa65dbc39fa44477e950c0cb809fd9f903c039e9322dc31ca1cbe7e673bb",
+    "source": "https://gitlab.com/scikit-image/data ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/embryo.tif": {
+    "sha256": "c9f25b5e39e65cc970aed513241430b7ceb3e260923046910e3885e1cf7dfecb",
+    "source": "https://bbbc.broadinstitute.org/BBBC038 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/very-wide-nucleus.tif": {
+    "sha256": "2114139eb02d9d6089968e220c9507a2fb665f104dd92dda6921949cc635ea86",
+    "source": "https://www.ebi.ac.uk/biostudies/studies/S-BSST265 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/glow-without-nuclei.tif": {
+    "sha256": "273ac2346a0e665af7dd1b701b9d5b261022ff4cca29301f3e71de82d3afd5c7",
+    "source": "https://idr.openmicroscopy.org/search/?query=Name:idr0010 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/muscle-band.tif": {
+    "sha256": "fe6186ea510861582bd43862cc9af07b76d4a56ef52679306d8e917989630f74",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3664 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
   }
 }

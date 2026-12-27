@@ -36,6 +36,7 @@ from .nuclear_parts import Part, detect_by_parts, needs_parts
 from .options import fast
 from .region_contracts import NuclearDetectorSpec
 from .regions import _array_digest, _array_hash
+from .steps import step_done
 from .temporary_storage import ScratchCapacityExceeded, _lock
 
 # What one run of the fixed -Xmx2g bridge holds, not a guarantee for every image. The pinned CSBDeep implementation
@@ -47,8 +48,8 @@ MAX_AUTOMATIC_DETECTION_PIXELS = 2_700_000
 # A field up to this side is detected in one run, on a copy that fits into it, unless its nuclei need more (in_tiles). A
 # larger one is always detected in tiles (field_tiles.py), at the scale that its nuclei need.
 ONE_RUN_FIELD_SIDE = 4096
-# A job may take an hour. Four processor cores need half of it for the tiles of so many pixels; a copy that would be larger
-# is made this large, and the record says so.
+# Four processor cores need up to twenty minutes for the tiles of so many pixels. A copy that would be larger is made this
+# large, and the record says so.
 MAX_COPY_PIXELS = 400_000_000
 
 # A prepared engine (CYTELLECT_FAST_PATHS=engine-start) keeps what every start otherwise makes again: the compiled
@@ -482,6 +483,7 @@ def _execute_bridge(output: Path, runtime: Path, java: Path, scratch_root: Path 
         with _private_java_scratch(output, scratch_root) as scratch:
             _run([*_java_command(runtime, java, compiled, scratch, native_args), str(output / "request.json")],
                  output, timeout, env)
+    step_done()
     if "-cp" not in native_args and _engine_place(runtime, java, assets) is not None:
         # The record says when a prepared engine, or only its list of JARs, could not be used.
         result = output / "engine-result.json"

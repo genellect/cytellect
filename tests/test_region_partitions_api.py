@@ -35,7 +35,10 @@ from cytellect_api.region_partitions import register_region_partition_routes
 from cytellect_api.storage import read_json, write_json
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
+from open_files import answers_close_files  # noqa: F401
 from sqlalchemy import update
+
+pytestmark = pytest.mark.usefixtures("answers_close_files")
 
 PARAMS = {"field_id": "f", "target_revision_id": "target", "reference_revision_id": "reference", "channel_id": "dna"}
 JSON_ROUTE = "/v1/revisions/nuclear/region-partition"

@@ -23,9 +23,10 @@ from scipy import ndimage as ndi
 
 from .field_bands import band_rows, label_areas, let_go
 from .field_tiles import JoinedNuclei, tiles
-from .masks import validate_label_array
-from .region_windows import grown, region_windows
+from .masks import region_boxes, validate_label_array
+from .region_windows import grown
 from .regions import RegionModel, _array_hash
+from .steps import step_done
 
 MODEL_SHA256: Literal["0f1cc3f7ecdd8a037a57c6c48d9d8921391be4cbce3fa9f13c3e3a2e1253c667"] = "0f1cc3f7ecdd8a037a57c6c48d9d8921391be4cbce3fa9f13c3e3a2e1253c667"
 MODEL_SIZE = 1233586851
@@ -437,7 +438,7 @@ def exclude_nuclear_scale_candidates(raw: np.ndarray, nuclei: np.ndarray, maximu
     filtered = raw.copy()
     parent_area = label_areas(nuclei)
     excluded = []
-    for source, window in region_windows(raw).items():
+    for source, window in region_boxes(raw).items():
         pieces, count = ndi.label(raw[window] == source, np.ones((3, 3), bool))
         for component in range(1, count + 1):
             mask = pieces == component
@@ -463,12 +464,12 @@ def bind_nucleolar_candidates(raw: np.ndarray, nuclei: np.ndarray) -> tuple[np.n
     if raw.shape != nuclei.shape:
         raise ValueError("cellpose_parent_shape_invalid")
     labels = np.zeros_like(raw, dtype=np.uint32)
-    states = dict.fromkeys(region_windows(nuclei), "no_candidate")
+    states = dict.fromkeys(region_boxes(nuclei), "no_candidate")
     parents: dict[int, int] = {}
     objects: dict[int, dict] = {}
     review: list[dict] = []
     next_id = 1
-    for source_id, window in region_windows(raw).items():
+    for source_id, window in region_boxes(raw).items():
         # One pixel more on each side: whether a pixel is at the boundary of its nucleus depends on its neighbours.
         window = grown(window, 1, raw.shape)
         # Defensive split: disconnected pixels must never share one object ID.
@@ -558,6 +559,7 @@ def _detect_cells_in_tiles(image: np.ndarray, detector: CellposeParameters, outp
         runs.append({"window_yx": [[side.start, side.stop] for side in part.window], "runtime": info["runtime"]})
         shutil.rmtree(folder, ignore_errors=True)
         let_go(image, joined.labels)
+        step_done()
     joined.finish()
     numbers = np.zeros(joined.last + 1, np.uint32)
     numbers[sorted(joined.areas)] = np.arange(1, len(joined.areas) + 1)
