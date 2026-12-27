@@ -751,7 +751,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 |---|---|---|---|---|
 | 1 | 1-12 | 中 | W13-2、K5-2 | なし |
 
-**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。
+**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。 W13 は、画像の取り込みの窓口 `POST /v1/workspaces/{wid}/imports` も Web サービスで開く（選んだファイルは保管先へ直接送り、読み取りは K12 で動く）。
 
 **変えるもの**
 - `api/cloud/uploads.py`、`web/lib/cloud-messages.ts`（`upload_incomplete`「届いていない画像があります。もう一度送ってください。」と `upload_hash_mismatch`）、`scripts/measure_upload_memory.py`（新規）。
