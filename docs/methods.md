@@ -483,7 +483,8 @@ reused only under the way they were made with. `CYTELLECT_NUCLEAR_SCALE=nuclear-
 
 Limits: where nuclei less than about 8 px wide lie close together, more than half of them can be missed (the copy is never
 enlarged; [1.3.0](#small-nuclei-and-large-fields-recipe-190-nuclear-size130-2026-12-25) enlarges it); StarDist normalizes a whole field at once and misses dim nuclei beside bright ones at every size; small bright
-fragments of dying cells are counted as nuclei; where few nuclei lie in a field, two results can explain it equally well
+fragments of dying cells are counted as nuclei; a bright band of tissue in the field can be taken for a few wide nuclei and the
+small ones beside it be missed ([1.3.0](#small-nuclei-and-large-fields-recipe-190-nuclear-size130-2026-12-25) does not); where few nuclei lie in a field, two results can explain it equally well
 although one has a nucleus more; in super-resolution images of a single nucleus it finds only parts at every size; and
 images that are not a nuclear stain (a colour merge, H&E) give no meaningful nuclei. The methods that were compared, the
 images and the results by kind: [validation](public-nuclear-size-validation.md).
@@ -501,8 +502,30 @@ estimate says that the nuclei are that small. In the enlarged copy they are 20 p
 nuclei well; it is enlarged three times at most. When the nuclei found are small only because larger ones lie in pieces
 (smaller than 0.6 of the estimate), the coarser copy of 1.2.0 comes first. The detections are then compared by the rules of
 1.2.0, and the enlarged one is kept only if it explains the image better, or as well with nuclei nearer to 40 px. A given
-diameter leads to the enlarged copy directly. For an image whose nuclei are 15 px wide or more in that finest copy, 1.3.0 makes the
-detections of 1.2.0 and gives its result.
+diameter leads to the enlarged copy directly. For an image whose nuclei are 15 px wide or more in that finest copy, 1.3.0 mostly makes
+the detections of 1.2.0 and gives its result. It can differ by each of the three rules below: where something much wider lies beside
+the nuclei, and, by the second rule, also where there is no such thing.
+
+**Small nuclei beside something wide** (2026-12-27). In 1.2.0 the typical size of a detection is the one that covers half of the
+area found, and a detection is judged by the brightness it accounts for. Two objects made of a bright band of tissue outweigh
+hundreds of nuclei in both, and the coarse copy that shows the band as two nuclei won over the one that shows the nuclei. So in 1.3.0
+
+- objects more than 8 times wider than the median object of their detection count neither in the typical size, which is then that
+  median, nor in the explained share. The copy on which nuclei are about 40 px wide, where StarDist finds them best, holds
+  nothing 8 times smaller: the smallest objects found on a copy are 5 px wide (4 to 6 px in most of 330 detections of 165
+  images). So either the wide objects are not nuclei, or the copy is too fine for them, and a coarser one shows them alone;
+- a detection with fewer nuclei is preferred to one that explains as much only if its nuclei cover at least half of the
+  others: whole nuclei cover their pieces, and a band does not cover the nuclei beside it. This rule acts by itself, too: where two
+  detections explain an image equally well and find different things, the one that explains more is kept, not the one with fewer
+  objects (in a window of an electron micrograph, which holds no nuclei to find, 320 objects instead of 110);
+- nuclei that lie on their copy less than 15 px wide, because it was made for something wider, are looked at on the finest copy,
+  too (a fourth detection at most), and on an enlarged one when the finest shows them that small and less than 0.65 is explained.
+
+The outlines of the detection that is kept are not changed: if wide objects are among them, they stay, and the record of the
+detection (`outsized`) and the Methods text say how many.
+
+Where the tissue lies beside a background with a texture of its own, more of that texture can be taken for nuclei than before
+([validation](public-nuclear-size-validation.md#明るい帯のとなりの小さな核)).
 
 **Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
 taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
@@ -511,7 +534,7 @@ nuclei have the middle size gives the scale, and the whole field is detected onc
 with all their detections. Earlier protocols have no result for such a field: they estimate the size on the whole field and
 detect it in tiles, too.
 
-The three values (15 px, 20 px, three times) were set on development images only: crops of 37 images of S-BSST265 and
+These three values (15 px, 20 px, three times) were set on development images only: crops of 37 images of S-BSST265 and
 CellBinDB (10x), some binned so that their nuclei are small. How often nuclei are found, and what remains:
 [validation](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野).
 
@@ -906,6 +929,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Compartment-summary selection | 1.1.0 | Comparisons and per-field descriptions (`compartment_observations.py`; eccentricity from the adopted masks, `nucleolar_shape.py`) | 1.0.0 requests (with or without `version`) and results unchanged |
 | Nucleus table | `nucleus-table/1.1.0` | Read-only `GET /v1/revisions/{rid}/nucleus-table` and its CSV/JSON ZIP, shown beside the nuclei on screen (candidates or adopted) | 1.1.0 also gives the values of nucleoli not adopted yet, named as candidates; the values of adopted nucleoli, saved measurements, masks and results are unchanged |
 | Common-statistics comparison; association | 2.1.0; 1.2.0 | `acquisition_review.basis: "file-records"`, `design.runs`; no confirmations ([Acquisition records](#acquisition-records-100)) | 2.0.0, 1.0.0 and 1.1.0 requests and results unchanged and still accepted |
+| Common-statistics comparison | 3.0.0 | One value for each experiment or animal, the test from their shape ([Group comparison 3.0.0](#group-comparison-300-2026-12-25)); accepted by the endpoint, not yet used by the workspace | 1.0.0 and 2.x requests and results unchanged and still accepted |
 | Acquisition record | `acquisition-record/1.0.0` | Additive `image_info.acquisition`; `GET /v1/workspaces/{wid}/acquisition` | Not part of an image's identity; absent in earlier snapshots |
 | Comparison estimates | `comparison-estimates/1.0.0` | Opt-in `estimates` on common-statistics 2.x comparisons with one contrast | Absent from historical requests and results |
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
@@ -1140,7 +1164,9 @@ selected nuclear region set (`field_summary.field_summary_values`):
   intensity. A per-date threshold does not remove this confound.
 - A threshold that no designated negative control fixed (manual, Otsu; legacy
   `gfp-gate/3.0.0`) is exploratory and can be moved after the values are seen. With
-  such a gate the positive count and fraction are described only: a comparison
+  such a gate the positive count and fraction are described only in comparisons 1.x
+  and 2.x ([3.0.0](#group-comparison-300-2026-12-25) tests them and says how the
+  threshold was set): a comparison
   must use `test: "none"` (unit values and differences, no test, p-value or
   interval); any test is refused
   (`field_positivity_exploratory_threshold_descriptive_only`). Tests require the
@@ -1387,6 +1413,339 @@ declared test's; estimates never select or replace a test.
 The saved estimates are exported with the common-statistics figure as
 `estimates.csv` (difference and ratio with basis or reason), `estimates-groups.csv`
 and `estimates-runs.csv`, and stated in its Methods.
+
+### Group comparison 3.0.0 (2026-12-25)
+
+Request and result 3.0.0 of the common-statistics comparison (owner decision 2026-12-25,
+[design](drafts/researcher-flow/plan.md) §4.2). The request says what is compared; nothing is attested and no test is
+chosen. Results of 1.0.0 and 2.x keep their definitions and values. Code: `experiment_comparison.py` (what is compared with
+what, and the arithmetic), `experiment_comparison_images.py` (how the images were taken), `experiment_comparison_result.py`
+(from saved measurements), `experiment_comparison_text.py` (words).
+
+**The unit** is the independent experiment or the animal of the saved experiment (`condition`, `experimental_unit`; `pair`
+names an experiment or animal that holds several groups, and all images of one group in it are one unit, also when only some
+of them name it and the unit has a name of its own). The same name in two groups without `pair` is two units. Images that
+nothing divides are one experiment. An image is not used and is counted (`images_without_unit`) when its experiment is not named
+in a group that has named ones, or when it is one of several that its unit is said to be from.
+
+**The value of a unit** is that of all its cells together: the mean of all cells for a size, a shape or a brightness; all
+positive nuclei divided by all nuclei that could be judged; all nuclei divided by the whole area imaged, or by the number
+of images (an image without any nucleus counts as one with none). Versions 2.x took the median of each field, then the mean
+of the fields. A cell cut by the edge of the image is left out of sizes, shapes, integrated brightness, and nucleolar number
+and area (its other values are used); the number is kept in `counts[].cut_observations`. Saturated cells stay and are counted
+(`selection.saturated_observations`; for every group, with those of which it cannot be known, `selection.saturation`). A unit without any value is named (`units_without_value`).
+
+**Which values are compared** is decided once for every two groups, in `compare_units`; tests, n, sizes and sentences are read
+from this decision. For three units, then for two, then for one, the first of these that holds:
+
+1. At least so many units hold both groups: these units alone are compared, within each unit. The difference is the mean of the
+   differences in the units, which anybody can calculate by hand.
+2. A third group joins the two (`through`): A beside the control on three days, B beside it on three others. The changes from the
+   control to A are compared with those from the control to B. The third group is the one that most units of both hold as well, of
+   equal ones the first of the figure; it is not near zero, and was taken like the other in every one of these units. Not for one value, nor for tests of ranks.
+3. Both groups have so many values: all of them are compared as independent. Where the settings of the microscope forbid this, the
+   next smaller number is tried.
+
+A further group can only join two that could not be compared within units; it changes neither the values nor the P value of any other
+difference. Asking for P values from two units (`p_from: 2`) adds P values and changes nothing else but the
+adjustment for their number. Units that hold only one of two groups are not used for their difference, however many they are: if the control has later, brighter experiments, comparing all values side by side can turn an increase
+into a decrease.
+
+**The scale** is one on which values spread alike at every level, and is the same for the difference, its interval and its test
+(`method_settings.scale`): the natural logarithm for amounts (brightness, size, shape, number, density), so that a difference is
+a ratio; the arcsine of the square root for proportions; log2 ratios as they are. A group is **near zero** if one of its values is
+not above zero, or is below a tenth of the mean of the group: ratios to it say nothing. It is compared by the plain values. Two
+groups that are far apart, but not near zero, are compared on the logarithm however large the ratio is.
+
+**The test** of a difference rests on the spread of its own values, never on that of other groups:
+
+| Values compared | Difference of two groups | All groups together |
+|---|---|---|
+| within units | paired t test | analysis of variance with the units as blocks, over the units that hold all groups, with the Greenhouse–Geisser correction |
+| through a third group | Welch t test between the changes from that group to one and to the other | none |
+| as independent | Welch t test | analysis of variance of Brown and Forsythe, with Mehrotra's degrees of freedom |
+
+These are the tests that statistics programs give when equal spreads are not assumed, so every P value can be calculated again from
+the two groups by a t test that everybody knows. Why no common spread is used is explained below.
+
+- A P value needs three units in both groups, or two when the researcher asks (`p_value.from_two` says that this would add one).
+  The differences that the request names, every group against its control, or the two groups there are, are tested. P values are
+  Holm-adjusted for their number; intervals are not.
+- All groups with three units (fewer than three such groups: with two) are also tested together, if every two of them are compared
+  in the same way and on the same scale, within units if enough units hold all of them, and none only through a third group. Otherwise there is no such test, and nothing is said:
+  nobody asked whether the control of one cell line equals the drug of another.
+- **Few cells.** No positive cell among 20 is not a precise 0%. Three units that all show it do not spread, and a t test takes them for
+  certain. A proportion of positive cells, a number of cells per image and a density are therefore never taken for more precise than
+  chance in counting allows (`counting_error.py`). The binomial or Poisson distribution gives, for the cells that were counted, how far each value lies
+  from its rate on average on the scale of the comparison, and its variance. This is done twice: as if the groups had one rate in
+  common (within units one in each; as independent one in all), and with the rate of each group (half an event is added, because none
+  found is not known to be none), since the smaller of two different numbers is known less well than the common one. A third
+  group has its own rate. P is not smaller than that of a difference which exceeds the first by so many of these standard errors
+  (normal distribution), the larger P of the two counts, and the interval is not narrower than either on both sides. So P < 0.05 and an
+  interval without "no change" still go together. All groups together have one rate (chi-squared). Methods name this rule; where counting
+  gives the P value, the legend names it in place of the t test, and Methods name both, with the statistic of counting
+  (`method_settings.chance_in_counting`).
+- The researcher can ask for tests of ranks (`method: rank`: Wilcoxon, Mann–Whitney, Kruskal–Wallis, and Friedman over the units that
+  hold all groups). With three units within experiments their P value is never below 0.25, with four 0.125; legend and Methods say
+  this in place of "did not differ".
+- A difference without a P value has its reason in `method_settings.withheld` (taken differently) or `untested` (too few units, or
+  values or changes that are all the same), and takes the P value of no other with it.
+
+**The size** (`change`: `kind`, `value`, `low`, `high`) carries the difference and its 95% interval back from the scale of the test.
+The interval leaves out "no change" exactly when P < 0.05 before the adjustment. It is null where the two were taken differently.
+
+| Values | Written as |
+|---|---|
+| amounts, log2 ratios | percent; from a ratio of 2 on, "times" |
+| proportions | percentage points, at the mean of the second group |
+| a group near zero beside one that is not | the plain difference in percent of the other group's mean |
+| the second group near zero | the plain difference in its unit |
+
+`mean_a` and `mean_b` are the plain means of the values compared. The error bars are the 95% intervals of the group means. Within units they overlap widely
+beside a small P, because they also hold what differs between the units; the legend says so. Intervals within units are not drawn: they
+assume that all changes spread alike, and are easily read as those of the groups. The line of a group in the figure (`means`) is the plain mean of
+the values drawn full, and n their number: those that a comparison rests on, or all in a group without one. Others are drawn pale and
+named with the reason (`units_not_compared`). Two lines can stand the other way round than their difference, because a group also has
+values in other units, or because the difference is one of logarithms; legend and Methods say which, and the bracket shows the size
+beside the P value. A brightness from which no background was subtracted holds the background in both means; Methods say which one
+was measured.
+
+Saved numbers have twelve significant digits. Sums are exact, but logarithms and the tails of the t and F distributions differ in
+the last digits between processors; the export compares recalculated and saved results number by number. Everything that is saved is
+in the order of the request.
+
+**How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
+and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
+from the outline of a nucleolus; the area that an image shows for a count per image (within 5%); the type of the numbers (8 or 16 bits, whole numbers or fractions) for a brightness.
+Exactly the images behind the difference are judged, each by all of these settings together (`acquisition_record.py`, `completed_records` and `taken_alike`): looked
+at one by one, two settings can seem alike although no two images were taken alike. A setting that a file does not record
+contradicts nothing: two incomplete records match on the settings that both hold.
+
+What counts is whether the difference can come from the settings (`experiment_comparison_images.py`). Two numbers are worked out from
+the images of each unit, every image counting the same: by which factor the mean recorded exposure times of the two groups differ, and
+which part of the images of one group would have to change their other settings (gain, binning, detector, objective, size of a
+pixel) for the same mixture in both, that is half the sum of the differences between the parts of each combination, weighted
+by the light that they gathered where all exposure times are known. Both are averaged over the units with their direction,
+because what goes one way in one unit and the other way in the next makes the values spread, and no difference. A single unit does so
+as well, whatever its factor: one unit, the one that helps most, counts as taken alike. The exposure does not count for ratios of two
+brightnesses of one image, nor for values that were divided by it (`Taken(exposures=None)`).
+
+| The two groups were taken | Result |
+|---|---|
+| on average alike to 5% of the exposure (as independent 10%) and 15% of the images | compared; a unit that differs by more than 10%, or a quarter of the images, is named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`), below that nothing is said |
+| less alike than this, whichever single unit counts as alike; or a single unit that is less alike | not compared: no P value, no size; the difference may come from the settings (`settings_differ`, `pixel_sizes_differ`) |
+| with one threshold for images that hold different types of numbers (`value_types_differ` of the gate) | nothing is compared (`threshold_types_differ`): which nuclei are positive was decided on two scales |
+| as images of different types of numbers (8 and 16 bits, whole numbers and fractions) within a unit | not compared (`storage_differs`) |
+| as images of different types in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
+| as images of different types in different units that hold both groups | compared by the ratios within the units, and said for a brightness (`acquisition.types_differ_between_units`). A group near zero, judged among the values of one type, has no ratios: it is not compared (`storage_differs`) |
+| on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
+
+Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its
+direction, also for groups that are compared (`acquisition.shifts`): an exposure time that is more than 2% longer or shorter, and other
+settings in more than 5% of the images where no unit is named for them. It withholds nothing and adds no line on the screen.
+
+Nothing is left out by itself: the researcher can leave out the units that differ, and the P value comes back. A third group joins two
+others only through units that would not be named. How often P < 0.05 comes from the settings alone, and how often no P value is given (10,000
+studies for each line; SD 0.12 of a value, 0.17 of a change; three, four and six experiments):
+
+| Taken | 3 | 4 | 6 | Each group its own: 3 | 4 | 6 |
+|---|---|---|---|---|---|---|
+| alike | 5.3% / 0% | 5.0% / 0% | 4.9% / 0% | 4.1% / 0% | 4.0% / 0% | 4.8% / 0% |
+| exposure 2% longer in two | 5.5% / 0% | 5.0% / 0% | 4.9% / 0% | 4.0% / 0% | 4.0% / 0% | 4.8% / 0% |
+| one image of ten at 120 ms in two | 5.5% / 0% | 5.0% / 0% | 4.9% / 0% | 4.0% / 0% | 4.0% / 0% | 4.8% / 0% |
+| 5 and 5 images against 5 and 6 at two exposures | 5.8% / 0% | 5.7% / 0% | 6.8% / 0% | 4.1% / 0% | 4.1% / 0% | 5.2% / 0% |
+| automatic exposure within 5%, three images | 5.2% / 0% | 5.1% / 0% | 4.8% / 0% | 4.1% / 0% | 4.0% / 0% | 4.8% / 0% |
+| automatic exposure within 20%, three images | 4.6% / 5% | 4.3% / 5% | 4.4% / 4% | 4.0% / 0% | 3.9% / 0% | 4.6% / 0% |
+| one of two gains by chance, four images | 2.6% / 14% | 3.1% / 8% | 2.7% / 8% | 3.1% / 9% | 3.2% / 10% | 3.9% / 8% |
+| exposure 5% longer in all | 6.4% / 0% | 6.8% / 0% | 9.7% / 0% | 4.1% / 0% | 4.2% / 0% | 5.5% / 0% |
+| exposure 10% longer in all | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% | 4.5% / 0% | 5.1% / 0% | 7.2% / 0% |
+| twice the gain in one image of ten in all | 9.5% / 0% | 12.3% / 0% | 20.3% / 0% | 4.5% / 0% | 5.1% / 0% | 7.2% / 0% |
+| twice the gain in three images of twenty in all | 14.2% / 0% | 20.5% / 0% | 37.1% / 0% | 5.2% / 0% | 6.5% / 0% | 9.9% / 0% |
+| twice the gain in one | 0.3% / 0% | 0.8% / 0% | 1.4% / 0% | 2.6% / 0% | 3.4% / 0% | 4.3% / 0% |
+| exposure 20% longer in two | 0.0% / 100% | 8.1% / 0% | 7.8% / 0% | 4.6% / 0% | 4.6% / 0% | 5.2% / 0% |
+| twice the exposure in two | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% | 0.0% / 100% |
+
+A limit for each unit (10% or a quarter, in at most one unit) was tried as well. It withheld the P value in 35 to 64% of the studies with
+automatic exposure within 20%, where nothing is wrong, and let small differences that all go one way pass (10% in every unit: P < 0.05
+in up to 20%). Just below the limits the settings alone still raise the rate, to about 9% for an exposure 5% longer in all six units, and
+more for a part of the images with a much higher gain. Why one unit can differ and two cannot, for a factor of 1.5 to 4:
+
+| Units | Rate of P < 0.05 from the settings alone, within units: one / two / three differ | As independent: one / two / three |
+|---|---|---|
+| 3 | 2.6% / 8.3% / 100.0% | 3.1% / 8.1% / 91.7% |
+| 4 | 3.1% / 7.6% / 32.9% | 4.1% / 8.6% / 38.6% |
+| 5 | 3.6% / 7.6% / 24.0% | 4.2% / 8.5% / 27.2% |
+| 6 | 3.7% / 8.2% / 21.4% | 4.6% / 8.4% / 23.6% |
+
+(No other difference; one group 1.5, 2, 3 or 4 times as bright in these units, the highest of the four rates.)
+
+`acquisition.differences` names the groups of the differences that were asked for. Correction for background
+and exposure is not part of this version.
+
+**The threshold of a positive nucleus** can be set by the researcher, by the distribution of the images or by a control
+without the primary antibody. Versions 2.x test a positive number or proportion only with the last one. Version 3.0.0 tests
+all of them ([design](drafts/researcher-flow/plan.md) §4: one threshold for all groups of an experiment), and the legend and
+Methods say how the threshold was set.
+
+**What the researcher left out and corrected** is in `record`: the experiments and images left out, the images with outlines corrected
+by hand, and the detector of the nuclei. Methods always say it, also that there was nothing; the legend says it when images were left out.
+
+**The figure** is always the publication figure and is always drawn, at every width that is offered: a unit that lacks a group, a
+group without any value and units that hold nothing in common keep their places. The names of the groups are broken over lines,
+then written smaller (not below 5 pt), then slanted, then upright, and the names of the experiments beside the panel are broken;
+the figure becomes as high as they need. No name is shortened. In a figure of a fixed width the brackets keep the P values, or
+nothing where these do not fit, and the legend has the rest; it becomes wider than asked only for more groups than it has room
+for (a plate of wells). More than 12 experiments or animals are joined by lines and not told apart by colours. More than three
+differences are in the legend and the table, without brackets.
+
+**Why every difference has its own spread.** Three experiments say little about how much values spread, and the other groups of a
+figure could say more. The first draft of this version therefore used the spread common to all groups, as the classical analysis of
+variance does. This finds more differences where all groups spread alike, and invents differences where they do not: a common spread
+is too small for the groups that spread most. Nobody can see from three values whether groups spread alike, so the ways were compared
+by simulation (`scripts/simulate_group_tests.py`, 20,000 studies for each line). The values of one experiment share a factor (SD 0.3 of
+the logarithm), each value has one of its own (SD 0.12), and the noise of the background is 2 where the control is 100. The rates are
+those of P < 0.05 before the adjustment.
+
+| Four groups, three experiments that hold all of them | The two alone (used) | The larger of both spreads | Common, unless an F test finds that the two spread more | Shrunk towards the common one | Common |
+|---|---|---|---|---|---|
+| +40% found, all spread alike | 46% | 52% | 77% | 72% | 80% |
+| no difference, all alike | 5.1% | 2.8% | 5.0% | 3.5% | 5.2% |
+| no difference, one of the two 3 times as wide | 5.1% | 5.9% | **12.6%** | **9.6%** | **13.8%** |
+| no difference, one of the two 10 times as wide | 5.2% | 5.7% | **18.4%** | **14.7%** | **20.6%** |
+| no difference, both 3 times as wide | 5.0% | 5.2% | **11.5%** | **9.0%** | **13.4%** |
+| no difference, one of six groups 3 times as wide | 5.1% | 6.5% | **14.9%** | **9.0%** | **17.8%** |
+| no difference, both at a fifth of the others | 4.8% | 3.7% | 6.6% | 4.7% | 7.1% |
+| +40% found, 40 figures with spreads of any size, 3 / 4 experiments | 43% / 63% | 42% / 58% | 57% / 69% | 54% / 67% | 60% / 71% |
+
+Every way that finds clearly more also finds clearly more that is not there. A test for equal spreads before the comparison does not
+help, because with three values it rarely sees the difference ([Zimmerman 2004](https://doi.org/10.1348/000711004849222)). The larger
+of both spreads keeps the error near 5% and gains six points, but only where all groups spread alike; where they do not, it finds
+less than the two alone, because one restless group hides the differences of all others. So the simplest way is used: the two alone.
+It is also what is recommended for differences within experiments ([Maxwell 1980](https://doi.org/10.3102/10769986005003269),
+[Boik 1981](https://doi.org/10.1007/bf02293733)) and between independent groups ([Ruxton 2006](https://doi.org/10.1093/beheco/ark016)).
+**The price:** with three experiments and groups that spread alike, a difference of 40% is found in 46% of the studies instead of 80%.
+A fourth experiment brings it to 74%, a fifth to 90%.
+
+What the calculation of the product finds:
+
+| The two compared, beside two others at 100 | Experiments | +40% found | Not there |
+|---|---|---|---|
+| both at 100 | 3 | 46.4% | 5.2% |
+| both at 100 | 4 | 74.1% | 4.9% |
+| both at 100 | 5 | 89.9% | 5.1% |
+| both at 100 | 3, each group its own | 12.2% | 3.6% |
+| both at 100 | 4, each group its own | 20.7% | 4.2% |
+| both at 100 | 5, each group its own | 28.8% | 4.2% |
+| both at 33 | 3 | 40.8% | 5.1% |
+| both at 20 | 3 | 33.7% | 5.0% |
+| both at 10 | 3 | 19.6% | 4.4% |
+
+| No difference, three experiments; spreads wider | Within units: difference / all groups | As independent: difference / all groups |
+|---|---|---|
+| none | 5.2% / 0.9% | 3.6% / 2.6% |
+| one of the two, 3 times | 5.2% / 2.5% | 3.8% / 2.8% |
+| one of the two, 10 times | 5.2% / 5.0% | 4.2% / 3.6% |
+| both, 3 times | 5.2% / 1.7% | 3.5% / 2.9% |
+| another, 3 times | 5.2% / 2.5% | 3.6% / 2.8% |
+| another, 10 times | 5.0% / 4.9% | 3.4% / 3.7% |
+| one of six, 10 times | 5.2% / 4.8% | 4.2% / 3.2% |
+
+The test of all groups uses the corrections of [Greenhouse and Geisser 1959](https://doi.org/10.1007/bf02289823) within units, and of
+[Brown and Forsythe 1974](https://doi.org/10.1080/00401706.1974.10489158) with the degrees of freedom of
+[Mehrotra 1997](https://doi.org/10.1080/03610919708813431) as independent. Without them it found up to 19 or 20% where one of six groups
+spreads ten times as wide. With three experiments they are careful where all groups spread alike.
+
+The highest rates in any shape that was tried, always with values that share no experiment and do not differ between days, one group ten
+times as wide and three experiments: 5.8% for a difference, and for the test of all groups 6.9% with four groups and 7.8% with six.
+
+| No difference anywhere; groups × experiments | Any difference from the control after the adjustment | All groups together |
+|---|---|---|
+| 3 × 3 | 4.9% | 1.9% |
+| 4 × 3 | 5.0% | 0.9% |
+| 6 × 3 | 5.0% | 0.2% |
+| 4 × 4 | 4.5% | 1.5% |
+| 3 × 3, each group its own | 2.9% | 3.0% |
+| 4 × 3, each group its own | 2.5% | 2.6% |
+| 6 × 3, each group its own | 2.3% | 2.2% |
+| 4 × 4, each group its own | 3.2% | 3.2% |
+
+| Two groups, however far apart (control at 100) | Three experiments | Four |
+|---|---|---|
+| 11 times as bright | 100.0% | 100.0% |
+| 30 times | 100.0% | 100.0% |
+| a knock-down to 15% | 99.9% | 100.0% |
+| to 8% | 99.5% | 100.0% |
+| to 3% | 94.3% | 99.5% |
+| a knock-out (nothing but background) | 82.6% | 98.8% |
+| no difference, both at 100 | 5.2% | 4.9% |
+| no difference, both at 10 | 4.4% | 4.3% |
+| no difference, both at 3 | 4.6% | 4.5% |
+| no difference, both at the background | 5.1% | 5.0% |
+
+| Experiments of the control / A / B | Compared | +40% found | Not there |
+|---|---|---|---|
+| 1–6 / 1–3 | A with the control | 45.9% | 4.8% |
+| 1–6 / 1–3 / B 1–6 | A with the control | 45.9% | 4.8% |
+| 1–6 / 1–3 / B 4–6 | A with the control | 45.9% | 4.8% |
+| 1–6 / 1–3 / B 4–6 | A with B | 35.6% | 3.5% |
+| 1–6 / 1–3 / B 3–6 | A with B | 46.6% | 3.0% |
+
+| Proportions of 400 cells, three experiments | Arcsine (used) | Plain proportions |
+|---|---|---|
+| 2% and 5%: found | 49.6% | 41.0% |
+| 20% and 30%: found | 53.8% | 50.8% |
+| 2% and 2%: not there | 5.1% | 4.2% |
+| 40% and 40%: not there | 4.9% | 4.8% |
+| 98% and 98%: not there | 5.1% | 4.2% |
+
+| Positive cells, both groups the same or not: the t test alone / the rule | Cells counted | Within three experiments | Within six | As independent, three |
+|---|---|---|---|---|
+| 2% and 2% | 400 and 20 | 28.6% / 0.0% | 19.8% / 1.1% | 27.6% / 0.1% |
+| 98% and 98% | 400 and 20 | 27.8% / 0.0% | 19.7% / 1.0% | 27.7% / 0.0% |
+| 1% and 1% | 400 and 10 | 54.3% / 0.0% | 52.4% / 0.0% | 53.5% / 0.0% |
+| 5% and 5% | 100 and 20 | 6.7% / 2.5% | 7.2% / 2.4% | 5.2% / 2.8% |
+| 30% and 30% | 400 and 10 | 5.2% / 0.5% | 4.5% / 0.8% | 4.0% / 0.8% |
+| 2% and 2% | 400 and 400 | 5.3% / 1.5% | 5.1% / 2.6% | 3.5% / 2.5% |
+| 30% and 30% | 400 and 400 | 4.8% / 2.9% | 4.8% / 4.0% | 3.3% / 3.3% |
+| 2% and 30% | 20 and 20 | 68.1% / 67.9% | 99.8% / 99.8% | 83.2% / 83.0% |
+| 2% and 30% | 400 and 20 | 80.7% / 80.7% | 100.0% / 100.0% | 79.3% / 79.2% |
+| 2% and 10% | 400 and 50 | 50.9% / 47.5% | 94.3% / 93.7% | 52.0% / 48.4% |
+| 2% and 5% | 400 and 400 | 49.4% / 49.1% | 98.2% / 98.2% | 40.5% / 40.3% |
+| 20% and 30% | 400 and 400 | 54.5% / 54.4% | 98.9% / 98.9% | 24.1% / 24.1% |
+
+| Cells per image, both groups the same: the t test alone / the rule | Images | Within three experiments | As independent, three |
+|---|---|---|---|
+| 0.3 | 20 and 1 | 18.4% / 0.0% | 18.4% / 0.1% |
+| 1 | 20 and 1 | 8.1% / 0.7% | 5.3% / 1.2% |
+| 3 | 5 and 2 | 4.9% / 0.6% | 2.9% / 1.6% |
+| 100 | 3 and 3 | 5.1% / 4.3% | 3.7% / 3.7% |
+
+(10,000 studies for each line of these two tables and of that about the settings.) In trials over proportions of 1 to 99%, 10 to 400 cells and
+three to six experiments, equal and unequal, the highest rate was 4.8% (through a third group 4.0%, all groups together 2.4%), and
+for 0.1 to 100 cells per image 5.1%; without the rule it was 63%.
+
+| True proportions, cells | Intervals that hold the true difference: t test / one common rate / the rule, three experiments | Six |
+|---|---|---|
+| 2% and 30%, 20 and 400 | 69% / 85% / 94% | 78% / 81% / 90% |
+| 2% and 10%, 20 and 400 | 68% / 99.8% / 99.8% | 78% / 96% / 96% |
+| 5% and 15%, 20 and 400 | 94% / 96% / 96% | 92% / 94% / 97% |
+| 30% and 2%, 20 and 400 | 95% / 99.8% / 99.8% | 95% / 99.9% / 99.9% |
+
+(6,000 studies; within experiments, without differences between days. The rate of each group costs power only where few cells meet a
+small difference: 5% against 15% with 20 and 400 cells is found in 11.5% instead of 14.7% with three experiments, 81% instead of 86% with six;
+30% against 2% as often as before.)
+
+**Real spreads are wider than these.** In the one registered public experiment with four groups in three experiments, the changes from
+the control have standard deviations of 0.14 to 0.4 of the logarithm; the simulations above have 0.17. A difference of 40% is
+then found less often than in 46% of the studies.
+
+**Known limits.** Chance in counting takes every cell for itself. Positive cells that lie in clumps are known less well than their number
+says: with a true 5% in both groups, 400 and 20 cells, and strong clumping (correlation 0.3 in groups of ten cells), 16 to 19% of the studies
+find a difference (the t test alone 24 to 27%). Nuclei that lie evenly spaced, as in a confluent layer, are known better: with 30
+of them in each experiment and half the spread of chance, 25% fewer are found in 23% of the studies of three experiments instead of 50%;
+with 180 there is no loss. Settings that no file records cannot be judged: groups with other settings are then compared like all others,
+and only groups without a record beside groups that have one are named. Three differences of three groups that rest on different
+units (A − B, B − C, A − C) need not add up; each states its own n.
 
 ### Unresolved-nucleoli policy 1.0.0 (2026-10-26)
 

@@ -16,10 +16,13 @@ from cytellect_api.db import workspaces
 from cytellect_api.regions import drawing
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from open_files import answers_close_files  # noqa: F401
 from PIL import Image
 from test_api_optional_channels import metadata
 from test_api_worker import HEADERS, authenticated
 from test_region_api import tiff_bytes
+
+pytestmark = pytest.mark.usefixtures("answers_close_files")
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 

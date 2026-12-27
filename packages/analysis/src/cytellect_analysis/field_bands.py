@@ -8,7 +8,9 @@ import ctypes
 import math
 import mmap
 import sys
+import traceback
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -39,12 +41,44 @@ def let_go(*arrays: np.ndarray) -> None:
     A worker is stopped at a limit of its memory, and the pages of a file that it has looked at count, too.
     """
     for array in arrays:
-        view: Any = array
-        while view is not None:  # a view of the array has the file through its base
-            if (memory := getattr(view, "_mmap", None)) is not None:
-                _unload(memory)
-                break
-            view = getattr(view, "base", None)
+        if (memory := _file_of(array)) is not None:
+            _unload(memory)
+
+
+def on_disk(array: np.ndarray) -> bool:
+    """Whether an array lies in a file, which stays open as long as the array is there."""
+    return _file_of(array) is not None
+
+
+@contextmanager
+def closing_files() -> Iterator[None]:
+    """For a function that reads planes from their files, as its decorator: when it ends with an error, the files are closed.
+
+    An array keeps its file open, and the frames of an error keep the arrays of every function that it came through. An error that
+    one of these holds itself (to raise it later) stays with them until Python looks for such circles, and until then Windows
+    neither deletes nor replaces the file. So the frames, which have all ended by now, let go of what they held. Around a part of a
+    function this would do nothing for that function: its own frame still runs.
+    """
+    try:
+        yield
+    except BaseException as error:
+        told, waiting = set[int](), list[BaseException | None]([error])
+        while waiting:
+            one = waiting.pop()
+            if one is not None and id(one) not in told:
+                told.add(id(one))
+                traceback.clear_frames(one.__traceback__)
+                waiting += [one.__cause__, one.__context__]
+        raise
+
+
+def _file_of(array: np.ndarray) -> mmap.mmap | None:
+    view: Any = array
+    while view is not None:  # a view of the array has the file through its base
+        if (memory := getattr(view, "_mmap", None)) is not None:
+            return memory
+        view = getattr(view, "base", None)
+    return None
 
 
 def _unload(memory: mmap.mmap) -> None:

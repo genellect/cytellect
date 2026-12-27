@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import numpy as np
-from cytellect_analysis.field_bands import label_areas
+from cytellect_analysis.field_bands import closing_files, label_areas
 from cytellect_analysis.images import sha256
 from cytellect_analysis.masks import polygon_mask, validate_labels
 from cytellect_analysis.pixel_values import is_plane, numbers
@@ -235,6 +235,7 @@ def _missing_region(reason):
             "raw_missing_reason": reason, "corrected_missing_reason": reason}
 
 
+@closing_files()
 def build_partition_table(store, nuclear, target, reference, field_record, fid, cid) -> RegionPartitionTable:
     """All records are owner-checked before this source-integrity boundary is entered."""
     sources = [_load_source(store, rev, fid) for rev in (nuclear, target, reference)]

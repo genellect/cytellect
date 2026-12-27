@@ -2,7 +2,7 @@
 
 The search is tested on registered public images, with two stand-ins for the detector: the outlines drawn for an image
 (BBBC039), from which what a wrong detection copy gives (a clump, pieces, nothing) is made; and what Fiji/StarDist found in
-fourteen small images on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
+fifteen small images on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
 import json
 import math
 import os
@@ -354,6 +354,56 @@ def test_a_clump_does_not_win_by_the_glow_around_it():
     assert record["separated_diameter_px"] == pytest.approx(typical_diameter(labels), rel=0.3)
 
 
+def test_small_nuclei_beside_a_bright_band_are_found_and_the_band_is_no_nucleus():
+    """The edge of a section of mouse muscle (public): on a coarse copy the bright fold is two objects as wide as half the field.
+    With 1.2.0 their area decided what a usual nucleus is, and their brightness how much the detection explains."""
+    crop = Recorded("muscle-band")
+    before, _, record = detect_sized_nuclei(crop.image, crop, protocol=PROTOCOL_1_2)
+    assert count(before) == 19 and record["looks"][2]["typical_diameter_px"] > 500 and "outsized" not in record["looks"][2]
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    assert count(labels) == 52 and record["kept"] == 1 and np.array_equal(labels, crop.on(None))
+    coarse = record["looks"][2]
+    assert (coarse["nuclei"], coarse["outsized"]) == (19, 2) and coarse["typical_diameter_px"] < 40
+    line = field_line({**record, "diameter_source": "image"})
+    assert "19 objects, 2 of them too wide for nuclei, typical diameter" in line
+
+
+def test_wide_nuclei_among_specks_stay_nuclei_of_the_copy_that_shows_them_whole():
+    """The other way round: large nuclei, and more specks than nuclei. On the copy on which the nuclei are 40 px wide the detector
+    finds nothing eight times smaller; where a finer one shows the specks too, that copy does not explain the image."""
+    crop = Recorded("chromocentres-48h")
+    whole = crop.on(177)
+    assert nuclear_detection._without_outsized(whole)[1] == 0
+    for name in ("wide-nucleus", "wide-nuclei", "touching-wide-nuclei", "very-wide-nucleus", "organoid"):
+        crop = Recorded(name)
+        kept = [detect_sized_nuclei(crop.image, crop, protocol=protocol)[0] for protocol in (PROTOCOL_1_2, PROTOCOL)]
+        assert np.array_equal(*kept)
+    # Two objects do not say which of them is the nucleus.
+    pair = np.zeros((400, 400), np.uint32)
+    pair[50:350, 50:350], pair[5:15, 5:15] = 1, 2
+    assert nuclear_detection._without_outsized(pair)[1] == 0
+
+
+def test_nuclei_too_small_on_a_copy_made_for_something_wide_are_looked_at_on_the_finest():
+    """The estimates are those of a band, and the coarse copy shows the small nuclei all the same, a few pixels wide."""
+    image, drawn = (enlarged(array, 4) for array in field())
+    typical, sides = typical_diameter(drawn), []
+    some = np.where(drawn % 2, drawn, 0).astype(np.uint32)
+
+    def detector(side, number):
+        sides.append(side)
+        return (drawn if side is None else some if number == 0 else np.zeros_like(drawn)), {}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(nuclear_detection, "estimate_nuclear_size", lambda image: {
+            "component_diameter_px": 4 * typical, "separated_diameter_px": None, "diameters_px": [4 * typical]})
+        patch.setattr(nuclear_detection, "EXPLAINED_WELL", 0.2)  # what the detector missed is not what asks for the finest copy
+        for protocol, found in ((PROTOCOL_1_2, some), (PROTOCOL, drawn)):
+            sides.clear()
+            labels, _, record = detect_sized_nuclei(image, detector, protocol=protocol)
+            assert (sides[-1] is None) == (protocol == PROTOCOL) and count(labels) == count(found)
+    assert [look["reason"] for look in record["looks"]] == ["components", "coarser", "finest"]
+
+
 def halves(labels):
     """Every nucleus cut in two along the row of its middle."""
     rows = np.arange(labels.shape[0])[:, None]
@@ -660,6 +710,8 @@ def test_the_methods_text_gives_the_numbers_that_the_search_uses():
     assert ("a tenth of the long side" in text and "wider than a quarter of the field's long side" in text
             and "one three times coarser, three detections at most" in text)
     assert nuclear_detection.EXPLAINED_MOSTLY == 0.5 and "less than half on their own terms" in text
+    assert "more than 8 times wider than the median" in text and nuclear_detection.OUTSIZED == 8
+    assert "too wide" not in _sized_methods(PROTOCOL_1_2) and "times wider" not in _sized_methods(PROTOCOL_1_2)
 
 
 def test_the_methods_text_of_an_enlarged_copy_and_of_a_large_field():
@@ -858,7 +910,7 @@ def test_real_detections_of_a_field_without_nuclei_and_of_one_under_a_bright_bac
 @pytest.mark.parametrize("name", ["chromocentres-48h", "chromocentres-24h", "organoid", "wide-nucleus", "wide-nuclei",
                                   "touching-wide-nuclei", "very-wide-nucleus", "one-small-nucleus", "embryo",
                                   "noisy-plane-12", "noisy-plane-10", "empty-plane-6", "empty-plane-3",
-                                  "glow-without-nuclei"])
+                                  "glow-without-nuclei", "muscle-band"])
 def test_real_detections_of_the_small_crops_end_as_the_recorded_ones(fiji, name):
     """What the fast tests take from fixtures/public/nuclear-size/detections.npz is what the detector finds today. The recording
     has the copies that 1.2.0 asks for. 1.3.0 gives the same nuclei, and where it takes an enlarged copy as many of the drawn ones."""
@@ -872,5 +924,7 @@ def test_real_detections_of_the_small_crops_end_as_the_recorded_ones(fiji, name)
     if record["looks"][record["kept"]]["reason"] == "enlarged":
         assert name in ("embryo", "one-small-nucleus")
         assert matched(crop.drawn, present) >= 0.95 * matched(crop.drawn, labels)
+    elif name == "muscle-band":  # where 1.2.0 fails
+        assert count(labels) == 19 and count(present) == pytest.approx(52, abs=3)
     else:
         assert count(present) == count(labels) and matched(labels, present) >= 0.95 * count(labels)

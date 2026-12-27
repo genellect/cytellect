@@ -20,7 +20,7 @@ from cytellect_analysis.compartment_review import comparable_region_recipe
 from cytellect_analysis.compartment_summary import compartment_regions, compartment_summary
 from cytellect_analysis.detector_units import for_the_copy, levels, of_the_image, recorded, sees_the_image
 from cytellect_analysis.engine import ONE_RUN_FIELD_SIDE, detect_nuclei, needs_tiles, stop_kept_engine
-from cytellect_analysis.field_bands import in_bands, label_areas, let_go, save_plane
+from cytellect_analysis.field_bands import in_bands, label_areas, let_go, on_disk, save_plane
 from cytellect_analysis.images import sha256
 from cytellect_analysis.masks import (
     apply_compartment_edit,
@@ -638,8 +638,10 @@ def run_region_analysis(store, settings, job, output):
                 save_plane(label_path, labels, np.uint32)
                 label_file = _file_record(label_path)
             seen.clear()
-            if in_bands(labels.shape) or max(labels.shape) > ONE_RUN_FIELD_SIDE:
-                labels = np.load(label_path, mmap_mode="r", allow_pickle=False)  # the detector's own files go
+            # The detector's own files go, and Windows deletes none that is open. The labels of a smaller field are in such a
+            # file, too, when small nuclei were detected in tiles of an enlarged copy.
+            if on_disk(labels) or in_bands(labels.shape) or max(labels.shape) > ONE_RUN_FIELD_SIDE:
+                labels = np.load(label_path, mmap_mode="r", allow_pickle=False)
                 let_go(labels, *channels.values(), *outlines.values())
             # Geometry survives background/measurement errors for recovery and review.
             field_masks[fid] = {

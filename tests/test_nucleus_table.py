@@ -21,11 +21,14 @@ from cytellect_api.files import LocalFiles
 from cytellect_api.nucleus_tables import joining
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker import regions
+from open_files import answers_close_files  # noqa: F401
 from sqlalchemy import select, update
 from test_api_worker import HEADERS, authenticated
 from test_region_compartment_worker import compartment_config
 from test_region_nuclear_worker import install_detector, nuclear_fields
 from test_region_worker import execute
+
+pytestmark = pytest.mark.usefixtures("answers_close_files")
 
 SHA = "a" * 64
 OUTLINES = Path(__file__).resolve().parents[1] / "fixtures/public/baseline/outlines.npz"
@@ -476,8 +479,7 @@ def test_the_label_images_are_read_and_joined_while_their_memory_is_taken(tmp_pa
         happened.append("given back")
 
     def loaded(path, **options):
-        if "mmap_mode" not in options:
-            happened.append("read")
+        happened.append("read")  # before "taken" too: how large the images are
         return load(path, **options)
 
     monkeypatch.setattr(LocalFiles, "taking", taking)
@@ -491,4 +493,4 @@ def test_the_label_images_are_read_and_joined_while_their_memory_is_taken(tmp_pa
 
     assert after(0)[:5] == ["taken", "read", "read", "joined", "given back"] and after(1) == ["taken", "read", "joined", "given back"]
     size = 1024**2
-    assert len(taken) == 2 and 3 * (taken[0] - size) == 7 * (taken[1] - size) > 0
+    assert len(taken) == 2 and (taken[0] - size) == 2 * (taken[1] - size) > 0

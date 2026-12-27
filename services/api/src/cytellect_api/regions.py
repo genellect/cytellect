@@ -13,7 +13,7 @@ from cytellect_analysis.display_contracts import (
     OriginalRgbPreviewMetadata,
     RegionPreviewDisplayMetadata,
 )
-from cytellect_analysis.field_bands import BAND_PIXELS
+from cytellect_analysis.field_bands import BAND_PIXELS, closing_files
 from cytellect_analysis.gfp_gate import (
     apply_control_gate,
     apply_exploratory_gate,
@@ -175,6 +175,7 @@ class GfpGateRequest(BaseModel):
 PREVIEW_RENDERER = "grayscale-png/2"
 
 
+@closing_files()
 def drawing(path):
     """How many bytes of memory a preview of this plane takes at most while it is drawn (tests/test_preview_display.py measures it):
     more for each pixel where its values are not looked up in a table, and of a large plane one band of rows at a time."""
@@ -198,6 +199,7 @@ def drawing_original(series):
     return rgb.shape, output.getvalue()
 
 
+@closing_files()
 def outlines(store, path):
     """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
     they have about as many corners as can be seen there; the regions themselves are the label image. How much memory they take
@@ -442,6 +444,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, *(["outline"] if shown == "outline" else []), channel_id, low, high, gain, path.stat().st_size,
                                          path.stat().st_mtime_ns, *([size] if size != "full" else [])]).encode("ascii")).hexdigest()[:32]
 
+        @closing_files()
         def draw():
             pixels = np.load(path, allow_pickle=False, mmap_mode="r")
             png, display = render_preview_with_display(

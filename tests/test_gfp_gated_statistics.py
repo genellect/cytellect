@@ -15,7 +15,7 @@ from cytellect_analysis.common_statistics import (
     analyze_region_comparison,
 )
 from cytellect_analysis.common_statistics_contracts import RegionAssociationRequest, RegionComparisonRequestV2
-from cytellect_analysis.common_statistics_figures import render_common_statistics
+from cytellect_analysis.common_statistics_figures import common_statistics_methods, render_common_statistics
 from cytellect_analysis.compartment_observations import describe_compartment_summary
 from cytellect_analysis.compartment_summary import compartment_summary
 from cytellect_analysis.descriptive import describe_regions
@@ -200,6 +200,15 @@ def test_a_threshold_of_other_numbers_is_said_and_not_tested(monkeypatch, fracti
     read = analyze_region_comparison(report, config, RegionComparisonRequestV2.model_validate(body))
     assert ("acquisition_value_types_differ" in read["acquisition"]["test_withheld"]) == differ == ("acquisition_value_types_differ" in read["warnings"])
     assert not differ or read["comparisons"] == [] and units(read) == units(result)
+    # And comparison 3.0.0: also for a size, because the threshold decided which nuclei are compared.
+    for metric in ("mean", "area_px"):
+        selection = {**body["selection"], "metric": metric, "channel_id": None if metric == "area_px" else "ncl"}
+        third = analyze_region_comparison(report, config, {"mode": "region-experimental-unit", "version": "3.0.0", "selection": selection,
+                                                           "conditions": ["A", "B"], "control": "A", "p_from": 2})
+        assert (third["p_value"]["reason"] == "threshold_types_differ") == differ == (third["acquisition"]["test_withheld"] == ["acquisition_value_types_differ"])
+        assert not differ or third["comparisons"] == [] and third["changes"][0]["change"] is None and [note["code"] for note in third["notes"]][-1] == "threshold_types_differ"
+        methods = common_statistics_methods(third)
+        assert methods.count("different types of numbers") == differ and ("share a threshold hold different types of numbers" in methods) == differ
 
 
 DESCRIPTION = {"mode": "descriptive", "selection": {"source": "region", "region_set_id": "nuclei", "channel_id": "ncl", "metric": "mean"}}

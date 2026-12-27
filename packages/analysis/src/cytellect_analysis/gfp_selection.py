@@ -370,12 +370,13 @@ def _value_warnings(record):
             *(["gfp_gate_value_types_differ"] if record.get("value_types_differ") else [])]
 
 
-def recorded_gate_lines(selection):
-    """Methods/caption lines for a saved result ``selection``; empty when ungated."""
+def recorded_gate_lines(selection, *, types=True):
+    """Methods/caption lines for a saved result ``selection``; empty when ungated. ``types``: also that fields which share a threshold hold
+    different types of numbers, where nothing else says so."""
     from .channel_selection import methods_sentences as channel_methods
     channel, gfp = (selection or {}).get("channel_gate"), (selection or {}).get("gfp_gate")
     lines = channel_methods(channel) if channel is not None else [] if gfp is None else methods_sentences(gfp)
-    if (channel or gfp or {}).get("value_types_differ"):
+    if types and (channel or gfp or {}).get("value_types_differ"):
         lines = [*lines, "Fields that share a threshold hold different types of numbers, whose scales can differ: above and below "
                  "the threshold can mean something else in each of them."]
     return lines
