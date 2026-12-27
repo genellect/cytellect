@@ -20,8 +20,8 @@ finest copy of 1.2.0, the detector also looks at an enlarged one, in tiles if ne
 beyond 4,096 px is searched in windows of it and then detected as a whole at the size found there
 (``detect_sized_field``). And it does not count objects that are far wider than most of the same detection
 (``_without_outsized``), nor takes the wide objects of one copy for the whole nuclei of another that lie beside them
-(``_misses``): under 1.2.0 a bright band of tissue in the field set the size, and hundreds of small nuclei were lost. For every
-other image the two protocols are the same.
+(``_misses``): under 1.2.0 a bright band of tissue in the field set the size, and hundreds of small nuclei were lost. Where none of
+this applies, the two protocols are the same; ``_misses`` can decide by itself, without anything wide in the image.
 
 Nothing here looks at where an image comes from, and measurements use the original pixels as before. The methods that
 were compared, the images and the results, failures included: docs/public-nuclear-size-validation.md.

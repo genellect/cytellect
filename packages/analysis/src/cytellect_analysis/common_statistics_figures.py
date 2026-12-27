@@ -221,7 +221,8 @@ def common_statistics_methods(result):
         else:
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
         lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
-        lines.extend(recorded_gate_lines(source.get("selection")))
+        said = pooled and any(item["code"] == "threshold_types_differ" for item in source["acquisition"]["differences"])
+        lines.extend(recorded_gate_lines(source.get("selection"), types=not said))
         lines.extend(saturation_lines(source.get("selection")))
         if not pooled:
             lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "

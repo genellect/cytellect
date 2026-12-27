@@ -43,11 +43,12 @@ from .experiment_comparison import (
     near_zero,
     unit_value,
 )
-from .experiment_comparison_images import DAYS, PIXELS, SETTINGS, STORAGE, Taken
+from .experiment_comparison_images import DAYS, PIXELS, SETTINGS, STORAGE, THRESHOLD, Taken
 from .gfp_selection import gate_record_key, gate_warnings
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
 from .region_source import source_fingerprint
+from .saturation import by_condition, saturated
 
 # A cell cut by the edge of the image is too small: its size, its shape, its total brightness and what is added up in it
 # are wrong. Its mean brightness is not, and it still counts as a cell.
@@ -61,14 +62,14 @@ COUNTED = PER_IMAGE | {"nucleus_density_per_mm2", "positive_fraction"}
 UNIT_WORDS = {"run": "independent experiment", "animal": "animal"}
 # The one experiment of a group that nothing divides, beside groups whose experiments are named.
 UNNAMED = "not named"
-# Numbers as the file holds them: those of 8 and of 16 bits have no common unit.
+# Numbers as the file holds them: those of different types (8 and 16 bits, or fractions) have no common unit.
 BRIGHTNESS = frozenset({"mean", "median", "integrated", "mean_corrected", "median_corrected", "integrated_corrected"})
 # Ratios of two brightnesses of one image, in which the exposure time cancels out.
 WITHOUT_EXPOSURE = frozenset({LOG2, "cv_corrected"})
 # The scale on which the values of a measure spread alike at every level, by what kind of number it is.
 SCALE = {"ratio": "log", "difference": "log", "fraction": "arcsine", "log2": "plain"}
 # How a difference that was not tested because of how its images were taken stands in the acquisition record.
-WITHHELD = {STORAGE: "acquisition_storage_differs", SETTINGS: "acquisition_settings_differ", PIXELS: "acquisition_pixel_sizes_differ"}
+WITHHELD = {THRESHOLD: "acquisition_value_types_differ", STORAGE: "acquisition_storage_differs", SETTINGS: "acquisition_settings_differ", PIXELS: "acquisition_pixel_sizes_differ"}
 
 
 def _parts(row: Mapping[str, Any], metric: str, summary: Mapping[str, Any] | None) -> tuple[float, float]:
@@ -170,7 +171,7 @@ def _ledgers(snapshot, observations, report, request, sources, control_fields, g
     return list(images.values()), list(units.values()), selected, ledger, missing, dict(counts)
 
 
-def _taken(sources, snapshot, selected, request) -> tuple[dict[str, Any], Taken]:
+def _taken(sources, snapshot, selected, request, gate) -> tuple[dict[str, Any], Taken]:
     """What the files record about the images shown: for the result, and for the decision what is compared with what."""
     metric, selection = request.selection.metric, request.selection
     positivity = getattr(selection, "positivity", None)
@@ -202,14 +203,18 @@ def _taken(sources, snapshot, selected, request) -> tuple[dict[str, Any], Taken]
     elif samples_space(metric) or metric in IN_PIXELS:
         ways[PIXELS] = [*pixel_size_ways(infos)]
         recorded[PIXELS] = set(record["pixel_sizes"]["known_field_ids"])
-    return record, Taken(images, ways, recorded, raw=metric in BRIGHTNESS, exposures=exposures)
+    return record, Taken(images, ways, recorded, raw=metric in BRIGHTNESS, exposures=exposures,
+                         one_threshold=not (gate or {}).get("value_types_differ"))
 
 
-def _how_taken(record, found) -> list[dict[str, Any]]:
+def _how_taken(record, found, taken) -> list[dict[str, Any]]:
     """Completes the record with what was compared and what was not, and returns the lines that this gives."""
     record["differences"], record["shifts"] = found["taken"], found["shifts"]
     record["units_with_other_settings"] = sorted({name for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for name in item["units"]})
     record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in {own.state for own in found["differences"].values()} | {found["omnibus_state"]}]
+    compared = [own.own for own in found["differences"].values() if own.own.why is None]
+    if any(not taken.on_one_scale([*own.first, *own.second]) for own in compared):
+        record["types_differ_between_units"] = True
     notes: dict[str, dict[str, Any]] = {}
     for item in record["differences"]:
         note = notes.setdefault(item["code"], {"code": item["code"], "conditions": [], "units": []})
@@ -278,11 +283,11 @@ def analyze_experiment_comparison(report, config, request, observed):
     units = [Unit(row["condition"], row["experimental_unit"], row["value"], row["pair"], (own[0], own[1]) if (own := counts.get((row["condition"], row["experimental_unit"]))) else None)
              for row in summary]
     groups, wanted = request.conditions, _wanted(request)
-    acquisition, taken = _taken(sources, snapshot, selected, request)
+    acquisition, taken = _taken(sources, snapshot, selected, request, gate)
     # What is compared with what is decided here, once; everything below reads it.
     metric, words = request.selection.metric, UNIT_WORDS[request.unit]
     found = compare_units(units, groups, contrasts=wanted, method=request.method, least=request.p_from, taken=taken, scale=SCALE[metric_scale(metric)])
-    shown, notes, paired = found["shown"], _how_taken(acquisition, found), found["kind"] == "paired"
+    shown, notes, paired = found["shown"], _how_taken(acquisition, found, taken), found["kind"] == "paired"
     compared, tested = ({(unit.group, unit.unit) for unit in own} for own in ([unit for own in shown.values() for unit in own], found["tested"]))
     p_value = {"shown": bool(tested), "reason": found["reason"], "from_two": found["from_two"]}
     lines = _lines(found, p_value, request, units, compared, images, unit_ledger)
@@ -378,16 +383,17 @@ def _lines(found, p_value, request, units, compared, images, unit_ledger) -> lis
     return lines
 
 
-def _saturated(report, request, selected) -> dict[str, int]:
-    """Cells and images whose brightest pixels were cut off by the camera or the file; they stay in the comparison."""
+def _saturated(report, request, selected) -> dict[str, Any]:
+    """Cells and images whose brightest pixels were cut off by the camera or the file, and for how many cells of each group this is so or
+    cannot be known; they stay in the comparison."""
     channel = getattr(request.selection, "channel_id", None)
     if channel is None or reads_no_stain(request.selection.metric):
         return {}
     used = {(row["field_id"], row["region_id"]) for row in selected}
     hit = {(fid, row["region_id"]) for fid, table in report["field_tables"].items() for row in table["rows"]
-           if row["channel_id"] == channel and (fid, row["region_id"]) in used
-           and (row["storage_limit_fraction"] > 0 or (row["acquisition_saturation_fraction"] or 0) > 0)}
-    return {"saturated_observations": len(hit), "saturated_fields": len({fid for fid, _ in hit})}
+           if row["channel_id"] == channel and (fid, row["region_id"]) in used and saturated(row)}
+    counts = by_condition(selected, report["field_tables"], channel)
+    return {"saturated_observations": len(hit), "saturated_fields": len({fid for fid, _ in hit}), **({"saturation": counts} if counts else {})}
 
 
 def with_record(result, report, config, provenance):

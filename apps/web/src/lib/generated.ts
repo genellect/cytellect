@@ -3160,7 +3160,8 @@ export interface components {
          * @description One line beside the figure. The screen writes the words; the facts are here.
          *
          *     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
-         *     ``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
+         *     ``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.
+         *     ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
          *     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
          *     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
          *     part differs, and they are compared.
@@ -3173,7 +3174,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "threshold_types_differ" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -5724,7 +5725,7 @@ export interface components {
             /** Shown */
             shown: boolean;
             /** Reason */
-            reason?: ("one_group" | "one_unit" | "units_needed" | "none_chosen" | "no_variation" | "settings_differ" | "storage_differs" | "pixel_sizes_differ") | null;
+            reason?: ("one_group" | "one_unit" | "units_needed" | "none_chosen" | "no_variation" | "settings_differ" | "storage_differs" | "threshold_types_differ" | "pixel_sizes_differ") | null;
             /**
              * From Two
              * @default false
