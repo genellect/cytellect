@@ -398,7 +398,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       const made = await within(workspace(folderOf([...own.files.values()].map(intakePath))), signal);
       own.workspace = made;
       // The workspace that was made for these files is the one that is open now.
-      if (opened === null) opened = made;
+      if (opened === null) {opened = made;listed = false;}
       publish();
     }
     if (!own.asked) {
@@ -654,6 +654,8 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     async open(id: string | null, shown: ReadonlySet<string> = new Set()) {
       if (id === opened && listed) return;
       opened = id;listed = id === null;trouble = "";
+      // Chosen while the workspace was on its way: they are for this one.
+      for (const own of owns) own.workspace ??= id;
       // What this page still sends goes on, and what it can send once more is kept.
       owns = owns.filter(own => own.workspace === id || !!own.walk || holds(own));
       publish();

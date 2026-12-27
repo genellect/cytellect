@@ -45,6 +45,19 @@ describe("images on their way", () => {
     expect(JSON.parse(sent[0]).plan).toEqual(plan);
     expect(imports.getSnapshot().items).toMatchObject([{stage: "done", view: {fields: [{name: "WT"}]}}]);window.imports.dispose();
   });
+  it.each(["the screen", "the import"])("belong to the workspace that is just being opened, also when %s knows it first", async first => {
+    const {world, choose, window: earlier} = await opened();
+    void earlier.imports.add(choose(["broken.tif", "broken"]));await world.rest();world.close(earlier);
+    let told!: (id: string) => void;
+    const known = new Promise<string>(done => {told = done;}), {imports, state} = world.window(() => known), apart: unknown[] = [];
+    imports.subscribe(() => apart.push(state().apart));
+    void imports.open(null);void imports.add(choose(["a.tif", "image 1"]));await world.settle();
+    if (first === "the screen") {void imports.open("w");await world.settle();told("w");} else {told("w");await world.settle();void imports.open("w");}
+    await world.rest();
+    expect(apart.filter(Boolean)).toEqual([]);
+    // What was said of the earlier files is there too.
+    expect(state().items.map(({view}) => [view!.fields.length, view!.without_picture.length])).toEqual([[0, 1], [1, 0]]);
+  });
   it("are named when there is nothing to send at all", async () => {
     const {world, window, imports, item, asked, choose} = await opened(), named = vi.fn();
     void imports.add(choose(["memo.docx", "x"]), named);await world.rest();
