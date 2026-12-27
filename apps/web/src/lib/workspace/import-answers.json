@@ -5825,7 +5825,7 @@
    ]
   },
   {
-   "name": "colours that were chosen one after the other are images of their own, and one that holds them all is offered in their place",
+   "name": "colours that were chosen one after the other are images of their own, and one that holds them all takes their place",
    "steps": [
     {
      "ask": "POST /imports",

@@ -9,8 +9,8 @@ import path from "node:path";
  * What a researcher meets with real files and the real service: every chosen file is sent as it is, the images inside appear, and
  * what gave none is explained beside them. The files hold the registered public BBBC007 fields a9 and f9620 (DNA and actin) with
  * their values unchanged; the image of numbered regions is an array of a9's size, of which only the numbers count. What the
- * service finds in the files of each maker is tested in tests/test_import_worker.py. No file names its stains, so nuclei are looked for
- * only where a test picks the image that shows them (the last one).
+ * service finds in the files of each maker is tested in tests/test_import_worker.py. No file names its stains: where two colours are there,
+ * the pixels say which one shows the nuclei.
  */
 const inputs = process.env.CYTELLECT_REAL_INPUTS, python = process.env.CYTELLECT_TEST_PYTHON, data = process.env.CYTELLECT_TEST_DATA_DIR;
 const api = process.env.CYTELLECT_TEST_API_ORIGIN, origin = process.env.CYTELLECT_WEB_URL;
@@ -116,15 +116,15 @@ test.describe("real files against the real API", () => {
     // DNA and actin of a9: two stains of one place.
     await page.getByTestId("file-input").setInputFiles([tiff("WT_c1.tif", input.colours[0].buffer), tiff("WT_c2.tif", input.colours[1].buffer)]);
     await expect(line(page)).toHaveText("画像を 1 枚追加", {timeout:120000});await expect(cards(page)).toHaveCount(1);
-    // No name says which colour shows the nuclei: that is asked first.
-    await none.click();await expect(open).toBeVisible({timeout:60000});await expect(page.getByText("画素を比べて")).toHaveCount(0);await open.click();
+    // No name says which colour shows the nuclei; the pixels do, and nothing is asked.
+    await expect(open).toBeVisible({timeout:60000});await expect(page.getByText("画素を比べて")).toHaveCount(0);await open.click();
     await expect(panel).toContainText("同じ場所の別の色と判断した");await panel.getByRole("button", {name:"閉じる", exact:true}).click();
     // Two corners of f9620: two places, whatever the names could mean.
     const corner = (name:string, part:string) => tiff(name, written(["f9620-dna.tif"], `tifffile.imwrite(out,images[0][${part}].copy())`));
     await page.getByTestId("file-input").setInputFiles([corner("GFP_1.tif", ":200,:200"), corner("RFP_1.tif", "200:,200:")]);
     await expect(cards(page)).toHaveCount(3, {timeout:120000});await cards(page).filter({hasText:"RFP_1"}).click();
-    // GFP and RFP are images of two kinds now: it is asked for each, first for the one that is selected.
-    for (const name of ["RFP_1", "GFP_1"]) {await expect(page.getByRole("region", {name:"核の画像"}).getByText(name, {exact:true})).toBeVisible({timeout:60000});await none.click();}
+    // One colour alone says nothing of its nuclei: it is asked for the image that is opened.
+    await expect(page.getByRole("region", {name:"核の画像"}).getByText("RFP_1", {exact:true})).toBeVisible({timeout:60000});await none.click();
     await expect(open).toBeVisible({timeout:60000});await open.click();await expect(panel).toContainText("別の場所の画像と判断した");
   });
 
@@ -187,8 +187,7 @@ test.describe("real files against the real API", () => {
       const controlLabel = async () => {const saved = (await design(page))!;return saved.groups.find(({id}) => id === saved.control_group_id)?.label;};
       // The name 「control」 means one; how the cells were prepared is never read from the folders (E-05).
       expect(await controlLabel()).toBe("control");expect(own.independence_confirmed).toBe(false);expect(own.run_preparation).toBeUndefined();
-      // No recorded name says which image shows nuclei; once picked, the panes name the control and change it.
-      await page.getByRole("region", {name:"核の画像"}).getByRole("button").first().click();
+      // No recorded name says which image shows nuclei, and the pixels do. The panes name the control and change it.
       await page.getByRole("button", {name:"対照にする", exact:true}).click({timeout:120000});
       // It is saved once the nuclei have been looked for.
       await expect.poll(controlLabel, {timeout:300000}).toBe("treated");
