@@ -102,7 +102,7 @@ The Web service, which is in preparation, runs the same `create_app` with `CYTEL
 
 | Boundary | Current implementation | Replacement |
 |---|---|---|
-| Identity | `principal.py`: invite exchange and hashed sessions; owner ID | Web service: the same function with the relay's statement of a laboratory account ([above](#who-asks); the screens are W09) |
+| Identity | `principal.py`: invite exchange and hashed sessions; owner ID | Web service: the same function with the relay's statement of a laboratory account ([above](#who-asks)), and the [entry screens](web.md#entry-screens-of-the-web-service) |
 | Database | SQLAlchemy Store and Alembic schema, local SQLite WAL | Web service: the same Store on PostgreSQL ([above](#sqlite-and-postgresql)) |
 | Artifacts | `store.files` over the private data folder ([stored files](#stored-files)) | Web service: private object storage behind the same calls (K4, K5) |
 | Reading files | `cytellect_analysis.importing` in a process of its own, over files on the disk | Web service: the same process where the analyses run, with files that the browser sent to object storage (W13, K12) |
