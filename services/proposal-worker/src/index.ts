@@ -7,6 +7,7 @@
  * and returns an unvalidated draft that the local API validates. Request bodies,
  * goals and images are never logged or stored.
  */
+import type { GoogleEnv } from "./google-login";
 import { RECORDS_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, FIGURE_PROMPT_VERSION, INTENT_PROMPT_VERSION, draftProposal, inputTokenCeiling, MODEL, ModelError, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, LEGACY_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, observedCost, type CallResult, type ObservedUsage, type Preview, type Provider, type ReasoningEffort } from "./openai";
 import { CLAUDE, CLAUDE_WHEN_DECLINED } from "./anthropic";
 import { D1Store, type D1Database, type Store } from "./store";
@@ -20,7 +21,7 @@ import { bearer, equal, json, month, nextMonth, readObject, sha256, token } from
 import { configuredMailer, type Mailer } from "./mail";
 import { noticesAfterSettlement, sendIncidentNotice, sendNotice, type NoticeContext } from "./budget-notices";
 
-export interface Env extends CloudEnv {
+export interface Env extends CloudEnv, GoogleEnv {
   DB: D1Database;
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;

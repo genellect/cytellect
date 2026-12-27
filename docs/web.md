@@ -127,6 +127,12 @@ and opens the comparison. An answer that names one nuclear stain says so (「核
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
 this (requirement L01).
 
+The service also takes any files as they are and finds the images in them ([imports](generic-regions.md#imports)). The
+screens described here do not use it yet: they judge each file and register it as below, until unit R4 of the
+[design](drafts/open-any-image/plan.md) changes them. For an imported field the list of fields says in words how it was
+read (`reading_lines`) and what of that belongs on the axis of a figure (`axis_note`), and
+`GET /v1/region-fields/{id}/preview?plane=outline` shows the plane on which its outlines are detected.
+
 An empty workspace opens on adding images ([#284](https://github.com/genellect/cytellect/issues/284) W5): a panel on
 the workspace's own light surface (never an empty dark image stage, which reads as an image that failed to load)
 offers 画像を選択, フォルダーを選択 and a drop, the accepted formats in one line, and three pictures of one registered
@@ -139,7 +145,7 @@ the list first.
 Each file is judged by `POST /v1/intake/inspect` (one at a time; nothing is stored; the Web service judges it
 [in the browser](#web-service-build)) and listed with its thumbnail and role: images grouped into the fields they
 will make with their channels (追加待ち, 読み込み中 while judged), a mask candidate with the fields of its size
-(寸法の一致) and a copy with what it copies (同一内容, 別の撮影として追加). Above them, the files that cannot be used as
+(寸法の一致; three of them and the number of the others) and a copy with what it copies (同一内容, 別の撮影として追加). Above them, the files that cannot be used as
 they are stand by reason, one line each (「Z スタック・タイムラプス：4 件」) with what to do next, a limit with its
 value, and the names with the file's own numbers and the cell it goes to (差し替え, for every image that can be used once it is saved in another way): unreadable files (読み取れない) and files that are not a TIFF
 (対象外), which the file picker offers too, so that a maker's format is answered and not hidden. 「画像の保存のしかた」
@@ -155,12 +161,11 @@ group: a stain chosen without a cell joins the cell its field was chosen in, and
 cells are two fields. An OME-TIFF with its own metadata is a field of its own, and the stains of a copy kept as a
 separate acquisition stay one field. A 32-bit float or signed 16-bit
 image is 読み取れない (「8/16-bit 以外の画像」), not a mask candidate, and counts as a missing image. 追加 registers
-the fields (W1) and records the unreadable files as rows with stage `inspect` (at the record's limit of 100 rows the
-rest gets no row, and is listed with its own reason; an image that could be read is then listed as beyond the record's limit or,
-without a row that can be removed, as beyond the workspace's); with a field registered the image
+the fields (W1) and records the unreadable files as rows with stage `inspect`; a full disk ends the addition, and the
+images not registered yet stay in the list ([I07](requirements.md#limits-that-stay-i07)); with a field registered the image
 shows next and what was not added waits behind 取込 n件 (the chosen files and the saved rows), so nothing that was
 read stands behind a clean-up. The line beside 取込 counts the whole 追加 (「登録：3 視野 · 読み取れない：2 件」),
-however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that shows nuclei. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines are measured again. No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
+however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that shows nuclei. Known fault until the new import: an image added after the stains were saved gets none, is not detected by itself, and 測定 says 「核の検出には、核染色の指定が必要です」; saving 染色対応 or 核染色 on it settles it. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines are measured again. No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
 input. The names of files not yet added are kept for this tab, with the cell each was chosen in and the file's size
 and last-modified time, and come back after a reload as 「再選択」 rows (each with its cell), on which the list opens
 by itself (the browser cannot keep the files). A file chosen again, by the row's 選択, by 画像を追加 or in the same
@@ -186,9 +191,9 @@ waiting, not detecting. The header counts the finished steps of each stage and n
 runs); a run of one stage is said in words: 「核を検出中 · 3/18 視野 · 5 秒」, 「核を再測定中 · 0/18 視野」. Fields are named
 here, in the list, in the panes and in 実験 by the part of the name that differs between them; the title keeps the whole
 name, as saved results and exports do. Nothing is estimated. While the run goes
-on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
-and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
-neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
+on (read every 0.5 s, only the steps that changed since the last read), each finished field shows its count, and the
+candidate outlines and values of the fields on screen at once (A2, [what the screen reads](#what-the-screen-reads)); a
+field's result is one request (`region-result`, A4), and neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
@@ -207,15 +212,35 @@ comparison, and an association, which analyses every group, is withheld, each wi
 With a GFP nucleus filter the analysed nuclei are known only to the API, which then decides.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
 
+## What the screen reads
+
+An experiment can hold a thousand images (requirement I07), so the screen reads the images, outlines and values that are
+on it, and for all others their counts (2026-12-25, F6 of the [cloud migration plan](drafts/cloud-migration/units-images.md#f6-枚数色の数容量の上限を見直す)).
+Nothing about it shows, except that an image can appear a moment after its card.
+
+| What | Read |
+|---|---|
+| The fields, their design and their stains | Whole, when the workspace opens and after a change |
+| Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
+| The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
+| The image of a card in a list | A small one (`size=small`), when the card scrolls into view, four at a time |
+| A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |
+| A comparison | Its estimates, tests, counts and conditions (`GET /v1/jobs/{id}/result?observations=false`). The value of every nucleus is read when 図の元データ is opened, 1,000 rows at a time (`GET /v1/jobs/{id}/observations`) |
+| A figure of more than 10,000 marks | The saved SVG, whose small marks the screen shows as a picture (`figure-marks.ts`): as elements, the nuclei of a thousand fields are more than a browser holds. A click still opens the nucleus under it, and the files saved are the vector figures |
+
+The public demo replays recorded answers and keeps the requests it was recorded with (`recorded()` in `api-adapter.ts`).
+
 ## Data boundary
 
 Research pixels go directly from browser to API. No Next.js server action, image
 optimization, analytics, service worker, persistent Query cache, or localStorage is used
-(the public demo stores only its guide dismissal and never handles research data).
+(the public demo stores only its guide dismissal and never handles research data; the
+measured public pages store only the choice to leave a browser out of the count).
 Blob URLs are revoked when preview/result components change or unmount. Logout clears
 in-memory queries. All API fetches use `credentials: include` and `cache: no-store`;
 mutation requests add `X-Cytellect-Request: 1`. The server validates Origin.
-Save outputs before the 24-hour activity-based retention expires.
+Save outputs before the workspace expires, where it does: 24 hours after the last explicit action, unless
+[manual retention](security.md#explicit-manual-workspace-retention) is chosen. That section also covers the web service.
 
 ## Browser verification
 
@@ -285,6 +310,13 @@ review route `/workspace-review` (the workspace without its session gate) redire
   neither, never adopting; while outlines can be adopted it waits for them, as measuring other fields first would change
   what their run was made from. Groups and runs typed in 統計 without a design are compared the same way. The demo keeps
   the screen and the requests of its recording.
+- Production only, a result belongs to the images it was calculated from. Once an image is added or left out, a group, run or
+  pair changes, or an outline or a measurement does, the earlier result stays in view, marked
+  「変更する前の結果です」 (「変更する前の図です」 in グラフ), and that of the present images is calculated and
+  takes its place as soon as every image is measured. Nothing is asked, and no earlier result is deleted: it stays under
+  保存した図 and 保存した比較 and is drawn, copied and saved from its own record, with its own images and groups. The same
+  holds when an analysis is opened again. A tab that the researcher comes back to reads the workspace again when another tab
+  changed it.
 - Demo only: the AI composer also offers the recorded instructions (`snapshot/proposal-examples.json`)
   as examples. The header shows a デモ badge with the image source and limits (`snapshot/dataset.json`)
   and a ダウンロード link. Image, folder, drag-and-drop and CSV intake open a dialog that points to the
@@ -493,10 +525,13 @@ not advertise a download until a concrete release artifact is available.
 
 ## Web service build
 
-`build:cloud` exports the screens of the Web service only: the analysis screen, at `/` and `/workspace/`. The landing
-page, the demo, the planner, the download page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
+`build:cloud` exports the screens of the Web service only: the analyses at `/`, the analysis screen at `/workspace/`, and the
+sign-in and the account ([below](#entry-screens-of-the-web-service)). The landing page, the demo, the planner, the download
+page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
 on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
-update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
+update or connection notice, no demo and no download of the PC edition. A ZIP that a job has made is saved from the
+object storage: the screen asks for its address (`/v1/jobs/{jid}/files/{name}/link`) and opens it, and where a file cannot
+be saved it says why (the 14 days of an export are over, the storage does not answer now). A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
 
 Chosen images are judged in the browser (`apps/web/src/lib/workspace/tiff-header.ts`), four at once and together up to
@@ -568,3 +603,54 @@ reasons in this table stop it before it touches anything.
 
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
 version is placed then loads the next screen whole, and needs files of its own version only for what it shows.
+
+### Entry screens of the Web service
+
+`components/workspace/entry/` holds what someone sees before an analysis is open:
+
+| Screen | Address | Shows |
+|---|---|---|
+| Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes ([sources](oss.md#website-components-and-media)) |
+| No laboratory | the same, with `#unknown=<address>` | That the account is not registered. Nobody is created and nobody is told |
+| Start | `/` while there is no analysis, and `/workspace/` | The whole page takes a folder or images and hands them to the analysis screen |
+| Analyses | `/` | A card for each, the newest first, with its figure or, before there is one, its first image. A figure more than twice as wide as high takes two columns. A card that could not be read stays blank and is read again |
+| Account | `/account/?next=<path>` | Address, laboratory, role, what goes to the AI, sign-out |
+
+The screens know one thing about how people sign in: `signInAddress(next)` in `lib/web-account.ts`, the address that the button
+opens. The service returns to `next`, if that is `/workspace/` or `/account/` with its query or `/login/?done`, and otherwise to `/`. Whoever does
+not get in returns to `/login/` with the reason behind a `#`, which reaches no server and no log and which the screen takes out
+of the address at once. The entry and the relay do the rest ([Web sign-in](proposal-deployment.md#web-sign-in)).
+
+A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it
+was opened for:
+
+- A sign-in or sign-out in one tab reaches the others, and a tab that comes into view asks who is signed in. When it is somebody
+  else, what the tab shows is dropped before the new person's screen opens. After 「戻る」, too, a page comes back empty first.
+- Each request names the tab's person and laboratory in `X-Cytellect-Account`. The entry answers 409 `account_changed` when the
+  session is another one's, and asks the API nothing.
+- What the browser kept of the work, such as the names of chosen images, is deleted at a sign-out and before somebody else's
+  screen opens. Whether previews go to the AI is each person's own choice and stays.
+
+When a session ends during the work, the screen stays as it is, with chosen images and unsaved outlines, below one line with the
+button 「ログイン」. The sign-in opens in a tab of its own and ends at `/login/?done`, which closes the tab, or says so where the
+browser does not allow it. Once the same person is in again, the line goes and the work continues.
+
+While images wait to be taken, the screen says how many it has (「受け取り」). An analysis whose run is still under way is open as
+soon as that is known: images are chosen and the run is stopped meanwhile. This holds for the other builds too. What did not come
+while the session was over is read after the sign-in.
+
+Images may be dropped on every screen but the sign-in and the account, also while it still waits for an answer or for the
+analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes them. Dropped on the analyses, they begin a new
+one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.
+
+To work on these screens with everything behind them:
+
+```sh
+pnpm --filter @cytellect/web build:cloud
+uv run python scripts/cloud_stack.py      # http://localhost:8970; a page on 8972 stands in for Google
+pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
+```
+
+`cloud_stack.py` joins the screens, the entry, the relay and the API, with two invented laboratories. It needs no account and no
+network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's `Secure`
+cookie without HTTPS.

@@ -3,11 +3,13 @@
  * every migration. `web` is the named entrypoint behind the Service Binding, `pc` the public address on the same database.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import example from "../../../fixtures/identity-statement.json";
 import { D1AuthStore } from "./auth-store";
-import { fromBase64url, sha256 } from "./http";
+import { base64url, fromBase64url, sha256 } from "./http";
 import type { Env } from "./index";
 import { configuredMailer, RESEND_ENDPOINT } from "./mail";
 import { sqliteDatabase } from "./test-support";
+import { webCode, webVerify, type WebContext } from "./web-sessions";
 import * as main from "./worker";
 
 // The runtime provides this module; it does not exist in Node.
@@ -47,6 +49,8 @@ async function setup(changes: Partial<Env> = {}) {
     return new Response("{}", { status: provider.status });
   }));
   const web = new main.WebSessions({ waitUntil() {} }, env);
+  // The old way in, by a code in a mail, has no door any more (web-entrypoint.ts): the admin page still shows its requests.
+  const old = (): WebContext => ({ env, auth: new D1AuthStore(db), mailer: configuredMailer(env), now: Date.now(), environment: env.WEB_ENVIRONMENT, signingKey: env.IDENTITY_SIGNING_KEY, clock: Date.now, gpuFetcher: fetch });
   /** Each request comes from its own address unless one is given, so that only the limit under test applies. */
   let address = 0;
   const ip = () => `198.51.${(address += 1) >> 8}.${address & 255}`;
@@ -68,10 +72,10 @@ async function setup(changes: Partial<Env> = {}) {
     await run("INSERT INTO lab_members (lab_id, user_id, role, joined_at) SELECT ?, id, ?, ? FROM users WHERE email = ?", lab, role, START, email);
   };
   const allowPc = (email: string) => new D1AuthStore(db).allow(email, START);
-  const code = (email: unknown, from = ip()) => web.code({ email }, { ip: from });
+  const code = (email: unknown, from = ip()) => webCode(old(), { email }, { ip: from });
   /** Asks for access; the name of the lab is part of it. */
-  const apply = (email: string, lab: unknown = "研究室 A") => web.code({ email, lab }, { ip: ip() });
-  const verify = (email: unknown, value: unknown, from = ip()) => web.verify({ email, code: value }, { ip: from });
+  const apply = (email: string, lab: unknown = "研究室 A") => webCode(old(), { email, lab }, { ip: ip() });
+  const verify = (email: unknown, value: unknown, from = ip()) => webVerify(old(), { email, code: value }, { ip: from });
   const signIn = async (email: string) => {
     expect((await code(email)).body.state).toBe("code_sent");
     const { status, body, session } = await verify(email, mailedCode(email));
@@ -215,7 +219,7 @@ describe("signing in", () => {
     expect([status, body]).toEqual([200, { lab: expect.any(String), notified: true }]);
     expect(t.mails.at(-1)).toMatchObject({ to: STRANGER, text: expect.stringContaining("\nhttps://app.example.test\n") });
     const session = await t.signIn(STRANGER);
-    expect((await t.web.me(session)).body).toEqual({ state: "allowed", email: STRANGER, role: "owner", lab: { id: body!.lab, name: "研究室 A" }, environment: "staging" });
+    expect((await t.web.me(session)).body).toEqual({ state: "allowed", user: expect.any(String), email: STRANGER, role: "owner", lab: { id: body!.lab, name: "研究室 A" }, environment: "staging" });
     expect(await t.web.identity(session)).toMatchObject({ statement: expect.any(String) });
     await act({ action: "close", lab: body!.lab });
     expect([(await t.web.me(session)).status, await t.web.identity(session)]).toEqual([401, { detail: "session_required" }]);
@@ -229,7 +233,7 @@ describe("signing in", () => {
     const code = t.mailedCode(USER);
     expect(await t.verify(USER, wrongFor(code))).toEqual({ status: 400, body: { detail: "account_code_invalid", attempts_left: 4 } });
     const { session, ...answer } = await t.verify(USER.toUpperCase(), ` ${code.slice(0, 3)} ${code.slice(3)} `);
-    const body = { state: "allowed", email: USER, role: "owner", lab: { id: LAB, name: "研究室 A" }, environment: "staging" };
+    const body = { state: "allowed", user: expect.stringMatching(/^[0-9a-f-]{36}$/), email: USER, role: "owner", lab: { id: LAB, name: "研究室 A" }, environment: "staging" };
     expect(answer).toEqual({ status: 200, body });
     expect(session).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(await t.verify(USER, code)).toEqual({ status: 400, body: { detail: "account_code_expired" } });
@@ -511,6 +515,17 @@ describe("the identity statement", () => {
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`))).toBe(true);
   });
 
+  it("stays as the hosted API reads it: the API's tests open fixtures/identity-statement.json, written here", async () => {
+    const { environment, identity: { user, lab, role }, statement, expires_at } = example, [publicKey] = example.keys.keys;
+    const t = await setup({ WEB_ENVIRONMENT: environment, IDENTITY_SIGNING_KEY: JSON.stringify({ ...publicKey, d: base64url(new Uint8Array(32).fill(1)) }) });
+    await t.run("INSERT INTO users (id, email, state, created_at) VALUES (?, ?, 'pending', ?)", user, USER, START);
+    await t.join(USER, role, lab);
+    const session = await t.signIn(USER);
+    vi.setSystemTime(example.signed_at * 1000);
+    // Where this fails, a deployed API may refuse everyone: it has to read the new form before the relay writes it.
+    expect(await t.web.identity(session)).toEqual({ statement: statement.join("."), expires_at });
+  });
+
   it("is not issued without a usable key or a known environment, and the key is never told", async () => {
     const t = await setup();
     const logs = (["log", "info", "warn", "error", "debug"] as const).map((name) => vi.spyOn(console, name));
@@ -572,10 +587,10 @@ describe("a service that is not ready", () => {
 });
 
 describe("what can be reached", () => {
-  it("offers five functions to a bound Worker and no helper", () => {
+  it("offers six functions to a bound Worker and no helper", () => {
     // Over a binding every method of the prototype can be called; instance fields and `#` names cannot.
     const offered = Object.getOwnPropertyDescriptors(main.WebSessions.prototype);
-    expect(Object.keys(offered).sort()).toEqual(["code", "constructor", "identity", "logout", "me", "verify"]);
+    expect(Object.keys(offered).sort()).toEqual(["constructor", "end", "googleFinish", "googleStart", "identity", "logout", "me"]);
     expect(Object.values(offered).every((item) => typeof item.value === "function")).toBe(true);
     // Straight from the runtime's class: no layer in between adds a name.
     expect(Object.getOwnPropertyNames(Object.getPrototypeOf(main.WebSessions.prototype))).toEqual(["constructor"]);
@@ -589,7 +604,7 @@ describe("what can be reached", () => {
     await t.join(USER);
     const session = await t.signIn(USER);
     const headers = { cookie: `__Host-cytellect-session=${session}`, authorization: `Bearer ${session}`, origin: ORIGIN, "x-cytellect-request": "1" };
-    for (const name of ["code", "verify", "me", "logout", "identity", "usage", ""]) {
+    for (const name of ["code", "verify", "google/start", "google/callback", "me", "logout", "identity", "usage", ""]) {
       for (const [method, body] of [["GET", undefined], ["POST", { email: USER, code: "123456", session }], ["DELETE", undefined]] as const) {
         expect(await t.pc(method, `/v1/auth/web/${name}`, body, headers)).toEqual({ status: 404, body: { error: "not_found" } });
       }

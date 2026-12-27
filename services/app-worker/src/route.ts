@@ -1,5 +1,5 @@
 /** Where a request goes (docs/drafts/cloud-migration/contracts.md, §8.2). Everything outside /v1 is a file of the screens. */
-export type SignIn = "code" | "verify" | "logout" | "me";
+export type SignIn = "google/start" | "google/callback" | "logout" | "me";
 export type Route =
   | { to: "files" }
   | { to: "sign-in"; name: SignIn }
@@ -20,8 +20,8 @@ const OTHER_SPELLING = /\/\/|\/$|\/\.{1,2}(?:\/|$)|\\|%(?:2[def]|3\d|[46][1-9a-f
 /** The methods of the API. TRACE, for one, asks a server to send back the request, here with the entry's own token in it. */
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 const SIGN_IN: Record<string, [string, SignIn]> = {
-  "/v1/auth/web/code": ["POST", "code"],
-  "/v1/auth/web/verify": ["POST", "verify"],
+  "/v1/auth/web/google/start": ["GET", "google/start"],
+  "/v1/auth/web/google/callback": ["GET", "google/callback"],
   "/v1/auth/web/logout": ["POST", "logout"],
   "/v1/auth/web/me": ["GET", "me"],
 };

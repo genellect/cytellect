@@ -27,12 +27,17 @@ dependencies = [
   "defusedxml>=0.7,<1",
   "psutil>=7,<8",
   "imagecodecs>=2026.1",
+  # The files of microscope makers. Later versions of czifile and oiffile need a newer imagecodecs and tifffile.
+  "czifile>=2026.6,<2026.11.12",
+  "liffile>=2026.7",
+  "oiffile>=2026.2,<2026.10",
+  "oirfile>=2026.9",
   "cryptography>=50,<51",
 ]
 
 [project.optional-dependencies]
 # The Web service's API alone installs these (uv sync --extra cloud); the Windows and Docker versions never do.
-cloud = ["psycopg[binary]>=3.2,<4"]
+cloud = ["psycopg[binary]>=3.3.6,<4", "boto3>=1.36,<2"]
 
 [project.scripts]
 cytellect = "cytellect_api.cli:main"

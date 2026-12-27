@@ -33,13 +33,6 @@ def _handlers(store, settings, job, output):
     }
 
 
-def _allowed_codes() -> frozenset[str]:
-    from cytellect_worker.child import ERROR_CODES
-    from cytellect_worker.errors import SAFE_ERRORS
-
-    return frozenset(ERROR_CODES | SAFE_ERRORS)
-
-
 def run_job(store, settings, job) -> bool:
     """Execute one claimed job and publish it exactly as the supervisor would."""
     attempt = store.safe_path("runs", job["lease"])
@@ -64,12 +57,13 @@ def run_job(store, settings, job) -> bool:
             handlers[job["kind"]]()
         except Exception as exc:
             # Unknown messages may contain file names or metadata: never persist them.
-            message = str(exc)
-            error = message if message in _allowed_codes() else "analysis_failed"
+            from cytellect_worker.child import error_code
+
+            error = error_code(exc)
         if error is None and not output.is_dir():
             error = "worker_process_failed"
         if error is None:
-            relative = store.relative_path(output)
+            relative = store.files.publish_run(job, output)
             outcome = attempt_outcome(job, output)
     except Exception:
         error = "worker_supervision_failed"

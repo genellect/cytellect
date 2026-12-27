@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
@@ -25,6 +26,7 @@ async function candidateWorkspace(context:BrowserContext,page:Page,failed=false)
     steps:[step("f1","c-f1"),step("f2","c-f2"),...(failed?[step("f3","","failed")]:[])]}};
   const started:Array<Record<string,unknown>>=[],accepted:string[]=[],unexpected:string[]=[];
   const revisions=()=>Object.values(runs).flatMap(run=>run.steps.filter(value=>value.revision_id).map(value=>({id:value.revision_id!,state:"succeeded",created:run.created,config:{recipe,field_ids:[value.field_id],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}})));
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
     const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
@@ -32,6 +34,7 @@ async function candidateWorkspace(context:BrowserContext,page:Page,failed=false)
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
     if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
+    if(path==="/v1/intake/inspect")return json({role:"image",code:null,found:null,shape:[32,32],channel_names:null,thumbnail_png:null});
     const body=method==="POST"||method==="PUT"?req.postDataJSON()||{}:{};
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
     if(path==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
@@ -74,7 +77,7 @@ async function candidateWorkspace(context:BrowserContext,page:Page,failed=false)
     if(path.endsWith("/assistant-messages"))return json({messages:[{id:"m1",field_id:null,created:1,text:"核の面積を比べて",state:"answered",reply:"核の面積を群で比べます。",applicable:true,reasons:[],stage:null,effect:"run"}]});
     unexpected.push(`${method} ${path}`);return json({detail:"unexpected_transport_route"},404);
   });
-  return {started,accepted,unexpected,selection:()=>selection};
+  return {runs,step,started,accepted,unexpected,selection:()=>selection};
 }
 
 async function openStatistics(page:Page){
@@ -191,4 +194,22 @@ test("values of candidate nucleoli are named as candidates on the image, for a m
     expect(seen.room).toBeGreaterThanOrEqual(0);expect(Math.abs(seen.id)).toBeLessThanOrEqual(1.5);expect(Math.abs(seen.gap)).toBeLessThanOrEqual(1.5);
   }
   expect(fixture.unexpected).toEqual([]);
+});
+
+test("a workspace opened while its run is under way takes images at once and offers to stop the run; the run's candidates follow",async({page,context})=>{
+  const {runs,step}=await candidateWorkspace(context,page),done=runs.preview;
+  runs.preview={...done,state:"running",steps:[step("f1","c-f1","running"),step("f2","c-f2","running")]};
+  await page.goto("/workspace?id=w");
+  const stop=page.getByRole("button",{name:"実行を中止"}),fields=page.getByRole("complementary",{name:"視野一覧",exact:true});
+  await expect(page.locator("header").getByRole("status").first()).toContainText("保存した処理を再開中");
+  await expect(stop).toBeVisible();
+  await expect(fields.getByRole("button",{name:"画像",exact:true})).toBeEnabled();await expect(fields.getByRole("button",{name:"フォルダー",exact:true})).toBeEnabled();
+  await page.getByTestId("file-input").setInputFiles({name:"another.tif",mimeType:"image/tiff",buffer:Buffer.from("II*\0")});
+  const list=page.getByRole("region",{name:"取り込みの一覧"});
+  await expect(list.getByText("受け取り：1")).toBeVisible();
+  runs.preview=done;
+  await expect(stop).toHaveCount(0);
+  await expect(list.getByText("受け取り：1")).toBeVisible();
+  await list.getByRole("button",{name:"閉じる",exact:true}).click();
+  await expect(page.getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true})).toBeVisible();
 });

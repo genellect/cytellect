@@ -1,6 +1,14 @@
 """The comparison answered at once: the same numbers as a saved one, with nothing stored and no job."""
+import copy
+from collections import Counter
+
+import numpy as np
 import pytest
+from cytellect_analysis.experiment_comparison_text import acquisition_sentences
+from cytellect_analysis.experiment_comparison_text import test_annotations as annotations
+from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
 from cytellect_api.db import fields, jobs, revisions
+from cytellect_api.storage import read_json
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
 from sqlalchemy import update
@@ -44,11 +52,15 @@ def live(experiment, *measures, design=None, results=None, status=200, **more):
 
 def same(answer, saved):
     """Everything the screen has is in the saved result, with the same values."""
-    for key in ("comparisons", "counts", "means"):
+    for key in ("comparisons", "changes", "counts", "means"):
         assert answer[key] == [{name: row[name] for name in shown} for shown, row in zip(answer[key], saved[key], strict=True)], key
     for key in ("p_value", "notes"):
         assert answer[key] == saved[key], key
     assert (answer["omnibus"] is None) == (saved["omnibus"] is None)
+    # What stands beside the figure is that of the saved one, and nothing of it twice.
+    legend = [*annotations(saved, saved["spec"]["conditions"], "value").legend, *acquisition_sentences(saved)]
+    assert answer["legend"] == legend and len(set(legend)) == len(legend)
+    assert len({note["code"] for note in answer["notes"]}) == len(answer["notes"])
 
 
 def test_the_answer_is_the_one_a_saved_comparison_has(experiment):
@@ -68,6 +80,71 @@ def test_the_answer_is_the_one_a_saved_comparison_has(experiment):
     shown = answer["points"]
     assert sorted((answer["images"][image], region, value) for image, region, value in zip(shown["image"], shown["region"], shown["value"], strict=True)) \
         == sorted((row["field_id"], row["region_id"], row["value"]) for row in saved["plot_data"])
+
+
+def recorded(app, name, rid, fids, metadata, exposures):
+    """The result ``rid`` under another name, as if the images had been placed so and their files recorded these exposure times."""
+    store = app.state.store
+    own = store.one(revisions, id=rid)
+    config = copy.deepcopy(own["config"])
+    with store.transaction() as conn:
+        for fid, exposure in zip(fids, exposures, strict=True):
+            info = {**store.one(fields, id=fid)["image_info"], "acquisition": {"version": "acquisition-record/1.0.0", "channels": {"marker": {"exposure_ms": exposure}}}}
+            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info))
+            config["field_snapshot"][fid].update(image_info=info, metadata=metadata[fid].model_dump(mode="json"))
+        conn.execute(revisions.insert().values(**{**own, "id": name, "config": config}))
+
+
+def test_random_experiments_have_the_same_answer_at_once_and_saved(tmp_path_factory):
+    """Up to three groups in up to six experiments or animals with gaps, some images longer exposed, of a brightness:
+    the numbers, the reasons, the lines and the sentences are those of the statistics job."""
+    client, app, settings = authenticated(tmp_path_factory.mktemp("random"))
+    rng, seen = np.random.default_rng(417), Counter()
+    wid, rid, fids = reviewed_units(client, app, settings, values=[int(value) for value in rng.integers(40, 160, 18)])
+    for number in range(14):
+        groups, longer = "ABC"[:int(rng.integers(2, 4))], float(rng.choice([1, 1.04, 2]))
+        places = [(group, unit) for unit in range(18 // len(groups)) for group in groups]
+        fields_ = {fid: {"group_id": group if rng.random() < .93 else None, "unit_id": f"u{unit}" if rng.random() < .95 else None} for fid, (group, unit) in zip(fids, places, strict=True)}
+        design = {"version": "2.0.0", "control_group_id": "A", "unit": str(rng.choice(["run", "run", "animal"])), "groups": [{"id": name, "label": name} for name in groups],
+                  "units": [{"id": f"u{unit}", "label": f"Rep {unit}"} for unit in range(9)], "fields": fields_}
+        name = f"random-{number}"
+        recorded(app, name, rid, fids, field_metadata(ExperimentLayout.model_validate(design), fids),
+                 [100.0 * (longer if group == "B" and (longer < 2 or unit < number % 3) else 1) for group, unit in places])
+        selection = {**SELECTION, "metric": "mean"}
+        answer = live((client, app, settings, wid, rid, fids), measure(selection=selection, p_from=int(rng.choice([2, 3])), method=str(rng.choice(["automatic", "automatic", "rank"]))),
+                      design=design, results=images(name, fids))["comparisons"][0]
+        response = client.post(f"/v1/revisions/{name}/common-statistics", headers=HEADERS, json=answer["spec"])
+        assert response.status_code == 202, response.text
+        process_one(app.state.store, settings)
+        job = app.state.store.one(jobs, id=response.json()["job_id"])
+        assert job["state"] == "succeeded", (number, job["error"])
+        # Read as it was saved: to the service the files of this copy belong to another result.
+        saved = read_json(app.state.store.files.get(job["result_dir"], "result.json"))
+        same(answer, saved)
+        assert answer["spec"] == saved["spec"]
+        seen.update([*(row["test"] for row in saved["comparisons"]), *(note["code"] for note in answer["notes"]), *(["on average"] if any("On average" in own for own in answer["legend"]) else [])])
+    assert {"paired-t", "settings_differ", "on average"} <= seen.keys(), seen
+
+
+def test_settings_that_can_make_the_difference_leave_no_p_value_and_no_size(experiment):
+    """Group B was exposed twice as long in every culture: the reason is the one of the saved comparison, said once."""
+    client, app, settings, wid, rid, fids = experiment
+    design = layout(fids, units="1212")
+    kept = {fid: app.state.store.one(fields, id=fid)["image_info"] for fid in fids}
+    recorded(app, "exposed-longer", rid, fids, field_metadata(ExperimentLayout.model_validate(design), fids), [100.0, 100.0, 200.0, 200.0])
+    try:
+        answer = live(experiment, design=design, results=images("exposed-longer", fids))["comparisons"][0]
+    finally:
+        with app.state.store.transaction() as conn:
+            for fid, info in kept.items():
+                conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info))
+    assert answer["p_value"]["reason"] == "settings_differ" and answer["comparisons"] == [] and [row["change"] for row in answer["changes"]] == [None]
+    assert [(note["code"], note["conditions"]) for note in answer["notes"]].count(("settings_differ", ["B"])) == 1
+    assert sum("so that a difference may come from the settings" in sentence for sentence in answer["legend"]) == 1
+
+
+def test_a_choice_of_the_test_that_is_gone_is_refused(experiment):
+    live(experiment, measure(method="separate-variance"), status=422)
 
 
 def test_moving_an_image_changes_the_figure_at_once(experiment):
@@ -170,7 +247,7 @@ def test_a_line_is_the_mean_of_the_points_that_are_drawn_full(experiment, groups
     answer = live(experiment, design=layout(experiment[-1], groups, units))["comparisons"][0]
     full = {group: [row["value"] for row in answer["units"] if row["condition"] == group and row["compared"]] for group in "AB"}
     assert {row["condition"]: row["mean"] for row in answer["means"]} == {group: pytest.approx(sum(own) / len(own)) for group, own in full.items()}
-    assert all(row["percent_change"] == pytest.approx(100 * (row["mean_a"] - row["mean_b"]) / row["mean_b"]) for row in answer["changes"])
+    assert all(row["change"]["kind"] in ("percent", "times") and row["through"] == [] for row in answer["changes"])
 
 
 def test_values_that_were_cut_off_are_counted(experiment, monkeypatch):

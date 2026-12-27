@@ -180,6 +180,7 @@ test.describe("#284 W1, W4, W5 intake against the real API", () => {
     // No recorded name says which image shows nuclei; once picked, the panes name the control and change it.
     await page.getByRole("region", {name:"核の画像"}).getByRole("button").first().click();
     await page.getByRole("button", {name:"対照にする", exact:true}).click({timeout:120000});
-    await expect.poll(controlLabel, {timeout:60000}).toBe("treated");
+    // Saved once the detection that the picked image started has ended, which takes as long as Fiji takes to start.
+    await expect.poll(controlLabel, {timeout:240000}).toBe("treated");
   });
 });

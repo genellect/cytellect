@@ -9,7 +9,9 @@ from fastapi import Depends, HTTPException
 
 from .analysis_spec import require_preview_strata, require_source_strata
 from .channel_gates import require_gate_source
+from .files import STORAGE_FAULTS
 from .regions import is_region, require_compartment_revision
+from .request_body import Checked
 from .results import result_file
 from .storage import read_json
 
@@ -18,10 +20,10 @@ def register_descriptive_routes(api, store, owner, revision, queue):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/revisions/{rid}/descriptive-preview", status_code=202)
-    def descriptive_preview(rid: str, body: DescriptiveRequestType, who: Owner):
+    def descriptive_preview(rid: str, body: Checked[DescriptiveRequestType], who: Owner):
         rev = revision(rid, who)
         if (rev["state"] != "succeeded" or not is_region(rev)
-                or rev["config"].get("recipe", {}).get("version") not in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0")):
+                or rev["config"].get("recipe", {}).get("version") not in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.7.0", "1.9.0")):
             raise HTTPException(409, "workspace_measurements_required")
         if body.selection.source != "region":
             raise HTTPException(422, "descriptive_source_mismatch")
@@ -40,7 +42,7 @@ def register_descriptive_routes(api, store, owner, revision, queue):
         return {"job_id": jid}
 
     @api.post("/v1/revisions/{rid}/descriptive", status_code=202)
-    def descriptive(rid: str, body: DescriptiveRequestType, who: Owner):
+    def descriptive(rid: str, body: Checked[DescriptiveRequestType], who: Owner):
         rev = revision(rid, who)
         if rev["state"] != "succeeded" or not rev["reviewed"]:
             raise HTTPException(409, "review_required")
@@ -65,6 +67,8 @@ def register_descriptive_routes(api, store, owner, revision, queue):
         if (body.selection.source == "compartment-summary" and body.selection.version == "1.1.0") or policy is not None:
             try:
                 assert_reviewed_compartments(config, report, read_json(result_file(store, rev, "provenance.json")))
+            except STORAGE_FAULTS:
+                raise
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from None
         if is_region(rev):

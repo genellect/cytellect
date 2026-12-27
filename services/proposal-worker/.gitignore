@@ -2,6 +2,7 @@ wrangler.toml
 .wrangler/
 .dev.vars
 wrangler.disabled.json
+wrangler.generated.json
 .deploy-dry-run/
 
 wrangler.enabled.json

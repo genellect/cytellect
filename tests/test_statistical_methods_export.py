@@ -14,6 +14,7 @@ from cytellect_analysis.region_exports import build_region_bundle, replay_region
 from cytellect_analysis.replay import replay
 from cytellect_analysis.statistical_methods import CURRENT_METHODS_TEMPLATE
 from pydantic import ValidationError
+from region_bundles import unpacked
 from test_descriptive_export import package_inputs
 from test_descriptive_pages import description
 from test_region_area_exports import comparison, descriptive, sources
@@ -65,7 +66,7 @@ def test_area_bundle_retains_all_numbers_and_its_methods_version_without_backgro
     compared["figure"] = render_region_comparison(compared, tmp_path / "comparison", methods_template=template)
     build_region_bundle(tmp_path / "export", **bundle_inputs(store, config, report),
                         statistics_results=[described, compared], include_raw=True)
-    bundle = tmp_path / "export/bundle"
+    bundle = unpacked(tmp_path / "export")
     verified = replay_region_bundle(bundle, bundle / "raw", tmp_path / "replayed")
     assert verified["matched_saved_descriptions"] and verified["matched_saved_comparisons"]
     for index, name in enumerate(("description", "comparison")):

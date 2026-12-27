@@ -127,6 +127,15 @@ def read_pixels(series: tifffile.TiffPageSeries) -> np.ndarray:
     return series.asarray(out=None if whole else np.zeros(series.shape, series.dtype))
 
 
+def beside_pixels(series: tifffile.TiffPageSeries) -> int:
+    """How many bytes of memory read_pixels takes for what is not the image, beyond what a multiple of its own size covers. A tile
+    is unpacked as a whole, however little of it belongs to the image, and what is packed can be longer than the pixels."""
+    page, image = series.keyframe, math.prod(series.shape) * series.dtype.itemsize
+    unpacked = math.prod(page.chunks) * math.prod(page.chunked) * series.dtype.itemsize * len(series.pages) if page.is_tiled else 0
+    packed = sum(sum(one.databytecounts) for one in series.pages if one is not None)
+    return 3 * max(unpacked - image, 0) + max(packed - image, 0)
+
+
 def described_channels(image, pixel) -> list:
     """The channels an OME file describes: in Pixels, or beside it as LogicalChannel, as was done until 2009. They need
     not be as many as SizeC, which alone says how many there are: OME lets channels go undescribed."""
@@ -332,7 +341,11 @@ def _gray(plane: np.ndarray, low: float, high: float, gain: float) -> tuple[np.n
     first, last = (int(plane.min()), int(plane.max())) if plane.dtype.kind in "ui" else (0, 2**16)
     whole = last - first < 2**16
     if whole:
-        places = plane.astype(np.int64) - first if plane.dtype.kind == "i" else plane - plane.dtype.type(first)
+        if plane.dtype.kind == "i":
+            places = plane.astype(np.int64)
+            places -= first  # In place: not every computer reuses the memory of the array before.
+        else:
+            places = plane - plane.dtype.type(first)
         counts = np.bincount(places.ravel())
         lo, hi = (_between(counts, first, percent) for percent in (low, high))
         values = np.arange(first, last + 1, dtype=float)

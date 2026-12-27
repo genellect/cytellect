@@ -2,7 +2,9 @@
  * also send display-scaled previews, whether the discussion's transmission scope has been acknowledged once,
  * and the goal last written to the AI per workspace, which a discussion starts from as its purpose.
  * Stored per browser profile; a blocked storage falls back to the defaults (previews on, scope not yet seen,
- * no goal). */
+ * no goal). On the Web service, where several people may share a browser, each has their own (`personal`). */
+import {personal} from "../web-session";
+
 const PREVIEWS_SETTING = "cytellect.ai.include-previews";
 export const AI_SCOPE = "AI への相談では、書いた目的、チャンネル名、視野の名前と記録、画像を追加したときに選んだフォルダーの名前と、その中のフォルダー名・ファイル名、実験回と群の名前、代表的な視野の縮小画像（設定で止められます）を送ります。";
 export const DISCUSSION_SCOPE = "送信内容：保存済みの結果（上のまとめの見出しと要点、指標とその定義、領域・チャネル・群・実験回の名前、群の値、差と信頼区間、実験回ごとの値、n とその内訳、集計と検定の方法、警告）と実験の目的。";
@@ -25,11 +27,13 @@ export function subscribeAiSettings(listener:()=>void):()=>void {
   return ()=>{window.removeEventListener("storage",listener);window.removeEventListener(SETTINGS_EVENT,listener);};
 }
 
-function read(key: string): string | null {
+function read(name: string): string | null {
+  const key = personal(name);
   if (unsaved.has(key)) return unsaved.get(key)!;
   try {return globalThis.localStorage?.getItem(key) ?? null;} catch {return null;}
 }
-function write(key: string, value: string) {
+function write(name: string, value: string) {
+  const key = personal(name);
   try {
     const storage = globalThis.localStorage;
     if (!storage) throw new Error("storage_unavailable");

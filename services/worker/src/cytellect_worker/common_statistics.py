@@ -11,8 +11,10 @@ from cytellect_analysis.common_statistics_contracts import (
 )
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_api.db import revisions
+from cytellect_api.files import STORAGE_FAULTS
+from cytellect_api.observations import write_result
 from cytellect_api.storage import read_json, write_json
-from cytellect_api.workspace_selection import selection_at
+from cytellect_api.workspace_selection import same_selection, selection_at
 from pydantic import TypeAdapter
 
 
@@ -38,7 +40,7 @@ def run_common_statistics(store, job, output):
         raise ValueError("review_required")
     if rev["config"].get("workspace_selection"):
         with store.read() as conn:
-            if selection_at(conn, job["workspace_id"]) != rev["config"]["workspace_selection"]:
+            if not same_selection(selection_at(conn, job["workspace_id"]), rev["config"]["workspace_selection"]):
                 raise ValueError("workspace_selection_changed")
     from cytellect_analysis.experiment_strata import check_source_strata
     from cytellect_api.analysis_spec import saved_experiment
@@ -85,15 +87,25 @@ def run_common_statistics(store, job, output):
     else:
         calculate = analyze_region_association if request.mode == "region-association" else analyze_region_comparison
         value = calculate(report, config, request, **_features(store, rev, report, request))
+    if isinstance(request, RegionComparisonRequestV3):
+        from cytellect_analysis.experiment_comparison_result import with_record
+
+        value = with_record(value, report, config, read_json(store.files.get(rev["result_dir"], "provenance.json")))
+    # The measured tables are read out: the figure of a comparison of a thousand images needs their memory.
+    del report, config
     result: dict[str, Any] = TypeAdapter(CommonStatisticsResult).validate_python(value).model_dump(mode="json")
+    del value
     # The representative images are drawn here too, not only when the figure is drawn again (#347). A comparison never
-    # fails because a stored image cannot be read: the figure is drawn without the images and says so.
+    # fails because a stored image cannot be read: the figure is drawn without the images and says so. In the Web service
+    # the storage may be silent only now: then the job ends, and is not kept without its images.
     try:
         images = figure_images(store, job, result)
+    except STORAGE_FAULTS:
+        raise
     except (EOFError, OSError, ValueError):
         images = {}
-    result["figure"] = render_common_statistics(result, output, images=images,
+    result["figure"] = render_common_statistics(result, output, images=images, validated=True,
                                                 **({"formats": tuple(formats)} if formats else {}))
     write_json(output / "source-review.json", accepted)
-    write_json(output / "result.json", result)
+    write_result(output, result)
     return output

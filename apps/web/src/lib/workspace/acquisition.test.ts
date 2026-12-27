@@ -19,7 +19,7 @@ describe("what the files record, in words (genellect/cytellect#337)", () => {
     expect(resultAcquisition(differing, where)).toEqual({alerts: ["ActD の 3 視野だけ露光が 500 ms（ほかは 1000 ms）。輝度の差に影響します。p 値は出しません。"], note: ""});
     // Without separate runs no p value was expected: only the fact is said.
     // The reason stands whatever was chosen about the runs: the choice is not offered then.
-    expect(withheldText(["acquisition_settings_differ"])).toBe("撮影設定が違うため、p 値なし");
+    expect(withheldText(["acquisition_settings_differ"])).toBe("差が、撮影の設定によるかもしれない（p 値なし）");
     expect(resultAcquisition({settings: settings(), test_withheld: ["acquisition_dates_disjoint"]}, where).alerts[0]).toContain("撮影日が 1 日も重なりません");
     // A result calculated before the records were read says nothing about them.
     expect(resultAcquisition({field_batches: {}}, where)).toEqual({alerts: [], note: ""});

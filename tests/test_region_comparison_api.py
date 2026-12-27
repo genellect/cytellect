@@ -18,17 +18,18 @@ from test_api_worker import HEADERS, authenticated
 from test_region_api import region_request, tiff_bytes
 
 
-def reviewed_units(client, app, settings):
+def reviewed_units(client, app, settings, values=(2, 4, 5, 7), left_out=()):
+    """An image for each value, the first half in group A; ``left_out``: the places of those that the researcher leaves out."""
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "Arithmetic fixture"}).json()["id"]
     fids = []
-    for index, value in enumerate([2, 4, 5, 7]):
+    for index, value in enumerate(values):
         pixels = np.full((12, 12), 10, np.uint16)
         pixels[4:6, 4:6] = 10 + value
         labels = np.zeros((12, 12), np.uint32)
         labels[4:6, 4:6] = 1
         specification = {"channels": [{"channel_id": "marker", "label": "Measured marker",
                                          "stain": "Fixture fluorescence", "identity_confirmed": True}],
-                         "metadata": {"condition": "A" if index < 2 else "B", "sample": f"sample-{index}",
+                         "metadata": {"condition": "A" if index < len(values) / 2 else "B", "sample": f"sample-{index}",
                                       "experimental_unit": f"culture-{index}", "acquisition_date": "batch-1"}}
         response = client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS,
                                data={"specification": json.dumps(specification)}, files={
@@ -38,7 +39,8 @@ def reviewed_units(client, app, settings):
         fids.append(response.json()["id"])
     body = region_request(fids[0])
     background = body["backgrounds"][fids[0]]["actin"]
-    body.update(field_ids=fids, backgrounds={fid: {"marker": background} for fid in fids})
+    body.update(field_ids=fids, backgrounds={fid: {"marker": background} for fid in fids},
+                exclusions=[{"field_id": fids[place], "reason": "out of focus"} for place in left_out])
     response = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json=body)
     assert response.status_code == 202, response.text
     rid = response.json()["revision_id"]

@@ -11,6 +11,7 @@ import time
 from typing import Annotated, Any, Literal
 
 from cytellect_analysis.common_statistics_contracts import (
+    ChangeSize,
     ComparisonNote,
     ComparisonSelection,
     PValueState,
@@ -31,10 +32,10 @@ from cytellect_analysis.region_metadata import current_annotations
 from cytellect_analysis.regions import Id, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
-from sqlalchemy import select
 
 from .acquisition import read_missing_records
-from .db import fields, revisions
+from .db import fields, revisions, rows_by_id
+from .files import STORAGE_FAULTS
 from .region_cohorts import channel_meanings
 from .regions import is_region
 from .storage import read_json
@@ -54,13 +55,13 @@ class LiveImage(RegionModel):
 class LiveMeasure(RegionModel):
     """What is measured, and the choices a researcher can make about its test (RegionComparisonRequestV3)."""
     selection: ComparisonSelection
-    method: Literal["automatic", "separate-variance", "rank"] = "automatic"
+    method: Literal["automatic", "rank"] = "automatic"
     p_from: Literal[2, 3] = 3
 
 
 class LiveComparisonRequest(RegionModel):
     experiment: ExperimentLayout
-    images: Annotated[list[LiveImage], Field(min_length=1, max_length=5000)]
+    images: Annotated[list[LiveImage], Field(min_length=1)]
     # The measure of the figure, and those of the small figures beside it.
     measures: Annotated[list[LiveMeasure], Field(min_length=1, max_length=16)]
     # The differences a − b that the researcher chose as [a, b]; absent: every group against the control.
@@ -120,18 +121,17 @@ class LiveChange(RegionModel):
     group_b: str
     mean_a: float
     mean_b: float
-    # Where the values are amounts; a proportion changes by points, a logarithm by a difference.
-    percent_change: float | None
+    # The size as it is read, with its interval where it was tested; absent where the images were taken so differently that the
+    # difference may come from it.
+    change: ChangeSize | None
+    # The third group that joins the two, where too few experiments hold both.
+    through: list[str]
 
 
 class LiveDifference(LiveChange):
     """The difference a − b with its test."""
     n_a: int
     n_b: int
-    # Tests of ranks have no interval.
-    estimate: float | None
-    ci_low: float | None
-    ci_high: float | None
     p_value: float
     p_holm: float
 
@@ -165,7 +165,10 @@ class LiveComparison(RegionModel):
     saturated_observations: int
     saturated_fields: int
     p_value: PValueState
+    # What the screen says beside the figure, in its own words.
     notes: list[ComparisonNote]
+    # The sentences of the legend about the differences, the tests and how the images were taken, as a saved figure has them.
+    legend: list[str]
 
 
 class LiveComparisonAnswer(RegionModel):
@@ -187,6 +190,8 @@ def _part(model: type[RegionModel], row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _answer(value: dict[str, Any]) -> LiveComparison:
+    from cytellect_analysis.experiment_comparison_text import acquisition_sentences, test_annotations
+
     images = sorted({row["field_id"] for row in value["plot_data"]})
     place = {fid: index for index, fid in enumerate(images)}
     unit = {(row["condition"], row["experimental_unit"]): index for index, row in enumerate(value["unit_summary"])}
@@ -202,7 +207,7 @@ def _answer(value: dict[str, Any]) -> LiveComparison:
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
-        "p_value": value["p_value"], "notes": value["notes"]})
+        "p_value": value["p_value"], "notes": value["notes"], "legend": [*test_annotations(value, value["spec"]["conditions"], "value").legend, *acquisition_sentences(value)]})
 
 
 def way_of(result: dict[str, Any], report: dict[str, Any], fid: str) -> str:
@@ -227,12 +232,9 @@ def register_live_comparison_routes(api, store, owner, workspace):
     def joined(wid: str, images: list[LiveImage], places: dict[str, dict]):
         """The measured tables of the images as one source, with their place in the experiment and their current pixel size."""
         with store.read() as conn:
-            wanted = {image.revision_id for image in images}
-            results = {row["id"]: dict(row) for row in conn.execute(select(revisions).where(
-                revisions.c.workspace_id == wid, revisions.c.id.in_(wanted))).mappings()}
-            registered = {row["id"]: dict(row) for row in conn.execute(select(fields).where(
-                fields.c.workspace_id == wid, fields.c.id.in_({image.field_id for image in images}))).mappings()}
-        if wanted - set(results):
+            results = rows_by_id(conn, revisions, [image.revision_id for image in images])
+            registered = {fid: row for fid, row in rows_by_id(conn, fields, [image.field_id for image in images]).items() if row["workspace_id"] == wid}
+        if any((result := results.get(image.revision_id)) is None or result["workspace_id"] != wid for image in images):
             raise HTTPException(404, "revision_not_found")
         reports: dict[str, dict] = {}
         found: dict[str, tuple[LiveImage, dict, dict]] = {}
@@ -247,6 +249,8 @@ def register_live_comparison_routes(api, store, owner, workspace):
             if result["id"] not in reports:
                 try:
                     reports[result["id"]] = read_json(store.files.get(result["result_dir"], "measurements.json"))
+                except STORAGE_FAULTS:
+                    raise
                 except (OSError, ValueError):
                     reports[result["id"]] = {"field_tables": {}}  # its file is gone or broken: an image without a result
             report = recalibrated_report(reports[result["id"]], fid, registered[fid]["image_info"].get("calibration"))

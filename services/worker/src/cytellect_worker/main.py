@@ -19,14 +19,17 @@ from cytellect_analysis.numerical_csv import analyze_numeric
 from cytellect_analysis.plan_adoption import validate_revision_plan
 from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.statistics import analyze_sensitivity
+from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.config import Settings
 from cytellect_api.db import (
     Store,
     assistant_messages,
     attempts,
     fields,
+    imports,
     jobs,
     proposal_drafts,
+    replaced_fields,
     result_discussions,
     revisions,
     sessions,
@@ -38,6 +41,7 @@ from cytellect_api.db import (
     workspace_selections,
     workspaces,
 )
+from cytellect_api.files import STORAGE_FAULTS
 from cytellect_api.storage import read_json, write_json
 from sqlalchemy import delete, select, update
 
@@ -45,9 +49,9 @@ from .errors import SAFE_ERRORS
 from .provenance import software_identity
 
 # Every table with rows of a workspace, besides `workspaces` itself (purge_workspace).
-WORKSPACE_ROWS = (attempts, tables, fields, revisions, jobs, proposal_drafts, assistant_messages, result_discussions,
-                  workspace_selections, workspace_channel_assignments, workspace_analysis_specs, workspace_analysis_runs,
-                  workspace_field_links)
+WORKSPACE_ROWS = (attempts, tables, fields, replaced_fields, imports, revisions, jobs, proposal_drafts, assistant_messages,
+                  result_discussions, workspace_selections, workspace_channel_assignments, workspace_analysis_specs,
+                  workspace_analysis_runs, workspace_field_links)
 
 FIELD_ERRORS = {
     "fiji_not_configured",
@@ -151,7 +155,7 @@ def run_analysis(store, settings, job, output):
             None,
         )
         try:
-            field = store.one(fields, id=field_id)
+            field = store.field(field_id)
             if field is None or field["workspace_id"] != revision["workspace_id"]:
                 raise ValueError("field_snapshot_missing")
             snapshot = config["field_snapshot"][field_id]
@@ -232,6 +236,8 @@ def run_analysis(store, settings, job, output):
             cells.extend(fc)
             objects.extend(fo)
             manual_rows.extend(fm)
+        except STORAGE_FAULTS:
+            raise
         except Exception as exc:
             if exclusion:
                 excluded_failures.append({"field_id": field_id, "reason": exclusion})
@@ -438,6 +444,11 @@ def process_one(store, settings, session=None, capacity=1, warming=None, enough_
         return session is None or warming is None or workspace_id == mine or (starts and workspace_id not in enough)
     try:
         job = store.claim(capacity, run_steps=run_steps)
+        if job is None and session is None and (job := store.claim_import()) is not None:
+            from .imports import run_import
+
+            run_import(store, settings, job)  # a worker without slots does everything in turn
+            return True
         # The lock is kept only while this slot starts an engine for a run step; it is not needed for other jobs.
         if holding and (job is None or run_step(job["payload"]) is None or job["workspace_id"] == mine):
             holding = False
@@ -731,6 +742,17 @@ def slot_step(store, settings, session, slots, stopped=None):
     return warm_ahead(store, settings, session, slots, stopped) or refresh_idle(session, slots)
 
 
+def unless_disk_full(store, step, *given):
+    """`step`, or False when the database could not write because the disk is full. The worker does not end then: it goes on
+    asking, and takes up the jobs when there is room again."""
+    try:
+        return step(*given)
+    except Exception as error:
+        if not ended_by_full_disk(store, error):
+            raise
+        return False
+
+
 def start_slots(store, settings, stopped, poll_seconds=0.25):
     """Run `settings.worker_concurrency` slots, each with its own analysis session (#317 A1, requirement SP-05).
 
@@ -738,8 +760,8 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
     fields run at once and other jobs go first. An idle slot may start an engine ahead of a run (`warm_ahead`) or,
     after one, replace a child without an engine that is bound to another workspace with a fresh one
     (`refresh_idle`). A
-    slot's unexpected error stops every slot: the caller re-raises it, as the single loop did. Returns the threads and
-    the list that receives an error.
+    slot's unexpected error stops every slot: the caller re-raises it, as the single loop did. What fails while an import is
+    read ends neither (imports.py). Returns the threads and the list that receives an error.
     """
     import threading
 
@@ -761,7 +783,7 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
             except OSError:
                 session.stop()
             while not stopped.is_set():
-                if not slot_step(store, settings, session, slots, stopped):
+                if not unless_disk_full(store, slot_step, store, settings, session, slots, stopped):
                     stopped.wait(poll_seconds)
         except BaseException as error:
             failures.append(error)
@@ -769,26 +791,24 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
         finally:
             session.stop()
 
+    def read_imports():
+        from .imports import import_loop
+
+        try:
+            import_loop(store, settings, stopped)
+        except BaseException as error:
+            failures.append(error)
+            stopped.set()
+
     threads = [threading.Thread(target=slot, daemon=True, name=f"cytellect-slot-{index}") for index in range(capacity)]
+    threads.append(threading.Thread(target=read_imports, daemon=True, name="cytellect-imports"))
     for thread in threads:
         thread.start()
     return threads, failures
 
 
-def _delete_folder(path) -> bool:
-    """Delete a folder with what is in it; False when there is none. What another cleanup deletes first is not missed."""
-    def failed(_function, _path, error):
-        if not isinstance(error, FileNotFoundError):
-            raise error
-
-    if not path.exists():
-        return False
-    shutil.rmtree(path, onexc=failed)
-    return True
-
-
 def purge_workspace(store, wid) -> bool:
-    """Remove a deleted or expired workspace: its folders, then its rows. Returns whether its folder was there.
+    """Remove a deleted or expired workspace: its folders, then its rows. Returns whether it had any folder.
 
     The files go between two transactions, never inside one. The first closes the workspace, so that no request revives
     it, and reads which folders are its own. The second removes the rows and empties the title: an empty title marks a
@@ -805,29 +825,22 @@ def purge_workspace(store, wid) -> bool:
         results = [value for table in (revisions, jobs) for value in conn.execute(
             select(table.c.result_dir).where(table.c.workspace_id == wid)).scalars() if value]
         runs = set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars())
-    for value in results:
-        # Results of the first versions; since then a result is part of its attempt (runs).
-        target = store.safe_path(value)
-        if target != store.root and target.parts[len(store.root.parts)] in {"artifacts", "results"}:
-            _delete_folder(target)
-    existed = _delete_folder(store.safe_path("workspaces", wid))
-    for attempt in runs:
-        _delete_folder(store.safe_path("runs", attempt))
+    deleted = store.files.delete_workspace(wid, sorted(runs), results)
     with store.transaction() as conn:
         if set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars()) - runs:
-            return existed  # An attempt recorded meanwhile: its row is needed to find its folder next time.
+            return deleted > 0  # An attempt recorded meanwhile: its row is needed to find its folder next time.
         for table in WORKSPACE_ROWS:
             conn.execute(delete(table).where(table.c.workspace_id == wid))
         conn.execute(update(workspaces).where(workspaces.c.id == wid)
                      .values(deleted=True, title="", bytes=0, active_revision=None))
-    return existed
+    return deleted > 0
 
 
 def _returned_after_purge(store) -> list[str]:
     """Purged workspaces that hold something again. A request that had passed its checks before the deletion can end
     after the purge: an upload leaves a folder, a request that failed leaves its row. (purge_workspace refuses one that
     is alive, whatever its title.)"""
-    folder = store.safe_path("workspaces")
+    folder = store.files.work("workspaces")
     folders = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
     with store.read() as conn:
         purged = select(workspaces.c.id).where(workspaces.c.title == "")
@@ -847,16 +860,21 @@ def cleanup(store):
         try:
             # Live engine owners hold OS locks. Finished/crashed jobs leave only
             # creation journals; original inputs and result trees have none.
-            reap_owned_temporaries(store.safe_path("runs"), recursive=True)
+            reap_owned_temporaries(store.files.work("runs"), recursive=True)
         except (OSError, ValueError):
             pass
         # A warm descriptor (settings, the proposal token included) left by a worker that stopped while warming
         # ahead (#317 SP-10); a live one is removed by its slot once the child has read it, or at the latest after
         # WARM_AHEAD_SECONDS.
         try:
-            for descriptor in store.safe_path("runs").glob(".warm-*.json"):
+            for descriptor in store.files.work("runs").glob(".warm-*.json"):
                 if descriptor.stat().st_mtime < now - 5 * WARM_AHEAD_SECONDS:
                     descriptor.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+        from .imports import forget_attempts
+        try:
+            forget_attempts(store)
         except (OSError, ValueError):
             pass
         # Inspection copies of a process that stopped mid-inspection belong to no workspace (#284 W4).
@@ -904,7 +922,7 @@ def main():
     threads, failures = start_slots(store, settings, stopped, max(args.poll_seconds, 0.05))
     try:
         while not stopped.is_set():
-            cleanup(store)
+            unless_disk_full(store, cleanup, store)
             stopped.wait(2)
     finally:
         stopped.set()
