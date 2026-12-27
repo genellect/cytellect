@@ -163,7 +163,7 @@ test("what was put together is told below each other, and one press divides by i
   // The images begin below the note, however many rows it has.
   const below=async()=>{const note=(await told.boundingBox())!,first=(await page.locator("[data-image]").first().boundingBox())!;return first.y>=note.y+note.height;};
   expect(await below()).toBe(true);
-  const more=told.getByRole("button",{name:/^ほか：/}),count=3+(await more.innerText()).split("、").length;await expect(more).not.toHaveText(/件$/);await more.click();await expect(lines).toHaveCount(count);expect(await below()).toBe(true);
+  const more=told.getByRole("button",{name:/^ほか：/});await expect(more).toHaveText(/ファイル名の違い/);await expect(more).not.toHaveText(/件$/);await more.click();await expect.poll(()=>lines.count()).toBeGreaterThan(3);expect(await below()).toBe(true);
   for(const text of ["5A・dN","d1・d2・d3"])await expect(told.getByRole("button",{name:`${text} で分ける`})).toBeVisible();
   await told.getByRole("button",{name:"5A・dN で分ける"}).click();await expect.poll(()=>saved.experiment()?.second?.levels.map(({label})=>label).toSorted()).toEqual(["5A","dN"]);
   await expect(told.getByRole("button",{name:"5A・dN で分ける"})).toHaveCount(0);await expect(told.getByRole("button",{name:"Group で分けない"})).toBeVisible();

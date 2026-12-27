@@ -192,4 +192,33 @@ describe("what was put together is said", () => {
     // Names that end in numbers, which count.
     expect(groups((a, b, at) => `gfp ${a}-rfp ${b}_${at}.tif`, [["PATZ1", "PATZ2"], ["PATZ2", "PATZ1"]])).toEqual(apart);
   });
+  it("and a word for nothing in the column of the groups takes no image out of its group", () => {
+    const rows = all(["a", "b", "c"], ["WT", "KO", "?"]), of = (nothing: string, headers: readonly string[], row: (group: string, at: number) => readonly string[]) => {
+      const paths = rows.map((_, at) => `scan_${number(at)}.tif`), own = listed(paths, headers, (_, at) => row(rows[at][1] === "?" ? nothing : rows[at][1], at));
+      return {own, groups: own.after.groups.map(({label}) => label).toSorted(), lost: own.cells.filter(cell => !cell).length, blank: own.said.blank.length};
+    };
+    // As the table writes it, whatever it means: `NA` may be sodium.
+    for (const nothing of ["N/A", "NA", "n.a.", "null", "NaN", "nil", "none", "None", "unknown", "---", "?", "不明", "該当なし"]) expect(of(nothing, ["Genotype"], group => [group]), nothing).toMatchObject({groups: ["WT", "KO", nothing].toSorted(), lost: 0, blank: 0});
+    // A sign alone is read with the word above it, as before.
+    for (const nothing of ["-", "–", "--"]) expect(of(nothing, ["Genotype"], group => [group]), nothing).toMatchObject({groups: {length: 3}, lost: 0, blank: 0});
+    // Two ways of writing it are one group; an empty cell is none, and is told.
+    expect(of("", ["Genotype"], (group, at) => [group || (at < 6 ? "N/A" : "n.a.")])).toMatchObject({groups: ["KO", "N/A", "WT"].toSorted(), lost: 0});
+    expect(of("", ["Genotype"], group => [group])).toMatchObject({groups: ["KO", "WT"], lost: 3, blank: 3});
+    // Only one other name: sodium beside potassium.
+    const salts = rows.map((_, at) => `scan_${number(at)}.tif`), salt = listed(salts, ["Treatment"], (_, at) => [at % 2 ? "NA" : "K"]);
+    expect(salt.after.groups.map(({label}) => label).toSorted()).toEqual(["K", "NA"]);expect(salt.said.blank).toEqual([]);
+    // Another condition that has a word is the name; and of a further difference it is one of the values.
+    expect(of("N/A", ["Drug", "Dose (nM)"], (group, at) => rows[at][1] === "?" ? ["DMSO", group] : ["ActD", group === "WT" ? "5" : "50"])).toMatchObject({groups: ["ActD 5 nM", "ActD 50 nM", "DMSO"].toSorted(), lost: 0});
+  });
+  it("but in the column of the animals or of a measurement it says nothing", () => {
+    const rows = all(["WT", "KO"], ["m101", "m102", "N/A"], ["a", "b"]).map(([group, mouse, at]) => [group, mouse === "N/A" ? mouse : `${mouse}${group === "WT" ? 1 : 2}`, at]), own = listed(rows.map((_, at) => `scan_${number(at)}.tif`), ["Genotype", "Mouse", "Area"], (_, at) => [rows[at][0], rows[at][1], at % 3 ? `${at}.25` : "N/A"]);
+    expect(own.after.unit).toBe("animal");expect(new Set(own.unit.filter(Boolean)).size).toBe(4);expect(own.unit.filter(unit => unit === null)).toHaveLength(4);
+    expect(own.after.groups).toHaveLength(2);expect(own.cells.every(Boolean)).toBe(true);
+  });
+  it("and what only the names know is called so behind the press, and by its values when it is opened", () => {
+    const rows = all(["5A", "dN"], ["prophase", "anaphase"], ["Aurora", "Plk"], ["low", "high"], ["1", "2"]), paths = rows.map(row => `${row.join("_")}.tif`), {lines} = listed(paths, ["Group", "Shade", "Vendor", "Buffer"], (_, at) => [at % 2 ? "Ctrl" : "Drug", rows[at][0] === rows[at][1].slice(0, 2) || at % 3 ? "pale" : "dark", at % 5 ? "Abc" : "Def", at % 7 ? "Kx" : "Ly"]).said, {behind} = foldOf(lines);
+    const names = lines.filter(({name}) => name === "ファイル名の違い");
+    expect(names.map(({text}) => text.split("・").toSorted().join(" ")).toSorted()).toEqual(expect.arrayContaining(["5A dN", "Aurora Plk", "anaphase prophase", "high low"]));
+    expect(behind).toContainEqual({name: names[0].name, count: names.length});
+  });
 });

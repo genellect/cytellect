@@ -391,12 +391,15 @@ export interface Division {
   /** Images whose rows say several things, so that nothing is said of them. */
   torn: string[];
 }
-/** A label of several columns: a drug with its dose. What says nothing alone gets the word above it. */
+/** What a cell says in which somebody wrote that there is nothing to say (`N/A`, `null`, 「不明」); empty where nothing is written. */
+const unsaid = (cell: string) => isEmpty(cell) ? cell.trim() : "";
+/** A label of several columns: a drug with its dose. What says nothing alone gets the word above it. Where none of them says anything but one
+ * has a word for that, the label is this word as it is written: whether `NA` is sodium or not known, those images stand together. */
 function labelOf(row: ReadonlyArray<readonly [cell: string, header: string]>): string {
   const place = ([, header]: readonly [string, string]) => {const meaning = header ? meaningOf(header) : null;return meaning === "time" ? 2 : meaning === "dose" ? 1 : 0;};
   // The sign for nothing is no amount: DMSO beside `-` is DMSO.
   const told = row.filter(([cell]) => !isEmpty(cell)), parts = told.filter(own => told.length < 2 || !isMinus(own[0]) || !place(own)).sort((a, b) => place(a) - place(b)).map(([cell, header]) => needsHeader(cell) && header ? withHeader(cell, header) : cell);
-  return parts.filter((part, at) => !parts.slice(0, at).some(before => text(before).includes(text(part)))).join(" ");
+  return told.length ? parts.filter((part, at) => !parts.slice(0, at).some(before => text(before).includes(text(part)))).join(" ") : row.map(([cell]) => unsaid(cell)).find(Boolean) ?? "";
 }
 /** The names of the groups in all rows of the table, also in those whose images are not here. */
 export const groupsIn = ({columns, rows}: Table, uses: readonly Use[]): Set<string> => {const own = uses.flatMap((use, column) => use === "group" ? [column] : []);return new Set(rows.map(row => labelOf(own.map(column => [row[column], columns[column].header]))).filter(Boolean));};
@@ -412,12 +415,14 @@ export function divide(table: Table, uses: readonly Use[] = table.uses, standing
   if (!of("group").length) images.forEach((_, image) => {if (table.split.some(column => differ(column, image))) torn.add(image);});
   /** The images by several columns: a name for each combination, null where none of them says anything. */
   const named = (columns: readonly number[]) => {
-    const labelAt = (image: number) => labelOf(columns.map(column => [said[column].texts[image], table.columns[column].header]));
+    const labelAt = (image: number) => labelOf(columns.map(column => [said[column].texts[image] || held[image].map(row => unsaid(table.rows[row][column])).find(Boolean) || "", table.columns[column].header]));
     const labels: string[] = [], keys = new Map<string, number>(), at = images.map((_, image) => {
       if (!columns.length) return null;
       if (columns.some(column => said[column].torn && differ(column, image))) {torn.add(image);return null;}
-      const label = labelAt(image), key = columns.length > 1 ? text(label) : `${said[columns[0]].ids[image] || ""}`;
-      if (!label || !key) return null;
+      const label = labelAt(image), nothing = columns.every(column => !said[column].ids[image]);
+      // `N/A`, `NA` and `n.a.` are one way of saying it.
+      const key = nothing ? `\u0000${text(label).replace(/[^\p{L}\p{N}]/gu, "") || label}` : columns.length > 1 ? text(label) : `${said[columns[0]].ids[image]}`;
+      if (!label) return null;
       if (!keys.has(key)) {keys.set(key, labels.length);labels.push(label);}
       return keys.get(key)!;
     });

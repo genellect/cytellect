@@ -381,6 +381,7 @@ change. A table that comes while images are still read divides them when all are
 | Which row is which image (`table-key.ts`) | What is certain goes first: the whole name of the file, then a part of it or a well in any spelling, then a number that stands at one place in all names, or a day. A less certain way counts only where it finds half as many images again, and a number alone has to find 60%. Up to four columns together. Where two numbers of the names fit as well, nothing is divided: two buttons show what each would mean for one image. Where the groups are the same either way, or where some names go on behind the number with a point (`HUVEC1.2` beside `HUVEC2`), only n is open: the column is offered for it (「Sample を個体にする」). What stands behind a point is a part of the number before it, so `HUVEC1.2` is never sample 2 |
 | What a column is (`table-words.ts`) | The words above it, in English and Japanese, and the form of its cells. Units go from the header to the names of the groups (`Dose (nM)`, 10 is 「10 nM」) |
 | Groups and a further difference | Columns that go together are one difference (a drug and its dose), those that are crossed are two. A treatment comes before a genotype, a time last |
+| Cells that say there is nothing to say (`N/A`, `NA`, `null`, 「不明」) | In the column of the groups or of the further difference they are a value like any other, under the name that the table gives them: `NA` may be sodium, and no image loses its group for it. Where another column of the condition has a word, that word is the name. In all other columns (animals, runs, measurements) they say nothing. An empty cell gives no group, and the images are told |
 | What n counts | Animals and people before runs. Numbers that begin anew (1, 2, 3 under one day, cage or group and again under the next) are other animals; those that have a name (m101), stand in rows below each other, or are two tissues or sides of one body or the cells of a donor are the same. No run is made of a replicate on one plate, of the day on which the pictures were taken, or of a day on which only one group was done |
 
 What the names, or the words of a cell, surely say divides beside the columns (`conditionsIn` in `by-table.ts`): one of their values is a
@@ -401,7 +402,7 @@ differences that look like a condition (under a word for a treatment, a genotype
 words that nearly every image has, numbers, remarks, words of a few images, and what has more values than can be read.
 
 Three lines are shown (`fold.ts`); a single further one is shown as well. The line that opens the others says what they are by their headings:
-「ほか：時間、濃度、抗体」. What has no heading, a word of the names, is called by its values. Only where the line is full does it end with 「ほか N 件」:
+「ほか：時間、濃度、抗体」. What only the names know is called 「ファイル名の違い」, however many places of them differ, and is told by its values in the opened list. A column without a heading is called by its values. Only where the line is full does it end with 「ほか N 件」:
 the width of the names is measured on the screen, and measured again when the window changes.
 
 | The row says | When |
@@ -441,11 +442,11 @@ look at once were drawn before anything was read, and their right answers were w
 The causes of the errors were repaired after each look. After the third the rule above took the place of single repairs; after the fourth, names
 and sentences are taken apart, and a difference is left out only when one other says the same. All 202 studies have been seen now, so what
 follows says nothing about a table that nobody has seen: at the last honest measurement about one in seven was wrong without a word. By the rules of the
-fourth look, judged by a program alike before and after that repair, 98 of the 202 were right and 106 are. What matters to a researcher
+fourth look, judged by a program alike before and after that repair, 98 of the 202 were right and 107 are. What matters to a researcher
 is the way from there to the right division: it takes at most two presses in 154 studies. In a third of the others the table lacks
 images, whose groups are given by hand. Of about 1,350 differences that are told, one in five is a condition. Until something is pressed, a
 mistake in 10 of the 202 is not told by its values, and in 12 before the folded line had names; where the headings in that line (at a
-width of 1440) are taken as told, it is 3: S-BIAD4510, whose line has no room for the day; S-BIAD570, where that is so as well and one person too few is counted; and S-BIAD130, where a
+width of 1440) are taken as told, it is 2: S-BIAD570, whose line has no room for two targets and where one person too few is counted, and S-BIAD130, where a
 difference of the names is not told at all. The commonest reason for 「partly」 is a stain,
 a tissue or an antibody that differs within the groups, which is told and not used; then n that the table does not say. One table is still
 read wrongly to everybody's eyes: S-BIAD1207 writes the numbers of samples where the name of the group belongs. `tables.test.ts` keeps 24

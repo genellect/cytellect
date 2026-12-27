@@ -37,7 +37,7 @@ export interface Known {
 /** A difference among the images of one group. */
 export interface Mixed {
   from: Known["from"]; rank: number;
-  /** What stands above it, or its values where nothing does. */
+  /** What stands above it; where nothing does, that the names of the files differ, or the values of a column. */
   name: string;
   /** As it is told: 「DMSO・Wort・BrefA」, 「0.1・1・10 µM」, 「KO yes・no」. */
   text: string;
@@ -232,7 +232,7 @@ export function mixedIn(images: readonly string[], cells: readonly number[], uni
     if (!mixed.length || said.some(other => alike(own, other)) || told.some(other => follow(held!, other.of, own.of) && follow(held!, own.of, other.of))) continue;
     const labels = new Map([...own.texts].map(([id, text]) => [id, needsHeader(text) && own.header ? withHeader(text, own.header) : text])), all = [...new Set(mixed.map(image => own.of[image]).filter(value => value > 0))], order = inOrder(all.map(id => labels.get(id)!)), values = order.map(at => all[at]);
     const text = written(values.map(id => own.texts.get(id)!), own.header, mixed.some(image => own.of[image] === 0));
-    found.push({from: own.from, rank: own.rank, name: own.header.replace(/\s+/g, " ").trim() || text, text, labels, none: own.header ? `${own.header.trim()} なし` : "なし", of: new Map(images.flatMap((id, image) => own.of[image] < 0 ? [] : [[id, own.of[image]] as const]))});
+    found.push({from: own.from, rank: own.rank, name: own.header.replace(/\s+/g, " ").trim() || ("name" in own.from ? "ファイル名の違い" : text), text, labels, none: own.header ? `${own.header.trim()} なし` : "なし", of: new Map(images.flatMap((id, image) => own.of[image] < 0 ? [] : [[id, own.of[image]] as const]))});
     said.push(own);
     if (values.length <= ALL) told.push(own);
   }
