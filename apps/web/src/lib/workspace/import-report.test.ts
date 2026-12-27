@@ -18,6 +18,11 @@ describe("the list of what gave no image", () => {
     const items = [item("day1", {fields: ["1.tif", "2.tif"], without: [row("cut_off", "3.tif")]}), item("day2", {fields: ["3.tif"]})];
     expect(files(items)).toEqual([["day1", "cut_off", "3.tif"]]);expect(importsReport(items).count).toBe(1);
   });
+  it("says of a file that does not fit what makes room, and offers to send it once more", () => {
+    const why = (code: string) => importsReport([item("a", {fields: ["1.tif"], failed: [{path: "big.tif", why: code, number: 1}]})]).lines[0];
+    expect(why("disk_full")).toMatchObject({reason: "ディスクの空きが足りず、保存できなかったファイル", help: "send"});
+    expect(why("workspace_limit")).toMatchObject({reason: "1 つの解析に入る量を超えて、保存できなかったファイル", next: "使わない画像を外して、もう一度送る。", help: "send"});
+  });
   it("names a file that this page could not send once, with the reason that this page knows", () => {
     const one = item("a", {fields: ["1.tif"], failed: [{path: "gone.tif", why: "unreadable", number: 0}, {path: "big.tif", why: "disk_full", number: 1}, {path: "odd.tif", why: "internal_error", number: 2}], without: [row(NOT_RECEIVED, "gone.tif", "big.tif", "odd.tif", "other.tif")]});
     expect(importsReport([one]).lines.map(({why, files: own, help}) => [why, help, ...own])).toEqual([["unreadable", "folder", "gone.tif"], ["disk_full", "send", "big.tif"], ["internal_error", "send", "odd.tif"], ["not_received", "folder", "other.tif"]]);

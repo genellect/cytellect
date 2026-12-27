@@ -497,6 +497,18 @@ describe("what a plan says", () => {
     // Nothing is said of the image where the name says it of the sample, or says several colours.
     expect(plan("WT_1.tif", "RFP+_1.tif", "CD4-_1.tif", "NCL-KO_1.tif", "C1_1.tif", "HeLa GFP/1.tif", "WT_DAPI_GFP.tif", "WT_DAPI_merge.tif")).toEqual([]);
   });
+  it("takes the twelve wells of row C for twelve fields, not for twelve colours, however they are written", () => {
+    const wells = Array.from({length: 12}, (_, at) => `C${String(at + 1).padStart(2, "0")}`), of = (paths: string[]) => planOf(paths).fields!.map(({name, files, sure}) => [name, files.map(({path, colour, stain}) => `${path} ${colour} ${stain ?? ""}`.trim()), sure]);
+    // One stain: each well is a field, and its file says the stain.
+    for (const gap of ["-", "_", " "]) expect(of(wells.map(well => `${well}${gap}dapi.tif`))).toEqual(wells.map(well => [undefined, [`${well}${gap}dapi.tif dapi DAPI`], undefined]));
+    for (const some of [["C01", "C02"], ["C03", "C07"], ["C1", "C2", "C3"]]) expect(of(some.map(well => `${well}-DAPI.tif`))).toHaveLength(some.length);
+    // Two: each well is a field of both, also where the colours are only counted.
+    expect(of(wells.flatMap(well => [`${well}-DAPI.tif`, `${well}-GFP.tif`]))).toEqual(wells.map(well => [well, [`${well}-DAPI.tif DAPI DAPI`, `${well}-GFP.tif GFP GFP`], undefined]));
+    expect(of(wells.flatMap(well => [`${well}_w1.tif`, `${well}_w2.tif`]))).toEqual(wells.map(well => [well, [`${well}_w1.tif w1`, `${well}_w2.tif w2`], false]));
+    expect(of(["C1", "C2"].flatMap(slip => [`${slip}-dapi.tif`, `${slip}-gfp.tif`])).map(([name]) => name)).toEqual(["C1", "C2"]);
+    // Fiji splits an image into C1-, C2-: the name behind it is that of the image.
+    for (const name of ["exp1", "DAPI_GFP_1"]) expect(planOf([`C1-${name}.tif`, `C2-${name}.tif`]).fields!.map(field => [field.name, field.files.length])).toEqual([[name, 2]]);
+  });
   it("says where the files of a field may be samples as well as colours", () => {
     const sure = (pattern: Names) => (plan(...paths(pattern)) as Array<{files: unknown[]; sure?: boolean}>).filter(({files}) => files.length > 1).map(field => field.sure ?? true);
     // Coverslips, clones or controls; two lines; a word that nobody knows.

@@ -1,4 +1,7 @@
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
+import {ConnectedChannelGate} from "@/components/workspace/review/ConnectedChannelGate";
 import type {createApiAdapter, ChannelAssignment, Recipe, SavedResult, SelectionEntry} from "./api-adapter";
 import {automaticSetup, type SetupField} from "./automatic-setup";
 import {nclCellposeDetector} from "./cellpose-settings";
@@ -49,6 +52,8 @@ function workspace(measured: boolean, target: "nuclei" | "nucleoli" = "nucleoli"
       groups = groups.map(group => ({...group, field_ids: group.field_ids.map(one => one === id ? next : one)}));
       await runtime.takeFields();
     },
+    /** The service found that the values of an image cannot be compared any more (replacement.py `comparable`). */
+    reset(note: string) {spec = {...spec, version: spec.version + 1, threshold_note: note, spec: {...spec.spec, selection: {channel_gate: {method: "batch_otsu"}}, threshold_reset: "values_not_comparable"} as never};},
     /** Something is adopted, or excluded, elsewhere. */
     record(id: string, change: Partial<SelectionEntry>) {records++;entries = entries.map(entry => entry.field_id === id ? {...entry, ...change} : entry);}};
 }
@@ -86,6 +91,20 @@ describe("an image that comes later", () => {
     await runtime.preview("f2", "nucleoli");expect(waiting().slice(0, 2)).toEqual(before.slice(0, 2));
     expect(runtime.adoption("nucleoli")).toEqual({fields: ["f1", "f2"], state: "ready", blocking: []});
     await runtime.acceptRun("nucleoli");expect(adapter.acceptWorkspaceRun.mock.calls).toEqual([["w", "run-1"], ["w", "run-of-f2"]]);
+  });
+});
+describe("a threshold that was put back to automatic", () => {
+  const note = "画像の読み方が変わって明るさを比べられないため、入力したしきい値を自動に戻しました。";
+  it("is read once the images are exchanged, and why it was stays with the settings that are saved next", async () => {
+    const {runtime, come, read, written, reset} = workspace(true);await runtime.load("w");await come("f2");
+    expect(runtime.specification().threshold_note).toBeUndefined();
+    reset(note);await read("f2", "f2-again");expect(runtime.specification().threshold_note).toBe(note);
+    written.length = 0;await runtime.saveExperiment({version: "1.0.0", layout: "single", groups: [{id: "g", label: "A"}], control_group_id: null, independence_confirmed: false} as never);
+    expect(written.map(({spec}) => spec)).toEqual([expect.objectContaining({threshold_reset: "values_not_comparable", selection: {channel_gate: {method: "batch_otsu"}}})]);
+  });
+  it("says so beside the threshold", () => {
+    const shown = (own?: string) => renderToStaticMarkup(createElement(ConnectedChannelGate, {adapter: {} as never, workspace: "w", fields: [], channels: [], onClassified: () => {}, note: own}));
+    expect(shown(note)).toContain(`<p role="status">${note}</p>`);expect(shown()).not.toContain(note);
   });
 });
 describe("outlines that wait to be used", () => {

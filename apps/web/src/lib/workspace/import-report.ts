@@ -45,6 +45,7 @@ const UNSENT: Record<string, Pick<ReportLine, "reason" | "next" | "help">> = {
   unreadable: {reason: "ブラウザーが開けなかったファイル。移動したか、クラウドにだけある", next: "パソコンに保存してから、もう一度選ぶ。", help: "folder"},
   import_file_longer_than_announced: {reason: "選んだ後に変わったファイル", next: "もう一度選ぶ。", help: "file"},
   disk_full: {reason: "ディスクの空きが足りず、保存できなかったファイル", next: "空きを作って、もう一度送る。", help: "send"},
+  workspace_limit: {reason: "1 つの解析に入る量を超えて、保存できなかったファイル", next: "使わない画像を外して、もう一度送る。", help: "send"},
 };
 const together = <T,>(values: readonly T[], of: (value: T) => string) => {const groups = new Map<string, T[]>();for (const value of values) groups.set(of(value), [...groups.get(of(value)) ?? [], value]);return [...groups];};
 

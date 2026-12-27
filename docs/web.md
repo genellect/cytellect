@@ -253,6 +253,9 @@ other file has.
   when it is one in the whole selection and not in one pair: it stands beside a known colour in every field that has it, and is
   set apart in the name like the dye. What is the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is
   no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image.
+- **Row C of a plate is no row of channels.** `C01-DAPI` to `C12-DAPI` are twelve fields, and with `C01-GFP` to `C12-GFP` still
+  twelve, of two colours each. Only Fiji puts a channel in front of a name (`C1-exp1`): without a zero, before the name of an
+  image, which is not that of one stain.
 - **A folder may be the sample too.** It is a colour when it changes with the colour that its files say
   (`20585-Hoechst/A01_s1_w1`), or when they say none. One that holds several colours or a merged picture is none
   (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. One dye in the title of a folder is what its images

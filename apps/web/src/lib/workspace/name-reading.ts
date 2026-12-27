@@ -111,9 +111,10 @@ function channelIndex(name: readonly Token[], at: number): Sure {
   // ZEN writes the place of a tile behind the channel (b0c1x0-1024y0-1024).
   const written = (index: number) => counts(index, WRITTEN_ON) || counts(index, /^x$/i) && name.some((_, other) => counts(other, /^y$/i));
   if ((before === at - 2 && written(before) || after === at + 1 && written(after + 1)) && name.slice(at + 1).every(({kind, text}) => kind === "number" || kind === "between" || kind === "id" || kind === "word" && (ACQUISITION.test(text) || MADE.test(text)))) return 3;
-  // Fiji names the channels it splits C1-, C2-… in front of the name of the image, which starts with a word (also 2DG).
+  // Fiji names the channels it splits C1-, C2-… in front of the name of the image, which starts with a word (also 2DG). It writes no
+  // zeros, and an image that is named after one stain is no image of several: C01-DAPI and C1-DAPI are a well and its stain.
   const [title, more] = [name[at + 2], name[at + 3]];
-  if ((word.text === "C" || at === 1) && name[at + 1]?.text === "-" && (title?.kind === "word" || title?.kind === "known" || title?.kind === "number" && more?.kind === "word" && !UNIT.test(more.text))) return 2;
+  if (/^[1-9]/.test(number.text) && !((title?.says === "dye" || title?.says === "protein" && endsName(name, at + 2)) && name.filter(({says}) => says === "dye" || says === "protein").length === 1) && (word.text === "C" || at === 1) && name[at + 1]?.text === "-" && (title?.kind === "word" || title?.kind === "known" || title?.kind === "number" && more?.kind === "word" && !UNIT.test(more.text))) return 2;
   return !endsName(name, at) ? 0 : !counts(before, ACQUISITION) ? 1 : /^0/.test(number.text) && /^0\d/.test(name[before].text) && counts(before, /^(?:t|z|xy)$/i) ? 3 : 2;
 }
 
@@ -293,8 +294,10 @@ function notChannels(layout: Layout): Array<ReadonlySet<number>> {
   const found = layout.rows.map(() => new Set<number>()), width = layout.rows[0]?.length ?? 0;
   for (let column = 0; column + 1 < width; column++) {
     const words = layout.rows.map(row => row[column]?.kind === "word" && row[column + 1]?.kind === "number" && row[column]!.end === row[column + 1]!.start ? row[column]!.text : "");
+    // C01 to C12 are the wells of a row: nobody has ten channels.
+    const numbers = words.map((word, row) => word === "C" ? layout.rows[row][column + 1]!.text : ""), row12 = numbers.some(text => /^0[1-9]$/.test(text)) && numbers.some(text => /^(?:1\d|2[0-4])$/.test(text));
     // Beside the count of a time or a plane (t1, z1) a `c` stays a channel, unless the names are nothing but this.
-    if (!words.some(word => word && !CHANNEL_MARKER.test(word) && (!OTHER_MARKER.test(word) || /^[A-P]$/.test(word) || width === 2))) continue;
+    if (!row12 && !words.some(word => word && !CHANNEL_MARKER.test(word) && (!OTHER_MARKER.test(word) || /^[A-P]$/.test(word) || width === 2))) continue;
     words.forEach((word, row) => {if (/^c$/i.test(word)) found[row].add(layout.rows[row][column]!.start);});
   }
   return found;
