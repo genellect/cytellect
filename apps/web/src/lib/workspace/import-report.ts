@@ -2,7 +2,7 @@
  * What the 取込 list says of the imports of a workspace: which did not come to their end, which files gave no image and why, which
  * pictures lie aside, and which files are none. A line belongs to files of one import: what another import brought says nothing of them.
  */
-import {errorCodeMessage} from "../api";
+import {CLOUD_MODE, errorCodeMessage} from "../api";
 import type {ImportItem, ImportView} from "./imports";
 
 type Picture = ImportView["aside"][number];
@@ -91,9 +91,10 @@ const total = <T,>(all: readonly T[], of: (value: T) => {length: number}) => all
 const saidOf = (item: ImportItem, stains: Stains) => (item.view ? item.view.aside.length + total(item.view.without_picture, ({files}) => files) : item.failed.length) + item.left.length + total(lacksOf(item, stains), ({images}) => images);
 
 function says({error, view, missing}: ImportItem): string {
-  if (error) return words(error);
+  // The end of the session is said once, by the notice over the screen of the Web service.
+  if (error && !(CLOUD_MODE && error === "session_required")) return words(error);
   if (view?.state === "cancelled") return `読み取りを中止した。まだ読んでいないファイルが ${Math.max(0, view.progress.files - view.progress.read)} 個ある。`;
-  return missing.length ? "取り込みが、途中で止まっている。" : "取り込みを中止した。";
+  return missing.length || error ? "取り込みが、途中で止まっている。" : "取り込みを中止した。";
 }
 export function importsReport(items: readonly ImportItem[], told: Told = {}, stains: Stains = new Map()): ImportsReport {
   const shown = items.filter(item => (told[item.key] ?? -1) < saidOf(item, stains));

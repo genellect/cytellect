@@ -950,7 +950,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const goOn=useEffectEvent(()=>{if(editing)r.dismissError();else void act(()=>r.reconnected());});
   useEffect(()=>{if(CLOUD_MODE&&!signedOut&&r.error===SESSION_ENDED)goOn();},[signedOut,r.error]);
   // Images and regions that did not come while the session was over are read now, also beside an outline that is drawn.
-  const wasOver=useRef(false),readMissed=useEffectEvent(()=>{r.readMissed();if(aiAccess.failed)aiAccess.refresh();});
+  const wasOver=useRef(false),readMissed=useEffectEvent(()=>{r.readMissed();void imports.reconnected();if(aiAccess.failed)aiAccess.refresh();});
   useEffect(()=>{if(signedOut&&CLOUD_MODE){wasOver.current=true;return;}if(!wasOver.current)return;wasOver.current=false;readMissed();},[signedOut]);
   const failure=[localError,r.error].find(text=>text&&!(CLOUD_MODE&&text===SESSION_ENDED))||"";
   // Images stay with all that was said of their files; an import without any is forgotten with what was sent.
@@ -974,7 +974,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}
       <CloudNotices/>
       <ConnectionNotice onReconnected={()=>{void act(()=>r.reconnected());void imports.reconnected();}}/>
-      {failure&&connected&&!(notOpened&&mode==="image")&&(isShowcaseNotice(failure)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{failure}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{failure}<ContactLink text={failure}/>{(failure===NUCLEAR_STAIN_REQUIRED||failure.includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}{failure===aiStopped||DROP_PROBLEMS.includes(failure)?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
+      {failure&&connected&&!(notOpened&&mode==="image"&&failure===r.error)&&(isShowcaseNotice(failure)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{failure}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{failure}<ContactLink text={failure}/>{(failure===NUCLEAR_STAIN_REQUIRED||failure.includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={()=>{r.dismissError();setLocalError("");showSettings();}}>設定</button>}{failure===aiStopped||DROP_PROBLEMS.includes(failure)?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
       {/* One instance for both views: the first save switches to the experiment view (E-01). */}
       <section hidden={!setupShown} className={styles.imageWork}>{setupShown&&setup}</section>
       <section hidden={mode!=="image"||setupShown} className={styles.imageWork}>

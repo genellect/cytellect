@@ -205,12 +205,12 @@ test("a workspace opened while its run is under way takes images at once and off
   await expect(page.locator("header").getByRole("status").first()).toContainText("保存した処理を再開中");
   await expect(stop).toBeVisible();
   await expect(fields.getByRole("button",{name:"画像",exact:true})).toBeEnabled();await expect(fields.getByRole("button",{name:"フォルダー",exact:true})).toBeEnabled();
+  // What is chosen is sent beside the run.
+  const sent=page.waitForRequest(request=>request.method()==="POST"&&/\/imports$/.test(request.url()));
   await page.getByTestId("file-input").setInputFiles({name:"another.tif",mimeType:"image/tiff",buffer:Buffer.from("II*\0")});
-  const list=page.getByRole("region",{name:"取り込みの一覧"});
-  await expect(list.getByText("受け取り：1")).toBeVisible();
+  expect((await sent).postDataJSON().files).toEqual([expect.objectContaining({path:"another.tif"})]);
+  await expect(stop).toBeVisible();
   runs.preview=done;
   await expect(stop).toHaveCount(0);
-  await expect(list.getByText("受け取り：1")).toBeVisible();
-  await list.getByRole("button",{name:"閉じる",exact:true}).click();
   await expect(page.getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true})).toBeVisible();
 });

@@ -218,6 +218,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // The measure the researcher asked for (#317 B6) while it is not saved yet (undefined: the saved one stands). It is
   // saved with the next write of the analysis settings, and survives a reload of the saved state until then.
   let requestedChoice:RequestedMetric|null|undefined;
+  /** A run that was under way when the workspace was opened is waited for: nothing is read or saved for it meanwhile. */
+  let following=false;
   // Images that an import has registered (takeFields): asked for again while they are read, read now, and the engine's last call.
   let fieldsWanted=false,taking:Promise<void>|null=null,fetching:Promise<unknown>|null=null,warmedAt=0;
   const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
@@ -760,8 +762,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const reader=resultReader(),underWay=["queued","running"].includes(latest.state);
     // The workspace is open: a run can take many minutes, and images are chosen and the run is stopped meanwhile.
     if(underWay&&state.loading)publish({loading:false});
-    try{const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
-    finally{activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
+    following=underWay;
+    try{const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));following=false;await fetching;publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
+    finally{following=false;activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
   /** The header's name of a field: the part that differs, so the line stays readable (#326 U09, U16). */
   const shortName=(id:string)=>{const known=index();known.short??=shortFieldNames(known.fields);return known.short.get(id)??fieldName(id);};
@@ -1079,7 +1082,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         publish({arriving:true});
         for(let tries=0;fieldsWanted&&!closed&&state.data?.workspaceId;){
           // A detection saves its conditions as it starts; from then on it changes nothing that is read here.
-          if(refreshing||state.loading||state.busy&&(!runtime.detecting||!activeRunId)){await pause(60);continue;}
+          if(refreshing||state.loading||state.busy&&!following&&(!runtime.detecting||!activeRunId)){await pause(60);continue;}
           fieldsWanted=false;
           // The stains of the first images settle what a nucleolus is, unless something has settled it before.
           if(!registered.size&&definitionUntouched())definitionOpen=true;

@@ -2,12 +2,13 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import axe from "axe-core";
+import { importsByFields } from "./imports";
 
 /** Two people of one laboratory, one of another, and one who has a Google account and no laboratory. */
 const YAMADA = "yamada@example.ac.jp", SATO = "sato@example.ac.jp", SUZUKI = "suzuki@example.ac.jp", TANAKA = "tanaka@example.ac.jp";
 /** One field of BBBC013 in two stains, as a folder. */
 const read = (name: string) => ({ name, bytes: readFileSync(`../../fixtures/public/bbbc013/${name}`).toString("base64") });
-const IMAGES = ["A01-dapi.tif", "A01-gfp.tif"].map(read), TWO_FIELDS = [...IMAGES, ...["A12-dapi.tif", "A12-gfp.tif"].map(read)];
+const IMAGES = ["A01-dapi.tif", "A01-gfp.tif"].map(read), TWO_FIELDS = [...IMAGES, ...["A12-dapi.tif", "A12-gfp.tif"].map(read)], SECOND_FIELD = TWO_FIELDS.slice(2);
 
 const button = (page: Page) => page.getByRole("link", { name: "Google でログイン" });
 /** Chooses an account on the page that stands in for Google. */
@@ -40,14 +41,16 @@ async function signOut(page: Page) {
   await page.getByRole("button", { name: "ログアウト" }).click();
   await expect(page).toHaveURL(/\/login\/$/);
 }
+test.beforeEach(({ context }) => importsByFields(context));
 const START = "画像をここに入れる";
-/** The two images in the list of the analysis screen, not yet added. */
-const chosen = (page: Page) => page.getByRole("region", { name: "取り込みの一覧" }).getByText("受け取り：2");
-/** Drops the folder EdU_inhibitor with the images on the start, and waits for the analysis screen to have them. */
+/** The image of the analysis that has come from the two files. */
+const added = (page: Page) => page.getByRole("complementary", { name: "視野一覧" }).getByRole("img");
+/** Drops the folder EdU_inhibitor with the images on the start, and waits for the analysis screen to send them. */
 async function dropFolder(page: Page) {
   await expect(page.getByRole("heading", { name: START })).toBeVisible();
+  const sent = page.waitForRequest(request => request.method() === "POST" && /\/imports$/.test(request.url()));
   await drop(page);
-  await expect(chosen(page)).toBeVisible();
+  expect((await sent).postDataJSON().files.map(({ path }: { path: string }) => path)).toEqual(["EdU_inhibitor/A01-dapi.tif", "EdU_inhibitor/A01-gfp.tif"]);
 }
 const drop = (page: Page, given = IMAGES) => page.evaluate(images => {
   const files = images.map(({ name, bytes }) => new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], name));
@@ -161,9 +164,8 @@ test("the first start takes a folder anywhere on the page; from then on the anal
   await expect(page.getByRole("button", { name: "できあがりの例を開く" })).toBeFocused();
 
   await dropFolder(page);
-  await expect(page).toHaveURL(/\/workspace\/$/);
-  await page.getByRole("button", { name: "追加", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/\?id=[\w-]+$/);
+  await expect(added(page)).toBeVisible();
   const id = new URL(page.url()).searchParams.get("id");
 
   await page.goto("/");
@@ -182,15 +184,15 @@ test("the first start takes a folder anywhere on the page; from then on the anal
   await expect(page.getByRole("heading", { name: START })).toBeVisible();
 });
 
-test("a sign-out empties every open tab, and the names of chosen images are gone", async ({ page, context }) => {
+test("a sign-out empties every open tab, and nothing of the images stays behind", async ({ page, context }) => {
   await signIn(page, YAMADA, "/workspace/");
   const other = await context.newPage();
   await other.goto("/workspace/");
   await dropFolder(other);
-  await expect.poll(() => keptNames(other)).toContain("A01-dapi.tif");
+  await expect(added(other)).toBeVisible();
   await signOut(page);
   await expect(other).toHaveURL(/\/login\/$/);
-  await expect(chosen(other)).toHaveCount(0);
+  await expect(added(other)).toHaveCount(0);
   expect(await keptNames(other)).not.toContain("A01");
 });
 
@@ -201,14 +203,16 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   await signIn(page, YAMADA, "/workspace/");
   await asleep.goto("/workspace/");
   await dropFolder(asleep);
+  await expect(added(asleep)).toBeVisible();
   await signOut(page);
   await signIn(page, SUZUKI);
   const analyses = async () => (await (await context.request.get("/v1/workspaces")).json() as unknown[]).length;
   const before = await analyses();
-  const answer = asleep.waitForResponse(response => /\/v1\/(?!auth)/.test(response.url()));
-  await asleep.bringToFront();
-  await asleep.getByRole("button", { name: "追加", exact: true }).click();
+  const answer = asleep.waitForResponse(response => /\/imports$/.test(response.url()));
+  // Brought to the front, the tab would hear of it before.
+  await drop(asleep, SECOND_FIELD);
   expect((await answer).status()).toBe(409);
+  await asleep.bringToFront();
   // It becomes the new person's tab, with nothing of the one before.
   await expect(asleep).toHaveURL(/:\d+\/$/);
   await expect(asleep.getByRole("heading", { name: before ? "解析" : START, exact: true })).toBeVisible();
@@ -231,27 +235,28 @@ test("「戻る」 brings back an empty screen until the service has said who is
   await expect(page.getByText(SATO)).toBeVisible();
 });
 
-test("a session that ends keeps the chosen images; the sign-in beside them lets the work go on where it was", async ({ page, context }) => {
+test("images dropped after the session has ended are kept, and come once the person has signed in beside them", async ({ page, context }) => {
   await signIn(page, SATO, "/workspace/");
   await dropFolder(page);
+  await expect(added(page)).toHaveCount(1);
   await context.clearCookies();
   // The tab comes back into view, and hears that the session is over.
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const notice = page.getByText("ログインの期限が切れました。");
   await expect(notice).toBeVisible();
-  await expect(chosen(page)).toBeVisible();
-  await page.getByRole("button", { name: "追加", exact: true }).click();
-  await expect(page.getByText("登録：0 視野")).toBeVisible();
-  // Said once.
+  await drop(page, SECOND_FIELD);
+  await expect(page.getByText("取り込みが、途中で止まっている。")).toBeVisible();
+  await expect(added(page)).toHaveCount(1);
+  // The end of the session is said once.
   await expect(notice).toHaveCount(1);
   const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "ログイン", exact: true }).click()]);
   await expect(tab).toHaveURL(/\/login\/\?next=%2Flogin%2F%3Fdone$/);
   // It closes itself.
   await Promise.all([closes(tab), enter(tab, SATO)]);
   await expect(notice).toHaveCount(0);
-  await page.getByRole("button", { name: "追加", exact: true }).click();
-  await expect(page).toHaveURL(/\/workspace\/\?id=[\w-]+$/);
-  await expect(notice).toHaveCount(0);
+  // By themselves.
+  await expect(added(page)).toHaveCount(2);
+  await expect(page.getByText("取り込みが、途中で止まっている。")).toHaveCount(0);
   // The same while an analysis is being read: it opens by itself after the sign-in.
   const go = await hold(page, "**/v1/workspaces/*/region-fields");
   await page.reload();
@@ -267,13 +272,14 @@ test("a session that ends keeps the chosen images; the sign-in beside them lets 
   await expect(kept.getByText("このタブを閉じると、元の画面で続けられます。")).toBeVisible();
   await expect(kept.getByRole("link", { name: "解析の一覧" })).toHaveAttribute("href", "/");
   await expectAccessible(kept);
-  await expect(page.getByRole("complementary", { name: "視野一覧" }).getByRole("img")).toBeVisible();
+  await expect(added(page)).toHaveCount(2);
   await expect(notice).toHaveCount(0);
 });
 
 test("somebody else who signs in from the line gets their own screen, and the one that waited is emptied", async ({ page, context }) => {
   await signIn(page, SATO, "/workspace/");
   await dropFolder(page);
+  await expect(added(page)).toBeVisible();
   await context.clearCookies();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "ログイン", exact: true }).click()]);
@@ -281,15 +287,14 @@ test("somebody else who signs in from the line gets their own screen, and the on
   await expect(tab).toHaveURL(/:\d+\/$/);
   await expect(page).toHaveURL(/:\d+\/$/);
   await expect(page.getByRole("link", { name: "アカウント" })).toBeVisible();
-  await expect(chosen(page)).toHaveCount(0);
+  await expect(added(page)).toHaveCount(0);
   expect(await keptNames(page)).not.toContain("A01");
 });
 
 test("a region that is drawn and not yet saved outlasts the end of the session, a save that fails and the sign-in", async ({ page, context }) => {
   await signIn(page, SATO, "/workspace/");
   await dropFolder(page);
-  await page.getByRole("button", { name: "追加", exact: true }).click();
-  await expect(page.getByRole("complementary", { name: "視野一覧" }).getByRole("img")).toBeVisible();
+  await expect(added(page)).toBeVisible();
   // Nothing on this computer runs the detection that follows.
   await expect(page.getByText("核の検出を開始中")).toBeVisible();
   await page.getByRole("button", { name: "実行を中止" }).click();
@@ -328,71 +333,57 @@ test("images dropped while a screen still waits, or on the analyses, begin the a
     await expect(page.getByText(text)).toBeVisible();
     expect(await drop(page)).toBe(true);
     go();
-    await expect(chosen(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/workspace\/$/);
+    await expect(added(page)).toBeVisible();
+    await expect(page).toHaveURL(/\/workspace\/\?id=[\w-]+$/);
     await page.unroute(held);
   }
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "解析", exact: true })).toBeVisible();
   expect(await drop(page)).toBe(true);
-  await expect(chosen(page)).toBeVisible();
-  await expect(page).toHaveURL(/\/workspace\/$/);
-  // Whoever hears a screen instead of seeing it is where the images are.
-  await expect(page.getByRole("region", { name: "取り込みの一覧" })).toBeFocused();
+  await expect(added(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/workspace\/\?id=[\w-]+$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("画像解析");
 });
 
-for (const run of ["not yet begun", "under way"]) test(`an analysis takes images while it is opened, its detection ${run}`, async ({ page }) => {
+test("an analysis takes images while it is opened, and also while its detection is under way", async ({ page }) => {
   await signIn(page, SUZUKI, "/workspace/");
+  const runs = /\/v1\/workspaces\/[^/]+\/runs$/, asked = page.waitForRequest(request => runs.test(request.url()) && request.method() === "POST");
   await dropFolder(page);
-  const runs = /\/v1\/workspaces\/[^/]+\/runs$/;
-  if (run === "not yet begun") await page.route(runs, route => route.request().method() === "POST" ? undefined : route.continue());
-  const asked = page.waitForRequest(request => runs.test(request.url()) && request.method() === "POST");
-  await page.getByRole("button", { name: "追加", exact: true }).click();
-  if (run === "under way") await (await asked).response(); else await asked;
+  await (await asked).response();
   const go = await hold(page, "**/v1/workspaces/*/region-fields");
   await page.reload();
   await expect(page.getByText("読み込み中…").first()).toBeVisible();
-  expect(await drop(page)).toBe(true);
+  expect(await drop(page, SECOND_FIELD)).toBe(true);
   // It says that it has them.
   await expect(page.getByText("受け取り：2")).toBeVisible();
   go();
-  await expect(chosen(page)).toBeVisible();
-  await expect(page.getByRole("complementary", { name: "視野一覧" }).getByRole("button", { name: "画像", exact: true })).toBeEnabled();
-  // The run is picked up again, and can be stopped. The list of chosen images outlasts it.
-  const stop = page.getByRole("button", { name: "実行を中止" });
-  await expect(stop).toHaveCount(run === "under way" ? 1 : 0);
-  if (run === "under way") await stop.click();
+  await expect(added(page)).toHaveCount(2);
+  // The run is picked up again, and can be stopped. The nuclei of the image that came are looked for next: that is another run.
+  const stop = page.getByRole("button", { name: "実行を中止" }), state = page.locator("header").getByRole("status").first();
+  await expect(state).toContainText("保存した処理を再開中");
+  await stop.click();
+  await expect(state).toContainText("0/2 視野");
+  await stop.click();
   await expect(stop).toHaveCount(0);
-  await expect(page.getByText("受け取り：2")).toHaveCount(1);
+  await expect(added(page)).toHaveCount(2);
 });
 
-test("images dropped while the session is over are named, and an image that did not come is read after the sign-in", async ({ page, context }) => {
+test("an image that did not come while the session was over is read after the sign-in", async ({ page, context }) => {
   await signIn(page, SUZUKI, "/workspace/");
   await expect(page.getByRole("heading", { name: START })).toBeVisible();
-  await context.clearCookies();
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  const line = page.getByRole("link", { name: "ログイン", exact: true });
-  await expect(line).toBeVisible();
   await drop(page, TWO_FIELDS);
-  await expect(page.getByText("受け取り：4")).toBeVisible();
-  await expect(page.getByText("視野 0")).toHaveCount(0);
-  const signInAgain = async () => {
-    const [tab] = await Promise.all([context.waitForEvent("page"), line.click()]);
-    await Promise.all([closes(tab), enter(tab, SUZUKI)]);
-    await page.bringToFront();
-  };
-  await signInAgain();
-  await page.getByRole("region", { name: "取り込みの一覧" }).getByRole("button", { name: "追加", exact: true }).click();
-  const fields = page.getByRole("complementary", { name: "視野一覧" }), shown = (field: string) => page.getByRole("group", { name: new RegExp(`^${field} `) });
-  await expect(fields.getByRole("img")).toHaveCount(2);
+  await expect(added(page)).toHaveCount(2);
+  const line = page.getByRole("link", { name: "ログイン", exact: true });
+  const shown = (field: string) => page.getByRole("group", { name: new RegExp(`^${field} `) });
   await expect(shown("A01").first()).toBeVisible();
   // The session ends before another field is opened: its image does not come.
   await context.clearCookies();
-  await fields.getByRole("button", { name: /A12/ }).click();
+  await page.getByRole("complementary", { name: "視野一覧" }).getByRole("button", { name: /A12/ }).click();
   await expect(line).toBeVisible();
   await expect(page.getByText("画像を読み込み中…").first()).toBeVisible();
-  await signInAgain();
+  const [tab] = await Promise.all([context.waitForEvent("page"), line.click()]);
+  await Promise.all([closes(tab), enter(tab, SUZUKI)]);
+  await page.bringToFront();
   await expect(shown("A12").first()).toBeVisible();
   await expect(page.getByText("画像を読み込み中…")).toHaveCount(0);
 });
@@ -403,7 +394,7 @@ test("a folder that cannot be read is named as such while an analysis is still b
   await page.goto("/workspace/?id=11111111-1111-4111-8111-111111111111");
   const broken = () => page.evaluate(() => {
     const event = new DragEvent("drop", { bubbles: true, cancelable: true });
-    const entry = { isDirectory: true, createReader: () => ({ readEntries: (_: unknown, refuse: (error: Error) => void) => refuse(new Error("gone")) }) };
+    const entry = { isDirectory: true, fullPath: "/EdU", createReader: () => ({ readEntries: (_: unknown, refuse: (error: Error) => void) => refuse(new Error("gone")) }) };
     Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [], items: [{ kind: "file", getAsFile: () => null, webkitGetAsEntry: () => entry }] } });
     document.querySelector("header")!.dispatchEvent(event);
   });
@@ -412,11 +403,14 @@ test("a folder that cannot be read is named as such while an analysis is still b
   await broken();
   await expect(said).toBeVisible();
   go();
-  // The same in an analysis that is open.
+  // An analysis that is open names it in its list, with what to do.
   await page.goto("/workspace/");
   await dropFolder(page);
+  await expect(added(page)).toBeVisible();
   await broken();
-  await expect(said).toBeVisible();
+  const list = page.getByRole("region", { name: "取り込んだファイル" });
+  await expect(list.getByText("EdU", { exact: true })).toBeVisible();
+  await expect(list.getByRole("button", { name: "フォルダーを選ぶ" })).toBeVisible();
 });
 
 test("the button leads to where the sign-in was opened for, or it cannot be pressed yet", async ({ page }) => {
@@ -452,7 +446,7 @@ test("the analysis screen that cannot be fetched keeps the images, and opens wit
   await expect(page.getByText("サーバーに接続できません。")).toBeVisible();
   cut = false;
   await page.getByRole("button", { name: "再接続" }).click();
-  await expect(chosen(page)).toBeVisible();
+  await expect(added(page)).toBeVisible();
 });
 
 test("a card that could not be read says nothing untrue and is read again; a wide figure takes two columns", async ({ page }) => {

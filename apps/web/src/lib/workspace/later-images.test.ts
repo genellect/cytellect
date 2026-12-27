@@ -151,6 +151,18 @@ describe("stains that the researcher changes", () => {
     expect(adapter.saveChannelAssignments.mock.calls.map(([, body]) => body.field_ids)).toEqual([["f2"]]);
     expect([runtime.stainedAlike("f2"), runtime.stainedAlike("f3")]).toEqual([1, 1]);
   });
+  it("are shown beside a run that is picked up again after the page was opened", async () => {
+    const {runtime, adapter, read} = workspace(false, "nuclei"), run = await adapter.startWorkspaceRun("w", {field_ids: ["f1"]}), underWay = {...run, state: "running"};
+    let end!: () => void;
+    const ended = new Promise<void>(done => {end = done;});
+    Object.assign(adapter, {currentRun: async () => underWay, waitWorkspaceRun: async (_workspace: string, _id: string, tell: (run: unknown) => void) => {tell(underWay);await ended;return run;}});
+    const opened = runtime.load("w");
+    await vi.waitFor(() => expect(runtime.getSnapshot().operation).toContain("再開中"));
+    await read("f1", "f9");
+    expect(runtime.getSnapshot().data!.fields.map(({id}) => id)).toEqual(["f9"]);
+    expect(runtime.getSnapshot().operation).toContain("再開中");
+    end();await opened;
+  });
   it("reset the settings of the detection when every image is stained otherwise", async () => {
     const {runtime} = workspace(true);await runtime.load("w");
     await runtime.saveAssignments(stains("Hoechst"), "f1");expect(runtime.getSnapshot().processing).toBeNull();
