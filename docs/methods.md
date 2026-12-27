@@ -122,7 +122,8 @@ colour of every image belongs to exactly one class, so the answer does not depen
   list on the screen offers all of them; rows and exports keep the plain ID.
 - `GFP` alone beside `GFP-NPM1` is one colour by this rule: an empty-vector control is compared with the fusion in one channel, which is what
   it is made for.
-- Images that do not have the class are left out of that result alone, and the result names them (`other_stains`).
+- Images that do not have the class are left out of that result alone, and the result names them (`other_stains`). Where values are compared within
+  experiments (2.x), an experiment that loses a group by this is left out as well, and said (`unpaired`).
 - The nuclei can have another ID in some images. They are compared by their role and by the way they were detected (the recipe without that ID). A
   joined revision names one ID in its recipe and the others by field in `nuclear_channels`; every table, saved row and exported file keeps the ID of
   its own image, and a result says which it read (`measured_channel_id`).

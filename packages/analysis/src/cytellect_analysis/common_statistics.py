@@ -27,7 +27,7 @@ from .field_summary_source import exploratory_positivity, prepare_field_summary_
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
 from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings, threshold_types
 from .nuclear_features import reads_no_stain
-from .one_colour import colour_read, measured_ids, of_fields, of_one_colour
+from .one_colour import colour_read, measured_ids, of_fields, of_one_colour, without
 from .region_comparison import SAFE_ERROR_CODES as COMPARISON_ERRORS
 from .region_comparison import _acquisition, _design_ledger, _source, merge_acquisition, source_fingerprint
 from .saturation import by_condition, warnings_of
@@ -141,10 +141,30 @@ def _counts(prepared, conditions, paired=False):
     return counts
 
 
-def _of_one_colour(calculate, report, config, selections, by_field, features):
+def _lost_their_pair(before, now, request) -> list[str]:
+    """The images of the experiments that held all groups, and do not any more since images without the stain were left out."""
+    if request.version == "3.0.0" or getattr(request.design, "kind", None) != "paired":
+        return []  # (3.0.0 uses an experiment for the groups that it holds.)
+
+    def groups(snapshot):
+        held: dict[str | None, set[str]] = {}
+        for field in snapshot.values():
+            own = field.get("metadata") or {}
+            if own.get("condition") in request.conditions:
+                held.setdefault(own.get("pair"), set()).add(own["condition"])
+        return held
+    whole, wanted = groups(before), set(request.conditions)
+    lost = {pair for pair, held in groups(now).items() if held != wanted and whole[pair] == wanted}
+    return sorted(fid for fid, field in now.items() if (own := field.get("metadata") or {}).get("condition") in wanted and own.get("pair") in lost)
+
+
+def _of_one_colour(calculate, report, config, request, selections, by_field, features):
     """The result of the images whose colours are those that the selections read, and which the others are (one_colour.py). It stays a
     result of the whole analysis."""
     held, own, aside = of_one_colour(report, config, selections)
+    if aside and (lost := _lost_their_pair(config["field_snapshot"], own["field_snapshot"], request)) and len(lost) < len(own["field_snapshot"]):
+        held, own = without({*lost}, held, own)
+        aside = [*aside, {"channel_id": aside[0]["channel_id"], "stain": None, "unpaired": True, "field_ids": lost}]
     if aside:
         fields = own["field_snapshot"]
         by_field, features = [of_fields(values, fields) for values in by_field], features and {key: of_fields(values, fields) for key, values in features.items()}
@@ -161,7 +181,7 @@ def analyze_region_comparison(report, config, request, summaries=None, nuclear=N
     third = (request.get("version") if isinstance(request, dict) else request.version) == "3.0.0"
     request = (RegionComparisonRequestV3 if third else RegionComparisonRequestV2).model_validate(request)
     return _of_one_colour(lambda held, own, summaries, shapes, features: _compared(held, own, request, summaries, nuclear, shapes, features),
-                          report, config, [request.selection], [summaries, shapes], features)
+                          report, config, request, [request.selection], [summaries, shapes], features)
 
 
 def _compared(report, config, request, summaries, nuclear, shapes, features):
@@ -230,7 +250,7 @@ def _compared(report, config, request, summaries, nuclear, shapes, features):
 def analyze_region_association(report, config, request, *, nuclear=None, features=None):
     request = RegionAssociationRequest.model_validate(request)
     return _of_one_colour(lambda held, own, features: _associated(held, own, request, nuclear, features),
-                          report, config, [request.x_selection, request.y_selection], [], features)
+                          report, config, request, [request.x_selection, request.y_selection], [], features)
 
 
 def _associated(report, config, request, nuclear, features):

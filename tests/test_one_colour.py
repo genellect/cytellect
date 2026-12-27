@@ -115,6 +115,14 @@ def test_the_rarer_of_two_stains_in_one_place_has_its_own_result(version):
             assert [item["stain"] for item in result["other_stains"]] == [{"FBL": "NPM1", "NPM1": "FBL"}[colour.name]]
 
 
+def test_an_experiment_whose_other_group_has_another_stain_is_left_out_and_the_others_are_compared():
+    report, config, asked = saved(VALUES, stains={"drug3": "NPM1"})
+    found, result = compared(report, config, asked, "actin", "2.1.0")
+    assert {row["field_id"] for row in result["plot_data"]} == {f"{group}{n}" for group in VALUES for n in range(3)} and len(found[1]) == 1
+    assert result["other_stains"] == [{"channel_id": "actin", "stain": "NPM1", "field_ids": ["drug3"]}, {"channel_id": "actin", "stain": None, "unpaired": True, "field_ids": ["DMSO3"]}]
+    assert {row["field_id"] for row in compared(report, config, asked, "actin", "3.0.0")[1]["plot_data"]} == {fid for fid in report["field_tables"]} - {"drug3"}
+
+
 SPELT = {"NPM1": ["NPM1", "npm1", "B23"], "EdU": ["EdU", "edu", "Ed-U"], "488": ["488", "488 nm"], "NPM1-488": ["NPM1-488", "npm1 (488)", "488 anti-NPM1"], "Green": ["Green", "green"],
          "FBL-568": ["FBL-568", "fibrillarin 568"], None: [None]}
 

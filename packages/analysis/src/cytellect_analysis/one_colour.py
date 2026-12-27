@@ -329,14 +329,14 @@ def of_one_colour(report: Mapping[str, Any], config: Mapping[str, Any], selectio
     report = {**report, READ: read}
     if not found:
         return report, config, []
-    held, held_config = _without(gone, report, config)
+    held, held_config = without(gone, report, config)
     by_gate = {fid for channel_id in gates for fid, there in read[channel_id].ids.items() if there is None}
     if gates and gone != by_gate:
-        held = {**held, GATED: _without(by_gate, report, config)}
+        held = {**held, GATED: without(by_gate, report, config)}
     return held, held_config, found
 
 
-def _without(gone: set[str], report: Mapping[str, Any], config: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def without(gone: set[str], report: Mapping[str, Any], config: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """An analysis as if it had never held these fields."""
     def kept(value: Any) -> Any:
         if isinstance(value, Mapping):

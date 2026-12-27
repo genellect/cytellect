@@ -15622,6 +15622,11 @@
             "title": "Unnamed",
             "type": "boolean"
           },
+          "unpaired": {
+            "default": false,
+            "title": "Unpaired",
+            "type": "boolean"
+          },
           "field_ids": {
             "items": {
               "type": "string"
