@@ -193,15 +193,27 @@ describe("real workspace transport boundaries", () => {
     expect(post).toHaveBeenNthCalledWith(1, "/v1/workspaces/w1/current", {revision_id: "r1"});
     expect(post).toHaveBeenNthCalledWith(2, "/v1/revisions/r1/region-edits", expect.objectContaining({ids: [7], expected_mask_revision_id: "m1"}));
   });
-  it("sends several edits as one, and says in which revision they will be before it is measured", async () => {
-    const {adapter, post} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "failed", error: "overlap_requires_explicit_merge"}] : {}), sent = vi.fn();
-    const steps = [{operation: "delete" as const, ids: [7], polygon: []}, {operation: "add" as const, ids: [], polygon: [[1, 1], [2, 1], [2, 2]] as [number, number][]}];
-    await expect(adapter.editMasks("w1", result, nuclearRecipe(channel), steps, sent)).rejects.toThrow("ほかの領域と重なっています。");
-    expect(post).toHaveBeenNthCalledWith(1, "/v1/workspaces/w1/current", {revision_id: "r1"});
-    expect(post).toHaveBeenNthCalledWith(2, "/v1/revisions/r1/region-edits", {field_id: "f1", region_set_id: "nuclei", ...steps[0], expected_mask_revision_id: "m1", then: [steps[1]]});
-    expect(sent).toHaveBeenCalledOnce();
-    // One alone is asked for as before.
-    await expect(adapter.editMasks("w1", result, nuclearRecipe(channel), steps.slice(0, 1), sent)).rejects.toThrow();expect(post).not.toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({then: expect.anything()}));
+  it("sends several edits as one that outlives the page, under a number of its own, and the service uses it by itself", async () => {
+    let state = "failed";
+    const {adapter, post, request} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state, error: "overlap_requires_explicit_merge"}]
+      : path.endsWith("/adopt") ? {version: 3, entries: [{id: "f1", field_id: "f1", revision_id: "r0", exclusion_reason: null}]} : {job_id: "j1", revision_id: "n1"});
+    const steps = [{operation: "delete" as const, ids: [7], polygon: []}, {operation: "add" as const, ids: [], polygon: [[1, 1], [2, 1], [2, 2]] as [number, number][]}], calls = () => vi.mocked(request).mock.calls as unknown as Array<[string, RequestInit | undefined]>;
+    const plan = {from: "r1", steps, revision: "n1", over: ["r0", "r1"]}, sent = vi.fn(() => {expect(calls().some(([path]) => path.endsWith("region-edits"))).toBe(false);}), read = vi.fn(async (revision: string) => ({...result, revision}));
+    await expect(adapter.saveOutlines("w1", "f1", nuclearRecipe(channel), plan, sent, read)).rejects.toThrow("ほかの領域と重なっています。");
+    // Nothing is said about the result that is open: another image may be.
+    expect(post).not.toHaveBeenCalled();expect(sent).toHaveBeenCalledOnce();
+    const [, asked] = calls().find(([path]) => path === "/v1/revisions/r1/region-edits")!;
+    expect(asked).toMatchObject({method: "POST", keepalive: true});expect(JSON.parse(asked!.body as string)).toEqual({field_id: "f1", region_set_id: "nuclei", ...steps[0], then: [steps[1]], revision_id: "n1", adopt_over: ["r0", "r1"]});
+    state = "succeeded";
+    expect(await adapter.saveOutlines("w1", "f1", nuclearRecipe(channel), plan, vi.fn(), read)).toMatchObject({used: false, result: {revision: "n1"}});
+    await post("/v1/workspaces/w1/selection", {version: 1, entries: [{id: "f1", field_id: "f1", revision_id: "n1", exclusion_reason: null}]});
+    expect(await adapter.saveOutlines("w1", "f1", nuclearRecipe(channel), {...plan, steps: steps.slice(0, 1)}, vi.fn(), read)).toMatchObject({used: true});
+    expect(JSON.parse(calls().filter(([path]) => path.endsWith("region-edits")).at(-1)![1]!.body as string)).not.toHaveProperty("then");
+    // An earlier one again, and one that is larger than what may outlive a page.
+    expect(await adapter.saveOutlines("w1", "f1", nuclearRecipe(channel), {from: "r0", steps: [], revision: "r0", over: ["r1"]}, vi.fn(), read)).toMatchObject({used: true, result: {revision: "r0"}});
+    expect(JSON.parse(calls().at(-1)![1]!.body as string)).toEqual({field_id: "f1", over: ["r1"]});
+    await adapter.sendOutlines("f1", nuclearRecipe(channel), {...plan, steps: [{...steps[1], polygon: Array.from({length: 9000}, (_, at) => [at, at])}]});
+    expect(calls().at(-1)![1]).toMatchObject({keepalive: false});
   });
   it("styles only the saved measurement revision and never marks it reviewed", async () => {
     const {adapter, post, request} = fake(async path => path.endsWith("/jobs") ? [{id: "j1", state: "succeeded"}] : {revision_id: "r1"});

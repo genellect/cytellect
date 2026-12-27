@@ -824,6 +824,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/revisions/{rid}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adopt */
+        post: operations["adopt_v1_revisions__rid__adopt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/revisions/{rid}/region-reconfigure": {
         parameters: {
             query?: never;
@@ -6887,6 +6904,16 @@ export interface components {
             /** Pairing Basis */
             pairing_basis?: string | null;
         };
+        /**
+         * RegionAdoption
+         * @description An earlier result of an image is used again, in the place of any of ``over``.
+         */
+        RegionAdoption: {
+            /** Field Id */
+            field_id: string;
+            /** Over */
+            over: string[];
+        };
         /** RegionAnalysisRequest */
         RegionAnalysisRequest: {
             /** Field Ids */
@@ -7376,6 +7403,35 @@ export interface components {
             /** Nucleolar Revision Id */
             nucleolar_revision_id?: string | null;
         };
+        /**
+         * RegionEditRequest
+         * @description A correction of outlines. The page that asks for it may be gone before it is measured: with ``adopt_over`` the result is
+         *     used as soon as it is there, in the place of any of these results of the image, and with ``revision_id``, a number that the
+         *     page gives it, the same request sent twice is one correction. Neither is part of its record.
+         */
+        RegionEditRequest: {
+            /** Field Id */
+            field_id: string;
+            /** Region Set Id */
+            region_set_id: string;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "add" | "replace" | "delete" | "merge" | "split";
+            /** Ids */
+            ids?: number[];
+            /** Polygon */
+            polygon?: number[][];
+            /** Expected Mask Revision Id */
+            expected_mask_revision_id?: string | null;
+            /** Then */
+            then?: components["schemas"]["RegionMaskStep"][];
+            /** Revision Id */
+            revision_id?: string | null;
+            /** Adopt Over */
+            adopt_over?: string[] | null;
+        };
         /** RegionExcludedFailure */
         RegionExcludedFailure: {
             /** Field Id */
@@ -7499,26 +7555,6 @@ export interface components {
                 [key: string]: components["schemas"]["RegionStoredFile"];
             };
             reading?: components["schemas"]["FieldReading"] | null;
-        };
-        /** RegionMaskEdit */
-        RegionMaskEdit: {
-            /** Field Id */
-            field_id: string;
-            /** Region Set Id */
-            region_set_id: string;
-            /**
-             * Operation
-             * @enum {string}
-             */
-            operation: "add" | "replace" | "delete" | "merge" | "split";
-            /** Ids */
-            ids?: number[];
-            /** Polygon */
-            polygon?: number[][];
-            /** Expected Mask Revision Id */
-            expected_mask_revision_id?: string | null;
-            /** Then */
-            then?: components["schemas"]["RegionMaskStep"][];
         };
         /**
          * RegionMaskStep
@@ -11281,7 +11317,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RegionMaskEdit"];
+                "application/json": components["schemas"]["RegionEditRequest"];
             };
         };
         responses: {
@@ -11292,6 +11328,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adopt_v1_revisions__rid__adopt_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegionAdoption"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceSelection"];
                 };
             };
             /** @description Validation Error */

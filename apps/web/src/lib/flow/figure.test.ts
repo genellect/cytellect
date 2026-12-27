@@ -30,6 +30,26 @@ describe("names", () => {
   });
 });
 
+describe("the points of the image that is open", () => {
+  const live = liveOf({A: {r1: {a1: [1, 2, 2, 2], a2: [2, 2, 3]}, r2: {a3: [2]}}, B: {r1: {b1: [4]}, r2: {b2: [5, 6]}}}, {matched: true});
+  const places = (path: string) => [...path.matchAll(/M([\d.]+) ([\d.]+)h0/g)].map(([, x, y]) => [Number(x), Number(y)]);
+  it.each([560, 330, 160])("stand beside the others of their group in the colour of their run, cover none, and stay in their column at %d px", width => {
+    const runs = ["r1", "r2"], closed = draw(live, {runs, width}), figure = draw(live, {runs, width, opened: "a2"}), own = places(figure.own!.path), others = places(figure.dots.map(({path}) => path).join(""));
+    expect(closed.own).toBeNull();expect(figure.own!.colour).toBe(COLOURS[0]);expect(draw(live, {runs, width, opened: "b2"}).own!.colour).toBe(COLOURS[1]);
+    // Each point is there once, at the height of its value.
+    expect([own.length, others.length]).toEqual([3, 8]);expect(figure.ys).toEqual(closed.ys);
+    const [first, second] = figure.columns, left = Math.min(...own.map(([x]) => x)), group = others.filter(([x]) => x < (first.x + second.x) / 2).map(([x]) => x);
+    expect(left).toBeGreaterThan(Math.max(...group));expect(Math.max(...own.map(([x]) => x))).toBeLessThan((first.x + second.x) / 2);
+    // They are found where they are seen, and nothing else moves: groups, means, runs.
+    live.points.image.forEach((image, index) => {if (live.images[image] === "a2") expect(own.some(([x]) => Math.abs(x - figure.xs[index]) < .06)).toBe(true);});
+    expect({...figure, dots: 0, own: 0, xs: 0}).toEqual({...closed, dots: 0, own: 0, xs: 0});
+  });
+  it("change nothing when the figure does not hold the image, and stay in the middle where they are alone", () => {
+    const runs = ["r1", "r2"], closed = draw(live, {runs});expect(draw(live, {runs, opened: "elsewhere"})).toEqual(closed);
+    const alone = liveOf({A: {r1: {a: [1]}}, B: {r1: {b: [2]}}}), figure = draw(alone, {opened: "a"});expect(places(figure.own!.path)[0][0]).toBeCloseTo(figure.columns[0].x, 0);
+  });
+});
+
 describe("the clouds", () => {
   it("keep every value, stand around the middle, and do not cover each other while there is room", () => {
     const ys = [[10, 10.5, 11, 40, 41, 90]], [xs] = swarms(ys, 5, 50);

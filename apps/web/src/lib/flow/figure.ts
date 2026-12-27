@@ -20,6 +20,8 @@ export interface FigureRequest {
   small?: boolean;
   /** While the pairs are chosen, those without a p value have a bracket as well. */
   picking?: boolean;
+  /** The image that is open: its points stand beside the cloud of their group, where they cover no others. */
+  opened?: string | null;
 }
 export interface Dots {colour: string; path: string}
 /** ``hollow``: its groups were taken differently. ``pale``: it has nothing to be compared with, and its mean is without it. */
@@ -32,6 +34,8 @@ export interface FigureLayout {
   /** Small points of one colour as one path of round dots, so that thousands stay fast. The runs take turns in several
    * layers: where points cover each other, no run lies above the others. */
   dots: Dots[]; dot: number;
+  /** The points of the image that is open, in the colour of their run; they are not among the others. Null when none is here. */
+  own: Dots | null;
   /** The place of every small point, in the order of the answer's points. */
   xs: Float32Array; ys: Float32Array;
   joins: Array<{colour: string; path: string}>;
@@ -165,7 +169,7 @@ const point = (value: number) => Math.round(value * 10) / 10;
  * look large. A shape has no 0 that says something: its axis goes around its values (group_comparison_contracts.py). */
 const SHAPE = /^(?:nucleolar_)?(?:solidity|axis_ratio|eccentricity|circularity)$|^log2_/;
 
-export function layoutOf(live: Live, {width, height, groups, runs, percent, small = false, picking = false}: FigureRequest): FigureLayout {
+export function layoutOf(live: Live, {width, height, groups, runs, percent, small = false, picking = false, opened = null}: FigureRequest): FigureLayout {
   const place = new Map(groups.map(({condition}, index) => [condition, index])), values = live.points.value, units = live.units;
   const of = (unit: number) => place.get(units[unit].condition) ?? -1;
   let low = Infinity, high = -Infinity;
@@ -201,8 +205,18 @@ export function layoutOf(live: Live, {width, height, groups, runs, percent, smal
   values.forEach((value, index) => {ys[index] = toY(value);const own = of(live.points.unit[index]);if (own >= 0) byGroup[own].push(index);});
   const crowd = Math.max(0, ...byGroup.map(own => own.length)), dot = crowd > 3000 ? 2 : crowd > 600 ? 3 : 4.5;
   const paths = new Map<string, string[]>();
-  const clouds = small ? [] : swarms(byGroup.map(own => own.map(index => ys[index])), dot, half);
-  if (!small) byGroup.forEach((own, group) => {
+  const image = small || opened === null ? -1 : live.images.indexOf(opened), isOwn = (index: number) => live.points.image[index] === image;
+  const theirs = image < 0 ? [] : byGroup.flatMap(all => all.filter(isOwn)), others = image < 0 ? byGroup : byGroup.map(all => all.filter(index => !isOwn(index)));
+  const clouds = small ? [] : swarms([...others, theirs].map(own => own.map(index => ys[index])), dot, half);
+  const steps: string[] = [];
+  if (theirs.length) {
+    // Beside the others of its group; where both have no room, they come closer together, and stay in their column.
+    const group = of(live.points.unit[theirs[0]]), wide = (xs: readonly number[]) => xs.reduce((most, x) => Math.max(most, Math.abs(x)), 0), cloud = clouds[clouds.length - 1];
+    const apart = others[group].length ? wide(clouds[group]) + wide(cloud) + dot * 2 : 0, room = Math.min(1, (column / 2 - dot) / (apart + wide(cloud) || 1));
+    clouds[group] = clouds[group].map(x => x * room);
+    theirs.forEach((index, at) => {xs[index] = middles[group] + (apart + cloud[at]) * room;steps.push(`M${point(xs[index])} ${point(ys[index])}h0`);});
+  }
+  if (!small) others.forEach((own, group) => {
     own.forEach((index, at) => {
       xs[index] = middles[group] + clouds[group][at];
       const key = `${index % LAYERS} ${colour(live.points.unit[index])}`, path = paths.get(key), step = `M${point(xs[index])} ${point(ys[index])}h0`;
@@ -235,6 +249,7 @@ export function layoutOf(live: Live, {width, height, groups, runs, percent, smal
     columns: groups.map(({condition}, index) => ({condition, x: middles[index], half, lines: names[index], slanted})),
     dots: [...paths].sort(([a], [b]) => a < b ? -1 : 1).map(([key, steps]) => ({colour: key.split(" ")[1], path: steps.join("")})),
     means: live.means.filter(({condition}) => place.has(condition)).map(({condition, mean}) => ({x: middles[place.get(condition)!], half: Math.min(half, small ? 14 : 32), y: toY(mean)})),
+    own: theirs.length ? {colour: colour(live.points.unit[theirs[0]]), path: steps.join("")} : null,
     brackets: shown === "brackets" ? brackets.map(({ends, text, row}) => ({from: middles[ends[0]] + 2, to: middles[ends[1]] - 2, y: top - 10 - row * ROW, text})) : [],
     above: shown === "above" ? brackets.map(({text, over: group}) => ({x: middles[group], y: top - 8, text: text.replace("p = ", "").replace("p < ", "< ")})) : [],
   };

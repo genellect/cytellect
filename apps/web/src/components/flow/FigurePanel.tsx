@@ -83,7 +83,7 @@ export function FigurePanel({measures, offered, answers, groups, runs, height, m
         {pairs.onAll && <button type="button" className={styles.button} onClick={() => {setPicking({first: null});pairs.onAll!();}}>すべての組を比べる</button>}
         <button type="button" className={styles.main} onClick={() => setPicking(null)}>終わる</button>
       </div> : <button type="button" className={`${styles.button} ${styles.toPairs}`} onClick={() => setPicking({first: null})}>比べる組を選ぶ</button>)}
-      <p>{words.points}</p>
+      <p>{words.points}{selected !== null && shown!.images.includes(selected) && "。縁のある点：開いた画像"}</p>
       {!before && left}
       <Lines lines={words.lines} onAction={before ? null : onAction}/>
       {words.more.length > 0 && <details><summary>ほか {words.more.length} つ</summary><Lines lines={words.more} onAction={before ? null : onAction}/></details>}

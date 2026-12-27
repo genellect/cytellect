@@ -360,15 +360,20 @@ describe("functional workspace runtime",()=>{
     });
     it("saves corrections on what the image has when their turn comes, and tells what became of them without an error of the workspace",async()=>{
       const {runtime,adapter,recipe,revisions,adopted}=fixture(true,START,{rereads:true});await runtime.load("w");
-      const saved=result("edited"),step={operation:"delete" as const,ids:[1],polygon:[]},plan=vi.fn((now:SavedResult)=>({from:now.revision,steps:[step]})),sent=vi.fn();
-      const editMasks=vi.fn(async(...own:unknown[])=>{void own;revisions.set("edited",recipe);adopted.set("nuclei",saved);return saved;}),selectRevisions=vi.fn(async()=>undefined);Object.assign(adapter,{editMasks,selectRevisions});
-      expect(await runtime.saveOutlines("f1",plan,sent)).toEqual({saved});expect(plan.mock.calls[0][0].revision).toBe("corrected");expect(editMasks.mock.calls[0].slice(3)).toEqual([[step],sent]);
+      const saved=result("edited"),step={operation:"delete" as const,ids:[1],polygon:[]},plan=vi.fn((now:SavedResult)=>({from:now.revision,steps:[step],revision:"edited",over:[now.revision]})),sent=vi.fn();
+      const saveOutlines=vi.fn(async(...own:unknown[])=>{void own;revisions.set("edited",recipe);adopted.set("nuclei",saved);return {used:true,result:saved};}),sendOutlines=vi.fn(async(...own:unknown[])=>{void own;return {};});Object.assign(adapter,{saveOutlines,sendOutlines});
+      expect(await runtime.saveOutlines("f1",plan,sent)).toEqual({saved});expect(plan.mock.calls[0][0].revision).toBe("corrected");expect(saveOutlines.mock.calls[0].slice(0,5)).toEqual(["w","f1",recipe,expect.objectContaining({revision:"edited",steps:[step]}),sent]);
       expect(runtime.currentResult("f1","nuclei")?.revision).toBe("edited");
       // Nothing is left to do, or the outlines are others than those that were corrected.
-      expect(await runtime.saveOutlines("f1",now=>({from:now.revision,steps:[]}),sent)).toMatchObject({saved:{revision:"edited"}});expect(selectRevisions).not.toHaveBeenCalled();
+      expect(await runtime.saveOutlines("f1",now=>({from:now.revision,steps:[],revision:now.revision,over:[]}),sent)).toMatchObject({saved:{revision:"edited"}});expect(saveOutlines).toHaveBeenCalledOnce();
+      // The page may be closed: the same request, although something else is under way; nobody waits for its answer.
+      const waits=runtime.saveOutlines("f1",plan,sent);expect(await runtime.sendOutlines("f1",{...plan(saved),revision:"last"})).toBe(true);expect(sendOutlines).toHaveBeenCalledWith("f1",recipe,expect.objectContaining({revision:"last"}));await waits;
+      sendOutlines.mockRejectedValueOnce(new ApiError("api_unreachable",0));expect(await runtime.sendOutlines("f1",plan(saved))).toBe(false);
+      // Measured, and something later is used: the image keeps that.
+      saveOutlines.mockResolvedValueOnce({used:false,result:result("late")});expect(await runtime.saveOutlines("f1",plan,sent)).toMatchObject({saved:{revision:"late"},unused:true});expect(runtime.currentResult("f1","nuclei")?.revision).toBe("edited");
       expect(await runtime.saveOutlines("f1",()=>null,sent)).toEqual({moved:true});expect(await runtime.saveOutlines("unknown",plan,sent)).toEqual({moved:true});
       for(const [error,outcome] of [[new Error("編集を保存できませんでした。"),{refused:"編集を保存できませんでした。",again:false}],[new ApiError("network_unavailable",0),{lost:true}],[new ApiError("internal_error",500),{again:true}]] as const){
-        editMasks.mockRejectedValueOnce(error);expect(await runtime.saveOutlines("f1",plan,sent)).toMatchObject(outcome);}
+        saveOutlines.mockRejectedValueOnce(error);expect(await runtime.saveOutlines("f1",plan,sent)).toMatchObject(outcome);}
       expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
     });
     it("goes on with an action after reading what was changed, and does not touch outlines that are others now",async()=>{

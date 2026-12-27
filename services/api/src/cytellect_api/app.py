@@ -86,7 +86,7 @@ from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
 from .views import FieldView, JobView, MasksView, RevisionView, SessionView, WorkspaceView
 from .workspace_runs import register_workspace_run_routes
-from .workspace_selection import register_workspace_selection_routes
+from .workspace_selection import forget_wishes, register_workspace_selection_routes
 
 
 class InviteInput(BaseModel):
@@ -859,16 +859,27 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             jid = queue(c, rev["workspace_id"], rid, "export", export_payload(c, rid, include_raw))
         return {"job_id": jid}
 
-    def child_revision(parent, config):
-        rid = uid()
+    def child_revision(parent, config, rid=None, adopt=None):
+        """``rid``: the number that the caller has given it; asked for again, it is the same one. ``adopt``: the image, and the
+        results in whose place this one is used as soon as it is there (workspace_selection.adopt_finished). It says itself what
+        it follows, so another result may have been opened meanwhile."""
         with store.transaction() as conn:
+            made = conn.execute(select(revisions).where(revisions.c.id == rid)).mappings().first() if rid else None
+            if made:
+                if made["parent_id"] != parent["id"] or made["config"].get("region_edit") != config.get("region_edit"):
+                    raise HTTPException(409, "revision_exists")
+                jid = conn.execute(select(jobs.c.id).where(jobs.c.revision_id == rid, jobs.c.kind == "analysis").order_by(jobs.c.created.desc())).scalars().first()
+                return {"revision_id": rid, "job_id": jid}
+            rid = rid or uid()
             w = (
                 conn.execute(select(workspaces).where(workspaces.c.id == parent["workspace_id"]))
                 .mappings()
                 .one()
             )
-            if w["active_revision"] != parent["id"]:
+            if adopt is None and w["active_revision"] != parent["id"]:
                 raise HTTPException(409, "stale_revision")
+            if adopt is not None:
+                forget_wishes(conn, w["id"], adopt["over"])
             touch(conn, w["id"])
             conn.execute(
                 revisions.insert().values(
@@ -881,7 +892,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(conn, w["id"], rid, "analysis", {})
+            jid = queue(conn, w["id"], rid, "analysis", {} if adopt is None else {"adopt": adopt})
             conn.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 

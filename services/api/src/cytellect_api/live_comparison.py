@@ -36,7 +36,6 @@ from cytellect_analysis.experiment_strata import design_sha256
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.nuclear_features import is_feature
 from cytellect_analysis.positive_nuclei_contracts import BrightnessAxis, Source
-from cytellect_analysis.recalibration import recalibrated_report
 from cytellect_analysis.region_metadata import current_annotations
 from cytellect_analysis.regions import Id, RegionModel
 from fastapi import Depends, HTTPException
@@ -45,6 +44,7 @@ from sqlalchemy import select
 
 from .acquisition import read_missing_records
 from .db import fields, revisions
+from .live_tables import LiveTables
 from .region_cohorts import channel_meanings
 from .regions import is_region
 from .storage import read_json
@@ -317,7 +317,8 @@ class Kept:
 
 def register_live_comparison_routes(api, store, owner, workspace):
     Owner = Annotated[str, Depends(owner)]
-    kept = Kept()
+    kept, held = Kept(), LiveTables()
+    api.state.live_tables = held
 
     def saved(wid: str, images: list[LiveImage]) -> tuple[dict[str, dict], dict[str, dict]]:
         """The results that the images are shown with, and the images as they are registered now."""
@@ -343,12 +344,14 @@ def register_live_comparison_routes(api, store, owner, workspace):
             if result["state"] != "succeeded" or not result["result_dir"]:
                 missing.append(fid)
                 continue
-            if result["id"] not in reports:
-                try:
-                    reports[result["id"]] = read_json(store.files.get(result["result_dir"], "measurements.json"))
-                except (OSError, ValueError):
-                    reports[result["id"]] = {"field_tables": {}}  # its file is gone or broken: an image without a result
-            report = recalibrated_report(reports[result["id"]], fid, registered[fid]["image_info"].get("calibration"))
+            def saved_report(result=result):
+                if result["id"] not in reports:
+                    try:
+                        reports[result["id"]] = read_json(store.files.get(result["result_dir"], "measurements.json"))
+                    except (OSError, ValueError):
+                        reports[result["id"]] = {"field_tables": {}}  # its file is gone or broken: an image without a result
+                return reports[result["id"]]
+            report = held.report(result, fid, registered[fid]["image_info"].get("calibration"), LIVE, saved_report)
             if fid in report["field_tables"]:
                 found[fid] = image, result, report
             else:
@@ -366,12 +369,14 @@ def register_live_comparison_routes(api, store, owner, workspace):
             if ways[fid] != usual:
                 continue
             table, current, original = report["field_tables"][fid], registered[fid]["image_info"], result["config"]["field_snapshot"][fid]
-            tables[fid] = {**table, "analysis_revision_id": LIVE, "rows": [{**row, "analysis_revision_id": LIVE} for row in table["rows"]]}
+            tables[fid] = table
             snapshot[fid] = {**original, "image_info": current_annotations(original["image_info"], current),
                              "metadata": places.get(fid, {})}
             exclusions += [item for item in result["config"].get("exclusions", []) if item["field_id"] == fid]
         joint = ReportOfSeveral({"analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_failures": [],
                  "excluded_failed_fields": [], "exclusions": exclusions, **({"measurement": policy} if policy is not None else {})})
+        # Saved results never change: their names say what the figure is made of, and not every number has to be read for that.
+        joint.checked["fingerprint"] = hashlib.sha256(json.dumps([[fid, found[fid][1]["id"], snapshot[fid]] for fid in sorted(tables)], sort_keys=True).encode()).hexdigest()
         # The shared code reads reviewed results only; here the researcher is looking at them.
         config = {"recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
                   "review_record": {"confirmed_at": time.time()}, **({"measurement": policy} if policy is not None else {})}

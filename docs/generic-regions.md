@@ -163,6 +163,10 @@ descriptive outputs count these edits ([manual mask edits](descriptive.md#manual
 One `region-edits` request can hold further edits of the same mask (`then`, up to 200). They are applied in their order, each to the
 region numbers that the ones before it leave, and saved as one revision: all of them, or none if one is refused. Every edit is
 recorded by itself, and labels, values and counts are those of the same edits saved one after the other.
+With `adopt_over` (the results of the image that the caller knows of) the new result is used as soon as it is measured, in the place of any of
+these, and a later request for the image cancels the wish of an earlier one. `revision_id` is a number that the caller gives the result: the same
+request sent twice is one edit. `POST /v1/revisions/{rid}/adopt` uses an earlier result again under the same rule. None of this is part of the
+record of the edit ([the flow view](web.md#the-flow-view-2026-12-25) closes a tab with it).
 An explicit `reuse_revision` can expand a representative-field trial into a batch:
 previously analyzed selected fields retain their corrected masks, while newly
 selected fields initialize from the chosen source. The recipe

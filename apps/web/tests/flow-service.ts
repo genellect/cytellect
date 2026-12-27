@@ -27,9 +27,13 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
   let assigned:{version:number;assignments:Array<{channel_id:string;stain:string|null;role:string}>}|null=null;const nuclearNow=()=>assigned?.assignments.find(({role})=>role==="nuclear")?.channel_id??"c1";
   const recipe={id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"},revisions=ids.filter(id=>id!==failing).map(id=>`r-${id}`);
   let run:null|{id:string;state:string;spec_version:number;spec_current:boolean;created:number;steps:Array<Record<string,unknown>>}=null;
-  const revision=(id:string)=>({id,state:"succeeded",created:1,config:{recipe:id.startsWith("n-")?{...recipe,defining_channel_id:"c2"}:recipe,field_ids:[id.split("-")[1]],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}});
+  // Corrections of outlines have the number that the screen gives them, and are used as soon as they are measured, unless something later is asked for.
+  const corrections=new Map<string,string>(),wishes=new Map<string,{field:string;over:string[]}>(),fieldOf=(id:string)=>corrections.get(id)??id.split("-")[1];
+  const place=(field:string,id:string,over:string[])=>{const now=selection.entries.find(({field_id})=>field_id===field)!.revision_id;if(now!==id&&over.includes(now))selection={version:selection.version+1,entries:selection.entries.map(entry=>entry.field_id===field?{...entry,revision_id:id,target_revisions:{nuclei:id}}:entry)};};
+  const measured=()=>{if(held)return;for(const [id,{field,over}] of wishes){wishes.delete(id);if(!failed.has(id))place(field,id,over);}};
+  const revision=(id:string)=>({id,state:"succeeded",created:1,config:{recipe:id.startsWith("n-")?{...recipe,defining_channel_id:"c2"}:recipe,field_ids:[fieldOf(id)],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}});
   // What is left of the nuclei after a deletion; of outlines that were corrected otherwise, the second.
-  const left=new Map<string,number[]>(),regions=(id:string)=>left.get(id)??(id.split("-").length>2?[2]:Array.from({length:nuclei},(_,at)=>at+1));
+  const left=new Map<string,number[]>(),regions=(id:string)=>left.get(id)??(id.split("-").length>2&&!corrections.has(id)?[2]:Array.from({length:nuclei},(_,at)=>at+1));
   // Corrections of outlines: while they are held none is measured, and what the test refuses fails as the service fails it.
   let held=false,refused:(operation:string)=>boolean=()=>false;const failed=new Set<string>(),box=(at:number)=>at===1?[[3,3],[12,3],[12,12],[3,12]]:at===2?[[18,18],[28,18],[28,28],[18,28]]:[[14+(at-3)%3*6,2+Math.floor((at-3)/3)*6],[18+(at-3)%3*6,2+Math.floor((at-3)/3)*6],[18+(at-3)%3*6,6+Math.floor((at-3)/3)*6],[14+(at-3)%3*6,6+Math.floor((at-3)/3)*6]];
   const comparisons=(body:{experiment:Experiment;images:Array<{field_id:string}>;measures:Array<{p_from:2|3;selection:{positivity?:{channel_id:string;shift:number}}}>})=>{
@@ -48,6 +52,7 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
+    measured();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
@@ -110,7 +115,7 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     if(path.endsWith("/accept")){run!.state="adopted";selection={version:selection.version+1,entries:selection.entries.map(entry=>{const own=run!.steps.find(step=>step.field_id===entry.field_id)?.revision_id as string|undefined;return own?{...entry,revision_id:own,target_revisions:{nuclei:own}}:entry;})};return json(run);}
     if(path.endsWith("/runs"))return json(run?[run]:[]);
     if(/\/runs\/run\d$/.test(path))return json(run);
-    if(path.endsWith("/jobs"))return json(revisions.map(id=>({id:`job-${id}`,kind:"analysis",state:held&&id.includes("-edited")&&!Object.values(selection.entries).some(({revision_id})=>revision_id===id)?"running":"succeeded",revision_id:id})));
+    if(path.endsWith("/jobs"))return json(revisions.map(id=>({id:`job-${id}`,kind:"analysis",state:held&&corrections.has(id)&&!Object.values(selection.entries).some(({revision_id})=>revision_id===id)?"running":"succeeded",revision_id:id})));
     if(path.endsWith("/current")||path.endsWith("/review"))return json({});
     // The figure that is kept: one set of results, the comparison of it, and its files.
     if(path.endsWith("/region-cohorts"))return json({job_id:"set",revision_id:"all"},202);
@@ -121,13 +126,16 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:ids.length,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:ids.length,known_field_ids:[]},dates:{}});
     if(path.endsWith("/region-edits")){
-      const from=path.split("/").at(-2)!,again=revisions.filter(own=>own.startsWith(`${from}-edited`)&&!own.slice(from.length+7).includes("-")).length,id=`${from}-edited${again?again+1:""}`,steps=[body,...body.then??[]] as Array<{operation:string;ids:number[]}>;
-      revisions.push(id);
+      const from=path.split("/").at(-2)!,id=body.revision_id as string,field=body.field_id as string,steps=[body,...body.then??[]] as Array<{operation:string;ids:number[]}>;
+      if(corrections.has(id))return json({job_id:`job-${id}`,revision_id:id},202);
+      for(const own of body.adopt_over)wishes.delete(own);
+      revisions.push(id);corrections.set(id,field);wishes.set(id,{field,over:body.adopt_over});
       if(steps.some(({operation})=>refused(operation)))failed.add(id);
       left.set(id,steps.reduce((all,{operation,ids:own})=>{const rest=all.filter(at=>operation==="add"||operation==="replace"||operation==="split"||!own.includes(at));
         return operation==="add"||operation==="split"?[...rest,Math.max(0,...rest)+1]:operation==="merge"?[...rest,Math.min(...own)].sort((one,other)=>one-other):rest;},regions(from)));
       return json({job_id:`job-${id}`,revision_id:id},202);}
-    if(path.endsWith("/region-result")){const id=path.split("/").at(-2)!,field=id.split("-")[1],own=revision(id).config;
+    if(path.endsWith("/adopt")){for(const own of body.over)wishes.delete(own);place(body.field_id,path.split("/").at(-2)!,body.over);return json(selection);}
+    if(path.endsWith("/region-result")){const id=path.split("/").at(-2)!,field=fieldOf(id),own=revision(id).config;
       return json({config:{...own,confirmed_channel_ids:[]},masks:{regions:regions(id).map(at=>({id:at,points:box(at)})),metadata:{mask_revision_id:`mask-${id}`}},
         report:{revision_id:id,protocol_version:"3.0.0",measurement:own.measurement,field_failures:failed.has(id)?[{field_id:field,reason:"overlap_requires_explicit_merge"}]:[],exclusions:[],field_tables:{[field]:{rows:regions(id).flatMap(at=>["c1","c2"].map(channel_id=>({region_id:at,channel_id,area_px:80,area_um2:null,mean:30,median:29,integrated:2400})))}}}});}
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/png",body:Buffer.from(PLAIN,"base64")});
@@ -144,6 +152,6 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     /** So many more images have their nuclei in the other stain. */
     find:(count:number)=>{for(const step of run!.steps.filter(({state})=>state==="queued").slice(0,count)){step.state="succeeded";step.revision_id=`n-${step.field_id}`;revisions.push(`n-${step.field_id}`);}if(run!.steps.every(({state})=>state==="succeeded"))run!.state="succeeded";},
     /** The corrections of outlines that were asked for, request by request. */
-    edits:{asked:()=>writes.filter(({path})=>path.endsWith("/region-edits")).map(({body})=>[body,...(body.then as unknown[])??[]].map(own=>(own as {operation:string}).operation)),hold:(on:boolean)=>{held=on;},refuse:(own:(operation:string)=>boolean)=>{refused=own;},left:(id:string)=>regions(selection.entries.find(entry=>entry.field_id===id)!.revision_id)},
+    edits:{asked:()=>writes.filter(({path})=>path.endsWith("/region-edits")).map(({body})=>[body,...(body.then as unknown[])??[]].map(own=>(own as {operation:string}).operation)),hold:(on:boolean)=>{held=on;measured();},refuse:(own:(operation:string)=>boolean)=>{refused=own;},left:(id:string)=>regions(selection.entries.find(entry=>entry.field_id===id)!.revision_id)},
     release:()=>{released=true;},writes,unexpected,experiment:()=>spec.spec?.experiment,nuclei:(id:string)=>selection.entries.find(entry=>entry.field_id===id)!.target_revisions.nuclei};
 }

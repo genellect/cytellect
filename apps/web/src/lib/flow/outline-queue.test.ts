@@ -13,23 +13,28 @@ const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 function service(ids: readonly number[] = [1, 2, 3, 4, 5], from = 0) {
   const all = new Map([["r0", made("r0", ids)]]), asked: EditPlan[] = [], answers: Array<(value?: EditOutcome) => void> = [];
   let now = "r0", count = from, bad: (step: EditPlan["steps"][number]) => boolean = () => false;
-  const kept: Unsaved[][] = [];
-  const queue = createOutlineQueue({wait: async () => {}, keep: left => {kept.push(left);}, save: async (_field, plan, sent) => {
+  const kept: Unsaved[][] = [], gone = new Set<string>(), last: EditPlan[] = [];
+  const queue = createOutlineQueue({wait: async () => {}, name: () => `r${++count}`, keep: left => {kept.push(left);}, save: async (_field, plan, sent) => {
     await Promise.resolve();
     const own = plan(all.get(now)!);
     if (!own) return {moved: true};
-    if (!own.steps.length && own.from === now) return {saved: all.get(now)!};
+    if (!own.steps.length && !own.over.length) return {saved: all.get(now)!};
     asked.push(own);
-    const name = own.steps.length ? `r${++count}` : own.from;
-    if (own.steps.length) sent(name);
+    const name = own.revision;
+    sent();
     const answer = await new Promise<EditOutcome | undefined>(resolve => {answers.push(resolve);});
     if (answer) return answer;
     if (own.steps.some(bad)) return {refused: "編集を保存できませんでした。ほかの領域と重なっています。重ならないように描いてください。"};
+    // The service uses it in the place of those that it follows; one that something later has replaced is only there.
     if (own.steps.length) all.set(name, made(name, [...new Set(corrected(outlinesOf(all.get(own.from)!), own.steps as OutlineStep[]).map(({id}) => id))]));
+    if (gone.has(name) || !own.over.includes(now)) return {saved: all.get(name)!, unused: true};
     now = name;return {saved: all.get(name)!};
   }});
   const step = (operation: OutlineStep["operation"], own: number[] = [], polygon = box(90)): OutlineStep => ({key: `${operation} ${own.join()} ${polygon[0][0]}`, operation, ids: own, polygon: operation === "delete" || operation === "merge" ? [] : polygon});
   return {queue, asked, kept, all, step, now: () => all.get(now)!, elsewhere: (revision: string, left: number[]) => {all.set(revision, made(revision, left));now = revision;}, refuse: (own: typeof bad) => {bad = own;},
+    /** The page may be closed: what goes out then. The service measures it when the test says so. */
+    last, leave: (online?: boolean, arrives = true) => queue.leave(async (_field, plan) => {if (arrives) {for (const own of plan.over) if (own !== now) gone.add(own);last.push(plan);if (!plan.steps.length) now = plan.revision;}return arrives;}, online),
+    measure: (plan: EditPlan) => {all.set(plan.revision, made(plan.revision, [...new Set(corrected(outlinesOf(all.get(plan.from)!), plan.steps as OutlineStep[]).map(({id}) => id))]));if (plan.over.includes(now) && !gone.has(plan.revision)) now = plan.revision;},
     correct: (own: OutlineStep) => queue.correct("f", all.get(now)!, own), undo: (key: string) => queue.undo("f", key, now), shown: () => [...new Set(queue.shown("f", all.get(now)!).map(({id}) => id))],
     answer: async (value?: EditOutcome) => {await settled();answers.shift()!(value);await settled();},
     finish: async () => {for (let turn = 0; turn < 40 && queue.getSnapshot().unsaved; turn++) {await settled();answers.shift()?.();}await settled();}};
@@ -59,7 +64,7 @@ describe("corrections of outlines", () => {
     expect(own.asked[1]).toMatchObject({from: "r0", steps: steps.slice(0, 2)});expect(own.now().masks.regions.map(({id}) => id)).toEqual([3, 4, 5]);
     expect(own.undo(steps[1].key)).toBe(true);await own.finish();expect(own.undo(steps[0].key)).toBe(true);expect(own.shown()).toEqual([1, 2, 3, 4, 5]);await own.finish();
     // Without any of them the first outlines are used again; nothing is measured for it.
-    expect(own.asked.at(-1)).toEqual({from: "r0", steps: []});expect(own.now().revision).toBe("r0");
+    expect(own.asked.at(-1)).toMatchObject({from: "r0", steps: [], revision: "r0"});expect(own.now().revision).toBe("r0");
     expect(own.undo(steps[0].key)).toBe(false);
   });
 
@@ -100,6 +105,57 @@ describe("corrections of outlines", () => {
     next.elsewhere("r1", [2, 3, 4, 5]);next.queue.resume(left);
     expect(next.shown()).toEqual([4, 5]);await next.finish();
     expect(next.asked).toMatchObject([{from: "r1", steps: steps.slice(1)}]);expect(next.now().masks.regions.map(({id}) => id)).toEqual([4, 5]);expect(next.kept.at(-1)).toEqual([]);
+  });
+
+  it("go out at once when the page may be closed, and are one correction when it stays open", async () => {
+    const own = service(), steps = [1, 2, 3].map(id => own.step("delete", [id]));
+    expect(own.leave()).toBe(0);expect(own.last).toEqual([]);
+    own.correct(steps[0]);await settled();
+    // The first one is on its way already, with everything that there is.
+    expect(own.leave()).toBe(0);expect(own.last).toEqual([]);
+    own.correct(steps[1]);own.correct(steps[2]);
+    expect(own.leave()).toBe(0);expect(own.last).toMatchObject([{from: "r0", steps, over: ["r0", "r1"]}]);
+    // The browser says it several times: hidden, about to be closed, closed.
+    expect(own.leave()).toBe(0);expect(own.last).toHaveLength(1);
+    // Closed or not, this is what the image has then.
+    own.measure(own.last[0]);expect(own.now().masks.regions.map(({id}) => id)).toEqual([4, 5]);
+    // The page is still there: what it asked for before is no longer used, and what went out is known as its own.
+    expect(own.shown()).toEqual([4, 5]);await own.finish();
+    expect(own.now().revision).toBe(own.last[0].revision);expect(own.shown()).toEqual([4, 5]);expect(own.asked).toHaveLength(1);
+    expect(own.queue.getSnapshot()).toEqual({unsaved: 0, offline: false, notes: []});
+    // A step back takes one of them away all the same.
+    expect(own.undo(steps[2].key)).toBe(true);await own.finish();expect(own.now().masks.regions.map(({id}) => id)).toEqual([3, 4, 5]);
+  });
+
+  it("go out with what was taken back in the last moment", async () => {
+    const own = service(), steps = [1, 2].map(id => own.step("delete", [id]));
+    own.correct(steps[0]);await own.finish();expect(own.now().revision).toBe("r1");
+    own.undo(steps[0].key);expect(own.leave()).toBe(0);
+    expect(own.last).toMatchObject([{from: "r0", steps: [], revision: "r0", over: ["r0", "r1"]}]);await own.finish();expect(own.now().revision).toBe("r0");
+    // Taken back while it is still measured: it does not come back when that ends.
+    own.correct(steps[1]);await settled();own.undo(steps[1].key);expect(own.queue.getSnapshot().unsaved).toBe(1);
+    expect(own.leave()).toBe(0);expect(own.last[1]).toMatchObject({from: "r0", steps: []});
+    await own.finish();expect(own.now().revision).toBe("r0");expect(own.shown()).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("stay behind only where they cannot go: without a connection, refused again and again, or too large", async () => {
+    const own = service([1, 2, 3, 4, 5]), large = (at: number) => own.step("add", [], Array.from({length: 900}, (_, corner) => [at + corner / 1000 + .123456789, corner / 7] as [number, number]));
+    own.correct(own.step("delete", [1]));
+    expect(own.leave(false, false)).toBe(1);await settled();
+    await own.answer({lost: true});expect(own.leave()).toBe(1);await own.finish();expect(own.leave()).toBe(0);
+    // Large drawings: as many as there is room for go out, in their order; the rest makes the browser ask.
+    const before = own.last.length;for (const at of [10, 20, 30, 40, 50]) own.correct(large(at));
+    const behind = own.leave(), sent = own.last.slice(before);
+    expect(sent).toHaveLength(1);expect(JSON.stringify(sent[0]).length).toBeLessThan(64_000);expect(sent[0].steps.length).toBeGreaterThan(0);expect(behind).toBe(5 - sent[0].steps.length);expect(behind).toBeGreaterThan(0);
+    await own.finish();expect(own.queue.getSnapshot().unsaved).toBe(0);expect(own.shown()).toHaveLength(9);
+  });
+
+  it("that went out while the page was loaded again are asked for under the same number", async () => {
+    const first = service(), step = first.step("delete", [1]);
+    first.correct(step);first.leave();
+    const next = service([1, 2, 3, 4, 5], 10);next.queue.resume(JSON.parse(JSON.stringify(first.kept.at(-1)!)) as Unsaved[]);
+    expect(next.shown()).toEqual([2, 3, 4, 5]);await next.finish();
+    expect(next.asked).toMatchObject([{revision: first.last[0].revision, steps: [step]}]);expect(next.now().revision).toBe(first.last[0].revision);
   });
 });
 

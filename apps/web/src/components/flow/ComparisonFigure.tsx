@@ -10,7 +10,8 @@ interface Props {
   live: Live; groups: readonly AxisGroup[]; runs: readonly string[];
   /** What the figure shows, for those who hear the screen. */
   label: string; height?: number;
-  /** The image open beside the figure: its points stand out. */
+  /** The image open beside the figure: its points stand beside their group and have an edge, all others are paler. Only here, never in a
+   * figure that is saved. */
   selected?: string | null;
   imageName?: (field: string) => string; onImage?: (field: string, region: number | null) => void;
   /** While the pairs to compare are chosen: every group is a button, and `first` is the one pressed before. */
@@ -23,13 +24,9 @@ export function ComparisonFigure({live, groups, runs, label, height: room = 420,
   const percent = isFractionMetric(live.spec.selection.metric);
   const choosing = !!picking, {height, figure} = useMemo(() => {
     const height = room + bracketsOf(live, groups, choosing).taller;
-    return {height, figure: layoutOf(live, {width, height, groups, runs, percent, picking: choosing})};
-  }, [live, room, width, groups, runs, percent, choosing]);
-  const own = useMemo(() => {
-    const image = selected === null ? -1 : live.images.indexOf(selected);
-    if (image < 0) return "";
-    return live.points.image.flatMap((value, index) => value === image && figure.xs[index] ? [`M${figure.xs[index].toFixed(1)} ${figure.ys[index].toFixed(1)}h0`] : []).join("");
-  }, [live, figure, selected]);
+    return {height, figure: layoutOf(live, {width, height, groups, runs, percent, picking: choosing, opened: selected})};
+  }, [live, room, width, groups, runs, percent, choosing, selected]);
+  const {own} = figure;
   const find = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
     const unit = figure.units.find(mark => (mark.x - x) ** 2 + (mark.y - y) ** 2 <= 64)?.unit ?? null;
@@ -46,8 +43,9 @@ export function ComparisonFigure({live, groups, runs, label, height: room = 420,
       onClick={event => {const found = find(event as unknown as PointerEvent<SVGSVGElement>);if (found?.point != null) onImage?.(live.images[live.points.image[found.point]], live.points.region[found.point]);}}>
       {figure.ticks.map(({y, text}) => <g key={text}><line className={styles.grid} x1={plot.left} x2={plot.right} y1={y} y2={y}/>
         <text className={styles.tick} x={plot.left - 8} y={y + 4} textAnchor="end">{text}</text></g>)}
-      {figure.dots.map(({colour, path}, index) => <path key={index} d={path} stroke={colour} strokeWidth={figure.dot} strokeLinecap="round" opacity={.42}/>)}
-      {own && <path d={own} className={styles.own} strokeWidth={figure.dot + 1.5}/>}
+      {figure.dots.map(({colour, path}, index) => <path key={index} d={path} stroke={colour} strokeWidth={figure.dot} strokeLinecap="round" opacity={own ? .28 : .42}/>)}
+      {/* The edge lies below all of its points: where these touch it goes around them together, and their colour stays. */}
+      {own && <g data-own><path d={own.path} className={styles.own} strokeWidth={figure.dot + 1.9}/><path d={own.path} stroke={own.colour} strokeWidth={figure.dot + .3} strokeLinecap="round"/></g>}
       {figure.joins.map(({colour, path}, index) => <path key={index} d={path} stroke={colour} strokeWidth={1.75} fill="none" opacity={.85}/>)}
       {figure.means.map(({x, half, y}, index) => <line key={index} className={styles.mean} x1={x - half} x2={x + half} y1={y} y2={y}/>)}
       {figure.units.map(({x, y, unit, colour, hollow, pale}) => <circle key={unit} cx={x} cy={y} r={6.5} className={styles.unit} fill={hollow ? "#fff" : colour} stroke={hollow ? colour : "#fff"} strokeWidth={hollow ? 2.5 : 1.5} opacity={pale ? .35 : undefined}/>)}

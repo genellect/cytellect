@@ -348,9 +348,19 @@ say 「更新中」 as long as they do not know everything that is seen; 「図�
 not: the last saved revision before it is used again, with the corrections that came after that revision. If a request is refused, it is
 divided until the correction that cannot be saved stands alone: this one goes back, with one sentence that says why, and the others are kept.
 Without a connection the corrections wait, and a line says how many. Until they are saved, `sessionStorage` holds them (the number of the
-image, numbers of regions, corners of drawings), so that a page that is loaded again goes on with them. **Closing the tab ends that**: what was
-corrected in the last seconds before it, or without a connection, is lost then. Everything else that is done with the results waits for the
-corrections before it.
+image, numbers of regions, corners of drawings), so that a page that is loaded again goes on with them. Everything else that is done with the
+results waits for the corrections before it.
+
+**The points of the open image** stand beside the others of their group, in the colour of their run and with a dark edge; all others are paler,
+and means and lines lie above (`opened` in `figure.ts`). In the cloud they would cover the other images, whose runs could no longer be read. This
+is only on the screen: the saved figure is drawn by the statistics job, which knows nothing of it.
+
+**Closing the tab loses no correction.** The service uses a correction by itself once it is measured (`adopt_over` of `region-edits`), so nobody has
+to wait for it; the last wish for an image counts, and a result that another window has chosen is never replaced. What still waits when the tab is
+hidden or closed goes out at once, one request for each image (`leave`, `keepalive`). Each request carries the number of the revision that it makes
+(`revision_id`): sent twice, it is one correction. The browser asks before it closes the page only while something cannot be saved: without a
+connection, while the service refuses again and again, or when more waits than the 64 KB that browsers let outlive a page. A tab that ends without
+a word (the browser crashes, the computer loses its power) loses what was not on its way yet.
 
 **Open in two windows.** What was saved elsewhere is read before every action, when a save finds it, and when the researcher comes back to
 the window (`rereads`, `use-workspace-runtime.ts`). The change made here is put on top of it (`keeper.ts`, `merge.ts`): the place of every

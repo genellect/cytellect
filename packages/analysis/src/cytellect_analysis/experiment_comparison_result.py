@@ -337,7 +337,8 @@ def judge_source(source: Source, request) -> positives.Judged | None:
 
 def compare_source(source: Source, request, *, judged: positives.Judged | None = None, nuclei: bool = True):
     """The comparison of what ``read_source`` returned for the same measure and groups. ``judged``: ``judge_source`` of the
-    same request, where it was called before. ``nuclei``: whether the result lists every nucleus that was judged."""
+    same request, where it was called before. ``nuclei``: whether the result lists every nucleus that was judged and
+    what became of every observation; the values of the figure (``plot_data``) are there without them."""
     request = RegionComparisonRequestV3.model_validate(request)
     metric, selection_asked, gate = request.selection.metric, request.selection, source.gate
     observations, sources, unit_name, decision = source.observations, source.fields, source.unit, None
@@ -410,7 +411,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
     return RegionComparisonResultV3.model_validate({
         "inference_version": VERSION, "revision_id": source.revision_id, "source_fingerprint": source.fingerprint,
         "spec": spec.model_dump(mode="json"), "metric": metric, "unit": unit_name, "region": sources[0]["region_set"], "channel": channel,
-        "source_fields": sources, "source_field_ledger": images, "observation_ledger": ledger, "plot_data": selected,
+        "source_fields": sources, "source_field_ledger": images, "observation_ledger": ledger if nuclei else [], "plot_data": selected,
         "field_summary": fields, "sample_summary": [],
         "unit_summary": [{**row, "tested": key in tested, "compared": key in compared, "other_settings": key in hollow}
                          for row in summary for key in [(row["condition"], row["experimental_unit"])]],

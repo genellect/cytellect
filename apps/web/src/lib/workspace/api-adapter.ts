@@ -80,6 +80,9 @@ export interface MeasuredChannelProvenance {
 export type MaskOperation = "add" | "replace" | "split" | "merge";
 /** One edit of several that are saved together. */
 export interface MaskStep {operation: MaskOperation | "delete"; ids: readonly number[]; polygon: readonly Point[]}
+/** What is to be saved: these edits on top of that revision, as the one called `revision`; without any, the revision itself is used again. It takes
+ * the place of any of `over`: the revisions of the image that whoever asks knows of. Without these nothing is asked for. */
+export interface EditPlan {from:string;steps:readonly MaskStep[];revision:string;over:readonly string[]}
 export type MeasurementPolicy = {version: "1.1.0" | "1.3.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
 /** Raw values with the level of the background beside them. The API measures an analysis that already holds raw values in the version of these. */
 export const rawMeasurement: MeasurementPolicy = {version: "1.3.0", mode: "raw_intensity"};
@@ -163,6 +166,8 @@ const defaults: Transport = {request, post, blob: fetchBlob, wait: (ms = 1200) =
 export const RUN_POLL_MS = CLOUD_MODE ? 1000 : 500;
 /** An edit is measured in about a second: it is asked for more often than a detection. */
 const EDIT_POLL_MS = CLOUD_MODE ? 1000 : 250;
+/** Of all requests together, browsers let 64 KB outlive the page. */
+const OUTLIVES = 60_000;
 /** How long to wait before a comparison's job is checked again: often in the seconds it usually takes, so its result is
  * shown as soon as it is there (#347), then every 0.5 s. */
 export const comparisonPollDelay = (elapsed: number) => elapsed < 6000 ? 150 : 500;
@@ -294,6 +299,14 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     return {regionSet: revisionRecipes.get(revision)?.region_set_id || "nuclei", revision, field, rows: table.rows, masks: saved.masks, exclusions: report.exclusions, protocol: report.protocol_version,
       ...(table.channel_provenance ? {channelProvenance: table.channel_provenance} : {}),
       measurement: config.measurement ?? null, backgrounds: config.backgrounds ?? {}, confirmedChannelIds: config.confirmed_channel_ids ?? []};
+  }
+  /** The request goes out before this returns, and outlives the page where the browser has room for it. */
+  function askOutlines(field: string, recipe: Recipe, {from, steps, revision, over}: EditPlan) {
+    const one = ({operation, ids, polygon}: MaskStep) => ({operation, ids: [...ids], polygon: polygon.map(([x, y]) => [x, y] as Point)}), [first, ...then] = steps;
+    const send = <T,>(path: string, value: unknown) => {const body = JSON.stringify(value);return client.request<T>(path, {method: "POST", body, keepalive: body.length < OUTLIVES});};
+    return first ? sendEdit(() => send<{job_id: string; revision_id: string}>(`/v1/revisions/${from}/region-edits`, {
+      field_id: field, region_set_id: recipe.region_set_id, ...one(first), ...then.length ? {then: then.map(one)} : {}, revision_id: revision, adopt_over: [...over],
+    } satisfies components["schemas"]["RegionEditRequest"])) : send<WorkspaceSelection>(`/v1/revisions/${from}/adopt`, {field_id: field, over: [...over]} satisfies components["schemas"]["RegionAdoption"]);
   }
   return {
     async create(title?: string) {const record = await client.post<Workspace>("/v1/workspaces", {title: title || "画像解析"}); await loadSelection(record.id); return record;},
@@ -486,17 +499,18 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       }));
       return adopt(workspace, await editOutcome(async () => {await waitJob(workspace, created.job_id); return readResult(created.revision_id, result.field, recipe);}));
     },
-    /** Several edits of the outlines as one revision, all of them or none. `sent`: the revision that they will be in. */
-    async editMasks(workspace: string, result: SavedResult, recipe: Recipe, [first, ...then]: readonly MaskStep[], sent: (revision: string) => void) {
-      const one = ({operation, ids, polygon}: MaskStep) => ({operation, ids: [...ids], polygon: polygon.map(([x, y]) => [x, y] as Point)});
-      await client.post(`/v1/workspaces/${workspace}/current`, {revision_id: result.revision});
-      const created = await sendEdit(() => client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits`, {
-        field_id: result.field, region_set_id: recipe.region_set_id, ...one(first), expected_mask_revision_id: result.masks.metadata.mask_revision_id,
-        ...then.length ? {then: then.map(one)} : {},
-      }));
-      sent(created.revision_id);
-      return adopt(workspace, await editOutcome(async () => {await waitJob(workspace, created.job_id, undefined, EDIT_POLL_MS); return readResult(created.revision_id, result.field, recipe);}));
+    /** Several edits of the outlines as one revision, all of them or none, or an earlier revision again. The service uses it as soon as it is there
+     * (`adopt_over`), also when this page is gone by then. `sent`: the request goes out in this moment. */
+    async saveOutlines(workspace: string, field: string, recipe: Recipe, plan: EditPlan, sent: () => void, read: (revision: string) => Promise<SavedResult>) {
+      sent();
+      const asked = await askOutlines(field, recipe, plan);
+      if ("job_id" in asked) await editOutcome(() => waitJob(workspace, asked.job_id, undefined, EDIT_POLL_MS));
+      else selection = withEveryField(asked);
+      const [result] = await Promise.all([editOutcome(() => read(plan.revision)), "job_id" in asked && loadSelection(workspace)]);
+      return {result, used: selection!.entries.some(entry => entry.field_id === field && entry.revision_id === plan.revision)};
     },
+    /** The same request while the page is closed: nobody waits for its answer. */
+    sendOutlines(field: string, recipe: Recipe, plan: EditPlan): Promise<unknown> {return askOutlines(field, recipe, plan);},
     async gfpGate(workspace: string, body: {gfp_channel_id: string; percentile: number; unit?: "nucleus" | "cell_roi"; method?: "negative_control" | "manual" | "batch_otsu"; threshold?: number; values?: "raw" | "corrected"; fields: Array<{field_id: string; revision_id: string; control: boolean}>}) {
       return client.post<GfpGateResult>(`/v1/workspaces/${workspace}/gfp-gate`, body);
     },

@@ -214,6 +214,15 @@ export function FlowWorkspace() {
     // Read in another way since, the image has other outlines: nothing is left of its corrections.
     outlines.connect({save: (own, plan, sent) => nowOf(own) !== own ? Promise.resolve({gone: true}) : next(() => r.saveOutlines(own, plan, sent))});
   });
+  // The page may be closed while corrections wait: they go out at once, and the service uses them by itself. The browser asks only when some
+  // of them would be lost, as without a connection.
+  const sendAtOnce = useEffectEvent(() => outlines.leave((own, plan) => nowOf(own) === own ? r.sendOutlines(own, plan) : Promise.resolve(true), navigator.onLine)), unsavedOutlines = correcting.unsaved > 0;
+  useEffect(() => {
+    if (!unsavedOutlines) return;
+    const hidden = () => {if (document.visibilityState === "hidden") sendAtOnce();}, closed = () => {sendAtOnce();}, before = (event: BeforeUnloadEvent) => {if (sendAtOnce()) event.preventDefault();};
+    document.addEventListener("visibilitychange", hidden);window.addEventListener("pagehide", closed);window.addEventListener("beforeunload", before);
+    return () => {document.removeEventListener("visibilitychange", hidden);window.removeEventListener("pagehide", closed);window.removeEventListener("beforeunload", before);};
+  }, [unsavedOutlines]);
   /** An experiment of a while ago, with the images as they are called now; the very same one where none has changed (use-table.ts). */
   const asNow = (own: Experiment): Experiment => Object.keys(own.fields ?? {}).some(at => nowOf(at) !== at) ? {...own, fields: Object.fromEntries(Object.entries(own.fields!).map(([at, place]) => [nowOf(at), place]))} : own;
   /** A change by the researcher, which can be taken back. */

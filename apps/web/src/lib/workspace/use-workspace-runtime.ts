@@ -5,7 +5,7 @@ import type {Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {automaticBackground, connectionLost, createApiAdapter, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type IntakeRecord, type IntakeTarget, type SelectionEntry, type MaskOperation, type MaskStep, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
+import {automaticBackground, connectionLost, createApiAdapter, type EditPlan, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type IntakeRecord, type IntakeTarget, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import {intakePath} from "./dropped-files";
@@ -34,10 +34,10 @@ export const defaultRuntimeSettings = (): RuntimeSettings => ({nuclearMaxSide:nu
   nucleolarDefinition:{source:"dapi_poor",marker:"",pixelUm:null,relative:.7,algorithm:null},cellDefinition:{source:"manual",channel:""},nucleolarSigma:null,nucleolarRim:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null,background:"raw"});
 const normalizedRuntimeSettings=(settings:RuntimeSettings):RuntimeSettings=>({...defaultRuntimeSettings(),...settings,
   nucleolarDefinition:{...defaultRuntimeSettings().nucleolarDefinition,...settings.nucleolarDefinition},cellDefinition:settings.cellDefinition??{source:"manual",channel:""}});
-/** What is to be saved: these edits on top of that revision; without any, the revision itself is used again. */
-export interface EditPlan {from:string;steps:readonly MaskStep[]}
+export type {EditPlan};
 /** `again`: it may be saved all the same at the next try. */
-export type EditOutcome={saved:SavedResult}|{refused:string;again?:boolean}|{moved:true}|{lost:true};
+/** `unused`: it is measured, and the image has another result: a later wish of this page, or one of another window. */
+export type EditOutcome={saved:SavedResult;unused?:boolean}|{refused:string;again?:boolean}|{moved:true}|{lost:true};
 export interface RuntimeSnapshot {
   data: ReviewData | null; busy: boolean; operation: string;
   /** The action chosen while the nuclei are still being detected, which follows it; empty when none waits. */
@@ -460,6 +460,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(requestedChoice===undefined||!state.data?.workspaceId||sameRequest(requestedChoice,specification.spec?.requested_metric))return;
     void exclusive("表示する指標を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);}).catch(()=>undefined);
   }
+  /** Revisions of outlines that this page has asked for: the service uses them by itself, and that is no change made elsewhere. */
+  const ownRevisions=new Set<string>();
   /** Whether the adopted results, the stains or the settings were changed elsewhere since they were read. */
   async function movedOn(){
     await writing?.catch(()=>undefined);
@@ -468,7 +470,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Reads the workspace again. Images that an import has brought meanwhile are no change that anybody made. */
   async function readAgain(){
-    const entries=()=>new Map((adapter.selection()?.entries??[]).map(entry=>[entry.id,fingerprint([entry.revision_id??null,entry.target_revisions??null,entry.exclusion_reason??null])]));
+    const named=(id:string|null|undefined)=>id?ownRevisions.has(id)?"own":id:null;
+    const entries=()=>new Map((adapter.selection()?.entries??[]).map(entry=>[entry.id,fingerprint([named(entry.revision_id),Object.entries(entry.target_revisions??{}).map(([target,id])=>[target,named(id)]),entry.exclusion_reason??null])]));
     const before=entries(),version=specification.version,stains=state.assignments.version;
     await refresh(workspace());
     if(specification.version>version||state.assignments.version!==stains||[...entries()].some(([id,now])=>before.has(id)&&before.get(id)!==now))publish({elsewhere:state.elsewhere+1});
@@ -1267,22 +1270,26 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");await checkCurrent();const source=bound(field,target,expectedRevision),result=await adapter.correct(workspace(),source.result,kind,region,source.recipe);history(field,target).undo.push(source);history(field,target).redo=[];adopted(field,target,result,source.recipe);await refresh(workspace());});},
     /** Saves corrections of an image that the screen shows already (outline-queue.ts). `plan` is asked for what to save when its turn comes, with the
      * outlines that the image has then; null: they are others than those that were corrected. What came of it is told and is no error of the workspace. */
-    saveOutlines(field:string,plan:(now:SavedResult)=>EditPlan|null,sent:(revision:string)=>void){return exclusive<EditOutcome>("輪郭の修正を保存中",async()=>{
+    saveOutlines(field:string,plan:(now:SavedResult)=>EditPlan|null,sent:()=>void){return exclusive<EditOutcome>("輪郭の修正を保存中",async()=>{
       try{
         await checkCurrent();
         const now=currentTargets.get(field)?.nuclei,own=now&&plan(now.result);
         if(!own)return {moved:true};
-        if(!own.steps.length&&own.from===now.result.revision)return {saved:now.result};
-        const from=own.from===now.result.revision?now.result:await resultOf(own.from,field,now.recipe),result=own.steps.length?await adapter.editMasks(workspace(),from,now.recipe,own.steps,sent):from;
-        if(!own.steps.length)await adapter.selectRevisions(workspace(),[{field,revision:own.from}]);
-        // What was just read is not read once more.
-        resultCache.set(`${result.revision}\u0000${field}`,Promise.resolve(result));
-        adopted(field,"nuclei",result,now.recipe);await refresh(workspace());return {saved:result};
+        if(!own.steps.length&&!own.over.length)return {saved:now.result};
+        own.over.forEach(id=>ownRevisions.add(id));ownRevisions.add(own.revision);
+        const {used,result}=await adapter.saveOutlines(workspace(),field,now.recipe,own,sent,revision=>resultOf(revision,field,now.recipe));
+        if(used){adopted(field,"nuclei",result,now.recipe);publish({});}
+        await refresh(workspace());return used?{saved:result}:{saved:result,unused:true};
       }catch(error){
         // Without an answer, or beside a change made elsewhere at the same time, it is tried again on what is there then.
         if(connectionLost(error)||error instanceof ApiError&&[401,403,408,429].includes(error.status))return {lost:true};
         return {refused:message(error),again:error instanceof ApiError&&(error.status>=500||error.status===409)};
       }});},
+    /** The page may be closed in this moment: the same request, beside everything else and without waiting for what becomes of it. */
+    sendOutlines(field:string,plan:EditPlan):Promise<boolean>{
+      const now=currentTargets.get(field)?.nuclei;if(!now)return Promise.resolve(false);
+      plan.over.forEach(id=>ownRevisions.add(id));ownRevisions.add(plan.revision);
+      return adapter.sendOutlines(field,now.recipe,plan).then(()=>true,()=>false);},
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
     excludeField(field:string,reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const entry=adapter.selection()?.entries.find(value=>value.field_id===field);if(!entry)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entry.id,reason);await refresh(workspace());});},
     /** Several fields in one step: what is calculated from them never sees a part of it. */

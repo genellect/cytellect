@@ -273,10 +273,59 @@ class ReportOfSeveral(dict):
         self.checked: dict[Any, Any] = {}
 
 
+class CheckedTable(dict):
+    """A measured table that several reports hold, one after the other: a saved table never changes. What was read and checked of it
+    is kept with it, for as long as whoever holds it keeps it. It may not be changed."""
+
+    def __init__(self, table):
+        super().__init__(table)
+        self.checked: dict[Any, Any] = {}
+
+
+def _kept_with(value, key, read):
+    """What ``read`` gives, once for a table that keeps it."""
+    if not isinstance(value, CheckedTable):
+        return read()
+    if key not in value.checked:
+        value.checked[key] = read()
+    return value.checked[key]
+
+
+def _checked_rows(table, channel_ids):
+    """The rows of a table by region and channel, after everything that holds for them by themselves."""
+    rows: dict[int, dict[str, Any]] = defaultdict(dict)
+    for row in table.rows:
+        if (row.field_id != table.field_id or row.analysis_revision_id != table.analysis_revision_id
+                or row.region_set_id != table.region_set.region_set_id
+                or row.mask_revision_id != table.region_set.mask_revision_id
+                or row.channel_id not in channel_ids or row.region_id <= 0 or row.area_px <= 0):
+            raise ValueError("descriptive_region_identity_mismatch")
+        if row.channel_id in rows[row.region_id]:
+            raise ValueError("descriptive_duplicate_observation")
+        rows[row.region_id][row.channel_id] = row
+    if bool(rows) != (table.status == "measured"):
+        raise ValueError("descriptive_region_status_mismatch")
+    for channels in rows.values():
+        if set(channels) != channel_ids:
+            raise ValueError("descriptive_channel_coverage_mismatch")
+        areas = {(row.area_px, row.area_um2, row.area_missing_reason) for row in channels.values()}
+        if len(areas) != 1:
+            raise ValueError("descriptive_area_channel_mismatch")
+        area_px, area_um2, missing_reason = next(iter(areas))
+        if table.calibration is None:
+            if area_um2 is not None or missing_reason != "calibration_unknown":
+                raise ValueError("descriptive_calibration_mismatch")
+        else:
+            expected = area_px * (table.calibration.pixel_size_x_um * table.calibration.pixel_size_y_um)
+            if area_um2 != expected or missing_reason is not None:
+                raise ValueError("descriptive_calibration_mismatch")
+    return dict(rows)
+
+
 def _checked_regions(report, field_snapshot, region_set_id):
     """Every table of a report with its rows by region and channel, after everything that holds for all of its measures."""
     measurement = region_report_measurement_policy(report)
-    tables = {fid: region_table_from_json(json.dumps(value))
+    tables = {fid: _kept_with(value, "table", lambda value=value: region_table_from_json(json.dumps(value)))
               for fid, value in report.get("field_tables", {}).items()}
     for table in tables.values():
         if (table.protocol_version != measurement_protocol(measurement)
@@ -307,32 +356,9 @@ def _checked_regions(report, field_snapshot, region_set_id):
                 or any(channel_map[cid] != provenance_map[cid].channel for cid in channel_map)):
             raise ValueError("descriptive_channel_identity_mismatch")
         channel_maps[fid] = channel_map
-        rows: dict[int, dict[str, Any]] = defaultdict(dict)
-        for row in table.rows:
-            if (row.field_id != fid or row.analysis_revision_id != table.analysis_revision_id
-                    or row.region_set_id != table.region_set.region_set_id
-                    or row.mask_revision_id != table.region_set.mask_revision_id
-                    or row.channel_id not in channel_map or row.region_id <= 0 or row.area_px <= 0):
-                raise ValueError("descriptive_region_identity_mismatch")
-            if row.channel_id in rows[row.region_id]:
-                raise ValueError("descriptive_duplicate_observation")
-            rows[row.region_id][row.channel_id] = row
-        if bool(rows) != (table.status == "measured"):
-            raise ValueError("descriptive_region_status_mismatch")
+        # The same table was checked against the same colours before: its rows say the same again.
+        rows = _kept_with(report["field_tables"][fid], ("rows", frozenset(channel_map)), lambda table=table, ids=set(channel_map): _checked_rows(table, ids))
         for rid, channels in rows.items():
-            if set(channels) != set(channel_map):
-                raise ValueError("descriptive_channel_coverage_mismatch")
-            areas = {(row.area_px, row.area_um2, row.area_missing_reason) for row in channels.values()}
-            if len(areas) != 1:
-                raise ValueError("descriptive_area_channel_mismatch")
-            area_px, area_um2, missing_reason = next(iter(areas))
-            if table.calibration is None:
-                if area_um2 is not None or missing_reason != "calibration_unknown":
-                    raise ValueError("descriptive_calibration_mismatch")
-            else:
-                expected = area_px * (table.calibration.pixel_size_x_um * table.calibration.pixel_size_y_um)
-                if area_um2 != expected or missing_reason is not None:
-                    raise ValueError("descriptive_calibration_mismatch")
             regions[fid, rid] = channels
         fields.append({"field_id": fid, "metadata": _metadata(field_snapshot[fid]),
                        "image_info": image_info,

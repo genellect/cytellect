@@ -78,7 +78,7 @@ test("a deleted nucleus is gone at once and comes back in the order of the steps
   // The next step is taken before the service has answered the one before.
   await opened.getByRole("button",{name:"外す"}).click();
   await expect.poll(()=>cells(page,0)).toEqual([1,2,2]);
-  await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1-edited");
+  await expect.poll(()=>saved.edits.left("f1")).toEqual([2]);
   await page.getByRole("button",{name:"1 つ戻す"}).click();await expect.poll(()=>cells(page,0)).toEqual([2,2,2]);
   await page.getByRole("button",{name:"1 つ戻す"}).click();await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1");
   await page.getByRole("button",{name:/^DMSO、Rep1、Rep1\/DMSO\/01/}).click();await expect(opened.getByRole("button",{name:"領域 1",exact:true})).toBeVisible();
@@ -92,11 +92,11 @@ test("each step back takes back the last thing that was done, and the open image
   const opened=page.getByRole("region",{name:"開いた画像"}),nucleus=(at:number)=>opened.getByRole("button",{name:`領域 ${at}`,exact:true}),remove=opened.getByRole("button",{name:"選択領域を削除",exact:true}),back=page.getByRole("button",{name:"1 つ戻す"}),title=figure(page).getByRole("heading",{level:2});
   await expect(opened.getByText(/核 2 個/)).toBeVisible();
   const settled=()=>expect(opened.locator("[data-review-frame]")).toHaveAttribute("aria-busy","false");
-  await nucleus(1).click();await remove.click();await expect(opened.getByText(/核 1 個/)).toBeVisible();await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1-edited");await settled();
-  await nucleus(2).click();await remove.click();await expect(opened.getByText(/核 0 個/)).toBeVisible();await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1-edited-edited");
+  await nucleus(1).click();await remove.click();await expect(opened.getByText(/核 1 個/)).toBeVisible();await expect.poll(()=>saved.edits.left("f1")).toEqual([2]);await settled();
+  await nucleus(2).click();await remove.click();await expect(opened.getByText(/核 0 個/)).toBeVisible();await expect.poll(()=>saved.edits.left("f1")).toEqual([]);
   // What the figure shows is chosen as well as an outline is corrected: it is the last thing now.
   await page.getByRole("button",{name:"核の中の Cy3 の明るさ"}).click();await page.getByRole("menuitemradio",{name:"核の数（1 枚あたり）"}).click();await expect(title).toHaveText("核の数（1 枚あたり）");
-  await back.click();await expect(title).toHaveText("核の中の Cy3 の明るさ");expect(saved.nuclei("f1")).toBe("r-f1-edited-edited");
+  await back.click();await expect(title).toHaveText("核の中の Cy3 の明るさ");expect(saved.edits.left("f1")).toEqual([]);
   await back.click();await expect(nucleus(2)).toBeVisible();await expect(nucleus(1)).toHaveCount(0);await expect(opened.getByText(/核 1 個/)).toBeVisible();
   await back.click();await expect(nucleus(1)).toBeVisible();await expect(opened.getByText(/核 2 個/)).toBeVisible();await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1");
   await expect(back).toBeDisabled();
@@ -164,6 +164,58 @@ for(const [width,height] of [[1440,1000],[390,844]] as const)test.describe(`corr
     await expect.poll(()=>page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("cytellect-outlines")))).toEqual([]);
     expect(saved.unexpected).toEqual([]);
   });
+});
+
+test("the points of the open image have an edge, and the runs, the other images and the means stay readable",async({page,context})=>{
+  const saved=await service(context,page);await page.goto("/workspace?view=flow&id=w");await expect(figure(page).getByText("n = 2")).toBeVisible();
+  const drawing=figure(page).locator("svg[role=img]"),marks=()=>drawing.evaluate(svg=>{const all=[...svg.querySelectorAll("path,line,circle")],own=svg.querySelector("[data-own]"),dots=all.filter(one=>one.tagName==="path"&&one.hasAttribute("opacity")&&!one.hasAttribute("fill")) as SVGPathElement[];
+    return {pale:[...new Set(dots.map(one=>one.getAttribute("opacity")))],colours:[...new Set(dots.map(one=>one.getAttribute("stroke")))],own:own&&[...own.children].map(one=>getComputedStyle(one).stroke),above:own?all.filter(one=>one.tagName!=="path"&&!one.classList.toString().includes("grid")).every(one=>!!(own.compareDocumentPosition(one)&Node.DOCUMENT_POSITION_FOLLOWING)):null};});
+  const keep=async()=>{const file=page.waitForEvent("download");await page.getByRole("button",{name:"図を保存"}).click();await page.getByRole("menuitemradio",{name:/^SVG/}).click();await file;},asked=()=>saved.writes.filter(({path})=>path.endsWith("/common-statistics")).map(({body})=>body);
+  await keep();const before=await marks();expect(before).toMatchObject({pale:["0.42"],own:null});await expect(figure(page).getByText("縁のある点")).toHaveCount(0);
+  const {opened}=await opening(page),after=await marks();
+  // Its run is the first one: that colour, inside a dark edge. The others keep theirs, and every mean lies above.
+  expect(after).toEqual({pale:["0.28"],colours:before.colours,own:["rgb(28, 35, 48)","rgb(0, 114, 178)"],above:true});await expect(figure(page).getByText("縁のある点：開いた画像")).toBeVisible();
+  // The figure that is kept is the one of before: that an image is open makes no other.
+  await keep();expect(asked()).toHaveLength(1);
+  await opened.getByRole("button",{name:"閉じる"}).click();expect(await marks()).toEqual(before);
+});
+
+test("what waits goes out when the page is closed, once, and nobody is asked",async({page,context})=>{
+  const saved=await service(context,page,false,"",NAMES,false,{nuclei:6}),dialogs:string[]=[];page.on("dialog",dialog=>{dialogs.push(dialog.type());void dialog.accept();});await page.goto("/workspace?view=flow&id=w");
+  const {opened,remove}=await opening(page);
+  saved.edits.hold(true);await remove(1);await expect.poll(()=>saved.edits.asked()).toEqual([["delete"]]);await remove(3);await remove(4);
+  await opened.getByRole("button",{name:"次の画像"}).click();await expect(opened.getByText("2 / 12")).toBeVisible();await expect(opened.getByText(/核 6 個/)).toBeVisible();await remove(5);
+  // The page is gone, and with it everybody who could ask for more.
+  await page.goto("/workspace?view=flow&id=new");await expect.poll(()=>saved.edits.asked().length).toBe(3);
+  expect(dialogs).toEqual([]);expect(saved.edits.asked().slice(1).sort((one,other)=>other.length-one.length)).toEqual([["delete","delete","delete"],["delete"]]);
+  // A request that arrives twice is one correction.
+  for(const {path,body} of saved.writes.filter(({path})=>path.endsWith("/region-edits")).slice(1))await page.evaluate(([to,own])=>fetch(to,{method:"POST",headers:{"Content-Type":"application/json","X-Cytellect-Request":"1"},credentials:"include",body:own}).then(({status})=>status),[path,JSON.stringify(body)] as const);
+  saved.edits.hold(false);expect([saved.edits.left("f1"),saved.edits.left("f2")]).toEqual([[2,5,6],[1,2,3,4,6]]);
+  // Opened again, by somebody who comes back or in another window: everything is there, and nothing is asked for once more.
+  const next=await context.newPage(),before=saved.edits.asked().length;await next.goto("/workspace?view=flow&id=w");await expect((await opening(next)).opened.getByText(/核 3 個/)).toBeVisible();
+  expect(saved.edits.asked()).toHaveLength(before);expect(saved.unexpected).toEqual([]);
+});
+
+test("a page that was only hidden goes on, and nothing is done twice",async({page,context})=>{
+  const saved=await service(context,page,false,"",NAMES,false,{nuclei:6});await page.goto("/workspace?view=flow&id=w");
+  const {opened,nucleus,back,remove}=await opening(page),hide=()=>page.evaluate(()=>{Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"hidden"});document.dispatchEvent(new Event("visibilitychange"));Reflect.deleteProperty(document,"visibilityState");document.dispatchEvent(new Event("visibilitychange"));});
+  saved.edits.hold(true);await remove(1);await expect.poll(()=>saved.edits.asked()).toEqual([["delete"]]);await remove(3);await hide();await expect.poll(()=>saved.edits.asked()).toEqual([["delete"],["delete","delete"]]);await hide();
+  await remove(4);saved.edits.hold(false);
+  await expect.poll(()=>saved.edits.left("f1")).toEqual([2,5,6]);await expect(figure(page).getByText("更新中")).toHaveCount(0);
+  // The same number again is no other correction, and what this page did itself is no change of another window.
+  expect(new Set(saved.writes.filter(({path})=>path.endsWith("/region-edits")).map(({body})=>body.revision_id)).size).toBe(3);await expect(page.getByText("別の画面で変わったので")).toHaveCount(0);
+  // Steps back go one at a time as before.
+  await back.click();await expect(nucleus(4)).toBeVisible();await back.click();await expect(nucleus(3)).toBeVisible();await back.click();await expect(opened.getByText(/核 6 個/)).toBeVisible();await expect.poll(()=>saved.nuclei("f1")).toBe("r-f1");
+  expect(saved.unexpected).toEqual([]);
+});
+
+test("the browser asks before it closes the page only while a correction cannot be saved",async({page,context})=>{
+  const saved=await service(context,page,false,"",NAMES,false,{nuclei:6}),dialogs:string[]=[];page.on("dialog",dialog=>{dialogs.push(dialog.type());void dialog.dismiss();});await page.goto("/workspace?view=flow&id=w");
+  const {nucleus,remove}=await opening(page);
+  await context.route("**/region-edits",route=>route.abort("internetdisconnected"));await context.setOffline(true);await remove(1);
+  await page.close({runBeforeUnload:true});await expect.poll(()=>dialogs).toEqual(["beforeunload"]);await expect(nucleus(1)).toHaveCount(0);
+  await context.unroute("**/region-edits");await context.setOffline(false);await expect.poll(()=>saved.edits.left("f1")).toEqual([2,3,4,5,6]);await expect(figure(page).getByText("更新中")).toHaveCount(0);
+  await page.close({runBeforeUnload:true});await expect.poll(()=>page.isClosed()).toBe(true);expect(dialogs).toHaveLength(1);
 });
 
 test("the nuclei of an open image are one stop, the arrow keys go through them, and Escape leaves",async({page,context})=>{

@@ -1,8 +1,11 @@
 """The comparison answered at once: the same numbers as a saved one, with nothing stored and no job."""
 import pytest
+from cytellect_analysis import descriptive
 from cytellect_analysis.region_exports import replay_region_bundle
+from cytellect_analysis.region_measurement_v2 import region_table_from_json
 from cytellect_api import live_comparison
 from cytellect_api.db import fields, jobs, revisions
+from cytellect_api.live_tables import LiveTables
 from cytellect_api.storage import read_json
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
@@ -20,6 +23,13 @@ def experiment(tmp_path_factory):
     client, app, settings = authenticated(tmp_path_factory.mktemp("live"))
     wid, rid, fids = reviewed_units(client, app, settings)
     return client, app, settings, wid, rid, fids
+
+
+@pytest.fixture(autouse=True)
+def nothing_read_before(experiment):
+    """Each test begins as after a start of the service: some of them write other numbers under the name of one result."""
+    if (tables := getattr(experiment[1].state, "live_tables", None)) is not None:
+        tables.clear()
 
 
 def layout(fids, groups="AABB", units="1234", **more):
@@ -149,9 +159,41 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
     bundle = app.state.store.safe_path(app.state.store.one(jobs, id=exported)["result_dir"], "bundle")
     again = replay_region_bundle(bundle, bundle / "raw", tmp_path / "again")
     assert again["matched_saved_measurements"] and again["matched_saved_comparisons"] and len(list(bundle.glob("statistics/*/positive-nuclei.csv"))) == 1
-    # Another experiment, or other results, are read; what was read before is not held for ever.
+    # Another experiment is made of the same tables.
     live(experiment, positive, design=layout(fids, units="1212"))
-    assert len(read) == 2
+    assert len(read) == 1
+
+
+def test_after_a_correction_only_the_image_that_was_corrected_is_read(experiment, monkeypatch):
+    """The other images are used as they were read and checked, for every measure, and the numbers are those of a first reading."""
+    _, app, _, _, rid, fids = experiment
+    read, checked = [], []
+    monkeypatch.setattr(live_comparison, "read_json", lambda path: read.append(path) or read_json(path))
+    monkeypatch.setattr(descriptive, "region_table_from_json", lambda text: checked.append(text) or region_table_from_json(text))
+    results = [{"field_id": fid, "revision_id": copied(experiment, f"own-{index}")} for index, fid in enumerate(fids)]
+    area = measure(selection={**SELECTION, "metric": "area_px", "channel_id": None})
+    before = live(experiment, measure(), area, results=results)
+    assert (len(read), len(checked)) == (4, 4)
+    corrected = [*results[:3], {**results[3], "revision_id": copied(experiment, "corrected")}]
+    after = live(experiment, measure(), area, measure(selection=POSITIVE), results=corrected)
+    assert (len(read), len(checked)) == (5, 5) and after["comparisons"][:2] == before["comparisons"]
+    app.state.live_tables.clear()
+    assert live(experiment, measure(), area, measure(selection=POSITIVE), results=corrected) == after and len(checked) == 9
+
+
+def test_the_tables_that_were_not_used_for_longest_go_first():
+    tables, read = LiveTables(), []
+    tables.MOST_ROWS = 5
+
+    def report(name, rows=2):
+        return tables.report({"id": name, "result_dir": "d"}, "f", None, "live", lambda: read.append(name) or {
+            "protocol_version": "3.0.0", "field_tables": {"f": {"calibration": None, "rows": [{"region_id": at} for at in range(rows)]}} if rows else {}})
+    for name in ("a", "b", "a", "c", "a", "b"):
+        assert report(name)["field_tables"]["f"]["rows"][0] == {"region_id": 0, "analysis_revision_id": "live"}
+    assert read == ["a", "b", "c", "b"]
+    # One that is larger than all is held as well: it is the one that is looked at. An image without a table is asked for again.
+    report("large", 9), report("large", 9), report("gone", 0), report("gone", 0)
+    assert read[4:] == ["large", "gone", "gone"]
 
 
 def copied(experiment, name, **config):

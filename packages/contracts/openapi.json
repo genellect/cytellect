@@ -2344,7 +2344,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RegionMaskEdit"
+                "$ref": "#/components/schemas/RegionEditRequest"
               }
             }
           }
@@ -2355,6 +2355,55 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/revisions/{rid}/adopt": {
+      "post": {
+        "summary": "Adopt",
+        "operationId": "adopt_v1_revisions__rid__adopt_post",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionAdoption"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSelection"
+                }
               }
             }
           },
@@ -19109,6 +19158,37 @@
         "title": "RecordedDesign",
         "description": "A comparison design of request 2.1.0: it says how the runs were prepared and attests nothing else. ``confirmed``\nbelongs to the earlier requests, whose saved bytes it keeps."
       },
+      "RegionAdoption": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Field Id"
+          },
+          "over": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Over"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field_id",
+          "over"
+        ],
+        "title": "RegionAdoption",
+        "description": "An earlier result of an image is used again, in the place of any of ``over``."
+      },
       "RegionAnalysisRequest": {
         "properties": {
           "field_ids": {
@@ -20518,6 +20598,120 @@
         ],
         "title": "RegionCompartmentRecipe"
       },
+      "RegionEditRequest": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Field Id"
+          },
+          "region_set_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Region Set Id"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "add",
+              "replace",
+              "delete",
+              "merge",
+              "split"
+            ],
+            "title": "Operation"
+          },
+          "ids": {
+            "items": {
+              "type": "integer",
+              "maximum": 4294967295.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Ids"
+          },
+          "polygon": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "title": "Polygon"
+          },
+          "expected_mask_revision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Mask Revision Id"
+          },
+          "then": {
+            "items": {
+              "$ref": "#/components/schemas/RegionMaskStep"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Then"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "adopt_over": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "type": "array",
+                "maxItems": 1000,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adopt Over"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field_id",
+          "region_set_id",
+          "operation"
+        ],
+        "title": "RegionEditRequest",
+        "description": "A correction of outlines. The page that asks for it may be gone before it is measured: with ``adopt_over`` the result is\nused as soon as it is there, in the place of any of these results of the image, and with ``revision_id``, a number that the\npage gives it, the same request sent twice is one correction. Neither is part of its record."
+      },
       "RegionExcludedFailure": {
         "properties": {
           "field_id": {
@@ -20979,88 +21173,6 @@
           "channel_arrays"
         ],
         "title": "RegionImageInfo"
-      },
-      "RegionMaskEdit": {
-        "properties": {
-          "field_id": {
-            "type": "string",
-            "maxLength": 80,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$",
-            "title": "Field Id"
-          },
-          "region_set_id": {
-            "type": "string",
-            "maxLength": 80,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$",
-            "title": "Region Set Id"
-          },
-          "operation": {
-            "type": "string",
-            "enum": [
-              "add",
-              "replace",
-              "delete",
-              "merge",
-              "split"
-            ],
-            "title": "Operation"
-          },
-          "ids": {
-            "items": {
-              "type": "integer",
-              "maximum": 4294967295.0,
-              "minimum": 1.0
-            },
-            "type": "array",
-            "maxItems": 1000,
-            "title": "Ids"
-          },
-          "polygon": {
-            "items": {
-              "items": {
-                "type": "number"
-              },
-              "type": "array",
-              "maxItems": 2,
-              "minItems": 2
-            },
-            "type": "array",
-            "maxItems": 10000,
-            "title": "Polygon"
-          },
-          "expected_mask_revision_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9_-]+$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Mask Revision Id"
-          },
-          "then": {
-            "items": {
-              "$ref": "#/components/schemas/RegionMaskStep"
-            },
-            "type": "array",
-            "maxItems": 200,
-            "title": "Then"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "field_id",
-          "region_set_id",
-          "operation"
-        ],
-        "title": "RegionMaskEdit"
       },
       "RegionMaskStep": {
         "properties": {
