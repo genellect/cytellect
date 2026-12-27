@@ -301,7 +301,7 @@ def analyze_experiment_comparison(report, config, request, observed):
     lines = _lines(found, p_value, request, units, compared, images, unit_ledger)
     if any(row["reason"] == "calibration_unknown" for row in missing):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
-    changes = {(a, b): {"group_a": a, "group_b": b, "mean_a": mean(unit.value for unit in own.own.first), "mean_b": mean(unit.value for unit in own.own.second),
+    changes = {(a, b): {"group_a": a, "group_b": b, **_means(taken, mean_a=own.own.first, mean_b=own.own.second),
                         "change": _change(own, metric), "through": [own.own.through] if own.own.through else []} for (a, b), own in found["differences"].items()}
     comparisons = [{**own.row, **changes[pair]} for pair, own in found["differences"].items() if own.row]
     untested = {pair: own for pair, own in found["differences"].items() if own.state and own.state not in WITHHELD}
@@ -345,7 +345,7 @@ def analyze_experiment_comparison(report, config, request, observed):
                    for group in groups],
         "selection": selection, "missingness": missing, "excluded_failed_fields": failed, "acquisition": acquisition,
         "changes": list(changes.values()), "comparisons": comparisons, "omnibus": found["omnibus"],
-        "means": [{"condition": group, "mean": mean(unit.value for unit in own), "n": len(own), "ci_low": None, "ci_high": None,
+        "means": [{"condition": group, **_means(taken, mean=own), "n": len(own), "ci_low": None, "ci_high": None,
                    "interval": "not requested"} for group, own in shown.items()],
         "method_settings": {"test": test, "omnibus": found["omnibus_test"], "correction": "Holm", "family_id": FAMILY,
                             "family_size": len(contrasts), "aggregation": AGGREGATION, "method": request.method, "p_from": request.p_from,
@@ -357,6 +357,12 @@ def analyze_experiment_comparison(report, config, request, observed):
         "compartment_missing": None if unresolved is None else CompartmentMissingSummary.model_validate(unresolved).model_dump(mode="json"),
         "stratum": config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
         "p_value": p_value, "notes": [*lines, *notes]}).model_dump(mode="json")
+
+
+def _means(taken: Taken, **values) -> dict[str, Any]:
+    """The mean of these values under each name. There is none of brightnesses on different scales, and then the reason is with them."""
+    found = {name: mean(unit.value for unit in own) if taken.on_one_scale(own) else None for name, own in values.items()}
+    return {**found, **({"mean_missing_reason": "values_on_different_scales"} if None in found.values() else {})}
 
 
 def _lines(found, p_value, request, units, compared, images, unit_ledger) -> list[dict[str, Any]]:

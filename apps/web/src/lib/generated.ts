@@ -3060,9 +3060,11 @@ export interface components {
             /** Group B */
             group_b: string;
             /** Mean A */
-            mean_a: number;
+            mean_a: number | null;
             /** Mean B */
-            mean_b: number;
+            mean_b: number | null;
+            /** Mean Missing Reason */
+            mean_missing_reason?: "values_on_different_scales" | null;
             change: components["schemas"]["ChangeSize"] | null;
             /** Through */
             through?: string[];
@@ -4946,9 +4948,11 @@ export interface components {
             /** Group B */
             group_b: string;
             /** Mean A */
-            mean_a: number;
+            mean_a: number | null;
             /** Mean B */
-            mean_b: number;
+            mean_b: number | null;
+            /** Mean Missing Reason */
+            mean_missing_reason: "values_on_different_scales" | null;
             change: components["schemas"]["ChangeSize"] | null;
             /** Through */
             through: string[];
@@ -5035,9 +5039,11 @@ export interface components {
             /** Group B */
             group_b: string;
             /** Mean A */
-            mean_a: number;
+            mean_a: number | null;
             /** Mean B */
-            mean_b: number;
+            mean_b: number | null;
+            /** Mean Missing Reason */
+            mean_missing_reason: "values_on_different_scales" | null;
             change: components["schemas"]["ChangeSize"] | null;
             /** Through */
             through: string[];
@@ -5086,13 +5092,16 @@ export interface components {
         };
         /**
          * LiveMean
-         * @description The line of a group: the mean over the units that are ``compared``.
+         * @description The line of a group: the mean over the units that are ``compared``. A group whose values lie on different scales has none, and is
+         *     drawn without a line.
          */
         LiveMean: {
             /** Condition */
             condition: string;
             /** Mean */
-            mean: number;
+            mean: number | null;
+            /** Mean Missing Reason */
+            mean_missing_reason: "values_on_different_scales" | null;
         };
         /**
          * LiveMeasure

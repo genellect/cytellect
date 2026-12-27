@@ -549,7 +549,8 @@ def check_saved(raw, result):
     assert rows.keys() == raw.given.keys() and changes.keys() == raw.all.keys()
     for pair, own in raw.all.items():
         change, (kind, right) = changes[pair]["change"], size(own)
-        assert (changes[pair]["mean_a"], changes[pair]["mean_b"]) == pytest.approx([np.mean([unit.value for unit in side]) for side in (own.first, own.second)])
+        means = [None if raw.mixed(side) else pytest.approx(np.mean([unit.value for unit in side])) for side in (own.first, own.second)]
+        assert [changes[pair]["mean_a"], changes[pair]["mean_b"]] == means and ("mean_missing_reason" in changes[pair]) == (None in means)
         assert (change is None) == (own.why is not None) and changes[pair]["through"] == ([own.through] if own.through else [])
         if change is not None:
             right = right if pair in raw.given else [right[0], None, None]
@@ -557,7 +558,7 @@ def check_saved(raw, result):
         if pair in rows:
             assert (rows[pair]["p_value"], rows[pair]["p_holm"], rows[pair]["n_a"], rows[pair]["n_b"]) == (pytest.approx(own.p, rel=1e-6), pytest.approx(own.holm, rel=1e-6), len(own.first), len(own.second))
             assert result["spec"]["method"] == "rank" or change["low"] is None or (rows[pair]["p_value"] < .05) == (not change["low"] <= (kind == "times") <= change["high"])
-    assert {row["condition"]: row["mean"] for row in result["means"]} == pytest.approx(raw.line)
+    assert {row["condition"]: row["mean"] for row in result["means"]} == {group: None if group in raw.apart else pytest.approx(value) for group, value in raw.line.items()}
     assert {(row["condition"], row["experimental_unit"]) for row in result["unit_summary"] if not row["compared"]} == raw.pale
     assert [row["experimental_units"] for row in result["counts"]] == [len(raw.right.full[group]) for group in raw.groups]
 

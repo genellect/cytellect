@@ -787,7 +787,8 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
     if image_figure is not None:
         from .figure_images import legend_sentence
 
-        panels = ["a, " + (legend_sentence(image_figure, "the mean shown in b") if over_units(canonical) else legend_sentence(image_figure)), "b,"]
+        middle = "the mean shown in b" + (", or where none is shown to the middle one" if canonical["acquisition"].get("without_mean") else "") if over_units(canonical) else ""
+        panels = ["a, " + (legend_sentence(image_figure, middle) if over_units(canonical) else legend_sentence(image_figure)), "b,"]
         arrays: dict[str, Any] = {f"{index}-{cid}": array for index, panel in enumerate(image_figure.panels)
                                   for cid, array in panel.channels.items()}
         arrays.update({f"{index}-labels": panel.labels for index, panel in enumerate(image_figure.panels)})
