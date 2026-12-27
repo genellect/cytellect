@@ -11,6 +11,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .acquisition_record import completed_records
+from .older_results import said_now
 
 if TYPE_CHECKING:
     from .experiment_comparison import Compared, Unit
@@ -18,8 +19,9 @@ if TYPE_CHECKING:
 # A way in which images can differ: the value that each image has there. An image without a record is absent.
 Way = Mapping[str, Any]
 # The respects that matter, in the order in which one is named.
-STORAGE, SETTINGS, PIXELS = "storage_differs", "settings_differ", "pixel_sizes_differ"
-MATTERS = (STORAGE, SETTINGS, PIXELS)
+# THRESHOLD: images that share a threshold, which decides about their nuclei, hold different types of numbers.
+THRESHOLD, STORAGE, SETTINGS, PIXELS = "threshold_types_differ", "storage_differs", "settings_differ", "pixel_sizes_differ"
+MATTERS = (THRESHOLD, STORAGE, SETTINGS, PIXELS)
 # How differently two groups can have been taken before their difference can come from it. Over all experiments together, when one
 # of them counts as taken alike: by how much the mean exposure times differ (as independent values, which spread more), and which part
 # of the images of a group would have to change their other settings for the same mixture. What goes one way in some
@@ -47,11 +49,13 @@ class Taken:
 
     def __init__(self, images: Mapping[tuple[str, str], Collection[str]] | None = None, ways: Mapping[str, Sequence[Way]] | None = None,
                  recorded: Mapping[str, Collection[str]] | None = None, *, raw: bool = True,
-                 exposures: Mapping[str, float] | None = None):
+                 exposures: Mapping[str, float] | None = None, one_threshold: bool = True):
         """``images``: those of every value, by its group and its name. ``ways``: for every respect the ways in which images can
         differ. ``recorded``: the images whose file records anything in a respect. ``raw``: whether the values are numbers as the
-        file holds them, a brightness, so that those of 8 and of 16 bits have no common unit. ``exposures``: the exposure time of the images
-        whose file records it, where the values grow with it (not among the ``ways``); None where they do not, or were divided by it."""
+        file holds them, a brightness, so that those of different types (8 and 16 bits, or fractions) have no common unit. ``exposures``: the exposure time of the images
+        whose file records it, where the values grow with it (not among the ``ways``); None where they do not, or were divided by it. ``one_threshold``: whether a
+        threshold that decides which nuclei are compared means the same in all images that share it."""
+        self.one_threshold = one_threshold
         self.images, self.recorded, self.raw, self.exposures = images or {}, recorded or {}, raw, exposures or {}
         # A way in which no two images differ says nothing.
         self.ways = {code: [way for way in own if len(set(way.values())) > 1] for code, own in (ways or {}).items()}
@@ -63,9 +67,18 @@ class Taken:
         """The settings in which any two of these images differ."""
         return [way for code in codes for way in self.ways.get(code, ()) if len({way[fid] for fid in images if fid in way}) > 1]
 
-    def same_bits(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> bool:
-        """Whether all values come from one kind of file in every experiment; as independent values brightnesses in all of them,
-        because 8 and 16 bits have no common unit."""
+    def types(self, unit: Unit) -> frozenset[Any]:
+        """The types of numbers that the images behind a value hold."""
+        return frozenset(way[fid] for way in self.ways.get(STORAGE, ()) for fid in self._pictures([unit]) if fid in way)
+
+    def on_one_scale(self, units: Iterable[Unit]) -> bool:
+        """Whether these values can stand beside each other: no brightnesses of images that hold different types of numbers. Results
+        from before images of all types were taken are calculated again without this."""
+        return not self.raw or not said_now() or len(frozenset().union(*map(self.types, units))) < 2
+
+    def same_types(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> bool:
+        """Whether all values come from images of one type of numbers in every experiment; as independent values brightnesses in all
+        of them, because those of different types have no common unit."""
         places = defaultdict[Any, list["Unit"]](list)
         for unit in (*first, *second):
             places[None if self.raw and not within else (unit.block,) if unit.block is not None else (unit.group, unit.unit)].append(unit)
@@ -164,12 +177,15 @@ class Taken:
 
     def matters(self, code: str) -> bool:
         """Whether images differ in this respect at all."""
-        return bool(self.ways.get(code)) or code == SETTINGS and len({*self.exposures.values()}) > 1
+        return code == THRESHOLD and not self.one_threshold or bool(self.ways.get(code)) or code == SETTINGS and len({*self.exposures.values()}) > 1
 
-    def why_not(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> str | None:
-        """Why two groups cannot be compared: other numbers of bits, or images taken so differently in more than one experiment that
-        their difference can come from it. None where they can."""
-        if self.ways.get(STORAGE) and not self.same_bits(first, second, within):
+    def why_not(self, first: Sequence[Unit], second: Sequence[Unit], within: bool, *, ratios: bool = True) -> str | None:
+        """Why two groups cannot be compared: other types of numbers, or images taken so differently in more than one experiment that
+        their difference can come from it. None where they can. ``ratios``: whether the changes within experiments are ratios, which do
+        not depend on the scale of each experiment."""
+        if not self.one_threshold:
+            return THRESHOLD
+        if self.ways.get(STORAGE) and not (self.same_types(first, second, within) and (ratios or self.on_one_scale([*first, *second]))):
             return STORAGE
         codes = [code for code in (SETTINGS, PIXELS) if self.matters(code)]
         if not codes or self.otherwise(codes, first, second, within) < 2:
@@ -192,7 +208,7 @@ class Taken:
 
     def joins(self, group: Sequence[Unit], third: Sequence[Unit]) -> bool:
         """Whether a third group can join this one to another: taken alike in every experiment."""
-        return self.same_bits(group, third, True) and not self.apart((SETTINGS, PIXELS), group, third)
+        return self.same_types(group, third, True) and not self.apart((SETTINGS, PIXELS), group, third)
 
 
 def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callable[[str, str], Compared], wanted: Sequence[tuple[str, str]]) -> list[dict[str, Any]]:
@@ -211,10 +227,10 @@ def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callab
                 if not any(days):
                     against[code, (), a].append(b)
                 continue
-            some = tuple(sorted(taken.named(code, own.first, own.second, own.why == code))) if own.within and code != STORAGE else ()
+            some = tuple(sorted(taken.named(code, own.first, own.second, own.why == code))) if own.within and code not in (THRESHOLD, STORAGE) else ()
             if own.why == code:
                 against[code, some, a].append(b)
-            elif code != STORAGE and (some if own.within else taken.otherwise([code], own.first, own.second, False)):
+            elif code not in (THRESHOLD, STORAGE) and (some if own.within else taken.otherwise([code], own.first, own.second, False)):
                 against[code + ("_in_units" if code == SETTINGS and own.within else "_in_part"), some, a].append(b)
         # Groups that differ in the same way from the same others share a sentence.
         for (name, units, group), others in against.items():

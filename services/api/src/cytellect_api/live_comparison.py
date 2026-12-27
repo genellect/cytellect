@@ -172,7 +172,7 @@ class LiveComparison(RegionModel):
     p_value: PValueState
     # What the screen says beside the figure, in its own words.
     notes: list[ComparisonNote]
-    # The sentences of the legend about the differences, the tests, how the images were taken, and what the researcher left out
+    # The sentences of the legend about saturated cells, the differences, the tests, how the images were taken, and what the researcher left out
     # and corrected, as a saved figure has them.
     legend: list[str]
 
@@ -197,6 +197,7 @@ def _part(model: type[RegionModel], row: dict[str, Any]) -> dict[str, Any]:
 
 def _answer(value: dict[str, Any]) -> LiveComparison:
     from cytellect_analysis.experiment_comparison_text import acquisition_sentences, test_annotations
+    from cytellect_analysis.saturation import methods_lines as saturation_lines
 
     images = sorted({row["field_id"] for row in value["plot_data"]})
     place = {fid: index for index, fid in enumerate(images)}
@@ -213,7 +214,8 @@ def _answer(value: dict[str, Any]) -> LiveComparison:
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
-        "p_value": value["p_value"], "notes": value["notes"], "legend": [*test_annotations(value, value["spec"]["conditions"], "value").legend, *acquisition_sentences(value)]})
+        "p_value": value["p_value"], "notes": value["notes"], "legend": [
+            *saturation_lines(value["selection"]), *test_annotations(value, value["spec"]["conditions"], "value").legend, *acquisition_sentences(value)]})
 
 
 def way_of(result: dict[str, Any], report: dict[str, Any], fid: str) -> str:

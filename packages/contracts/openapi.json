@@ -5206,7 +5206,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 4,
             "title": "Channels"
           }
         },
@@ -5630,7 +5629,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 6,
             "title": "Confirmed Channel Ids"
           },
           "metrics": {
@@ -6511,6 +6509,18 @@
             ],
             "title": "Bright Threshold"
           },
+          "value_step": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Step"
+          },
           "excluded_pixel_count": {
             "type": "integer",
             "minimum": 0.0,
@@ -6594,9 +6604,7 @@
           "background_median": {
             "anyOf": [
               {
-                "type": "number",
-                "maximum": 65535.0,
-                "minimum": 0.0
+                "type": "number"
               },
               {
                 "type": "null"
@@ -7321,7 +7329,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 6,
             "title": "Channel Ids"
           },
           "assignments": {
@@ -7329,7 +7336,6 @@
               "$ref": "#/components/schemas/ChannelAssignment"
             },
             "type": "array",
-            "maxItems": 6,
             "title": "Assignments"
           }
         },
@@ -7355,7 +7361,6 @@
               "$ref": "#/components/schemas/ChannelAssignment"
             },
             "type": "array",
-            "maxItems": 6,
             "title": "Assignments"
           },
           "global_field_ids": {
@@ -7396,7 +7401,6 @@
               "$ref": "#/components/schemas/ChannelAssignment"
             },
             "type": "array",
-            "maxItems": 6,
             "title": "Assignments"
           },
           "field_ids": {
@@ -7847,7 +7851,16 @@
             "type": "string",
             "enum": [
               "uint8",
-              "uint16"
+              "uint16",
+              "int8",
+              "int16",
+              "int32",
+              "uint32",
+              "int64",
+              "uint64",
+              "float16",
+              "float32",
+              "float64"
             ],
             "title": "Dtype"
           },
@@ -7875,8 +7888,37 @@
             "title": "Background Median"
           },
           "storage_maximum": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
             "title": "Storage Maximum"
+          },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Pixels"
           }
         },
         "additionalProperties": false,
@@ -7910,7 +7952,16 @@
             "type": "string",
             "enum": [
               "uint8",
-              "uint16"
+              "uint16",
+              "int8",
+              "int16",
+              "int32",
+              "uint32",
+              "int64",
+              "uint64",
+              "float16",
+              "float32",
+              "float64"
             ],
             "title": "Dtype"
           },
@@ -7920,12 +7971,37 @@
             "title": "Pixel Sha256"
           },
           "storage_maximum": {
-            "type": "integer",
-            "enum": [
-              255,
-              65535
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
             ],
             "title": "Storage Maximum"
+          },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Pixels"
           },
           "background": {
             "$ref": "#/components/schemas/AreaBackgroundProvenance"
@@ -7959,7 +8035,16 @@
             "type": "string",
             "enum": [
               "uint8",
-              "uint16"
+              "uint16",
+              "int8",
+              "int16",
+              "int32",
+              "uint32",
+              "int64",
+              "uint64",
+              "float16",
+              "float32",
+              "float64"
             ],
             "title": "Dtype"
           },
@@ -7969,12 +8054,37 @@
             "title": "Pixel Sha256"
           },
           "storage_maximum": {
-            "type": "integer",
-            "enum": [
-              255,
-              65535
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
             ],
             "title": "Storage Maximum"
+          },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Pixels"
           },
           "background": {
             "$ref": "#/components/schemas/RawBackgroundProvenance"
@@ -8008,7 +8118,16 @@
             "type": "string",
             "enum": [
               "uint8",
-              "uint16"
+              "uint16",
+              "int8",
+              "int16",
+              "int32",
+              "uint32",
+              "int64",
+              "uint64",
+              "float16",
+              "float32",
+              "float64"
             ],
             "title": "Dtype"
           },
@@ -8018,12 +8137,37 @@
             "title": "Pixel Sha256"
           },
           "storage_maximum": {
-            "type": "integer",
-            "enum": [
-              255,
-              65535
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
             ],
             "title": "Storage Maximum"
+          },
+          "saturation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaturationRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Pixels"
           },
           "background": {
             "$ref": "#/components/schemas/AutomaticBackgroundProvenance"
@@ -8076,9 +8220,15 @@
           "acquisition_saturation_value": {
             "anyOf": [
               {
-                "type": "integer",
-                "maximum": 65535.0,
-                "minimum": 1.0
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "gt": 0
               },
               {
                 "type": "null"
@@ -9060,6 +9210,7 @@
               "units_not_compared",
               "units_without_value",
               "images_without_unit",
+              "threshold_types_differ",
               "storage_differs",
               "settings_differ",
               "settings_differ_in_units",
@@ -9115,7 +9266,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``storage_differs``, ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false)."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false)."
       },
       "ComparisonRecord": {
         "properties": {
@@ -14829,7 +14980,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 16777216.0,
                 "minimum": 1.0
               },
               {
@@ -15221,9 +15371,7 @@
           "threshold": {
             "anyOf": [
               {
-                "type": "number",
-                "maximum": 65535.0,
-                "minimum": 0.0
+                "type": "number"
               },
               {
                 "type": "null"
@@ -15249,7 +15397,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 16777216.0,
                 "minimum": 1.0
               },
               {
@@ -15338,7 +15485,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 16777216.0,
                 "minimum": 1.0
               },
               {
@@ -15425,7 +15571,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 16777216.0,
                 "minimum": 1.0
               },
               {
@@ -15513,7 +15658,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 16777216.0,
                 "minimum": 1.0
               },
               {
@@ -15937,6 +16081,19 @@
             ],
             "title": "Storage Limit Fraction"
           },
+          "storage_limit_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[a-z0-9_]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Limit Missing Reason"
+          },
           "acquisition_saturation_fraction": {
             "anyOf": [
               {
@@ -16334,9 +16491,15 @@
           "acquisition_saturation_value": {
             "anyOf": [
               {
-                "type": "integer",
-                "maximum": 65535.0,
-                "minimum": 1.0
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "gt": 0
               },
               {
                 "type": "null"
@@ -16388,6 +16551,7 @@
                   "no_variation",
                   "settings_differ",
                   "storage_differs",
+                  "threshold_types_differ",
                   "pixel_sizes_differ"
                 ]
               },
@@ -16643,7 +16807,16 @@
             "type": "string",
             "enum": [
               "uint8",
-              "uint16"
+              "uint16",
+              "int8",
+              "int16",
+              "int32",
+              "uint32",
+              "int64",
+              "uint64",
+              "float16",
+              "float32",
+              "float64"
             ],
             "title": "Dtype"
           },
@@ -16832,6 +17005,18 @@
               }
             ],
             "title": "Corrected Missing Reason"
+          },
+          "missing_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Pixels"
           }
         },
         "additionalProperties": false,
@@ -18870,7 +19055,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 6,
             "title": "Confirmed Channel Ids"
           },
           "exclusions": {
@@ -20249,7 +20433,6 @@
           "shape": {
             "items": {
               "type": "integer",
-              "maximum": 4096.0,
               "minimum": 1.0
             },
             "type": "array",
@@ -20443,7 +20626,6 @@
           "shape": {
             "items": {
               "type": "integer",
-              "maximum": 4096.0,
               "minimum": 1.0
             },
             "type": "array",
@@ -20469,7 +20651,6 @@
               ]
             },
             "type": "array",
-            "maxItems": 4,
             "minItems": 1,
             "title": "Channels"
           },
@@ -20566,6 +20747,21 @@
             },
             "type": "object",
             "title": "Outline Arrays"
+          },
+          "recorded_bits": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "integer",
+                "maximum": 64.0,
+                "minimum": 1.0
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Recorded Bits"
           },
           "reading": {
             "anyOf": [
@@ -20752,32 +20948,117 @@
             "title": "Area Missing Reason"
           },
           "mean": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean"
           },
           "median": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Median"
           },
           "integrated": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Integrated"
           },
           "mean_corrected": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean Corrected"
           },
           "median_corrected": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Median Corrected"
           },
           "integrated_corrected": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Integrated Corrected"
           },
+          "intensity_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "no_pixel_with_a_number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intensity Missing Reason"
+          },
+          "missing_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Pixels"
+          },
           "storage_limit_fraction": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
+          },
+          "storage_limit_missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
             "anyOf": [
@@ -21056,20 +21337,36 @@
             "title": "Area Missing Reason"
           },
           "mean": {
-            "type": "number",
-            "maximum": 65535.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean"
           },
           "median": {
-            "type": "number",
-            "maximum": 65535.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Median"
           },
           "integrated": {
-            "type": "number",
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Integrated"
           },
           "mean_corrected": {
@@ -21085,17 +21382,40 @@
             "title": "Integrated Corrected"
           },
           "intensity_missing_reason": {
-            "type": "null",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "no_pixel_with_a_number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Intensity Missing Reason"
           },
           "storage_limit_fraction": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
           },
           "storage_limit_missing_reason": {
-            "type": "null",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
@@ -21126,6 +21446,18 @@
           "touches_border": {
             "type": "boolean",
             "title": "Touches Border"
+          },
+          "missing_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Pixels"
           },
           "correction_missing_reason": {
             "type": "string",
@@ -21232,20 +21564,36 @@
             "title": "Area Missing Reason"
           },
           "mean": {
-            "type": "number",
-            "maximum": 65535.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mean"
           },
           "median": {
-            "type": "number",
-            "maximum": 65535.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Median"
           },
           "integrated": {
-            "type": "number",
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Integrated"
           },
           "mean_corrected": {
@@ -21282,17 +21630,40 @@
             "title": "Integrated Corrected"
           },
           "intensity_missing_reason": {
-            "type": "null",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "no_pixel_with_a_number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Intensity Missing Reason"
           },
           "storage_limit_fraction": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Fraction"
           },
           "storage_limit_missing_reason": {
-            "type": "null",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "storage_limit_unknown"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Storage Limit Missing Reason"
           },
           "acquisition_saturation_fraction": {
@@ -21324,6 +21695,18 @@
             "type": "boolean",
             "title": "Touches Border"
           },
+          "missing_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Pixels"
+          },
           "correction_missing_reason": {
             "anyOf": [
               {
@@ -21332,6 +21715,10 @@
                   "automatic_background_insufficient_tiles",
                   "automatic_background_insufficient_coverage"
                 ]
+              },
+              {
+                "type": "string",
+                "const": "no_pixel_with_a_number"
               },
               {
                 "type": "null"
@@ -21503,12 +21890,10 @@
             "prefixItems": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               },
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               }
             ],
@@ -21543,7 +21928,6 @@
               "$ref": "#/components/schemas/ChannelProvenanceV2"
             },
             "type": "array",
-            "maxItems": 4,
             "minItems": 1,
             "title": "Channel Provenance"
           },
@@ -21611,12 +21995,10 @@
             "prefixItems": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               },
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               }
             ],
@@ -21651,7 +22033,6 @@
               "$ref": "#/components/schemas/ChannelProvenanceV3"
             },
             "type": "array",
-            "maxItems": 4,
             "minItems": 1,
             "title": "Channel Provenance"
           },
@@ -21719,12 +22100,10 @@
             "prefixItems": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               },
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               }
             ],
@@ -21759,7 +22138,6 @@
               "$ref": "#/components/schemas/ChannelProvenanceV4"
             },
             "type": "array",
-            "maxItems": 4,
             "minItems": 1,
             "title": "Channel Provenance"
           },
@@ -23293,7 +23671,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 2048.0,
                 "minimum": 64.0
               },
               {
@@ -23365,7 +23742,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 16777216.0,
                 "minimum": 1.0
               },
               {
@@ -23389,6 +23765,64 @@
         "type": "object",
         "title": "RuntimeSettingsDraft",
         "description": "Names deliberately match the workspace runtime; null keeps versioned detector defaults."
+      },
+      "SaturationRecord": {
+        "properties": {
+          "rule": {
+            "type": "string",
+            "const": "saturation/1.0.0",
+            "title": "Rule",
+            "default": "saturation/1.0.0"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "found_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "type",
+                  "recorded_bits",
+                  "values"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found By"
+          },
+          "of_added_planes": {
+            "type": "boolean",
+            "title": "Of Added Planes",
+            "default": false
+          },
+          "elsewhere_unknown": {
+            "type": "boolean",
+            "title": "Elsewhere Unknown",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "limit",
+          "found_by"
+        ],
+        "title": "SaturationRecord",
+        "description": "How it was found which pixels of a channel are saturated: those that ``storage_limit_fraction`` counts (saturation.py).\nA result names it only where they are not simply those at the end of the channel's type of 8 or 16 bits."
       },
       "SavedCellProcessing": {
         "properties": {
@@ -23896,7 +24330,6 @@
           },
           "detection_max_side_px": {
             "type": "integer",
-            "maximum": 2048.0,
             "minimum": 64.0,
             "title": "Detection Max Side Px"
           },
@@ -24099,9 +24532,7 @@
           "threshold": {
             "anyOf": [
               {
-                "type": "number",
-                "maximum": 65535.0,
-                "minimum": 0.0
+                "type": "number"
               },
               {
                 "type": "null"
@@ -24186,15 +24617,17 @@
           },
           "detection_scale": {
             "type": "string",
-            "const": "nuclear-size/1.2.0",
+            "enum": [
+              "nuclear-size/1.2.0",
+              "nuclear-size/1.3.0"
+            ],
             "title": "Detection Scale",
-            "default": "nuclear-size/1.2.0"
+            "default": "nuclear-size/1.3.0"
           },
           "nucleus_diameter_px": {
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 4096.0,
                 "minimum": 2.0
               },
               {
@@ -25995,7 +26428,7 @@
             "type": "number"
           },
           "normalization_span": {
-            "minimum": 1,
+            "exclusiveMinimum": 0,
             "title": "Normalization Span",
             "type": "number"
           },
@@ -26010,6 +26443,18 @@
           "constant_plane": {
             "title": "Constant Plane",
             "type": "boolean"
+          },
+          "pixels_per_picture_pixel": {
+            "anyOf": [
+              {
+                "minimum": 2,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pixels Per Picture Pixel"
           }
         },
         "required": [

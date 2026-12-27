@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from .import_words import methods_lines, summed
 from .nuclear_features import SHAPE_METRICS, is_feature, reads_no_stain
 from .nuclear_features import methods_lines as feature_methods_lines
+from .saturation import methods_lines as saturation_lines
 
 
 class StatisticalMethodsTemplate(BaseModel):
@@ -341,6 +342,7 @@ def readable_descriptive_methods(result, version="1.0.0"):
              "Missing values and empty fields were retained with reasons, not replaced with zero.",
              *_gating(result),
              *recorded_gate_lines(result["selection"]),
+             *saturation_lines(result["selection"]),
              "No new normalization, image processing or selection was performed by this descriptive protocol.",
              "Complete observation values, field summaries and selection records are in plot-data.csv, field-summary.csv, "
              "selection.csv and figure-data.json; missingness.csv is included when missing outcomes exist. "
@@ -383,6 +385,7 @@ def readable_comparison_methods(result, version="1.0.0"):
         lines.append("Independent groups were compared by two-sided Welch t-tests without an equal-variance assumption. "
                      "Effects are differences between independent-unit means in the declared A minus B direction. "
                      "Difference 95% CIs use the Welch standard error and Welch–Satterthwaite degrees of freedom.")
+    lines.extend(saturation_lines(result["selection"]))
     lines.append("Displayed group-mean 95% CIs use the standard error across independent units and Student t with n−1 degrees of freedom. "
                  "Group-mean and contrast intervals are pointwise, not simultaneous or multiplicity-adjusted.")
     lines.append(f"Holm correction covered the complete declared family {family['family_id']}: "

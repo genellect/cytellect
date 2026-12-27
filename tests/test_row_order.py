@@ -250,6 +250,7 @@ ANY_ORDER = {
     "imports.py delete_import": ["whether there is one", "whether there is one"],
     "imports.py _without_pixels": ["a set", "a set"],
     "imports.py without_rows": ["a set"],
+    "leftovers.py forget_stopped_runs": ["folders, each cleaned by itself", "a set"],
     "outcomes.py _missing": ["each is written by itself"],
     "region_cohorts.py assemble": ["a set"],
     "replacement.py _results": ["a set"],

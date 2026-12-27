@@ -199,7 +199,7 @@ class Settings:
     demo: bool = False
     fiji_executable: str = ""
     retention_seconds: int = 86400
-    job_timeout_seconds: int = 3600
+    job_timeout_seconds: int = 3600  # in which no step of a job was finished: how long it takes in all is not limited
     # The most one workspace takes, in bytes of uploaded files. None: as much as the disk holds (capacity.py).
     max_upload_bytes: int | None = None
     worker_memory_mb: int = 4096
@@ -256,7 +256,7 @@ class Settings:
         if (self.runtime == "local" and self.workspace_retention_mode == "manual"
                 and urlsplit(self.app_origin).hostname not in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("workspace_retention_manual_requires_loopback")
-        if self.nuclear_scale not in {None, "nuclear-size/1.1.0", "nuclear-size/1.2.0"}:
+        if self.nuclear_scale not in {None, "nuclear-size/1.1.0", "nuclear-size/1.2.0", "nuclear-size/1.3.0"}:
             raise ValueError("nuclear_scale_protocol_invalid")
 
     @property

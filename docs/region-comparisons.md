@@ -135,10 +135,10 @@ must be considered; see [Waters, 2009](https://rupress.org/jcb/article/185/7/113
 
 - Intensities require actual acquisition dates/batches, using recorded metadata or
   an explicit batch mapping. Unknown dates remain unknown; none are manufactured.
-  Different selected storage dtypes are rejected. Measured storage-limit or
-  confirmed acquisition-limit saturation in a selected region is rejected. An
-  unknown acquisition saturation limit remains unknown and must be considered in
-  the researcher review.
+  Different selected storage dtypes are rejected. Regions with saturated pixels are
+  compared: their number and share in every condition, and those of which it is
+  unknown, stand in the result, in its warnings and in the Methods
+  ([rule](methods.md#saturated-pixels-saturation100)).
 - Compared conditions with no shared acquisition batch are rejected as confounded.
   Partial imbalance is flagged and not adjusted. Paired outcomes require matching
   batch sets within each pair. Shared batches do not prove absence of confounding

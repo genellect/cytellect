@@ -24,15 +24,17 @@ from __future__ import annotations
 
 import math
 from numbers import Real
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 import numpy as np
 
+from .field_bands import band_rows, label_areas, let_go
+
 PROTOCOL: Literal["region-partition/1.0.0"] = "region-partition/1.0.0"
 
-RegionMissingReason = Literal["empty_target", "empty_reference", "background_not_confirmed"]
+RegionMissingReason = Literal["empty_target", "empty_reference", "background_not_confirmed", "no_pixel_with_a_number"]
 PartitionMissingReason = Literal[
-    "empty_target", "empty_reference", "background_not_confirmed",
+    "empty_target", "empty_reference", "background_not_confirmed", "no_pixel_with_a_number",
     "nonpositive_target_mean", "nonpositive_reference_mean", "ratio_out_of_range",
 ]
 
@@ -45,6 +47,7 @@ class RegionPartitionValues(TypedDict):
     corrected_integrated: float | None
     raw_missing_reason: RegionMissingReason | None
     corrected_missing_reason: RegionMissingReason | None
+    missing_pixels: NotRequired[int]  # pixels without a number, left out of every value; only where there are any
 
 
 class PartitionValues(TypedDict):
@@ -77,26 +80,33 @@ def _validate_labels(labels: np.ndarray, name: str, *, membership: bool = False)
         raise ValueError(f"region_partition_invalid_{name}")
 
 
-def _region_values(area: int, integrated: float, background: float | None,
+def _region_values(area: int, measured: int, integrated: float, background: float | None,
                    empty_reason: Literal["empty_target", "empty_reference"]) -> RegionPartitionValues:
-    if not area:
-        return {
-            "area_px": None, "raw_mean": None, "raw_integrated": None,
+    if not measured:
+        reason: RegionMissingReason = "no_pixel_with_a_number" if area else empty_reason
+        missing: RegionPartitionValues = {
+            "area_px": area or None, "raw_mean": None, "raw_integrated": None,
             "corrected_mean": None, "corrected_integrated": None,
-            "raw_missing_reason": empty_reason, "corrected_missing_reason": empty_reason,
+            "raw_missing_reason": reason, "corrected_missing_reason": reason,
         }
-    mean = integrated / area
+        if area:
+            missing["missing_pixels"] = area
+        return missing
+    mean = integrated / measured
     corrected_mean = mean - background if background is not None else None
-    corrected_integrated = integrated - area * background if background is not None else None
+    corrected_integrated = integrated - measured * background if background is not None else None
     if any(value is not None and not math.isfinite(value)
            for value in (integrated, mean, corrected_mean, corrected_integrated)):
         raise ValueError("region_partition_nonfinite_result")
-    return {
+    values: RegionPartitionValues = {
         "area_px": area, "raw_mean": mean, "raw_integrated": integrated,
         "corrected_mean": corrected_mean, "corrected_integrated": corrected_integrated,
         "raw_missing_reason": None,
         "corrected_missing_reason": "background_not_confirmed" if background is None else None,
     }
+    if measured < area:
+        values["missing_pixels"] = area - measured
+    return values
 
 
 def _partition_values(target: RegionPartitionValues, reference: RegionPartitionValues,
@@ -106,6 +116,8 @@ def _partition_values(target: RegionPartitionValues, reference: RegionPartitionV
         reasons.append("empty_target")
     if reference["area_px"] is None:
         reasons.append("empty_reference")
+    if "no_pixel_with_a_number" in (target["raw_missing_reason"], reference["raw_missing_reason"]):
+        reasons.append("no_pixel_with_a_number")
     if corrected and background is None:
         reasons.append("background_not_confirmed")
     target_mean = target["corrected_mean"] if corrected else target["raw_mean"]
@@ -131,14 +143,15 @@ def region_partition(nuclei: np.ndarray, target: np.ndarray, reference: np.ndarr
     ``nuclei`` is a nonempty 2D unsigned integer label array. ``target`` and
     ``reference`` are same-shape bool memberships or unsigned label arrays, with
     nonzero values denoting included pixels. Integer labels must fit uint32.
-    ``image`` is one same-shape, finite, real numeric original intensity plane;
-    arithmetic uses float64. Every input pixel must be finite, including pixels
-    outside the memberships. A finite real scalar ``background`` means the caller
+    ``image`` is one same-shape, real numeric original intensity plane;
+    arithmetic uses float64. A pixel that is not finite is left out of the values
+    and counted (``missing_pixels``). A finite real scalar ``background`` means the caller
     has confirmed it for this measurement channel; None leaves corrected values
     missing. Bool/complex/object intensities and bool backgrounds are rejected.
 
     Per region, mean = sum(original pixels) / pixel count; corrected mean = mean
-    - background and corrected integrated = sum - count * background. Signed
+    - background and corrected integrated = sum - count * background, the count
+    being that of the pixels with a number. Signed
     corrected values are preserved. Each value basis has K = target mean /
     reference mean and log2(K) only when both means are positive. Missing reasons
     identify both sides independently; corrected output never falls back to raw.
@@ -153,8 +166,6 @@ def region_partition(nuclei: np.ndarray, target: np.ndarray, reference: np.ndarr
         raise ValueError("region_partition_shape_mismatch")
     if image.dtype.kind not in "uif":
         raise ValueError("region_partition_invalid_image")
-    if not np.isfinite(image).all():
-        raise ValueError("region_partition_nonfinite_image")
     if background is not None:
         if isinstance(background, (bool, np.bool_)) or not isinstance(background, Real):
             raise ValueError("region_partition_invalid_background")
@@ -165,40 +176,36 @@ def region_partition(nuclei: np.ndarray, target: np.ndarray, reference: np.ndarr
         if not math.isfinite(background):
             raise ValueError("region_partition_invalid_background")
 
-    nuclear_members = nuclei > 0
-    target_members = target > 0
-    reference_members = reference > 0
-    if (target_members & ~nuclear_members).any():
-        raise ValueError("region_partition_target_outside_nuclei")
-    if (reference_members & ~nuclear_members).any():
-        raise ValueError("region_partition_reference_outside_nuclei")
-    if (target_members & reference_members).any():
-        raise ValueError("region_partition_overlap")
-
-    with np.errstate(over="ignore", invalid="ignore"):
-        pixels = image.astype(np.float64)
-    if not np.isfinite(pixels).all():
-        raise ValueError("region_partition_nonfinite_result")
-    parents, inverse, nuclear_areas = np.unique(
-        nuclei[nuclear_members], return_inverse=True, return_counts=True,
-    )
-    # Compact indices avoid an allocation proportional to a sparse maximum label.
-    nuclear_pixels = pixels[nuclear_members]
-    areas = []
-    sums = []
-    for membership in (target_members, reference_members):
-        selected = membership[nuclear_members]
-        indices = inverse[selected]
-        areas.append(np.bincount(indices, minlength=len(parents)))
-        sums.append(np.bincount(indices, weights=nuclear_pixels[selected], minlength=len(parents)))
+    nuclear_areas = label_areas(nuclei)
+    parents = np.array(list(nuclear_areas), dtype=nuclei.dtype)  # compact places, whatever the largest label is
+    areas, measured = (np.zeros((2, len(parents)), np.int64) for _ in range(2))
+    sums = np.zeros((2, len(parents)))
+    for band in band_rows(nuclei.shape):
+        nuclear_members = nuclei[band] > 0
+        target_members, reference_members = target[band] > 0, reference[band] > 0
+        if (target_members & ~nuclear_members).any():
+            raise ValueError("region_partition_target_outside_nuclei")
+        if (reference_members & ~nuclear_members).any():
+            raise ValueError("region_partition_reference_outside_nuclei")
+        if (target_members & reference_members).any():
+            raise ValueError("region_partition_overlap")
+        for side, membership in enumerate((target_members, reference_members)):
+            places = np.searchsorted(parents, nuclei[band][membership])
+            with np.errstate(over="ignore", invalid="ignore"):
+                pixels = np.asarray(image[band][membership]).astype(np.float64)
+            held = np.isfinite(pixels)
+            areas[side] += np.bincount(places, minlength=len(parents))
+            measured[side] += np.bincount(places[held], minlength=len(parents))
+            sums[side] += np.bincount(places[held], weights=pixels[held], minlength=len(parents))
+        let_go(nuclei, target, reference, image)
     rows: list[RegionPartitionRow] = []
     for index, parent in enumerate(parents):
-        target_values = _region_values(int(areas[0][index]), float(sums[0][index]), background, "empty_target")
+        target_values = _region_values(int(areas[0, index]), int(measured[0, index]), float(sums[0, index]), background, "empty_target")
         reference_values = _region_values(
-            int(areas[1][index]), float(sums[1][index]), background, "empty_reference",
+            int(areas[1, index]), int(measured[1, index]), float(sums[1, index]), background, "empty_reference",
         )
         rows.append({
-            "nucleus_id": int(parent), "nucleus_area_px": int(nuclear_areas[index]),
+            "nucleus_id": int(parent), "nucleus_area_px": nuclear_areas[int(parent)],
             "target": target_values, "reference": reference_values,
             "raw": _partition_values(target_values, reference_values, corrected=False, background=background),
             "corrected": _partition_values(target_values, reference_values, corrected=True, background=background),
