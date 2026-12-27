@@ -535,6 +535,15 @@ of what was found:
 - An object stands above its surroundings by `c`, the difference of the means, and has `A` pixels. It stands out when
   `c × √A` is at least 10 times the noise of a pixel: the root of the squares of the noise (Immerkaer 1996, times √(π/2)) and of one step
   of its numbers, the smallest difference between two values that occur.
+- The step counts in full where neighbours were rounded together: there a mean over many pixels is no better than one of them. Where every
+  pixel varies by itself it does not count, because the rounding averages out and the spread `s` of the pixels beside the objects around their
+  neighbours (9 × 9 px) holds all that they are uncertain by. That is so when neighbours correlate by less than 0.1 in both directions and
+  the pixels are either single photons (variance and mean of the counts, above the darkest pixel and in steps, within 1.25 times of each
+  other) or have a noise of at least 0.35 steps. A detection that the first rule calls noise is then judged again: single photons stand
+  out when `2 × (√(N + 3/8) − √(B + 3/8))` is at least 5.5, with the `N` counts of the object and the `B` that its surroundings give for its
+  size ([Anscombe 1948](https://doi.org/10.1093/biomet/35.3-4.246)); others when `c × √A` is at least `8 × s`.
+- In an image that was enlarged by repeating its pixels, the pixel is the one that was repeated.
+- A detection of noise explains nothing, but its size stays among those by which the other detections are compared.
 - Where the blocks of a JPEG show (neighbours differ more than 1.5 times as much across lines 8 px apart as elsewhere, in both
   directions), it also has to be at least 3 × 8 times the usual difference across these lines.
 

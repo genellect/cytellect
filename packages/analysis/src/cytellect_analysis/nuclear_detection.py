@@ -251,6 +251,7 @@ class _Look:
     judged: np.ndarray  # the labels without outsized objects
     outsized: int  # how many those are
     noise: int  # how many objects were found that are no more than the noise of the image: then none of them counts
+    seen: float  # the typical diameter of what was found, also where it is noise
     opened: dict[float, float] = field(default_factory=dict)
 
     def left_open(self, sigma: float) -> float:
@@ -278,13 +279,13 @@ def _shares(looks: list[_Look]) -> list[float]:
     may not follow a glow. So every detection is judged against the backgrounds that go with the nuclei of each. It has to
     hold against all of them: the root mean square of what is left open counts, in which one good value does not hide a bad
     one, as it would for an embryo, which against the background of its nuclei explains nothing. A background as smooth as
-    the field is wide, or smoother, hardly shows itself in the field: it counts in proportion.
+    the field is wide, or smoother, hardly shows itself in the field: it counts in proportion. A detection of noise explains
+    nothing, but its terms stay: that one copy showed noise says nothing for another one.
     """
-    looks_with = [look for look in looks if look.nuclei]
-    if not looks_with:
+    if not any(look.nuclei for look in looks):
         return [0.0] * len(looks)
-    structure = looks_with[0].structure
-    terms = [structure.smoothness(look.diameter) for look in looks_with]
+    structure = looks[0].structure
+    terms = [structure.smoothness(look.seen) for look in looks if look.nuclei or look.noise]
     weights = [min(1.0, max(structure.grid.shape) / (BACKGROUND_SHOWN * sigma)) for sigma in terms]
 
     def share(look: _Look) -> float:
@@ -383,10 +384,10 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
         diameter, nuclei = _typical_diameter(judged)
         if outsized:  # clumps of any size may lie between: their area does not tell the size of the nuclei
             diameter = usual
-        noise = 0
+        noise, seen = 0, diameter
         if protocol != PROTOCOL_1_2 and nuclei and is_noise(image, judged, grain()):
             judged, noise, nuclei, outsized, diameter = np.zeros_like(judged), nuclei + outsized, 0, 0, 0.0
-        looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure, judged, outsized, noise))
+        looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure, judged, outsized, noise, seen))
         return True
 
     def in_pieces(found: _Look) -> bool:
@@ -521,7 +522,7 @@ def detect_sized_field(image: np.ndarray, detect: Callable[[np.ndarray, int | No
     areas, noise = np.sort(np.fromiter(label_areas(labels).values(), np.int64)), 0
     if protocol != PROTOCOL_1_2 and areas.size:
         window = next(iter(windows_with_structure(image)))
-        if is_noise(image, labels, noise_of(np.array(image[window]))):
+        if is_noise(image, labels, noise_of(np.array(image[window])), window):
             labels, areas, noise = np.zeros(labels.shape, labels.dtype), areas[:0], int(areas.size)
         let_go(image, labels)
     typical = (2.0 * math.sqrt(float(areas[np.searchsorted(np.cumsum(areas), areas.sum() / 2.0)]) / math.pi)
