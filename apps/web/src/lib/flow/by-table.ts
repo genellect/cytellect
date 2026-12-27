@@ -23,9 +23,13 @@ export interface Divided {
   unit: {from: Source; as: "animal" | "run"} | null;
   /** What parts the animals or runs of one number: the researcher said that they are others. */
   apart: readonly Source[];
+  /** What is told first of the differences that were put together, where somebody who read the table said so (table-answer.ts). */
+  first: readonly Source[];
 }
 const known = new WeakMap<Experiment, Divided>();
 export const dividedBy = (experiment: Experiment): Divided | null => known.get(experiment) ?? null;
+/** `to` is what the same table made, with something that follows from it. */
+export const madeBySame = (from: Experiment, to: Experiment): Experiment => {const own = known.get(from);if (own) known.set(to, own);return to;};
 
 /** What stood apart before a table came: the groups, the levels of a further difference, and whatever else differs among the names. Places
  * (wells, slides, fields) are none of it: the reader of the names has known them as such. `read`: the groups and levels that the names gave. */
@@ -66,7 +70,7 @@ const NONE: ImagePlace = {group_id: null, level_id: null, unit_id: null};
  * their groups where it has groups, their runs where it has runs. A further difference that the table does not have divides no more, so
  * that no image of the table stands without a place; it is told (`saidOf`). `also`: which of the differences told before divide as well.
  */
-export function divided(before: Experiment, table: Table, {uses = table.uses, told = knownBefore(before).told, read = new Set(), apart = [], ...given}: Partial<Pick<Divided, "uses" | "told" | "read" | "also" | "unit" | "apart">> = {}): Experiment {
+export function divided(before: Experiment, table: Table, {uses = table.uses, told = knownBefore(before).told, read = new Set(), apart = [], first = [], ...given}: Partial<Pick<Divided, "uses" | "told" | "read" | "also" | "unit" | "apart" | "first">> = {}): Experiment {
   const division = divide(table, uses, told[0].of), {units: counted, places} = division, grouped = division.groups.length > 0, leveled = division.levels.length > 0, groups = naming(before.groups, read), levels = naming(before.second?.levels ?? [], read), units = naming(before.units ?? [], new Set());
   const groupIds = fitted(division.groups).map(groups.find), levelIds = fitted(division.levels).map(levels.find), unitIds = new Map<string, string>(), fields: Record<string, ImagePlace> = {};
   // Animals are numbered anew in every group: one of the same name is another one.
@@ -122,7 +126,7 @@ export function divided(before: Experiment, table: Table, {uses = table.uses, to
   }
   const next = tidy({...before, version: EMPTY.version, unit: counted?.kind ?? unit_?.as ?? before.unit, groups: groups.labels, units: units.labels, fields, second: levels.labels.length > 1 ? {label: before.second?.label ?? null, levels: levels.labels} : null});
   const settled = settle(tidy({...before, groups: before.groups.filter(({id}) => next.groups.some(own => own.id === id))}), next);
-  known.set(settled, {table, uses, division, before, told, read, also, called, unit: unit_, apart});
+  known.set(settled, {table, uses, division, before, told, read, also, called, unit: unit_, apart, first});
   return settled;
 }
 /** Whether the names are those of a plate. */
@@ -142,8 +146,13 @@ function valuesOf(from: Source, table: Table, uses: readonly Use[], told: Before
   const own = everyOf(table, uses, told, images, cells, units).find(one => sameSource(one.from, from));
   return own ? {of: own.of, texts: new Map([...own.texts].map(([id, text]) => [id, needsHeader(text) && own.header ? withHeader(text, own.header) : text]))} : {of: images.map(() => -1), texts: new Map()};
 }
+/** What a place says of the images of the table while nothing is divided yet; -1 where its rows contradict each other. */
+export function sayingOf(from: Source, {table, told}: Pick<Divided, "table" | "told">, images: readonly string[]): readonly number[] {
+  const uses = table.columns.map((): Use => "none");
+  return valuesOf(from, table, uses, told, images, images.map(() => 1), images.map(() => null)).of;
+}
 /** A column as it stands, and no place among the words of its cells or of the names. */
-const isWhole = (from: Source): from is {column: number} => "column" in from && from.part === undefined;
+export const isWhole = (from: Source): from is {column: number} => "column" in from && from.part === undefined;
 /** As many values as say which place of the names is meant. */
 const FEW = 3;
 /** How many groups the names may make by themselves; more are put to the researcher. */
@@ -184,7 +193,7 @@ function isBornAnew(values: readonly number[], texts: ReadonlyMap<number, string
 /** The same with other uses of the columns, or with another reading of the table: from the places before the table came, with everything
  * else as it is now. */
 export function dividedAnew(now: Experiment, {before: {groups, control_group_id, second, unit: kind, units, fields, contrasts}, told, read, ...own}: Divided, {table = own.table, uses = table === own.table ? own.uses : table.uses, also = own.also, unit = own.unit, apart = table === own.table ? own.apart : []}: Partial<Pick<Divided, "table" | "uses" | "also" | "unit" | "apart">>): Experiment {
-  return divided({...now, groups, control_group_id, second, unit: kind, units, fields, contrasts}, table, {uses, told, read, also, unit, apart});
+  return divided({...now, groups, control_group_id, second, unit: kind, units, fields, contrasts}, table, {uses, told, read, also, unit, apart, first: own.first});
 }
 
 /** What a column is called where it is spoken of. */
@@ -232,7 +241,8 @@ export function saidOf(experiment: Experiment, made: Divided, images: readonly s
   const said = columnsOf(table), all = everyOf(table, uses, told, images, cells, units).filter(({from}) => !also.some(own => sameSource(own, from)) && !(made.unit && sameSource(made.unit.from, from)));
   /** The difference as what n counts, instead of what counted it before. */
   const counting = (from: Source, as: "animal" | "run") => () => dividedAnew(experiment, made, isWhole(from) ? {uses: withUse(made, from.column, as), unit: null} : {uses: uses.map((use, column) => use === "animal" || use === "run" ? table.columns[column].key ? "image" : "none" : use), unit: {from, as}});
-  const mixed = mixedIn(images, cells, units, all).map(own => {
+  const placed_ = (from: Source) => {const place = made.first.findIndex(own => sameSource(own, from));return place < 0 ? made.first.length : place;};
+  const mixed = mixedIn(images, cells, units, all).sort((a, b) => placed_(a.from) - placed_(b.from)).map(own => {
     const parts = (ids: readonly (string | null | undefined)[]) => new Set(joint(images.length, numbered(ids), images.map(id => own.of.get(id) ?? 0)).filter((_, image) => cells[image] > 0)).size, {from} = own, meaning = "column" in from ? table.columns[from.column].meaning : null;
     const fits = grouped ? parts(images.map(id => fields?.[id]?.level_id)) <= LEVELS : parts(images.map(() => null)) <= GROUPS, as = meaning === "animal" || meaning === "sample" || [...own.labels.values()].every(isLiving) ? "animal" as const : "run" as const;
     return {...own, take: fits ? () => dividedAnew(experiment, made, isWhole(from) ? {uses: withUse(made, from.column, grouped ? "second" : "group")} : {also: [...also, from]}) : null, count: {as, take: counting(from, as)}};

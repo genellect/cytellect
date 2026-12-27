@@ -1279,7 +1279,6 @@
           "maximum_area_px": {
             "anyOf": [
               {
-                "maximum": 16777216,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -1611,7 +1610,6 @@
           "maximum_area_px": {
             "anyOf": [
               {
-                "maximum": 16777216,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -1650,8 +1648,6 @@
           "threshold": {
             "anyOf": [
               {
-                "maximum": 65535,
-                "minimum": 0,
                 "type": "number"
               },
               {
@@ -1700,7 +1696,6 @@
           "maximum_area_px": {
             "anyOf": [
               {
-                "maximum": 16777216,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -1792,7 +1787,6 @@
           "maximum_area_px": {
             "anyOf": [
               {
-                "maximum": 16777216,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -2085,8 +2079,6 @@
           "threshold": {
             "anyOf": [
               {
-                "maximum": 65535,
-                "minimum": 0,
                 "type": "number"
               },
               {
@@ -10224,6 +10216,556 @@
       "reference_ids",
       "rationale",
       "processing"
+    ],
+    "type": "object"
+  },
+  "table_answer_schema": {
+    "$defs": {
+      "TableReadingUnit": {
+        "additionalProperties": false,
+        "description": "What n counts. `not_in_table` and `unknown` both leave n open; they are kept apart.",
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "pattern": "^(?:-|c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "enum": [
+                  "animal",
+                  "run"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          },
+          "renewed_in": {
+            "items": {
+              "pattern": "^(?:-|c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+              "type": "string"
+            },
+            "maxItems": 440,
+            "title": "Renewed In",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "given",
+              "not_in_table",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "counts",
+          "by",
+          "renewed_in"
+        ],
+        "title": "TableReadingUnit",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "condition": {
+        "items": {
+          "pattern": "^(?:-|c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+          "type": "string"
+        },
+        "maxItems": 440,
+        "title": "Condition",
+        "type": "array"
+      },
+      "image_by": {
+        "items": {
+          "pattern": "^(?:-|c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+          "type": "string"
+        },
+        "maxItems": 440,
+        "title": "Image By",
+        "type": "array"
+      },
+      "nothing": {
+        "items": {
+          "pattern": "^(?:-|(?:c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})v[0-9]{1,6})$",
+          "type": "string"
+        },
+        "maxItems": 2000,
+        "title": "Nothing",
+        "type": "array"
+      },
+      "others": {
+        "items": {
+          "pattern": "^(?:-|c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+          "type": "string"
+        },
+        "maxItems": 440,
+        "title": "Others",
+        "type": "array"
+      },
+      "second": {
+        "items": {
+          "pattern": "^(?:-|c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+          "type": "string"
+        },
+        "maxItems": 440,
+        "title": "Second",
+        "type": "array"
+      },
+      "unit": {
+        "$ref": "#/$defs/TableReadingUnit"
+      }
+    },
+    "required": [
+      "image_by",
+      "condition",
+      "second",
+      "unit",
+      "others",
+      "nothing"
+    ],
+    "title": "TableReadingAnswer",
+    "type": "object"
+  },
+  "table_context_schema": {
+    "$defs": {
+      "TableReadingColumn": {
+        "additionalProperties": false,
+        "properties": {
+          "distinct": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Distinct",
+            "type": "integer"
+          },
+          "empty": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Empty",
+            "type": "integer"
+          },
+          "finds": {
+            "title": "Finds",
+            "type": "boolean"
+          },
+          "header": {
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Header",
+            "type": "string"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "kind": {
+            "enum": [
+              "values",
+              "image",
+              "hidden",
+              "measured"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "several": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Several",
+            "type": "integer"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shape"
+          },
+          "token": {
+            "pattern": "^(?:c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+            "title": "Token",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/$defs/TableReadingValue"
+            },
+            "maxItems": 40,
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "token",
+          "header",
+          "kind",
+          "finds",
+          "distinct",
+          "empty",
+          "several",
+          "values",
+          "low",
+          "high",
+          "shape"
+        ],
+        "title": "TableReadingColumn",
+        "type": "object"
+      },
+      "TableReadingEarlier": {
+        "additionalProperties": false,
+        "properties": {
+          "header": {
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Header",
+            "type": "string"
+          },
+          "use": {
+            "enum": [
+              "image",
+              "group",
+              "second",
+              "run",
+              "animal",
+              "none"
+            ],
+            "title": "Use",
+            "type": "string"
+          }
+        },
+        "required": [
+          "header",
+          "use"
+        ],
+        "title": "TableReadingEarlier",
+        "type": "object"
+      },
+      "TableReadingPair": {
+        "additionalProperties": false,
+        "description": "An image and its row.",
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "row": {
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Row",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "pattern": "^(?:c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})v[0-9]{1,6}$",
+              "type": "string"
+            },
+            "maxItems": 440,
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "row",
+          "values"
+        ],
+        "title": "TableReadingPair",
+        "type": "object"
+      },
+      "TableReadingPlace": {
+        "additionalProperties": false,
+        "description": "One place in the names of the images and folders, or among the words in the cells of a column.",
+        "properties": {
+          "before": {
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Before",
+            "type": "string"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "pattern": "^(?:c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "distinct": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Distinct",
+            "type": "integer"
+          },
+          "empty": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Empty",
+            "type": "integer"
+          },
+          "token": {
+            "pattern": "^(?:c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})$",
+            "title": "Token",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/$defs/TableReadingValue"
+            },
+            "maxItems": 40,
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "token",
+          "column",
+          "before",
+          "distinct",
+          "empty",
+          "values"
+        ],
+        "title": "TableReadingPlace",
+        "type": "object"
+      },
+      "TableReadingValue": {
+        "additionalProperties": false,
+        "properties": {
+          "images": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Images",
+            "type": "integer"
+          },
+          "text": {
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Text",
+            "type": "string"
+          },
+          "token": {
+            "pattern": "^(?:c[0-9]{1,3}(?:p[0-9]{1,3})?|n[0-9]{1,3})v[0-9]{1,6}$",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "text",
+          "images"
+        ],
+        "title": "TableReadingValue",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "around": {
+        "maxLength": 2000,
+        "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+        "title": "Around",
+        "type": "string"
+      },
+      "columns": {
+        "items": {
+          "$ref": "#/$defs/TableReadingColumn"
+        },
+        "maxItems": 400,
+        "minItems": 1,
+        "title": "Columns",
+        "type": "array"
+      },
+      "earlier": {
+        "items": {
+          "$ref": "#/$defs/TableReadingEarlier"
+        },
+        "maxItems": 40,
+        "title": "Earlier",
+        "type": "array"
+      },
+      "images": {
+        "maximum": 1000000,
+        "minimum": 0,
+        "title": "Images",
+        "type": "integer"
+      },
+      "left_out": {
+        "maximum": 1000000,
+        "minimum": 0,
+        "title": "Left Out",
+        "type": "integer"
+      },
+      "pairs": {
+        "items": {
+          "$ref": "#/$defs/TableReadingPair"
+        },
+        "maxItems": 20,
+        "title": "Pairs",
+        "type": "array"
+      },
+      "places": {
+        "items": {
+          "$ref": "#/$defs/TableReadingPlace"
+        },
+        "maxItems": 40,
+        "title": "Places",
+        "type": "array"
+      },
+      "protocol": {
+        "const": "table-reading/1.0.0",
+        "title": "Protocol",
+        "type": "string"
+      }
+    },
+    "required": [
+      "protocol",
+      "images",
+      "around",
+      "columns",
+      "places",
+      "pairs",
+      "earlier",
+      "left_out"
+    ],
+    "title": "TableReadingContext",
+    "type": "object"
+  },
+  "table_draft_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "condition": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "image_by": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "nothing": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "others": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "second": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "unit": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "enum": [
+                  "animal",
+                  "run"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "renewed_in": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "given",
+              "not_in_table",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "counts",
+          "by",
+          "renewed_in"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "image_by",
+      "condition",
+      "second",
+      "unit",
+      "others",
+      "nothing"
     ],
     "type": "object"
   }

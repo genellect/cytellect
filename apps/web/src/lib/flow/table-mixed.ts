@@ -103,7 +103,8 @@ const areWords = (values: readonly string[]) => areConditions(values) || values.
 /** Sentences and long names in the cells (`fig 3d WT VCAM1/CD31`, `P27_LN`) say several things: each place among their words is one. */
 function partsOf({from, of, texts, header}: Omit<Known, "silent" | "rank" | "from"> & {from: {column: number}}): Array<Omit<Known, "rank">> {
   if ([...texts.values()].filter(text => (text.match(/\p{L}{2,}/gu) ?? []).length > 1 || /\p{L}{2,}/u.test(text) && /\d/.test(text)).length < 0.5 * texts.size) return [];
-  return placesOf([...texts].map(([id, text]) => ({id: `${id}`, paths: [text.replace(/[\\/]+/g, " ")]}))).flatMap(({kind, before, of: places}, part): Array<Omit<Known, "rank">> => {
+  // Whatever row came first, the same words are taken apart in the same way.
+  return placesOf([...texts].sort((a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0).map(([id, text]) => ({id: `${id}`, paths: [text.replace(/[\\/]+/g, " ")]}))).flatMap(({kind, before, of: places}, part): Array<Omit<Known, "rank">> => {
     const values = numbered([...places.values()]), names = [...places.values()], ids = new Map([...places.keys()].map((id, at) => [Number(id), values[at]])), size = new Set(values).size;
     // What nearly every cell has for itself is its name; a number says something behind a word alone.
     return kind === "number" && !before || size > 0.5 * texts.size && size > ALL ? [] : [{from: {...from, part}, silent: kind === "animal" || kind === "run" ? kind : null, header: before || header, of: of.map(id => id > 0 ? ids.get(id) ?? 0 : id), texts: new Map(values.map((value, at) => [value, names[at]]))}];

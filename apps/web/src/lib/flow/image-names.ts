@@ -22,7 +22,9 @@ export function readNames(images: readonly NamedImage[]): NamesRead {
   const written = new Map(images.map(({id, paths}) => [id, JSON.stringify(paths)])), all = [...new Set(written.values())].sort(), names = all.join("\n");
   if (last?.names !== names) last = {names, reading: readExperiment(all.map(own => {const paths = JSON.parse(own) as string[];return {id: own, key: paths[0].replace(/\.[^./]+$/, ""), paths};}))};
   const {reading} = last, ofImages = <T,>(values: ReadonlyMap<string, T>) => new Map(images.flatMap(({id}) => {const value = values.get(written.get(id)!);return value ? [[id, value] as const] : [];}));
-  return {...reading, places: () => placesOf(images), fields: ofImages(reading.fields), unread: reading.unread.map(own => ({...own, of: ofImages(own.of)})), proposal: reading.proposal && {...reading.proposal, units: ofImages(reading.proposal.units)}};
+  // The same names are taken apart in the same way, in whatever order their images came.
+  const sorted = () => images.toSorted((a, b) => {const [one, other] = [written.get(a.id)!, written.get(b.id)!];return one < other ? -1 : one > other ? 1 : 0;});
+  return {...reading, places: () => placesOf(sorted()), fields: ofImages(reading.fields), unread: reading.unread.map(own => ({...own, of: ofImages(own.of)})), proposal: reading.proposal && {...reading.proposal, units: ofImages(reading.proposal.units)}};
 }
 
 export interface Offer {

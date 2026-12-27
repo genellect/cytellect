@@ -9563,6 +9563,136 @@ export interface components {
             mask_corrections?: components["schemas"]["MaskCorrectionSummary"] | null;
             stratum?: components["schemas"]["StratumRecord"] | null;
         };
+        /** TableReadingColumn */
+        TableReadingColumn: {
+            /** Token */
+            token: string;
+            /** Header */
+            header: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "values" | "image" | "hidden" | "measured";
+            /** Finds */
+            finds: boolean;
+            /** Distinct */
+            distinct: number;
+            /** Empty */
+            empty: number;
+            /** Several */
+            several: number;
+            /** Values */
+            values: components["schemas"]["TableReadingValue"][];
+            /** Low */
+            low: number | null;
+            /** High */
+            high: number | null;
+            /** Shape */
+            shape: string | null;
+        };
+        /** TableReadingEarlier */
+        TableReadingEarlier: {
+            /** Header */
+            header: string;
+            /**
+             * Use
+             * @enum {string}
+             */
+            use: "image" | "group" | "second" | "run" | "animal" | "none";
+        };
+        /**
+         * TableReadingPair
+         * @description An image and its row.
+         */
+        TableReadingPair: {
+            /** Name */
+            name: string;
+            /** Row */
+            row: string;
+            /** Values */
+            values: string[];
+        };
+        /**
+         * TableReadingPlace
+         * @description One place in the names of the images and folders, or among the words in the cells of a column.
+         */
+        TableReadingPlace: {
+            /** Token */
+            token: string;
+            /** Column */
+            column: string | null;
+            /** Before */
+            before: string;
+            /** Distinct */
+            distinct: number;
+            /** Empty */
+            empty: number;
+            /** Values */
+            values: components["schemas"]["TableReadingValue"][];
+        };
+        /** TableReadingValue */
+        TableReadingValue: {
+            /** Token */
+            token: string;
+            /** Text */
+            text: string;
+            /** Images */
+            images: number;
+        };
+        /** TableReadingContext */
+        TableReadingContext: {
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: "table-reading/1.0.0";
+            /** Images */
+            images: number;
+            /** Around */
+            around: string;
+            /** Columns */
+            columns: components["schemas"]["TableReadingColumn"][];
+            /** Places */
+            places: components["schemas"]["TableReadingPlace"][];
+            /** Pairs */
+            pairs: components["schemas"]["TableReadingPair"][];
+            /** Earlier */
+            earlier: components["schemas"]["TableReadingEarlier"][];
+            /** Left Out */
+            left_out: number;
+        };
+        /**
+         * TableReadingUnit
+         * @description What n counts. `not_in_table` and `unknown` both leave n open; they are kept apart.
+         */
+        TableReadingUnit: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "given" | "not_in_table" | "unknown";
+            /** Counts */
+            counts: ("animal" | "run") | null;
+            /** By */
+            by: string | null;
+            /** Renewed In */
+            renewed_in: string[];
+        };
+        /** TableReadingAnswer */
+        TableReadingAnswer: {
+            /** Image By */
+            image_by: string[];
+            /** Condition */
+            condition: string[];
+            /** Second */
+            second: string[];
+            unit: components["schemas"]["TableReadingUnit"];
+            /** Others */
+            others: string[];
+            /** Nothing */
+            nothing: string[];
+        };
     };
     responses: never;
     parameters: never;

@@ -27,6 +27,9 @@ DEVICE_PROPOSAL_USD_MONTH = ""
 # Proposal and discussion requests per device and hour, against runaway clients. Empty uses 60;
 # a malformed value refuses every request.
 DEVICE_HOURLY_REQUESTS = ""
+# "true" opens POST /v1/table-readings (reading a pasted table, up to about USD 0.18 a request).
+# Empty keeps it closed (404).
+TABLE_READINGS = ""
 # Read only by the previous Worker version (a monthly request count, without which it disables
 # the service). This version ignores it. Keep it while a rollback to that version is possible.
 DEVICE_MONTHLY_REQUESTS = ""

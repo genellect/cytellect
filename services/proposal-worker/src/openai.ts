@@ -170,6 +170,9 @@ export interface ModelSettings {
    * payload's schema in the system prompt (anthropic.ts). Set by result discussions (2026-12-19); OpenAI requests
    * already carry a strict json_schema format and do not read it. */
   forcedFormat?: ForcedFormat;
+  /** 1: a single request to the provider, whatever comes back. No correction, no other model, no resend and no format
+   * described instead (reading a table). Otherwise 2, as before. */
+  mostCalls?: 1 | 2;
 }
 
 export interface Preview { channel: string; png_base64: string }
@@ -589,6 +592,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
   };
   // The format forced on Claude, until the provider rejects it (HTTP 400): from then on it is described.
   const anthropic = settings.provider === "anthropic";
+  const most = settings.mostCalls ?? 2;
   let forced = anthropic ? settings.forcedFormat : undefined;
   let answerFormat: AnswerFormat | undefined = forced ? "forced" : undefined;
   const withFormat = (result: CallResult): CallResult => answerFormat ? { ...result, answerFormat } : result;
@@ -606,7 +610,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     try {
       return await send();
     } catch (error) {
-      const wait = anthropic && !resent ? resendWait(error, Date.now() - started) : null;
+      const wait = anthropic && !resent && most > 1 ? resendWait(error, Date.now() - started) : null;
       if (wait === null) throw error;
       resent = true;
       await (settings.pause ?? pauseFor)(wait);
@@ -617,7 +621,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
   let received: unknown;
   const kept = (): CallResult => withFormat({ draft: received, model, inputTokens, outputTokens, cachedInputTokens, usageComplete,
     calls: 2, correction, correctionResult: "kept_first", ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) });
-  for (let call = 1; call <= 2; call += 1) {
+  for (let call = 1; call <= most; call += 1) {
     let reply: Reply;
     try {
       try {
@@ -625,7 +629,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
       } catch (error) {
         // A forced format the provider rejects before generating (HTTP 400: an unsupported model or schema) would fail
         // every request: the same call is sent once more with the format described, as for proposals. No usage.
-        if (!(forced && error instanceof ModelError && error.code === "model_unavailable" && error.providerHttpStatus === 400)) throw error;
+        if (!(forced && most > 1 && error instanceof ModelError && error.code === "model_unavailable" && error.providerHttpStatus === 400)) throw error;
         forced = undefined;
         answerFormat = "described_fallback";
         reply = await deliver();
@@ -674,7 +678,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     if (reply.status !== "completed" && received !== undefined) return kept();
     if (reply.status === "incomplete") throw new ModelError("model_output_incomplete");
     if (reply.status === "refused") {
-      if (reply.stands || call === 2 || !settings.modelWhenDeclined) throw new ModelError("model_refused");
+      if (reply.stands || call === most || !settings.modelWhenDeclined) throw new ModelError("model_refused");
       model = settings.modelWhenDeclined;
       continue;
     }
@@ -697,7 +701,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     }
     if (valid(draft)) {
       const missed = form ? form.issue(draft) : null;
-      if (call === 2 || !missed) {
+      if (call === most || !missed) {
         // The corrected answer is returned whatever its form; whether it has the form is reported, not enforced.
         const result: CallResult = withFormat({ draft, model, inputTokens, outputTokens, cachedInputTokens, usageComplete, calls: call,
           ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }) });
@@ -715,7 +719,7 @@ export async function structuredCall(settings: ModelSettings, payload: (repair?:
     unusable("schema", call);
     repair = "output did not satisfy the registered schema";
   }
-  throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure, calls: 2, answerFormat });
+  throw new ModelError("model_output_invalid", undefined, undefined, undefined, { failure, calls: most, answerFormat });
 }
 
 interface Reply {

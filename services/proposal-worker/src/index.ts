@@ -12,6 +12,7 @@ import { CLAUDE, CLAUDE_WHEN_DECLINED } from "./anthropic";
 import { D1Store, type D1Database, type Store } from "./store";
 import { checkDiscussionRequest, discussionTokenCeiling, draftDiscussion, DISCUSSION_PREVIOUS_PROMPT_VERSION, DISCUSSION_PROMPT_VERSION, DISCUSSION_SHORT_PROMPT_VERSION,
   DISCUSSION_PROMPT_VERSIONS, DISCUSSION_PROTOCOL } from "./discussion";
+import { checkTableRequest, readTable, tableAnswer, tableTokenCeiling, TABLE_BODY_BYTES, TABLE_OUTPUT_TOKENS, TABLE_PROMPT_VERSION, TABLE_PROMPT_VERSIONS, TABLE_SHARE } from "./table-reading";
 import contract from "./contract.json";
 import { matchesSchema } from "./schema";
 import { D1AuthStore } from "./auth-store";
@@ -35,6 +36,8 @@ export interface Env extends CloudEnv {
   DEVICE_MONTHLY_REQUESTS?: string;
   /** Monthly USD allowance of a device not bound to a user (legacy invitation token). Empty: 5; malformed: 0. */
   DEVICE_PROPOSAL_USD_MONTH?: string;
+  /** "true" opens POST /v1/table-readings; anything else answers 404, as a Worker that does not know the route. */
+  TABLE_READINGS?: string;
   /** Proposal and discussion requests per device and hour. Empty: 60; malformed: 0 (every request refused). */
   DEVICE_HOURLY_REQUESTS?: string;
   PRICE_INPUT_USD_PER_MTOK?: string;
@@ -78,7 +81,7 @@ interface ProviderConfig {
  * when it is configured and otherwise the OpenAI model; every other version came from an installed client that
  * accepts only the OpenAI model, so it never moves. */
 export const CLAUDE_PROMPT_VERSIONS = new Set<string>([RECORDS_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION,
-  DISCUSSION_PROMPT_VERSION, DISCUSSION_SHORT_PROMPT_VERSION, DISCUSSION_PREVIOUS_PROMPT_VERSION]);
+  DISCUSSION_PROMPT_VERSION, DISCUSSION_SHORT_PROMPT_VERSION, DISCUSSION_PREVIOUS_PROMPT_VERSION, TABLE_PROMPT_VERSION]);
 
 interface Config {
   provider: Provider;
@@ -182,13 +185,15 @@ export function readConfig(env: Env): Config | null {
 
 /** The provider for one request: Claude for redesigned prompt versions when configured, else OpenAI. */
 export function selectProvider(config: Config, promptVersion: string): Config | null {
+  // The researcher was told that a table goes to Anthropic: without Claude it is not read.
+  if (TABLE_PROMPT_VERSIONS.includes(promptVersion) && !config.providers.anthropic) return null;
   const chosen = CLAUDE_PROMPT_VERSIONS.has(promptVersion)
     ? config.providers.anthropic ?? config.providers.openai
     : config.providers.openai;
   return chosen ? { ...config, ...chosen } : null;
 }
 
-const readJson = (request: Request) => readObject(request, LIMITS.bodyBytes);
+const readJson = (request: Request, limit = LIMITS.bodyBytes) => readObject(request, limit);
 
 /** Shape limits before any billable call; semantic validation stays in the local API. */
 export function checkRequest(body: Record<string, unknown>): { context: Record<string, unknown>; previews: Preview[] } | null {
@@ -233,6 +238,12 @@ export function discussionWorstCaseUsd(config: Config, context: unknown): number
   const perCall = (discussionTokenCeiling(config, context) * Math.max(config.priceCacheWrite, config.priceCachedIn)
     + config.maxOutputTokens * config.priceOut) / 1_000_000;
   return perCall * 2;
+}
+
+/** One call: a table is read without a correction. */
+export function tableWorstCaseUsd(config: Config, context: unknown): number {
+  return (tableTokenCeiling(context) * Math.max(config.priceCacheWrite, config.priceCachedIn)
+    + Math.min(config.maxOutputTokens, TABLE_OUTPUT_TOKENS) * config.priceOut) / 1_000_000;
 }
 
 /** Gateway answers (408, 502, 504, Cloudflare's 52x) and redirects can arrive while the provider's origin still
@@ -354,8 +365,9 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     return json(201, { device_token: device });
   }
 
-  if (url.pathname === "/v1/proposals" || url.pathname === "/v1/discussions") {
-    // Result discussions share the device token, quotas and budget with proposals (requirement AC-07).
+  const reading = url.pathname === "/v1/table-readings" && env.TABLE_READINGS === "true";
+  if (url.pathname === "/v1/proposals" || url.pathname === "/v1/discussions" || reading) {
+    // Result discussions and the reading of tables share the device token, quotas and budget with proposals (requirement AC-07).
     const discussion = url.pathname === "/v1/discussions";
     const presented = bearer(request);
     const deviceHash = presented ? await sha256(presented) : null;
@@ -373,26 +385,26 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       notify(config.budget, sendIncidentNotice);
       return unbilledFailure(503, "budget_reconciliation_required");
     }
-    const body = await readJson(request);
-    const discussed = discussion && body ? checkDiscussionRequest(body) : null;
-    const checked = discussion ? (discussed ? { context: discussed, previews: [] as Preview[] } : null) : body && checkRequest(body);
+    const body = await readJson(request, reading ? TABLE_BODY_BYTES : undefined);
+    const discussed = !body ? null : discussion ? checkDiscussionRequest(body) : reading ? checkTableRequest(body) : null;
+    const checked = discussion || reading ? (discussed ? { context: discussed, previews: [] as Preview[] } : null) : body && checkRequest(body);
     if (!checked) return failure(400, "request_invalid");
-    const requested = body!.prompt_version ?? (discussion ? null : LEGACY_PROMPT_VERSION);
+    const requested = body!.prompt_version ?? (discussion || reading ? null : LEGACY_PROMPT_VERSION);
     if (typeof requested !== "string") return failure(400, "prompt_version_unsupported");
     const promptVersion: string = requested;
-    if (discussion ? !DISCUSSION_PROMPT_VERSIONS.includes(promptVersion)
+    if (reading ? !TABLE_PROMPT_VERSIONS.includes(promptVersion) : discussion ? !DISCUSSION_PROMPT_VERSIONS.includes(promptVersion)
       : ![RECORDS_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, INTENT_PROMPT_VERSION, FIGURE_PROMPT_VERSION, ASSISTANT_PROMPT_VERSION, PROMPT_VERSION, NUCLEAR_FILTER_PREVIOUS_PROMPT_VERSION, PARENT_PREVIOUS_PROMPT_VERSION, CELLPOSE_PREVIOUS_PROMPT_VERSION, OBJECT_PREVIOUS_PROMPT_VERSION, NCL_PREVIOUS_PROMPT_VERSION, PREVIOUS_PROMPT_VERSION, PROCESSING_PROMPT_VERSION, PREIMPORT_PROMPT_VERSION, LEGACY_PROMPT_VERSION].includes(promptVersion)) return failure(400, "prompt_version_unsupported");
-    if (!discussion && checked.context.field_count === 0 && promptVersion === LEGACY_PROMPT_VERSION) return failure(400, "prompt_version_unsupported");
+    if (!discussion && !reading && checked.context.field_count === 0 && promptVersion === LEGACY_PROMPT_VERSION) return failure(400, "prompt_version_unsupported");
     // Context 1.3.0 (field identifiers, folder-relative names, the design's names) goes only to the prompts that say
     // how to read it as data (#284 W7, #317's conclusion-first version the confirmation version of plan §13.4 D2 and #337's version);
     // an earlier prompt keeps its earlier context.
-    if (!discussion && checked.context.protocol === "1.3.0" && ![INTENT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, RECORDS_PROMPT_VERSION]
+    if (!discussion && !reading && checked.context.protocol === "1.3.0" && ![INTENT_PROMPT_VERSION, CONCLUSION_PROMPT_VERSION, CONFIRMATION_PROMPT_VERSION, RECORDS_PROMPT_VERSION]
       .includes(promptVersion)) return failure(400, "request_invalid");
     // A discussion context 1.2.0 asks for the short form; only the prompt written for it (2026-12-18.1) is sent it.
     if (discussion && checked.context.protocol === DISCUSSION_PROTOCOL && promptVersion !== DISCUSSION_PROMPT_VERSION && promptVersion !== DISCUSSION_SHORT_PROMPT_VERSION) return failure(400, "request_invalid");
     const selected = selectProvider(config, promptVersion);
     if (!selected) return failure(503, "proposal_service_disabled");
-    const modelConfig = {...selected, promptVersion};
+    const modelConfig = {...selected, promptVersion, ...(reading ? { maxOutputTokens: Math.min(selected.maxOutputTokens, TABLE_OUTPUT_TOKENS) } : {})};
     const requestId = request.headers.get("idempotency-key");
     if (!requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) return failure(400, "request_id_required");
     // The hourly limit stops runaway or abusive clients. It counts only well-formed requests (so the release
@@ -403,26 +415,29 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     if (!(await store.claimRequest(deviceHash, requestId.toLowerCase(), now))) return failure(409, "duplicate_request");
     const period = month(now);
     const reservation = crypto.randomUUID();
-    const amount = discussion ? discussionWorstCaseUsd(modelConfig, checked.context) : worstCaseUsd(modelConfig, checked.context, checked.previews);
+    const amount = reading ? tableWorstCaseUsd(modelConfig, checked.context) : discussion ? discussionWorstCaseUsd(modelConfig, checked.context) : worstCaseUsd(modelConfig, checked.context, checked.previews);
+    // Tables stop at a share of each allowance and of the budget: the rest is kept for what a researcher asks.
+    const share = reading ? TABLE_SHARE : 1, stopped = reading ? { share } : {};
     // A user-bound device counts against its user's limit only; a legacy device against its own allowance.
     const admitted = user.kind === "ok"
-      ? await store.reserveForUser(reservation, period, amount, config.budget, now, user.email, user.limits.proposal_usd_month, deviceHash)
-      : await store.reserveForDevice(reservation, period, amount, config.budget, now, deviceHash, config.deviceUsd);
-    if (admitted === "user" || admitted === "device") return json(429, { code: "quota_exceeded", resets_at: nextMonth(now) });
+      ? await store.reserveForUser(reservation, period, amount, config.budget * share, now, user.email, user.limits.proposal_usd_month * share, deviceHash)
+      : await store.reserveForDevice(reservation, period, amount, config.budget * share, now, deviceHash, config.deviceUsd * share);
+    if (admitted === "user" || admitted === "device") return json(429, { code: "quota_exceeded", resets_at: nextMonth(now), ...stopped });
     if (admitted === "budget") {
       // The hold also fails when a budget incident opened after the check above: that is not a reached budget.
       if (await store.budgetBlocked()) {
         notify(config.budget, sendIncidentNotice);
         return unbilledFailure(503, "budget_reconciliation_required");
       }
-      notify(config.budget, (ctx) => sendNotice(ctx, "100"));
-      return json(429, { code: "monthly_budget_exhausted", resets_at: nextMonth(now) });
+      // The owner is told when the budget is used up, and not when tables stop before it.
+      if (!reading) notify(config.budget, (ctx) => sendNotice(ctx, "100"));
+      return json(429, { code: "monthly_budget_exhausted", resets_at: nextMonth(now), ...stopped });
     }
     try {
       const settings = { ...modelConfig, fetcher: options.fetcher, pause: options.pause, beforeCall: async () => {
         if (await store.budgetBlocked()) throw new ModelError("budget_reconciliation_required");
       } };
-      const result = discussion ? await draftDiscussion(settings, checked.context)
+      const result = reading ? await readTable(settings, checked.context) : discussion ? await draftDiscussion(settings, checked.context)
         : await draftProposal(settings, checked.context, checked.previews);
       // Non-cached input may include cache writes. Until the API's write breakdown is
       // confirmed, retain its higher tariff; this is a conservative ledger, not an invoice.
@@ -443,7 +458,7 @@ export async function handle(request: Request, env: Env, store: Store, options: 
         error instanceof ModelError && error.code === "model_usage_exceeded", options.now?.() ?? Date.now());
       notify(config.budget, noticesAfterSettlement);
       if (error instanceof ModelError && error.validatedDraft !== undefined) {
-        return json(200, { draft: error.validatedDraft, model: error.model ?? modelConfig.model, prompt_version: promptVersion },
+        return json(200, { draft: reading ? tableAnswer(error.validatedDraft) : error.validatedDraft, model: error.model ?? modelConfig.model, prompt_version: promptVersion },
           usage ? { "Cytellect-Model-Calls": String(usage.calls) } : {});
       }
       const code = error instanceof ModelError ? error.code : "model_unavailable";

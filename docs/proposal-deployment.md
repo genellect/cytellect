@@ -168,6 +168,7 @@ Modal's own spend limit stays in place as the outer bound.
 | `USER_GPU_SECONDS_MONTH`, `USER_PROPOSAL_USD_MONTH` | variables | Per-user monthly defaults (3600 and 5 when empty). A malformed value means 0 |
 | `DEVICE_PROPOSAL_USD_MONTH` | variable | Monthly proposal USD of each invitation device, which is bound to no user (5 when empty). A malformed value means 0: that device's requests are refused. Login devices count against their user's limit only |
 | `DEVICE_HOURLY_REQUESTS` | variable | Proposal and discussion requests per device and hour, for every device (60 when empty). A malformed value means 0: every request is refused |
+| `TABLE_READINGS` | variable | `true` opens [the reading of pasted tables](proposal-service.md#components). Empty, or anything else: the route answers 404. Opened only after the paid measurement and on the owner's instruction ([design](drafts/researcher-flow/table-reading.md#8-効くことを確かめる)) |
 | `DEVICE_MONTHLY_REQUESTS` | variable | Read only by Worker versions before migration `0005`, which disable the service without it. Keep it while a rollback to such a version is possible; the current version ignores it and no longer counts requests |
 | `LEGACY_INVITATIONS` | variable | `"false"` closes `/v1/admin/invitations`, `/v1/devices` and invitation tokens after installations have moved to login |
 | `WEB_ENVIRONMENT` | variable | `staging` or `production`: the Web service this Worker signs in for. Empty, or anything else, keeps the [Web sign-in](#web-sign-in) closed |

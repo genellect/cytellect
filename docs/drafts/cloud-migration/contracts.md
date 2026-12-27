@@ -89,6 +89,7 @@
 | `MAIL_ENDPOINT` | 中継サービス（手元と CI だけ） | メールの代わりの受け口。`http://127.0.0.1:<番号>/` か `http://localhost:<番号>/` だけを使い、ほかの値は無視する |
 | `HOSTED_API_TOKEN_SHA256` | 中継サービス | API の鍵（`CYTELLECT_PROPOSAL_TOKEN`）の SHA-256。鍵を替える間だけ、カンマで 2 つ書ける。空なら、API からの依頼を断る |
 | `LAB_PROPOSAL_USD_MONTH`、`LAB_HOURLY_REQUESTS` | 中継サービス | 研究室ごとの AI の月の枠（値は別紙）と、1 時間の回数（空なら 240） |
+| `TABLE_READINGS` | 中継サービス | `true` の時だけ、表の読み取りの窓口（§7.6）を開く。空かほかの値なら 404 |
 | `RUN_NOTICES`、`GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` | 中継サービス | 段階 4 から（W17、W29） |
 
 金額の枠、1 回の上限、通知先などの値は、環境の設定に置き、コードと公開文書に書かない。必須の一覧（`api/config.py` の `CLOUD_REQUIRED`）に足すのは、その値を初めて使う作業：`CYTELLECT_OBJECT_*` は K5-1、`CYTELLECT_TICKET_KEY` は K6-1、`CYTELLECT_BUDGET_USD` は K6-2、`CYTELLECT_MAINTENANCE_CALLERS` は K23、`MODAL_*` は K12-3、`CYTELLECT_LAB_LIMITS` は W07-1、ほかは K7。足す時は、同じ PR で、値の置き場所（`infra/cloud/run/*.json` か、手順書の鍵の表）も足す。
@@ -348,6 +349,24 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ### 7.5 API から中継サービスへ
 
 API は、AI の依頼、完了のメール、1 日のまとめのために、中継サービスの公開の住所を `CYTELLECT_PROPOSAL_TOKEN` で呼ぶ。AI の依頼には、ヘッダー `X-Cytellect-Lab`（研究室の番号）を付ける。番号は、解析の持ち主（§7.4）から取り、本文やブラウザーの値から取らない。中継サービスは、鍵が `HOSTED_API_TOKEN_SHA256` と一致した時だけ、この番号を読み、金額と回数を研究室ごとに数える。
+
+### 7.6 貼った表の読み取り
+
+[設計](../researcher-flow/table-reading.md)の契約。形の正本は `analysis/table_reading_contracts.py` で、画面の型と `relay/contract.json` はそこから作る。
+
+| もの | 決まり |
+|---|---|
+| 版 | 契約 `table-reading/1.0.0`、指示 `2026-12-27.1` |
+| 窓口（中継サービス） | `POST /v1/table-readings`。本文 `{"context": TableReadingContext, "prompt_version"}`、ヘッダー `Idempotency-Key`。答え `{"draft": TableReadingAnswer, "model", "prompt_version"}` |
+| 送る量 | 空白のない JSON の UTF-8 で 24,576 バイトまで。超えれば 400 |
+| 印 | 列 `c3`、列の中の場所 `c3p0`、名前の場所 `n2`、値 `c3v1`。答えは印だけで、印でない文字は中継サービスが `-` に替える |
+| 送る文を作る所 | 画面（`web/lib/flow/table-asked.ts`）。人の名前などは、画面の中で `ID 1` に替えてから送る |
+| 答えを確かめる所 | 画面（`web/lib/flow/table-answer.ts`）。中継サービスと API は、形だけを確かめる |
+| 同じ表の鍵 | 画面の `keyOf`（SHA-256）。同じ鍵の表では、印の意味も同じ |
+| 枠 | 1 人の月の枠と全体の予算の、どちらも 8 割で止める。429 の `quota_exceeded` か `monthly_budget_exhausted` に `share: 0.8` が付く |
+| 課金 | `billed: false` が付く失敗は、課金がない。付かない失敗は、課金されたか分からない |
+
+API の窓口としまい方は、設計の T5 で足す。
 
 ## 8. HTTP の窓口
 
