@@ -27,7 +27,8 @@ export interface Divided {
   first: readonly Source[];
   /** Who said what the columns are: the rules of the reader, a model, or the researcher. */
   by: "rules" | "ai" | "researcher";
-  /** The groups, runs and animals of the names count for nothing: a model read the table, and said itself what n counts. */
+  /** The groups, runs and animals of the names count for nothing: a model read the table, and said itself
+   * what n counts and where its numbers begin anew. */
   open: boolean;
 }
 const known = new WeakMap<Experiment, Divided>();
@@ -75,7 +76,7 @@ const NONE: ImagePlace = {group_id: null, level_id: null, unit_id: null};
  * that no image of the table stands without a place; it is told (`saidOf`). `also`: which of the differences told before divide as well.
  */
 export function divided(before: Experiment, table: Table, {uses = table.uses, told = knownBefore(before).told, read = new Set(), apart = [], first = [], by = "rules", open = false, ...given}: Partial<Pick<Divided, "uses" | "told" | "read" | "also" | "unit" | "apart" | "first" | "by" | "open">> = {}): Experiment {
-  const division = divide(table, uses, told[0].of), {units: counted, places} = division, grouped = division.groups.length > 0, leveled = division.levels.length > 0, groups = naming(before.groups, read), levels = naming(before.second?.levels ?? [], read), units = naming(before.units ?? [], new Set());
+  const division = divide(table, uses, told[0].of, open), {units: counted, places} = division, grouped = division.groups.length > 0, leveled = division.levels.length > 0, groups = naming(before.groups, read), levels = naming(before.second?.levels ?? [], read), units = naming(before.units ?? [], new Set());
   const groupIds = fitted(division.groups).map(groups.find), levelIds = fitted(division.levels).map(levels.find), unitIds = new Map<string, string>(), fields: Record<string, ImagePlace> = {};
   // Animals are numbered anew in every group: one of the same name is another one.
   const unit = (key: string) => {
@@ -107,7 +108,7 @@ export function divided(before: Experiment, table: Table, {uses = table.uses, to
   const cells = cellsOf({...before, fields}, images), unit_ = given.unit === undefined ? images.some(id => fields[id].unit_id) ? null : countedIn(everyOf(table, uses, told, images, cells, images.map(() => null)), cells) : given.unit;
   if (unit_) {
     // Animals are numbered anew in every group, unless they have names; a run holds several groups.
-    const {of: values, texts} = of(unit_.from), anew = unit_.as === "animal" && !isOfBody(table, uses) && isBornAnew(values, texts, cells, groups.labels), own = new Map<string, string>();
+    const {of: values, texts} = of(unit_.from), anew = unit_.as === "animal" && !isOfBody(table, uses) && (open ? groups.labels.some(({label}) => BORN.test(label)) : isBornAnew(values, texts, cells, groups.labels)), own = new Map<string, string>();
     images.forEach((id, image) => {
       const label = texts.get(values[image]), key = `${anew ? cells[image] : ""} ${values[image]}`;
       if (label === undefined) return;
@@ -117,7 +118,7 @@ export function divided(before: Experiment, table: Table, {uses = table.uses, to
   }
   // One number under two values is two animals, each called by the value and its number: where the researcher says so, and where a place of
   // the names divides animals that are numbered anew under each of its values.
-  const renewed_ = counted?.kind !== "animal" ? [] : also.filter(from => {const {of: values, texts} = of(from), number = images.map(id => fields[id].unit_id && division.places.get(id)?.unit?.split(" ").at(-1) || null), called = number.map((_, image) => {const own = table.found.get(images[image])?.[0], column = uses.indexOf("animal");return own === undefined ? "" : table.rows[own][column];});return [...texts.values()].some(text => BORN.test(text)) || beginsAnew({ids: numbered(number), texts: called}, {ids: values.map(value => Math.max(0, value))});});
+  const renewed_ = counted?.kind !== "animal" ? [] : also.filter(from => {const {of: values, texts} = of(from), number = images.map(id => fields[id].unit_id && division.places.get(id)?.unit?.split(" ").at(-1) || null), called = number.map((_, image) => {const own = table.found.get(images[image])?.[0], column = uses.indexOf("animal");return own === undefined ? "" : table.rows[own][column];});return [...texts.values()].some(text => BORN.test(text)) || !open && beginsAnew({ids: numbered(number), texts: called}, {ids: values.map(value => Math.max(0, value))});});
   for (const from of [...apart, ...renewed_]) {
     const {of: values, texts} = of(from), named = new Map(units.labels.map(({id, label}) => [id, label])), own = new Map<string, string>();
     images.forEach((id, image) => {

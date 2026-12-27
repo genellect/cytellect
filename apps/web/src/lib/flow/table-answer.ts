@@ -101,7 +101,7 @@ export function takeAnswer(now: Experiment, made: Divided, asked: Asked, answer:
     if (fits) {
       const unit = isWhole(by) ? {uses: withUse({table, uses}, by.column, counts)} : {unit: {from: by, as: counts}}, units = (one: Experiment) => new Set(images.map(id => one.fields?.[id]?.unit_id).filter(Boolean)).size;
       let next = anew(unit), apart: readonly Source[] = [];
-      // Where the numbers begin anew is mostly known already: only what makes others of them is kept.
+      // Only what makes others of them is kept. Nothing begins anew but where the answer says it, and between a wild type and a knockout.
       for (const from of renewed) {const more = anew({...unit, apart: [...apart, from]});if (units(more) > units(next)) {next = more;apart = [...apart, from];}}
       if (units(next)) {experiment = next;n = "given";}
     }

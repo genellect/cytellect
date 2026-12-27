@@ -41,6 +41,8 @@ export interface TableReading {
   waits: boolean;
   /** 「AI で読む」, and the same in the settings; `false` takes it back. */
   allow: (allowed: boolean) => Promise<void>;
+  /** The line is closed, until another table comes. */
+  close: () => void;
 }
 /** A table that was pasted, and what was asked about it. */
 interface Pasted {after: Experiment; made: Divided; asked: Asked; key: string | null}
@@ -51,7 +53,7 @@ const statusOf = () => send<ReadingStatus>("/v1/ai/table-reading");
 const put = <T,>(path: string, body: unknown) => send<T>(path, {method: "PUT", body: JSON.stringify(body)});
 const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
-/** Whether a hand is on the line about the table, or was just now anywhere: then nothing moves. */
+/** Whether a hand is on the line about the table or on any button, or was just now anywhere: then nothing moves. */
 function useHand() {
   const last = useRef(-Infinity), down = useRef(false);
   useEffect(() => {
@@ -60,7 +62,7 @@ function useHand() {
     for (const [name, does] of all) window.addEventListener(name, does as EventListener, true);
     return () => {for (const [name, does] of all) window.removeEventListener(name, does as EventListener, true);};
   }, []);
-  return () => down.current || performance.now() - last.current < HAND_MS || !!document.querySelector("[data-table-note]:hover, [data-table-note]:focus-within, [role=menu]");
+  return () => down.current || performance.now() - last.current < HAND_MS || !!document.querySelector("[data-table-note]:hover, [data-table-note]:focus-within, [role=menu], button:hover");
 }
 
 /**
@@ -78,7 +80,7 @@ export function useTableReading({workspace, experiment, images, ready, change, a
 }): TableReading & {onTaken: (next: Experiment, cells: Cells) => void} {
   const [status, setStatus] = useState<ReadingStatus | null>(null), [pasted, setPasted] = useState<Pasted | null>(null), [phase, setPhase] = useState<"none" | "looks" | "asks" | "reading" | "done">("none"), [found, setFound] = useState<Found | null>(null);
   // "wait": until the answer or the time is there; "figure": until the figure has the groups that came of it.
-  const [hold, setHold] = useState<"wait" | "figure" | null>(null), turn = useRef(0), kept = useRef({workspace: "", text: "", by: "rules"}), before = useRef<Pasted | null>(null), hand = useHand(), ids = useMemo(() => images.map(({id}) => id), [images]), latest = useRef({experiment, ids, change, selecting});
+  const [hold, setHold] = useState<"wait" | "figure" | null>(null), [closed, setClosed] = useState<Pasted | null>(null), turn = useRef(0), kept = useRef({workspace: "", text: "", by: "rules"}), before = useRef<Pasted | null>(null), hand = useHand(), ids = useMemo(() => images.map(({id}) => id), [images]), latest = useRef({experiment, ids, change, selecting});
   const enabled = !!status?.enabled;
   // An answer finds the screen as it is when it comes.
   useEffect(() => {latest.current = {experiment, ids, change, selecting};});
@@ -177,12 +179,12 @@ export function useTableReading({workspace, experiment, images, ready, change, a
 
   const other = useMemo(() => {const own = phase === "done" && found && !found.taken ? found.divide(experiment) : null;return own && !alike(own, experiment, ids) ? own : null;}, [phase, found, experiment, ids]);
   const slot = ((): Slot | null => {
-    if (!enabled || !pasted || phase === "none") return null;
+    if (!enabled || !pasted || phase === "none" || closed === pasted) return null;
     if (phase === "asks" || phase === "reading") return {kind: phase};
     if (other) return {kind: "other", by: found!.by, text: columnsSaid(other, dividedBy(other)!, ids), take: () => {setFound({...found!, taken: true});change(other);}};
     return made ? {kind: "said", by: found && !found.taken ? found.by === "ai" ? "same" : "before" : made.by === "ai" ? "ai" : found?.by === "before" && made.by === "researcher" ? "before" : "rules", text: columnsSaid(experiment, made, ids)} : null;
   })();
-  return {status, slot, holds: fresh => hold === "wait" || hold === "figure" && !fresh, waits: hold !== null, allow, onTaken};
+  return {status, slot, holds: fresh => hold === "wait" || hold === "figure" && !fresh, waits: hold !== null, allow, onTaken, close: () => setClosed(pasted)};
 }
 /** What was copied, for as long as the table is known. */
 const cellsOf = new WeakMap<Asked, Cells>();

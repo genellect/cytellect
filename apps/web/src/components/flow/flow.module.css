@@ -73,6 +73,7 @@
 .nothing{min-height:300px;display:grid;place-items:center;color:#4a5565}
 .words{text-wrap:pretty;border-top:1px solid #e6e9ee;margin-top:10px;padding-top:12px;display:flex;flex-direction:column;gap:6px;color:#4a5565;font-size:14px}
 .headline{color:#1c2330;font-size:16px;font-weight:650}
+.kept{display:grid}.kept>*{grid-area:1/1}.kept>[aria-hidden]{visibility:hidden}.later{visibility:hidden}
 .changes{border-collapse:collapse;font-size:14px;color:#1c2330;align-self:flex-start}
 .changes caption{text-align:left;color:#4a5565;font-size:13px}
 .changes th{text-align:left;font-weight:600}

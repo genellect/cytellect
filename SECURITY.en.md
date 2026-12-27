@@ -205,6 +205,8 @@ Research data leaves the PC only when the researcher performs one of the followi
 | Consultation with the AI | The research goal, channel and field records, the names a field's files were added with, run and group names, image dimensions, the current analysis settings and downscaled preview images of one representative field (itemised below) | Anthropic or OpenAI, via the relay service | The relay service neither stores nor logs it. The AI providers do not use it for model training. |
 | Discussion draft generation by the AI | The saved comparison and the experiment purpose (itemised below) | As above | As above |
 
+Reading the columns of a pasted table with the AI is not open yet. Once it is, it is a fourth operation: for an account that pressed 「AI で読む」 once, the headings, values with their number of images, title, and names of images and folders of pasted tables are transmitted to Anthropic via the relay service. Values of columns whose heading indicates a name, date of birth, contact, medical record number or person in charge are replaced by numbers beforehand, and of measured values only the lowest and highest are transmitted ([data protection and operation](docs/security.md#analysis-proposal-service)).
+
 A consultation with the AI transmits the following.
 
 - The research goal

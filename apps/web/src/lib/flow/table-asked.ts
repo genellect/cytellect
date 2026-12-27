@@ -23,6 +23,9 @@ type Value = Schemas["TableReadingValue"];
 /** As many bytes as are sent at most; the relay refuses more (table_reading_contracts.py). */
 export const BYTES = 24 * 1024;
 const PLACES = 40, EARLIER = 40;
+/** The groups and the further difference that the names gave before the table came. They are made of the places in the names and are not
+ * sent, but the images may be divided by them, and that is kept. */
+const BEFORE = [{token: "n998", from: {name: 0} as Source}, {token: "n999", from: {name: 1} as Source}];
 /** How much is told of each, from all of it down to little: the first that fits is sent. */
 const STEPS = [
   {values: 40, examples: 6, pairs: 20, text: 80, around: 2000}, {values: 25, examples: 6, pairs: 15, text: 80, around: 1500}, {values: 15, examples: 5, pairs: 10, text: 60, around: 1000},
@@ -250,7 +253,7 @@ export function askedOf({made: {table, told}, images, cells = null, earlier = nu
   const forms = [...new Set(found.map(id => nameForm(paths.get(id) ?? "")))].sort(byLetters);
   const same = JSON.stringify([own.context.protocol, columns.map((one, at) => [spelling(table.columns[at].header), kinds[at], table.columns[at].key, kinds[at] === "measured" ? [] : signOf(one, kinds[at] === "image")]),
     [...names, ...parts].map(one => [one.token, spelling(one.before), signOf(one)]), forms]);
-  return {...own, kinds, same, all: new Map([...columns, ...names, ...parts].map(one => [one.token, one.from]))};
+  return {...own, kinds, same, all: new Map([...columns, ...names, ...parts, ...BEFORE].map(one => [one.token, one.from]))};
 }
 
 /** The key by which a table that comes again is known (§6): the same for other measured values, for rows in another order and for more rows

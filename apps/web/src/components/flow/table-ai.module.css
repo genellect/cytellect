@@ -1,5 +1,7 @@
 /* The line keeps its height whatever it says: nothing below it moves when an answer comes. */
-.line{display:flex;align-items:center;gap:8px;flex:1 0 100%;min-width:0;min-height:36px;border-top:1px solid #d5deea;margin:4px 8px 0 0;padding-top:4px}
+.line{display:flex;align-items:center;gap:8px;flex:1 0 calc(100% - 8px);min-width:0;min-height:36px;border-top:1px solid #d5deea;margin:4px 8px 0 0;padding-top:4px}
+/* Alone in the note it needs no line above it. */
+.line:first-child{flex:1 1 0;border-top:0;margin-top:0;padding-top:0}
 .line p{flex:1 1 auto;min-width:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#1c2330}
 .line p strong{margin-left:10px;color:#a01818}
 .line button{flex:none;min-height:30px}
@@ -16,6 +18,7 @@
   .line{min-height:72px}.line p{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
   .line button{min-height:44px}
   .line[data-kind=asks]{flex-wrap:wrap}.line[data-kind=asks] p{flex-basis:100%;display:block}
+  .line:first-child{flex-wrap:wrap;min-height:0}.line:first-child p{flex-basis:100%}
   .menu{position:fixed;top:auto;left:10px;right:10px;width:auto;max-height:70vh;overflow:auto}
   .choice label{min-height:44px}
 }

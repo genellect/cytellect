@@ -8,7 +8,7 @@ const IMAGES=["20230407_1","20230407_2","20230407_7","20230407_13","20230413_1",
 /** The rules take the group for the rig that it is; the sample is what is compared, and the mouse what counts. */
 const HEAD=["Image_ID","Group","Sample","Mouse"],ROWS=IMAGES.map((image,at)=>[image,`rig ${at%3+1}`,at<6?"WT":"hir2",`${Math.floor(at/2)%3+1}`]),TABLE=[HEAD,...ROWS].map(row=>row.join("\t")).join("\n");
 const ANSWER={image_by:["c0"],condition:["c2"],second:[],unit:{state:"given",counts:"animal",by:"c3",renewed_in:["c2"]},others:["c1"],nothing:[]};
-const BY_RULES="群：Group（rig 1、rig 2、rig 3）",BY_AI="群：Sample（WT、hir2）、n：Mouse 6";
+const BY_RULES="群：Group（rig 1、rig 2、rig 3）",BY_AI="群：Sample（WT、hir2）、n：Mouse（合わせて 6）";
 
 type Reply=(route:number)=>Promise<{status?:number;body:unknown}>;
 interface Account {allowed:boolean;asked:boolean;state:string;problem:null|{code:string;resets_at:string};enabled:boolean}
@@ -134,6 +134,16 @@ test("an answer that comes too late changes nothing by itself",async({page,conte
   await note(page).getByRole("button",{name:"この分け方にする"}).click();await expect.poll(()=>heads(page)).toEqual(["WT","hir2"]);
 });
 
+for(const width of [1440,390])test(`nothing in the figure moves when the p values come, also beside a table of all groups (${width})`,async({page,context})=>{
+  const late=gate();await service(context,page,false,"",NAMES);await reader(context,page,{allowed:true,asked:true},async()=>{await late.opened;return {status:503,body:{detail:"proposal_model_unavailable"}};});
+  await page.setViewportSize({width,height:900});await open(page);const shown=await watch(page);
+  // With a control every other group has a line of its own.
+  await paste(page,TABLE.replaceAll("rig 1","control"));await expect(figure(page).getByText(WAITS)).toBeVisible();await expect(figure(page).getByRole("table")).toBeVisible();await page.waitForTimeout(500);
+  const buttons=figure(page).getByRole("button"),count=await buttons.count(),places=async()=>Promise.all(Array.from({length:count},(_,at)=>box(buttons.nth(at)))),before=await places();
+  expect(await shown()).toEqual([]);late.go();
+  await expect(figure(page).getByText(/p [=<]/).first()).toBeVisible({timeout:20_000});await page.waitForTimeout(300);expect(await places()).toEqual(before);
+});
+
 for(const [name,reply] of [
   ["that never comes",async()=>new Promise<never>(()=>{})],
   ["that failed",async()=>({status:503,body:{detail:"proposal_model_unavailable"}})],
@@ -161,6 +171,10 @@ test("what the researcher changes while the table is read stays",async({page,con
   await expect.poll(()=>saved.experiment()?.groups.length).toBeGreaterThan(3);const mine=await heads(page);
   await page.mouse.move(2,2);await page.waitForTimeout(1200);late.go();
   await expect(note(page).getByText(`AI の読み方では、${BY_AI}`)).toBeVisible();await page.waitForTimeout(400);expect(await heads(page)).toEqual(mine);
+  // Moved by hand, the images have no note any more, but the reading is still there; it can be closed.
+  await page.locator("[data-image]").first().click();await page.getByRole("region",{name:"開いた画像"}).getByRole("button",{name:"群を変える"}).click();await page.getByRole("menuitemradio").nth(1).click();
+  await expect(note(page).getByRole("button",{name:"列の使い方"})).toHaveCount(0);await expect(note(page).getByRole("button",{name:"この分け方にする"})).toBeVisible();
+  await note(page).getByRole("button",{name:"表の知らせを閉じる"}).click();await expect(note(page)).toHaveCount(0);
   await expect(figure(page).getByText(WAITS)).toHaveCount(0);
 });
 

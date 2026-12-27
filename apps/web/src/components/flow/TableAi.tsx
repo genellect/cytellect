@@ -8,20 +8,20 @@ import styles from "./table-ai.module.css";
 
 const BY: Record<Extract<Slot, {kind: "said"}>["by"], string> = {rules: "", ai: "AI が列の意味を読んだ。", same: "AI の読み方も同じ。", before: "前に直した列の使い方。"};
 /** The line about reading the table with AI: one place, whatever it says. */
-export function ReadingLine({reading, slot, sent, onSent}: {reading: TableReading; slot: Slot; sent: boolean; onSent: () => void}) {
+export function ReadingLine({reading, slot, sent, sentId, onSent}: {reading: TableReading; slot: Slot; sent: boolean; sentId: string; onSent: () => void}) {
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), line = useRef<HTMLDivElement>(null);
   // The button that was pressed goes: the keyboard stays on the line, which says what came of it.
   const allow = () => {if (busy) return;setBusy(true);setFailed(false);void reading.allow(true).then(() => line.current?.focus()).catch(() => setFailed(true)).finally(() => setBusy(false));};
   const text = slot.kind === "asks" ? TABLE_OFFER : slot.kind === "reading" ? "表の列の意味を読んでいる" : slot.kind === "said" ? `${BY[slot.by]}${slot.text}` : `${slot.by === "ai" ? "AI の読み方では" : "前に直した使い方では"}、${slot.text}`;
   return <div className={styles.line} data-kind={slot.kind} ref={line} tabIndex={-1}>
     <p role="status" title={slot.kind === "asks" ? undefined : text}>{text}{failed && <strong>記録できなかった。もう一度押す</strong>}</p>
-    {slot.kind === "asks" && <><button type="button" className={flow.button} aria-expanded={sent} onClick={onSent}>送るもの<span className={flow.arrow} aria-hidden="true"/></button><button type="button" className={flow.main} aria-disabled={busy || undefined} onClick={allow}>AI で読む</button></>}
+    {slot.kind === "asks" && <><button type="button" className={flow.button} aria-expanded={sent} aria-controls={sent ? sentId : undefined} onClick={onSent}>送るもの<span className={flow.arrow} aria-hidden="true"/></button><button type="button" className={flow.main} aria-disabled={busy || undefined} onClick={allow}>AI で読む</button></>}
     {slot.kind === "other" && <button type="button" className={flow.button} onClick={() => {slot.take();line.current?.focus();}}>この分け方にする</button>}
   </div>;
 }
 /** What is sent, in full. */
-export function Sent() {
-  return <div className={styles.sent} role="region" aria-label="送るもの"><ul>{TABLE_SENT.map(own => <li key={own}>{own}</li>)}</ul><p>{TABLE_CHANGED}{TABLE_MAY}</p><p>{TABLE_NOT_SENT}</p><p>{TABLE_LATER}</p></div>;
+export function Sent({id}: {id: string}) {
+  return <div className={styles.sent} id={id} role="region" aria-label="送るもの"><ul>{TABLE_SENT.map(own => <li key={own}>{own}</li>)}</ul><p>{TABLE_CHANGED}{TABLE_MAY}</p><p>{TABLE_NOT_SENT}</p><p>{TABLE_LATER}</p></div>;
 }
 
 const day = (moment: string) => {const own = new Date(moment);return `${own.getMonth() + 1} 月 ${own.getDate()} 日`;};

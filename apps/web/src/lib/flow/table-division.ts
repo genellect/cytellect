@@ -38,7 +38,7 @@ export function alike(a: Experiment, b: Experiment, images: readonly string[]): 
 }
 
 const FEW = 3;
-/** 「群：Sample（WT、KO、hir2 ほか 1）、n：Mouse 12」: by which columns the images are divided, and what n counts. */
+/** 「群：Sample（WT、KO、hir2 ほか 1）、n：Mouse（合わせて 12）」: by which columns the images are divided, and what n counts. */
 export function columnsSaid(experiment: Experiment, {table, uses, called, unit}: Divided, images: readonly string[]): string {
   const of = (use: string) => uses.flatMap((own, column) => own === use ? [columnName(table, column)] : []), held = new Set(images.map(id => experiment.fields?.[id]?.group_id)), counted = new Set(images.flatMap(id => experiment.fields?.[id]?.unit_id ?? [])).size;
   const listed = (names: readonly string[]) => names.length ? `（${inOrder(names).slice(0, FEW).map(at => names[at]).join("、")}${names.length > FEW ? ` ほか ${names.length - FEW}` : ""}）` : "";
@@ -47,5 +47,5 @@ export function columnsSaid(experiment: Experiment, {table, uses, called, unit}:
   const [first, further] = groups.length ? [groups, [...seconds, ...byNames]] : [byNames, seconds];
   const by = [...of("animal"), ...of("run")][0] ?? (unit && ("column" in unit.from ? columnName(table, unit.from.column) : "名前")) ?? "名前";
   const placed = new Set(images.map(id => {const {group_id, level_id} = experiment.fields?.[id] ?? {};return columnKey(group_id, level_id);}).filter(Boolean)).size;
-  return [`群：${first.length ? `${first.join("・")}${listed(names)}` : placed ? `名前${listed(names)}` : "なし"}`, further.length && `もう 1 つの違い：${further.join("・")}`, `n：${counted ? `${by} ${counted}` : "分からない"}`].filter(Boolean).join("、");
+  return [`群：${first.length ? `${first.join("・")}${listed(names)}` : placed ? `名前${listed(names)}` : "なし"}`, further.length && `もう 1 つの違い：${further.join("・")}`, `n：${counted ? `${by}（合わせて ${counted}）` : "分からない"}`].filter(Boolean).join("、");
 }

@@ -337,16 +337,17 @@ const TECHNIQUE = /techn|assay|method|modalit|stain|imag|probe|antibod|channel|m
 /**
  * The columns under which the numbers of the animals, or of the replicates, begin anew: those are others. In a notebook an animal of the
  * same number under another day, cage, stage or group is mostly another one; the table says otherwise by its name (m101), by the rows of
- * one number that stand together, and of two places or two sides of one body. `groups`: the columns that divide the images.
+ * one number that stand together, and of two places or two sides of one body. `groups`: the columns that divide the images. `told`:
+ * somebody who read the table says where they begin anew, and nothing else is guessed.
  */
-function renewed({rows, columns}: Table, said: readonly Said[], unit: number, kind: "run" | "animal", groups: readonly number[]): number[] {
+function renewed({rows, columns}: Table, said: readonly Said[], unit: number, kind: "run" | "animal", groups: readonly number[], told: boolean): number[] {
   const together = gathered(rows.map(row => row[unit]));
   return columns.flatMap(({header, meaning}, column) => {
     const names = [...new Set(said[column].texts.filter(Boolean))], divides = groups.includes(column), home = isHome(header) || (meaning === "run" || names.length > 0 && names.every(name => dayIn(name) !== null)) && !isPictureDay(header);
     if (column === unit || names.length < 2 || !home && (kind === "run" || !divides || meaning === "region") || TECHNIQUE.test(header) || oppositeOf(names)) return [];
     // Nobody is born twice: the wild type and the knockout with one number are two animals, whatever they are called.
     if (kind === "animal" && divides && names.some(name => BORN.test(name))) return [column];
-    return !together && !(divides && PEOPLE.test(columns[unit].header) && GIVEN.test(header)) && beginsAnew(said[unit], said[column]) ? [column] : [];
+    return !told && !together && !(divides && PEOPLE.test(columns[unit].header) && GIVEN.test(header)) && beginsAnew(said[unit], said[column]) ? [column] : [];
   });
 }
 
@@ -424,7 +425,7 @@ export const groupsIn = ({columns, rows}: Table, uses: readonly Use[]): Set<stri
 export const spelling = text;
 /** The images as the table divides them when its columns are what `uses` says. `standing`: the name of the group in which an image stands
  * already, for a table that says no groups: animals are numbered anew in those as well. */
-export function divide(table: Table, uses: readonly Use[] = table.uses, standing: ReadonlyMap<string, string> = new Map()): Division {
+export function divide(table: Table, uses: readonly Use[] = table.uses, standing: ReadonlyMap<string, string> = new Map(), told = false): Division {
   const images = [...table.found.keys()], held = [...table.found.values()], size = images.length, said = saidOf(table);
   const of = (...own: Use[]) => uses.flatMap((use, column) => own.includes(use) ? [column] : []), torn = new Set<number>();
   /** Whether the rows of an image say several things in a column. */
@@ -459,8 +460,8 @@ export function divide(table: Table, uses: readonly Use[] = table.uses, standing
     const {texts, tornAt} = said[unit], values = said[unit].ids.map((id, image) => isMinus(texts[image]) ? 0 : id), kind = animal === undefined ? "run" : "animal", labels = new Map<string, string>();
     // Animals that are numbered anew are others: 1, 2, 3 among the wild types and 1, 2, 3 among the knockouts, larva 1 of Monday and of
     // Thursday. Their day or cage stands before their number, as two of one name can come into one group.
-    const divides = [...of("group"), ...of("second")], anew = renewed(table, said, unit, kind, divides), names = images.map(id => standing.get(id) ?? ""), stand = numbered(names.map(name => name || null));
-    const beside: Said | null = kind === "animal" && !divides.length && new Set(names.filter(Boolean)).size > 1 ? {...said[unit], ids: stand, texts: names} : null, others = beside && (names.some(name => BORN.test(name)) || beginsAnew(said[unit], beside)) && !oppositeOf([...new Set(names.filter(Boolean))]);
+    const divides = [...of("group"), ...of("second")], anew = renewed(table, said, unit, kind, divides, told), names = images.map(id => standing.get(id) ?? ""), stand = numbered(names.map(name => name || null));
+    const beside: Said | null = kind === "animal" && !divides.length && new Set(names.filter(Boolean)).size > 1 ? {...said[unit], ids: stand, texts: names} : null, others = beside && (names.some(name => BORN.test(name)) || !told && beginsAnew(said[unit], beside)) && !oppositeOf([...new Set(names.filter(Boolean))]);
     const apart = joint(size, ...anew.map(column => said[column].ids), ...others ? [stand] : []), before = anew.filter(column => !divides.includes(column));
     images.forEach((_, image) => {
       if (!values[image]) {if (tornAt.has(image)) torn.add(image);return;}

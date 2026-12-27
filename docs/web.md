@@ -390,6 +390,18 @@ of the groups. What only repeats the name of the group divides nothing. A column
 `FRAP`, `Screenshot`) is never the group. n is counted from numbers of samples as well, anew in every group, and from what names or cells call
 an animal (`mouse718`); a column with another value for every image is never offered for it.
 
+**Reading a table with AI is closed** ([design](drafts/researcher-flow/table-reading.md)). While `GET /v1/ai/table-reading` answers `enabled: false`, nothing of it stands on the screen, nothing is asked and no table is kept. Once open:
+
+| Part | What it does |
+|---|---|
+| `table-asked.ts` | What is sent, with people and long numbers replaced, in 24,576 bytes at most; the key by which a table that comes again is known |
+| `use-table-reading.ts` | The first table of an account offers 「AI で読む」 once; the division by the rules and its p value do not wait for it. From then on every table is read as it is pasted: groups and points stand at once, and the p value waits for at most 15 seconds. An answer in time divides the images anew. An answer that comes later, one that finds the researcher's own change, or a hand on a button or within a second of the last press, is offered in one line with 「この分け方にする」. A failure is not told: the rules count |
+| `table-answer.ts` | Holds the answer against the table, field by field, and hands it to the same functions as the presses. n stays open where the answer does not say it, and animals begin anew only where it says so, or between a wild type and a knockout |
+| `table-division.ts` | What the columns were used for, in tokens: kept with the analysis, there again when it is opened, and used for the same table elsewhere when the researcher corrected it |
+| `TableAi.tsx`, `table-ai.ts` | The line, 「送るもの」, the AI settings, and every sentence about it. `TABLE_AI_PUBLISHED` puts the sentences into the privacy policy and the scope of the AI |
+
+Nothing in the figure's column moves when a p value comes: its words stand there from the beginning, with an empty place for each p value.
+
 **Whatever was put together is said by its values** (`table-mixed.ts`). A mean hides what it unites, and a wrong division without a word is
 the worst fault. So every difference among the images of one group that the table or the names know either divides them or is told below
 the first row. It is left out only when **one** difference that is told, with all its values, says the same; never because several of them together

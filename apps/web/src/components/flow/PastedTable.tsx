@@ -67,15 +67,15 @@ function Behind({behind, open, onOpen}: {behind: ReturnType<typeof foldOf>["behi
  * with one press to divide by it. What every column was taken for is changed behind 「列の使い方」. */
 export function PastedTableLine({pasted, said, nameOf, onSelect, onChange, onHeight, reading}: Props) {
   const [open, setOpen] = useState(false), [sent, setSent] = useState(false), [all, setAll] = useState(false), id = useId(), {made} = pasted;
-  const close = <button type="button" className={styles.close} aria-label="表の知らせを閉じる" title="閉じる" onClick={pasted.close}><span aria-hidden="true">×</span></button>;
+  const {close: closeReading} = reading, close = <button type="button" className={styles.close} aria-label="表の知らせを閉じる" title="閉じる" onClick={() => {pasted.close();closeReading();}}><span aria-hidden="true">×</span></button>;
   const note = (inside: ReactNode, more = false) => <Note more={more} onHeight={onHeight}>{inside}</Note>;
   if (pasted.waiting) return note(<p role="status">表：画像の読み取りを待っている</p>);
   if (pasted.nothing) return note(<><p role="status">表の中に、画像の名前や番号が見つからない</p>{close}</>);
   if (pasted.choices.length) return note(<><p role="status"><strong>表の番号：名前のどの数字か</strong></p>
     {pasted.choices.map(({image, cell, take}, at) => <button type="button" key={at} className={flow.button} onClick={take}>「{nameOf(image)}」は {cell}</button>)}{close}</>);
-  const read = reading.slot && <ReadingLine reading={reading} slot={reading.slot} sent={sent} onSent={() => setSent(!sent)}/>, sending = sent && reading.slot?.kind === "asks" && <Sent/>;
+  const read = reading.slot && <ReadingLine reading={reading} slot={reading.slot} sent={sent} sentId={`${id}-sent`} onSent={() => setSent(!sent)}/>, sending = sent && reading.slot?.kind === "asks" && <Sent id={`${id}-sent`}/>;
   // A change by hand took the note away; what is still open about the table stays.
-  if (!made || !said) return read && reading.slot?.kind !== "said" ? <>{note(read, true)}{sending}</> : null;
+  if (!made || !said) return read && reading.slot?.kind !== "said" ? <>{note(<>{read}{close}</>)}{sending}</> : null;
   const named = (images: readonly string[]) => images.slice(0, NAMES).map(nameOf).join("\n"), {table, uses} = made, unitName = (kind: "animal" | "run") => kind === "animal" ? "個体" : "実験回";
   const some = (label: string, images: readonly string[]) => images.length > 0 && <button type="button" className={styles.some} title={named(images)} aria-label={`${label} ${images.length} 枚を選ぶ`} onClick={() => onSelect(images)}>{label} {images.length} 枚</button>;
   // Another column finds the images: the table is read anew by it.

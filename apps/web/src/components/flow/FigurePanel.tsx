@@ -53,9 +53,13 @@ function Lines({lines, onAction}: {lines: readonly Line[]; onAction: Props["onAc
 /** While images are still measured, the points and means that there are: a p value of a part would only change again. */
 const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, notes: []});
 
+/** The same text with other digits in the place of a p value, as wide as that: it is never seen, and keeps the place. */
+const withoutP = (text: string) => text.replace(/p ([=<]) [\d.e-]+/g, (own, sign: string) => `p ${sign} `.replace(/[=<]/, "\u2026").padEnd(own.length, "0"));
 /** What came out: the figure of one measure, its words, and the other measures as small figures to choose from. */
 export function FigurePanel({measures, offered, answers, groups, runs, height, loose, measured, unmeasured, otherwise, waiting, asking, held, by, pending, error, selected, imageName, onImage, onMeasure, onAction, onKeep, note, shift, onShift, pairs}: Props) {
-  const [first, ...others] = measures, live = answers[0], partial = waiting > 0 || held, shown = useMemo(() => live && typeof live === "object" ? partial ? inPart(live) : live : null, [live, partial]), words = shown && wordsOf(shown, waiting > 0 ? {} : {loose, unmeasured, otherwise});
+  const [first, ...others] = measures, live = answers[0], partial = waiting > 0 || held, shown = useMemo(() => live && typeof live === "object" ? partial ? inPart(live) : live : null, [live, partial]), reads = held && !waiting && !!live && typeof live === "object",
+    // While a table is read, the words are those that will stand there, but for the p values: these take their place later, and nothing moves.
+    words = shown && wordsOf(reads ? live : shown, waiting > 0 ? {} : {loose, unmeasured, otherwise}), hidden = reads && (live.comparisons.length > 0 || !!live.omnibus);
   // The pairs are chosen in the figure: two groups one after the other. `first` is the one that waits for its other one.
   const [picking, setPicking] = useState<{first: string | null} | null>(null), choosing = pairs && !partial ? picking : null;
   const pick = (condition: string) => {
@@ -70,11 +74,10 @@ export function FigurePanel({measures, offered, answers, groups, runs, height, l
     {shown ? <ComparisonFigure live={shown} height={Math.min(420, shown.positive ? Math.max(260, height - limitHeight(shown.positive)) : height)} groups={groups} runs={runs} label={`${first.title}。${words!.headline}`} selected={selected} imageName={imageName} onImage={onImage} picking={choosing && {first: choosing.first, onPick: pick}}/>
       : <p className={styles.nothing}>{typeof live === "string" ? errorCodeMessage(live) : error || (waiting ? "測った画像から、点が出る" : !measured && unmeasured ? "どの画像でも、輪郭を検出できなかった。画像を開くと、理由が出る" : pending || measures.length ? "図を作っている" : "測った画像がまだない")}</p>}
     {words && <div className={styles.words}>
-      {/* While the table is read, everything stands where it will stand with the p value: no button moves when that comes. */}
-      {held && !waiting ? <p className={styles.headline} role="status">p 値：表を読み終えてから</p> : words.headline && <p className={styles.headline}>{words.headline}</p>}
+      {words.headline && <p className={`${styles.headline} ${styles.kept}`}>{hidden ? <><span role="status">p 値：表を読み終えてから</span><span aria-hidden="true">{withoutP(words.headline)}</span></> : words.headline}</p>}
       {by && <p>{by}</p>}
       {words.changes.length > 0 && <table className={styles.changes}><caption>{words.against ? `${words.against} との比較` : "比べた組"}</caption><tbody>
-        {words.changes.map(({name, text, p}) => <tr key={name}><th scope="row">{name}</th><td>{text}</td><td>{p}</td></tr>)}</tbody></table>}
+        {words.changes.map(({name, text, p}) => <tr key={name}><th scope="row">{name}</th><td>{text}</td><td>{hidden && p ? <span className={styles.later} aria-hidden="true">{withoutP(p)}</span> : p}</td></tr>)}</tbody></table>}
       {pairs && !waiting && (choosing ? <div className={styles.pairs} role="group" aria-label="比べる組" onKeyDown={event => {if (event.key === "Escape") {event.stopPropagation();setPicking(null);}}}>
         <p role="status">{choosing.first ? `「${groups.find(({condition}) => condition === choosing.first)?.label ?? choosing.first}」と比べる群を押す` : "図の群を 2 つ押すと、その組を比べる。もう一度押すと、比べない"}</p>
         {pairs.chosen && <button type="button" className={styles.button} onClick={() => {setPicking({first: null});pairs.onBack();}}>{pairs.control ? "対照との比較に戻す" : "選んだ組を消す"}</button>}
