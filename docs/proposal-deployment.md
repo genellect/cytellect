@@ -105,6 +105,9 @@ each user (`users.id`); the settlement trigger stays as it is, and the previous 
 on a database with `0006`, where a trigger numbers the users it adds. `0007` only adds an empty
 column, for the lab's name in a request for the Web app.
 
+Apply `0008` before the code that signs in with Google: without its table, taking a person out of a lab on `/admin` fails.
+It only adds an empty table.
+
 ## Deploy and verify without paid requests
 
 Record the source commit and existing deployment version before deploying:
@@ -171,7 +174,8 @@ Modal's own spend limit stays in place as the outer bound.
 | `DEVICE_MONTHLY_REQUESTS` | variable | Read only by Worker versions before migration `0005`, which disable the service without it. Keep it while a rollback to such a version is possible; the current version ignores it and no longer counts requests |
 | `LEGACY_INVITATIONS` | variable | `"false"` closes `/v1/admin/invitations`, `/v1/devices` and invitation tokens after installations have moved to login |
 | `WEB_ENVIRONMENT` | variable | `staging` or `production`: the Web service this Worker signs in for. Empty, or anything else, keeps the [Web sign-in](#web-sign-in) closed |
-| `WEB_APP_ORIGIN` | variable | Address of the Web app, `https://` and host only, for the mail to a person whom the owner put in a [lab](proposal-service.md#labs). Empty or malformed: that mail is not sent, and `/admin` says so |
+| `WEB_APP_ORIGIN` | variable | Address of the Web app, `https://` and host only, for the mail to a person whom the owner put in a [lab](proposal-service.md#labs) and for the way back from Google. Empty or malformed: that mail is not sent, `/admin` says so, and the Web sign-in is closed |
+| `GOOGLE_LOGIN_CLIENT_ID`, `GOOGLE_LOGIN_CLIENT_SECRET` | secrets | The OAuth client (type "Web application") of the [Web sign-in](#web-sign-in), one for each environment. Without them the Web sign-in is closed |
 | `IDENTITY_SIGNING_KEY` | secret | Ed25519 private key (a JWK with a `kid`) that signs the statement of user, lab and role for the hosted API. Without it none is issued |
 
 Until `OWNER_EMAIL` and `ADMIN_SIGNING_KEY` are set, the login and admin APIs
@@ -180,16 +184,24 @@ CLI's protected prompt, never as arguments or in tracked files. The global
 proposal budget remains `MONTHLY_BUDGET_USD`.
 
 <a id="web-sign-in"></a>**Web sign-in (in preparation, offered to nobody yet).** `WebSessions`
-signs in the members of a lab (`labs`, `lab_members`) for the planned Web service. Anyone else is
-asked for the name of their lab, and the owner lets them in on `/admin` or from the link in the
-mail ([labs](proposal-service.md#labs)). It uses the
-settings, limits and mail above. The approval for the cloud features plays no part, but a
+signs in the members of a lab (`labs`, `lab_members`) for the planned Web service, with Google
+(OpenID Connect, authorization code with PKCE; `src/google-login.ts`). The owner registers people
+under **研究室** on `/admin` ([labs](proposal-service.md#labs)). At the first sign-in the Google
+account is tied to the person with its address, if Google had them prove that address
+(`email_verified`; an account made with a university's address counts). From then on the account's number (`sub`)
+alone counts. Whoever is not registered is told so; nothing is recorded and nobody hears of it.
+When somebody's Google account is another one now, take them out of the lab and add them again. A sign-in
+ends the session that the same browser had before. The approval for the cloud features plays no part, but a
 revoked person is refused there too. It is a named entrypoint that `src/worker.ts` exports
 beside the public handler: only a Worker of the same account with a Service Binding
 (`entrypoint = "WebSessions"`) can call it, and `/v1/auth/web/*` answers 404 on the public
 addresses. The configuration's `main` must therefore be `src/worker.ts`. A file that still
 names `src/index.ts` deploys the same routes without this entrypoint, and `wrangler dev` does
 not start with it.
+
+The owner makes the OAuth client in the Google Cloud console (Google Auth Platform, scopes `openid`
+and `email`), with the redirect URI `<WEB_APP_ORIGIN>/v1/auth/web/google/callback`, and stores its
+two values as secrets at the CLI's prompt.
 
 Make the key pair for `IDENTITY_SIGNING_KEY` in a private folder outside the checkout:
 
@@ -315,8 +327,11 @@ call with a token starts a GPU container and counts as GPU time.
   counts its monthly requests in `device_usage` again. The current version does not
   increment those counters, so after a rollback each device starts from its count
   at the time `0005` was deployed, not from the requests made since.
-- A version from before migration `0006` runs on a database with `0006` and `0007` and ignores what they
+- A version from before migration `0006` runs on a database with `0006` to `0008` and ignores what they
   added. It has no `WebSessions`, so the Web sign-in stops until a newer version is deployed.
+- A version from before migration `0008` does not know the ties to Google accounts: someone who is taken out of a lab while
+  it runs keeps theirs. They cannot sign in, but if they join a lab again, only that account opens it. To undo the tie, add
+  them and take them out once more with the newer version.
 - For actual model enablement, require the live public-case report, confirmed model
   access, production monthly budget, per-device allowance, current pricing, secret
   provisioning and reviewed nonzero configuration. Use a separately reviewed

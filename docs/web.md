@@ -610,8 +610,7 @@ version is placed then loads the next screen whole, and needs files of its own v
 The screens know one thing about how people sign in: `signInAddress(next)` in `lib/web-account.ts`, the address that the button
 opens. The service returns to `next`, if that is `/workspace/` or `/account/` with its query or `/login/?done`, and otherwise to `/`. Whoever does
 not get in returns to `/login/` with the reason behind a `#`, which reaches no server and no log and which the screen takes out
-of the address at once. The service's side of it comes with unit W29 of the
-[plan](drafts/cloud-migration/plan.md).
+of the address at once. The entry and the relay do the rest ([Web sign-in](proposal-deployment.md#web-sign-in)).
 
 A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it
 was opened for:
@@ -639,7 +638,7 @@ To work on these screens with everything behind them:
 
 ```sh
 pnpm --filter @cytellect/web build:cloud
-uv run python scripts/cloud_stack.py      # http://localhost:8970; sign in at http://localhost:8972, which stands in for Google
+uv run python scripts/cloud_stack.py      # http://localhost:8970; a page on 8972 stands in for Google
 pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
 ```
 
