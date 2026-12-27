@@ -3,6 +3,7 @@ import {reportConnection} from "./local-connection";
 import {cloudMessage} from "./cloud-messages";
 import {ACCOUNT_HEADER, noteAnswer, noteRefusal, openedFor} from "./web-session";
 import {refusalMessage} from "./workspace/intake-reasons";
+import type {components} from "./generated";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
 /** The Web service: a static export whose address also answers /v1 (docs/web.md). None of the PC edition's own routes exist there. */
 export const CLOUD_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "cloud";
@@ -116,14 +117,22 @@ export async function fetchPrivateResponse(path: string, signal?: AbortSignal): 
  const headers = openedFor() ? {[ACCOUNT_HEADER]: openedFor()} : undefined;
  const send = () => fetch(API + path, {credentials:"include",cache:"no-store",signal,headers});
  const result = LOCAL_MODE ? await localExchange(send, path) : await sent(send);
- if (!result.ok) noteRefusal(result.status, await detailCode(result, ""));
- if (!result.ok) throw new ApiError("artifact_unavailable", result.status);
+ if (!result.ok) {
+  // The Web service says why: the time of an export is over, its storage does not answer now, or the session has ended.
+  const code = await detailCode(result, "artifact_unavailable");
+  noteRefusal(result.status, code);
+  throw new ApiError(CLOUD_MODE ? code : "artifact_unavailable", result.status);
+ }
  noteAnswer();
  return result;
 }
+/** A ZIP that a job has made: in the Web service the browser takes it from the storage, whose answer names the file. */
+const JOB_ZIP = /^\/v1\/jobs\/[^/?]+\/files\/[^/?]+\.zip$/;
 export async function download(path: string, name: string) {
+ const anchor = document.createElement("a"); anchor.download=name;
+ if (CLOUD_MODE && JOB_ZIP.test(path)) {anchor.href=(await request<components["schemas"]["FileLink"]>(`${path}/link`)).url;anchor.click();return;}
  const blob = await fetchBlob(path); const url = URL.createObjectURL(blob);
- const anchor = document.createElement("a"); anchor.href=url;anchor.download=name;anchor.click();
+ anchor.href=url;anchor.click();
  setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 /** The texts by code. The Web service reads its own first (`cloud-messages.ts`, whose test reads every text here). */

@@ -32,6 +32,8 @@
  "tests/test_cloud_files.py": 20.0,
  "tests/test_cloud_job_queue.py": 22.0,
  "tests/test_cloud_objects.py": 4.0,
+ "tests/test_cloud_outputs.py": 13.0,
+ "tests/test_cloud_publish.py": 72.0,
  "tests/test_cloud_check.py": 8.0,
  "tests/test_cloud_cli.py": 22.0,
  "tests/test_cloud_image.py": 0.1,

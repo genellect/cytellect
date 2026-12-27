@@ -3,7 +3,10 @@ the expected joins, ledgers and missing reasons cannot be fixed on a real image)
 import csv
 import io
 import json
+import tracemalloc
 import zipfile
+from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,8 +14,11 @@ import pytest
 from cytellect_analysis.masks import validate_labels
 from cytellect_analysis.nucleolar_shape import nucleolar_eccentricity, object_eccentricity
 from cytellect_analysis.nucleus_table import nucleolar_morphology, nucleus_table, nucleus_table_files
-from cytellect_analysis.regions import Calibration2D
+from cytellect_analysis.regions import Calibration2D, _array_hash
+from cytellect_api import nucleus_tables
 from cytellect_api.db import revisions, workspaces
+from cytellect_api.files import LocalFiles
+from cytellect_api.nucleus_tables import joining
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker import regions
 from sqlalchemy import select, update
@@ -22,6 +28,7 @@ from test_region_nuclear_worker import install_detector, nuclear_fields
 from test_region_worker import execute
 
 SHA = "a" * 64
+OUTLINES = Path(__file__).resolve().parents[1] / "fixtures/public/baseline/outlines.npz"
 
 
 def _reference_eccentricity(nuclei, nucleoli):
@@ -307,6 +314,35 @@ def test_api_shows_nuclei_whose_nucleoli_file_is_missing_but_no_table_without_th
     assert without.status_code == 409 and without.json()["detail"] == "field_not_measured"
 
 
+def test_of_two_faults_the_one_of_the_nuclei_is_told_first(tmp_path, monkeypatch):
+    """Then that of the nucleoli, and at last that of their record: as before the Web service, which has to ask for all files first."""
+    client, store, _ = _api(tmp_path, monkeypatch, {"7": "candidate", "19": "candidate"})
+    nuclei, nucleoli, record = (store.safe_path("results", *names) for names in (
+        ("nuclear", "f1", "labels.npy"), ("nucleoli", "f1", "labels.npy"), ("nucleoli", "provenance.json")))
+    whole, child = nuclei.read_bytes(), nucleoli.read_bytes()
+
+    def told(nucleolar="nucleoli"):
+        answer = _get(client, nucleolar_revision_id=nucleolar)
+        return answer.status_code, answer.json()["detail"] if answer.status_code != 200 else {
+            row["nucleoli"]["reason"] for row in answer.json()["rows"]}
+
+    record.unlink()
+    without_record = told()
+    assert without_record == (500, "internal_error")
+    np.save(nucleoli, np.zeros_like(np.load(nucleoli)))  # Other outlines than the recorded ones: their record is not asked for.
+    assert told() == (200, {"nucleolar_revision_unavailable"})
+    mismatch = (409, "nucleus_table_mask_mismatch")
+    np.save(nuclei, np.zeros_like(np.load(nuclei)))
+    assert told() == told("no such revision") == told("nuclear") == mismatch
+    nucleoli.write_bytes(child)
+    assert told() == mismatch
+    with nuclei.open("wb") as file:  # No label image at all.
+        np.savez(file, labels=np.zeros((2, 2)))
+    assert told() == mismatch
+    nuclei.write_bytes(whole)
+    assert told() == without_record and told("no such revision")[0] == 404
+
+
 def test_corrected_values_state_where_their_background_came_from():
     """A confirmed ROI, an unconfirmed automatic candidate and no background are told apart in the table and CSV."""
     from cytellect_analysis.nucleus_table import _channel_background
@@ -400,3 +436,59 @@ def test_api_serves_the_table_only_to_the_owner_and_only_with_nucleoli_of_the_sa
         conn.execute(update(revisions).where(revisions.c.id == "nucleoli").values(workspace_id=mine))
     refused = _get(client, nucleolar_revision_id="nucleoli")
     assert (refused.status_code, refused.json()["detail"]) == (422, "nucleus_table_nucleolar_source_invalid")
+
+
+@pytest.mark.parametrize("nuclei,nucleoli", [
+    ("actd/40x_1.4_Rep1_Untreated_20211201_01_02/nuclei", None), ("bbbc013/A01/nuclei", None),  # 18 and 350 nuclei
+    ("actd/40x_1.4_Rep1_Untreated_20211201_01_02/nuclei", "actd/40x_1.4_Rep1_Untreated_20211201_01_02/nucleoli"),
+    ("bbbc013/A01/nuclei", "bbbc013/A01/nuclei"),  # Nucleoli that fill their nuclei: more pixels than any real ones have.
+])
+def test_the_table_takes_no_more_memory_than_is_counted_for_it(tmp_path, nuclei, nucleoli):
+    """In a container of the Web service it waits until so much is free. The outlines are those of public images."""
+    saved = np.load(OUTLINES)
+    paths = [tmp_path / f"{number}.npy" for number, name in enumerate((nuclei, nucleoli)) if name]
+    for path, name in zip(paths, (nuclei, nucleoli), strict=False):
+        np.save(path, saved[name])
+    rows = _saved_rows(saved[nuclei])
+    tracemalloc.start()
+    try:
+        labels = [np.load(path) for path in paths]
+        for array in labels:
+            _array_hash(array, "<u4")
+        _table(nuclear_table=rows, nuclear_labels=labels[0], nucleolar_states={},
+               **({} if nucleoli else {"nucleolar_source": None}), nucleoli=labels[1] if nucleoli else None)
+        taken = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert taken <= joining(*paths) <= 2 * taken + 1024**2
+
+
+def test_the_label_images_are_read_and_joined_while_their_memory_is_taken(tmp_path, monkeypatch):
+    """Both of them, and no file is asked for meanwhile: whoever waits for a file while he has memory can stop everybody."""
+    client, _, _ = _api(tmp_path, monkeypatch, {"7": "candidate", "19": "candidate"})
+    taken, happened, load, get, join = [], [], np.load, LocalFiles.get, nucleus_tables.nucleus_table
+
+    @contextmanager
+    def taking(_files, memory):
+        taken.append(memory)
+        happened.append("taken")
+        yield
+        happened.append("given back")
+
+    def loaded(path, **options):
+        if "mmap_mode" not in options:
+            happened.append("read")
+        return load(path, **options)
+
+    monkeypatch.setattr(LocalFiles, "taking", taking)
+    monkeypatch.setattr(LocalFiles, "get", lambda files, *parts: (happened.append("asked for"), get(files, *parts))[1])
+    monkeypatch.setattr(nucleus_tables.np, "load", loaded)
+    monkeypatch.setattr(nucleus_tables, "nucleus_table", lambda **given: (happened.append("joined"), join(**given))[1])
+    assert _get(client, nucleolar_revision_id="nucleoli").status_code == _get(client).status_code == 200
+
+    def after(what):
+        return happened[[place for place, one in enumerate(happened) if one == "taken"][what]:]
+
+    assert after(0)[:5] == ["taken", "read", "read", "joined", "given back"] and after(1) == ["taken", "read", "joined", "given back"]
+    size = 1024**2
+    assert len(taken) == 2 and (taken[0] - size) == 6 * (taken[1] - size) > 0

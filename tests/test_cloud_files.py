@@ -6,6 +6,8 @@ hold synthetic (合成) bytes. The storage is one on this computer (fake_s3.py).
 
 import io
 import json
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -286,6 +288,19 @@ def test_an_array_that_is_kept_as_well_is_not_made_again(pc, web, storage, monke
     assert web.files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == array and got(storage) == ["array0.npy.cyz"]
 
 
+def test_only_the_arrays_that_are_not_kept_are_made_from_an_original(pc, web, monkeypatch):
+    """One colour of a file with two is kept: the other is made, and nothing is written in the place of the first."""
+    fid, made = pc.images["ome"], []
+    row = web.one(fields, id=fid)
+    first, second = (f"channel-{one['channel_id']}.npy" for one in row["image_info"]["channels"])
+    kept = {"key": "labs/1", "codec": "none", **row["image_info"]["channel_arrays"][first.removeprefix("channel-").removesuffix(".npy")]}
+    with web.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.id == fid).values(storage={**row["storage"], first: {**kept, "stored_bytes": kept["bytes"]}}))
+    rebuild = window.rebuild_arrays
+    monkeypatch.setattr(window, "rebuild_arrays", lambda info, original, source, targets, reader: made.append([*targets]) or rebuild(info, original, source, targets, reader))
+    assert web.files.field(pc.wid, fid, second).read_bytes() == on_the_pc(pc, "fields", fid, second) and made == [[second]]
+
+
 def test_what_came_damaged_is_fetched_once_more_and_then_refused(pc, web, storage):
     files, fid = web.files, pc.images["two files"]
     [key] = [key for key in storage.objects if fid in key and key.endswith("ch0.tif.cyz")]
@@ -348,13 +363,36 @@ def test_an_original_that_was_packed_meanwhile_is_found_at_its_new_place(pc, web
     storage.hold = packed
     assert files.field(pc.wid, fid, "channel-dna.npy").read_bytes() == on_the_pc(pc, "fields", fid, "channel-dna.npy")
     assert files.field(pc.wid, fid, "ch0.tif").read_bytes() == DAPI
-    # One that is gone, with a row that says nothing else, is missing. It is asked for once more, and not again and again.
+    # One that is gone, with a row that says nothing else, is lost: that says nothing of what was asked for. It is asked for once more, and not again and again.
     storage.hold = lambda method, name: None
     storage.objects.pop(kept["ch1.tif"]["key"])
     storage.asked.clear()
-    with pytest.raises(FileNotFoundError, match="^stored_file_missing$"):
+    with pytest.raises(StoredFileDamaged, match="^stored_file_damaged$"):
         files.field(pc.wid, fid, "ch1.tif")
     assert len(storage.asked) == 2
+
+
+def test_an_object_that_is_recorded_and_gone_is_lost_and_not_missing(pc, web, storage):
+    """A result, a table, the arrays of an original and a folder: whoever asks is told so, unless the workspace is being deleted."""
+    files, result, table = web.files, web.one(attempts, id=pc.attempt)["outputs"], web.one(tables, id=pc.table)["storage"]
+    lab, one = web.one(workspaces, id=pc.wid)["lab_id"], pc.images["two files"]
+    place = f"labs/{lab}/{pc.wid}/runs/{pc.attempt}"
+    asked = {
+        result["result.json"]["key"]: [lambda: files.get(place, "result.json"), lambda: files.folder(place, ["result.json"])],
+        next(iter(table.values()))["key"]: [lambda: files.table(pc.wid, pc.table, next(iter(table)))],
+        web.one(fields, id=one)["storage"]["ch0.tif"]["key"]: [lambda: files.field(pc.wid, one, "channel-dna.npy")],
+    }
+    for key in asked:
+        storage.objects.pop(key)
+    for deleted, answer in ((False, StoredFileDamaged), (True, FileNotFoundError)):
+        with web.transaction() as conn:
+            conn.execute(update(workspaces).values(deleted=deleted))
+        for calls in asked.values():
+            for call in calls:
+                with pytest.raises(answer):
+                    call()
+    with pytest.raises(FileNotFoundError):  # And what no row names is missing, as on a PC.
+        files.get(place, "other.json")
 
 
 def test_whoever_waited_for_another_request_finds_the_new_place_as_well(pc, web, storage):
@@ -521,7 +559,7 @@ def test_eight_files_come_at_the_same_time(pc, web, storage):
     def ask(one):
         try:
             return files.field(pc.wid, *one).read_bytes()
-        except FileNotFoundError:
+        except StoredFileDamaged:
             return None
 
     with ThreadPoolExecutor(8) as threads:
@@ -538,15 +576,40 @@ def test_the_settings_say_where_the_files_are(tmp_path, storage):
     assert store.files._cache.most == 5
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the containers of the Web service run on Linux")
+def test_a_container_gives_the_memory_of_an_array_back(tmp_path, storage):
+    """What the C library keeps for the next array would stand beside the two limits of the cache."""
+    script = f"""if True:
+        import sys
+        import numpy as np
+        from pathlib import Path
+        from cytellect_api.cloud.files import connect_files
+        from cytellect_api.config import Settings
+        from cytellect_api.db import Store
+        def there():
+            return int(next(line for line in open("/proc/self/status") if line.startswith("VmRSS")).split()[1]) * 1024
+        store, settings = Store(Path(sys.argv[1])), {{"object_endpoint": None}}
+        if sys.argv[2] == "cloud":
+            settings = {storage.settings!r}
+        connect_files(store, Settings(Path(sys.argv[1]), **settings))
+        before = there()
+        for _ in range(3):
+            np.ones(20_000_000, np.uint8)
+        print(there() - before)"""
+
+    def left(kind):
+        return int(subprocess.run([sys.executable, "-c", script, str(tmp_path / kind), kind], capture_output=True, text=True, check=True, timeout=300).stdout)
+
+    assert left("cloud") < 5_000_000 < left("pc")
+
+
 def test_nothing_is_written_where_it_would_be_lost(web, tmp_path):
-    """The rest of the window follows with K5-2: a folder of the container ends with it. The files that a researcher chose for an
-    import are not given a place in the cache, which deletes those that were not used for the longest time."""
+    """A folder of the container ends with it. The files that a researcher chose for an import are not given a place in the cache,
+    which deletes those that were not used for the longest time."""
     before = sorted(tmp_path.rglob("*"))
-    for ask in (lambda: web.files.draft("w", "fields", "f"), lambda: web.files.publish_run({}, tmp_path), lambda: web.files.delete_workspace("w", ()),
-                lambda: web.files.send("x", media_type="text/csv", filename="x"), lambda: web.files.work("workspaces", "w", "imports", "i", "files"),
-                lambda: web.files.work("workspaces", "w", "fields", "f", "previews"), lambda: web.files.work("workspaces")):
+    for place in (("workspaces", "w", "imports", "i", "files"), ("workspaces", "w", "fields", "f", "previews"), ("workspaces",)):
         with pytest.raises(NotImplementedError):
-            ask()
+            web.files.work(*place)
     assert sorted(tmp_path.rglob("*")) == before
     assert web.files.free() is None  # Nobody can say how much an object storage still takes.
 
@@ -621,6 +684,41 @@ def test_a_workspace_is_opened_within_the_limits_and_shows_the_pictures_of_a_pc(
     assert files._cache._size <= most and files._cache._memory == files._cache._coming == 0
 
 
+def test_the_pictures_of_rgb_originals_wait_for_memory_as_well(tmp_path, storage, monkeypatch):
+    """They are drawn from the file itself, and nothing of them is kept. There is memory for two of them at a time."""
+    client, app, _ = authenticated(tmp_path / "pc")
+    client.headers.update(HEADERS)
+    wid, stream = client.post("/v1/workspaces", json={"title": "images"}).json()["id"], io.BytesIO()
+    rgb = np.stack([(plane >> 4).clip(0, 255).astype(np.uint8) for plane in (*PLANES, PLANES[0])], -1)
+    tifffile.imwrite(stream, rgb, photometric="rgb")
+    colours = {"input_mode": "display-rgb", "channels": [{"channel_id": "c1", "label": "c1", "identity_confirmed": True}]}
+    images = [client.post(f"/v1/workspaces/{wid}/region-fields", data={"specification": json.dumps(colours)},
+                          files={"ch0": ("rgb.tif", stream.getvalue(), "image/tiff")}).json()["id"] for _ in range(8)]
+    moved(app.state.store, tmp_path / "service", storage).engine.dispose()
+    one, draw, taken = 4 * rgb.size + 1024**2, regions.drawing_original, []
+    monkeypatch.setattr(cache, "AT_ONCE", 2 * one)
+    service, reader = entered(tmp_path / "service", storage)
+    counts, drawn_now = service.state.store.files._cache, []
+
+    def drawing(series):
+        drawn_now.append(series)
+        try:
+            taken.append((len(drawn_now), counts._memory))
+            time.sleep(0.01)
+            return draw(series)
+        finally:
+            drawn_now.pop()
+
+    monkeypatch.setattr(regions, "drawing_original", drawing)
+    with ThreadPoolExecutor(8) as threads:
+        answers = list(threads.map(lambda image: reader.get(f"/v1/region-fields/{image}/preview", params={"channel_id": "c1"}), images))
+    monkeypatch.setattr(regions, "drawing_original", draw)
+    for image, answer in zip(images, answers, strict=True):
+        assert (answer.status_code, answer.content) == (200, client.get(f"/v1/region-fields/{image}/preview", params={"channel_id": "c1"}).content)
+    assert len(taken) == 8 and all(at_once <= 2 and at_once * one <= memory <= 2 * one for at_once, memory in taken)
+    assert counts._memory == 0
+
+
 def test_the_outlines_of_one_image_are_made_at_a_time(web, monkeypatch):
     """How much memory they take depends on how long they are."""
     together, most = set(), []
@@ -649,7 +747,8 @@ def test_the_helper_has_moved_every_table(pc, web):
             assert {name for name in mine if mine[name] != other[name]} <= {"storage", "outputs", "lab_id"}
     kept = [entry for row in web.rows(fields) for entry in row["storage"].values()]
     assert len(kept) == 2 + 2 + 1 + 4 and all(entry["codec"] == "cyz" and entry["stored_bytes"] < entry["bytes"] for entry in kept)
-    assert run_key(web.one(workspaces, id=pc.wid)["lab_id"], pc.wid, pc.attempt, 0) in storage_names(web)
+    # The first file of the result is a ZIP, which is kept as it is.
+    assert {run_key(web.one(workspaces, id=pc.wid)["lab_id"], pc.wid, pc.attempt, number, packed=number > 0) for number in (0, 1)} <= {*storage_names(web)}
     assert not [path for path in Path(web.root).rglob("*") if path.is_file() and not path.name.startswith("cytellect.sqlite")]
 
 

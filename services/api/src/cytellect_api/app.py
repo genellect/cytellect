@@ -75,6 +75,7 @@ from .discussions import register_discussion_routes
 from .field_links import register_field_link_routes
 from .field_results import register_field_result_routes
 from .figure_render import register_figure_render_routes
+from .files import STORAGE_FAULTS
 from .imports import register_import_routes
 from .intake import register_intake_routes
 from .job_results import register_job_result_routes
@@ -91,7 +92,7 @@ from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
-from .views import FieldView, JobView, MasksView, RevisionView, SessionView, WorkspaceView
+from .views import FieldView, FileLink, JobView, MasksView, RevisionView, SessionView, WorkspaceView
 from .workspace_runs import register_workspace_run_routes
 from .workspace_selection import register_workspace_selection_routes
 
@@ -753,6 +754,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             ledger = compartment_ledger(rev["config"], read_json(result_file(store, rev, "measurements.json")),
                                         read_json(result_file(store, rev, "provenance.json")),
                                         None if field_id is None else [field_id])
+        except STORAGE_FAULTS:
+            raise
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         return {"policy": MISSING_POLICY, "fields": ledger}
@@ -823,6 +826,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             alternate = revision(alternate_id, who)
             try:
                 validate_region_revision(store, rev, alternate)
+            except STORAGE_FAULTS:
+                raise
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from None
         with store.transaction() as c:
@@ -1017,7 +1022,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             # Written before the write transaction opens; a refusal inside it removes them again.
             (draft.folder / "input.csv").write_bytes(content)
             write_json(draft.folder / "table.json", parsed)
-            draft.publish()
+            storage = draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 current = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
@@ -1029,6 +1034,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                         metadata=parsed["metadata"],
                         row_count=len(parsed["rows"]),
                         created=time.time(),
+                        storage=storage,
                     )
                 )
                 conn.execute(
@@ -1129,8 +1135,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     register_job_result_routes(api, store, owner, job_record)
 
-    @api.get("/v1/jobs/{jid}/files/{name}")
-    def job_file(jid: str, name: str, who: Owner):
+    def job_artifact(jid, name, who):
+        """The finished job of this owner and the type of one of its files that may be saved; 404 for any other file."""
         j = job_record(jid, who)
         allowed = {
             "figure.png": "image/png",
@@ -1183,6 +1189,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         if j["state"] != "succeeded" or not j["result_dir"]:
             raise HTTPException(404, "artifact_not_found")
         files, saved = store.files, j["result_dir"]
+        if files.expired(saved):
+            raise HTTPException(410, "export_expired")
         if name in ("figure.zip", "publication.zip"):
             record = "publication-archive.json" if name == "publication.zip" else "figure-archive.json"
             if not files.has(saved, name) or not files.has(saved, record):
@@ -1190,7 +1198,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             recorded = read_json(files.get(saved, record))
             if files.record(saved, name) != {"bytes": recorded.get("bytes"), "sha256": recorded.get("sha256")}:
                 raise HTTPException(404, "artifact_not_found")
-            return files.send(saved, name, media_type="application/zip", filename=name)
+            return j, "application/zip"
         if name != "analysis.zip" and (files.has(saved, "descriptive-output.json")
                                        or "figure_policy" in (j.get("payload") or {})):
             from cytellect_analysis.descriptive_output import (
@@ -1201,16 +1209,22 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             try:
                 index = read_descriptive_output_index(files.get(saved, "descriptive-output.json"))
                 artifact = descriptive_output_file(index, name)
+            except STORAGE_FAULTS:
+                raise
             except (ValueError, KeyError, TypeError, OSError, RecursionError):
                 raise HTTPException(404, "artifact_not_found") from None
             if (not files.has(saved, name)
                     or files.record(saved, name) != {"bytes": artifact.bytes, "sha256": artifact.sha256}):
                 raise HTTPException(404, "artifact_not_found")
-            media = allowed.get(name) or {"svg": "image/svg+xml", "pdf": "application/pdf", "png": "image/png"}[name.rsplit(".", 1)[-1]]
-            return files.send(saved, name, media_type=media, filename=name)
+            return j, allowed.get(name) or {"svg": "image/svg+xml", "pdf": "application/pdf", "png": "image/png"}[name.rsplit(".", 1)[-1]]
         if name not in allowed or not files.has(saved, name):
             raise HTTPException(404, "artifact_not_found")
-        return files.send(saved, name, media_type=allowed[name], filename=name)
+        return j, allowed[name]
+
+    @api.get("/v1/jobs/{jid}/files/{name}")
+    def job_file(jid: str, name: str, who: Owner):
+        j, media = job_artifact(jid, name, who)
+        return store.files.send(j["result_dir"], name, media_type=media, filename=name)
 
     register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision)
@@ -1234,9 +1248,11 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
     register_import_routes(api, store, settings, owner, workspace, touch)
-    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult)
+    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult, FileLink)
     if settings.runtime == "cloud":
         from .cloud.app import install
+        from .cloud.links import register_link_routes
 
         install(api, settings, store)
+        register_link_routes(api, store, owner, job_artifact)
     return api

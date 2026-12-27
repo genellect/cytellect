@@ -21,9 +21,9 @@ from cytellect_analysis.region_contracts import RegionAnalysisRequest, RegionCom
 from cytellect_api import outcomes, workspace_runs
 from cytellect_api.app import create_app
 from cytellect_api.db import Store, jobs, migrations, revisions, schema_head, uid, workspaces
-from cytellect_api.files import LocalFiles
+from cytellect_api.files import LocalFiles, StorageError
 from cytellect_api.mask_dependencies import can_rebind_compartment
-from cytellect_api.outcomes import analysis_outcome, ensure_outcomes, outcome_of
+from cytellect_api.outcomes import analysis_outcome, ensure_outcomes, outcome_of, outcome_with_fields
 from cytellect_api.region_enqueue import enqueue_region
 from cytellect_api.storage import read_json, write_json
 from cytellect_api.workspace_runs import advance_workspace_runs
@@ -300,6 +300,19 @@ def test_a_report_on_a_drive_that_does_not_answer_for_a_moment_is_read_again(tmp
     assert advance_workspace_runs(store, settings)
     assert view()["state"] == "succeeded" and len(waits) == 2
     assert store.one(revisions, id=revision["id"])["outcome"] == analysis_outcome(report_of(store, revision))
+
+
+def test_a_storage_that_does_not_answer_is_not_told_as_a_result_that_cannot_be_read(tmp_path, monkeypatch):
+    """The researcher would see a failed analysis, and a run would end with it. Nothing is saved: the next pass asks again."""
+    store, settings, view, revision = run_step_finished(tmp_path)
+    with monkeypatch.context() as silent:
+        count_reads(silent, *[StorageError("Timeout")] * 9)
+        assert not advance_workspace_runs(store, settings)
+        assert view()["state"] == "running" and store.one(revisions, id=revision["id"])["outcome"] is None
+        for ask in (outcome_of, outcome_with_fields):
+            with pytest.raises(StorageError):
+                ask(store, store.one(revisions, id=revision["id"]))
+    assert advance_workspace_runs(store, settings) and view()["state"] == "succeeded"
 
 
 def test_a_report_that_was_held_for_longer_is_looked_at_once_more_when_a_run_starts(tmp_path, monkeypatch):

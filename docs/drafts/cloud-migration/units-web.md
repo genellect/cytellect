@@ -315,7 +315,7 @@ CREATE TRIGGER settle_lab AFTER INSERT ON settlements WHEN NEW.lab_id IS NOT NUL
 END;
 ```
 
-`WebSessions`（`relay/web-entrypoint.ts`）は `WorkerEntrypoint` を継ぎ、次の 5 つだけを持つ（`code` と `verify` は、[W29](#w29-google-のログイン)で Google のログインに替わる）。補助の関数は `#` で始まる名前にする（ふつうの `private` は、外の Worker から呼べてしまう）。
+`WebSessions`（`relay/web-entrypoint.ts`）は `WorkerEntrypoint` を継ぎ、次の 5 つだけを持つ（下の `code` と `verify` は、[W29](#w29-google-のログイン)で `googleStart` と `googleFinish` に替わり、`end` が加わった）。補助の関数は `#` で始まる名前にする（ふつうの `private` は、外の Worker から呼べてしまう）。
 
 | 関数 | 答え |
 |---|---|
@@ -585,7 +585,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 - `me` の答えを待つのは 15 秒まで。Cookie を受け取らないブラウザーでは、そのことを書く。
 - WCAG 2.2 の AA。押す所の高さは 44 px 以上。幅 320 px でも、横に動かさずに読める。動く飾りは置かない。
 - 蛍光の形の出典は、[オープンソースの表示](../../oss.md#web-サイトの部品と素材)。
-- `scripts/cloud_stack.py` は、画面、入口、中継サービス、API を手元でつなぐ。Google の代わりのページ（`http://localhost:8972`）で人を選ぶと、中継サービスの本物のログイン状態を渡す。研究室 2 つ、人 3 人と、登録のない人 1 人。
+- `scripts/cloud_stack.py` は、画面、入口、中継サービス、API を手元でつなぐ。Google の代わりのページ（`http://127.0.0.1:8972`）で人を選ぶ。研究室 2 つ、人 3 人と、登録のない人 1 人。
 - W09-2 が残した文を、`cloud` の時だけ替える：AI へ送り直す時の「課金される場合があります」は「今月の枠を使う場合があります」。「お問い合わせください」で終わる文の横に、リンク「お問い合わせ」。`waitJob` の「作業の保存期限を確認してください」は「処理が見つかりません。画面を再読み込みしてください。」。
 
 **試験**
@@ -681,7 +681,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 答えの 2 つ目は、新しく作ったかどうか。
 - 確定の答えが届かず、成否がわからない時（`CommitUnanswered`。K2-2）は、ファイルを消さない。行のないファイルは、夜間の掃除（K16-2）が消す。
 - 受け取る前の確認（`upload_guard.py`、CSV の取り込みを含む）と受け取りの DB の読み書きは、スレッドで行う。いまはイベントループの中で待つので、ロックが空くまで、ほかの依頼も止まる。
-- `draft.publish()` の戻り値が `None` でなければ、`fields.storage` に入れる（列は K5-1）。
+- `draft.publish()` の戻り値を、`fields.storage` に入れる（PC 版では `null`。K5-2 が、いまの 2 つの窓口にも入れた）。
+- 保管先の失敗（`files.STORAGE_FAULTS`）は、読めない画像（422）に替えずに通す（K5-2）。
 - `keep_arrays=False` の時は、`channel-<番号>.npy` と `labels.npy` を書かず、書いた時と同じハッシュ値だけを計算する。値は同じになる（試作で、`image_info` が一致した）。Web サービスでは、配列は、要る時に元画像から作り直す（K5-1）。
 
 **手順** 1. いまの 2 つの窓口に、答えと DB の行を固定する試験を足す。2. `registration.py` を作り、`regions.py`、`region_ome.py` の順に替える。3. `keep_arrays=False` を足す。4. ブランチで、基準との比較（E1）と Windows の試験を動かす。
@@ -1254,26 +1255,30 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **目的** Web サービスのログインを、Google に替える（2026-12-26、オーナーの判断。段階 4 から移した）。メールのコードによる Web のログインと、Web の利用申請はなくす。同じ人を 2 つに分けない。
 
-**変えるもの** `services/proposal-worker/migrations/0008_identities.sql`（新規）、`relay/google-login.ts`、`google-login.test.ts`（新規）、`relay/web-sessions.ts`（`code` と `verify` を消す）、`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`src/index.ts`、`scripts/cloud_stack.py`（Google の代わりを、本物と同じ窓口にする）、`SECURITY.md` と `SECURITY.en.md`。
+**変えるもの** `services/proposal-worker/migrations/0008_identities.sql`（新規）、`relay/google-login.ts`、`google-login.test.ts`（新規）、`relay/web-entrypoint.ts`（`code` と `verify` の入口をなくす）、`relay/access.ts`（署名の確かめ方を共有する）、`services/app-worker/src/route.ts`、`src/index.ts`、`scripts/cloud_stack.py`（Google の代わりを、本物と同じ窓口にする）、`SECURITY.md` と `SECURITY.en.md`。
 
 **仕様**
 - 表 `user_identities (provider TEXT CHECK (provider = 'google'), subject TEXT, user_id TEXT REFERENCES users (id), created_at INTEGER, PRIMARY KEY (provider, subject), UNIQUE (provider, user_id))`。人を見分けるのは、Google の `sub` だけ。メールアドレスでは見分けない（[Google の説明](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)）。
-- 流れ：`GET /v1/auth/web/google/start?next=` が、`state`、`nonce`、PKCE（戻りの `code` を横取りされても使えなくするしくみ。S256）を作り、10 分の Cookie `__Host-cytellect-google`（`HttpOnly`、`SameSite=Lax`）に入れて、Google へ移す。求める範囲は `openid email` だけ。共用の PC で前の人のまま入らないように、いつもアカウントを選ばせる（`prompt=select_account`）。`GET /v1/auth/web/google/callback` は、`state` を比べ、`code` を中継サービスへ渡す。中継サービスが Google とトークンを交換し、署名（Google の公開鍵、RS256）、`iss`、`aud`、`exp`、`nonce` を確かめる。
+- 流れ：`GET /v1/auth/web/google/start?next=` が、`state`、`nonce`、PKCE（戻りの `code` を横取りされても使えなくするしくみ。S256）を作り、10 分の Cookie `__Host-cytellect-google-<state>`（`HttpOnly`、`SameSite=Lax`。2 つのタブで始めても、どちらも入れる。新しいものから 5 つまで残す）に入れて、Google へ移す。求める範囲は `openid email` だけ。共用の PC で前の人のまま入らないように、いつもアカウントを選ばせる（`prompt=select_account`）。`GET /v1/auth/web/google/callback` は、`state` を比べ、`code` を中継サービスへ渡す。中継サービスが Google とトークンを交換し、署名（Google の公開鍵、RS256）、`iss`、`aud`、`exp`、`nonce` を確かめる。
 - 戻りの答えは、転送ではなく、200 の小さなページで Cookie を書き、そのページから `next` へ移る。Google から続く転送では、`SameSite=Strict` の Cookie が次の依頼に付かないため。入れなかった時の戻り方は [W09-1](#w09-1-ログイン最初の画面アカウント)。
+- ログインすると、同じブラウザーの前のログイン状態を終わらせる（中継サービスの `end(hash)`）。Google からの戻りには `Strict` の Cookie が付かないため、ログイン状態のハッシュを、`Lax` の Cookie `__Host-cytellect-here` に置く。ハッシュでは、だれも入れない。やめた時と入れなかった時は、前のログイン状態を残す。
+- `next` は、画面の住所（`/workspace/` と `/account/`、その問い合わせ文字列、`/login/?done`）だけを受ける。ほかは `/` にする。
 
 | 場合 | すること |
 |---|---|
 | `sub` が登録済み | その人としてログインする。メールアドレスが変わっていてもよい |
-| `sub` は初めてで、`email` が、まだ Google と結び付いていない登録済みの人と一致し、Google がそのアドレスを管理している（`@gmail.com` で終わるか、`email_verified` が真で `hd` がある） | その人に `sub` を結び付けてログインする |
-| そのほか（登録がない、停止した人、研究室に入っていない人、Google がアドレスを管理していない） | `#unknown=<メールアドレス>` へ戻す。人を作らず、何も記録せず、だれにも知らせない |
+| `sub` は初めてで、`email` が、まだ Google と結び付いていない登録済みの人と一致し、Google が本人のものと確かめている（`email_verified` が真）。大学のアドレスで作った Google アカウントでも入れる | その人に `sub` を結び付けてログインする |
+| そのほか（登録がない、停止した人、研究室に入っていない人、Google が確かめていないアドレス） | `#unknown=<メールアドレス>` へ戻す。人を作らず、何も記録せず、だれにも知らせない |
 
 - 使えるのは、W05-1 と同じく、研究室に入っていて、停止していない人だけ。研究室と人は、オーナーが管理ページの「研究室」（[W05-2](#w05-2-オーナーの承認で研究室を作る)）で登録する。
-- 失敗のコード：`sign_in_expired`（`state` の違い、10 分の期限切れ）、`sign_in_cancelled`（Google でやめた。画面には出さない）、`sign_in_failed`（そのほか）、`account_rate_limited`、`account_cloud_unavailable`。
+- 失敗のコード：`sign_in_cancelled`（Google でやめた。画面には出さない）、`sign_in_failed`（`state` の違い、10 分の期限切れ、そのほか）、`account_rate_limited`、`account_cloud_unavailable`。
 - 鍵 `GOOGLE_LOGIN_CLIENT_ID` と `GOOGLE_LOGIN_CLIENT_SECRET` は、中継サービスの秘密に置く。なければ `#failed=account_cloud_unavailable` へ戻す。検証と本番で別のクライアントにする。Google の画面での登録は、オーナーが行う。
 
 **試験** `google-login.test.ts`（鍵の組を試験の中で作る）：表の 3 行。同じ人がメールアドレスを変えた後の Google で入っても、`users` は 1 行。`state` の違い、`nonce` の違い、期限切れ、別の `aud`、`email_verified` が偽を断る。`next` にほかの住所を入れても移らない。`cloud-tests/entry.spec.ts` を、Google の代わりの窓口で通す。
 
-**完了の条件** 同じ人が 2 つに分かれない。登録のないアカウントで、D1 の行が 1 つも増えない。
+- 入口のなくなった `webCode` と `webVerify`、管理ページの Web の申請、使わなくなった列は、次の PR でまとめて消す。
+
+**完了の条件** 同じ人が 2 つに分かれない。登録のないアカウントで、利用者、研究室、アカウントの行が 1 つも増えない（回数の制限は、IP アドレスのハッシュだけを数える）。
 
 **戻し方** RB-5。鍵を消すと、だれも新しくログインできない（ログイン中の人は、そのまま使える）。
 

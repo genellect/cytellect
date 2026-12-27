@@ -7,15 +7,15 @@ Opens http://localhost:8970: the screens and the entry (services/app-worker), th
 D1, and the API with the runtime `cloud` on SQLite. It needs no account and nothing beyond this computer. Every start begins
 with new keys and empty data in a temporary folder, which it removes at the end: two laboratories with the three people below.
 
-The relay does not know the sign-in with Google yet (W29). http://localhost:8972 stands in for it: a page on which one chooses who
-to be. It gives the browser a real session of the relay, so everything behind the sign-in is the real thing. The API is on 8971.
-With another --port, the two follow it.
+http://127.0.0.1:8972 stands in for Google, on another site as the real one is: a page on which one chooses who to be, the exchange of the code, and the keys. All the
+rest of the sign-in is the real thing. The API is on 8971. With another --port, the two follow it.
 
 Not here yet: the object store (W14-2 of docs/drafts/cloud-migration/plan.md) and what runs the analyses (K12).
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -35,6 +35,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import uvicorn
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cytellect_api.app import create_app
 from cytellect_api.cloud.cli import prepare_database
 from cytellect_api.config import Settings
@@ -49,32 +51,56 @@ LABS = {
 QUIET = {"WRANGLER_SEND_METRICS": "false", "WRANGLER_HIDE_BANNER": "true", "CLOUDFLARE_CF_FETCH_ENABLED": "false"}
 PEOPLE = [email for _, people in LABS.values() for email in people]
 UNKNOWN = "tanaka@example.ac.jp"  # Has a Google account, and no place in a laboratory.
-# What a browser holds as its session. Each sign-in takes the next one of its person: a sign-out ends it for good.
-SESSIONS = {email: [secrets.token_urlsafe(32) for _ in range(100)] for email in PEOPLE}
+CLIENT = {"client_id": "local.apps.googleusercontent.com", "client_secret": secrets.token_hex(16)}
 
 
 def google(address: str) -> type[BaseHTTPRequestHandler]:
-    """Stands in for Google and the way back from it. The entry's own cookie is good here too: a browser asks for the host only."""
+    """Stands in for Google at `address` (services/proposal-worker/src/google-login.ts, GOOGLE_LOGIN_STAND_IN)."""
+    key, grants = rsa.generate_private_key(public_exponent=65537, key_size=2048), dict[str, dict[str, str]]()
+
+    def segment(value: bytes | dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode() if isinstance(value, dict) else value).rstrip(b"=").decode()
+
+    def number(value: int) -> str:
+        return segment(value.to_bytes((value.bit_length() + 7) // 8, "big"))
 
     class Google(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            asked = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            email, next_path = asked.get("as", [""])[0], asked.get("next", ["/"])[0]
-            if email == UNKNOWN:
-                self.send(302, {"Location": f"{address}/login/?{urllib.parse.urlencode({'next': next_path})}#{urllib.parse.urlencode({'unknown': email})}"})
-            elif SESSIONS.get(email):
-                self.send(302, {"Location": address + next_path, "Set-Cookie": f"__Host-cytellect-session={SESSIONS[email].pop()}; "
-                                "Max-Age=34560000; Path=/; Secure; HttpOnly; SameSite=Strict"})
+            url = urllib.parse.urlsplit(self.path)
+            asked = dict(urllib.parse.parse_qsl(url.query))
+            if url.path == "/keys":
+                public = key.public_key().public_numbers()
+                self.send(200, {"keys": [{"kid": "local", "kty": "RSA", "alg": "RS256", "use": "sig", "n": number(public.n), "e": number(public.e)}]})
+            elif url.path == "/authorize" and "as" in asked:  # Someone has chosen who to be.
+                code = secrets.token_urlsafe()
+                grants[code] = asked
+                self.send(302, "", {"Location": f"{asked['redirect_uri']}?{urllib.parse.urlencode({'state': asked['state'], 'code': code})}"})
+            elif url.path == "/authorize":
+                links = "".join(f'<p><a href="/authorize?{escape(urllib.parse.urlencode({**asked, "as": one}))}">{one}</a></p>' for one in [*PEOPLE, UNKNOWN])
+                self.send(200, f"<!doctype html><title>Google</title><h1>Who is it?</h1>{links}")
             else:
-                links = "".join(f'<p><a href="/?{escape(urllib.parse.urlencode({"as": one, "next": next_path}))}">{one}</a></p>' for one in [*PEOPLE, UNKNOWN])
-                self.send(200, {"Content-Type": "text/html; charset=utf-8"}, f"<!doctype html><title>Google</title><h1>Who is it?</h1>{links}")
+                self.send(404, "")
 
-        def send(self, status: int, headers: dict[str, str], body: str = "") -> None:
+        def do_POST(self) -> None:
+            given = dict(urllib.parse.parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))
+            grant = grants.pop(given.get("code", ""), None)
+            challenge = segment(hashlib.sha256(given.get("code_verifier", "").encode()).digest())
+            if not grant or challenge != grant["code_challenge"] or CLIENT.items() - given.items():
+                return self.send(400, {"error": "invalid_grant"})
+            email, now = grant["as"], int(time.time())
+            signed = f"{segment({'alg': 'RS256', 'kid': 'local'})}." + segment({
+                "iss": address, "aud": CLIENT["client_id"], "sub": hashlib.sha256(email.encode()).hexdigest(), "email": email, "email_verified": True,
+                "hd": email.split("@")[1], "nonce": grant["nonce"], "iat": now, "exp": now + 3600})
+            return self.send(200, {"id_token": f"{signed}.{segment(key.sign(signed.encode(), padding.PKCS1v15(), hashes.SHA256()))}"})
+
+        def send(self, status: int, body: str | dict, headers: dict[str, str] | None = None) -> None:
+            data = (body if isinstance(body, str) else json.dumps(body)).encode()
             self.send_response(status)
-            for name, value in {**headers, "Cache-Control": "no-store", "Content-Length": str(len(body.encode()))}.items():
+            kind = "text/html; charset=utf-8" if isinstance(body, str) else "application/json"
+            for name, value in {"Content-Type": kind, "Content-Length": str(len(data)), "Cache-Control": "no-store", **(headers or {})}.items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(body.encode())
+            self.wfile.write(data)
 
         def log_message(self, *_: object) -> None:
             pass
@@ -96,13 +122,18 @@ def configure(folder: Path, port: int) -> None:
     relay = tomllib.loads((RELAY / "wrangler.toml.example").read_text(encoding="utf-8"))
     relay.update(name=entry["services"][0]["service"], main=str(RELAY / "src/worker.ts"))
     relay["d1_databases"][0]["database_id"] = "33333333-3333-4333-8333-333333333333"
-    relay["vars"] |= {"WEB_ENVIRONMENT": "staging", "IDENTITY_SIGNING_KEY": (keys / "identity-private.json").read_text()}
+    relay["vars"] |= {
+        "WEB_ENVIRONMENT": "staging", "IDENTITY_SIGNING_KEY": (keys / "identity-private.json").read_text(),
+        "OWNER_EMAIL": "owner@example.ac.jp", "ADMIN_SIGNING_KEY": secrets.token_hex(32), "WEB_APP_ORIGIN": f"http://localhost:{port}",
+        "GOOGLE_LOGIN_CLIENT_ID": CLIENT["client_id"], "GOOGLE_LOGIN_CLIENT_SECRET": CLIENT["client_secret"],
+        "GOOGLE_LOGIN_STAND_IN": f"http://127.0.0.1:{port + 2}",
+    }
     (folder / "entry.json").write_text(json.dumps(entry))
     (folder / "relay.json").write_text(json.dumps(relay))
 
 
 def seed() -> str:
-    """The relay's tables, the people in their laboratories, and their sessions, of which the relay keeps the hashes."""
+    """The relay's tables, and the people in their laboratories."""
     rows = []
     for number, (name, people) in LABS.items():
         rows.append(f"INSERT INTO labs (id, name, created_at) VALUES ('{number}', '{name}', 1);")
@@ -110,10 +141,6 @@ def seed() -> str:
             rows.append(f"INSERT INTO users (email, state, created_at) VALUES ('{email}', 'pending', 1);")
             rows.append("INSERT INTO lab_members (lab_id, user_id, role, joined_at) "
                         f"SELECT '{number}', id, '{role}', 1 FROM users WHERE email = '{email}';")
-            now = int(time.time() * 1000)
-            for session in SESSIONS[email]:
-                rows.append("INSERT INTO web_sessions (hash, user_id, created_at, last_used_at, expires_at) "
-                            f"SELECT '{hashlib.sha256(session.encode()).hexdigest()}', id, {now}, {now}, {now + 90 * 86_400_000} FROM users WHERE email = '{email}';")
     return "\n".join([*(path.read_text(encoding="utf-8") for path in sorted((RELAY / "migrations").glob("*.sql"))), *rows])
 
 
@@ -143,7 +170,7 @@ def main() -> None:
         with api.state.store.engine.begin() as conn:
             prepare_database(conn, "ttl")  # As a release does with `cytellect cloud migrate`; /v1/ready asks for it.
         server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port + 1, log_level="warning"))
-        stand_in = ThreadingHTTPServer(("localhost", port + 2), google(address))
+        stand_in = ThreadingHTTPServer(("127.0.0.1", port + 2), google(f"http://127.0.0.1:{port + 2}"))
         threading.Thread(target=stand_in.serve_forever, daemon=True).start()
         with (folder / "wrangler.log").open("w") as log:
             workers = subprocess.Popen([*wrangler, "dev", "--local", "-c", "entry.json", "-c", "relay.json", *state, "--ip", "localhost", "--port", str(port)],
@@ -157,7 +184,7 @@ def main() -> None:
                     try:
                         with urllib.request.urlopen(f"{address}/v1/ready", timeout=5):
                             ready = True
-                            print(f"Ready: {address}\nSign in at http://localhost:{port + 2}", flush=True)
+                            print(f"Ready: {address}", flush=True)
                     except OSError:
                         pass
                 time.sleep(0.5)

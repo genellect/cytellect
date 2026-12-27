@@ -169,7 +169,66 @@ def test_making_arrays_takes_no_more_memory_than_is_counted_for_it(registered, t
             taken = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
-        assert taken <= rebuilding(info, original) <= 4 * taken + 1024**2
+        assert taken <= rebuilding(info, original, folder / original) <= 4 * taken + 1024**2
+
+
+@pytest.mark.parametrize("what", ["three colours", "four colours", "outlines"])
+def test_a_file_that_is_packed_badly_takes_no_more_memory_than_is_counted_either(tmp_path, what):
+    """Numbers without any order, in one strip: the file, what is unpacked and the array are there at the same time."""
+    original, many = "labels.tif" if what == "outlines" else "ch0.tif", 4 if what == "four colours" else 3
+    if what == "outlines":
+        plane = values = np.random.default_rng(1).integers(0, 2**32, (640, 640), np.uint32)
+    else:
+        values = np.random.default_rng(1).integers(0, 256, (640, 640, many), np.uint8)
+        plane = values[..., :3].max(axis=-1)
+    options = {} if what == "outlines" else {"photometric": "rgb", "extrasamples": [2] * (many - 3)}
+    tifffile.imwrite(tmp_path / original, values, rowsperstrip=640, compression="zlib", **options)
+    np.save(tmp_path / "array.npy", plane)
+    array = {"bytes": (tmp_path / "array.npy").stat().st_size, "sha256": hashlib.sha256((tmp_path / "array.npy").read_bytes()).hexdigest()}
+    info = {"kind": "region-2d", "input_mode": "display-rgb", "shape": [640, 640], "channels": [{"channel_id": "c1"}], "inputs": {"ch0": {}, "labels": {}},
+            "channel_arrays": {"c1": array}, "labels_array": array}
+    [name] = arrays_of(info, original)
+    tracemalloc.start()
+    try:
+        rebuild_arrays(info, original, tmp_path / original, {name: tmp_path / "again"}, READER)
+        taken = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert taken <= rebuilding(info, original, tmp_path / original) <= 2 * taken + 1024**2
+
+
+@pytest.mark.parametrize("tile", [1024, 2048])
+@pytest.mark.parametrize("what", ["colours", "grey", "outlines", "ome"])
+def test_a_tile_that_is_larger_than_the_image_is_counted(tmp_path, what, tile):
+    """It is unpacked as a whole: here numbers without any order, of which the image is a corner."""
+    original, mode = {"outlines": "labels.tif", "ome": "ome.tif"}.get(what, "ch0.tif"), "display-rgb" if what == "colours" else "native"
+    kind = {"colours": np.uint8, "outlines": np.uint32}.get(what, np.uint16)
+    values = np.random.default_rng(1).integers(0, np.iinfo(kind).max, (tile, tile, 3) if what == "colours" else (tile, tile), kind)
+    options = {"tile": (tile, tile), "compression": "zlib"}
+    if what == "ome":
+        values = values[:100, :100]
+        tifffile.imwrite(tmp_path / original, np.stack([values, values]), ome=True, photometric="minisblack", metadata={"axes": "CYX"}, **options)
+    else:
+        tifffile.imwrite(tmp_path / original, values, metadata=None, photometric="rgb" if what == "colours" else "minisblack", **options)
+        with tifffile.TiffFile(tmp_path / original, mode="r+b") as tif:
+            for side in ("ImageWidth", "ImageLength"):
+                tif.pages[0].tags[side].overwrite(100)
+        values = values[:100, :100]
+    plane = values.max(axis=-1) if what == "colours" else values
+    np.save(tmp_path / "array.npy", plane)
+    array = {"bytes": (tmp_path / "array.npy").stat().st_size, "sha256": hashlib.sha256((tmp_path / "array.npy").read_bytes()).hexdigest()}
+    colours = ["c1", "c2"] if what == "ome" else ["c1"]
+    info = {"kind": "region-2d", "input_mode": mode, "shape": [100, 100], "channels": [{"channel_id": name} for name in colours],
+            "inputs": {"ome": {}} if what == "ome" else {"ch0": {}, "labels": {}}, "channel_arrays": dict.fromkeys(colours, array), "labels_array": array}
+    targets = {name: tmp_path / f"{name}.again" for name in arrays_of(info, original)}
+    tracemalloc.start()
+    try:
+        rebuild_arrays(info, original, tmp_path / original, targets, READER)
+        taken = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    # Of an OME-TIFF with two such planes one is unpacked after the other or both at once.
+    assert taken <= rebuilding(info, original, tmp_path / original) <= (8 if what == "ome" else 3) * taken + 1024**2
 
 
 # What an import records of a stack of two colours (docs/generic-regions.md, "Imports"). The ids are made of what the files say.

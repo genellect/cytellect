@@ -211,8 +211,9 @@ def test_inspection_requires_a_session_and_the_request_headers(tmp_path):
     assert not list((tmp_path / "tmp").glob("intake-*"))
 
 
-def test_a_copy_left_by_a_stopped_process_is_removed_at_start_and_by_cleanup(tmp_path):
-    """An inspection interrupted by a crash leaves its copy under tmp; it belongs to no workspace, so the API's
+@pytest.mark.parametrize("name", ["intake-stale", "files-stale"])
+def test_a_copy_left_by_a_stopped_process_is_removed_at_start_and_by_cleanup(tmp_path, name):
+    """An inspection interrupted by a crash leaves its copy under tmp, and so does the Web service with what it was sending; it belongs to no workspace, so the API's
     start and the worker's cleanup remove it once it is older than any inspection could be."""
     import os
     import time
@@ -221,7 +222,7 @@ def test_a_copy_left_by_a_stopped_process_is_removed_at_start_and_by_cleanup(tmp
 
     client, app, _ = authenticated(tmp_path)
     store = app.state.store
-    stale, live = tmp_path / "tmp" / "intake-stale", tmp_path / "tmp" / "intake-live"
+    stale, live = tmp_path / "tmp" / name, tmp_path / "tmp" / name.replace("stale", "live")
     for folder in (stale, live):
         folder.mkdir(parents=True)
         (folder / "upload.tif").write_bytes(TRUNCATED)

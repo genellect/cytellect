@@ -9,7 +9,7 @@
  */
 import type { LabMember } from "./auth-store";
 import {
-  AUTH, RATE, adminOrigin, approvalToken, authConfig, currentUser, ipBucket, labName, limited, mailedName, normalizeEmail, resendWait, sendCode, verifyCode,
+  AUTH, DAY, RATE, adminOrigin, approvalToken, authConfig, currentUser, ipBucket, labName, limited, mailedName, normalizeEmail, resendWait, sendCode, verifyCode,
   type AuthConfig, type CloudContext,
 } from "./cloud";
 import { sha256, token } from "./http";
@@ -27,7 +27,6 @@ export interface WebAnswer { status: number; body: Record<string, unknown> }
 export interface WebSignIn extends WebAnswer { session?: string }
 export type WebIdentity = { statement: string; expires_at: number } | { detail: string };
 
-const DAY = 24 * 60 * 60 * 1000;
 const SESSION = /^[A-Za-z0-9_-]{43}$/;
 
 const answer = (body: Record<string, unknown>): WebAnswer => ({ status: 200, body });
@@ -152,6 +151,11 @@ export async function webMe(ctx: WebContext, session: string): Promise<WebAnswer
 export async function webLogout(ctx: WebContext, session: string): Promise<WebAnswer> {
   if (typeof session === "string" && SESSION.test(session)) await ctx.auth.removeWebSession(await sha256(session));
   return { status: 204, body: {} };
+}
+
+/** Whoever knows only the hash of a session cannot use it; they can end it. */
+export async function webEnd(ctx: WebContext, hash: string): Promise<void> {
+  if (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) await ctx.auth.removeWebSession(hash);
 }
 
 export async function webIdentity(ctx: WebContext, session: string): Promise<WebIdentity> {
