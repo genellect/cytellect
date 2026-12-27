@@ -22,6 +22,8 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
   nuclearChannelId?: string; excluded?: boolean; reference?: boolean;
   /** How it was taken: images with another value may hold their colours in another order. `frame`: more of it, where the file says little. */
   taken?: string; frame?: string;
+  /** The channel that shows the nuclei by its pixels, where no name says it (nuclear_colour.py). */
+  nuclei?: string;
   /** Just registered in this session: placed by its folder also in a design that exists already. */
   added?: boolean}
 
@@ -53,9 +55,9 @@ export interface GroupingItem {
 }
 
 /** How an image was taken, as far as its file says it: its form (the kind of file and the colours in it) and its pixels. */
-export function takenAs({read, pixelSizeUm, width, height}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height">): {taken: string; frame?: string} {
+export function takenAs({read, pixelSizeUm, width, height}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height">): Pick<SetupField, "taken" | "frame" | "nuclei"> {
   const pixels = pixelSizeUm ? [pixelSizeUm.x, pixelSizeUm.y].map(size => Number(size.toPrecision(3))) : null;
-  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`})};
+  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {})};
 }
 
 const channelLabel = (channel: SetupChannel) => channel.stain || channel.label || channel.id;
@@ -85,11 +87,11 @@ function mostly<T>(all: readonly T[]): T | undefined {
 
 /** The images that have no stain roles yet, each kind with the channel that shows its nuclei. It is decided for each image: the names in its
  * own file come first; what was chosen for images before it, with the same channels, is taken only for a colour that has no name, and only
- * where more than its number says that it is the same: its wavelength, or an image that was taken in the same way. Where the names and
- * those before say different things, the researcher is asked. A stain is written as in the images before, or they could not be compared. */
+ * where more than its number says that it is the same: its wavelength, or an image that was taken in the same way. Where neither
+ * says it, the pixels may; where the names and those before say different things, or the pixels do not tell, the researcher is asked. A stain is written as in the images before, or they could not be compared. */
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   const usable = fields.filter(field => !field.excluded && !field.reference && field.channels.length);
-  const ready = new Map<string, SetupField[]>(), written = new Map<string, SetupChannel[]>(), kinds = new Map<string, {item: NuclearItem; ids: string[]}>(), known = new Map<string, NuclearItem | null>();
+  const ready = new Map<string, SetupField[]>(), written = new Map<string, SetupChannel[]>(), kinds = new Map<string, {item: NuclearItem; ids: string[]; seen: string[]}>(), known = new Map<string, NuclearItem | null>();
   for (const field of usable) if (settled(field)) {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
   for (const field of [...usable.filter(settled), ...usable.filter(field => !settled(field))]) for (const channel of field.channels) {
     const all = written.get(channel.id) ?? [];
@@ -100,9 +102,11 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
     if (!known.has(like)) known.set(like, nuclearItem(field, ready.get(configuration(field)) ?? [], written));
     const item = known.get(like);if (!item) continue;
     const kind = JSON.stringify([field.taken, item.channels, item.proposed, item.basis]), found = kinds.get(kind);
-    if (found) found.ids.push(field.id);else kinds.set(kind, {item: {...item, fieldId: field.id}, ids: [field.id]});
+    const seen = field.nuclei && !item.proposed ? [field.nuclei] : [];
+    if (found) {found.ids.push(field.id);found.seen.push(...seen);} else kinds.set(kind, {item: {...item, fieldId: field.id}, ids: [field.id], seen});
   }
-  return [...kinds.values()].map(({item, ids}) => ({...item, fieldIds: ids, fields: ids.length}));
+  // No name and no image before it says it: then the pixels do, of all images of a kind together. One of them may be wrong.
+  return [...kinds.values()].map(({item, ids, seen}) => {const proposed = item.proposed || mostly(seen) || "";return {...item, fieldIds: ids, fields: ids.length, proposed, basis: item.proposed ? item.basis : proposed && "画像"};});
 }
 /** `ready`: the images before it with the same channels. Null: there is nothing to save or to ask. */
 function nuclearItem(field: SetupField, ready: readonly SetupField[], written: ReadonlyMap<string, readonly SetupChannel[]>): NuclearItem | null {

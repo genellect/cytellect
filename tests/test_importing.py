@@ -364,6 +364,19 @@ def test_a_colour_picture_named_after_one_stain_shows_it_in_the_colour_that_hold
     assert [channel.stain for channel in read.info("2").channels] == [None, None, None]
 
 
+def test_the_pixels_say_which_colour_shows_the_nuclei_where_no_name_does(root):
+    """The registered picture of BBBC007 A9: actin in the first colour, DNA in the second."""
+    samples = Path(__file__).resolve().parents[1] / "apps/web/public/samples"
+    actin, dna = (np.asarray(Image.open(samples / f"bbbc007-a9-{name}.webp").convert("L")) for name in ("actin", "dna"))
+    tifffile.imwrite(root / "cells.tif", np.stack([actin, dna]), imagej=True, metadata={"axes": "CYX"})
+    for name, plane in {"1_DAPI.tif": dna, "1_Cy5.tif": actin}.items():
+        tifffile.imwrite(root / name, plane, metadata=None)
+    read = Import(root, {"fields": [planned("1", ("1_DAPI.tif", {"colour": "DAPI", "stain": "DAPI"}), ("1_Cy5.tif", {"colour": "Cy5"}))]})
+    cells = read.info("cells")
+    assert cells.reading.nuclei == cells.channels[1].channel_id and np.array_equal(read.array(cells.reading.nuclei, "cells"), dna)
+    assert read.info("1").reading.nuclei is None
+
+
 def test_the_bits_of_a_detector_and_of_a_smaller_type_are_kept(root):
     """In the plane that is measured nothing shows them any more: 4,095 and 255 are no end of 16 bits (saturation.py)."""
     twelve = numbers(2, 30, 40, top=4000)

@@ -138,6 +138,8 @@ class FieldReading(RegionModel):
     # The names of the files could be read in two ways, and their pixels were asked (same_place.py): they are the colours of this one
     # place, or pictures of several places, of which this is one. Undecided: the pixels do not tell, and the files stay apart.
     how: Literal["one_place", "several_places", "undecided"] | None = Field(default=None, exclude_if=_absent)
+    # Where no name says which colour shows the nuclei: the one that does by its pixels (nuclear_colour.py), if they tell.
+    nuclei: Id | None = Field(default=None, exclude_if=_absent)
 
 
 class HeightsChoice(RegionModel):

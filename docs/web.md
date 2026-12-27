@@ -162,10 +162,20 @@ the pictures to a band (from 841 px wide) and a width up to 840 px sets them one
 in a short window of a laptop's width. While files are sent and read, their count stands in place of the buttons, with 「中止」.
 When none of them gave an image, the reasons stand in place of the pictures.
 
-Once all images of a choice are there, their nuclei are detected as candidates in one run (requirement U03, 2026-12-21): right
-away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that
-shows nuclei. Images that come later take the stains of those with the same channels, and one run covers them together with the
-candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
+Once all images of a choice are there, their nuclei are detected as candidates in one run (requirement U03, 2026-12-21), on the
+colour that shows them. Which one that is, is decided for each image, by the first of these that says it:
+
+1. a name in its own file (DAPI, Hoechst, DRAQ),
+2. what holds for the images before it with the same channels: for a colour of the same wavelength, or one without a name in an
+   image that was taken alike (the same form of file and the same size of its pixels). A number alone (`c0`, `c1`) says nothing of
+   an image from another microscope,
+3. the pixels, of all images of its kind together ([how often they are right](validation.md#which-colour-shows-the-nuclei)),
+4. the researcher, who picks the image that shows nuclei. The other images do not wait for it.
+
+Images that come later get their stains in the same way, and nothing of the images before them changes. A name in a file is never
+replaced; only its way of writing follows the earlier images (`dapi` becomes `DAPI`), since stains written in two ways could not be
+compared. DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
+the new images together with the candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
 adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting
 and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain
 names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines

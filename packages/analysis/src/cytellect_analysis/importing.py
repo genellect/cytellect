@@ -43,7 +43,7 @@ from typing import Any, Literal, TextIO
 import numpy as np
 
 from . import open_images as readers
-from .colour_identity import Colour, KnownColours, stain_of, together
+from .colour_identity import DNA, Colour, KnownColours, stain_of, together
 from .import_files import digest_of
 from .import_images import Image, Images, Part, Shown
 from .import_planes import (
@@ -75,6 +75,7 @@ from .import_sets import (
     stem,
 )
 from .import_words import MAY_HAVE_GONE
+from .nuclear_colour import that_shows_nuclei
 from .open_images import (
     Channel,
     ImageFile,
@@ -102,6 +103,7 @@ LOSSY = frozenset({"JPEG", "WEBP"})
 NAMES = 12  # of the files of a picture, that are kept to tell which others belong to it
 OPEN_AT_ONCE = 16  # files
 PACKED_ABOVE = 32 * 1024**2  # bytes of pixels
+MOST_COMPARED = 8  # colours, to see which one shows the nuclei: more of them are a spectrum
 COMPARED = 12  # fields, where the names can be read in two ways
 WAITING_FILES, WAITING_BYTES = 48, 256 * 1024**2  # that stay open until it is their turn, and what these hold in memory
 FULL = frozenset({errno.ENOSPC, errno.EDQUOT})
@@ -1062,6 +1064,13 @@ class Reading:
                     written.arrays[name] = saved(folder / f"channel-{name}.npy", np.load(folder / f"channel-{name}.npy").astype(written.kind))
         return written
 
+    def _nuclei(self, written: Written, folder: Path, bright: bool) -> str | None:
+        """The colour that shows the nuclei by its pixels, where none is named after a stain of the nuclei."""
+        light = [one["channel_id"] for one in written.colours if not one["transmitted"]]
+        if bright or not 1 < len(light) <= MOST_COMPARED or any(stain_of(channel["stain"]) in DNA for channel in written.channels):
+            return None
+        return that_shows_nuclei({name: np.load(folder / f"{'outline' if name in written.outlines else 'channel'}-{name}.npy", mmap_mode="r") for name in light})
+
     def _ids(self, taken: Sequence[Taken], evidence: Sequence[Colour], before: Sequence[Sequence[Any]]) -> list[tuple[str, str]]:
         """The ids of the colours. An image that is only read in another way keeps those that it had."""
         old = {number: (name, matched) for number, name, matched in before}
@@ -1093,7 +1102,7 @@ class Reading:
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
-            "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
+            "nuclei": self._nuclei(written, folder, bright), "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
             "not_read": written.lost, "cut_off": opened.cut, **{name: value for name, value in facts_of(seen, bool(written.lost)).items() if value is not None}}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
         return RegionImageInfo.model_validate({

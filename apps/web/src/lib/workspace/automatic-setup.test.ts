@@ -92,6 +92,16 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     const day2 = taken("B", named("day2", [null, null], ["measure", "nuclear"]));
     expect(saved([day1, day2, taken("B", plain), taken("A", named("more", [null, null]))])).toEqual([[["later"], "c1 null measure", "c2 null nuclear"], [["more"], "c1 null nuclear", "c2 null measure"]]);
   });
+  it("lets the pixels say which colour shows the nuclei where no name and no image before does, all images of a kind together", () => {
+    const seen = (id: string, nuclei?: string, names: Array<string | null> = [null, null]): SetupField => ({...named(id, names), ...(nuclei ? {nuclei} : {})});
+    expect(saved([seen("a", "c2"), seen("b"), seen("c", "c2"), seen("d", "c1"), seen("e", "c2")])).toEqual([[["a", "b", "c", "d", "e"], "c1 null measure", "c2 null nuclear"]]);
+    expect(undecidedNuclei([seen("a", "c1"), seen("b", "c2"), seen("c")])).toMatchObject([{fields: 3, proposed: ""}]);
+    // What was said of images that were taken alike counts more; and a file whose name says another stain of the nuclei.
+    expect(saved([named("before", [null, null], ["nuclear", "measure"]), seen("a", "c2")])).toEqual([[["a"], "c1 null nuclear", "c2 null measure"]]);
+    expect(saved([seen("a", "c2", ["DAPI", null])])).toEqual([[["a"], "c1 DAPI nuclear", "c2 null measure"]]);
+    // Of images of another microscope it is asked anew.
+    expect(saved([taken("A", named("before", [null, null], ["nuclear", "measure"])), taken("B", seen("a", "c2"))])).toEqual([[["a"], "c1 null measure", "c2 null nuclear"]]);
+  });
   it("follows most of the images before, not one that was corrected alone", () => {
     const some = (count: number, ...roles: Array<SetupChannel["role"]>) => Array.from({length: count}, (_, at) => named(`${roles[0]}${at}`, [null, null], roles)), later = named("later", [null, null]);
     expect(saved([...some(1, "measure", "nuclear"), ...some(3, "nuclear", "measure"), later])).toEqual([[["later"], "c1 null nuclear", "c2 null measure"]]);

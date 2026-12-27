@@ -3866,6 +3866,8 @@ export interface components {
             other_size?: string[];
             /** How */
             how?: ("one_place" | "several_places" | "undecided") | null;
+            /** Nuclei */
+            nuclei?: string | null;
         };
         /**
          * FieldResult
