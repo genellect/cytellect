@@ -267,7 +267,9 @@ planes and added stacks, and reads a large field in bands. Per field and colour,
 4. Blocks whose free pixels all hold one value are left aside while there are others: the black border of a stitched or
    turned image is no background.
 
-Without a block there is no level but a reason (`background_level_no_free_block`), and never a background of zero.
+Without a block there is no level but a reason (`background_level_no_free_block`), and never a background of zero. A level at
+the largest value that the image can hold is none, either (`background_level_saturated`): 255 or 65,535 by the type, or
+the largest value of the image where a camera of 10 to 16 bits ends (1,023, 2,047, 4,095, …).
 
 **Why.** Protocol 1.0.0 needs four clean tiles in three quarters of the image. It finds none where cells lie close together,
 where the image is small, where the cells lie on one side, and on clean images whose dark pixels all hold the same value; and
