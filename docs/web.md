@@ -127,6 +127,12 @@ and opens the comparison. An answer that names one nuclear stain says so (「核
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
 this (requirement L01).
 
+The service also takes any files as they are and finds the images in them ([imports](generic-regions.md#imports)). The
+screens described here do not use it yet: they judge each file and register it as below, until unit R4 of the
+[design](drafts/open-any-image/plan.md) changes them. For an imported field the list of fields says in words how it was
+read (`reading_lines`) and what of that belongs on the axis of a figure (`axis_note`), and
+`GET /v1/region-fields/{id}/preview?plane=outline` shows the plane on which its outlines are detected.
+
 An empty workspace opens on adding images ([#284](https://github.com/genellect/cytellect/issues/284) W5): a panel on
 the workspace's own light surface (never an empty dark image stage, which reads as an image that failed to load)
 offers 画像を選択, フォルダーを選択 and a drop, the accepted formats in one line, and three pictures of one registered
