@@ -243,8 +243,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function stainedAlike(fieldId:string):string[]{
     const selected=registered.get(fieldId);if(!selected)throw new Error("登録した画像が見つかりません。");
     const kind=(field:ImportedField)=>{const saved=effectiveChannelAssignments(state.assignments,field.id),own=field.image_info.channels;
-      const path=own.some(channel=>channel.stain)?undefined:field.image_info.reading?.sources[0]?.path;
-      return fingerprint({mode:field.image_info.input_mode??"native",...(path?{pattern:patternOf(path,own.length===1)}:{}),channels:own.map(channel=>channel.channel_id).sort(),stains:(saved.length?saved.map(value=>[value.channel_id,value.stain,value.role]):own.map(channel=>[channel.channel_id,channel.stain??null])).map(value=>value.join("\u0000")).sort()});};
+      const paths=own.some(channel=>channel.stain)?undefined:field.image_info.reading?.sources.map(source=>source.path);
+      return fingerprint({mode:field.image_info.input_mode??"native",...(paths?{pattern:patternOf(paths)}:{}),channels:own.map(channel=>channel.channel_id).sort(),stains:(saved.length?saved.map(value=>[value.channel_id,value.stain,value.role]):own.map(channel=>[channel.channel_id,channel.stain??null])).map(value=>value.join("\u0000")).sort()});};
     const alike=kind(selected);return [...registered.values()].filter(field=>kind(field)===alike).map(field=>field.id);
   }
   /** Saves the stains of these images and of no other. Only what depended on stains that are others now is given up: the settings of

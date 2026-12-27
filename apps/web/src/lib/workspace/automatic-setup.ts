@@ -26,6 +26,8 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
   /** What the name of its file says of its colours (`patternOf`). A picture of nuclei and one of an antibody hold one unnamed colour each,
    * and as pictures of red, green and blue the same three: no answer for the one is true of the other. */
   pattern?: string;
+  /** Of an image of one colour: the words of its name. */
+  words?: string[];
   /** The channel that shows the nuclei by its pixels, where no name says it (nuclear_colour.py). */
   nuclei?: string;
   /** A colour picture on a bright ground (a photograph, DAB, H&E): none of its colours shows nuclei as light. */
@@ -64,16 +66,29 @@ export interface GroupingItem {
 export function takenAs({read, pixelSizeUm, width, height, channels, paths}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height"> & Partial<Pick<ReviewField, "channels" | "paths">>): Pick<SetupField, "taken" | "frame" | "nuclei" | "bright" | "pattern"> {
   const pixels = pixelSizeUm ? [pixelSizeUm.x, pixelSizeUm.y].map(size => Number(size.toPrecision(3))) : null;
   return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(read?.how.bright_ground ? {bright: true} : {}),
-    ...(channels && paths?.length ? {pattern: patternOf(paths[0], channels.length === 1)} : {})};
+    ...(paths?.length ? {pattern: patternOf(paths), ...(channels?.length === 1 ? {words: wordsIn(paths[0])} : {})} : {})};
 }
 
-/** The words of a file's name that say its colour (c1, DAPI, 核); without any, all of its words, in which numbers count for nothing.
- * `alone`: the file holds one colour. Several colours tell themselves apart, and only a word for a colour says something of them. */
-export function patternOf(path: string, alone = true): string {
-  const stem = path.split(/[\\/]/).at(-1)!.replace(/(?:\.[a-z][a-z\d]{1,4}){1,2}$/i, "").normalize("NFKC");
-  const words = stem.replace(/(\d)(?=\p{L}{2})|(\p{Ll})(?=\p{Lu}{2})/gu, "$& ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const said = words.filter(word => /^(?:c|ch|w|channel)0*\d+$/i.test(word) || !!wordKind(word) || !!stainOf(word) || isNuclei(word) || isAntibody(word));
-  return (said.length ? said.map(word => word.replace(/(?<=\D)0+(?=\d)/, "")) : alone ? words.map(word => word.replace(/\d+/g, "#")) : []).join(" ").toLowerCase();
+const wordsIn = (path: string) => path.split(/[\\/]/).at(-1)!.replace(/(?:\.[a-z][a-z\d]{1,4}){1,2}$/i, "").normalize("NFKC")
+  .replace(/(\d)(?=\p{L}{2})|(\p{Ll})(?=\p{Lu}{2})/gu, "$& ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const saysColour = (word: string) => /^(?:c|ch|w|channel)0*\d+$/i.test(word) || !!wordKind(word) || !!stainOf(word) || isNuclei(word) || isAntibody(word);
+/** The words of the names of an image's files that say its colour (c1, DAPI, 核); "" when none does. */
+export const patternOf = (paths: readonly string[]): string => [...new Set(paths.map(path => wordsIn(path).filter(saysColour).map(word => word.replace(/(?<=\D)0+(?=\d)/, "")).join(" ").toLowerCase()))].sort().join(" | ");
+/** An image of a field has this many colours in files of their own at most, as far as names that nobody knows can tell. */
+const COLOURS = 4;
+/** What the names of these images say of their colours. Where one says nothing, and the images come in sets whose names differ in one
+ * word alone (1_Ki67, 1_X, 2_Ki67, 2_X), that word may be the colour: it is what parts them, too. */
+function patterns(fields: readonly SetupField[]): Map<string, string> {
+  const own = new Map(fields.map(field => [field.id, field.pattern ?? ""])), sets = new Map<string, Map<string, string[]>>();
+  for (const {id, pattern, words} of fields) if (!pattern) words?.forEach((word, at) => {
+    if (/^\d+$/.test(word)) return;
+    const rest = JSON.stringify([at, words.with(at, "")]), set = sets.get(rest) ?? new Map<string, string[]>(), key = word.toLowerCase();
+    set.set(key, [...set.get(key) ?? [], id]);sets.set(rest, set);
+  });
+  const alike = new Map<string, Array<Map<string, string[]>>>();
+  for (const set of sets.values()) if (set.size > 1 && set.size <= COLOURS) {const names = [...set.keys()].sort().join("\u0000");alike.set(names, [...alike.get(names) ?? [], set]);}
+  for (const same of alike.values()) if (same.length > 1) for (const set of same) for (const [word, ids] of set) for (const id of ids) own.set(id, word);
+  return own;
 }
 
 const channelLabel = (channel: SetupChannel) => channel.stain || channel.label || channel.id;
@@ -113,12 +128,13 @@ function mostly<T>(all: readonly T[]): T | undefined {
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   const usable = fields.filter(field => !field.excluded && !field.reference && !field.bright && field.channels.length);
   const ready = new Map<string, SetupField[]>(), kinds = new Map<string, {item: NuclearItem; ids: string[]; seen: string[]}>(), known = new Map<string, NuclearItem | null>();
+  const said = patterns(usable), patternOfField = (field: SetupField) => said.get(field.id) ?? "";
   for (const field of usable) if (settled(field)) {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
   for (const field of usable) if (!settled(field)) {
-    const like = JSON.stringify([field.taken, field.frame, field.pattern, field.channels.map(channel => [channel.id, nameOf(channel), channel.matched]).sort()]);
-    if (!known.has(like)) known.set(like, nuclearItem(field, (ready.get(configuration(field)) ?? []).filter(before => nameOf(field.channels[0]) || before.pattern === field.pattern)));
+    const like = JSON.stringify([field.taken, field.frame, patternOfField(field), field.channels.map(channel => [channel.id, nameOf(channel), channel.matched]).sort()]);
+    if (!known.has(like)) known.set(like, nuclearItem(field, (ready.get(configuration(field)) ?? []).filter(before => nameOf(field.channels[0]) || patternOfField(before) === patternOfField(field))));
     const item = known.get(like);if (!item) continue;
-    const kind = JSON.stringify([field.taken, field.channels.some(nameOf) ? "" : field.pattern, item.channels, item.proposed, item.basis]), found = kinds.get(kind);
+    const kind = JSON.stringify([field.taken, field.channels.some(nameOf) ? "" : patternOfField(field), item.channels, item.proposed, item.basis]), found = kinds.get(kind);
     const seen = field.nuclei && !item.proposed ? [field.nuclei] : [];
     if (found) {found.ids.push(field.id);found.seen.push(...seen);} else kinds.set(kind, {item: {...item, fieldId: field.id}, ids: [field.id], seen});
   }

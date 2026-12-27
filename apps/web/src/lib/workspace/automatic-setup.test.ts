@@ -84,7 +84,14 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     const kinds = (...paths: string[]) => undecidedNuclei(paths.map(path => image(path))).map(({fieldIds}) => fieldIds);
     expect(kinds("z/Cc1DAPI.tif", "z/Cc1EdU.tif", "z/Cc2DAPI.tif")).toEqual([["z/Cc1DAPI.tif", "z/Cc2DAPI.tif"], ["z/Cc1EdU.tif"]]);
     expect(kinds("WT_c1.tif", "WT_c2.tif", "KO_c01.tif", "KO_c02.tif")).toEqual([["WT_c1.tif", "KO_c01.tif"], ["WT_c2.tif", "KO_c02.tif"]]);
-    expect(kinds("WT_1.tif", "WT_12.tif")).toHaveLength(1);
+    // Words that nobody knows part the images where they come in sets: they can be stains, and can be treatments.
+    expect(kinds("1_Ki67.tif", "1_X.tif", "2_Ki67.tif", "2_X.tif")).toEqual([["1_Ki67.tif", "2_Ki67.tif"], ["1_X.tif", "2_X.tif"]]);
+    // Images that are called as it came share the question, however many words there are.
+    expect(kinds("a.czi", "b.czi", "mouse 3 left.czi", "WT_1.czi", "WT_12.czi")).toHaveLength(1);
+    expect(kinds(...["A", "B", "C", "D", "E", "F"].flatMap(drug => [`${drug}x_1.tif`, `${drug}x_2.tif`]))).toHaveLength(1);
+    // The files of an image can stand in any order.
+    const two = (...paths: string[]): SetupField => ({...image(paths[0]), channels: ["ch1", "ch2"].map(id => ({id, label: id.toUpperCase(), stain: null, role: null, stainSource: "unresolved"})), ...takenAs({read: undefined, width: 1, height: 1, channels: [{}, {}] as never, paths})});
+    expect(undecidedNuclei([two("03_CH1.tif", "03_CH2.tif"), two("09_CH2.tif", "09_CH1.tif")])).toHaveLength(1);
     // So for pictures of red, green and blue. Among them, and in files of several colours, other words say nothing.
     const three = (path: string): SetupField => ({...image(path), channels: ["red", "green", "blue"].map(id => ({id, label: id, stain: null, role: null, stainSource: "ome_metadata"})),
       ...takenAs({read: undefined, width: 1, height: 1, channels: [{}, {}, {}] as never, paths: [path]})});
