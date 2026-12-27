@@ -241,14 +241,20 @@ export function automaticSetup(fields: readonly SetupField[], design: Experiment
 /** The images whose nuclear stain nothing settles: the researcher picks the one that shows nuclei. */
 export const undecidedNuclei = (fields: readonly SetupField[]) => nuclearItems(fields).filter(item => !item.proposed);
 
-/** Whether every placed field stands in the run and group its own folders name: the screen then says where they came
- * from. A label the researcher changed, or a field they moved, is theirs and is not called the folders'. */
-export function placedByFolders(design: ExperimentDesign | null | undefined, fields: readonly SetupField[]): boolean {
+/** Where the runs and groups of all placed fields were read, as long as each stands where the names place it: the screen then says so. A
+ * label the researcher changed, or a field they moved, is theirs and is not called that of the names. */
+export function placedBy(design: ExperimentDesign | null | undefined, fields: readonly SetupField[]): "folder" | "name" | null {
   const placed = fields.filter(field => design?.fields?.[field.id]);
-  if (!design || !placed.length) return false;
-  return placed.every(field => {
-    const place = design.fields![field.id], folders = new Set(field.paths.flatMap(path => path.split(/[\\/]/).slice(0, -1)));
-    const run = design.runs?.find(item => item.id === place.run_id)?.label, group = design.groups.find(item => item.id === place.group_id)?.label;
-    return !!group && folders.has(group) && (!run || folders.has(run));
-  });
+  if (!design || !placed.length) return null;
+  // Without the groups of the design: what is read, and not the one group of a design that has no other.
+  const told = new Map(suggestAssignments({...design, groups: []}, placed, fields).map(own => [own.fieldId, own]));
+  let folders = true;
+  for (const {id, paths} of placed) {
+    const place = design.fields![id], own = told.get(id), run = design.runs?.find(item => item.id === place.run_id)?.label, group = design.groups.find(item => item.id === place.group_id)?.label;
+    // The only run of a design, called by its date, is not that of the names; the groups can be.
+    if (!paths.length || !own || !group || own.groupLabel !== group || run && own.runLabel !== run) return null;
+    const above = new Set(paths.flatMap(path => path.split(/[\\/]/).slice(0, -1)));
+    folders &&= above.has(group);
+  }
+  return folders ? "folder" : "name";
 }

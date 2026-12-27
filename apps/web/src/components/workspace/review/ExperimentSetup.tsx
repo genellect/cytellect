@@ -84,7 +84,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
     <h1>実験デザイン</h1>
     <p>実験デザインに合わせて画面の数を選びます。1 画面は後から 2 画面に拡張できます。</p>
     {(()=>{const proposed=mergeSuggestions(suggestAssignments(null,fields.map(field=>({id:field.id,label:field.label,paths:field.paths??[]}))),aiSuggestions,fields.map(field=>field.id));const groups=suggestedGroups(proposed),runs=new Set(proposed.map(value=>value.runLabel));
-      return groups.length>0&&<p className={styles.pending} role="status">{proposed.some(value=>value.source==="ai")?"割付の案":"フォルダーからの案"}：{groups.length} 群（{groups.join("、")}） · 実験回 {runs.size}</p>;})()}
+      return groups.length>0&&<p className={styles.pending} role="status">{proposed.some(value=>value.source==="ai")?"割付の案":"名前からの案"}：{groups.length} 群（{groups.join("、")}） · 実験回 {runs.size}</p>;})()}
     <div className={styles.choices}>
       <button className={styles.choiceCard} disabled={busy||readOnly} onClick={()=>choose("single")}><strong>1 画面</strong><span>1 群の記述</span><small>核の大きさや数の分布を実験回ごとに示します。検定はしません。</small></button>
       <button className={styles.choiceCard} disabled={busy||readOnly} onClick={()=>choose("pair")}><strong>2 画面</strong><span>2 群の比較</span><small>対照と処理（例：WT と変異体、溶媒と薬剤）を、同じ実験回で対にして比較します。</small></button>
@@ -183,7 +183,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       {runs.some(run=>run.performed_on===runDate)&&<small>同じ日の別の実験回は「{uniqueRunLabel(runDate,runs.map(run=>run.label))}」として追加します。</small>}
     </div>}
     <StrataEditor design={draft} locked={locked} readOnly={readOnly} onSave={save}/>
-    {unassigned.length>0&&<UnassignedFields design={draft} locked={locked} onSave={save} onOpenField={onOpenField} aiSuggestions={aiSuggestions}
+    {unassigned.length>0&&<UnassignedFields design={draft} all={fields.map(field=>({id:field.id,paths:field.paths??[]}))} locked={locked} onSave={save} onOpenField={onOpenField} aiSuggestions={aiSuggestions}
       fields={unassigned.map(field=>({id:field.id,label:field.label,preview:field.preview,paths:field.paths??[],channels:field.channels??[]}))}/>}
     {(issues.length>0||error)&&<ul className={styles.issues} aria-label="割り当ての不足">
       {error&&<li role="alert">{error}</li>}

@@ -48,6 +48,7 @@ const GROUP = /^(?:groups?|grp|cond(?:itions?)?|treatments?|genotypes?|strains?|
 const NUMBER = /^(?:no|nr|num|number)$/;
 /** Behind a number: the 1st time, the 3rd animal, the 2nd sheet. */
 const AFTER: Array<[Says, RegExp]> = [["run", /^\u56de(?:\u76ee)?(?:\u306e?\u5b9f\u9a13)?/], ["animal", /^(?:\u5339|\u982d|\u7fbd|\u500b\u4f53)(?:\u76ee)?/], ["image", /^(?:\u679a|\u756a|\u8996\u91ce|\u5207\u7247|\u753b\u50cf)(?:\u76ee)?/]];
+const KANJI = "\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341";
 /** A counting word written on to another one: `WTrep`, `siCtrlRep`, `untreatedMouse`. */
 const ENDING = /^(.+?)((?<=\p{Ll})(?:Rep|Exp|Mouse|Rat|Animal|Donor|Patient|Fish|Embryo|Img|Image|Cell|Slide|Field|Fov)|(?<=\p{Lu})(?:rep|exp|mouse|rat|animal|donor|patient|fish|embryo|img|image|cell|slide|field|fov)|\u30de\u30a6\u30b9|\u30e9\u30c3\u30c8|\u500b\u4f53|\u60a3\u8005|\u30c9\u30ca\u30fc|\u5b9f\u9a13|\u8996\u91ce|\u753b\u50cf|\u5207\u7247)$/u;
 /** In-situ hybridisation is no fish. */
@@ -469,13 +470,23 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     add("image", start(index), end(index + 1), {name: "channel", value: number(index + 1)});return index + 2;
   };
 
+  /** The first, the second, written in words or with a sign for it: \u4e00\u56de\u76ee, \u4e8c\u5339\u76ee, \u7b2c1\u56de. */
+  const ordinal: Rule = index => {
+    const text = word(index), counted = text === "\u7b2c" && digits(cut[index + 1]) && onto(index + 1) && onto(index + 2), value = counted ? number(index + 1) : KANJI.indexOf(text.replace(/^\u7b2c/, "")[0] ?? "-") + 1;
+    const behind = counted ? word(index + 2) : text.replace(/^\u7b2c/, "").slice(1), from = counted ? start(index + 2) : end(index) - behind.length;
+    if (value) for (const [says, pattern] of AFTER) {
+      const own = pattern.exec(behind);
+      if (own && own[0].length === behind.length) {add(says, start(index), from + own[0].length, {name: says === "run" ? "exp" : "", value, key: `${value}`});return index + (counted ? 3 : 1);}
+    }
+    return null;
+  };
   /** The side that a letter behind a number says (1R, WT1L). */
   const sided: Rule = index => {
     if (!initial(word(index)) || !apart(index)) return null;
     add("side", start(index), end(index));return index + 1;
   };
 
-  const rules = [undecided, sided, whole, chain, well, counted, numberedWord, letter, made];
+  const rules = [undecided, ordinal, sided, whole, chain, well, counted, numberedWord, letter, made];
   for (let index = 0; index < cut.length;) {
     const {kind} = cut[index];
     if (kind === "between") {

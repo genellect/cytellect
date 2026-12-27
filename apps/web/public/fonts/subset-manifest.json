@@ -665,6 +665,7 @@
     26126,
     26144,
     26178,
+    26222,
     26223,
     26263,
     26356,
@@ -998,6 +999,7 @@
     38988,
     38997,
     39006,
+    39135,
     39165,
     39178,
     39443,
@@ -1210,7 +1212,11 @@
     "apps/web/src/lib/workspace/compound-outlines.ts",
     "apps/web/src/lib/workspace/context-pick.ts",
     "apps/web/src/lib/workspace/dropped-files.ts",
+    "apps/web/src/lib/workspace/experiment-columns.ts",
     "apps/web/src/lib/workspace/experiment-design.ts",
+    "apps/web/src/lib/workspace/experiment-layout.ts",
+    "apps/web/src/lib/workspace/experiment-marks.ts",
+    "apps/web/src/lib/workspace/experiment-reading.ts",
     "apps/web/src/lib/workspace/experiment-summary.ts",
     "apps/web/src/lib/workspace/field-names.ts",
     "apps/web/src/lib/workspace/figure-presentation.ts",
@@ -1253,6 +1259,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "aa27e4e711a52134a1966da7e3174afd58051c5a633552b273073d4b3c5a61c4",
-  "output_sha256": "d55d1f16d8c90390d523586ad290db936a4ed9e8185a6a37953f42ae027a762d"
+  "sources_sha256": "a99b11516e70eaf1d686fe834312fe216a7705d34b7432daa72f0637285eb1a6",
+  "output_sha256": "1923482737c816afa6b1091e2926ce6899c39a12d17d497b9981b173a2da65ef"
 }

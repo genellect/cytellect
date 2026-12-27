@@ -8,6 +8,8 @@ import styles from "./experiment-setup.module.css";
 interface Props {
   design: ExperimentDesign;
   fields: Array<FieldPaths & {preview?: string; channels: string[]}>;
+  /** All images: their names are read together. */
+  all?: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>;
   locked: boolean;
   onSave: (design: ExperimentDesign) => Promise<unknown>;
   onOpenField: (id: string) => void;
@@ -17,13 +19,13 @@ interface Props {
 
 /**
  * 「群・実験回が未割り当ての視野」 as a table (#284 W6): one row per field (thumbnail, name, channels), its suggested run
- * and group, and a choice for the rows the researcher selects. Suggestions come from fixed rules (folders, or the only
+ * and group, and a choice for the rows the researcher selects. Suggestions come from fixed rules (the names, or the only
  * run and group of a one-screen design) and are saved only by 「案を適用」; nothing places several fields in one
  * group without the researcher choosing it.
  */
-export function UnassignedFields({design, fields, locked, onSave, onOpenField, aiSuggestions = []}: Props) {
+export function UnassignedFields({design, fields, all = fields, locked, onSave, onOpenField, aiSuggestions = []}: Props) {
   const [chosen, setChosen] = useState<Set<string>>(new Set()), [target, setTarget] = useState(""), [control, setControl] = useState("");
-  const suggestions = mergeSuggestions(suggestAssignments(design, fields), aiSuggestions, fields.map(field => field.id));
+  const suggestions = mergeSuggestions(suggestAssignments(design, fields, all), aiSuggestions, fields.map(field => field.id));
   const byField = new Map(suggestions.map(value => [value.fieldId, value]));
   const runs = design.runs ?? [];
   // What applying would change besides placing fields: stated before it is applied, and the control is never guessed.

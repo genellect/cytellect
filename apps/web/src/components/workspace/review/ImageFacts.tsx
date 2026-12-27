@@ -22,8 +22,8 @@ export function pixelSizeSummary(fields:readonly ReviewField[]):{text:string;kno
 /** What the images' files say, below the images (genellect/cytellect#337): how the selected one was read, the pixel size the
  * areas are read with, which can be changed at any time, and whether the acquisition settings are the same in the records.
  * Nothing is confirmed. */
-export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSize,onRead,onPlaced}:{fields:readonly ReviewField[];selected?:string;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>;onRead:(fieldId:string,choice:ReadingChoice)=>void;
-  /** Opens 実験, where the runs and groups the folders named are changed; absent once they are the researcher's own. */onPlaced?:()=>void}){
+export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSize,onRead,placed,onPlaced}:{fields:readonly ReviewField[];selected?:string;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>;onRead:(fieldId:string,choice:ReadingChoice)=>void;
+  /** Where the runs and groups were read; absent once they are the researcher's own. `onPlaced` opens 実験, where they are changed. */placed?:"folder"|"name"|null;onPlaced?:()=>void}){
   const {text,known}=pixelSizeSummary(fields);
   const [open,setOpen]=useState(false),[value,setValue]=useState(""),[valueY,setValueY]=useState<string|null>(null),[scope,setScope]=useState<"all"|"selected">("all");
   const input=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement>(null),own=fields.find(field=>field.id===selected);
@@ -36,7 +36,7 @@ export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSiz
     {own?.read&&<ImageReading key={own.id} read={own.read} disabled={disabled} onRead={choice=>onRead(own.id,choice)}/>}
     <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setValueY(known&&known.x!==known.y?String(Number(known.y.toPrecision(4))):null);setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
     {overview&&<span>{settingsLine(overview.settings,ids=>fieldsText(ids,groupOf))}</span>}
-    {onPlaced&&<span>群と実験回：フォルダー名 <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>変える</button></span>}
+    {placed&&<span>群と実験回：{placed==="folder"?"フォルダー名":"ファイル名"} <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>変える</button></span>}
     {open&&<form className={styles.pixelSize} role="dialog" aria-label="画素の大きさ" onSubmit={event=>{event.preventDefault();change();}} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();close();}}}>
       <label>画素の大きさ{valueY===null?"":"（横）"} <input ref={input} inputMode="decimal" value={value} onChange={event=>setValue(event.target.value)}/> µm</label>
       {valueY!==null&&<label>画素の大きさ（縦） <input inputMode="decimal" value={valueY} onChange={event=>setValueY(event.target.value)}/> µm</label>}

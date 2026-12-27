@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
-import {automaticSetup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedByFolders, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
+import {automaticSetup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedBy, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
 import {controlGroup} from "./channel-words";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
@@ -260,13 +260,15 @@ describe("what is saved without asking", () => {
     expect(undecidedNuclei(unnamed)).toEqual([expect.objectContaining({fieldId: "Rep1-未処理", fields: 6, proposed: ""})]);
     expect(undecidedNuclei(fields())).toEqual([]);
   });
-  it("says the folders placed the images only while they did", () => {
+  it("says where the runs and groups were read only while the images stand there", () => {
     const design = automaticSetup(fields(), null)!.design!;
-    expect(placedByFolders(design, fields())).toBe(true);
+    expect(placedBy(design, fields())).toBe("folder");
+    const flat = fields().map(field => ({...field, paths: field.paths.map(path => path.split("/").at(-1)!)}));
+    expect(placedBy(automaticSetup(flat, null)!.design, flat)).toBe("name");
     const renamedGroup = {...design, groups: design.groups.map(group => group.label === "ActD" ? {...group, label: "ActD 1 µM"} : group)} as ExperimentDesign;
-    expect(placedByFolders(renamedGroup, fields())).toBe(false);
-    expect(placedByFolders(design, fields().map(field => ({...field, paths: []})))).toBe(false);
-    expect(placedByFolders(null, fields())).toBe(false);
+    expect(placedBy(renamedGroup, fields())).toBeNull();
+    expect(placedBy(design, fields().map(field => ({...field, paths: []})))).toBeNull();
+    expect(placedBy(null, fields())).toBeNull();
   });
 });
 

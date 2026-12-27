@@ -305,6 +305,11 @@ function changePlaces(a: Column, b: Column): boolean {
   }
   return [...pairs].every(pair => pairs.has(pair.split(" ").reverse().join(" ")));
 }
+/** Whether all words of one kind have a number of a column behind them, and all others have none, of which one is of another kind. */
+function onlySome(column: Column, before: Column, lines: ReadonlyArray<readonly Mark[] | undefined>, some: (key: string) => boolean, others: (key: string) => boolean): boolean {
+  const words = new Set(before.marks.flatMap(mark => mark ? [mark.key] : [])), having = lines.flatMap(line => line?.flatMap((mark, at) => words.has(mark.key) ? [{key: mark.key, has: isNumber(line[at + 1]) && column.marks.includes(line[at + 1])}] : []) ?? []);
+  return having.some(({has}) => has) && having.some(({has}) => !has) && having.some(({key}) => others(key)) && having.every(({key, has}) => has === some(key) || others(key) && !has);
+}
 /** Whether numbers or letters are the name of a condition, not a count. */
 function named(column: Column, columns: readonly Column[], lines: ReadonlyArray<readonly Mark[] | undefined>): boolean {
   const marks = column.marks.filter(mark => mark !== null);
@@ -319,6 +324,8 @@ function named(column: Column, columns: readonly Column[], lines: ReadonlyArray<
   if (letters.length > 1 && !(letters[0] === 1 && letters.at(-1) === letters.length || letters.length > 2 && letters.at(-1)! - letters[0] < letters.length + 1)) return true;
   if (distinct(column.ids.filter(Boolean)) === 2 && marks.every(({key}) => /^[23]d$/.test(key))) return true;
   const before = columns.slice(0, column.at).findLast(({kind}) => kind !== "number"), onto = marks.every(({glued}) => glued), values = marks.map(({value}) => value), count = counting(values);
+  // The number behind an siRNA, which the control beside it has not, says which one it is (siCtrl, siNCL-1, siNCL-2).
+  if (before && onlySome(column, before, lines, key => /^(?:si|sh|sg)[\p{L}\p{N}]/u.test(key), isControl)) return true;
   if (!before || column.level === STEM && columns.slice(column.at + 1).every(({kind, ids}) => kind !== "number" || !varies(ids))) return false;
   // A number written on to a word is part of it where it does not count (glr31, glr33, Cdk6). Longer numbers are those of
   // samples (KD0035).
