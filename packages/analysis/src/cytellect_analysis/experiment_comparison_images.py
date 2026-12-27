@@ -49,13 +49,15 @@ class Taken:
 
     def __init__(self, images: Mapping[tuple[str, str], Collection[str]] | None = None, ways: Mapping[str, Sequence[Way]] | None = None,
                  recorded: Mapping[str, Collection[str]] | None = None, *, raw: bool = True,
-                 exposures: Mapping[str, float] | None = None, one_threshold: bool = True):
+                 exposures: Mapping[str, float] | None = None, one_threshold: bool = True,
+                 threshold_types: Mapping[str, str] | None = None):
         """``images``: those of every value, by its group and its name. ``ways``: for every respect the ways in which images can
         differ. ``recorded``: the images whose file records anything in a respect. ``raw``: whether the values are numbers as the
         file holds them, a brightness, so that those of different types (8 and 16 bits, or fractions) have no common unit. ``exposures``: the exposure time of the images
         whose file records it, where the values grow with it (not among the ``ways``); None where they do not, or were divided by it. ``one_threshold``: whether a
-        threshold that decides which nuclei are compared means the same in all images that share it."""
-        self.one_threshold = one_threshold
+        threshold that decides which nuclei are compared means the same in all images that share it. ``threshold_types``: for one that was
+        given by hand the type of numbers of every image in its colour; it means the same where that is one type."""
+        self.one_threshold, self.threshold_types = one_threshold, threshold_types or {}
         self.images, self.recorded, self.raw, self.exposures = images or {}, recorded or {}, raw, exposures or {}
         # A way in which no two images differ says nothing.
         self.ways = {code: [way for way in own if len(set(way.values())) > 1] for code, own in (ways or {}).items()}
@@ -70,6 +72,10 @@ class Taken:
     def types(self, unit: Unit) -> frozenset[Any]:
         """The types of numbers that the images behind a value hold."""
         return frozenset(way[fid] for way in self.ways.get(STORAGE, ()) for fid in self._pictures([unit]) if fid in way)
+
+    def on_one_threshold(self, units: Iterable[Unit]) -> bool:
+        """Whether the threshold means the same in the images behind these values."""
+        return self.one_threshold and len({self.threshold_types[fid] for fid in self._pictures(units) if fid in self.threshold_types}) < 2
 
     def on_one_scale(self, units: Iterable[Unit]) -> bool:
         """Whether these values can stand beside each other: no brightnesses of images that hold different types of numbers. Results
@@ -177,13 +183,13 @@ class Taken:
 
     def matters(self, code: str) -> bool:
         """Whether images differ in this respect at all."""
-        return code == THRESHOLD and not self.one_threshold or bool(self.ways.get(code)) or code == SETTINGS and len({*self.exposures.values()}) > 1
+        return code == THRESHOLD and (not self.one_threshold or len({*self.threshold_types.values()}) > 1) or bool(self.ways.get(code)) or code == SETTINGS and len({*self.exposures.values()}) > 1
 
     def why_not(self, first: Sequence[Unit], second: Sequence[Unit], within: bool, *, ratios: bool = True) -> str | None:
         """Why two groups cannot be compared: other types of numbers, or images taken so differently in more than one experiment that
         their difference can come from it. None where they can. ``ratios``: whether the changes within experiments are ratios, which do
         not depend on the scale of each experiment."""
-        if not self.one_threshold:
+        if not self.on_one_threshold([*first, *second]):
             return THRESHOLD
         if self.ways.get(STORAGE) and not (self.same_types(first, second, within) and (ratios or self.on_one_scale([*first, *second]))):
             return STORAGE

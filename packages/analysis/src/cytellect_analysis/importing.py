@@ -83,6 +83,7 @@ from .open_images import (
     open_images,
     plausible_size,
 )
+from .pixel_values import value_range
 from .reading_contracts import (
     FieldReading,
     PlannedField,
@@ -1076,6 +1077,8 @@ class Reading:
             "shape": list(written.shape), "channels": written.channels, "inputs": {"ome": recorded(path)}, "channel_arrays": written.arrays,
             "outline_arrays": written.outlines, "labels_array": None, "calibration": pixel and {**pixel, "source": "file"},
             "recorded_bits": {name: bits for name, kind in written.own.items() if (bits := bits_of(kind, picture.bits)) and bits < (bits_of(written.kind) or 99)},
+            "value_ranges": {name: found for name, kind in written.own.items() if kind.kind == "f"
+                             and (found := value_range(np.load(folder / f"channel-{name}.npy", mmap_mode="r")))},
             "calibration_proposal": pixel and {**pixel, "source": "ome_metadata"},
             "acquisition": record_from_ome(ElementTree.fromstring(document), ids).model_dump(), "reading": FieldReading.model_validate(reading).model_dump(),
         }).model_dump(mode="json")
