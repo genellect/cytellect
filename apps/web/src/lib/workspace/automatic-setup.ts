@@ -23,8 +23,8 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
   nuclearChannelId?: string; excluded?: boolean; reference?: boolean;
   /** How it was taken: images with another value may hold their colours in another order. `frame`: more of it, where the file says little. */
   taken?: string; frame?: string;
-  /** Of an image of one colour: what its file's name says of that colour, or, where it says nothing, the words of the name. A picture of
-   * nuclei and one of an antibody hold one unnamed colour each: no answer for the one is true of the other. */
+  /** What the name of its file says of its colours (`patternOf`). A picture of nuclei and one of an antibody hold one unnamed colour each,
+   * and as pictures of red, green and blue the same three: no answer for the one is true of the other. */
   pattern?: string;
   /** The channel that shows the nuclei by its pixels, where no name says it (nuclear_colour.py). */
   nuclei?: string;
@@ -64,15 +64,16 @@ export interface GroupingItem {
 export function takenAs({read, pixelSizeUm, width, height, channels, paths}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height"> & Partial<Pick<ReviewField, "channels" | "paths">>): Pick<SetupField, "taken" | "frame" | "nuclei" | "bright" | "pattern"> {
   const pixels = pixelSizeUm ? [pixelSizeUm.x, pixelSizeUm.y].map(size => Number(size.toPrecision(3))) : null;
   return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(read?.how.bright_ground ? {bright: true} : {}),
-    ...(channels?.length === 1 && paths?.length ? {pattern: patternOf(paths[0])} : {})};
+    ...(channels && paths?.length ? {pattern: patternOf(paths[0], channels.length === 1)} : {})};
 }
 
-/** The words of a file's name that say its colour (c1, DAPI, 核); without any, all of its words, in which numbers count for nothing. */
-export function patternOf(path: string): string {
+/** The words of a file's name that say its colour (c1, DAPI, 核); without any, all of its words, in which numbers count for nothing.
+ * `alone`: the file holds one colour. Several colours tell themselves apart, and only a word for a colour says something of them. */
+export function patternOf(path: string, alone = true): string {
   const stem = path.split(/[\\/]/).at(-1)!.replace(/(?:\.[a-z][a-z\d]{1,4}){1,2}$/i, "").normalize("NFKC");
-  const words = stem.replace(/(\p{Ll}|\d)(?=\p{Lu})/gu, "$1 ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = stem.replace(/(\d)(?=\p{L}{2})|(\p{Ll})(?=\p{Lu}{2})/gu, "$& ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const said = words.filter(word => /^(?:c|ch|w|channel)0*\d+$/i.test(word) || !!wordKind(word) || !!stainOf(word) || isNuclei(word) || isAntibody(word));
-  return (said.length ? said.map(word => word.replace(/(?<=\D)0+(?=\d)/, "")) : words.map(word => word.replace(/\d+/g, "#"))).join(" ").toLowerCase();
+  return (said.length ? said.map(word => word.replace(/(?<=\D)0+(?=\d)/, "")) : alone ? words.map(word => word.replace(/\d+/g, "#")) : []).join(" ").toLowerCase();
 }
 
 const channelLabel = (channel: SetupChannel) => channel.stain || channel.label || channel.id;

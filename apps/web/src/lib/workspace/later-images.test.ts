@@ -144,6 +144,11 @@ describe("stains that the researcher changes", () => {
     await runtime.saveAssignments(stains("Hoechst"), "f1");
     expect(runtime.canUndo("f1", "nuclei")).toBe(false);
   });
+  it("are saved for the images that an answer was given for, and for no other", async () => {
+    const {runtime, adapter, come} = workspace(true);await runtime.load("w");await come("f2", {name: "FBL"});await come("f3", {name: "FBL"});await come("f4", {name: "FBL"});adapter.saveChannelAssignments.mockClear();
+    await runtime.saveAssignments(stains("Hoechst"), ["f2", "f4"]);
+    expect(adapter.saveChannelAssignments.mock.calls.map(([, body]) => body.field_ids)).toEqual([["f2", "f4"]]);
+  });
   it("can be those of one image alone", async () => {
     const {runtime, adapter, come} = workspace(true);await runtime.load("w");await come("f2", {name: "FBL"});await come("f3", {name: "FBL"});adapter.saveChannelAssignments.mockClear();
     expect([runtime.stainedAlike("f1"), runtime.stainedAlike("f2")]).toEqual([1, 2]);

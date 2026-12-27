@@ -85,6 +85,10 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     expect(kinds("z/Cc1DAPI.tif", "z/Cc1EdU.tif", "z/Cc2DAPI.tif")).toEqual([["z/Cc1DAPI.tif", "z/Cc2DAPI.tif"], ["z/Cc1EdU.tif"]]);
     expect(kinds("WT_c1.tif", "WT_c2.tif", "KO_c01.tif", "KO_c02.tif")).toEqual([["WT_c1.tif", "KO_c01.tif"], ["WT_c2.tif", "KO_c02.tif"]]);
     expect(kinds("WT_1.tif", "WT_12.tif")).toHaveLength(1);
+    // So for pictures of red, green and blue. Among them, and in files of several colours, other words say nothing.
+    const three = (path: string): SetupField => ({...image(path), channels: ["red", "green", "blue"].map(id => ({id, label: id, stain: null, role: null, stainSource: "ome_metadata"})),
+      ...takenAs({read: undefined, width: 1, height: 1, channels: [{}, {}, {}] as never, paths: [path]})});
+    expect(undecidedNuclei(["Cc1DAPI.tif", "Cc1EdU.tif", "WT.tif", "KO.tif", "DMSO 3.tif"].map(three)).map(({fieldIds}) => fieldIds)).toEqual([["Cc1DAPI.tif"], ["Cc1EdU.tif"], ["WT.tif", "KO.tif", "DMSO 3.tif"]]);
     // The answer for one kind says nothing of images of another one that come later; for its own it does.
     expect(nuclearItems([image("WT_c1.tif", "nuclear"), image("KO_c1.tif"), image("KO_c2.tif")]).map(({fieldIds, proposed}) => [fieldIds, proposed])).toEqual([[["KO_c1.tif"], "c1"], [["KO_c2.tif"], ""]]);
   });

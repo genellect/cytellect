@@ -215,7 +215,7 @@ def test_the_room_on_the_disk_is_the_only_end(lab, monkeypatch):
     assert send(client, wid, iid, 0, bytes(1)).json() == {"detail": "disk_full"}
     assert send(client, wid, iid, 1, bytes(100)).json()["received"] == 100
     monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: SimpleNamespace(total=9000, used=4001, free=4999))
-    assert announce(client, wid, [("c.tif", bytes(1))]).json() == {"detail": "disk_full"}
+    assert announce(client, wid, [("c.tif", bytes(1))], client_id="00000000-0000-4000-8000-0000000000ff").json() == {"detail": "disk_full"}
 
 
 # --- names ---

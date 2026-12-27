@@ -12,6 +12,7 @@ import type {ChannelDefinition} from "./grouping";
 import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
+import {patternOf} from "./automatic-setup";
 import {PREVIEW_FAILED, RESULTS_FAILED, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
@@ -238,11 +239,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   const intentOf=(id:string)=>answers.get(id)?.draft.intent??null;
   /** The images that a field's stains are saved for with it: those with the same channels whose stains are the same now, or, where
-   * nothing is saved yet, are called the same by their own files. */
+   * nothing is saved yet, are called the same by their own files. (Colours without a stain are what the name of the file says.) */
   function stainedAlike(fieldId:string):string[]{
     const selected=registered.get(fieldId);if(!selected)throw new Error("登録した画像が見つかりません。");
     const kind=(field:ImportedField)=>{const saved=effectiveChannelAssignments(state.assignments,field.id),own=field.image_info.channels;
-      return fingerprint({mode:field.image_info.input_mode??"native",channels:own.map(channel=>channel.channel_id).sort(),stains:(saved.length?saved.map(value=>[value.channel_id,value.stain,value.role]):own.map(channel=>[channel.channel_id,channel.stain??null])).map(value=>value.join("\u0000")).sort()});};
+      const path=own.some(channel=>channel.stain)?undefined:field.image_info.reading?.sources[0]?.path;
+      return fingerprint({mode:field.image_info.input_mode??"native",...(path?{pattern:patternOf(path,own.length===1)}:{}),channels:own.map(channel=>channel.channel_id).sort(),stains:(saved.length?saved.map(value=>[value.channel_id,value.stain,value.role]):own.map(channel=>[channel.channel_id,channel.stain??null])).map(value=>value.join("\u0000")).sort()});};
     const alike=kind(selected);return [...registered.values()].filter(field=>kind(field)===alike).map(field=>field.id);
   }
   /** Saves the stains of these images and of no other. Only what depended on stains that are others now is given up: the settings of
@@ -1125,8 +1127,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Declares the primary measure (#257 RP-04), or removes the declaration with null; the server records the time. */
     savePrimaryOutcome(primary:PrimaryOutcome|null){return exclusive("主要指標を保存中",async()=>{await checkCurrent();const spec:Record<string,unknown>={...currentSpecification(specification.spec?.target??state.activeTarget)};if(primary)spec.primary_outcome=primary;else delete spec.primary_outcome;specification=await writeSpecification(workspace(),{version:specification.version,spec:spec as typeof specification.spec});specificationDirty=false;publish({});});},
-    /** For an image and those that are stained alike, or for it alone; without one, for all. */
-    saveAssignments(assignments:ChannelAssignment[],fieldId?:string,alone=false){interruptDetection();return exclusive("染色設定を保存中",()=>storeAssignments(assignments,fieldId?alone?[fieldId]:stainedAlike(fieldId):undefined));},
+    /** For an image and those that are stained alike, or for it alone; for the images that are named; without any, for all. */
+    saveAssignments(assignments:ChannelAssignment[],of?:string|string[],alone=false){interruptDetection();return exclusive("染色設定を保存中",()=>storeAssignments(assignments,typeof of==="string"?alone?[of]:stainedAlike(of):of));},
     /** How many images have the stains of this one, itself among them. */
     stainedAlike(fieldId:string){return registered.has(fieldId)?stainedAlike(fieldId).length:1;},
     saveFieldLink(fieldId:string,kind:"analysis"|"reference",referenceFor:string|null=null){return exclusive("画像の対応を保存中",async()=>{await checkCurrent();const links=await adapter.getFieldLinks(workspace());await adapter.saveFieldLink(workspace(),fieldId,{version:links.version,selection_version:adapter.selection()?.version??0,kind,reference_for_field_id:referenceFor});await refresh(workspace());});},
