@@ -62,7 +62,9 @@ test("an image whose nuclei nobody knows holds no other back: it is asked about 
   await page.waitForTimeout(500);await expect(question).toBeVisible();
   await expect(question.getByText("ほか 1 枚も同じ")).toBeVisible();await expect(question.getByRole("list",{name:"同じ答えになる画像"}).locator("img")).toHaveCount(1);
   await question.getByRole("button",{name:"核の画像はない",exact:true}).focus();await page.keyboard.press("Enter");free();
-  await expect(question).toHaveCount(0);await expect(page.getByRole("combobox",{name:"領域",exact:true})).toBeFocused();
+  await expect(question).toHaveCount(0);
+  // The keyboard goes on at the image: at the first control of its bar that can be used while the detection starts.
+  await expect(page.getByRole("toolbar",{name:"画像の表示"}).locator(":focus")).toHaveCount(1);
   // The detection that the answer broke off begins again for the others.
   await expect(cards(page).filter({hasText:"A"}).first()).toContainText("（候補）");
   await expect(page.getByRole("alert").filter({hasText:/核/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);

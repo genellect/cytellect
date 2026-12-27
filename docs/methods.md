@@ -104,6 +104,19 @@ beside 16-bit originals). They are described with their means and runs, and the 
 threshold decided in images of different types which nuclei are positive, as when the control fields hold 16 bits and the others
 fractions (`gfp_gate_value_types_differ`, `channel_gate_value_types_differ`); where no nucleus is left for that, this is the reason.
 
+**One colour of many images** (`one_colour.py`). Images of several days name their colours differently, and three rules follow:
+
+- The nuclei can have another channel ID in some images (`ch1` in the files of one day, `dapi` in those of another). They are
+  compared by their role and by the way they were detected (the recipe without that ID). A joined revision names one ID in its
+  recipe and the others by field in `nuclear_channels`; every table, saved row and exported file keeps the ID of its own image.
+- Two recorded names that differ, of a stain that is not a nuclear one, never share a result (EdU, and NPM1 in one image, also
+  488 and 568). The result is that of the stain that most images have; it names the images of the other stain and those
+  without it (`other_stains`), and leaves them out. An image whose colour has no name contradicts nothing.
+- Different nuclear stains (DAPI beside Hoechst) show the same nuclei: area, count, shape and the other stains are compared as
+  ever. The mean and integrated brightness of the nuclear stain itself is described, but not tested, because the dyes do not
+  shine alike (`acquisition_nuclear_stains_differ`). Comparison 3.0.0 compares it by the ratios within the runs where every run
+  has one dye throughout.
+
 ### Saturated pixels (saturation/1.0.0)
 
 A pixel is saturated when it holds the largest value that the image can hold: the detector or the file could not go higher, and its
@@ -1538,6 +1551,8 @@ brightnesses of one image, nor for values that were divided by it (`Taken(exposu
 | as images of different types of numbers (8 and 16 bits, whole numbers and fractions) within a unit | not compared (`storage_differs`) |
 | as images of different types in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
 | as images of different types in different units that hold both groups | compared by the ratios within the units, and said for a brightness (`acquisition.types_differ_between_units`). A group near zero, judged among the values of one type, has no ratios: it is not compared (`storage_differs`) |
+| the brightness of the nuclear stain itself, with different nuclear stains within a unit, or in different units as independent | not compared (`nuclear_stains_differ`) |
+| the same, with one stain in every unit and both groups in the units | compared by the ratios within the units, and said (`acquisition.nuclear_stains_differ_between_units`) |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
 
 Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its

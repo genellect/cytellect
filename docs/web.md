@@ -148,7 +148,10 @@ of #317). Right after images are added, what their names settle is saved and nuc
 known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups of the folders (「群と実験回：フォルダー名 変える」 opens
 実験) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
 one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
-it, and the others can be looked at and detected meanwhile. Below the images stand the pixel size with its source and
+it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
+`対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
+what their names say of them and in how they were taken; all of these are shown (small pictures, 「ほか 7 枚も同じ」), and no other image takes
+it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and
 「変える」, and whether the files record the same acquisition settings. 「この輪郭で 18 視野を比べる」 adopts the outlines
 and opens the comparison. An answer that names one nuclear stain says so (「核染色：…（AI の案）」) and records it when it
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
@@ -214,6 +217,8 @@ measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose 
 highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
 group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
 where that value lies (with the number, where it is so for a part of the group: 「3 個（1%）と不明 150 個（50%）」). With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
+The stain choice of 統計 and グラフ calls a colour as most of the images call it. Images that have another stain there, or none, are left out of that figure and
+counted in one line (「1 枚は NPM1 なので、この図に入らない」, [methods](methods.md)).
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
 
