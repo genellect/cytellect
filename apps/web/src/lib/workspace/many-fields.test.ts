@@ -102,17 +102,17 @@ describe("a workspace of 300 fields (I07)", () => {
     server({adopted: true});const runtime = await open();await settled();api.preview.mockClear();
     const field = (id: string) => runtime.getSnapshot().data!.fields.find(value => value.id === id)!;
     runtime.showCards(["f000", "f010"]);await settled();
-    // The field on screen is not read a second time.
-    expect(api.preview.mock.calls).toEqual([["/v1/region-fields/f010/preview?channel_id=c1&gain=1&size=small"]]);
+    // Also of the field on screen: a list's image has a range of its own (docs/display.md).
+    expect(api.preview.mock.calls).toEqual(["f000", "f010"].map(id => [`/v1/region-fields/${id}/preview?channel_id=c1&gain=1&size=small`]));
     const small = listImage(field("f010"), "c1")!;
-    expect(small).toMatch(/^blob:/);expect(field("f010").previews).toEqual({});expect(listImage(field("f000"), "c1")).toBe(field("f000").previews.c1);
+    expect(small).toMatch(/^blob:/);expect(field("f010").previews).toEqual({});expect(listImage(field("f000"), "c1")).not.toBe(field("f000").previews.c1);
     runtime.showFields(["f010"]);await settled();
     expect(api.preview.mock.calls.at(-1)).toEqual(["/v1/region-fields/f010/preview?channel_id=c1&gain=1"]);
     // The list goes on with the image it has.
     expect(field("f010").previews.c1).not.toBe(small);expect(listImage(field("f010"), "c1")).toBe(small);
     // Read again after another change, the workspace keeps both.
     await runtime.load("w");await settled();
-    expect(listImage(field("f010"), "c1")).toBe(small);expect(api.preview).toHaveBeenCalledTimes(2);expect(revoked).not.toHaveBeenCalled();
+    expect(listImage(field("f010"), "c1")).toBe(small);expect(api.preview).toHaveBeenCalledTimes(3);expect(revoked).not.toHaveBeenCalled();
     for (const id of ids.slice(100, 240)) runtime.showFields([id]);
     runtime.showCards([]);await settled();
     expect(revoked).toHaveBeenCalledWith(small);expect(field("f010").listImages).toBeUndefined();

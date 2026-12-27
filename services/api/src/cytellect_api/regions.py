@@ -21,6 +21,7 @@ from cytellect_analysis.gfp_gate import (
     exploratory_thresholds,
 )
 from cytellect_analysis.images import (
+    LIST_RANGE,
     REDUCED_SIDES,
     beside_pixels,
     open_tiff,
@@ -431,6 +432,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     return Response(png, media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
+        if size == "small" and (low, high) == (0, 100):
+            low, high = LIST_RANGE
         shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
         if not store.files.field_has(f["workspace_id"], fid, f"{shown}-{channel_id}.npy"):
             raise HTTPException(404, "field_not_found")  # read in another way since, and no result was made with it

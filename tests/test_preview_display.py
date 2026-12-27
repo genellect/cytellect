@@ -189,7 +189,7 @@ def test_generic_named_merge_is_a_real_plane_and_preview_preserves_reviewed_meas
     assert before == {suffix: client.get(f"/v1/revisions/{rid}{suffix}").json() for suffix in before}
     assert app.state.store.one(workspaces, id=wid)["expires"] == expires
     # An image that is small already is the same in every size; another size is not known.
-    for size in ("full", "reduced", "small"):
+    for size in ("full", "reduced"):
         assert client.get(f"/v1/region-fields/{fid}/preview?channel_id=merge&gain=2&size={size}").content == response.content
     assert client.get(f"/v1/region-fields/{fid}/preview?channel_id=merge&size=tiny").status_code == 422
     second = TestClient(app)
@@ -289,11 +289,11 @@ def test_outlines_of_a_large_field_have_fewer_corners_and_stay_in_place(tmp_path
     assert all(tuple(point) in corners for point in shown["points"])
     np.save(tmp_path / "labels.npy", labels[:, :4096])
     assert outlines(store, tmp_path / "labels.npy")[0] == exact
-def test_a_small_picture_has_the_brightness_of_the_whole_image(tmp_path):
+def test_a_picture_for_a_list_is_not_darkened_by_a_few_bright_pixels(tmp_path):
     client, *_ = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "small"}).json()["id"]
     image = np.zeros((900, 1300), np.uint16)
-    image[0, 0], image[600:, :] = 60_000, 30_000  # one bright pixel sets the white of every size
+    image[0, 0], image[600:, :] = 60_000, 30_000  # one bright pixel sets the white of the open image, and not that of a list
     fid = client.post(f"/v1/workspaces/{wid}/region-fields", headers=HEADERS,
         data={"specification": json.dumps({"channels": [{"channel_id": "signal", "label": "signal", "identity_confirmed": True}]})},
         files={"ch0": ("image.tif", tiff_bytes(image))}).json()["id"]
@@ -301,8 +301,8 @@ def test_a_small_picture_has_the_brightness_of_the_whole_image(tmp_path):
     for size in ("full", "reduced", "small", "small"):  # the second time from the saved picture
         response = client.get(f"/v1/region-fields/{fid}/preview?channel_id=signal&size={size}")
         display = PreviewDisplayMetadata.model_validate_json(response.headers[PREVIEW_DISPLAY_HEADER])
-        assert (display.planes[0].display_black_value, display.planes[0].display_white_value) == (0, 60_000)
+        assert (display.planes[0].display_black_value, display.planes[0].display_white_value) == (0, 30_000 if size == "small" else 60_000)
         picture = np.asarray(Image.open(io.BytesIO(response.content)))
         assert shown.setdefault(size, picture.tolist()) == picture.tolist()
-        assert picture[-1, -1] == 127
+        assert picture[-1, -1] == (255 if size == "small" else 127)
     assert {size: (len(picture), len(picture[0])) for size, picture in shown.items()} == {"full": (900, 1300), "reduced": (450, 650), "small": (150, 217)}

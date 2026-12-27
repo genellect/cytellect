@@ -5,14 +5,14 @@ import type {Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {automaticBackground, createApiAdapter, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
+import {recorded, automaticBackground, createApiAdapter, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
 import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
-import {PREVIEW_FAILED, RESULTS_FAILED, hasPreview, heldImages, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
+import {PREVIEW_FAILED, RESULTS_FAILED, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
@@ -623,8 +623,6 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let lost:ReadonlySet<string>=new Set();
   // How often the pixel size was changed: what was asked for before holds areas of the earlier size.
   let sizes=0;
-  /** The image a card shows: the nuclear stain, else the first channel. */
-  const cardChannel=(field:ReviewField)=>field.nuclearChannelId||field.channels[0]?.id;
   /** The results a field holds without their regions, adopted and candidates. */
   const partialOf=(id:string)=>[...Object.values(currentTargets.get(id)??{}),...Object.values(candidateStore.get(id)??{})].filter(value=>!!value&&isPartial(value.result)) as TargetResult[];
   /** Changes a field's results wherever the workspace holds them. */
@@ -641,7 +639,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const left=new Set(seen.slice(0,Math.max(0,seen.length-FIELDS_KEPT)).filter(id=>!displayed.has(id)&&!cards.has(id)));if(!left.size)return;
     seen=seen.filter(id=>!left.has(id));for(const id of left)changeResults(id,withoutRegions);
     const urls=[...left].flatMap(id=>{const field=fieldOf(id);return field?heldImages(field):[];});
-    changeFields(left,field=>({...field,previews:{},previewDisplay:{},listImages:undefined,results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
+    changeFields(left,field=>({...field,previews:{},previewDisplay:{},listImages:undefined,blank:undefined,results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
     for(const url of urls)URL.revokeObjectURL(url);
   }
   /** Reads the images of a field on screen and the regions of its results. */
@@ -676,17 +674,17 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let cardsRead=0;
   /** Reads the small image of a card. */
   async function readCard(id:string,channel:string){
-    const key=`${id}\u0000card`;reading.add(key);let url="";
-    try{url=await readListImage(id,channel);}catch{unread.add(key);}
+    const key=`${id}\u0000card`;reading.add(key);let url="",blank=false;
+    try{({url,blank}=await readListImage(id,channel));}catch{unread.add(key);}
     reading.delete(key);const now=fieldOf(id);
     if(url&&(closed||!now||now.listImages?.[channel])){URL.revokeObjectURL(url);return;}
-    if(!closed&&now)changeFields(new Set([id]),value=>({...value,...(url?{listImages:{...value.listImages,[channel]:url}}:{}),
+    if(!closed&&now)changeFields(new Set([id]),value=>({...value,...(url?{listImages:{...value.listImages,[channel]:url}}:{}),...(blank?{blank:[...value.blank??[],channel]}:{}),
       error:withReason(value.error,PREVIEW_FAILED,!url||unread.has(`${id}\u0000screen`)&&!value.channels.every(item=>hasPreview(value,item.id)))}));
   }
   /** Reads the images of the cards in view, a few at a time; a card that left the view before its turn is passed over. */
   function readCards(){
     for(const id of cards){if(cardsRead>=CARDS_AT_ONCE)return;
-      const field=fieldOf(id),channel=field&&cardChannel(field);if(!field||!channel||listImage(field,channel)||reading.has(`${id}\u0000card`)||unread.has(`${id}\u0000card`))continue;
+      const field=fieldOf(id),channel=field&&listChannel(field);if(!field||!channel||(recorded()?listImage(field,channel):field.listImages?.[channel])||reading.has(`${id}\u0000card`)||unread.has(`${id}\u0000card`))continue;
       cardsRead++;void readCard(id,channel).finally(()=>{cardsRead--;readCards();});}
   }
   type RunStep=WorkspaceRun["steps"][number];
