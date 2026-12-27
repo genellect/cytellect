@@ -9,6 +9,7 @@ import zipfile
 from typing import Annotated
 
 import numpy as np
+from cytellect_analysis.field_bands import closing_files
 from cytellect_analysis.nucleus_table import NucleusTable, nucleus_table, nucleus_table_files
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from cytellect_analysis.regions import _array_hash
@@ -22,6 +23,7 @@ from .workspace_runs import adopted_for
 from .workspace_selection import selection_at
 
 
+@closing_files()
 def joining(*paths):
     """How many bytes of memory reading and joining these saved label images takes at most (tests/test_nucleus_table.py measures it)."""
     def pixels(path):
@@ -55,11 +57,12 @@ def _labels(path, mask):
 
 
 def _outcome(ask):
-    """What `ask` gives, and the error with which it ended instead: for whoever has something to say before that error."""
+    """What `ask` gives, and the error with which it ended instead: for whoever has something to say before that error. Without where
+    it came from: that would lead back to whoever keeps it, and hold the label images open that he reads."""
     try:
         return ask(), None
     except Exception as error:
-        return None, error
+        return None, error.with_traceback(None)
 
 
 def register_nucleus_table_routes(api, store, owner, revision):
@@ -73,6 +76,7 @@ def register_nucleus_table_routes(api, store, owner, revision):
             raise HTTPException(409, "revision_not_succeeded")
         return rev
 
+    @closing_files()
     def build(rid, field_id, who, nucleolar_revision_id):
         rev = measured(rid, who)
         recipe = rev["config"].get("recipe", {})

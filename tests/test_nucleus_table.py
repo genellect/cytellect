@@ -21,11 +21,14 @@ from cytellect_api.files import LocalFiles
 from cytellect_api.nucleus_tables import joining
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker import regions
+from open_files import answers_close_files  # noqa: F401
 from sqlalchemy import select, update
 from test_api_worker import HEADERS, authenticated
 from test_region_compartment_worker import compartment_config
 from test_region_nuclear_worker import install_detector, nuclear_fields
 from test_region_worker import execute
+
+pytestmark = pytest.mark.usefixtures("answers_close_files")
 
 SHA = "a" * 64
 OUTLINES = Path(__file__).resolve().parents[1] / "fixtures/public/baseline/outlines.npz"
