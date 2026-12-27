@@ -33,6 +33,7 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
     if(path==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
     if(path==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:selection.entries[0].revision_id});
     if(path.endsWith("/region-fields"))return json(fields);
+    if(path.endsWith("/colours"))return json([]);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});

@@ -173,12 +173,13 @@ colour that shows them. Which one that is, is decided for each image, by the fir
 2. what holds for the images before it with the same channels: for a colour of the same wavelength, or one without a name in an
    image that was taken alike (the same form of file and the same size of its pixels). A number alone (`c0`, `c1`) says nothing of
    an image from another microscope,
-3. the pixels, of all images of its kind together ([how often they are right](validation.md#which-colour-shows-the-nuclei)),
-4. the researcher, who picks the image that shows nuclei. The other images do not wait for it.
+3. the pixels ([how often they are right](validation.md#which-colour-shows-the-nuclei)). All images of its kind are asked together, and answer
+   where at least a quarter of them tells something and five of six of these say the same. Where they do not agree, or a folder says another
+   colour than the others (two colours swapped on one day), each folder is asked, then each image,
+4. the researcher, who picks the image that shows nuclei, for the images that are still open. The other images do not wait for it.
 
 Images that come later get their stains in the same way, and nothing of the images before them changes. A name in a file is never
-replaced; only its way of writing follows the earlier images (`dapi` becomes `DAPI`), since stains written in two ways could not be
-compared. DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
+replaced: `dapi` and `DAPI` are compared as one ([one rule](methods.md)). DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
 the new images together with the candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
 adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting
 and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain
@@ -217,8 +218,9 @@ measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose 
 highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
 group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
 where that value lies (with the number, where it is so for a part of the group: 「3 個（1%）と不明 150 個（50%）」). With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
-The stain choice of 統計 and グラフ calls a colour as most of the images call it. Images that have another stain there, or none, are left out of that figure and
-counted in one line (「1 枚は NPM1 なので、この図に入らない」, [methods](methods.md)).
+The stain choice of 統計 and グラフ lists the colours of all images together, as the service tells them apart (`GET /v1/workspaces/{id}/colours`,
+[one rule](methods.md)), and calls each as most of the images do. Images that have another stain there, or none, are left out of that figure and
+counted in one line (「1 枚は NPM1 なので、この図に入らない」, 「4 枚は、どの色がこの染色か分からないので、この図に入らない」).
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
 

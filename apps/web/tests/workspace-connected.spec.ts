@@ -54,6 +54,7 @@ for (const {slow = false, ...viewport} of [{width:1920,height:1080},{width:1440,
       return json({...selection, entries: service.fields.map(({id}) => selection.entries.find(entry => entry.field_id === id) ?? {id, field_id: id, revision_id: null, exclusion_reason: null})});
     }
     if (path.endsWith("/region-fields") && method === "GET") return json(service.fields);
+    if(path.endsWith("/colours"))return json([]);
     if (path.endsWith("/channel-assignments")) {
       if (method === "PUT") {
         const body = request.postDataJSON(); expect(body.field_ids).toEqual(["synthetic-field"]);
