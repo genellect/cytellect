@@ -138,7 +138,7 @@ def test_no_sentence_denies_a_p_value_that_is_there():
     result = compared([*runs("DMSO", [200, 220, 210]), *runs("A", [280, 300, 295]), *runs("C", [90, 101, 95], bits="uint8")], control="DMSO")
     assert [row["group_a"] for row in result["comparisons"]] == ["A"] and result["omnibus"] is None
     for sentences in told(result):
-        assert "Without a P value, because not all images of C hold the same type of numbers as those of DMSO, so that their values can lie on different scales" in sentences
+        assert "Without a P value, because the type of the numbers is not the same in all images of C and of DMSO, so that their values can lie on different scales" in sentences
 
 
 def test_why_a_value_is_pale_is_true_for_a_test_of_all_groups_alone():
@@ -310,8 +310,22 @@ class Raw:
         self.line = {group: np.mean([unit.value for unit in own]) for group, own in self.right.full.items()}
         self.pale = {(unit.group, unit.unit) for unit in units if unit not in self.right.full[unit.group]}
         self.turned = {pair for pair, own in self.given.items() if own.estimate * (self.line[pair[0]] - self.line[pair[1]]) < 0 and (own.scale == "plain" or not -.0005 < np.exp(own.estimate) - 1 < .0005)}
+        self.apart = {group for group, own in self.right.full.items() if self.mixed(own)}
+        self.turned = {pair for pair in self.turned if not {*pair} & self.apart}
         self.known = {group for (group, _), own in of.items() if any(image.gain is not None for image in own)}
         self.said = defaultdict(list)
+
+    def mixed(self, units):
+        """Whether the images of these values hold more than one type of numbers."""
+        return len({image.bits for unit in units for image in self.images[unit.group, unit.unit]}) > 1
+
+    def without_mean(self, listed, within):
+        """The groups whose values lie on more than one scale; and whether such values are compared within the experiments."""
+        assert {*self.names(listed)} == self.apart
+        values = [[*own.first, *own.second] for own in self.all.values() if own.why is None and own.within]
+        values += [[unit for group in self.together.core for unit in self.right.full[group]]] if self.together.groups is not None and self.together.test in ("friedman", "block-anova") else []
+        assert bool(within) == any(map(self.mixed, values))
+        self.said["without a mean"].append(listed)
 
     def names(self, listed):
         return re.findall(ONE, listed)
@@ -488,9 +502,8 @@ class Raw:
 # Every clause that can be said, and the claim that it makes.
 CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (rf"(?:[Ii]n {RUNS} )?[Nn]ot all images of {NAMES} were taken with the same settings of the microscope as those of {NAMES}(, so that a difference may come from the settings)?", Raw.partly),
-    (rf"[Nn]ot all images of {NAMES} hold the same type of numbers as those of {NAMES}, so that their values can lie on different scales", lambda raw, *own: raw.taken(STORAGE, *own)),
-    (r"The images of different experiments hold different types of numbers, so that the values of these experiments can lie on different scales; the groups are compared within the experiments",
-     lambda raw: any(own.why is None and len(raw.rules.scales([*own.first, *own.second])) > 1 for own in raw.all.values()) or pytest.fail("one type")),
+    (rf"[Tt]he type of the numbers is not the same in all images of {NAMES} and of {NAMES}, so that their values can lie on different scales", lambda raw, *own: raw.taken(STORAGE, *own)),
+    (rf"The type of the numbers is not the same in all images of {NAMES}, so that no mean is drawn for (?:it|them)(; the groups are compared within the experiments)?", Raw.without_mean),
     (rf"[Oo]n average ([\d.]+)% of the images of ({ONE}) were taken with other settings of the microscope than those of ({ONE})", Raw.on_average),
     (rf"{NAMES} (?:was|were) imaged on other days than {NAMES}", lambda raw, *own: raw.taken("days_differ", *own)),
     (rf"[Tt]he image files of {NAMES} record no settings of the microscope, those of {NAMES} do", lambda raw, *own: raw.taken("not_recorded", *own)),
@@ -558,6 +571,7 @@ def check_all(images, result):
         check(raw, sentence)
     said = {code: {(a, b, inside) for own, others, inside in raw.said[code] for a in own for b in others} for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded")}
     assert {code: own for code, own in said.items() if own} == raw.to_say()
+    assert len(raw.said["without a mean"]) == bool(raw.apart)
     shifts = {own[:2]: own[3] for own in raw.rules.shifts(raw.all or [(group, raw.groups[0]) for group in raw.groups[1:]])}
     assert {(group, other): value for group, other, value in raw.said["on average"]} == {pair: pytest.approx(value, abs=.51 if value > 9.9 else .051) for pair, value in shifts.items()}
     assert {*raw.said["difference"]} == ({*raw.given} or {pair for pair, own in raw.all.items() if own.why is None and raw.together.groups is None})

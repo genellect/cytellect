@@ -20763,6 +20763,19 @@
             "type": "object",
             "title": "Recorded Bits"
           },
+          "value_ranges": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "$ref": "#/components/schemas/ValueRange"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Value Ranges"
+          },
           "reading": {
             "anyOf": [
               {
@@ -25679,6 +25692,31 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ValueRange": {
+        "properties": {
+          "smallest": {
+            "type": "number",
+            "title": "Smallest"
+          },
+          "background": {
+            "type": "number",
+            "title": "Background"
+          },
+          "largest": {
+            "type": "number",
+            "title": "Largest"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "smallest",
+          "background",
+          "largest"
+        ],
+        "title": "ValueRange",
+        "description": "The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it."
       },
       "WithoutPicture": {
         "properties": {

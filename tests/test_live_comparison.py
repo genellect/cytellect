@@ -106,9 +106,9 @@ def fractions(only):
 
 @pytest.mark.parametrize("change,units,reason,words", [
     (fractions(range(6)), "123123", None, "Whether pixels are saturated is unknown"),
-    (fractions((2, 5)), "123123", None, "hold different types of numbers, so that the values of these experiments can lie on different scales"),
-    (fractions((3, 4, 5)), "123456", "storage_differs", "hold the same type of numbers"),
-    (fractions((3,)), "123123", "storage_differs", "hold the same type of numbers"),
+    (fractions((2, 5)), "123123", None, "the groups are compared within the experiments"),
+    (fractions((3, 4, 5)), "123456", "storage_differs", "so that their values can lie on different scales"),
+    (fractions((3,)), "123123", "storage_differs", "so that their values can lie on different scales"),
     (lambda place, plane: np.where(plane > 10, 65535, 10).astype(np.uint16) if place == 5 else None, "123123", None, "Saturated pixels, which hold the largest value")],
     ids=["fractions", "one experiment in fractions", "one group in fractions", "one image in fractions", "saturated"])
 def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_factory, answers_close_files, change, units, reason, words):  # noqa: F811

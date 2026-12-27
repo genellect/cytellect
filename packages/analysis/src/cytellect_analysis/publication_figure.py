@@ -308,11 +308,11 @@ def _y_range(values, scale, plot):
 Summary = tuple[float | None, float | None, float | None, int, str]
 
 
-def _pooled_summary(row: dict[str, Any] | None, values, interval: bool) -> Summary:
+def _pooled_summary(row: dict[str, Any] | None, values, interval: bool, without: bool = False) -> Summary:
     """The saved mean of a group in a comparison 3.0.0 (``row``) and n, with an interval of the values that it is the mean
-    of, from three of them on. A group can be without any."""
-    if row is None:
-        return None, None, None, 0, "not computed"
+    of, from three of them on. A group can be without any, and without a mean where its values lie on different scales (``without``)."""
+    if row is None or without:
+        return None, None, None, row["n"] if row else 0, "not computed"
     if len(values) < 3 or not interval:
         return row["mean"], None, None, row["n"], "not computed"
     from scipy import stats
@@ -359,10 +359,11 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
     # The experiments that no mean and no test holds are drawn pale.
     aside = {(u["condition"], u["experimental_unit"]) for u in units if pooled and not u["compared"]}
     spread = any(u["tested"] for u in units) if pooled else False
+    apart = canonical["acquisition"].get("without_mean", []) if pooled else []
     for group in order:
         values = np.array([u["value"] for u in units if u["condition"] == group and (group, u["experimental_unit"]) not in aside], dtype=float)
         if pooled:
-            summaries[group] = _pooled_summary(means.get(group), values, spread)
+            summaries[group] = _pooled_summary(means.get(group), values, spread, group in apart)
             continue
         saved = saved_groups.get(group)
         centre = float(saved["mean"]) if saved and saved.get("mean") is not None else float(values.mean())
@@ -547,6 +548,8 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
         shown: dict[str, Any] = {}
         if bars and mean is not None:
             ax.bar(i, mean, width=bar_width, color=BAR_FILL, edgecolor=INK, linewidth=.5, zorder=.5)
+        if group in apart:
+            summarised = summarised[:0]  # Nothing sums up values on different scales.
         if shape == "violin" and len(summarised) >= 3 and np.ptp(summarised) > 0:
             grid = np.linspace(summarised.min(), summarised.max(), 120)
             density = stats.gaussian_kde(summarised, bw_method="scott")(grid)
