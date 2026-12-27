@@ -36,7 +36,6 @@ test("an earlier p value never stands as that of the present images", async ({pa
     await page.getByTestId("file-input").setInputFiles(names.flatMap(name => ["DAPI", "GFP"].map(stain => path.join(inputs, `${name}_${stain}.tif`))));
     await page.getByRole("region", {name: "取り込みの一覧"}).getByRole("button", {name: "追加", exact: true}).click();
     await expect(cards(page)).toHaveCount(before + names.length, {timeout: 120_000});
-    await expect(cards(page).filter({hasText: "（候補）"})).toHaveCount(names.length, {timeout: 600_000});
   };
   const measured = (count: number) => expect(cards(page).filter({hasText: /核\s+\d/, hasNotText: "候補"})).toHaveCount(count, {timeout: 600_000});
   const pressMeasure = async () => {
@@ -100,7 +99,7 @@ test("an earlier p value never stands as that of the present images", async ({pa
   };
 
   await page.goto(await openEmptyWorkspace(page, "Changed comparison"));
-  await add(...FIRST);await measure(4);
+  await add(...FIRST);await expect(cards(page).filter({hasText: "（候補）"})).toHaveCount(4, {timeout: 600_000});await measure(4);
   const placed: Record<string, Place> = {A01left: place("a", 1), A01right: place("a", 2), A12left: place("b", 1), A12right: place("b", 2)};
   await groups(placed);await reopen();
   await page.getByRole("complementary", {name: "解析対象"}).getByRole("combobox", {name: "指標", exact: true}).selectOption("area_px");
@@ -123,7 +122,10 @@ test("an earlier p value never stands as that of the present images", async ({pa
   expect(packed.figure).toEqual(FIRST.map(idOf).sort());
   for (const added of ["A06left", "A06right"]) expect(packed.names.filter((name: string) => name.includes(idOf(added)))).toEqual([]);
 
-  await mode(page, "画像");await measure(6);
+  // Images added later get no stains by themselves yet: they are given those of the others, as 染色対応 saves them.
+  const stains = await read(`workspaces/${workspace()}/channel-assignments`) as {version: number; groups: Array<{assignments: unknown[]}>};
+  await send("put", "channel-assignments", {version: stains.version, assignments: stains.groups[0].assignments, field_ids: ["A06left", "A06right"].map(idOf)});
+  await reopen("画像");await measure(6);
   Object.assign(placed, {A06left: place("a", 3), A06right: place("b", 3)});await groups(placed);await reopen();
   await check("images added, measured and placed", ALL, "present");
 

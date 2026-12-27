@@ -32,12 +32,7 @@ export interface NuclearItem {
   proposed: string;
   /** Why it is proposed: the recorded stain's source (「OME の名前」), or "" without a proposal. */
   basis: string;
-  /** The fields it is about, when others with the same channels are not: only these are written. */
-  only?: string[];
 }
-export interface SharedChannel {channel_id: string; stain: string | null; role: "nuclear" | "measure" | "unused"}
-/** Fields added later that get the same assignments, each its own names. */
-export interface SharedStains {fieldIds: string[]; assignments: SharedChannel[]}
 
 export interface GroupingItem {
   suggestions: Suggestion[];
@@ -56,79 +51,23 @@ export function nuclearStain(channel: SetupChannel): boolean {
   return stainOf(channel.stain.replace(/[\s_-]/g, ""))?.role === "nuclear";
 }
 
-function configurations(fields: readonly SetupField[]): SetupField[][] {
+/** The channel configurations whose fields have no stain roles yet, each with the channel its recorded name settles. */
+export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   const byConfiguration = new Map<string, SetupField[]>();
   for (const field of fields) {
     if (field.excluded || field.reference || !field.channels.length) continue;
     const key = configuration(field);
     byConfiguration.set(key, [...byConfiguration.get(key) ?? [], field]);
   }
-  return [...byConfiguration.values()];
-}
-
-const settled = (field: SetupField) => field.channels.some(channel => channel.role);
-/** The name a file records for a channel, written as the import writes it; null when it records none. */
-const recorded = (channel: SetupChannel) => channel.stainSource === "unresolved" || !channel.stain?.trim() ? null : channel.stain.trim();
-const known = (stain: string | null) => stain ? stainOf(stain.replace(/[\s_-]/g, "")) : null;
-const sameStain = (a: string | null, b: string | null) => !!a && !!b && (known(a)?.stain ?? a.toLowerCase()) === (known(b)?.stain ?? b.toLowerCase());
-/** Whether the names an image records speak against the roles of an earlier one with the same channels: a nuclear stain where
- * that one has none, or another known stain where that one has its nuclei. Channel numbers never say this. */
-function contradicts(image: SetupField, earlier: SetupField): boolean {
-  const before = new Map(earlier.channels.map(channel => [channel.id, channel]));
-  return image.channels.some(channel => {
-    const own = recorded(channel), other = before.get(channel.id), stain = known(own);
-    return !!stain && !!other && !sameStain(own, other.stain) && (stain.role === "nuclear") !== (other.role === "nuclear");
-  });
-}
-const rolesOf = (field: SetupField) => JSON.stringify(field.channels.map(channel => [channel.id, channel.role]).sort());
-
-/** What an image without roles takes over from the earlier images with the same channels, or null when that does not decide it:
- * its own names speak against them, or those that remain differ among themselves. Its own names stay. */
-function takenOver(image: SetupField, earlier: readonly SetupField[]): SharedChannel[] | null {
-  const fitting = earlier.filter(field => !contradicts(image, field));
-  if (new Set(fitting.map(rolesOf)).size !== 1) return null;
-  const before = new Map(fitting[0].channels.map(channel => [channel.id, channel]));
-  return image.channels.map(channel => {
-    const own = recorded(channel), other = before.get(channel.id)!;
-    return {channel_id: channel.id, stain: !own || sameStain(own, other.stain) ? other.stain : own, role: other.role ?? "measure"};
-  });
-}
-/** One of each: a thousand images with the same roles and names are compared once. */
-const distinct = (fields: readonly SetupField[]) => [...new Map(fields.map(field => [JSON.stringify(field.channels.map(channel => [channel.id, channel.role, channel.stain])), field])).values()];
-
-/** The channel configurations whose fields have no stain roles yet, each with the channel its recorded name settles. Decided for
- * each image by its own names: images that name their channels differently are separate items (`only`). */
-export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
-  return configurations(fields).flatMap(members => {
+  return [...byConfiguration.values()].flatMap(members => {
+    const first = members[0];
     // Roles already saved are the researcher's, also when none of them is the nuclear stain (「核の画像はない」, 染色対応).
-    // Images added later take them (`sharedStains`), unless their own names speak against it.
-    const earlier = distinct(members.filter(settled));
-    if (members.some(field => !settled(field) && field.nuclearChannelId) || !earlier.length && members.some(field => field.nuclearChannelId)) return [];
-    const open = members.filter(field => !settled(field) && !(earlier.length && takenOver(field, earlier)));
-    const alike = new Map<string, SetupField[]>();
-    for (const field of open) {const key = JSON.stringify(field.channels.map(channel => [channel.id, recorded(channel)]).sort());alike.set(key, [...alike.get(key) ?? [], field]);}
-    const items = [...alike.values()].map((group): NuclearItem => {
-      const first = group[0], stained = first.channels.filter(nuclearStain), proposed = stained.length === 1 ? stained[0] : undefined;
-      return {fieldId: first.id, fields: group.length, channels: first.channels.map(channel => ({id: channel.id, label: channelLabel(channel)})), proposed: proposed?.id ?? "",
-        basis: proposed ? SOURCES[proposed.stainSource ?? ""] ?? "記録された染色名" : "", ...(group.length < members.length ? {only: group.map(field => field.id)} : {})};
-    });
-    // Those that a name settles come first: the others may then take over what these have.
-    const named = items.filter(item => item.proposed);
-    return named.length ? named : items;
-  });
-}
-
-/** Images added after the stains of their channels were settled: they have no roles of their own, and cannot be detected or
- * measured without them. Each takes those of the earlier images with the same channels (`takenOver`). */
-export function sharedStains(fields: readonly SetupField[]): SharedStains[] {
-  return configurations(fields).flatMap(members => {
-    const earlier = distinct(members.filter(settled)), given = new Map<string, SharedStains>();
-    if (earlier.length) for (const field of members) {
-      const assignments = settled(field) ? null : takenOver(field, earlier);if (!assignments) continue;
-      const key = JSON.stringify(assignments), group = given.get(key);
-      if (group) group.fieldIds.push(field.id);else given.set(key, {fieldIds: [field.id], assignments});
-    }
-    return [...given.values()];
+    if (first.channels.some(channel => channel.role) || members.some(field => field.nuclearChannelId)) return [];
+    const channels = first.channels.map(channel => ({id: channel.id, label: channelLabel(channel)}));
+    const known = first.channels.filter(nuclearStain);
+    const proposed = known.length === 1 ? known[0] : undefined;
+    return [{fieldId: first.id, fields: members.length, channels, proposed: proposed?.id ?? "",
+      basis: proposed ? SOURCES[proposed.stainSource ?? ""] ?? "記録された染色名" : ""}];
   });
 }
 
@@ -183,20 +122,18 @@ export function groupedDesign(design: ExperimentDesign | null, item: GroupingIte
   return item.controlChoice && !control ? {...next, control_group_id: null} : next;
 }
 
-/** What is saved without asking: the nuclear channel of each configuration a name settles, the stains that images added later
- * share with the earlier ones, and the design. */
-export interface AutomaticSetup {nuclear: Array<{fieldId: string; channel: string; only?: string[]}>; shared?: SharedStains[]; design: ExperimentDesign | null}
+/** What is saved without asking: the nuclear channel of each configuration a name settles, and the design. */
+export interface AutomaticSetup {nuclear: Array<{fieldId: string; channel: string}>; design: ExperimentDesign | null}
 
 /** What the names of the workspace's images settle now, or null when nothing is left to save. The folders of fields added
  * to an existing design place only the fields added in this session: a field the researcher took out stays out. */
 export function automaticSetup(fields: readonly SetupField[], design: ExperimentDesign | null): AutomaticSetup | null {
-  const nuclear = nuclearItems(fields).filter(item => item.proposed).map(item => ({fieldId: item.fieldId, channel: item.proposed, ...(item.only ? {only: item.only} : {})}));
-  const shared = sharedStains(fields);
+  const nuclear = nuclearItems(fields).filter(item => item.proposed).map(item => ({fieldId: item.fieldId, channel: item.proposed}));
   // A workspace analysed earlier without a design keeps its own way (groups typed in 統計): opening it changes nothing.
   const analysed = !design && fields.some(field => field.nuclearChannelId) && !fields.some(field => field.added);
   const grouping = analysed ? null : groupingItem(design, design ? fields.filter(field => field.added) : fields);
   const next = grouping ? groupedDesign(design, grouping) : null;
-  return nuclear.length || shared.length || next ? {nuclear, ...(shared.length ? {shared} : {}), design: next} : null;
+  return nuclear.length || next ? {nuclear, design: next} : null;
 }
 
 /** The configurations whose nuclear stain no name settles: the researcher picks the image that shows nuclei. */

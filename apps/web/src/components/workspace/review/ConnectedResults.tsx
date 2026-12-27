@@ -677,7 +677,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const outdatedOpening=inputsChanged&&openedLatest.current===saved?.job;
   // An earlier result stays in view and says that it is from before, until the one of the present images takes its place:
   // that one is calculated by itself as soon as it can be. The recorded demo keeps the screen it was recorded with.
-  const before=resultMode&&!demo&&inputsChanged&&!otherChoice&&!stale;
+  const before=resultMode&&!demo&&!loading&&inputsChanged&&!otherChoice&&!stale;
   const pending=resultMode&&!before&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod,testWithheld(saved.result)))||otherChoice);
   const unanswered=pending||before&&outdatedOpening;
   // The comparison on screen, as an answer about the figure must name it (#347); none while another choice is pending.
