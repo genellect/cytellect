@@ -192,7 +192,7 @@ def saved(values, swapped=(), stains=None, left=None):
     return report, config, asked
 
 
-VALUES = {"DMSO": [1, 2, 3.5, 3], "drug": [4, 5, 9, 7]}
+VALUES = {"DMSO": [1, 2, 3.5, 3], "drug": [4, 6, 9, 7]}
 OLD = {"mode": "region-experimental-unit", "version": "2.1.0", "conditions": ["DMSO", "drug"], "acquisition_review": {"basis": "file-records", "version": "acquisition-record/1.0.0"},
        "design": {"kind": "paired", "runs": "separate", "unit_definition": "culture", "pairing_basis": "p"}, "comparison_family": {"family_id": "f", "kind": "planned", "contrasts": [["drug", "DMSO"]]}, "test": "paired-t"}
 
