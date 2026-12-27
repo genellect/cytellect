@@ -42,7 +42,7 @@ SAFE_ERROR_CODES = COMPARISON_ERRORS | COMPARTMENT_ERRORS | GFP_GATE_ERRORS | CH
     "common_statistics_omnibus_required", "common_statistics_omnibus_contrast_mismatch",
     "common_statistics_independent_association_required", "common_statistics_distinct_metrics_required",
     "common_statistics_matched_region_set_required", "common_statistics_pooling_confirmation_required",
-    "common_statistics_result_required",
+    "common_statistics_result_required", "positive_nuclei_not_divided",
     "common_statistics_matched_gfp_selection_required", "common_statistics_matched_intensity_policy_required",
     "common_statistics_matched_channel_selection_required",
     "common_statistics_matched_observations_required",

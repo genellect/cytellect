@@ -286,19 +286,55 @@ def test_another_exposure_and_other_bits_of_one_plate_change_nothing_and_are_not
     assert {row["experimental_unit"] for row in result["unit_summary"] if row["other_settings"]} == {PLATES[2]}
 
 
-def test_nuclei_that_do_not_divide_are_said_and_take_the_limit_of_the_others(tmp_path):
+def test_a_plate_that_does_not_divide_has_the_limit_at_the_place_of_the_others(tmp_path):
     images = plates()
     for (_, plate), image in images.items():
         if plate == PLATES[2]:  # only its negative nuclei
             image["values"] = image["values"][image["values"] < 150]
     result = compared(images, "positive_fraction")
-    note = result["notes"][0]
-    assert (note["code"], note["units"], note["limit_from"]) == ("one_population", [PLATES[2]], "other_units")
-    assert f"The nuclei of {PLATES[2]} do not divide into two populations; the limit is that of the other experiments." in told(result, tmp_path)[0]
-    # In no plate: the upper end of the negative nuclei, and the line names no plate because it holds for all.
-    images = {key: {**image, "values": image["values"][image["values"] < 150]} for key, image in images.items()}
-    note = compared(images, "positive_fraction")["notes"][0]
-    assert (note["code"], note["units"], note["limit_from"]) == ("one_population", [], "negatives")
+    assert noted(result) == [] and {own["found_from"] for own in result["positive"]["units"]} == {"all_units"}
+    assert max(value for (_, plate), value in units(result).items() if plate == PLATES[2]) == 0
+    assert "between the two populations that the nuclei of all experiments make together, for each experiment by how strongly it was stained" in told(result, tmp_path)[0]
+
+
+def test_one_population_gives_no_share_until_the_researcher_sets_the_limit(tmp_path):
+    """All nuclei positive, or none: the numbers look the same, so no percentage stands there as if it had been measured."""
+    for dark in (True, False):
+        images = {key: {**image, "values": np.array([value for value in image["values"] if (value < 150) == dark and (dark or value > 3500)] or [50.0 if dark else 4000.0])}
+                  for key, image in plates().items()}
+        with pytest.raises(ValueError, match="^positive_nuclei_not_divided$"):
+            compared(images, "positive_fraction")
+    result = compared(images, "positive_fraction", more={"shift": -6.0})
+    note = next(note for note in result["notes"] if note["code"] == "one_population")
+    assert (note["units"], note["limit_from"]) == ([], "undivided") and min(units(result).values()) > .9
+    legend, methods = told(result, tmp_path)
+    assert "The nuclei of every experiment do not divide into two populations; the limit is the choice of the researcher." in legend and "times as far" not in legend
+    assert "no share of positive nuclei is given until the researcher sets the limit" in methods
+
+
+def test_a_control_without_the_first_antibody_is_used_and_is_no_group_of_the_figure(tmp_path):
+    """Every nucleus of every group is positive. The control, a group of its own in each experiment, says so."""
+    images = {key: {**image, "values": image["values"][image["values"] > 3500]} for key, image in plates().items()}
+    groups = list(dict.fromkeys(group for group, _ in images))
+    own = runs("EdU", *PLATES)
+    for plate in PLATES:
+        dark = np.concatenate(list(own[plate].values()))
+        images["control-neg", plate] = {"values": dark[dark < 150].round(), "background": 500}
+    report, config = saved(images)
+    request = asked(groups, "positive_fraction")
+    with pytest.raises(ValueError, match="positive_nuclei_not_divided"):
+        analyze_region_comparison(report, config, request)
+    request["selection"]["positivity"]["negative_control"] = "control-neg"
+    result = analyze_region_comparison(report, config, request)
+    assert set(units(result).values()) == {1.0} and {group for group, _ in units(result)} == set(groups) and result["spec"]["conditions"] == groups
+    assert {(one["found_from"], one["divided"]) for one in result["positive"]["units"]} == {("control", False)}
+    assert all("control-neg" not in one["conditions"] and one["nuclei"] == one["positive"] for one in result["positive"]["units"])
+    dark = [row["positive"] for row in result["nucleus_ledger"] if row["condition"] == "control-neg"]
+    assert len(dark) == sum(image["values"].size for (group, _), image in images.items() if group == "control-neg") and np.mean(dark) <= .06
+    assert analyze_region_comparison(report, config, result["spec"])["positive"] == result["positive"]
+    assert "the limit is from the control without the first antibody" in told(result, tmp_path)[0]
+    with pytest.raises(ValidationError, match="region_comparison_condition_scope_mismatch"):
+        analyze_region_comparison(report, config, {**request, "conditions": [*groups, "control-neg"]})
 
 
 def test_animals_of_two_genotypes_have_one_limit_also_when_their_numbers_are_the_same():

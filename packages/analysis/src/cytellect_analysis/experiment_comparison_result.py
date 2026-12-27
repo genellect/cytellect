@@ -99,6 +99,10 @@ SCALE = {"ratio": "log", "difference": "log", "fraction": "arcsine", "log2": "pl
 WITHHELD = {THRESHOLD: "acquisition_value_types_differ", STORAGE: "acquisition_storage_differs", SETTINGS: "acquisition_settings_differ", PIXELS: "acquisition_pixel_sizes_differ"}
 
 
+# The nuclei make one population, no control says which, and the researcher has not moved the limit.
+NOT_DIVIDED = "positive_nuclei_not_divided"
+
+
 @dataclass(frozen=True)
 class Source:
     """What a comparison takes from a saved analysis for one measure. Nothing in it depends on the test that is wanted, nor on
@@ -137,12 +141,15 @@ def read_source(report, config, request: RegionComparisonRequestV3, observed) ->
         brightnesses.measured_pixels(tables, channel) if metric == "integrated" and channel is not None else None)
     if judged is None:
         return source
+    # The control without the first antibody is no group of the comparison, and its nuclei say how bright negative ones are.
+    if (control := judged.negative_control) is not None:
+        request = request.model_copy(update={"conditions": [*request.conditions, control]})
     images, _, selected, *_ = _ledgers(source, observations, sources, request, "mean")
     decision = brightnesses.decide(sources, judged.channel_id, _places(selected))
     brightnesses.compare_as(decision, selected)
     fields = field_inputs(report, sources, observations, source.excluded, lambda row: None)
-    return replace(source, observations=[], unit=FIELD_UNITS[metric], nuclei=positives.nuclei_of(decision, selected, request.conditions, fields),
-                   saturated=_saturated(source, selected, channel))
+    return replace(source, observations=[], unit=FIELD_UNITS[metric], nuclei=positives.nuclei_of(decision, selected, request.conditions, fields, control),
+                   saturated=_saturated(source, [row for row in selected if row["condition"] != control], channel))
 
 
 def _places(selected: Iterable[Mapping[str, Any]]) -> dict[str, str]:
@@ -404,6 +411,8 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
         assert isinstance(selection_asked, FieldSummarySelection)
         judged, decision = judged or judge_source(source, request), source.nuclei.decision
         assert judged is not None
+        if not judged.decision.measured:
+            raise ValueError(NOT_DIVIDED)  # Whether all nuclei are positive or none is not known: no share is given.
         observations, sources = positives.observations(source.nuclei, judged, source.snapshot, source.fields, selection_asked, source.excluded)
     images, unit_ledger, selected, ledger, missing, selection_counts = _ledgers(source, observations, sources, request, metric)
     stain = _stain_of(request.selection, gate)

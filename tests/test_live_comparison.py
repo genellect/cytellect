@@ -2,6 +2,8 @@
 import copy
 import csv
 import hashlib
+import threading
+import time
 from collections import Counter
 
 import numpy as np
@@ -377,14 +379,17 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
     positive = measure(selection=POSITIVE)
     found = live(experiment, positive)["comparisons"][0]
     decided = found["positive"]
-    assert [path.name for path in read] == ["measurements.json", "provenance.json"] and found["brightness"]["basis"] == "above_background" and decided["shift"] == 0
-    # Four cultures with one nucleus each: none of them divides, and the brightest is no brighter than the limit.
+    assert [path.name for path in read] == ["measurements.json", "provenance.json"] and decided["shift"] == 0
+    # Four cultures with one nucleus each: nothing says whether they are positive, so there is no share and no figure of one.
+    assert found.keys() == {"reason", "images", "positive"} and found["reason"] == "positive_nuclei_not_divided" and decided["nuclei"]["positive"] is None
+    assert {own["positive"] for own in decided["units"]} == {None}
     assert [(own["unit"], own["conditions"], own["nuclei"], own["divided"], sum(own["counts"])) for own in decided["units"]] == [
         (f"culture {number}", [group], 1, False, 1) for number, group in zip("1234", "AABB", strict=True)]
-    assert len(decided["axis"]["edges"]) == len(decided["units"][0]["counts"]) + 1 and [note["code"] for note in found["notes"]] == ["no_variation", "one_population"]
+    assert len(decided["axis"]["edges"]) == len(decided["units"][0]["counts"]) + 1
     lower = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": -2}}
     moved = live(experiment, measure(selection=lower))["comparisons"][0]
-    assert len(read) == 2 and moved["positive"]["axis"] == decided["axis"]
+    assert len(read) == 2 and moved["positive"]["axis"] == decided["axis"] and moved["brightness"]["basis"] == "above_background"
+    assert "one_population" in [note["code"] for note in moved["notes"]]
     assert all(after["limit"] == pytest.approx(before["limit"] / 4) for before, after in zip(decided["units"], moved["positive"]["units"], strict=True))
     nuclei, limits = moved["positive"]["nuclei"], {own["unit"]: own["limit"] for own in moved["positive"]["units"]}
     brightness = dict(zip(fids, (2, 4, 5, 7), strict=True))
@@ -409,6 +414,37 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
     # Another experiment, or other results, are read; what was read before is not held for ever.
     live(experiment, positive, design=layout(fids, units="1212"))
     assert len(read) == 4
+
+
+def test_a_control_without_the_first_antibody_is_named_by_its_group(experiment):
+    """Culture 1 and 2 are the control: they say how bright negative nuclei are, and stand in no figure of the positive ones."""
+    judged = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "negative_control": "A"}}
+    own, light = live(experiment, measure(selection=judged), measure())["comparisons"]
+    assert own["spec"]["conditions"] == ["B"] == [row["condition"] for row in own["counts"]] and own["spec"]["control"] is None
+    assert {row["found_from"] for row in own["positive"]["units"]} == {"control"} and [row["condition"] for row in light["counts"]] == ["A", "B"]
+    assert live(experiment, measure(selection={**judged, "positivity": {**judged["positivity"], "negative_control": "nobody"}}))["comparisons"][0]["reason"] == "positive_nuclei_not_divided"
+
+
+def test_two_answers_that_ask_at_once_get_the_same_record():
+    """How the values came about is worked out once, and nobody gets an answer without it."""
+    begun, go, asked = threading.Event(), threading.Event(), []
+
+    def record(value):
+        asked.append(value)
+        begun.set()
+        go.wait(10)
+        return {"images": 4}
+    read, answers = live_comparison.Read(None, ([], []), record), []
+    threads = [threading.Thread(target=lambda: answers.append(read.told({"n": 1}))) for _ in range(2)]
+    threads[0].start()
+    begun.wait(10)
+    threads[1].start()
+    time.sleep(.1)
+    assert not answers  # the second waits
+    go.set()
+    for thread in threads:
+        thread.join(10)
+    assert answers == [{"n": 1, "record": {"images": 4}}] * 2 and len(asked) == 1
 
 
 def copied(experiment, name, **config):
@@ -456,7 +492,7 @@ def test_the_slider_names_the_images_that_are_not_in_the_figure_each_time(experi
     with app.state.store.transaction() as conn:
         conn.execute(revisions.insert().values(**{**app.state.store.one(revisions, id=rid), "id": "files-gone", "result_dir": "results/files-gone"}))
     results = [*images(rid, fids)[:2], *images(other, fids)[2:3], *images("files-gone", fids)[3:]]
-    answers = [live(experiment, measure(selection={**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": shift}}), results=results) for shift in (0, 1, -1)]
+    answers = [live(experiment, measure(selection={**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": shift}}), results=results) for shift in (.5, 1, -1)]
     assert [(answer["measured_otherwise"], answer["without_result"]) for answer in answers] == [([fids[2]], [fids[3]])] * 3
     assert len({len(answer["comparisons"][0]["units"]) for answer in answers}) == 1 and [path.name for path in read].count("measurements.json") == 2  # the two results that are there, once
     # Another image in the figure is read, and is named no more.

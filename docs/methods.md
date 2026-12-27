@@ -986,7 +986,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
 | Raw measurement with the [background level](#background-level-200-2026-12-25) | Policy 1.3.0 (`raw_intensity`), protocol 3.0.0; `cytellect-background-level` 2.0.0 | New analyses: the values of policy 1.1.0 with the level of every colour beside them (`background_level.py`) | Policy 1.1.0 unchanged and still accepted; an analysis that began with it keeps it. Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
 | [How brightness is decided](#how-brightness-is-decided-100-2026-12-25) | `brightness/1.0.0` | Every brightness of a comparison 3.0.0, and the brightness by which it judges nuclei (`experiment_comparison_brightness.py`) | Comparisons 1.0.0 and 2.x and descriptions show the values that were measured |
-| [Positive nuclei](#positive-nuclei-100-2026-12-25) | `positive-nuclei/1.0.0` | A `positivity` of `positive_fraction` and `positive_count` (`gate_protocol`, `channel_id`, `shift`) in a comparison 3.0.0 and its live answer (`experiment_comparison_positive.py`) | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
+| [Positive nuclei](#positive-nuclei-100-2026-12-25) | `positive-nuclei/1.0.0` | A `positivity` of `positive_fraction` and `positive_count` (`gate_protocol`, `channel_id`, `shift`, `negative_control`) in a comparison 3.0.0 and its live answer (`experiment_comparison_positive.py`) | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
 
 ### Descriptive observation-source extension
@@ -1964,8 +1964,7 @@ Zenodo 7950222, whose detector voltage and pinhole differ within the experiments
 
 `positive-nuclei/1.0.0` (`positive_nuclei.py`; [design](drafts/researcher-flow/plan.md) §4) finds the limit between negative
 and positive nuclei from their brightness ([above](#how-brightness-is-decided-100-2026-12-25)), for
-every experiment from all of its nuclei, those of all groups together. A nucleus is positive when it is brighter than the
-limit; equality is negative. The gates of earlier versions keep their meaning.
+every experiment, from the nuclei of all its groups together. A nucleus is positive when it is brighter than the limit; equality is negative. The gates of earlier versions keep their meaning.
 
 **The scale** is `asinh(x / c)`, logarithmic above `c` and linear around zero, with `c` the absolute brightness of the darkest
 hundredth of the nuclei, at least a hundredth of the distance from there to the brightest hundredth.
@@ -1978,24 +1977,39 @@ the lowest value plus a tenth of the way up to the smaller of the highest tops o
 - the smaller population is not the end of the larger one: with `s` the mean distance of the larger one's nuclei from its top
   towards the stretch (at least 1 when it lies above), `L` the length of the stretch and `m` nuclei in it, the binomial
   probability that at least `k` of `k + m` nuclei lie beyond it, each with the chance `exp(−L / s)`, is at most 1 in 10,000.
+  Where no nucleus lies in it and the nuclei on both sides of it are at least fourfold apart, `L` is their distance and 1 in
+  1,000 is enough: the smoothing hides how far a few nuclei really lie apart.
 
-The limit is the middle of the widest such stretch. Fewer than 10 nuclei show no populations.
+The limit is the middle of the widest such stretch. Fewer than 10 nuclei show no populations. When the nuclei of every
+experiment divide, each has its own limit.
 
-**One population.** In this order:
+**One place for all experiments.** When one of them does not divide and a brightness means the same in all (`comparable`), the
+place of the limit is looked for once, in the nuclei of all. Every experiment says only how strongly it was stained: all are
+described by the same two normal curves on the scale above, each with its own share and its own factor (up to threefold; factors
+near 1 are preferred as if days differed by 30%), improved in 12 turns. Each experiment is divided by its factor, and all nuclei
+together are looked at. They divide as above, or, when the populations overlap, where their tops lie at least 2.5-fold
+apart, the density between them is at most 80% of that at the smaller top, so few nuclei there have a Poisson probability of at
+most 1 in 10,000, and more than half of the experiments show both populations themselves (at least 5% of the nuclei on each side, and
+a density at the limit of at most 85% of the smaller top): else the two populations are the days. The limit of an experiment is
+that place times its factor (`found_from: "all_units"`). The groups play no part, so the limit does not follow the difference
+that is looked for. Without a background there are no factors.
 
-1. When other experiments divide, their limit (the median): as it is when a brightness means the same in all of them
-   (`comparable`), else as far above the negative nuclei as there, in units of how far these reach.
-2. When none divides but all nuclei together do, that limit; only if the median nucleus of every experiment lies on the same
-   side of it, else the two populations are the days.
-3. The upper end of the negative nuclei: with `t` the brightness at the top of the density (smoothed twice as wide), and the
-   spread `1.4826 × median(t − x)` over the nuclei below it, on an asinh scale that turns at `t`, the end is 2.326 spreads
-   above `t`; at most the brightest nucleus. If the bright side spread like the dark one, 99 in 100 would lie below. The
-   nuclei above `t`, among which the positive ones are, play no part.
+**What still has no limit**, in this order:
 
-Where a brightness means the same in all experiments, a limit from the first or second case that lies below the third gives
-way to it, unless the middle of the nuclei lies above that limit: then they are the positive ones. **A control without the first antibody** gives a least limit,
-the upper end of its nuclei as in 3; nuclei that all lie above it are positive. **Animals that hold one group each** have one
-limit from all nuclei together when a brightness means the same in all.
+1. When other experiments divide, their limit (the median): as it is when a brightness means the same in all of them,
+   else as far above the negative nuclei as there, in units of how far these reach (`other_units`).
+2. **A control without the first antibody** (`negative_control`, the name of its group). Its upper end is the least limit of its
+   experiment, and of every experiment without one when a brightness means the same in all: `t + 2.326` spreads, and at least
+   the brightness below which 95% of its nuclei lie. `t` is the brightness at the top of the density (smoothed twice as wide), the
+   spread is `1.4826 × median(t − x)` over the nuclei below it, on an asinh scale that turns at `t`. When the middle of
+   nuclei that make one population lies above that end, the end is the limit; else they are the negative ones, and
+   the limit is their own upper end if that is higher (`control`). The control is no group of the comparison and is not in the figure.
+3. Otherwise **it is not known whether all nuclei are positive or none, and no share is given** (`measured: false`, `undivided`). The live answer
+   (`LiveUndivided`) holds the histogram and the reason `positive_nuclei_not_divided`, on the screen 「陽性と陰性に分かれない。スライダーで境目を決める」; a job refuses
+   with the same reason. The brightness of the same nuclei is measured all the same. The slider starts at the upper end of the only population,
+   and once it has been moved the shares are those of the limit that the researcher set, which the legend says.
+
+**Animals that hold one group each** have one limit from all nuclei together when a brightness means the same in all.
 
 **One number for all** (`shift`) moves every limit to `zero + (limit − zero) × 2^shift`, where `zero` is the background, or
 the darkest hundredth of the nuclei when there is none. The same number means the same whatever the staining or the exposure of
@@ -2020,31 +2034,63 @@ Called wrongly:
 | γH2AX, 8 bits (Zenodo 7673199) | 0% | 27% | 4% | 3% | 18% | 0% |
 | Pax6, nearly all positive (S-BIAD1493) | **92%** | 49% | 22% | 27% | 29% | 65% |
 
+In this table the limit of one population (c-Fos, EBOV NP, γH2AX, Pax6) is where the slider starts; no share is given for it. On the part
+of the pRb nuclei in the fixture, whose plates have one place for the limit since 2026-12-27, 14.0% are called wrongly (13.7%
+before): 10.5% on plate 863 and 21.3% on plate 368.
+
 No rule is best everywhere. This one was chosen for what it does when the share of positive nuclei changes. Real negative and
 positive nuclei put together to known shares, 3,000 at a time (part called positive):
 
 | True share | 0% | 1% | 5% | 20% | 60% | 80% | 95% | 98% | 100% |
 |---|---|---|---|---|---|---|---|---|---|
-| EdU, this rule | 1.5 | 1.6 | 5.4 | 20.5 | 60.3 | 80.2 | 95.0 | 98.0 | **0.2** |
-| pRb, this rule | 9.6 | 1.0 | 5.0 | 20.0 | 60.0 | 80.0 | 95.0 | 98.0 | **0.4** |
+| EdU, this rule | (1.5) | 1.6 | 5.4 | 20.5 | 60.3 | 80.2 | 95.0 | 98.0 | (0.2) |
+| pRb, this rule | (9.6) | 1.0 | 5.0 | 20.0 | 60.0 | 80.0 | 95.0 | 98.0 | (0.4) |
 | pRb, Otsu | 25 | 0.9 | 4.5 | 18 | 54 | 68 | 53 | 48 | 44 |
 | pRb, Otsu, logarithm | 47 | 39 | 5.1 | 20 | 60 | 80 | 95 | 69 | 66 |
 | pRb, triangle | 35 | 1.0 | 5.0 | 20 | 60 | 80 | 81 | 8 | 9 |
 
-Between 2% and 95% its limit moves by a factor of about two within the wide gap, that of Otsu into the positive nuclei. Where
-there is one population the other rules call anything between 0% and 98% positive; this one 0 to 15%, and it says so. Of
-2,600 random pieces of runs with one population, 15 to 1,000 nuclei large, two were divided. Of runs with two, it finds them
-in 58% with 30 nuclei, 84% with 60, 95% with 100 and always with 300; where three runs of 30 do not divide one by one, all
-their nuclei together do in most cases. 100,000 nuclei take 0.02 s.
+Between 2% and 95% its limit moves by a factor of about two within the wide gap, that of Otsu into the positive nuclei. In brackets: what
+the place where the slider starts would call positive, when there is one population. Such numbers are no longer given as a share. Of the EdU
+and pRb nuclei in the fixture, those above the limit of their plate alone make one population on all 7 plates that hold 50, those
+below it on 7 of 8; on the eighth (EdU, plate 863) the weakly stained ones divide.
+
+**Overlapping populations** (2026-12-27). At first every experiment without a limit of its own was judged by itself. Where two
+populations overlap, some experiments then divided by chance and others did not, and the limit jumped from between them to the
+end of the bright one. 60 simulated studies in each row (random numbers, no images): four experiments, two groups, `n` nuclei for
+each group and experiment, the populations `gap`-fold apart with standard deviations of 0.3 and 0.4 of the logarithm, days
+that differ by 20% in staining. "Apart": studies whose limits lie more than 2.5-fold apart. "Error": of the share of one
+group in one experiment, in points.
+
+| True shares, gap, n | Before: called | Apart | Error | Now: called | Apart | Error | No share given |
+|---|---|---|---|---|---|---|---|
+| 50 / 70%, 3, 300 | 13 / 19% | 82% | 44 | 48 / 65% | 2% | 4 | 25% |
+| 60 / 80%, 4, 150 | 22 / 29% | 15% | 46 | 60 / 79% | 2% | 3 | 8% |
+| 50 / 50%, 3, 300 | 35 / 35% | 40% | 15 | 46 / 47% | 0% | 4 | 33% |
+| 40 / 60%, 4, 300 | 39 / 58% | 0% | 3 | 39 / 58% | 2% | 3 | 0% |
+| 30 / 30%, 8, 200 | 30 / 30% | 0% | 3 | 30 / 30% | 0% | 3 | 0% |
+| 30 / 30%, 3, 200 | 27 / 27% | 2% | 4 | 26 / 28% | 0% | 6 | 97% |
+
+"Now: called", "Apart" and "Error" are those of the studies that were given a share.
+
+**One population is not divided.** Simulated studies with one population (60 each; broad tails, days that differ by 30% or
+threefold, a treatment that makes all nuclei 1.5 or 2 times as bright) never gave a share; one that makes all nuclei three
+times as bright did in 15%, as two populations. Random halves of p21 and c-Fos never did, of Pax6 3 in 100. Of single pieces of
+p21, c-Fos and Pax6 with 12 to 100 nuclei at most 0.3% were divided. Five dark and nine 15-fold brighter
+nuclei divide in 87% (never before 2026-12-27), three dark and nine bright in 4%.
+100,000 nuclei take 0.02 s, one place for five experiments with overlapping populations about 0.4 s, once: the slider does not repeat it.
 
 **What it does not do.**
 
-- **Nearly all nuclei positive in every experiment** (Pax6; 100% in the table): the only population is taken for the negative
-  one and none is called positive. Nothing in the values tells the two apart, and the result says that the nuclei do not
-  divide. A control or the shift sets it right.
+- **Tell all positive from none.** Pax6, a protein that every cell makes, a dish in which every cell is infected and a stain that did not
+  work give the same picture of the values: one population. The brightness of the nucleus against a ring around it (3 to 6 px
+  from the nucleus) was looked at as a sign and not taken: it says where a protein is, not whether it is there. In 17
+  colours of public images, cells that are all stained in the cytoplasm and the nucleus have a median of 0.99 and 1.29 (27 and 30% of
+  the nuclei above 1.5), so it would call most of them negative.
+- **Graded markers and small tails** (c-Fos, p21) make one population, too: the researcher sets the limit or names a control.
+- Two populations less than about threefold apart, or less than a tenth of the nuclei in one that overlaps, are mostly not seen.
 - Weakly stained nuclei between two populations are mostly called negative (pRb, plate 368). Of a tail that overlaps the
-  negative nuclei it takes the clear part: of the c-Fos nuclei that were seen as clearly positive two in three, none of those
-  without a signal.
+  negative nuclei the limit where the slider starts takes the clear part: of the c-Fos nuclei that were seen as clearly positive
+  two in three, none of those without a signal.
 - Markers of the membrane or the cytoplasm are not told apart inside the nucleus. For E-cadherin (Zenodo 7950222, 26 images,
   other settings within two of its three experiments) no rule follows the counts of the authors (correlation −0.4 to 0).
 - One common limit of animals leans on those with the most nuclei: 2,003 with all nuclei of Zenodo 17586960, 1,125 with 400

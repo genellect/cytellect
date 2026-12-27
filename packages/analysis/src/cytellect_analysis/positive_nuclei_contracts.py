@@ -12,7 +12,7 @@ from .contracts import StrictModel
 from .regions import Id, RegionModel
 
 VERSION: Literal["positive-nuclei/1.0.0"] = "positive-nuclei/1.0.0"
-Source = Literal["own", "other_units", "all_units", "control", "negatives"]
+Source = Literal["own", "other_units", "all_units", "control", "undivided"]
 # How far the slider goes: a limit 1,000 times lower or higher than the one that was found.
 Shift = Annotated[FiniteFloat, Field(ge=-10, le=10)]
 
@@ -25,6 +25,9 @@ class PositiveNucleiFilter(StrictModel):
     # What the slider says: every limit is multiplied by 2 to the power of this, counted from the background. 0 is where the
     # rule puts the limits.
     shift: Shift = 0.0
+    # The group without the first antibody (secondary antibody only), by its name in the experiment. It says how bright negative
+    # nuclei are, and is itself no group of the comparison.
+    negative_control: Annotated[str, Field(min_length=1, max_length=200)] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class PositiveUnit(RegionModel):
@@ -33,14 +36,15 @@ class PositiveUnit(RegionModel):
     # The groups whose nuclei it holds. Animals of two groups can have the same number.
     conditions: list[str]
     nuclei: int
-    positive: int
+    # None while nothing tells the positive nuclei from the negative ones (``PositiveDecision.measured``).
+    positive: int | None
     # A nucleus is positive when it is brighter than ``limit`` = zero + (found - zero) * 2^shift.
     limit: FiniteFloat
     found: FiniteFloat
     zero: FiniteFloat
-    # "own": between its two populations. "other_units": that of the units that divide. "all_units": between the populations
-    # that the nuclei of all units make together. "control": the upper end of the control without the first antibody.
-    # "negatives": the upper end of the negative nuclei.
+    # "own": between its two populations. "all_units": at one place between the populations that the nuclei of all units make
+    # together, for every unit by how strongly it was stained. "other_units": that of the units that divide. "control": from the
+    # control without the first antibody. "undivided": nothing divides them; the upper end of the only population, where the slider starts.
     found_from: Source
     # Whether its nuclei make two populations.
     divided: bool
@@ -64,6 +68,9 @@ class BrightnessAxis(RegionModel):
 class PositiveDecision(RegionModel):
     version: Literal["positive-nuclei/1.0.0"] = VERSION
     shift: FiniteFloat
+    # False: the nuclei make one population, no control says which, and the researcher has not moved the limit. Whether all of
+    # them are positive or none is not known, and no share is given.
+    measured: bool
     # One limit for all: no experiment or animal holds several of the groups, so only one limit compares them.
     one_limit: bool
     units: Annotated[list[PositiveUnit], Field(min_length=1)]

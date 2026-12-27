@@ -1,23 +1,24 @@
 """Positive and negative nuclei by the brightness inside the nucleus (positive-nuclei/1.0.0).
 
-The limit is found for every experiment from all of its nuclei, those of all its groups together, by one rule:
+The limits are found from all nuclei, those of all groups together, by one rule for all experiments:
 
-1. Where the nuclei make two populations, the limit lies in the middle of the stretch between them that holds few nuclei. Two
-   are believed only when the smaller one cannot be the end of the larger one: a broad tail (Ki67, c-Fos) or a few nuclei that
-   happen to lie apart are no population of their own.
-2. An experiment whose nuclei do not divide takes the limit of those that do, or that of all of them together when only so many
-   nuclei show two populations. When its nuclei lie above that limit, they are the positive ones.
-3. Where none divides, the limit is the upper end of the negative nuclei: their middle and ``REACH`` times the spread that they
-   have below it, and at most the brightness of the brightest nucleus. The nuclei above the middle, among which the positive
-   ones are, do not move it.
+1. Where the nuclei of every experiment make two populations, its limit lies in the middle of the stretch between them that
+   holds few nuclei. Two are believed only when the smaller one cannot be the end of the larger one: a broad tail (Ki67, c-Fos)
+   or a few nuclei that happen to lie apart are no population of their own.
+2. Where one of them does not divide by itself, and a brightness means the same in all experiments, the place of the limit is
+   looked for once, in the nuclei of all of them. Each experiment only says how strongly it was stained: the factor by which its
+   nuclei have to be multiplied to lie on those of the others (``_stained``). So the limit stands at the same place in all of
+   them, also where the populations overlap and a single experiment would show them today and not tomorrow.
+3. Where that shows nothing either, an experiment that does not divide takes the limit of those that do.
+4. A control without the first antibody gives a least limit. With it, nuclei that make one population can be called: those
+   above the upper end of the control are positive.
+5. Without all this nothing tells whether all nuclei are positive or none, and no share is given (``measured`` is false). The
+   limit then stands at the upper end of the only population, where the slider starts; once the researcher has moved it, the
+   shares are those of the limit that the researcher chose.
 
 The place between two populations hardly depends on how many nuclei each of them has, as Otsu's threshold does. One number
 moves the limits of all experiments together: it multiplies every limit, counted from the background, so it means the same
 whatever the staining or the exposure of a day was, and any limit can be reached.
-
-Rule 3 takes the only population for the negative one. Where nearly every nucleus is positive in every experiment, that is
-wrong, and nothing in the values tells it: the result says that the nuclei do not divide (``divided``), and a control without
-the first antibody, or the shift, sets it right.
 
 Values are those of the comparison (brightness.py). Every number that the screen draws and that a saved figure needs is in the
 result; ``is_positive`` classifies by the limits that are written there and calculates none. Definitions, and the images that
@@ -42,11 +43,24 @@ KIND_WIDTH, MIDDLE = .5, 2
 # A stretch between two populations: the nuclei lie at most half as dense as at the top of the smaller one, and it reaches as
 # far as they hardly become denser than at its lowest point (a tenth of the way up to that top).
 VALLEY, FLAT = .5, .1
+# A stretch without any nucleus counts as far as it is empty, when the nuclei on both sides of it lie at least fourfold apart. The
+# largest probability that the smaller population is the end of the larger one is then this.
+EMPTY, EMPTY_CHANCE = math.log(4), 1e-3
+# Two populations that overlap, in the nuclei of several experiments: their tops lie at least 2.5-fold apart, and between them
+# the nuclei are clearly fewer than at the top of the smaller one, by more than chance (``CHANCE``).
+APART, DEPTH = math.log(2.5), .8
+# An experiment shows both populations when its nuclei are this much less dense at the limit than on both sides of it.
+VISIBLE = .85
+# How strongly an experiment was stained beside the others: factors of up to three are tried, in steps of 4%, and those near 1 are
+# preferred as if days differed by about 30%. At most so many nuclei of an experiment, evenly drawn, are used for it.
+FACTORS, USUAL, ENOUGH, ROUNDS = math.log(3), .3, 1500, 12
 # The largest probability that the smaller population is the end of the larger one, and how many nuclei can show two at all.
 CHANCE, FEWEST = 1e-4, 10
 # How many spreads above their middle the negative nuclei end: 99 in 100 of them lie below, if they spread as far to the bright
 # side as to the dark one.
 REACH = 2.326
+# Of a control without the first antibody all nuclei are known to be negative: this part of them lies below the limit.
+KNOWN = .95
 # The scale turns from linear to logarithmic at the brightness of the darkest hundredth of the nuclei, and at least at this part
 # of what lies between them and the brightest hundredth.
 DARKEST, LINEAR = .01, .01
@@ -59,12 +73,11 @@ Values = np.ndarray
 
 @dataclass(frozen=True)
 class Populations:
-    """What the values of some nuclei show. ``limit``: between two populations, None where there is one. ``middle``, ``end`` and
-    ``lower_end`` are those of the negative nuclei: of the lower population, or of the only one."""
+    """What the values of some nuclei show. ``limit``: between two populations, None where there is one. ``middle`` and ``end`` are
+    those of the lower population, or of the only one."""
     limit: float | None
     middle: float
     end: float
-    lower_end: float
     brightest: float
 
 
@@ -114,23 +127,126 @@ def _between(places: Values) -> float | None:
         if length <= widest or not below or not above:
             continue
         between = places.size - below - above
+        empty = 0.0 if between else float(places[below] - places[below - 1])
+        if apart := empty >= EMPTY:
+            length = empty  # the smoothed density of few nuclei hides how far they really lie apart
         if above <= below:
             chance = _is_the_end(above, between, places[(places > grid[left]) & (places <= grid[start])] - grid[left], length)
         else:
             chance = _is_the_end(below, between, grid[right] - places[(places < grid[right]) & (places >= grid[end])], length, 1.0)
-        if chance <= CHANCE:
+        if chance <= (EMPTY_CHANCE if apart else CHANCE):
             widest, cut = length, float(grid[(start + end) // 2])
     return cut
 
 
-def _ends(below: Values, middle: float) -> tuple[float, float]:
-    """How far a population reaches, from the nuclei below its middle alone: ``REACH`` spreads to both sides, on a scale that
+def _overlapping(places: Values) -> float | None:
+    """The place between two populations that overlap: a dip in the density that is no chance. ``places`` in rising order."""
+    grid, density = _density(places)
+    tops = [i for i in range(1, density.size - 1) if density[i] > density[i - 1] and density[i] >= density[i + 1]]
+    step = float(grid[1] - grid[0])
+    counts = np.histogram(places, np.append(grid - step / 2, grid[-1] + step / 2))[0]
+    least, cut = CHANCE, None
+    for first, second in zip(tops, tops[1:], strict=False):
+        lowest = first + int(np.argmin(density[first:second + 1]))
+        left, right = int(np.argmax(density[:lowest])), lowest + int(np.argmax(density[lowest:]))
+        smaller = float(min(density[left], density[right]))
+        if grid[right] - grid[left] < APART or density[lowest] > DEPTH * smaller:
+            continue
+
+        def stretch(part: float, lowest: int = lowest, smaller: float = smaller) -> tuple[int, int]:
+            edge, start, end = density[lowest] + part * (smaller - density[lowest]), lowest, lowest
+            while density[start - 1] <= edge:
+                start -= 1
+            while density[end + 1] <= edge:
+                end += 1
+            return start, end
+        start, end = stretch(.5)
+        # How probable so few nuclei are where as many as at the smaller top would lie.
+        chance = float(stats.poisson.cdf(int(counts[start:end + 1].sum()), smaller * (end - start + 1)))
+        if chance <= least:
+            start, end = stretch(FLAT)
+            least, cut = chance, float(grid[(start + end) // 2])
+    return cut
+
+
+def _stained(nuclei: Sequence[Values], scale: float) -> Values:
+    """How strongly every experiment was stained beside the others, as the logarithm of a factor. All experiments are described by the
+    same two kinds of nuclei (normal curves on the scale of the density), each with a share of its own and a factor of its own, which
+    are improved in turns. Only the factors are used: whether there are two kinds is seen in the nuclei, not in the curves."""
+    held = [own if own.size <= ENOUGH else np.sort(own)[np.linspace(0, own.size - 1, ENOUGH).astype(int)] for own in nuclei]
+    weights = [own.size / part.size for own, part in zip(nuclei, held, strict=True)]
+    tried = np.arange(-round(FACTORS / .04), round(FACTORS / .04) + 1) * .04
+    every = np.arcsinh(np.concatenate(nuclei) / scale)
+    middle, spread = np.quantile(every, [.15, .85]), np.array([.4, .4])
+    factors, shares = np.zeros(len(held)), [np.array([.5, .5]) for _ in held]
+    for turn in range(ROUNDS):
+        grid = tried if turn > 1 else np.zeros(1)  # first the two kinds, with the experiments as they are
+        count, total, parts = np.zeros(2), np.zeros(2), []
+        for index, own in enumerate(held):
+            places = np.arcsinh(own * np.exp(-grid)[:, None] / scale)
+            kinds = np.exp(-.5 * ((places[..., None] - middle) / spread) ** 2) / spread
+            share = np.tile(shares[index], (grid.size, 1))
+            for _ in range(6):
+                each = kinds * share[:, None]
+                share = (each / (each.sum(-1, keepdims=True) + 1e-300)).mean(1) * .98 + .01
+            fit = np.log((kinds * share[:, None]).sum(-1) + 1e-12).sum(1) * weights[index] - grid ** 2 / (2 * USUAL ** 2)
+            best = int(np.argmax(np.round(fit, 6)))
+            factors[index], shares[index] = grid[best], share[best]
+            each = kinds[best] * share[best]
+            each /= each.sum(-1, keepdims=True) + 1e-300
+            count, total = count + each.sum(0) * weights[index], total + (each * places[best][:, None]).sum(0) * weights[index]
+            parts.append((places[best], each, weights[index]))
+        factors -= np.median(factors)
+        middle = total / np.maximum(count, 1e-9)
+        spread = np.clip(np.sqrt(sum((each * (places[:, None] - middle) ** 2).sum(0) * weight for places, each, weight in parts) / np.maximum(count, 1e-9)), .12, 1.2)
+        if middle[0] > middle[1]:
+            middle, spread, shares = middle[::-1], spread[::-1], [own[::-1] for own in shares]
+    return factors
+
+
+def _shows_both(places: Values, cut: float) -> bool:
+    """Whether the nuclei of one experiment lie on both sides of a place, and more densely there than at it."""
+    grid, density = _density(places)
+    at = int(np.clip(np.searchsorted(grid, cut), 1, grid.size - 1))
+    return .05 < float((places > cut).mean()) < .95 and density[at] <= VISIBLE * min(density[:at].max(), density[at:].max())
+
+
+def _at_one_place(nuclei: Sequence[Values], above_background: bool) -> list[float] | None:
+    """The limits of several experiments at the same place between the populations that all their nuclei make together, or None."""
+    scale = statistics.median(_scale(own) for own in nuclei)
+
+    def together(factors: Values) -> tuple[list[Values], Values]:
+        places = [np.arcsinh(own * math.exp(-factor) / scale) for own, factor in zip(nuclei, factors, strict=True)]
+        return places, np.sort(np.concatenate(places))
+
+    # A factor needs a brightness that is counted from the background.
+    factors = _stained(nuclei, scale) if above_background else np.zeros(len(nuclei))
+    places, every = together(factors)
+    cut = _between(every) if every.size >= FEWEST else None
+    if cut is None:
+        cut = _overlapping(every)
+        # Populations of the nuclei and not of the days: more than half of the experiments show both.
+        if cut is not None and 2 * sum(_shows_both(own, cut) for own in places) <= len(places):
+            cut = None
+    elif 2 * sum(_shows_both(own, cut) for own in places) <= len(places) and len({float(np.median(own)) > cut for own in places}) > 1:
+        cut = None
+    if cut is None:
+        factors = np.zeros(len(nuclei))
+        places, every = together(factors)
+        cut = _between(every) if every.size >= FEWEST else None
+        if cut is None or len({float(np.median(own)) > cut for own in places}) > 1:
+            return None
+    return [scale * math.sinh(cut) * math.exp(factor) for factor in factors]
+
+
+def _end(below: Values, middle: float) -> float:
+    """How far a population reaches, from the nuclei below its middle alone: ``REACH`` spreads above it, on a scale that
     is logarithmic above the middle, because the spread of a brightness grows with it, and linear where the middle is about zero."""
     spread = 1.4826 * float(np.median(middle - below)) if below.size else 0.0
     turn = max(abs(middle), spread, 1e-9)
     place = math.asinh(middle / turn)
     step = REACH * 1.4826 * float(np.median(place - np.arcsinh(below / turn))) if below.size else 0.0
-    return turn * math.sinh(place - step), turn * math.sinh(place + step)
+    return turn * math.sinh(place + step)
 
 
 def populations(values: Sequence[float] | Values) -> Populations:
@@ -146,40 +262,43 @@ def populations(values: Sequence[float] | Values) -> Populations:
     grid, density = _density(np.arcsinh(negative / scale), MIDDLE)
     # The top of the density, among the values: the grid is no finer than it has to be.
     middle = float(np.clip(scale * math.sinh(float(grid[int(np.argmax(density))])), negative.min(), negative.max()))
-    lower_end, end = _ends(negative[negative <= middle], middle)
-    return Populations(limit, middle, end, lower_end, float(brightness.max()))
+    return Populations(limit, middle, _end(negative[negative <= middle], middle), float(brightness.max()))
 
 
-def _alone(own: Populations, controls: Sequence[Populations]) -> tuple[float, Source]:
-    """The limit from the nuclei themselves, and from a control where there is one."""
-    end = max((control.end for control in controls), default=-math.inf)
-    if own.limit is not None:
-        return (own.limit, "own") if own.limit >= end else (end, "control")
-    if own.end < end or controls and own.lower_end > end:  # in the second case all of them are brighter than the control
-        return end, "control"
-    return min(own.end, own.brightest), "negatives"
+def _end_of_control(values: Values) -> float:
+    """How bright the nuclei without the first antibody are: as far as their dark side says, and at least 19 in 20 of them. The few
+    brightest can be debris."""
+    return max(populations(values).end, float(np.quantile(values, KNOWN)))
 
 
-def _borrowed(own: Populations, divided: Sequence[Populations], controls: Sequence[Populations], comparable: bool, name: Source) -> tuple[float, Source]:
+def _borrowed(own: Populations, divided: Sequence[Populations], comparable: bool) -> float | None:
     """The limit of nuclei that divide, for an experiment whose own do not."""
-    if not comparable:
-        # As far above its negative nuclei as in the others, measured by how far the negative nuclei themselves reach.
-        times = [(other.limit - other.middle) / (other.end - other.middle) for other in divided if other.limit is not None and other.end > other.middle]
-        return (min(own.middle + statistics.median(times) * (own.end - own.middle), own.brightest), name) if times else _alone(own, controls)
-    limit = statistics.median(other.limit for other in divided if other.limit is not None)
-    alone = _alone(own, controls)
-    return (limit, name) if own.middle > limit or limit >= alone[0] else alone
+    if comparable:
+        return statistics.median(other.limit for other in divided if other.limit is not None)
+    # As far above its negative nuclei as in the others, measured by how far the negative nuclei themselves reach.
+    times = [(other.limit - other.middle) / (other.end - other.middle) for other in divided if other.limit is not None and other.end > other.middle]
+    return min(own.middle + statistics.median(times) * (own.end - own.middle), own.brightest) if times else None
 
 
-def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *, above_background: bool, comparable: bool = True,
-                    control: str | None = None, shift: float = 0.0) -> PositiveDecision:
+@dataclass(frozen=True)
+class Found:
+    """The limits of all experiments as the rule finds them, and what is needed to move them: the slider changes nothing of it."""
+    units: list[tuple[str, list[str], Values, float, float, Source, bool]]  # name, groups, nuclei, limit, zero, where from, divided
+    measured: bool
+    one_limit: bool
+    axis: BrightnessAxis
+    place: Callable[[float], float]
+
+
+def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *, above_background: bool, comparable: bool = True,
+                control: str | None = None) -> Found:
     """The limit of every experiment. ``values``: the brightness of its nuclei by experiment (or animal) and group.
 
     ``above_background`` and ``comparable``: ``BrightnessDecision.basis`` and ``.comparable`` (brightness.py); without the second
     a brightness of one experiment says nothing of another. ``control``: the group without the first antibody. No limit lies
-    below its upper end, and its nuclei are not counted. ``shift``: what the slider says, 0 where it stands at first."""
+    below its upper end, and its nuclei are not counted."""
     kept = {unit: {group: np.asarray(those, dtype=np.float64) for group, those in own.items() if len(those)} for unit, own in values.items()}
-    controls = {unit: populations(own[control]) for unit, own in kept.items() if control is not None and control in own}
+    controls = {unit: _end_of_control(own[control]) for unit, own in kept.items() if control is not None and control in own}
     held = {unit: there for unit, own in kept.items() if (there := {group: those for group, those in own.items() if group != control})}
     if not held:
         raise ValueError("positive_nuclei_values_invalid")
@@ -187,30 +306,51 @@ def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]]
     seen = {unit: populations(own) for unit, own in nuclei.items()}
     # Groups that never share an experiment (animals of two genotypes) can only be compared by one limit.
     together = comparable and len(held) > 1 and len({group for own in held.values() for group in own}) > 1 and all(len(own) == 1 for own in held.values())
-    divided = [own for own in seen.values() if own.limit is not None]
-    name: Source = "other_units"
     every = np.concatenate(list(nuclei.values()))
     if together:
-        seen, divided = dict.fromkeys(seen, populations(every)), []
-    elif not divided and comparable and len(nuclei) > 1:
-        whole = populations(every)
-        # Populations of the nuclei and not of the days: the middle nuclei of all experiments lie on one side of the limit.
-        if whole.limit is not None and len({float(np.median(own)) > whole.limit for own in nuclei.values()}) == 1:
-            divided, name = [whole], "all_units"
+        seen = dict.fromkeys(seen, populations(every))
+    divided = [own for own in seen.values() if own.limit is not None]
+    one_place = (dict(zip(nuclei, limits, strict=True)) if comparable and not together and len(nuclei) > 1 and len(divided) < len(nuclei)
+                 and (limits := _at_one_place(list(nuclei.values()), above_background)) else {})
     found: dict[str, tuple[float, Source]] = {}
     for unit, own in seen.items():
         beside = [controls[unit]] if unit in controls else list(controls.values()) if comparable else []
-        limit, source = _borrowed(own, divided, beside, comparable, name) if own.limit is None and divided else _alone(own, beside)
-        found[unit] = limit, "all_units" if together and source == "own" else source
+        end = max(beside, default=-math.inf)
+        limit, source = one_place.get(unit), "all_units"
+        if limit is None:
+            limit, source = own.limit, "all_units" if together else "own"
+        if limit is None and divided:
+            limit, source = _borrowed(own, divided, comparable), "other_units"
+        if limit is not None:
+            found[unit] = (limit, source) if limit >= end else (end, "control")  # type: ignore[assignment]
+        elif beside:
+            # The control says what the only population is: positive when most of it is brighter than the control, else negative, and
+            # then its own dark side says how far it reaches.
+            found[unit] = (end if own.middle > end else max(end, min(own.end, own.brightest))), "control"
+        else:
+            found[unit] = min(own.end, own.brightest), "undivided"
     # Where the brightness is counted from: the background, or without one the darkest nuclei.
     darkest = {unit: float(np.quantile(every if together else own, DARKEST)) for unit, own in nuclei.items()}
-    zeros = {unit: min(dark, 0.0) if above_background else dark for unit, dark in darkest.items()}
-    limits = {unit: _written(zeros[unit] + (limit - zeros[unit]) * 2 ** shift, zeros[unit]) for unit, (limit, _) in found.items()}
     axis, place = _axis(nuclei, [limit for limit, _ in found.values()])  # it stays where it is while the slider moves
-    units = [PositiveUnit(unit=unit, conditions=list(held[unit]), nuclei=own.size, positive=int((own > limits[unit]).sum()), limit=limits[unit], found=found[unit][0], zero=zeros[unit],
-                          found_from=found[unit][1], divided=seen[unit].limit is not None, counts=np.histogram(own, axis.edges)[0].tolist(),
-                          limit_at=place(limits[unit])) for unit, own in nuclei.items()]
-    return PositiveDecision(shift=shift, one_limit=together, units=units, axis=axis)
+    return Found([(unit, list(held[unit]), own, found[unit][0], min(darkest[unit], 0.0) if above_background else darkest[unit], found[unit][1],
+                   seen[unit].limit is not None) for unit, own in nuclei.items()],
+                 all(source != "undivided" for _, source in found.values()), together, axis, place)
+
+
+def place_limits(found: Found, shift: float = 0.0) -> PositiveDecision:
+    """``shift``: what the slider says, 0 where it stands at first."""
+    measured, units = found.measured or shift != 0, []
+    for unit, groups, own, limit, zero, source, divided in found.units:
+        at = _written(zero + (limit - zero) * 2 ** shift, zero)
+        units.append(PositiveUnit(unit=unit, conditions=groups, nuclei=own.size, positive=int((own > at).sum()) if measured else None, limit=at, found=limit, zero=zero,
+                                  found_from=source, divided=divided, counts=np.histogram(own, found.axis.edges)[0].tolist(), limit_at=found.place(at)))
+    return PositiveDecision(shift=shift, measured=measured, one_limit=found.one_limit, units=units, axis=found.axis)
+
+
+def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *, above_background: bool, comparable: bool = True,
+                    control: str | None = None, shift: float = 0.0) -> PositiveDecision:
+    """``find_limits``, moved by the slider."""
+    return place_limits(find_limits(values, above_background=above_background, comparable=comparable, control=control), shift)
 
 
 def _written(value: float, zero: float) -> float:

@@ -193,6 +193,8 @@ class RegionComparisonRequestV3(RegionModel):
     @model_validator(mode="after")
     def known_groups(self):
         groups = set(self.conditions)
+        if (judged := positive_nuclei_of(self.selection)) is not None and judged.negative_control in groups:
+            raise ValueError("region_comparison_condition_scope_mismatch")  # it is no group of the comparison
         named = [*([self.control] if self.control is not None else []), *(group for pair in self.contrasts or [] for group in pair)]
         if (len(groups) != len(self.conditions) or not groups.issuperset(named)
                 or any(a == b for a, b in self.contrasts or [])
@@ -227,7 +229,7 @@ class ComparisonNote(RegionModel):
     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
     them (``compared`` of their unit is false).
     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
-    negative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures
+    negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it). ``exported_pictures``: so many ``fields`` are pictures
     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
     exposure than the others; what the brightness does about it is in ``BrightnessDecision``."""
     code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
@@ -237,7 +239,7 @@ class ComparisonNote(RegionModel):
     units: list[str] = Field(default_factory=list)
     needed: int | None = None
     fields: int | None = None
-    limit_from: Literal["other_units", "control", "negatives"] | None = Field(default=None, exclude_if=_omit_none)
+    limit_from: Literal["other_units", "control", "undivided"] | None = Field(default=None, exclude_if=_omit_none)
 
 
 class ChangeSize(RegionModel):
