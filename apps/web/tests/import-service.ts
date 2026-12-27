@@ -20,7 +20,8 @@ export type Found = Image & {name?: string} | {without: NonNullable<Read<Image>[
 export function importService(find: (path: string, content: string) => Found = () => ({}), named = (count: number) => `field-${count}`) {
   const core = createImportService<Image>({named, find: files => {
     const found = find(files[0].path, new TextDecoder().decode(files[0].content));
-    if ("without" in found || "aside" in found) return found;
+    if ("without" in found) return found;
+    if ("aside" in found) return {...found, form: "one plane"};
     const {name, ...image} = found;
     return {image, name, form: image.planes ? `${image.planes} planes` : "one plane"};
   }});

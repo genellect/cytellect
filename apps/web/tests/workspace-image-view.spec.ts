@@ -406,6 +406,7 @@ for(const incomplete of [false,true])test(`Enter while images are being added wa
   page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
   await page.goto("/workspace?id=w");await expect(cards).toHaveCount(2);
   service.until=0;await page.getByTestId("file-input").setInputFiles([chosenFile("B01.czi"),chosenFile(incomplete?"broken.czi":"B02.czi")]);
+  await expect(page.getByText(/^(ファイルを取り込み中|画像を読み取り中)/)).toBeVisible();
   const box=page.getByLabel("AIへの指示",{exact:true}),waits=page.getByRole("status").filter({hasText:"画像の追加が終わりしだい送ります"});
   await box.fill("核小体の面積を比べたい");await box.press("Enter");await box.press("Enter");
   await expect(waits).toBeVisible();expect(proposals).toEqual([]);
@@ -421,6 +422,7 @@ test("a request that waits for the images waits for those chosen after it too (#
   page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
   await page.goto("/workspace?id=w");await expect(cards).toHaveCount(2);
   service.until=0;await page.getByTestId("file-input").setInputFiles([chosenFile("B01.czi")]);
+  await expect(page.getByText(/^(ファイルを取り込み中|画像を読み取り中)/)).toBeVisible();
   const box=page.getByLabel("AIへの指示",{exact:true});await box.fill("核小体の面積を比べたい");await box.press("Enter");
   await page.getByTestId("file-input").setInputFiles([chosenFile("C01.czi")]);await expect.poll(()=>service.imports().length).toBe(2);
   service.until=1;await expect(cards).toHaveCount(3);await page.waitForTimeout(800);expect(proposals).toEqual([]);

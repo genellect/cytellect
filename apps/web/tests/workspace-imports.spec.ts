@@ -43,6 +43,35 @@ test("every chosen file is sent as it is, the images come one by one, and what g
   expect(state.warmed).toBe(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("an image whose nuclei nobody knows holds no other back: it is asked about where it is opened, also while the others are looked at",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:{channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))}});
+  let free!:()=>void;const held=new Promise<void>(done=>{free=done;});
+  await page.route("**/v1/workspaces/w/runs",async route=>{if(route.request().method()==="POST")await held;await route.fallback();});
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["A.czi","B.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(2);
+  const question=page.getByRole("region",{name:"核の画像",exact:true});
+  await cards(page).filter({hasText:"A"}).first().click();
+  await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();await expect(question).toHaveCount(0);
+  await expect(page.locator("header").getByRole("status").first()).toContainText("核");
+  await cards(page).filter({hasText:"B"}).first().click();
+  await expect(question.getByRole("button",{name:"c2",exact:true})).toBeEnabled();
+  await question.getByRole("button",{name:"核の画像はない",exact:true}).click();free();
+  await expect(question).toHaveCount(0);
+  // The detection that the answer broke off begins again for the others.
+  await expect(cards(page).filter({hasText:"A"}).first()).toContainText("（候補）");
+  await expect(page.getByRole("alert").filter({hasText:/核/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("the keyboard stays in the workspace when the last file of the list is taken out",async({page,context})=>{
+  await importWorkspace(page,context,{existing:true,find:path=>path==="broken.czi"?damaged:stained});
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["A.czi","broken.czi"].map(name=>chosenFile(name)));
+  await page.getByRole("button",{name:"取込 1件",exact:true}).click();
+  const out=files(page).getByRole("button",{name:/取り込みから外す$/});await out.focus();await page.keyboard.press("Enter");
+  await expect(files(page)).toHaveCount(0);await expect(page.getByRole("button",{name:"AIの会話を開く",exact:true})).toBeFocused();
+});
+
 test("files that gave no image are explained at once, and go on with what they lacked",async({page,context})=>{
   let folder=false;
   const state=await importWorkspace(page,context,{find:path=>path==="s_C001.tif"?(folder=true,{without:{why:"part_of_another",reason:"「s_C001.tif」は、ほかのファイルの一部",next:null,needs:[]}}):folder?{name:"Image1"}
