@@ -12,7 +12,7 @@
  * and a number (C1, w1) may be a control or a well as well as a channel: they join files only where every field of the set
  * has the same partners.
  */
-import {ACQUISITION, CARRIER, CHANNEL_MARKER, COUNTED, OTHER_MARKER, UNIT, isControl, isPlainLight, isProcessing, isWavelength, stainIn, stainOf, wordKind} from "./channel-words";
+import {isAntibody, isNuclei, ACQUISITION, CARRIER, CHANNEL_MARKER, COUNTED, OTHER_MARKER, UNIT, isControl, isPlainLight, isProcessing, isWavelength, stainIn, stainOf, wordKind} from "./channel-words";
 import {GAP, layouts, partTokens, parts, signed, span, splitPath, tokens, type Cut, type Layout, type Part, type Range, type Token} from "./name-parts";
 
 /** The colour of one file and the field it belongs to. */
@@ -398,6 +398,8 @@ function readingOf(stretch: Stretch, counts?: boolean): Reading | null {
     const places = as("place"), protein = places.length === 1 && !as("control").length && /^(?:\p{L}{1,2}[1-9]\d+|\p{Lu}[1-9])$/u.test(places[0].text) ? [{...places[0], loose: true}] : [];
     if (named.length + plain.length + words.length + protein.length + counted.length > 1) return reading(2, false, named, plain, words, protein, counted);
   }
+  const nuclei = values.filter(({text}) => isNuclei(text) || /^dna$/i.test(text)), antibodies = values.filter(({text}) => isAntibody(text));
+  if (nuclei.length && antibodies.length && nuclei.length + antibodies.length === values.length) return {...reading(2, false, nuclei, antibodies), asked: new Set()};
   // A part in which one of the names says WT, DMSO or KO is the sample.
   if (as("control").length) return null;
   // A picture called merged says that the part names colours.

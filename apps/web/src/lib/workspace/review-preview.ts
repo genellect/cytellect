@@ -21,8 +21,8 @@ export interface ReviewChannel {
 }
 /** What a colour is called: by its stain, else as its file calls it (AF647, Cy3), else by its ID. */
 export const channelName = ({id, label, stain}: {id: string; label?: string; stain?: string | null}): string => stain || label || id;
-/** The same with the ID, where one of several is chosen. */
-export const channelChoice = (channel: Parameters<typeof channelName>[0]): string => {const name = channelName(channel);return name === channel.id ? name : `${name} · ${channel.id}`;};
+/** The same with the ID, where one of several is chosen and the ID says more than the name: "DNA · c2", and "DAPI" for dapi. */
+export const channelChoice = (channel: Parameters<typeof channelName>[0]): string => {const name = channelName(channel), plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s_-]/g, "");return plain(name) === plain(channel.id) ? name : `${name} · ${channel.id}`;};
 export interface ReviewField {
   id: string;
   label: string;

@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {differenceText, fieldsText, pixelSizeText, resultAcquisition,withheldText, runDatesText, settingsLine, type SettingsComparison} from "./acquisition";
+import {differenceText, fieldsText, pixelSizeText, resultAcquisition,otherStainsText, withheldText, runDatesText, settingsLine, type SettingsComparison} from "./acquisition";
 
 const settings = (change: Partial<SettingsComparison> = {}): SettingsComparison => ({state: "same", field_count: 6, recorded_field_ids: ["a1", "a2", "a3", "b1", "b2", "b3"], differences: [], ...change});
 const where = (ids: string[]) => fieldsText(ids, id => id.startsWith("a") ? "ActD" : "Untreated");
@@ -21,6 +21,8 @@ describe("what the files record, in words (genellect/cytellect#337)", () => {
     // The reason stands whatever was chosen about the runs: the choice is not offered then.
     expect(withheldText(["acquisition_settings_differ"])).toBe("撮影設定が違うため、p 値なし");
     expect(withheldText(["acquisition_value_types_differ"])).toBe("画像の数値の種類が違うため、p 値なし");
+    expect(withheldText(["acquisition_nuclear_stains_differ"])).toBe("核の染色が違うため、p 値なし");
+    expect(otherStainsText([{stain: "NPM1", field_ids: ["a"]}, {stain: null, field_ids: ["b", "c"]}])).toEqual(["1 枚は NPM1 なので、この図に入らない。", "2 枚にはこの染色がないので、この図に入らない。"]);
     expect(resultAcquisition({settings: settings(), test_withheld: ["acquisition_value_types_differ"]}, where).alerts).toEqual(["数値の種類が違う画像（16 ビットと小数など）があります。明るさの目盛りが同じとは限りません。p 値は出しません。"]);
     expect(resultAcquisition({settings: settings(), test_withheld: ["acquisition_dates_disjoint"]}, where).alerts[0]).toContain("撮影日が 1 日も重なりません");
     // A result calculated before the records were read says nothing about them.

@@ -60,8 +60,9 @@ test("an image whose nuclei nobody knows holds no other back: it is asked about 
   await expect(question.getByRole("button",{name:"c2",exact:true})).toBeEnabled();
   // An image that somebody opened stays.
   await page.waitForTimeout(500);await expect(question).toBeVisible();
-  await question.getByRole("button",{name:"核の画像はない",exact:true}).click();free();
-  await expect(question).toHaveCount(0);
+  await expect(question.getByText("ほか 1 枚も同じ")).toBeVisible();await expect(question.getByRole("list",{name:"同じ答えになる画像"}).getByRole("img",{includeHidden:true})).toHaveCount(1);
+  await question.getByRole("button",{name:"核の画像はない",exact:true}).focus();await page.keyboard.press("Enter");free();
+  await expect(question).toHaveCount(0);await expect(page.getByRole("combobox",{name:"領域",exact:true})).toBeFocused();
   // The detection that the answer broke off begins again for the others.
   await expect(cards(page).filter({hasText:"A"}).first()).toContainText("（候補）");
   await expect(page.getByRole("alert").filter({hasText:/核/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);

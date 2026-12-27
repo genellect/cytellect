@@ -342,7 +342,8 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     signal.addEventListener("abort", stop, {once: true});
     void claims.take(own.view!.id);
     own.theirs = false;enter(own, "sending");
-    const waiting = [...own.todo];
+    // Small ones first: many images are there soon, and one that finds no room ends when the others have arrived.
+    const waiting = [...own.todo].sort((one, other) => (own.files.get(one)?.size ?? 0) - (own.files.get(other)?.size ?? 0));
     await Promise.all(Array.from({length: AT_ONCE}, async () => {
       for (let number = waiting.shift(); number !== undefined && !broken.signal.aborted; number = waiting.shift()) {
         // (One may be taken out before its turn, or while it is sent: then it is not missed.)

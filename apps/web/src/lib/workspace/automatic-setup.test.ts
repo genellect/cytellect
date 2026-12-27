@@ -65,15 +65,28 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     const item = undecidedNuclei([named("before", ["Hoechst", null], ["nuclear", "measure"]), named("later", [null, "DAPI"])])[0];
     expect(rolesOf(item, "c2")).toEqual([{channel_id: "c1", stain: null, role: "measure"}, {channel_id: "c2", stain: "DAPI", role: "nuclear"}]);
   });
-  it("writes a stain as the images before do, whatever the case: one that is written in two ways could not be compared", () => {
-    const before = named("before", ["DAPI", "NPM1"], ["nuclear", "measure"]);
-    expect(saved([before, named("a", ["dapi", "npm1"])])).toEqual([[["a"], "c1 DAPI nuclear", "c2 NPM1 measure"]]);
-    // Also among images that come together; and where the service knows it is the same (Hoechst 33342, Hoechst).
-    expect(saved([named("a", ["DAPI", "GFP"]), named("b", ["dapi", "gfp"])])).toEqual([[["a", "b"], "c1 DAPI nuclear", "c2 GFP measure"]]);
-    const later = named("b", ["Hoechst", "NPM1"]);later.channels[0].matched = "name";
-    expect(saved([named("a", ["Hoechst 33342", "NPM1"], ["nuclear", "measure"]), later])).toEqual([[["b"], "c1 Hoechst 33342 nuclear", "c2 NPM1 measure"]]);
-    // Two stains of the nuclei are two stains.
-    expect(saved([before, named("a", ["Hoechst", "NPM1"])])).toEqual([[["a"], "c1 Hoechst nuclear", "c2 NPM1 measure"]]);
+  it("saves the names that every image has in its own file", () => {
+    const before = named("before", ["DAPI", "NPM1"], ["nuclear", "measure"]), later = named("a", ["Hoechst 33342", "npm1"]);
+    later.channels[0].matched = "name";
+    expect(saved([before, later, named("b", ["dapi", "NPM1"])])).toEqual([[["a"], "c1 Hoechst 33342 nuclear", "c2 npm1 measure"], [["b"], "c1 dapi nuclear", "c2 NPM1 measure"]]);
+    // A colour that the file calls EdU, and no list knows, is given no other name, and stays without a stain.
+    const called = {...named("c", ["DAPI", null]), channels: [named("c", ["DAPI"]).channels[0], {id: "c2", label: "EdU", stain: null, role: null, stainSource: "filename"}]};
+    expect(saved([before, called])).toEqual([[["c"], "c1 DAPI nuclear", "c2 null measure"]]);
+  });
+  it("knows the nuclei in a file that is called so", () => {
+    const image = (id: string, ...labels: string[]): SetupField => ({id, label: id, paths: [], channels: labels.map((label, at) => ({id: `c${at + 1}`, label, stain: null, role: null, stainSource: "filename"}))});
+    expect(nuclearItems([image("a", "抗体", "核"), image("b", "ab", "nuc")]).map(({proposed, basis}) => [proposed, basis])).toEqual([["c2", "ファイル名"], ["c2", "ファイル名"]]);
+    expect(undecidedNuclei([image("a", "抗体"), image("b", "nuclei drug")])).toHaveLength(2);
+  });
+  it("asks for pictures of one colour by what their names say, so that no antibody becomes nuclei with them", () => {
+    const image = (path: string, role: SetupChannel["role"] = null): SetupField => ({id: path, label: path, paths: [], taken: "x", channels: [{id: "c1", label: "c1", stain: null, role, stainSource: "unresolved", matched: "position"}],
+      ...takenAs({read: undefined, width: 1, height: 1, channels: [{id: "c1"}] as never, paths: [path]}), });
+    const kinds = (...paths: string[]) => undecidedNuclei(paths.map(path => image(path))).map(({fieldIds}) => fieldIds);
+    expect(kinds("z/Cc1DAPI.tif", "z/Cc1EdU.tif", "z/Cc2DAPI.tif")).toEqual([["z/Cc1DAPI.tif", "z/Cc2DAPI.tif"], ["z/Cc1EdU.tif"]]);
+    expect(kinds("WT_c1.tif", "WT_c2.tif", "KO_c01.tif", "KO_c02.tif")).toEqual([["WT_c1.tif", "KO_c01.tif"], ["WT_c2.tif", "KO_c02.tif"]]);
+    expect(kinds("WT_1.tif", "WT_12.tif")).toHaveLength(1);
+    // The answer for one kind says nothing of images of another one that come later; for its own it does.
+    expect(nuclearItems([image("WT_c1.tif", "nuclear"), image("KO_c1.tif"), image("KO_c2.tif")]).map(({fieldIds, proposed}) => [fieldIds, proposed])).toEqual([[["KO_c1.tif"], "c1"], [["KO_c2.tif"], ""]]);
   });
   /** The same, taken in another way: with another microscope, in another kind of file, or in other pixels. */
   const taken = (how: string, field: SetupField, matched: SetupChannel["matched"] = "position"): SetupField => ({...field, taken: how, channels: field.channels.map(channel => ({...channel, matched}))});

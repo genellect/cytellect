@@ -36,6 +36,12 @@ describe("images on their way", () => {
     // In pieces, each file from its beginning, and nothing twice.
     expect(asked("PUT").sort()).toEqual(["PUT /imports/i1/files/0?offset=0", "PUT /imports/i1/files/0?offset=4", "PUT /imports/i1/files/1?offset=0", "PUT /imports/i1/files/1?offset=4", "PUT /imports/i1/files/2?offset=0"]);
   });
+  it("travel in the order of their sizes: many small ones are there before a large one ends", async () => {
+    const {world, imports, asked, choose} = await opened();
+    void imports.add(choose(...Array.from({length: 9}, (_, at): [string, string] => [`${at}.tif`, `image ${at}${"x".repeat(at === 0 ? 40 : 0)}`])));await world.rest();
+    const first = asked("PUT").filter(line => line.endsWith("offset=0"));
+    expect(first).toHaveLength(9);expect(first.at(-1)).toContain("/files/0?");
+  });
   it("go with what their names say, and with what the names leave open", async () => {
     const world = createWorld(), window = world.window(), sent: string[] = [], plan = {fields: [{name: "WT", files: [{path: "WT_c1.tif", colour: "c1"}, {path: "WT_c2.tif", colour: "c2"}], sure: false}]};
     const imports = createImports({workspace: async () => "w", onFields: () => {}, plan: () => plan,
