@@ -256,21 +256,25 @@ def forgotten(folder: Path) -> None:
 # What the researcher can do something about comes first.
 REASONS = ("companions_missing", "part_of_another", "not_received", "cut_off", "empty", "damaged", "held", "failed", "memory", "time", "disk_full",
            "too_many_colours", "too_large", "password", "archive", "reader_missing", "format_not_read_yet", "not_an_image")
+APART = 6  # so many files are told apart by the folders that belong to them
 # Reasons for which another copy of the same file may help.
 OF_THE_COPY = frozenset({"cut_off", "damaged", "held", "failed", "time"})
 
 
 def without_picture(found, out=frozenset()) -> list[dict[str, Any]]:
-    """Files that gave no picture, one entry for each reason. ``out``: files that were taken out since."""
+    """Files that gave no picture, one entry for each reason. ``out``: files that were taken out since. What differs from file to file
+    (its length, the room that it needs) makes no entry of its own; the folders that belong to them do, for a few files."""
+    folders = {tuple(one.get("needs", ())) for one in found.get("without", []) if one["why"] == "companions_missing"}
     groups: dict[tuple, list[dict[str, Any]]] = {}
     for one in found.get("without", []):
         if not (one["numbers"] and out.issuperset(one["numbers"])):
-            size = one.get("bytes") if (one.get("bytes") or 1000) < 1000 else None
-            groups.setdefault((one["why"], one.get("form"), tuple(one.get("needs", ())), size, bool(one.get("kept")), bool(one.get("chosen")), one.get("count"),
-                               one.get("bytes_needed")), []).append(one)
+            needs = () if one["why"] == "companions_missing" and len(folders) > APART else tuple(one.get("needs", ()))
+            groups.setdefault((one["why"], one.get("form"), needs, bool(one.get("kept")), bool(one.get("chosen")), one.get("count")), []).append(one)
     listed = []
-    for (why, form, needs, size, kept, chosen, count, needed), alike in groups.items():
+    for (why, form, _, kept, chosen, count), alike in groups.items():
         names, free = [one["path"] for one in alike], min(one.get("bytes_free", 0) for one in alike)
+        needs, sizes = list(dict.fromkeys(name for one in alike for name in one.get("needs", ()))), {one.get("bytes") for one in alike}
+        size, needed = sizes.pop() if len(sizes) == 1 else None, max((one.get("bytes_needed") or 0 for one in alike), default=0) or None
         reason, helps = no_picture_words(why, names=names, needs=needs, form=form, size=size, kept=kept, chosen=chosen, count=count,
                                          pixels=max(one.get("size", ()) for one in alike), needed=needed, free=free)
         listed.append({"why": why, "reason": reason, "next": helps, "files": names, "needs": [*needs], "kept": kept,
