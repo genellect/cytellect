@@ -102,6 +102,9 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     // Of images of another microscope it is asked anew.
     expect(saved([taken("A", named("before", [null, null], ["nuclear", "measure"])), taken("B", seen("a", "c2"))])).toEqual([[["a"], "c1 null measure", "c2 null nuclear"]]);
   });
+  it("asks nothing of a photograph: its nuclei are dark, and nothing is detected in it", () => {
+    expect(undecidedNuclei([{...named("a", [null, null, null]), bright: true}, named("b", [null, null])])).toMatchObject([{fieldIds: ["b"]}]);
+  });
   it("follows most of the images before, not one that was corrected alone", () => {
     const some = (count: number, ...roles: Array<SetupChannel["role"]>) => Array.from({length: count}, (_, at) => named(`${roles[0]}${at}`, [null, null], roles)), later = named("later", [null, null]);
     expect(saved([...some(1, "measure", "nuclear"), ...some(3, "nuclear", "measure"), later])).toEqual([[["later"], "c1 null nuclear", "c2 null measure"]]);
@@ -216,6 +219,10 @@ describe("a workspace analysed before (genellect/cytellect#337 review)", () => {
 
 describe("how an image was taken", () => {
   const read = (form: string) => ({read: {lines: [], note: null, how: {form} as never}, width: 512, height: 512});
+  it("says what the service has seen: the colour of the nuclei, and a bright ground", () => {
+    expect(takenAs({read: {lines: [], note: null, how: {form: "x", nuclei: "c2", bright_ground: true} as never}, width: 1, height: 1})).toMatchObject({nuclei: "c2", bright: true});
+    expect(takenAs(read("CZI C2"))).not.toHaveProperty("nuclei");
+  });
   it("is its form with the size of its pixels, and that of the picture only where the file does not say theirs", () => {
     expect(takenAs({...read("CZI C2"), pixelSizeUm: {x: .1032, y: .1032}, width: 10})).toEqual(takenAs({...read("CZI C2"), pixelSizeUm: {x: .10321, y: .10321}}));
     expect(takenAs({...read("CZI C2"), pixelSizeUm: {x: .2, y: .2}})).not.toEqual(takenAs({...read("CZI C2"), pixelSizeUm: {x: .1, y: .1}}));

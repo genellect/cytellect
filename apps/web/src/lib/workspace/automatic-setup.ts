@@ -24,6 +24,8 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
   taken?: string; frame?: string;
   /** The channel that shows the nuclei by its pixels, where no name says it (nuclear_colour.py). */
   nuclei?: string;
+  /** A colour picture on a bright ground (a photograph, DAB, H&E): none of its colours shows nuclei as light. */
+  bright?: boolean;
   /** Just registered in this session: placed by its folder also in a design that exists already. */
   added?: boolean}
 
@@ -55,9 +57,9 @@ export interface GroupingItem {
 }
 
 /** How an image was taken, as far as its file says it: its form (the kind of file and the colours in it) and its pixels. */
-export function takenAs({read, pixelSizeUm, width, height}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height">): Pick<SetupField, "taken" | "frame" | "nuclei"> {
+export function takenAs({read, pixelSizeUm, width, height}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height">): Pick<SetupField, "taken" | "frame" | "nuclei" | "bright"> {
   const pixels = pixelSizeUm ? [pixelSizeUm.x, pixelSizeUm.y].map(size => Number(size.toPrecision(3))) : null;
-  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {})};
+  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(read?.how.bright_ground ? {bright: true} : {})};
 }
 
 const channelLabel = (channel: SetupChannel) => channel.stain || channel.label || channel.id;
@@ -90,7 +92,7 @@ function mostly<T>(all: readonly T[]): T | undefined {
  * where more than its number says that it is the same: its wavelength, or an image that was taken in the same way. Where neither
  * says it, the pixels may; where the names and those before say different things, or the pixels do not tell, the researcher is asked. A stain is written as in the images before, or they could not be compared. */
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
-  const usable = fields.filter(field => !field.excluded && !field.reference && field.channels.length);
+  const usable = fields.filter(field => !field.excluded && !field.reference && !field.bright && field.channels.length);
   const ready = new Map<string, SetupField[]>(), written = new Map<string, SetupChannel[]>(), kinds = new Map<string, {item: NuclearItem; ids: string[]; seen: string[]}>(), known = new Map<string, NuclearItem | null>();
   for (const field of usable) if (settled(field)) {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
   for (const field of [...usable.filter(settled), ...usable.filter(field => !settled(field))]) for (const channel of field.channels) {
