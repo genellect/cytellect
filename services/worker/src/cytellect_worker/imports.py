@@ -5,6 +5,7 @@ A file may be broken in any way. The process that opens it can end, hang or take
 concerned: it is read once more, with more memory and time, after all others and when these are there. After that it is tried again
 only when the researcher starts the import again. That it needed too much is said of the computer, never of the file.
 """
+import contextlib
 import json
 import os
 import queue
@@ -21,11 +22,13 @@ from typing import Any
 import psutil
 from cytellect_analysis.import_words import MAY_HAVE_GONE
 from cytellect_analysis.region_contracts import RegionFieldMetadata
+from cytellect_api.capacity import RESERVE_BYTES, disk_is_full, ended_by_full_disk
 from cytellect_api.db import (
     FIELD_ORDER,
     attempts,
     fields,
     imports,
+    in_pieces,
     jobs,
     next_position,
     replaced_fields,
@@ -34,14 +37,13 @@ from cytellect_api.db import (
     workspaces,
 )
 from cytellect_api.imports import (
-    RESERVE_BYTES,
     arrived_files,
     import_folder,
     moved,
     picture_key,
 )
 from cytellect_api.replacement import Back, Moves, carry_over, inherited, said_of
-from sqlalchemy import delete, select, update
+from sqlalchemy import bindparam, delete, select, update
 
 from .supervision import _stop_attempt_processes, interpreter_flags
 
@@ -53,6 +55,7 @@ GIVEN = frozenset("""PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE 
     JAVA_HOME OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS CYTELLECT_ENGINE_ASSETS CYTELLECT_FIJI_EXECUTABLE""".split())
 NOTHING_SAID = RegionFieldMetadata().model_dump(mode="json")  # of an image: neither condition nor sample
 PROGRESS_SECONDS, FOUND_SECONDS, SEEN_SECONDS = 0.5, 2.0, 15.0  # how often the database hears of the progress, and of the longer lists
+LONGEST_PAUSE = 60.0  # seconds before a process that waits ahead is started again; one that lived so long was a good one
 START_SECONDS = 300.0  # for the process to load its libraries: on a busy computer that takes longer than any file
 type Part = tuple[str, int]  # a file, and the number of the picture in it
 
@@ -104,6 +107,7 @@ class Reader:
             [sys.executable, *interpreter_flags(), *self.PROGRAM], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=environment,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0, start_new_session=sys.platform != "win32")
+        self.started = time.monotonic()
         self.said: queue.Queue[str | None] = queue.Queue()
         self._observed: dict[int, psutil.Process] = {}
         threading.Thread(target=self._listen, daemon=True).start()
@@ -160,13 +164,14 @@ class Pass:
     carried: Carried = field(default_factory=Carried)
     record: dict[str, Any] = field(init=False)
     rows: list[dict[str, Any]] = field(init=False)  # of the workspace
-    former: dict[str, dict[str, Any]] = field(init=False)  # images of this import that others took the place of
+    former: dict[str, dict[str, Any]] = field(init=False)  # images that others took the place of
     forms: dict[str, Any] = field(init=False)
     slow: dict[str, str] = field(init=False)  # files and pictures that the usual limits were not enough for, and why
     sets: dict[str, dict[str, Any]] = field(default_factory=dict)  # what was seen in each set of files, and what became of it so far
     outside: list[dict[str, Any]] = field(default_factory=list)  # files that belong to no set
     told: dict[str, Any] = field(default_factory=dict)  # what the reading said at its end
     _said: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    _beat: float = 0.0
     _now: dict[str, Any] = field(default_factory=dict)
     _counted: int = 0
     _unsaved: bool = False
@@ -188,7 +193,7 @@ class Pass:
             # In their order: the colours of the first images name those of the others.
             self.rows = [dict(row) for row in conn.execute(select(fields).where(fields.c.workspace_id == wid).order_by(*FIELD_ORDER)).mappings()]
             self.former = {row["id"]: dict(row) for row in conn.execute(
-                select(replaced_fields).where(replaced_fields.c.workspace_id == wid, replaced_fields.c.import_id == iid)
+                select(replaced_fields).where(replaced_fields.c.workspace_id == wid, replaced_fields.c.import_id.is_not(None))
                 .order_by(replaced_fields.c.replaced_at, replaced_fields.c.id)).mappings()}
             self._used = {(row.id, key) for row in conn.execute(select(imports.c.id, imports.c.choices).where(imports.c.workspace_id == wid).order_by(imports.c.id))
                           for key in row.choices.get("use", ())}
@@ -223,13 +228,41 @@ class Pass:
             "import_id": iid, "files": files, "coming": coming, "plan": self.record["plan"], "use": choices.get("use", []), "forms": self.forms,
             "single": choices.get("fields", {}), "known": list({json.dumps(one): one for row in self.rows if (one := brief(row["image_info"]))}.values()),
             "rows": [*rows, *({**told_of(self._row(found)), "asked": "", "new": True, "waits": True} for found in self.carried.ready.values())],
-            "others": [{"id": row["id"], "name": row["display_name"] or "", "content": content_of(row),
+            "others": [{"id": row["id"], "name": row["display_name"] or "", "content": content_of(row), "bytes": bytes_of(row),
                         "used": row["import_key"] is not None and (row["import_id"], picture_key(row)) in self._used} for row in self.rows if row["import_id"] != iid],
-            "former": [{**told_of(row), "parts": row["made_of"]["parts"], "content": row["made_of"]["content"], "words": row["made_of"].get("words", ""),
-                        "there": self._folder(row["id"]).is_dir()} for row in self.former.values() if not row["made_of"]["read"]["passing"]],
+            "former": [{**told_of(row), "own": row["import_id"] == iid, "left_for": self._left_for(row), "parts": row["made_of"]["parts"], "content": row["made_of"]["content"],
+                        "words": row["made_of"].get("words", ""), "there": self._folder(row["id"]).is_dir()} for row in self.former.values() if not row["made_of"]["read"]["passing"]],
+            "set_aside": self._set_aside(),
+            "copies": [one["id"] for one in self.record["found"].get("aside", ()) if one["why"] in ("copy", "instead")],
             "seen": self.record["seen"], "again": again, "later": {} if wide else self.slow, "lost": self.carried.lost,
             "within": str(below), "out": str(self.attempt / "output"),
             "scratch": str(self.attempt / "scratch"), "keep_free": RESERVE_BYTES, "room": {"heap_mb": limits.heap_mb, "seconds": limits.silence_s}}
+
+    def _set_aside(self) -> list[dict[str, Any]]:
+        """What the imports of the workspace set aside, with the images that show it: the same bytes are set aside for these again, also in
+        another import, and when the plan says something else of their names. (What waits for images of this import, it finds by itself.)"""
+        iid, wid = self.record["id"], self.record["workspace_id"]
+        with self.store.read() as conn:
+            saved = conn.execute(select(imports.c.id, imports.c.found).where(imports.c.workspace_id == wid).order_by(imports.c.id)).all()
+        by_key = {(row["import_id"], picture_key(row)): row for row in self.rows if row["import_id"] is not None}
+        by_id, told = {row["id"]: row for row in self.rows}, list[dict[str, Any]]()
+        for own, found in saved:
+            for one in found.get("aside", ()):
+                images = [*(by_key.get((own, key)) for key in one["instead"]), *(by_id.get(fid) for fid in one["others"])]
+                there = [{"id": row["id"], "made_of": row["made_of"]} for row in images if row is not None and row["made_of"]]
+                if there and one["content"] and one["why"] not in ("copy", "regions", *(("instead",) if own == iid else ())):
+                    told.append({"why": one["why"], "content": one["content"], "images": there})
+        return told
+
+    def _left_for(self, row: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The image of another import that has the place of one of this import now, and what this was to that."""
+        name, there, passed = row["replaced_by"], {one["id"]: one["import_id"] for one in self.rows}, set[str]()
+        while name in self.former and name not in passed:
+            passed.add(name)
+            name = self.former[name]["replaced_by"]
+        if row["import_id"] != self.record["id"] or name not in there or there[name] == row["import_id"]:
+            return None
+        return {"id": name, "why": (row["said"] or {}).get("left", "copy")}
 
     # --- the reading ---
 
@@ -259,7 +292,7 @@ class Pass:
     def _read(self, reader: Reader, limits: Limits, wide: bool, again: str) -> tuple[str, str] | None:
         """Read what is not there. None at the end; else what the process had open when it had to be stopped, and why."""
         self.sets, self.told, self._now, self._counted = {}, {}, {}, 0
-        begun, heard, beat, looked = False, time.monotonic(), 0.0, 0.0
+        begun, heard, looked, self._beat = False, time.monotonic(), 0.0, 0.0
 
         def stopped(why: str) -> tuple[str, str]:
             # A picture whose planes lie in many files takes its memory as a whole; one file of them may break or hold the process.
@@ -268,10 +301,7 @@ class Pass:
         try:
             reader.ask(self.request(limits, wide, again))
             while True:
-                if time.monotonic() - beat >= 1:
-                    beat = time.monotonic()
-                    if self.ends() or not self.store.heartbeat(self.job):
-                        raise GivenBack
+                if self._beats():
                     self._look_out(bool(wide or again))
                 if time.monotonic() - looked >= 0.25:
                     looked = time.monotonic()
@@ -311,6 +341,15 @@ class Pass:
                 self._save()
         finally:
             reader.stop()
+
+    def _beats(self) -> bool:
+        """Once in a second: the job is still ours, and goes on. Not when it was cancelled, or this worker ends."""
+        if time.monotonic() - self._beat < 1:
+            return False
+        self._beat = time.monotonic()
+        if self.ends() or not self.store.heartbeat(self.job):
+            raise GivenBack
+        return True
 
     def _look_out(self, gives_way: bool) -> None:
         """Whether something was asked for meanwhile that is not to wait: while only what had failed is tried again, everything; else that
@@ -425,7 +464,7 @@ class Pass:
         self.rows.append(row)
 
     def _folder(self, fid: str) -> Path:
-        return self.store.safe_path("workspaces", self.record["workspace_id"], "fields", fid)
+        return self.store.files.work("workspaces", self.record["workspace_id"], "fields", fid)
 
     def _note(self, fid: str) -> Path:
         return self.attempt / "made" / fid
@@ -490,33 +529,34 @@ class Pass:
         shown = {**{picture_key(row): fid for fid, row in before.items() if row["import_id"] == iid and fid not in gone}, **ids}
         for found in came:
             self._put(found)
+            self._beats()
         with self.store.transaction() as conn:
             self._leased(conn)
-            old = self._full(conn, [*gone])
-            moves, back = self._moves(came, heirs, old, new)
+            old = self._full(conn, gone)
+            left = Moves({fid: heirs[fid] for fid in old}).made_of
+            moves, back = self._moves(came, heirs, left, old, new)
             rows = {**old, **new}
             for name, sources in moves.made_of.items():
                 rows[name] = {**rows[name], **inherited([rows[one] for one in sources], rows[name], again=name in back)}
             for name in back.keys() - moves.made_of.keys():
-                rows[name] = {**rows[name], "metadata": last_said([rows[fid]["metadata"] for fid, names in heirs.items() if name in names and fid in old], rows[name]["metadata"])}
-            said = said_of(conn, wid, old)
-            for fid, position in order_of(self._standing(conn, old, heirs, new), old, heirs, new).items():
-                if fid in new:
-                    rows[fid] = {**rows[fid], "position": position}
-                else:
-                    conn.execute(update(fields).where(fields.c.id == fid).values(position=position))
-            if new:
-                conn.execute(delete(replaced_fields).where(replaced_fields.c.id.in_([*new])))
-                conn.execute(fields.insert(), [rows[fid] for fid in new])
+                rows[name] = {**rows[name], "metadata": last_said([rows[fid]["metadata"] for fid in left.get(name, ())], rows[name]["metadata"])}
+            said = {fid: one if old[fid]["import_id"] == iid else {**one, "left": gone[fid]["why"]} for fid, one in said_of(conn, wid, old).items()}
+            places = order_of(self._standing(conn, old, heirs, new), old, heirs, new)
+            rows |= {fid: {**rows[fid], "position": position} for fid, position in places.items() if fid in new}
+            written(conn, [{"field": fid, "position": position} for fid, position in places.items() if fid not in new])
+            for some in in_pieces(new):
+                conn.execute(delete(replaced_fields).where(replaced_fields.c.id.in_(some)))
+                conn.execute(fields.insert(), [rows[fid] for fid in some])
             if old:
-                now, instead = self.store.now(conn), {fid: next(iter(heirs[fid]), None) or shown.get(gone[fid]["instead"]) for fid in old}
+                now, by = self.store.now(conn), {fid: gone[fid]["instead"] or {"id": None, "key": None} for fid in old}
+                instead = {fid: next(iter(heirs[fid]), None) or one["id"] or shown.get(one["key"]) for fid, one in by.items()}
                 conn.execute(replaced_fields.insert(), [{**row, "replaced_by": instead[fid], "replaced_at": now, "said": said[fid]} for fid, row in old.items()])
-                conn.execute(delete(fields).where(fields.c.id.in_([*old])))
+                for some in in_pieces(old):
+                    conn.execute(delete(fields).where(fields.c.id.in_(some)))
             if old or back:
                 carry_over(conn, wid, moves, rows, back)
-            for fid, row in self._full(conn, [*changed]).items():
-                conn.execute(update(fields).where(fields.c.id == fid).values(
-                    display_name=changed[fid]["name"], image_info=with_facts(row["image_info"], changed[fid]["facts"])))
+            written(conn, [{"field": fid, "display_name": changed[fid]["name"], "image_info": with_facts(row["image_info"], changed[fid]["facts"]),
+                            "made_of": {**row["made_of"], "other_size": changed[fid]["facts"]["other_size"] or []}} for fid, row in self._full(conn, changed).items()])
             for other, found in elsewhere.items():
                 conn.execute(update(imports).where(imports.c.id == other).values(found=found))
             now_ = conn.execute(select(imports.c.revised, imports.c.choices, imports.c.version).where(imports.c.id == iid)).one()
@@ -530,7 +570,7 @@ class Pass:
         for found in came:
             self._note(found["id"]).unlink(missing_ok=True)
             self._forget(self.carried.ready.pop(found["key"]))
-        self._without_pixels({*old, *(fid for fid in self.former if fid not in new and self._folder(fid).is_dir())})
+        self._without_pixels({*old, *(fid for fid, row in self.former.items() if row["import_id"] == iid and fid not in new and self._folder(fid).is_dir())})
         self.carried.made = {}  # for the next reading they are images that are there
         return more
 
@@ -545,12 +585,12 @@ class Pass:
         rows = conn.execute(select(fields.c.id, fields.c.position).where(fields.c.workspace_id == self.record["workspace_id"]).order_by(*FIELD_ORDER))
         return [(row.id, row.position) for row in rows]
 
-    def _full(self, conn, ids: list[str]) -> dict[str, dict[str, Any]]:
-        """Images as they are now: the researcher may have said something of them since the reading began."""
-        rows = conn.execute(select(fields).where(fields.c.id.in_(ids)).order_by(*FIELD_ORDER)).mappings() if ids else ()
-        return {row["id"]: dict(row) for row in rows}
+    def _full(self, conn, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """Images as they are now, in their order: the researcher may have said something of them since the reading began."""
+        rows = [dict(row) for some in in_pieces(ids) for row in conn.execute(select(fields).where(fields.c.id.in_(some)).order_by(*FIELD_ORDER)).mappings()]
+        return {row["id"]: row for row in sorted(rows, key=lambda row: (row["position"] is None, row["position"] or 0, row["id"]))}
 
-    def _moves(self, came: Iterable[Mapping[str, Any]], heirs: Mapping[str, list[str]], old: Mapping[str, Mapping[str, Any]],
+    def _moves(self, came: Iterable[Mapping[str, Any]], heirs: Mapping[str, list[str]], left: Mapping[str, list[str]], old: Mapping[str, Mapping[str, Any]],
                new: Mapping[str, Mapping[str, Any]]) -> tuple[Moves, dict[str, Back]]:
         """Which new image takes over what was decided about which old one. One that comes back in the place of the same picture, or of all
         its parts, takes over what was decided last, and only its outlines are its own. One that comes back as a part of what leaves has
@@ -558,27 +598,34 @@ class Pass:
         back = dict[str, Back]()
         for found in came:
             if former := self.former.get(found["back"]) if found["back"] else None:
-                leaves = [parts_of(old[fid]) for fid, names in heirs.items() if found["id"] in names and fid in old]
+                leaves = [parts_of(old[fid]) for fid in left.get(found["id"], ())]
                 back[found["id"]] = self._back(found, former, bool(leaves) and all(parts <= parts_of(new[found["id"]]) for parts in leaves))
         return Moves({fid: [name for name in heirs[fid] if name not in back or back[name].same] for fid in old}), back
 
-    def _of_other_imports(self, gone: Collection[str], heirs: Mapping[str, list[str]], new: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-        """What other imports of the workspace say now of files whose image leaves for one of this import, which holds the same and more. Only
-        one import of a workspace is read at a time: nobody else writes this."""
-        left = {row["id"]: row for row in self.rows if row["id"] in gone and row["import_id"] not in (None, self.record["id"]) and heirs.get(row["id"])}
-        if not left:
+    def _of_other_imports(self, gone: Mapping[str, Mapping[str, Any]], heirs: Mapping[str, list[str]], new: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+        """What other imports of the workspace say now of files whose image leaves for one of this import, or came back as one of this
+        import. Only one import of a workspace is read at a time: nobody else writes this."""
+        iid = self.record["id"]
+        left = {row["id"]: row for row in self.rows if row["id"] in gone and row["import_id"] not in (None, iid) and heirs.get(row["id"])}
+        back = {fid: row for row in (*self.rows, *new.values()) if (fid := row["id"]) in self.former and row["import_id"] == iid and self.former[fid]["import_id"] != iid}
+        asked = {row["import_id"] for row in left.values()} | {self.former[fid]["import_id"] for fid in back}
+        if not asked:
             return {}
         with self.store.read() as conn:
-            saved = conn.execute(select(imports.c.id, imports.c.files, imports.c.found).where(imports.c.id.in_({row["import_id"] for row in left.values()}))
-                                 .order_by(imports.c.id)).mappings().all()
+            saved = conn.execute(select(imports.c.id, imports.c.files, imports.c.found).where(imports.c.id.in_(asked)).order_by(imports.c.id)).mappings().all()
+        now = {frozenset(map(tuple, row["made_of"]["content"])): row["display_name"] for row in new.values()}
         found = {}
         for record in saved:
             numbers = {file["place"]: number for number, file in enumerate(record["files"])}
-            copies = [{"id": picture_key(row), "path": row["import_path"], "picture": row["made_of"].get("picture"), "why": "copy", "count": 1,
-                       "of": new[heirs[fid][0]]["display_name"], "instead": [], "parts": row["made_of"]["parts"], "set": f"{fid} left",
-                       "numbers": sorted({numbers[place] for place, _ in row["made_of"]["parts"] if place in numbers})}
-                      for fid, row in left.items() if row["import_id"] == record["id"]]
-            found[record["id"]] = {**record["found"], "aside": [*record["found"].get("aside", ()), *copies]}
+            came = {picture_key(self.former[fid]): row["display_name"] for fid, row in back.items() if self.former[fid]["import_id"] == record["id"]}
+            leave = {picture_key(row): {
+                "id": picture_key(row), "path": row["import_path"], "picture": row["made_of"].get("picture"), "why": gone[fid]["why"], "count": 1,
+                "of": new[heirs[fid][0]]["display_name"], "instead": [], "parts": row["made_of"]["parts"], "set": f"{fid} left",
+                "content": row["made_of"]["content"], "others": heirs[fid][:1],
+                "numbers": sorted({numbers[place] for place, _ in row["made_of"]["parts"] if place in numbers})} for fid, row in left.items() if row["import_id"] == record["id"]}
+            there = [{**one, "why": "copy", "of": name} if (name := came.get(one["id"]) or one["why"] == "instead" and now.get(frozenset(map(tuple, one["content"])))) else one
+                     for one in record["found"].get("aside", ()) if one["id"] not in leave]
+            found[record["id"]] = {**record["found"], "aside": [*there, *leave.values()]}
         return found
 
     def _choices(self, choices: Mapping[str, Any], came: Iterable[Mapping[str, Any]], old: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]],
@@ -602,11 +649,20 @@ class Pass:
         if not ids:
             return
         with self.store.read() as conn:
-            named = {*conn.execute(select(fields.c.id).where(fields.c.id.in_(ids))).scalars()}
-            for used in conn.execute(select(revisions.c.config["field_ids"]).where(revisions.c.workspace_id == self.record["workspace_id"])).scalars():
-                named |= set(used or ())
+            named = {one for some in in_pieces(ids) for one in conn.execute(select(fields.c.id).where(fields.c.id.in_(some))).scalars()}
+            # The whole documents: PostgreSQL does not look inside one whose texts hold a NUL character.
+            for config in conn.execute(select(revisions.c.config).where(revisions.c.workspace_id == self.record["workspace_id"])).scalars():
+                named |= set(config.get("field_ids") or ())
         for fid in ids - named:
             shutil.rmtree(self._folder(fid), ignore_errors=True)
+            with contextlib.suppress(GivenBack):  # what was written stays
+                self._beats()
+
+
+def written(conn, changes: Sequence[Mapping[str, Any]]) -> None:
+    """The same columns of many images, each with its own values: one statement for all of them."""
+    if changes:
+        conn.execute(update(fields).where(fields.c.id == bindparam("field")).values({name: bindparam(name) for name in changes[0] if name != "field"}), [*changes])
 
 
 def order_of(there: Sequence[tuple[str, int | None]], gone: Collection[str], heirs: Mapping[str, Sequence[str]], new: Collection[str]) -> dict[str, int]:
@@ -665,16 +721,24 @@ def content_of(row: Mapping[str, Any]) -> list[Part]:
     return [(one["sha256"][:16], 0) for one in (row["image_info"].get("inputs") or {}).values() if one.get("sha256")]
 
 
+def bytes_of(row: Mapping[str, Any]) -> list[int]:
+    """How large the files are that an image was read from."""
+    info = row["image_info"]
+    files = info["reading"]["sources"] if row["made_of"] else (info.get("inputs") or {}).values()
+    return [one["bytes"] for one in files if one.get("bytes")]
+
+
 def told_of(row: Mapping[str, Any]) -> dict[str, Any]:
     """An image of the import, as the reading needs to know it."""
-    return {"id": row["id"], "name": row["display_name"], "way": row["import_key"].partition(":")[0], "made_of": row["made_of"], **row["made_of"]["read"]}
+    return {"id": row["id"], "name": row["display_name"], "way": row["import_key"].partition(":")[0], "made_of": row["made_of"], "bytes": bytes_of(row), **row["made_of"]["read"]}
 
 
 def brief(info) -> dict[str, Any] | None:
     """What tells the colours of a field apart (colour_identity.py)."""
     if info.get("kind") != "region-2d":
         return None
-    return {"channels": info["channels"], "reading": {"colours": (info.get("reading") or {}).get("colours", [])}}
+    reading = info.get("reading") or {}
+    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground"))}}
 
 
 def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], reader: Reader | None) -> None:
@@ -685,7 +749,7 @@ def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], read
 
     def one(wide: bool = False, again: str = "") -> Pass:
         nonlocal reader
-        if shutil.disk_usage(store.root).free < RESERVE_BYTES:
+        if disk_is_full(store, RESERVE_BYTES):
             raise DiskFull
         reading, own, reader = Pass(store, settings, job, attempt, ends, carried), reader, None
         reading.run(own, wide, again)
@@ -718,7 +782,7 @@ def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], read
 
 def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, reader: Reader | None = None) -> None:
     """Run a job of kind "import" to its end, and say in the database how it ended."""
-    attempt, error = store.safe_path("runs", job["lease"]), "import_failed"
+    attempt, error = store.files.work("runs", job["lease"]), "import_failed"
     try:
         with store.transaction() as conn:
             conn.execute(attempts.insert().values(id=job["lease"], workspace_id=job["workspace_id"], job_id=job["id"], created=time.time()))
@@ -729,8 +793,8 @@ def run_import(store, settings, job, ends: Callable[[], bool] = lambda: False, r
         error = "disk_full"
     except GivenBack:
         error = ""
-    except Exception:
-        pass  # its message may hold names of files
+    except Exception as problem:  # its message may hold names of files
+        error = "disk_full" if ended_by_full_disk(store, problem) else error
     finally:
         if reader is not None:
             reader.stop()
@@ -751,25 +815,32 @@ def without_rows(store, wid: str, attempt: Path) -> None:
     names = [note.name for note in (attempt / "made").glob("*")]
     if names:
         with store.read() as conn:
-            known = {*conn.execute(select(fields.c.id).where(fields.c.id.in_(names))).scalars()}
+            known = {one for some in in_pieces(names) for one in conn.execute(select(fields.c.id).where(fields.c.id.in_(some))).scalars()}
         for name in set(names) - known:
-            shutil.rmtree(store.safe_path("workspaces", wid, "fields", name), ignore_errors=True)
+            shutil.rmtree(store.files.work("workspaces", wid, "fields", name), ignore_errors=True)
 
 
 def import_loop(store, settings, stopped, poll_seconds=0.1) -> None:
     """Read the imports one after the other, beside the analyses, until the worker ends. What fails here, such as a process that
     cannot be started now or a database that cannot be written, costs no analysis: it is tried again a little later, and a job that
-    was taken goes on when its lease has run out."""
-    reader, wait = None, 0.0
+    was taken goes on when its lease has run out. A process that waits ahead and ends soon is started again after a pause, which grows
+    each time. An import does not wait for that: it gets a process of its own at once."""
+    reader, wait, pause, again = None, 0.0, 0.0, 0.0
     try:
         while not stopped.is_set():
             try:
-                if reader is None or reader.process.poll() is not None:
+                now = time.monotonic()
+                if reader is not None and reader.process.poll() is not None:
+                    pause = min(LONGEST_PAUSE, max(1.0, 2 * pause)) if now - reader.started < LONGEST_PAUSE else 0.0
+                    ended, reader, again = reader, None, now + pause
+                    ended.stop()
+                if reader is None and now >= again:
                     reader = Reader(settings)  # ahead: a researcher waits for the first picture
                 job = store.claim_import()
                 if job is not None:
                     ready, reader = reader, None
                     run_import(store, settings, job, stopped.is_set, ready)
+                    pause = again = 0.0
                 elif wait == 0:
                     stopped.wait(poll_seconds)
                 wait = 0.0
@@ -785,7 +856,7 @@ def import_loop(store, settings, stopped, poll_seconds=0.1) -> None:
 def forget_attempts(store) -> None:
     """Delete what a worker left that was killed while it read an import: the files that it had unpacked, and those of images that did
     not come."""
-    left = {path.name for path in store.safe_path("runs").iterdir() if path.is_dir()}
+    left = {path.name for path in store.files.work("runs").iterdir() if path.is_dir()}
     with store.read() as conn:
         now = store.now(conn)
         live = (jobs.c.lease == attempts.c.id) & (jobs.c.lease_until > now)
@@ -793,5 +864,5 @@ def forget_attempts(store) -> None:
                              .where(jobs.c.kind == "import", ~live).order_by(attempts.c.created, attempts.c.id)).all()
     for name, wid in ended:
         if name in left:
-            without_rows(store, wid, store.safe_path("runs", name))
-            shutil.rmtree(store.safe_path("runs", name), ignore_errors=True)
+            without_rows(store, wid, store.files.work("runs", name))
+            shutil.rmtree(store.files.work("runs", name), ignore_errors=True)

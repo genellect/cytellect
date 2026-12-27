@@ -91,7 +91,7 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter,recipe,adopted}=fixture();
     const run:import("./api-adapter").WorkspaceRun={id:"partial",workspace_id:"w",spec_version:1,target:"nucleoli",state:"failed",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null},{field_id:"f1",target:"nucleoli",state:"failed",revision_id:null,job_id:"job2",recipe:null,error:"synthetic_failure"}]};
     const acceptWorkspaceRun=vi.fn();
-    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
     await runtime.load("w");await expect(runtime.preview("f1","nucleoli")).rejects.toThrow("synthetic_failure");
     expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");expect(adopted.get("nuclei")?.revision).toBe("corrected");expect(acceptWorkspaceRun).not.toHaveBeenCalled();expect(runtime.getSnapshot().activeTarget).toBe("nuclei");expect(runtime.getSnapshot().data?.fields[0].error).toContain("synthetic_failure");
   });
@@ -99,7 +99,7 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter,recipe}=fixture();
     const run:import("./api-adapter").WorkspaceRun={id:"preview",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
     const startWorkspaceRun=vi.fn(async(_w:string,_body:{request_id:string})=>run);
-    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun:vi.fn(),currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
     await runtime.load("w");
     const row=(field:string,revision_id:string|null)=>({id:field,field_id:field,revision_id,exclusion_reason:null}),adoptedIs=(version:number,...entries:ReturnType<typeof row>[])=>adapter.selection.mockImplementation(()=>({version,entries}) as never);
     adoptedIs(1,row("f1",null));await runtime.preview("f1","nuclei");await runtime.preview("f1","nuclei");
@@ -112,7 +112,7 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter,recipe}=fixture(false);
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
     const startWorkspaceRun=vi.fn(async(_w:string,_body:{field_ids:string[];purpose:string})=>run),acceptWorkspaceRun=vi.fn();
-    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
     await runtime.load("w");
     expect(await runtime.detectNuclei(["f1","unknown"])).toEqual(["f1"]);
     expect(startWorkspaceRun).toHaveBeenCalledWith("w",expect.objectContaining({target:"nuclei",field_ids:["f1"],purpose:"preview"}));
@@ -125,7 +125,7 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter,recipe}=fixture(false);
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
     let finish:()=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;});
-    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun:vi.fn(),currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
     await runtime.load("w");
     const detection=runtime.detectNuclei(["f1"]);
     await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
@@ -139,7 +139,7 @@ describe("functional workspace runtime",()=>{
       const context=fixture(false),{adapter,recipe,runtime}=context;
       const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
       let finish:()=>void=()=>undefined,answer:()=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;}),answered=new Promise<void>(resolve=>{answer=resolve;});
-      Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate"))});
+      Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun:vi.fn(),currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
       const reply=adapter.draft.getMockImplementation()!;adapter.draft.mockImplementation(async()=>{await answered;return reply();});
       await runtime.load("w");const detection=runtime.detectNuclei(["f1"]);await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
       return {...context,detection,finish,answer};
@@ -195,7 +195,7 @@ describe("functional workspace runtime",()=>{
     it("a message sent while the detection is starting is sent once its run exists",async()=>{
       const {adapter,runtime}=fixture(false);let started:()=>void=()=>undefined;const start=new Promise<void>(resolve=>{started=resolve;});
       const run={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[]};
-      Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>{await start;return run;}),waitWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[])});
+      Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>{await start;return run;}),waitWorkspaceRun:vi.fn(async()=>run),currentRun:vi.fn(async()=>undefined)});
       await runtime.load("w");const detection=runtime.detectNuclei(["f1"]),sent=runtime.requestProposal("核を数えて","f1");
       await new Promise(resolve=>setTimeout(resolve,10));expect(adapter.draft).not.toHaveBeenCalled();
       started();await Promise.all([detection,sent]);expect(adapter.draft).toHaveBeenCalledTimes(1);
@@ -228,7 +228,7 @@ describe("functional workspace runtime",()=>{
   it("leaves a workspace that works on another region as it is: no automatic nuclear detection (U03)",async()=>{
     const settings=defaultRuntimeSettings();
     const {runtime,adapter}=fixture(false,{version:1,spec:{channel_assignment_version:1,target:"nucleoli",settings,processing:null,measurement:null}});
-    const startWorkspaceRun=vi.fn();Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[])});
+    const startWorkspaceRun=vi.fn();Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(),acceptWorkspaceRun:vi.fn(),currentRun:vi.fn(async()=>undefined)});
     await runtime.load("w");
     expect(await runtime.detectNuclei(["f1"])).toEqual([]);expect(startWorkspaceRun).not.toHaveBeenCalled();
   });
@@ -236,7 +236,7 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter,recipe,revisions,adopted}=fixture();
     const run:import("./api-adapter").WorkspaceRun={id:"durable",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"server1",job_id:"job",recipe,error:null}]};
     const startWorkspaceRun=vi.fn(async()=>run),acceptWorkspaceRun=vi.fn(async()=>{adopted.set("nuclei",result("server1"));revisions.set("server1",recipe);return {...run,state:"adopted" as const};});
-    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("server1"))});
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>run),acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("server1"))});
     await runtime.load("w");await runtime.preview("f1","nuclei");
     expect(startWorkspaceRun).toHaveBeenCalledWith("w",expect.objectContaining({spec_version:1,target:"nuclei",field_ids:["f1"]}));
     expect(adapter.run).not.toHaveBeenCalled();expect(acceptWorkspaceRun).not.toHaveBeenCalled();expect(runtime.getSnapshot().data?.fields[0].results.nuclei?.revision).toBe("corrected");
@@ -291,7 +291,7 @@ describe("functional workspace runtime",()=>{
     for(const [current,expected] of [[true,"server1"],[false,undefined]] as const){
       const {runtime,adapter,recipe}=fixture(true,{version:2,spec:null});
       const run:import("./api-adapter").WorkspaceRun={id:"earlier",workspace_id:"w",spec_version:1,spec_current:current,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"server1",job_id:"job",recipe,error:null}]};
-      Object.assign(adapter,{listWorkspaceRuns:vi.fn(async()=>[run]),waitWorkspaceRun:vi.fn(async()=>run),readResult:vi.fn(async()=>result("server1"))});
+      Object.assign(adapter,{currentRun:vi.fn(async()=>current?run:undefined),waitWorkspaceRun:vi.fn(async()=>run),readResult:vi.fn(async()=>result("server1"))});
       await runtime.load("w");expect(runtime.candidateResult("f1","nuclei")?.revision).toBe(expected);
     }
   });
@@ -301,7 +301,7 @@ describe("functional workspace runtime",()=>{
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"running",created:1,updated:1,steps:[{...step,state:"running"}]};
     let cancel:()=>void=()=>undefined;const cancelled=new Promise<void>(resolve=>{cancel=resolve;});
     const cancelWorkspaceRun=vi.fn(async()=>{cancel();return run;}),saveChannelAssignments=vi.fn(async()=>undefined);
-    Object.assign(adapter,{cancelWorkspaceRun,saveChannelAssignments,startWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[]),
+    Object.assign(adapter,{cancelWorkspaceRun,saveChannelAssignments,startWorkspaceRun:vi.fn(async()=>run),currentRun:vi.fn(async()=>undefined),
       waitWorkspaceRun:vi.fn(async()=>{await cancelled;return {...run,state:"cancelled",steps:[{...step,state:"cancelled"}]};})});
     await runtime.load("w");const detection=runtime.detectNuclei(["f1"]);
     await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
@@ -313,8 +313,8 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter,recipe,assignments}=fixture(false);
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,spec_current:false,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
     const saveChannelAssignments=vi.fn(async(_workspace:string,body:{assignments:never[]})=>{adapter.getChannelAssignments.mockResolvedValue({...assignments,version:2,assignments:body.assignments});});
-    // After the change the server lists the run as made under other stains: its candidates are not offered again.
-    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),listWorkspaceRuns:vi.fn(async()=>[run]),readResult:vi.fn(async()=>result("candidate")),saveChannelAssignments});
+    // After the change the server no longer gives the run, made under other stains: its candidates are not offered again.
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>run),currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate")),saveChannelAssignments});
     await runtime.load("w");await runtime.detectNuclei(["f1"]);
     expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
     await runtime.saveAssignments([{channel_id:"c4",stain:"DNA",role:"nuclear"}],"f1");
@@ -405,7 +405,7 @@ describe("functional workspace runtime",()=>{
   it("leaves no 準備中 behind when the request does not start (#284 W8)",async()=>{
     const {runtime,adapter,writeSpecification}=fixture();
     const startWorkspaceRun=vi.fn();
-    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(),acceptWorkspaceRun:vi.fn(),listWorkspaceRuns:vi.fn(async()=>[])});
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(),acceptWorkspaceRun:vi.fn(),currentRun:vi.fn(async()=>undefined)});
     await runtime.load("w");
     // The settings changed, so the run saves them first; that save meets no connection.
     runtime.setSettings(previous=>({...previous,nuclearProbability:.4}));
@@ -428,7 +428,7 @@ describe("functional workspace runtime",()=>{
     const startWorkspaceRun=vi.fn(async(_w:string,body:{field_ids:string[]})=>body.field_ids.length===2?{...first,state:"running" as const,steps:[step("f1","queued"),step("f2","pending")]}:again);
     const waitWorkspaceRun=vi.fn(async(_w:string,id:string,onState?:(run:Run)=>void)=>{const run=id==="both"?first:again;if(id==="both"){onState?.({...run,state:"running",steps:[step("f1","succeeded"),step("f2","running",{started:1})]});seen.push({...runtime.getSnapshot().progress});}return run;});
     const acceptWorkspaceRun=vi.fn(async()=>({...again,state:"adopted" as const}));
-    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun,acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async(revision:string,field:string)=>result(revision,field))});
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun,acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async(revision:string,field:string)=>result(revision,field))});
     await runtime.load("w");
     await runtime.run("nuclei");
     // While running, each field has its own state and the header counts fields (not field × target steps).
@@ -440,7 +440,7 @@ describe("functional workspace runtime",()=>{
     // After a reload, the newest run of these settings is the adopted one: the older, failed run's candidates are not
     // read back over the adopted field (it would look like a candidate to adopt again).
     const readResult=vi.fn(async(revision:string,field:string)=>result(revision,field));
-    Object.assign(adapter,{readResult,listWorkspaceRuns:vi.fn(async()=>[{...first,created:1,spec_current:true},{...again,state:"adopted" as const,created:2,spec_current:true}])});
+    Object.assign(adapter,{readResult,currentRun:vi.fn(async()=>({...again,state:"adopted" as const,created:2}))});
     await runtime.reload();
     expect(readResult).not.toHaveBeenCalled();
     expect(Object.values(runtime.getSnapshot().progress)).not.toContain("候補を確認");
@@ -464,7 +464,7 @@ describe("functional workspace runtime",()=>{
       onState?.({...done,state:"running"});
       return done;});
     const acceptWorkspaceRun=vi.fn(async()=>({...done,state:"adopted" as const}));
-    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>({...done,state:"queued" as const,steps:[step("f1","queued"),step("f2","queued")]})),waitWorkspaceRun,acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult});
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>({...done,state:"queued" as const,steps:[step("f1","queued"),step("f2","queued")]})),waitWorkspaceRun,acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult});
     await runtime.load("w");
     runtime.showFields(["f2"]);
     readResult.mockClear();loadPreview.mockClear();
@@ -495,6 +495,76 @@ describe("functional workspace runtime",()=>{
     const writes=writeSpecification.mock.calls.length;
     await runtime.requestMetric({...request});expect(writeSpecification).toHaveBeenCalledTimes(writes);
     await runtime.reload();expect(runtime.requestedMetric()).toEqual(request);
+  });
+  it("never refuses what the researcher does while the chosen measure is saved by itself",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture();await runtime.load("w");
+    const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null},mean={...area,metric:"mean",channel_id:"c4"};
+    // Every save of the settings starts from the version the last one wrote, and takes a while.
+    let version=0,writing=0,release:()=>void=()=>undefined;const write=writeSpecification.getMockImplementation()!;
+    writeSpecification.mockImplementation(async(id,value)=>{
+      expect(++writing).toBe(1);expect(value.version).toBe(version);
+      await new Promise<void>(resolve=>{release=resolve;});writing--;const saved=await write(id,value);version=saved.version;return saved;
+    });
+    const measure=runtime.requestMetric(area);await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(1));
+    // No operation is shown and nothing on screen closes; the edit and a second choice wait for the write by themselves.
+    expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"",error:""});
+    const edited=runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);void runtime.requestMetric(mean);
+    await new Promise(resolve=>setTimeout(resolve,5));expect(adapter.editMask).not.toHaveBeenCalled();
+    release();await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(2));release();
+    await measure;await edited;
+    expect(adapter.editMask).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
+    expect(runtime.specification().spec?.requested_metric).toEqual(mean);
+  });
+  it("goes on without a save of the measure that gets no answer, and repeats it afterwards",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture();await runtime.load("w");
+    const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null},write=writeSpecification.getMockImplementation()!;
+    let release:()=>void=()=>undefined;
+    writeSpecification.mockImplementationOnce(async(id,value)=>{await new Promise<void>(resolve=>{release=resolve;});return write(id,value);});
+    vi.useFakeTimers();
+    try{
+      void runtime.requestMetric(area);await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(1));
+      expect(runtime.saving).toBe(true);
+      const edited=runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);
+      await vi.advanceTimersByTimeAsync(1000);expect(adapter.editMask).not.toHaveBeenCalled();expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"表示する指標を保存中"});
+      await vi.advanceTimersByTimeAsync(10_000);await edited;expect(adapter.editMask).toHaveBeenCalledTimes(1);
+    }finally{vi.useRealTimers();}
+    await vi.waitFor(()=>expect(runtime.specification()).toMatchObject({version:1,spec:{requested_metric:area}}));expect(writeSpecification).toHaveBeenCalledTimes(2);
+    // An answer that comes after all changes nothing any more (more in measure-saving.test.ts).
+    release();await new Promise(resolve=>setTimeout(resolve,5));
+    expect(runtime.specification().version).toBe(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,operation:"",error:""});
+  });
+  it("saves the measure after the next action when its own save failed",async()=>{
+    const {runtime,writeSpecification}=fixture();await runtime.load("w");
+    const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};
+    writeSpecification.mockRejectedValueOnce(new Error("保存できませんでした。"));
+    await runtime.requestMetric(area);expect(runtime.getSnapshot().error).toBe("保存できませんでした。");
+    await runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);
+    await vi.waitFor(()=>expect(runtime.specification().spec?.requested_metric).toEqual(area));
+  });
+  it("writes a measure chosen on a screen that is being replaced into neither workspace",async()=>{
+    const {runtime,writeSpecification}=fixture(),area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};await runtime.load("w");
+    const opening=runtime.load("other").catch(()=>undefined);await runtime.requestMetric(area);await opening;await new Promise(resolve=>setTimeout(resolve,5));
+    expect(writeSpecification).not.toHaveBeenCalled();
+  });
+  it("saves a measure that was chosen while the workspace was opening",async()=>{
+    const {runtime,writeSpecification}=fixture(),area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};
+    const opening=runtime.load("w");await runtime.requestMetric(area);expect(writeSpecification).not.toHaveBeenCalled();
+    await opening;await vi.waitFor(()=>expect(runtime.specification().spec?.requested_metric).toEqual(area));
+  });
+  it("goes on when the measure chosen while the workspace was opening is the saved one",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture(),area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null};
+    await runtime.load("w");await runtime.requestMetric(area);const writes=writeSpecification.mock.calls.length;
+    runtime.newWorkspace();const opening=runtime.load("w");await runtime.requestMetric(area);await opening;
+    await runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);
+    expect(adapter.editMask).toHaveBeenCalledTimes(1);expect(writeSpecification).toHaveBeenCalledTimes(writes);
+  });
+  it("a new workspace opened while the measure is saved keeps nothing of the one before",async()=>{
+    const {runtime,writeSpecification}=fixture();await runtime.load("w");
+    let release:()=>void=()=>undefined;const write=writeSpecification.getMockImplementation()!;
+    writeSpecification.mockImplementation(async(id,value)=>{await new Promise<void>(resolve=>{release=resolve;});return write(id,value);});
+    const saved=runtime.requestMetric({version:"1.0.0",metric:"area_px",region_set_id:"nuclei",channel_id:null});
+    await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(1));runtime.newWorkspace();release();await saved;
+    expect(runtime.specification()).toEqual({version:0,spec:null});expect(runtime.requestedMetric()).toBeNull();expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
   });
   it("shows the measure an applied proposal asks for (#317 B6)",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");
@@ -606,7 +676,7 @@ describe("the images that an import brings",()=>{
   it("show beside a detection that runs, whose candidates stay",async()=>{
     const {runtime,adapter,recipe,register,come,shown}=arriving({roles:true}),ended=gate(),begun=gate();
     const run={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"a",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
-    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>{await begun.wait;return run;}),waitWorkspaceRun:vi.fn(async()=>{await ended.wait;return run;}),listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async()=>result("candidate","a"))});
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>{await begun.wait;return run;}),waitWorkspaceRun:vi.fn(async()=>{await ended.wait;return run;}),currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate","a"))});
     register("a");await runtime.load("w");
     const detection=runtime.detectNuclei(["a"]);await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
     // The detection saves its conditions as it starts: until its run exists nothing is read beside it.
@@ -907,7 +977,7 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     const measured:Run={id:"measure",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:2,updated:2,steps:[{field_id:"f3",target:"nuclei",state:"succeeded",revision_id:"rev-measured",job_id:null,recipe,error:null}]};
     const startWorkspaceRun=vi.fn(async(_w:string,body:{purpose:string;field_ids:string[]})=>body.purpose==="preview"?candidates:measured);
     const acceptWorkspaceRun=vi.fn(async(_w:string,id:string)=>({...(id==="preview"?candidates:measured),state:"adopted" as const}));
-    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async(_w:string,id:string)=>id==="preview"?candidates:measured),acceptWorkspaceRun,listWorkspaceRuns:vi.fn(async()=>[]),readResult:vi.fn(async(revision:string,field:string)=>result(revision,field))});
+    Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async(_w:string,id:string)=>id==="preview"?candidates:measured),acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async(revision:string,field:string)=>result(revision,field))});
     return {...base,startWorkspaceRun,acceptWorkspaceRun};
   }
   const step=(recipe:Recipe,field_id:string,state:Step["state"]="succeeded",extra:Partial<Step>={}):Step=>({field_id,target:"nuclei",state,revision_id:state==="failed"?null:`rev-${field_id}`,job_id:null,recipe:state==="failed"?null:recipe,error:state==="failed"?"field_image_unreadable":null,...extra});
@@ -947,6 +1017,15 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     start.startWorkspaceRun=()=>new Promise(()=>{});
     runtime.setSettings(value=>({...value,nuclearProbability:.8}));void runtime.preview("f2","nuclei").catch(()=>undefined);
     expect(runtime.shownCandidate("f2","nuclei")).toBeUndefined();
+  });
+  it.each([["another nucleolar setting",{nucleolarSigma:2},"rev-f2"],["another nuclear setting",{nuclearProbability:.8},undefined]] as const)(
+    "keeps nuclei that an analysis sized in its earlier way on screen under %s as those of the present way (requirement A18)",async(_name,change,shown)=>{
+    // The server detects the images of an analysis as those it holds; the client's own recipe names the present way.
+    const {runtime,adapter}=three(recipe=>[step({...recipe,version:"1.7.0",detection_scale:"nuclear-size/1.1.0"},"f2")]);
+    await runtime.load("w");await runtime.preview("f2","nuclei");
+    (adapter as unknown as {startWorkspaceRun:()=>Promise<unknown>}).startWorkspaceRun=()=>new Promise(()=>{});
+    runtime.setSettings(value=>({...value,...change}));void runtime.preview("f2","nuclei").catch(()=>undefined);
+    expect(runtime.shownCandidate("f2","nuclei")?.revision).toBe(shown);
   });
   it("measures only the fields it is given and never adopts the candidates of the others",async()=>{
     const {runtime,startWorkspaceRun,acceptWorkspaceRun}=three(recipe=>[step(recipe,"f1"),step(recipe,"f2")]);

@@ -81,9 +81,10 @@ class ColourRead(RegionModel):
     # Light through the sample (bright field, DIC): a picture to look at, not a stain to measure.
     transmitted: bool = Field(default=False, exclude_if=_empty)
     # How it was recognised as the colour of this id in the fields that were there before. ``new``: the first of its kind.
+    # ``shade``: one of the two files, or both, say of it only the colour in which it is shown ("Green").
     # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
     # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
-    matched: Literal["new", "name", "wavelength", "number", "position"] = "new"
+    matched: Literal["new", "name", "shade", "wavelength", "number", "position"] = "new"
 
 
 class PlanesNotRead(RegionModel):
@@ -134,9 +135,9 @@ class FieldReading(RegionModel):
     # Files that the plan put into one field with this one and that have another size in pixels, or another number of planes: fields
     # of their own.
     other_size: list[Text] = Field(default_factory=list, exclude_if=_empty)
-    # The names of the files could be read in two ways, and their pixels decided (same_place.py): they are the colours of this one
-    # place, or pictures of several places, of which this is one.
-    how: Literal["one_place", "several_places"] | None = Field(default=None, exclude_if=_absent)
+    # The names of the files could be read in two ways, and their pixels were asked (same_place.py): they are the colours of this one
+    # place, or pictures of several places, of which this is one. Undecided: the pixels do not tell, and the files stay apart.
+    how: Literal["one_place", "several_places", "undecided"] | None = Field(default=None, exclude_if=_absent)
 
 
 class HeightsChoice(RegionModel):

@@ -15,6 +15,7 @@ from cytellect_analysis.region_comparison_contracts import RegionComparisonReque
 from cytellect_analysis.region_exports import build_region_bundle, replay_region_bundle
 from cytellect_api.db import fields
 from cytellect_api.storage import read_json
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_region_area_worker import POLICY, area_config, execute_versioned
 from test_region_comparison import comparison_request
@@ -116,7 +117,7 @@ def test_area_bundle_replays_measured_pixels_figures_and_inference_without_backg
     output = tmp_path / "export"
     build_region_bundle(output, **bundle_inputs(store, config, report),
                         statistics_results=[described, compared], include_raw=True)
-    bundle = output / "bundle"
+    bundle = unpacked(output)
     manifest = read_json(bundle / "manifest.json")
     assert manifest["format"] == "cytellect-region-reproducibility/2"
     assert not list(bundle.rglob("background-*.npy"))

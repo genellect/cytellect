@@ -11,6 +11,7 @@ nothing here is an image of cells or says anything about detection or biology.
 import io
 import json
 import re
+import zipfile
 
 import numpy as np
 import tifffile
@@ -35,6 +36,7 @@ STATISTICS = """comparisons.csv counts.csv experimental-units.csv field-summary.
     sample-summary.csv source-fields.csv unit-ledger.csv unit-summary.csv""".split()
 TABLE_STATISTICS = """comparisons.csv experimental-units.csv field-summary.csv figure-caption.md figure-data.json
     figure.pdf figure.png figure.svg methods.md plot-data.csv""".split()
+EXPORT = "runs/A6/output/analysis.zip"
 PLACES = {
     **{f"workspaces/W1/fields/{field}": ["ch0.tif", "channel-marker.npy", "labels.npy", "labels.tif"]
        for field in IMPORTED_FIELDS},
@@ -47,16 +49,18 @@ PLACES = {
     **{f"runs/A{attempt}/output": ["measurements.json", "provenance.json"] for attempt in (1, 2, 3, 9)},
     **{f"runs/A{attempt}/output/{field}": ["background-marker.npy", "labels.npy"]
        for attempt in (1, 2, 3) for field in IMPORTED_FIELDS},
-    "runs/A4/output": [*STATISTICS, "source-review.json"],
-    "runs/A5/output": [*STATISTICS, "figure-archive.json", "figure.zip"],
+    # Beside each result, since F6: what the screen reads of it first (cytellect_api/observations.py).
+    "runs/A4/output": [*STATISTICS, "result-summary.json", "source-review.json"],
+    "runs/A5/output": [*STATISTICS, "figure-archive.json", "figure.zip", "result-summary.json"],
+    # The files of the export are in its archive alone. Before F6 they lay beside it as well, in `bundle/`, which nothing reads.
     "runs/A6/output": ["analysis.zip", "methods.md", "result.json"],
-    "runs/A6/output/bundle": ["REPLAY.md", "environment.json", "field-outcomes.csv", "manifest.json",
+    EXPORT: ["REPLAY.md", "environment.json", "field-outcomes.csv", "manifest.json",
                               "measurements.json", "methods.md", "provenance.json", "regions.csv", "replay.py",
                               "revision.json"],
-    **{f"runs/A6/output/bundle/masks/{field}": ["background-marker.npy", "labels.npy", "labels.tif", "regions-rois.zip"]
+    **{f"{EXPORT}/masks/{field}": ["background-marker.npy", "labels.npy", "labels.tif", "regions-rois.zip"]
        for field in IMPORTED_FIELDS},
-    **{f"runs/A6/output/bundle/raw/{field}": ["ch0.tif", "labels.tif"] for field in IMPORTED_FIELDS},
-    "runs/A6/output/bundle/statistics/0": STATISTICS,
+    **{f"{EXPORT}/raw/{field}": ["ch0.tif", "labels.tif"] for field in IMPORTED_FIELDS},
+    f"{EXPORT}/statistics/0": STATISTICS,
     "runs/A7/output": ["README.md", "figure-result.json", "manifest.json", "publication-archive.json",
                        "publication.zip", "replay-figure.py", "result.json"],
     "runs/A8/output": [*TABLE_STATISTICS, "analysis.zip", "result.json"],
@@ -65,7 +69,7 @@ PLACES = {
     "runs/A9/output/F6": ["masks.npz"],
 }
 # SHA-256 of each array as np.save wrote it.
-RESULTS = ("runs/A1/output", "runs/A2/output", "runs/A3/output", "runs/A6/output/bundle/masks")
+RESULTS = ("runs/A1/output", "runs/A2/output", "runs/A3/output", f"{EXPORT}/masks")
 BACKGROUND = "9864cf34f1e9f26164eeae22f59a25ea5d5c466bc81d63263531b815f2af85e4"
 IMPORTED = "cf5437fdb8608a4a910675156794addf488b237342080b531409dbf903d9ed0b"
 EDITED = "c981fbc8a8158591956b72106ecb44ed40a32acd51dd27d28c5e68538916fa4c"
@@ -94,18 +98,18 @@ def tiff(array, **options):
     return stream.getvalue()
 
 
-def saved_files(store, symbols):
-    """Each file below the data folder by its place, except the database and matplotlib's own font list."""
+def files_below(root, symbols):
+    """Each file below the folder by its place, except the database and matplotlib's own font list."""
     found = {}
-    for path in store.root.rglob("*"):
-        place = path.relative_to(store.root).as_posix()
+    for path in root.rglob("*"):
+        place = path.relative_to(root).as_posix()
         if path.is_file() and not place.startswith(("cytellect.sqlite", "tmp/matplotlib/")):
             place = NUMBER.sub(lambda number: symbols.get(number.group(), number.group()), place)
             found[re.sub(r"(?<=/previews/)[0-9a-f]{32}", "<key>", place)] = path
     return found
 
 
-def test_saved_files_keep_their_names_and_bytes(tmp_path):
+def test_saved_files_keep_their_names_and_bytes(tmp_path, tmp_path_factory):
     client, app, settings = authenticated(tmp_path)
     store, session, symbols, sent = app.state.store, AnalysisSession(), {}, {}
 
@@ -190,7 +194,11 @@ def test_saved_files_keep_their_names_and_bytes(tmp_path):
         session.stop()
         client.close()
 
-    found = saved_files(store, symbols)
+    found = files_below(store.root, symbols)
+    archive = tmp_path_factory.mktemp("archive")
+    with zipfile.ZipFile(found[EXPORT]) as opened:
+        opened.extractall(archive)
+    found |= {f"{EXPORT}/{place}": path for place, path in files_below(archive, symbols).items()}
     places: dict[str, list[str]] = {}
     for place in found:
         folder, name = place.rsplit("/", 1)
@@ -201,5 +209,5 @@ def test_saved_files_keep_their_names_and_bytes(tmp_path):
     for place, body in sent.items():
         assert found[place].read_bytes() == body, place
         if place.startswith("workspaces/W1/fields/") and not place.endswith("ome.tif"):
-            assert found[place.replace("workspaces/W1/fields", "runs/A6/output/bundle/raw")].read_bytes() == body, place
+            assert found[place.replace("workspaces/W1/fields", f"{EXPORT}/raw")].read_bytes() == body, place
     assert {place: sha256(path) for place, path in found.items() if path.suffix == ".npy"} == ARRAYS

@@ -21,7 +21,9 @@ function codes(): string[] {
   const routes = [["regions", "upload_region_field"], ["region_ome", "upload_ome"], ["intake", "inspect_intake"]].map(([file, name]) => between(api(file), `async def ${name}(`, "finally:"));
   return [...new Set([
     ...all(between(api("region_inputs"), "GENERIC_IMAGE_CODE =", "class RegionReadError"), /(?::|=) "([a-z_0-9]+)"/g),
-    ...routes.flatMap(route => all(route, /HTTPException\(4(?:13|22), "([a-z_0-9]+)"\)/g)), "region_upload_id_conflict"])];
+    ...routes.flatMap(route => all(route, /HTTPException\(4(?:13|22), "([a-z_0-9]+)"\)/g)), ...all(api("capacity"), /_refused\("([a-z_0-9]+)"\)/g), "region_upload_id_conflict"])]
+    // A full disk ends the addition: it is said once, and is no reason of an image.
+    .filter(code => code !== "disk_full");
 }
 
 describe("why an image did not become a field, and what to do next", () => {

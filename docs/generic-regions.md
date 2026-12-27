@@ -192,9 +192,10 @@ API ownership, active-parent CAS, review and retention apply to generic routes.
 
 An import takes whatever files a researcher chooses and makes fields of them (owner's decision, 2026-12-25;
 [design](drafts/open-any-image/plan.md)). No file is judged before it is read, no type, colour, side or number has a
-limit here, and nothing is asked. The room on the disk is the only end: 512 MiB stay free. The workspace adds images in
-no other way ([what a researcher sees](web.md#research-workflow)). The routes above, one TIFF for each colour and one
-OME-TIFF, stay as they are for the pages under `/legacy`.
+limit here, and nothing is asked. The room on the disk is the only end: 2 GiB stay free, as for every image
+([I07](requirements.md#limits-that-stay-i07)), and what is registered stays. The workspace adds images in no other way
+([what a researcher sees](web.md#research-workflow)). The routes above, one TIFF for each colour and one OME-TIFF, stay
+as they are for the pages under `/legacy`.
 
 | Call | What it does |
 |---|---|
@@ -223,12 +224,17 @@ same steps, and in one of them the computer gets in the way. Started again, both
    another name, or the same file in a second import change nothing about it. It changes when another way to read is chosen for
    it, when it is named to be put together or taken apart (`change`), when a picture that shows it is used, or when that use is
    taken back. One case more: a new image that holds all of its files and others besides takes its place, as when the DAPI files
-   were chosen first and the whole folder after them; files that are added complete one image, and join no two.
+   were chosen first and the whole folder after them; files that are added complete one image, and join no two. An image that
+   stays is what it was made of, also when it is read in another way later and a plan says something else of its files by then.
    ([`import_images.py`](../packages/analysis/src/cytellect_analysis/import_images.py))
 3. **Nothing is there twice.** A picture that is no image yet is set aside when an image of the workspace holds the same bytes,
    however that one came there (I12), or shows it. Among files that are read together a rule decides which one is used: the
    joined picture and not its tiles, the stack and not its projection. A picture that is added later and shows what is there
    already is set aside itself (`instead`); when the researcher uses it, those that it shows leave in the same step.
+   When several images are arranged anew in one step, this holds in whatever order they are read.
+   A copy stands for its image: what lies beside the copy belongs to that image, so a folder that is chosen again gives no
+   image of its tiles. Between two imports, or two folders, names say nothing and only equal bytes tell what belongs together
+   ("DMSO" of two days is two samples). So a picture that one import has set aside for an image is set aside in the others, too.
 4. **What the researcher decided belongs to a picture** and moves only to the same picture. A picture is the files that hold
    it, and its number among the pictures of each of them: never another one of the same file. Where several become one, that
    one gets what was decided for all of them; where one becomes several, each of them gets it. What was decided for the tiles
@@ -252,7 +258,8 @@ same steps, and in one of them the computer gets in the way. Started again, both
 10. **Nothing in an import ends the worker or an analysis.** A step of an analysis that waits for an image that was replaced
     goes on with the one in its place, or says that there is none.
 11. **The routes above stay as they are.** What an import doubts, such as the pixel size of exactly 1 µm that Bio-Formats
-    gives for an image without one, is doubted in the import alone.
+    gives for an image without one, when it reads the file and when it has written the OME record in it, is doubted in the
+    import alone.
 
 Three things keep their history, because the work of the researcher hangs on them: the IDs of the colours, the order of the
 images, and what the pixels decided about [names that can be read in two ways](#names-that-can-be-read-in-two-ways).
@@ -313,16 +320,18 @@ for the screen and for the axis of a figure; exports and the Methods say it in E
 `WT_c1.tif` and `WT_c2.tif` are two stains of one field, or two coverslips. The plan says `sure: false` for such files, and the
 import compares their pixels ([`same_place.py`](../packages/analysis/src/cytellect_analysis/same_place.py),
 [how often that is right](validation.md#one-place-or-several)): two stains of one place agree in their pattern when the pictures
-lie exactly on each other, and at no other shift.
+lie exactly on each other, and at no other shift. They have to agree clearly better than pictures of two names do, and than one
+of them with the other turned round: pictures of single cells agree in the middle, whichever cells they show.
 
 - It is decided once for all fields of the plan whose files differ by the same words, by up to 12 of them, spread over all.
   Compared is one plane of each colour, of a stack the one in the middle. A file that was compared is not opened a second time.
 - **One place:** one field, as the plan says. **Several places:** the files of each word are a field of their own, with all
   their heights and times. A word that names a stain stays its colour (`GFP_1`, `RFP_1`); one that only counts (`c1`) counted
-  the places and names no colour. When nothing can be compared, the files stay apart: a field in two parts is seen at once, two
+  the places and names no colour.
+- **The pixels do not tell,** or nothing can be compared: the files stay apart, too. A field in two parts is seen at once, two
   samples in one field are not.
-- The reading says that the pixels decided (`how`: `one_place` or `several_places`), on the screen and, for one place, in the
-  Methods. A plan with `sure: true` decides otherwise.
+- The reading says that the pixels decided, or that they do not tell (`how`: `one_place`, `several_places` or `undecided`), on the
+  screen and, for one place, in the Methods. A plan with `sure: true` decides otherwise.
 - Files that come later are decided by all that is there then. What stands already stays as it is, until the researcher names it
   (`change`) with a plan that says `sure: true`.
 
@@ -334,9 +343,12 @@ What decides, in this order:
 
 1. The name and the dye that the file records; for files of one colour, the word in their names. A name is compared by whole
    words, so "NPM1-EGFP" and "GFP-NPM1" are one, and "NPM1-AF488" and "FBL-AF488" are two.
-2. The wavelengths. They tell two colours of one name apart, and match a colour without a name to one of the same light.
-3. The number of the detector ("CH1"), between colours that have no name.
-4. The order in the file, only between colours that nobody names, in fields of as many colours, two or more. The field says
+2. The shade in which a colour is shown ("Green"), when one of the two has no more than that, as a picture that was exported in
+   the colours of the screen, and no wavelength says otherwise. The field says so. A picture on a bright ground (DAB, H&E, a photograph) shares its red, green and
+   blue only with others of its kind, and never with a stain that shines.
+3. The wavelengths. They tell two colours of one name apart, and match a colour without a name to one of the same light.
+4. The number of the detector ("CH1"), between colours that have no name.
+5. The order in the file, only between colours that nobody names, in fields of as many colours, two or more. The field says
    so. A colour that a file names is never matched by its place, and none without a name to one that has a name.
 
 One colour alone has no order: without any record it shares its ID with the other single colours that have none, and the
@@ -352,6 +364,10 @@ colours, links and settings. Outlines and results do not move, because they belo
 old field that a result was saved with is kept, and that result still opens; of one without a result only the record stays
 (`replaced_fields`), and no copy of its pixels.
 
+A brightness that the researcher typed in as a threshold stays while the values can be compared with it, as from one plane to
+another one. The sum of planes and one plane cannot: then the threshold is found automatically again, and the settings say why
+(`threshold_reset`, in words `threshold_note`) until another one is typed in.
+
 A field that cannot be read in the way that was chosen, such as the height of a stack that its file lacks, stays as it is, or
 is read in the usual way when it is new. The import names it (`without_picture`, with `kept`), and another choice, or none,
 takes the note away. The way that was used before gives the same field again, with its ID and its outlines.
@@ -366,10 +382,12 @@ more when all others are there, with most of the memory that the computer has fr
 answer names what the computer lacked and never says that the file is broken; it is tried again when the researcher starts the
 import again, and makes way as soon as something else is asked for. It can be taken out while it is read. A name inside a file leads only to files of the same
 import. Bio-Formats, for the formats that no Python library reads, runs once for all files, without network access and with
-the same rule for names. The process ends with the worker, also while a library holds it.
+the same rule for names. The process ends with the worker, also while a library holds it. One waits ahead for the next import; when
+it cannot start, it is tried again after a pause that grows to a minute, and an import that is started meanwhile gets a process at once.
 
 What is broken is named by itself: an entry of a ZIP (`day 2.zip/a.tif`), a picture of a file (`day 1.ome.tif / Tile scan`),
-a file of a set. The others are read. A field whose set lacks one file is made of the rest and says which colour or height it
+a file of a set. The others are read. When files cannot be put together at all, each of them is named, and all other sets are
+read. A field whose set lacks one file is made of the rest and says which colour or height it
 lacks. Of a file that is missing only the name is kept, not where it lay on another computer.
 
 A file without a picture is answered with a reason, its number in the import (`numbers`) and, where something helps, the next

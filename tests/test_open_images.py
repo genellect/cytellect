@@ -27,7 +27,8 @@ import pytest
 import tifffile
 from cytellect_analysis import open_images as reading
 from cytellect_analysis.images import read_tiff
-from cytellect_analysis.open_images import MissingPlane, NoPicture, open_images, storable, write_ome_tiff
+from cytellect_analysis.importing import write_copy
+from cytellect_analysis.open_images import MissingPlane, NoPicture, open_images, storable
 from PIL import Image
 from test_open_tiff import PIXELS, page, tiff
 
@@ -56,6 +57,14 @@ def general():
 
 def sizes(picture):
     return tuple(picture.sizes[axis] for axis in "CZTYX")
+
+
+def kept_as(path, planes, picture, kind):
+    """The planes as the import keeps them: an array of each, and our own OME-TIFF of all."""
+    arrays = [path.with_name(f"channel-{index}.npy") for index in range(len(planes))]
+    for array, plane in zip(arrays, planes, strict=True):
+        np.save(array, plane)
+    write_copy(path, arrays, picture, np.dtype(kind))
 
 
 def every_plane(file, picture):
@@ -124,9 +133,9 @@ def test_a_file_that_only_the_general_reader_knows(general, name, shape):
         assert first.pixel_size_um and first.channels[0].name
 
 
-def nikon(path, frame):
+def nikon(path, frame, *others, packed=False):
     """The real Nikon file with other pixels: rows, columns, and for each of its two colours blue, green and red, as a colour
-    camera writes them. It is a single image without the list of loops that belongs to an experiment."""
+    camera writes them. There is no list of the loops that belong to an experiment. ``others``: further frames."""
     content = (FORMATS / "hippocampus.nd2").read_bytes()
 
     def part(place):
@@ -140,19 +149,31 @@ def nikon(path, frame):
     listed = part(struct.unpack("<Q", content[-8:])[0])
     parts = {name: part(struct.unpack("<Q", place)[0]) for name, place in re.findall(rb"([^!]{3,60}!)(.{8}).{8}", listed, re.S) if not name.startswith((b"ND2", b"ImageMetadataLV"))}
     height, width, values = frame.shape
-    for name, value in (("uiWidth", width), ("uiTileWidth", width), ("uiWidthBytes", width * values), ("uiHeight", height), ("uiTileHeight", height), ("uiComp", values),
-                        ("uiBpcInMemory", 8), ("uiBpcSignificant", 8)):
+    for name, value in (("uiWidth", width), ("uiTileWidth", width), ("uiWidthBytes", width * values * frame.itemsize), ("uiHeight", height), ("uiTileHeight", height),
+                        ("uiComp", values), ("uiBpcInMemory", 8 * frame.itemsize), ("uiBpcSignificant", 8 * frame.itemsize), ("uiSequenceCount", 1 + len(others)),
+                        ("eCompression", 0 if packed else 2)):
         parts[b"ImageAttributesLV!"] = setting(parts[b"ImageAttributesLV!"], name, value)
-    parts[b"ImageMetadataSeqLV|0!"] = setting(parts[b"ImageMetadataSeqLV|0!"], "uiCompCount", values, 3, 3)
-    parts[b"ImageDataSeq|0!"] = bytes(8) + frame.tobytes()
+    said = setting(parts[b"ImageMetadataSeqLV|0!"], "uiCompCount", values, *([3, 3] if values > 2 else [1, 1]))
+    frames = {b"ImageMetadataSeqLV|%d!" % index: said for index in range(1 + len(others))} | {
+        b"ImageDataSeq|%d!" % index: bytes(8) + (zlib.compress(one.tobytes()) if packed else one.tobytes()) for index, one in enumerate((frame, *others))}
+    parts |= frames
     chunk = lambda name, data: b"\xda\xce\xbe\x0a" + struct.pack("<IQ", len(name), len(data)) + name + data  # noqa: E731
     out, places = bytearray(content[:112]), {}
-    for name in (b"ImageAttributesLV!", b"ImageMetadataSeqLV|0!", b"ImageDataSeq|0!", *(name for name in parts if not name.startswith(b"Image")), b"ImageTextInfoLV!", b"ImageCalibrationLV|0!"):
+    for name in (b"ImageAttributesLV!", *frames, *(name for name in parts if not name.startswith(b"Image")), b"ImageTextInfoLV!", b"ImageCalibrationLV|0!"):
         places[name] = len(out)
         out += chunk(name, parts[name])
     index = b"".join(name + struct.pack("<QQ", place, len(parts[name])) for name, place in places.items())
     end = b"ND2 CHUNK MAP SIGNATURE 0000001!" + struct.pack("<Q", len(out))
     path.write_bytes(bytes(out) + chunk(b"ND2 FILEMAP SIGNATURE NAME 0001!", index + end))
+
+
+@needs_fiji
+@pytest.mark.parametrize("name", ["image", "image.dat", "image.tif", "image.czi", "2024.12.24"])
+def test_the_contents_say_what_a_file_is_whatever_its_name(general, tmp_path, name):
+    (tmp_path / name).write_bytes((FORMATS / "hippocampus.nd2").read_bytes())
+    with open_images(FORMATS / "hippocampus.nd2") as whole, open_images(tmp_path / name) as file:
+        assert file.format == whole.format == "Nikon ND2" and [replace(one, name="") for one in file.pictures] == [replace(one, name="") for one in whole.pictures]
+        assert all(np.array_equal(file.plane(file.pictures[0], c=c), whole.plane(whole.pictures[0], c=c)) for c in range(2))
 
 
 @needs_fiji
@@ -166,6 +187,22 @@ def test_a_single_image_of_a_nikon_camera_for_colours(general, tmp_path, monkeyp
         assert sizes(picture) == (6, 1, 1, 1500, 2000) and picture.samples == 3 and not picture.colours
         assert [channel.name for channel in picture.channels] == [f"SD {name} {colour}" for name in ("GFP", "DAPI") for colour in ("Red", "Green", "Blue")]
         assert all(np.array_equal(file.plane(picture, c=c), frame[..., place]) for c, place in enumerate((2, 1, 0, 5, 4, 3)))
+
+
+@needs_fiji
+@pytest.mark.parametrize(("kind", "packed"), [(np.uint8, False), (np.uint16, False), (np.uint16, True)])
+@pytest.mark.parametrize("values", [6, 2], ids=["a camera for colours", "a camera for grey"])
+@pytest.mark.parametrize("count", [1, 3])
+def test_frames_of_a_nikon_camera_that_nothing_names(general, tmp_path, kind, packed, values, count):
+    """The general reader makes heights and colours of them that the file does not have. They come as the file counts them."""
+    frames = numbers(count, 60, 50, values, kind=kind, top=np.iinfo(kind).max)
+    nikon(tmp_path / "a.nd2", *frames, packed=packed)
+    with open_images(tmp_path / "a.nd2") as file:
+        picture = file.pictures[0]
+        assert len(file.pictures) == 1 and picture.planes == values * count and picture.unnamed == ("Z" if count > 1 else "") and picture.dtype == kind
+        assert picture.samples == (3 if values > 2 else 1) and picture.sizes["C"] == values
+        for index, (c, place) in itertools.product(range(count), enumerate((2, 1, 0, 5, 4, 3) if values > 2 else (0, 1))):
+            assert np.array_equal(file.plane(picture, c=c, z=index), frames[index, ..., place]), (index, c)
 
 
 @needs_fiji
@@ -230,7 +267,7 @@ def test_every_type_of_value_is_kept(tmp_path, kind):
         read = file.plane(file.pictures[0])
         assert np.array_equal(read, plane) and (read.dtype == plane.dtype or kind == "?")
         # What is kept of it for the analysis holds the same values.
-        write_ome_tiff(tmp_path / "b.ome.tif", [storable(read)], file.pictures[0], storable(read).dtype)
+        kept_as(tmp_path / "b.ome.tif", [storable(read)], file.pictures[0], storable(read).dtype)
         assert np.array_equal(tifffile.imread(tmp_path / "b.ome.tif"), plane)
 
 
@@ -324,8 +361,8 @@ def test_a_value_is_never_written_as_another_one(tmp_path):
     with open_images(described(tmp_path / "a.ome.tif", pixels({}), numbers(1, 10, 12))) as file:
         picture = replace(file.pictures[0], sizes={"C": 2, "Z": 1, "T": 1, "Y": 1, "X": 2}, channels=file.pictures[0].channels * 2)
     with pytest.raises(ValueError, match="do_not_fit"):
-        write_ome_tiff(tmp_path / "b.ome.tif", map(storable, colours), picture, storable(colours[0]).dtype)
-    write_ome_tiff(tmp_path / "b.ome.tif", colours, picture, np.dtype(np.float64))
+        kept_as(tmp_path / "b.ome.tif", [storable(colour) for colour in colours], picture, storable(colours[0]).dtype)
+    kept_as(tmp_path / "b.ome.tif", colours, picture, np.float64)
     assert tifffile.imread(tmp_path / "b.ome.tif").tolist() == [[[1, 70000]], [[-5, 3]]]
 
 
@@ -650,9 +687,10 @@ def test_a_real_file_that_was_cut_off_has_its_own_planes_or_none(general, tmp_pa
                     for c, z, t in np.ndindex(*sizes(picture)[:3]):
                         with suppress(MissingPlane):
                             plane = file.plane(picture, c=c, z=z, t=t)
-                            # Of the colours that are left each has its own name, when the record is left, too.
+                            # Of the colours that are left each has its own name, when the record is left, too. Else nobody says which they are.
                             own = [index for index, channel in enumerate(original.channels) if channel == picture.channels[c]] or range(len(planes))
-                            assert any(np.array_equal(plane, planes[index, z, t]) for index in own), (share, c, z, t)
+                            meant = planes.reshape(-1, *plane.shape) if picture.unnamed else [planes[index, z, t] for index in own]
+                            assert any(np.array_equal(plane, one) for one in meant), (share, c, z, t)
         except NoPicture as said:
             assert said.why == "cut_off", (share, said.tried)
 
@@ -1417,7 +1455,7 @@ def test_a_picture_that_no_reader_can_unpack_says_so():
     """The photons of a lifetime image, which Leica packs in a way of its own. The picture made from them can be read."""
     from liffile import LifFlimImage
     with pytest.raises(MissingPlane):
-        reading._Lif._reader(object.__new__(reading._Lif), object.__new__(LifFlimImage))({"H": 0})
+        reading._Lif._reader(object.__new__(reading._Lif), object.__new__(LifFlimImage), {})({"H": 0})
 
 
 @needs_fiji
@@ -1451,7 +1489,7 @@ def test_what_is_kept_for_the_analysis_is_read_by_the_rest_of_the_product(tmp_pa
     with open_images(FORMATS / "spleen.oib") as file:
         picture = file.pictures[0]
         planes = [file.plane(picture, c=index) for index in range(2)]
-        write_ome_tiff(tmp_path / "ome.tif", planes, picture, planes[0].dtype)
+        kept_as(tmp_path / "ome.tif", planes, picture, planes[0].dtype)
     assert np.array_equal(read_tiff(tmp_path / "ome.tif", channel_indices=[0, 1]), np.stack(planes))
     with open_images(tmp_path / "ome.tif") as file:
         again = file.pictures[0]

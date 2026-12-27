@@ -3,6 +3,7 @@ import type {ImportedField, WorkspaceSelection} from "../src/lib/workspace/api-a
 import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
 import {createImportService, Refused, type Found as Read, type StoredField} from "../src/lib/workspace/import-service.fixture";
 import {aiReadFixture} from "./ai-read-fixture";
+import {lightReads} from "./light-reads";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 
 type Colour = {channel_id: string; label: string; stain: string | null; identity_source?: "ome_metadata" | "filename" | "unresolved"};
@@ -87,6 +88,7 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
     failing:"",
     specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},roles:{version:0,groups:[] as Array<{id:string;field_ids:string[];channel_ids:string[];assignments:unknown[]}>}};
   page.on("pageerror",error=>state.pageErrors.push(error.message));
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route)||await service.answer(route))return;
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();

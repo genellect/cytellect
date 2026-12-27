@@ -3,6 +3,7 @@
  * where the relay's own entrypoint answers from real SQLite. `entry()` is one isolate: a copy of the Worker with an empty memory.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import example from "../../../fixtures/identity-statement.json";
 import type { Env as RelayEnv } from "../../proposal-worker/src/index";
 import { sqliteDatabase } from "../../proposal-worker/src/test-support";
 import { WebSessions } from "../../proposal-worker/src/web-entrypoint";
@@ -210,6 +211,13 @@ describe("a request to the API", () => {
     expect(t.sent.map((item) => [item.url, item.cache, item.redirect])).toEqual(Array(4).fill([`${API}/v1/workspaces/w`, "no-store", "manual"]));
   });
 
+  it("carries the relay's statement as it is, under the name that the API's tests read too (fixtures/identity-statement.json)", async () => {
+    const statement = example.statement.join(".");
+    const t = await entry({ relay: { identity: async () => ({ statement, expires_at: example.expires_at }) } });
+    await t.as(A, "/v1/workspaces");
+    expect(t.sent[0].headers.get(example.header)).toBe(statement);
+  });
+
   it("takes along nothing but the listed headers", async () => {
     const t = await entry();
     const passed = {
@@ -250,8 +258,8 @@ describe("a request to the API", () => {
     }
   });
 
-  it("passes on every refusal of the API; a page of Cloud Run in its place reads as busy", async () => {
-    for (const status of [401, 403, 404, 409, 422, 429, 500, 503]) {
+  it("passes on every refusal of the API but that of a statement; a page of Cloud Run in its place reads as busy", async () => {
+    for (const status of [403, 404, 409, 422, 429, 500, 503]) {
       const t = await entry({ api: () => Response.json({ detail: "of_the_api" }, { status }) });
       const answer = await t.as(A, "/v1/workspaces/w");
       expect([await read(answer), answer.headers.get("set-cookie"), t.sent.length]).toEqual([{ status, body: { detail: "of_the_api" } }, null, 1]);
@@ -262,6 +270,80 @@ describe("a request to the API", () => {
     }
     const lost = await entry({ api: () => { throw new TypeError("connection lost"); } });
     expect([await read(await lost.post("/v1/workspaces", {}, A)), lost.sent.length]).toEqual([BUSY, 1]);
+  });
+
+  it("from a tab that was opened for somebody else is refused before it reaches the API", async () => {
+    const said = (sub: string, lab: string) => `e30.${btoa(JSON.stringify({ sub, lab })).replace(/=+$/, "")}.c2ln`;
+    const t = await entry({ relay: { identity: async () => ({ statement: said("person", "lab"), expires_at: in5Minutes() }) } });
+    const CHANGED = { status: 409, body: { detail: "account_changed" } };
+    for (const other of ["other.lab", "person.other", "", "person"]) for (const method of ["GET", "POST"]) {
+      const answer = await t.as(A, "/v1/workspaces", { method, headers: { "x-cytellect-account": other } });
+      expect([other, method, await read(answer), t.sent.length]).toEqual([other, method, CHANGED, 0]);
+    }
+    expect((await t.as(A, "/v1/workspaces", { headers: { "x-cytellect-account": "person.lab" } })).status).toBe(200);
+    expect(t.sent[0].headers.has("x-cytellect-account")).toBe(false);
+    // A statement that cannot be read speaks for nobody.
+    const odd = await entry();
+    expect(await read(await odd.as(A, "/v1/workspaces", { headers: { "x-cytellect-account": "person.lab" } }))).toEqual(CHANGED);
+  });
+
+  describe("whose statement the API refuses", () => {
+    const NO_SESSION = { status: 401, body: { detail: "session_required" } }, statementOf = (sent: Sent) => sent.headers.get("x-cytellect-identity");
+    /** The API knows the relay's new key only: the relay's first statement is refused, those after it hold. */
+    const world = (): World => {
+      let issued = 0;
+      return {
+        api: (sent) => statementOf(sent) === "1" ? Response.json(NO_SESSION.body, { status: 401 }) : Response.json({ ok: true }),
+        relay: { identity: async () => ({ statement: String(issued += 1), expires_at: in5Minutes() }) },
+      };
+    };
+
+    it("is sent once more with a new one, which the next requests use", async () => {
+      for (const method of ["GET", "HEAD", "DELETE"]) {
+        const t = await entry(world());
+        expect([method, (await t.as(A, "/v1/workspaces/w", { method })).status]).toEqual([method, 200]);
+        expect(t.sent.map((sent) => [sent.method, statementOf(sent)])).toEqual([[method, "1"], [method, "2"]]);
+        await t.as(A, "/v1/workspaces");
+        expect([statementOf(t.sent[2]), t.relay.identity.mock.calls]).toEqual(["2", [[A], [A]]]);
+      }
+    });
+
+    it("is not sent again with its body, which is gone; the next one goes through", async () => {
+      const t = await entry(world()), saved = { title: "a" };
+      expect([await read(await t.post("/v1/workspaces", saved, A)), t.sent.length]).toEqual([BUSY, 1]);
+      expect((await t.post("/v1/workspaces", saved, A)).status).toBe(200);
+      expect([statementOf(t.sent[1]), t.sent[1].body, t.relay.identity.mock.calls]).toEqual(["2", JSON.stringify(saved), [[A], [A]]]);
+    });
+
+    it("is a busy service when it is refused again: the person is still signed in", async () => {
+      const t = await entry({ api: () => Response.json(NO_SESSION.body, { status: 401 }) });
+      for (let n = 1; n <= 2; n += 1) {
+        const answer = await t.as(A, "/v1/session");
+        expect([await read(answer), answer.headers.get("set-cookie"), t.sent.length]).toEqual([BUSY, null, 2 * n]);
+      }
+    });
+
+    it("is refused 401 when the relay then says that the session has ended, and 503 when it cannot tell", async () => {
+      for (const body of [undefined, { title: "a" }]) {
+        const t = await entry(world()), ask = async () => read(await (body ? t.post("/v1/workspaces", body, A) : t.as(A, "/v1/workspaces")));
+        t.relay.identity.mockResolvedValueOnce({ statement: "1", expires_at: in5Minutes() }).mockResolvedValueOnce({ detail: "session_required" });
+        expect([await ask(), t.sent.length]).toEqual([NO_SESSION, 1]);
+        t.relay.identity.mockResolvedValueOnce({ statement: "1", expires_at: in5Minutes() }).mockRejectedValueOnce(new Error("d1"));
+        expect([await ask(), t.sent.length]).toEqual([BUSY, 2]);
+      }
+    });
+
+    it("asks the relay once for all that hold it, and a late refusal does not throw the new one away", async () => {
+      const { api, relay } = world(), late: (() => void)[] = [];
+      const t = await entry({ relay, api: (sent) => statementOf(sent) === "1" ? new Promise((done) => { late.push(() => done(api!(sent))); }) : api!(sent) });
+      const asked = Array.from({ length: 5 }, (_, n) => t.as(A, `/v1/workspaces/${n}`));
+      await vi.waitFor(() => expect(late).toHaveLength(5));
+      late.slice(0, 4).forEach((refuse) => refuse());
+      expect((await Promise.all(asked.slice(0, 4))).map((answer) => answer.status)).toEqual([200, 200, 200, 200]);
+      late[4]();
+      expect([(await asked[4]).status, (await t.as(A, "/v1/session")).status]).toEqual([200, 200]);
+      expect([t.sent.length, t.relay.identity.mock.calls]).toEqual([11, [[A], [A]]]);
+    });
   });
 
   it("without one well-formed session cookie reaches neither the API nor the relay", async () => {
@@ -367,7 +449,8 @@ describe("a key that cannot be used", () => {
     const { private_key: _, ...incomplete } = ACCOUNT;
     for (const key of ["{}", "", undefined, "not json", "null", "[]", JSON.stringify(incomplete)]) {
       const t = await entry({ env: { GOOGLE_SERVICE_ACCOUNT_KEY: key } });
-      for (const path of ["/v1", "/v1/ready", "/v1/session", "/v1/workspaces", "/v1/internal/maintenance/tick", "/v1/a%2fb"]) {
+      // `cloud_check.py page --closed` asks for the second and the third.
+      for (const path of ["/v1", "/v1/ready", "/v1/internal", "/v1/session", "/v1/workspaces", "/v1/internal/maintenance/tick", "/v1/a%2fb"]) {
         expect([path, await read(await t.as(A, path))]).toEqual([path, BUSY]);
         expect([path, await read(await t.ask(path))]).toEqual([path, BUSY]);
       }
@@ -694,7 +777,7 @@ describe("with the relay's own entrypoint", () => {
     expect(await send("verify", { email: USER, code: wrong })).toEqual({ status: 400, body: { detail: "account_code_invalid", attempts_left: 4 }, cookie: null });
 
     const verified = await send("verify", { email: USER, code }), [value] = /[\w-]{43}/.exec(verified.cookie!)!;
-    const person = { state: "allowed", email: USER, role: "admin", lab: { id: LAB, name: "研究室 A" }, environment: "staging" };
+    const person = { state: "allowed", user: expect.stringMatching(/^[0-9a-f-]{36}$/), email: USER, role: "admin", lab: { id: LAB, name: "研究室 A" }, environment: "staging" };
     expect(verified).toEqual({ status: 200, body: person, cookie: written(value) });
     const me = await t.as(value, "/v1/auth/web/me");
     expect([await read(me), me.headers.get("set-cookie")]).toEqual([{ status: 200, body: person }, null]);

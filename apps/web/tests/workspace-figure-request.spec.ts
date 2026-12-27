@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
@@ -29,6 +30,7 @@ async function comparedWorkspace(context:BrowserContext,page:Page,extra:Record<s
   const revisions=fieldIds.map(id=>({id:`m-${id}`,state:"succeeded",created:1,config:{recipe,field_ids:[id],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}}));
   let request:Record<string,unknown>={};
   const figure=(plot:Plot)=>({source_files:["figure.svg"],forms:[{id:"points",kind:"superplot",observations:"points"},{id:"bar",kind:"unit-mean-bar"}],compositions:["quantification","images-quantification"],presentation:plot.presentation,style:{width_mm:89}});
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route)||await noImports(route))return;
     const req=route.request(),url=new URL(req.url()),target=url.pathname,method=req.method();

@@ -5,7 +5,6 @@ field as soon as it has it. Nothing is judged here and no answer is needed to go
 number of files have no limit; the room on the disk is the only end.
 """
 import contextlib
-import errno
 import hashlib
 import json
 import os
@@ -25,13 +24,24 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select, update
 from starlette.concurrency import run_in_threadpool
 
-from .db import FIELD_ORDER, CommitUnanswered, fields, imports, jobs, replaced_fields, uid, workspaces
+from .capacity import RESERVE_BYTES, check_room, disk_is_full, ended_by_full_disk
+from .db import (
+    FIELD_ORDER,
+    CommitUnanswered,
+    add_job,
+    fields,
+    imports,
+    jobs,
+    replaced_fields,
+    uid,
+    workspaces,
+)
+from .regions import holds_other_workflow
+from .request_body import Checked
 
 # The most that one request carries of a file. A larger file is sent in several, one after the other: a connection that
 # breaks then costs little, and every way to the server lets it pass.
 PIECE_BYTES = 64 * 1024**2
-# Left free on the disk, for the database, which records what happened, and for the system.
-RESERVE_BYTES = 512 * 1024**2
 WRITTEN_AT_ONCE = 8 * 1024**2  # bytes: each writing waits for a thread, and on a busy computer longer than for the disk
 
 
@@ -162,7 +172,7 @@ class ImportView(BaseModel):
 
 def import_folder(store, wid: str, iid: str, *more: str):
     """Short, because Windows takes about 260 characters for a path and the files keep their own names below it."""
-    return store.safe_path("workspaces", wid, "imports", iid[:8], *more)
+    return store.files.work("workspaces", wid, "imports", iid[:8], *more)
 
 
 def import_file(store, record, number: int) -> Path:
@@ -268,15 +278,14 @@ def without_picture(found, out=frozenset()) -> list[dict[str, Any]]:
     return sorted(listed, key=lambda entry: REASONS.index(entry["why"]))
 
 
-def ask_for_reading(conn, wid: str, iid: str, again: bool = False) -> None:
+def ask_for_reading(conn, settings, wid: str, iid: str, again: bool = False) -> None:
     """Queue the reading of an import. While one runs it is only noted: that one goes on with what was asked meanwhile. ``again``:
     what failed before is tried once more, too. The researcher asks for that, and no step that is about other images."""
     conn.execute(update(imports).where(imports.c.id == iid).values(revised=imports.c.revised + 1))
     waiting = conn.execute(select(jobs.c.id, jobs.c.payload).where(
         jobs.c.revision_id == iid, jobs.c.kind == "import", jobs.c.state.in_(["queued", "running"])).order_by(jobs.c.created, jobs.c.id)).first()
     if waiting is None:
-        conn.execute(jobs.insert().values(id=uid(), workspace_id=wid, revision_id=iid, kind="import", state="queued", payload={"again": int(again)},
-                                          created=time.time(), attempts=0))
+        add_job(conn, settings, wid, iid, "import", {"again": int(again)})
     elif again:
         conn.execute(update(jobs).where(jobs.c.id == waiting.id).values(payload={**(waiting.payload or {}), "again": (waiting.payload or {}).get("again", 0) + 1}))
 
@@ -354,11 +363,11 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 for number in numbers]
 
     def require_room(needed: int) -> None:
-        if shutil.disk_usage(store.root).free - needed < RESERVE_BYTES:
+        if disk_is_full(store, RESERVE_BYTES + needed):
             raise HTTPException(413, "disk_full")
 
     @api.post("/v1/workspaces/{wid}/imports", status_code=202, response_model=ImportView)
-    def add_import(wid: str, body: ImportRequest, who: Owner):
+    def add_import(wid: str, body: Checked[ImportRequest], who: Owner):
         """Announce the files that were chosen. The same `client_import_id` with the same files gives the same import."""
         workspace(wid, who)
         if settings.demo:
@@ -392,7 +401,8 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 earlier = known(conn)
                 if earlier is not None:
                     return import_view(conn, earlier)
-                if any(info.get("kind") != "region-2d" for info in conn.execute(select(fields.c.image_info).where(fields.c.workspace_id == wid)).scalars()):
+                check_room(settings, conn.execute(select(workspaces.c.bytes).where(workspaces.c.id == wid)).mappings().one(), total)
+                if holds_other_workflow(conn, wid, region=True):
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(imports.insert().values(
                     id=iid, workspace_id=wid, client_import_id=body.client_import_id, fingerprint=fingerprint, created=time.time(), files=files, plan=plan,
@@ -429,7 +439,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         return file_views(record, [number for number in range(len(record["files"])) if number not in record["out"]])
 
     @api.post("/v1/workspaces/{wid}/imports/{iid}/files", status_code=202, response_model=list[ImportFileView])
-    def add_import_files(wid: str, iid: str, body: MoreFiles, who: Owner):
+    def add_import_files(wid: str, iid: str, body: Checked[MoreFiles], who: Owner):
         """Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes
         and time of change) keeps its number; one without a time of change is always another file. One that gave no picture is
         taken once more: it has its number, and 0 bytes of it have arrived. Answers the asked files in their order; start the reading
@@ -463,6 +473,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 now = one_import(conn, wid, iid, imports.c.listed, imports.c.progress)
                 if now["listed"] != record["listed"]:
                     continue
+                check_room(settings, conn.execute(select(workspaces.c.bytes).where(workspaces.c.id == wid)).mappings().one(), more)
                 if new or again:
                     progress = {**now["progress"], "files": now["progress"]["files"] + len(new), "bytes": now["progress"]["bytes"] + more}
                     conn.execute(update(imports).where(imports.c.id == iid).values(files=files, listed=now["listed"] + 1, receiving=True, progress=progress))
@@ -480,26 +491,23 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         """Take a file out of an import: one that is too large, or that nobody can read. The others stay as they are, and keep their
         numbers. A reading that has it open goes on with the others."""
         workspace(wid, who)
-        with store.read() as conn:
-            record = one_import(conn, wid, iid, imports.c.files, imports.c.choices, imports.c.seen)
-            images = conn.execute(select(fields.c.import_key, fields.c.made_of).where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).mappings().all()
-        if not 0 <= number < len(record["files"]) or number in record["choices"].get("out", []):
-            raise HTTPException(404, "import_file_not_found")
-        file = record["files"][number]
-        if is_used(file["place"], record["seen"], images):
-            raise HTTPException(409, "import_file_has_fields")
-        with store.transaction() as conn:
+        with store.transaction() as conn:  # an image may be made of the file at this moment
             touch(conn, wid)
-            now = one_import(conn, wid, iid, imports.c.choices, imports.c.progress, imports.c.listed)
+            now = one_import(conn, wid, iid, imports.c.files, imports.c.choices, imports.c.seen, imports.c.progress, imports.c.listed)
+            images = conn.execute(select(fields.c.import_key, fields.c.made_of).where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).mappings().all()
+            if not 0 <= number < len(now["files"]) or number in now["choices"].get("out", []):
+                raise HTTPException(404, "import_file_not_found")
+            file = now["files"][number]
+            if is_used(file["place"], now["seen"], images):
+                raise HTTPException(409, "import_file_has_fields")
             out = {*now["choices"].get("out", []), number}
-            if len(out) > len(now["choices"].get("out", [])):
-                progress = {**now["progress"], "files": now["progress"]["files"] - 1, "bytes": now["progress"]["bytes"] - file["bytes"]}
-                conn.execute(update(imports).where(imports.c.id == iid).values(
-                    choices={**now["choices"], "out": sorted(out)}, listed=now["listed"] + 1, progress={**progress, "read": min(progress.get("read", 0), progress["files"])}))
-                conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - file["bytes"]))
+            progress = {**now["progress"], "files": now["progress"]["files"] - 1, "bytes": now["progress"]["bytes"] - file["bytes"]}
+            conn.execute(update(imports).where(imports.c.id == iid).values(
+                choices={**now["choices"], "out": sorted(out)}, listed=now["listed"] + 1, progress={**progress, "read": min(progress.get("read", 0), progress["files"])}))
+            conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - file["bytes"]))
             result = import_view(conn, light(conn, wid, iid))
         lists.pop((wid, iid), None)
-        there = {"id": iid, "workspace_id": wid, "files": record["files"]}
+        there = {"id": iid, "workspace_id": wid, "files": now["files"]}
         for path in (arriving_file(store, there, number), import_file(store, there, number)):
             with contextlib.suppress(OSError):  # it is open now (Windows): it is not listed any more, and goes with the import
                 path.unlink(missing_ok=True)
@@ -557,7 +565,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                     kept, at = bytearray(), at + len(kept)
             await run_in_threadpool(write, kept, at)
         except OSError as problem:
-            if problem.errno in (errno.ENOSPC, errno.EDQUOT):
+            if ended_by_full_disk(store, problem):
                 raise HTTPException(413, "disk_full") from None
             raise
         return {"number": number, "received": max(here, at + len(kept)), "bytes": size}
@@ -571,13 +579,13 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             touch(conn, wid)
             light(conn, wid, iid)
             conn.execute(update(imports).where(imports.c.id == iid).values(receiving=False))
-            ask_for_reading(conn, wid, iid, again=True)
+            ask_for_reading(conn, settings, wid, iid, again=True)
             result = import_view(conn, light(conn, wid, iid))
         lists.pop((wid, iid), None)
         return result
 
     @api.put("/v1/workspaces/{wid}/imports/{iid}/arrangement", status_code=202, response_model=ImportView)
-    def change_arrangement(wid: str, iid: str, body: ImportArrangement, who: Owner):
+    def change_arrangement(wid: str, iid: str, body: Checked[ImportArrangement], who: Owner):
         """Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when
         the new ones are there, all in one step; results that were saved with them stay. A field that is wanted again is the same
         one, with all that was said of it. 409 `import_arrangement_changed` when the import has another `version` by now."""
@@ -611,11 +619,11 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             if (plan, wanted) != (record["plan"], choices):
                 wanted = {**wanted, **{name: now["choices"][name] for name in ("out", "fields") if name in now["choices"]}}
                 conn.execute(update(imports).where(imports.c.id == iid).values(plan=plan, choices=wanted, version=now["version"] + 1))
-                ask_for_reading(conn, wid, iid)
+                ask_for_reading(conn, settings, wid, iid)
             return import_view(conn, light(conn, wid, iid))
 
     @api.put("/v1/workspaces/{wid}/reading", status_code=202, response_model=list[ImportView])
-    def change_reading(wid: str, body: ReadingChange, who: Owner):
+    def change_reading(wid: str, body: Checked[ReadingChange], who: Owner):
         """Read fields in another way. New fields take the place of the old ones when all of them are read; until then, and in
         the results that were saved with them, the old ones stay. Answers the imports that are read again."""
         workspace(wid, who)
@@ -648,7 +656,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 if body.scope == "field" and choice is not None:
                     own[picture_key(now[0])] = choice
                 conn.execute(update(imports).where(imports.c.id == iid).values(choices={**choices, "fields": own}))
-                ask_for_reading(conn, wid, iid)
+                ask_for_reading(conn, settings, wid, iid)
             return [import_view(conn, light(conn, wid, iid)) for iid in asked]
 
     @api.delete("/v1/workspaces/{wid}/imports/{iid}")

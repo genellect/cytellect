@@ -1,4 +1,5 @@
 """Explicit current channel identities, separate from immutable upload/revision records."""
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Annotated, Literal
 
@@ -8,6 +9,7 @@ from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select
 
 from .db import fields, uid, workspace_channel_assignments
+from .request_body import Checked
 
 
 class ChannelAssignment(RegionModel):
@@ -25,7 +27,7 @@ class ChannelAssignment(RegionModel):
 
 class ChannelAssignmentGroup(RegionModel):
     id: Id
-    field_ids: list[Id] = Field(max_length=100)
+    field_ids: list[Id]
     channel_ids: list[Id] = Field(max_length=6)
     assignments: list[ChannelAssignment] = Field(max_length=6)
 
@@ -33,8 +35,8 @@ class ChannelAssignmentGroup(RegionModel):
 class ChannelAssignments(RegionModel):
     version: int = Field(ge=0)
     assignments: list[ChannelAssignment] = Field(max_length=6)
-    global_field_ids: list[Id] = Field(default_factory=list, max_length=100)
-    groups: list[ChannelAssignmentGroup] = Field(default_factory=list, max_length=100)
+    global_field_ids: list[Id] = Field(default_factory=list)
+    groups: list[ChannelAssignmentGroup] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique(self):
@@ -48,7 +50,7 @@ class ChannelAssignments(RegionModel):
 class ChannelAssignmentsWrite(RegionModel):
     version: int = Field(ge=0)
     assignments: list[ChannelAssignment] = Field(max_length=6)
-    field_ids: list[Id] | None = Field(default=None, max_length=100)
+    field_ids: list[Id] | None = None
 
     @model_validator(mode="after")
     def unique(self):
@@ -64,6 +66,15 @@ def assignments_at(conn, wid):
     return {"version": row["version"], "assignments": row["assignments"], "global_field_ids": row["global_field_ids"], "groups": row["groups"]} if row else {"version": 0, "assignments": [], "global_field_ids": [], "groups": []}
 
 
+def assignments_of(snapshot, field_ids):
+    """The snapshot as far as it is about these fields, whose assignments it gives as the whole one does. An analysis
+    keeps this part: a workspace has one analysis per field and region, and each would repeat every other field."""
+    own = set(field_ids)
+    groups = [{**group, "field_ids": [fid for fid in group["field_ids"] if fid in own]} for group in snapshot["groups"]]
+    return {**snapshot, "global_field_ids": [fid for fid in snapshot["global_field_ids"] if fid in own],
+            "groups": [group for group in groups if group["field_ids"]]}
+
+
 def effective_assignments(snapshot, field_id):
     for group in snapshot.get("groups", []):
         if field_id in group["field_ids"]:
@@ -71,6 +82,15 @@ def effective_assignments(snapshot, field_id):
     # Pre-migration saved revision snapshots retain their historical meanings.
     entries = snapshot["assignments"] if "global_field_ids" not in snapshot or field_id in snapshot["global_field_ids"] else []
     return {"version": snapshot["version"], "assignments": entries}
+
+
+def entries_of(snapshot) -> Callable[[str], list]:
+    """The entries that `effective_assignments` gives for a field, for asking about many: one group can name a thousand."""
+    own: dict[str, list] = dict.fromkeys(snapshot.get("global_field_ids", ()), snapshot["assignments"])
+    for group in reversed(snapshot.get("groups", [])):
+        own.update(dict.fromkeys(group["field_ids"], group["assignments"]))
+    others = [] if "global_field_ids" in snapshot else snapshot["assignments"]
+    return lambda field_id: own.get(field_id, others)
 
 
 def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignment_snapshot=None):
@@ -119,7 +139,7 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
             return assignments_at(conn, wid)
 
     @api.put("/v1/workspaces/{wid}/channel-assignments", response_model=ChannelAssignments)
-    def save_assignments(wid: str, body: ChannelAssignmentsWrite, who: Owner):
+    def save_assignments(wid: str, body: Checked[ChannelAssignmentsWrite], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             touch(conn, wid)

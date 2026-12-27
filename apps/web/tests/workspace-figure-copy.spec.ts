@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {deflateSync,crc32} from "node:zlib";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import {aiReadFixture} from "./ai-read-fixture";
@@ -18,6 +19,7 @@ const revision={id:"m1",state:"succeeded",created:1,config:{recipe,field_ids:["f
 /** One saved result, `files`; `redrawn` is what a figure-render of it lists. `widths` are the PNGs the API holds. */
 async function savedFigure(context:BrowserContext,page:Page,kind:"descriptive"|"region-comparison",files:string[],widths:Record<string,number>,redrawn:string[]=files){
   const read:string[]=[],draws:unknown[]=[],unexpected:string[]=[];
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route)||await noImports(route))return;
     const request=route.request(),url=new URL(request.url()),target=url.pathname,method=request.method();
@@ -39,7 +41,7 @@ async function savedFigure(context:BrowserContext,page:Page,kind:"descriptive"|"
     if(target.endsWith("/workspaces/w/jobs"))return json([{id:"saved",kind:"statistics",state:"succeeded",revision_id:"m1",created:1},...draws.map(()=>({id:"drawn",kind:"figure-render",state:"succeeded",revision_id:"m1",created:2}))]);
     if(target.endsWith("/jobs/saved/result"))return json({source_kind:"region-2d",analysis_kind:kind,revision_id:"m1",spec:{plot:{}},source_fields:[{field_id:"f1",region_set:{region_set_id:"nuclei"}}],warnings:[],plot_data:[],field_summary:[],figure:{source_files:files}});
     if(target.endsWith("/jobs/saved/figure-render")){draws.push(request.postDataJSON());return json({job_id:"drawn"},202);}
-    if(target.endsWith("/jobs/drawn/figure-render"))return json({source_job_id:"saved",figure:{source_files:redrawn}});
+    if(target.endsWith("/jobs/drawn/figure-render")||target.endsWith("/jobs/drawn/result"))return json({source_job_id:"saved",figure:{source_files:redrawn}});
     const file=target.match(/\/jobs\/(\w+)\/files\/([\w.-]+)$/);
     if(file?.[2].endsWith(".svg"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 89 60"><rect width="89" height="60" fill="#eee"/></svg>'});
     if(file?.[2].endsWith(".png")){read.push(`${file[1]}/${file[2]}`);const width=widths[file[2]];return width?route.fulfill({headers,contentType:"image/png",body:blankPng(width)}):json({detail:"artifact_unavailable"},404);}

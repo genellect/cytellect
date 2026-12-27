@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {noImports} from "./import-service";
 import {appAlerts} from "./app-alerts";
@@ -48,6 +49,7 @@ test("a new target cannot display the previous target mask while running or afte
     }
     return json({detail:"unused_fixture_route"},404);
   });
+  await lightReads(page);
   await page.goto("/workspace?id=mask-identity");
   const image = page.getByRole("group", {name:/視野 1.*c1/});
   await expect(image.locator('[data-region="7"]')).toHaveCount(1);

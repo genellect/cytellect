@@ -185,9 +185,9 @@ waiting, not detecting. The header counts the finished steps of each stage and n
 runs); a run of one stage is said in words: 「核を検出中 · 3/18 視野 · 5 秒」, 「核を再測定中 · 0/18 視野」. Fields are named
 here, in the list, in the panes and in 実験 by the part of the name that differs between them; the title keeps the whole
 name, as saved results and exports do. Nothing is estimated. While the run goes
-on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
-and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
-neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
+on (read every 0.5 s, only the steps that changed since the last read), each finished field shows its count, and the
+candidate outlines and values of the fields on screen at once (A2, [what the screen reads](#what-the-screen-reads)); a
+field's result is one request (`region-result`, A4), and neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
@@ -205,6 +205,24 @@ group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%�
 where that value lies. With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
+
+### What the screen reads
+
+An experiment can hold a thousand images (requirement I07), so the screen reads the images, outlines and values that are
+on it, and for all others their counts (2026-12-25, F6 of the [cloud migration plan](drafts/cloud-migration/units-images.md#f6-枚数色の数容量の上限を見直す)).
+Nothing about it shows, except that an image can appear a moment after its card.
+
+| What | Read |
+|---|---|
+| The fields, their design and their stains | Whole, when the workspace opens and after a change |
+| Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
+| The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
+| The image of a card in a list | A small one (`size=small`), when the card scrolls into view, four at a time |
+| A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |
+| A comparison | Its estimates, tests, counts and conditions (`GET /v1/jobs/{id}/result?observations=false`). The value of every nucleus is read when 図の元データ is opened, 1,000 rows at a time (`GET /v1/jobs/{id}/observations`) |
+| A figure of more than 10,000 marks | The saved SVG, whose small marks the screen shows as a picture (`figure-marks.ts`): as elements, the nuclei of a thousand fields are more than a browser holds. A click still opens the nucleus under it, and the files saved are the vector figures |
+
+The public demo replays recorded answers and keeps the requests it was recorded with (`recorded()` in `api-adapter.ts`).
 
 ### Which files are one field
 
@@ -269,11 +287,13 @@ nothing about what was stained, and a picture in transmitted light is called so,
 
 Research pixels go directly from browser to API. No Next.js server action, image
 optimization, analytics, service worker, persistent Query cache, or localStorage is used
-(the public demo stores only its guide dismissal and never handles research data).
+(the public demo stores only its guide dismissal and never handles research data; the
+measured public pages store only the choice to leave a browser out of the count).
 Blob URLs are revoked when preview/result components change or unmount. Logout clears
 in-memory queries. All API fetches use `credentials: include` and `cache: no-store`;
 mutation requests add `X-Cytellect-Request: 1`. The server validates Origin.
-Save outputs before the 24-hour activity-based retention expires.
+Save outputs before the workspace expires, where it does: 24 hours after the last explicit action, unless
+[manual retention](security.md#explicit-manual-workspace-retention) is chosen. That section also covers the web service.
 
 ## Browser verification
 
@@ -549,8 +569,9 @@ not advertise a download until a concrete release artifact is available.
 
 ## Web service build
 
-`build:cloud` exports the screens of the Web service only: the analysis screen, at `/` and `/workspace/`. The landing
-page, the demo, the planner, the download page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
+`build:cloud` exports the screens of the Web service only: the analyses at `/`, the analysis screen at `/workspace/`, and the
+sign-in and the account ([below](#entry-screens-of-the-web-service)). The landing page, the demo, the planner, the download
+page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
 on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
 update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
@@ -615,3 +636,55 @@ reasons in this table stop it before it touches anything.
 
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
 version is placed then loads the next screen whole, and needs files of its own version only for what it shows.
+
+### Entry screens of the Web service
+
+`components/workspace/entry/` holds what someone sees before an analysis is open:
+
+| Screen | Address | Shows |
+|---|---|---|
+| Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes ([sources](oss.md#website-components-and-media)) |
+| No laboratory | the same, with `#unknown=<address>` | That the account is not registered. Nobody is created and nobody is told |
+| Start | `/` while there is no analysis, and `/workspace/` | The whole page takes a folder or images and hands them to the analysis screen |
+| Analyses | `/` | A card for each, the newest first, with its figure or, before there is one, its first image. A figure more than twice as wide as high takes two columns. A card that could not be read stays blank and is read again |
+| Account | `/account/?next=<path>` | Address, laboratory, role, what goes to the AI, sign-out |
+
+The screens know one thing about how people sign in: `signInAddress(next)` in `lib/web-account.ts`, the address that the button
+opens. The service returns to `next`, if that is `/workspace/` or `/account/` with its query or `/login/?done`, and otherwise to `/`. Whoever does
+not get in returns to `/login/` with the reason behind a `#`, which reaches no server and no log and which the screen takes out
+of the address at once. The service's side of it comes with unit W29 of the
+[plan](drafts/cloud-migration/plan.md).
+
+A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it
+was opened for:
+
+- A sign-in or sign-out in one tab reaches the others, and a tab that comes into view asks who is signed in. When it is somebody
+  else, what the tab shows is dropped before the new person's screen opens. After 「戻る」, too, a page comes back empty first.
+- Each request names the tab's person and laboratory in `X-Cytellect-Account`. The entry answers 409 `account_changed` when the
+  session is another one's, and asks the API nothing.
+- What the browser kept of the work, such as the names of chosen images, is deleted at a sign-out and before somebody else's
+  screen opens. Whether previews go to the AI is each person's own choice and stays.
+
+When a session ends during the work, the screen stays as it is, with chosen images and unsaved outlines, below one line with the
+button 「ログイン」. The sign-in opens in a tab of its own and ends at `/login/?done`, which closes the tab, or says so where the
+browser does not allow it. Once the same person is in again, the line goes and the work continues.
+
+While images wait to be taken, the screen says how many it has (「受け取り」). An analysis whose run is still under way is open as
+soon as that is known: images are chosen and the run is stopped meanwhile. This holds for the other builds too. What did not come
+while the session was over is read after the sign-in.
+
+Images may be dropped on every screen but the sign-in and the account, also while it still waits for an answer or for the
+analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes them. Dropped on the analyses, they begin a new
+one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.
+
+To work on these screens with everything behind them:
+
+```sh
+pnpm --filter @cytellect/web build:cloud
+uv run python scripts/cloud_stack.py      # http://localhost:8970; sign in at http://localhost:8972, which stands in for Google
+pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
+```
+
+`cloud_stack.py` joins the screens, the entry, the relay and the API, with two invented laboratories. It needs no account and no
+network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's `Secure`
+cookie without HTTPS.

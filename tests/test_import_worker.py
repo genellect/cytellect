@@ -5,6 +5,7 @@ import json
 import threading
 import time
 import zipfile
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -335,6 +336,63 @@ def test_a_file_that_ends_or_holds_the_reader_costs_only_itself(bench, monkeypat
     assert set(bench.fields()) == set(names) and ids < {row["id"] for row in bench.fields().values()} and not view["without_picture"]
 
 
+@pytest.mark.parametrize("trouble", ["memory", "ended", "fault"])
+def test_files_that_cannot_be_put_together_cost_only_their_set(bench, monkeypatch, trouble):
+    """Each of them is named, the others are read, and it is tried again when the import is started again."""
+    happens = {"memory": "raise MemoryError", "ended": "os._exit(3)", "fault": "raise ValueError('a fault')"}[trouble]
+    monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", f"""
+import os
+from cytellect_analysis import importing
+whole = importing.with_gaps
+def gaps(numbers):
+    if 77 in numbers:
+        {happens}
+    return whole(numbers)
+importing.with_gaps = gaps
+importing.main()
+"""))
+    files = [("s_1.tif", tiff(16, 16)[0]), ("s_77.tif", tiff(16, 16)[0]), ("a.tif", tiff(16, 16)[0]), ("r_1.tif", tiff(16, 16)[0]), ("r_2.tif", tiff(16, 16)[0])]
+    plan = {"fields": [{"name": name, "files": [{"path": f"{name}_{z}.tif", "z": z} for z in heights]} for name, heights in (("s", (1, 77)), ("r", (1, 2)))]}
+    view = bench.read(bench.choose(files, plan=plan)["id"])
+    assert view["state"] == "done" and view["problem"] is None and {one["name"] for one in view["fields"]} == {"a", "r"}
+    assert {one["why"] for one in view["without_picture"]} == {"memory" if trouble == "memory" else "failed"}
+    assert sorted(name for one in view["without_picture"] for name in one["files"]) == ["s_1.tif", "s_77.tif"]
+    ids = {row["id"] for row in bench.fields().values()}
+    monkeypatch.setattr(worker.Reader, "PROGRAM", ("-m", "cytellect_analysis.importing"))
+    bench.start(view["id"])
+    view = bench.read(view["id"])
+    assert set(bench.fields()) == {"a", "r", "s"} and ids < {row["id"] for row in bench.fields().values()} and not view["without_picture"]
+
+
+def test_a_process_that_cannot_start_is_tried_again_ever_more_seldom_and_an_import_at_once(bench, monkeypatch):
+    begun, whole = [], worker.Reader.__init__
+
+    def begin(self, settings):
+        begun.append(time.monotonic())
+        whole(self, settings)
+
+    monkeypatch.setattr(worker.Reader, "__init__", begin)
+    monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", "raise SystemExit(1)"))
+    stopped = threading.Event()
+    thread = threading.Thread(target=worker.import_loop, args=(bench.store, bench.client.app.state.settings, stopped, 0.05))
+    thread.start()
+    try:
+        time.sleep(4.5)
+        assert 2 <= len(begun) <= 3  # after 0, 1 and 3 seconds, the next one after 7
+        monkeypatch.setattr(worker.Reader, "PROGRAM", ("-m", "cytellect_analysis.importing"))
+        asked = time.monotonic()
+        view = bench.choose([("a.tif", tiff(16, 16)[0])])
+        deadline = asked + 60
+        while bench.view(view["id"])["state"] not in ("done", "failed") and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert bench.view(view["id"])["state"] == "done" and set(bench.fields()) == {"a"}
+        assert next(at for at in begun if at >= asked) - asked < 1.5
+    finally:
+        stopped.set()
+        thread.join(20)
+    assert not thread.is_alive()
+
+
 def slow_reader(monkeypatch):
     """A file that never ends, in the real process, with seconds for the minutes. How often one had to be ended, and why."""
     monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", READER))
@@ -475,10 +533,9 @@ def test_what_a_library_writes_is_no_word_of_the_reading(bench, monkeypatch):
 
 def test_the_disk_is_the_only_end_and_what_was_read_stays(bench, monkeypatch):
     view = bench.choose([("a.tif", tiff(16, 16)[0])])
-    free = worker.shutil.disk_usage(bench.store.root)
     with monkeypatch.context() as short:
         short.setattr(worker, "RESERVE_BYTES", 5000)
-        short.setattr(worker.shutil, "disk_usage", lambda _path: free._replace(free=1000))
+        short.setattr(worker.shutil, "disk_usage", lambda _path: SimpleNamespace(total=9000, used=8000, free=1000))
         view = bench.read(view["id"])
     assert (view["state"], view["problem"]) == ("failed", {
         "code": "disk_full", "reason": "ディスクの空きが足りない", "next": "空きを作って、もう一度読む。読めた画像は、そのまま使える。"})

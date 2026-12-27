@@ -39,7 +39,7 @@ from test_region_cohorts import finish_analysis
 from test_workspace_runs import complete, setup
 
 SEED = Path(__file__).resolve().parents[1] / "apps/web/public/showcase/seed.zip"
-UNREADABLE = {"version": 1, "measured": [], "masks": {}, "failures": {}, "unreadable": True}
+UNREADABLE = {"version": 2, "measured": [], "masks": {}, "failures": {}, "fields": {}, "unreadable": True}
 
 
 def report_of(store, revision):
@@ -75,13 +75,16 @@ def count_reads(monkeypatch, *failures):
 
 
 def test_an_outcome_repeats_what_was_measured_the_outlines_and_the_first_reasons():
-    report = {"field_tables": {"b": {"rows": [1]}, "a": {"rows": []}},
+    report = {"field_tables": {"b": {"rows": [{"region_id": 1, "channel_id": "actin"}]}, "a": {"rows": []}},
               "field_masks": {"b": {"mask_sha256": "1", "file": {"bytes": 1}}, "a": {}, "failed": {"mask_sha256": "2"}},
               "field_failures": [{"field_id": "failed", "reason": "first"}, {"field_id": "failed", "reason": "second"}],
               "exclusions": [{"field_id": "a", "region_id": None, "reason": "out of focus"}]}
     assert analysis_outcome(report) == {
-        "version": 1, "measured": ["b", "a"], "masks": report["field_masks"], "failures": {"failed": "first"}}
-    assert analysis_outcome({}) == {"version": 1, "measured": [], "masks": {}, "failures": {}}
+        "version": 2, "measured": ["b", "a"], "masks": report["field_masks"], "failures": {"failed": "first"},
+        # Without its rows: the counts the screen shows (tests/test_many_fields.py has the saturated and the excluded).
+        "fields": {"b": {"regions": 1, "channels": ["actin"], "saturated": [], "provenance": []},
+                   "a": {"regions": 0, "channels": [], "saturated": [], "provenance": []}}}
+    assert analysis_outcome({}) == {"version": 2, "measured": [], "masks": {}, "failures": {}, "fields": {}}
 
 
 def queued(store, kind="analysis"):
@@ -205,6 +208,37 @@ def test_results_of_an_earlier_version_are_read_once_and_the_run_goes_on(tmp_pat
     third = client.post(path, headers=HEADERS, json={**body, "request_id": "third"}).json()
     assert advance_workspace_runs(store, settings) and not advance_workspace_runs(store, settings)
     assert client.get(f"{path}/{third['id']}").json()["state"] == "succeeded" and len(reads) == 1
+
+
+@pytest.mark.parametrize("saved", ["without counts", "without an outcome"])
+def test_the_counts_the_screen_asks_for_are_read_once_from_a_result_of_an_earlier_version(tmp_path, monkeypatch, saved):
+    """It asks after each change. What is read is not saved, and one that cannot be read is asked for again."""
+    client, app, settings, wid, fid, path, body = setup(tmp_path)
+    store = app.state.store
+    run = client.post(path, headers=HEADERS, json=body).json()
+    complete(app, settings)
+    client.post(f"{path}/{run['id']}/accept", headers=HEADERS).raise_for_status()
+
+    def listed():
+        return client.get(f"/v1/workspaces/{wid}/adopted-results").json()
+
+    expected = listed()
+    assert [(value["field_id"], value["failure"]) for value in expected] == [(fid, None)]
+    outcome = store.one(revisions, workspace_id=wid)["outcome"]
+    earlier = None if saved == "without an outcome" else {**{key: outcome[key] for key in outcome if key != "fields"}, "version": 1}
+    with store.transaction() as conn:
+        conn.execute(update(revisions).values(outcome=earlier))
+    monkeypatch.setattr(outcomes, "_counted", {})
+    monkeypatch.setattr(outcomes.time, "sleep", lambda seconds: None)
+    reads = count_reads(monkeypatch, *[OSError("held by another program")] * 3)
+    assert listed()[0]["failure"] == "region_field_analysis_failed" and len(reads) == 3
+    assert listed() == expected and len(reads) == 4
+    assert listed() == expected and len(reads) == 4
+    assert store.one(revisions, workspace_id=wid)["outcome"] == earlier
+    monkeypatch.setattr(outcomes, "COUNTED_KEPT", 1)
+    outcomes._counted.clear()
+    outcomes._counted["another"] = {}
+    assert listed() == expected and list(outcomes._counted) == [expected[0]["revision_id"]]
 
 
 def run_step_finished(tmp_path):

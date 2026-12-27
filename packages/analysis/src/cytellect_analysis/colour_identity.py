@@ -3,7 +3,9 @@
 Every later step joins the images of a workspace by ``channel_id``: the role of the nuclear stain, the measures, the comparison,
 the statistics. A mistake here would be silent. So an id follows what the files say about a colour (its name, its dye, its
 wavelengths, or the part of the file's name that says it), in whatever order they hold their colours. A colour is called only
-what is recorded for it, and two recorded names that differ never share an id. Recorded wavelengths decide before the order. Only
+what is recorded for it, and two recorded names that differ never share an id. A colour that only has the shade in which it is shown
+("Green") goes with the one that is shown in the same shade, and the reading says so; those of a picture on a bright ground go only
+with others of such pictures. Recorded wavelengths decide before the order. Only
 between colours that no file names does the order decide, in fields of as many colours, and the reading of the field says so. One
 colour alone has no order: without a record it goes with the others that have none.
 """
@@ -16,8 +18,8 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Literal
 
-Matched = Literal["new", "name", "wavelength", "number", "position"]
-Relation = Literal["name", "wavelength", "number", "different", "unknown"]
+Matched = Literal["new", "name", "shade", "wavelength", "number", "position"]
+Relation = Literal["name", "shade", "wavelength", "number", "different", "unknown"]
 
 # Dyes and proteins as microscopes and researchers write them, and the one word for each.
 STAINS: tuple[tuple[str, str], ...] = (
@@ -93,6 +95,7 @@ class Colour:
     emission_nm: float | None = None
     transmitted: bool = False
     among_names: bool = False  # whether another colour of the file has a name (together)
+    bright: bool = False  # a part of a picture on a bright ground (DAB, H&E, a photograph): its red is no light of a dye
 
     def _named(self, text: str | None) -> tuple[frozenset[str], str]:
         words = words_of(text)
@@ -154,6 +157,8 @@ def _seen_as(one: Colour, other: Colour) -> bool:
 
 def related(one: Colour, other: Colour) -> Relation:
     """Whether two colours are the same, and by what that is known."""
+    if one.bright != other.bright:
+        return "different"
     if one.transmitted and other.transmitted:
         return "name"
     if one.stain and other.stain:
@@ -165,7 +170,7 @@ def related(one: Colour, other: Colour) -> Relation:
     if _seen_as(one, other) or _seen_as(other, one):
         return "different"
     if one.shade and other.shade:
-        return "name" if one.shade == other.shade else "different"
+        return "shade" if one.shade == other.shade else "different"
     if one.count and other.count:
         if one.count == other.count:
             return "number"
@@ -194,12 +199,14 @@ class KnownColours:
 
     def add_field(self, image_info: Mapping[str, Any]) -> None:
         """A field as it is saved, whichever way it came in."""
-        read = {one["channel_id"]: one for one in (image_info.get("reading") or {}).get("colours", [])}
+        reading = image_info.get("reading") or {}
+        read, bright = {one["channel_id"]: one for one in reading.get("colours", [])}, bool(reading.get("bright_ground"))
         pairs = []
         for channel in image_info.get("channels", []):
             name = channel["channel_id"]
             if more := read.get(name):
-                pairs.append((name, Colour(more.get("name"), more.get("dye"), more.get("excitation_nm"), more.get("emission_nm"), bool(more.get("transmitted")))))
+                pairs.append((name, Colour(more.get("name"), more.get("dye"), more.get("excitation_nm"), more.get("emission_nm"), bool(more.get("transmitted")),
+                                           bright=bright)))
             else:
                 pairs.append((name, Colour(channel.get("label") if channel.get("label") != name else None, channel.get("stain"))))
         if pairs:
@@ -208,9 +215,9 @@ class KnownColours:
     def relation(self, colour: Colour, name: str) -> Relation:
         """What a colour is to all that is known of an id."""
         found = {related(colour, other) for other in self.said[name]}
-        if "different" in found and "name" not in found:
+        if "different" in found and found.isdisjoint(("name", "shade")):
             return "different"
-        order: tuple[Relation, ...] = ("name", "wavelength", "number")
+        order: tuple[Relation, ...] = ("name", "shade", "wavelength", "number")
         return next((one for one in order if one in found), "unknown")
 
     def _nearness(self, colour: Colour, name: str) -> tuple[int, int]:
@@ -231,7 +238,7 @@ class KnownColours:
             used.add(name)
 
         relations = {(index, name): self.relation(colour, name) for index, colour in enumerate(colours) for name in self.said}
-        levels: tuple[Matched, ...] = ("name", "wavelength", "number")
+        levels: tuple[Matched, ...] = ("name", "shade", "wavelength", "number")
         for level in levels:
             pairs = [(*self._nearness(colours[index], name), index, place, name) for place, name in enumerate(self.said)
                      for index in range(len(colours)) if relations[index, name] == level]

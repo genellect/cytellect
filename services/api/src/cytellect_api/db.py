@@ -7,10 +7,12 @@ import secrets
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
+from itertools import batched
 from pathlib import Path, PurePath, PureWindowsPath
 from types import MappingProxyType
+from weakref import WeakSet
 
 from sqlalchemy import (
     JSON,
@@ -24,6 +26,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
+    and_,
     create_engine,
     event,
     false,
@@ -146,6 +149,9 @@ fields = Table(
     Column("import_form", String),
     Column("import_path", String),
     Column("made_of", JSON),
+    # Of the Web service, empty on a PC: which object is which file of the image, by the name that the file has on a PC:
+    # {name: {"key", "codec", "sha256", "bytes", "stored_bytes"}} (cloud/files.py). In the other tables alike.
+    Column("storage", JSON(none_as_null=True)),
     Index("uq_fields_workspace_client_upload_id", "workspace_id", "client_upload_id", unique=True),
 )
 # Fields that others took the place of when their files were read in another way. In a table of their own, so that no list
@@ -154,12 +160,10 @@ fields = Table(
 replaced_fields = Table(
     "replaced_fields",
     meta,
-    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns if column.name != "storage"),
+    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns),
     Column("replaced_by", String),
     Column("replaced_at", Float),
     Column("said", JSON),
-    # Of the Web service: which objects are its files.
-    Column("storage", JSON(none_as_null=True)),
     Index("ix_replaced_fields_workspace_id", "workspace_id"),
 )
 # The files that a researcher chose together, and what was read from them. A job of kind "import" does the reading; its
@@ -220,6 +224,24 @@ jobs = Table(
     Column("attempts", Integer, default=0, nullable=False),
     Column("error", String),
     Column("result_dir", String),
+    # Of the Web service, empty on a PC (cloud/job_queue.py). Written when the job is made: whose it is, the containers it is for (`cpu`,
+    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), and its
+    # place in a workspace run.
+    Column("lab_id", String),
+    Column("pool", String),
+    Column("stage", String),
+    Column("images", Integer),
+    Column("run_created", Float),
+    Column("run_field", Integer),
+    Column("run_step", Integer),
+    # Written meanwhile: how often it was handed over since a container last started, when it last was, when its container started, the
+    # provider's number of the call, the version that ran, and why the job waits for more than its turn.
+    Column("dispatches", Integer),
+    Column("handed", Float),
+    Column("started", Float),
+    Column("call_id", String),
+    Column("version", String),
+    Column("waiting", String),
     Index("ix_jobs_state_created", "state", "created"),
 )
 attempts = Table(
@@ -229,6 +251,9 @@ attempts = Table(
     Column("workspace_id", String, nullable=False, index=True),
     Column("job_id", String, nullable=False),
     Column("created", Float, nullable=False),
+    # Of the Web service, empty on a PC: the files of its result, as `fields.storage`, and the container that made them.
+    Column("outputs", JSON(none_as_null=True)),
+    Column("worker", JSON(none_as_null=True)),
 )
 tables = Table(
     "numerical_tables",
@@ -238,6 +263,7 @@ tables = Table(
     Column("metadata", JSON, nullable=False),
     Column("row_count", Integer, nullable=False),
     Column("created", Float, nullable=False),
+    Column("storage", JSON(none_as_null=True)),
 )
 proposal_drafts = Table(
     "proposal_drafts", meta,
@@ -283,6 +309,31 @@ result_discussions = Table(
     Column("discussion", JSON),
     Index("uq_result_discussion_workspace_key", "workspace_id", "cache_key", unique=True),
 )
+# Of the Web service: what its containers cost, one row for each attempt of a stage.
+usage_ledger = Table(
+    "usage_ledger", meta,
+    Column("id", String, primary_key=True),
+    Column("month", String, nullable=False, index=True),
+    Column("lab_id", String),
+    Column("workspace_id", String),
+    Column("job_id", String),
+    Column("pool", String, nullable=False),
+    Column("state", String, nullable=False),
+    Column("seconds", Float),
+    Column("reserved_usd", Float),
+    Column("usd", Float),
+    Column("created", Float, nullable=False),
+    Column("settled", Float),
+)
+# Of the Web service: what it does otherwise than usual, such as taking no new analysis, and when something was last done.
+service_flags = Table(
+    "service_flags", meta,
+    Column("key", String, primary_key=True),
+    Column("value", JSON, nullable=False),
+    Column("reason", String),
+    Column("updated", Float, nullable=False),
+    Column("updated_by", String),
+)
 events = Table(
     "events",
     meta,
@@ -311,6 +362,15 @@ def row_order(table):
     if table is fields:
         return FIELD_ORDER
     return (table.c.created, table.c.id) if "created" in table.c else tuple(table.primary_key)
+
+
+# The most ids one statement names (SQLite takes 32,766 values in one statement, older builds 999).
+IDS_AT_ONCE = 500
+
+
+def in_pieces(names: Iterable[str]) -> Iterator[list[str]]:
+    """Names for one statement after the other."""
+    yield from map(list, batched(names, IDS_AT_ONCE))
 
 
 def next_position(conn, wid) -> int:
@@ -401,6 +461,30 @@ _OPEN: ContextVar[Mapping[int, Connection]] = ContextVar("cytellect_open_connect
 _WRITING: ContextVar[frozenset[int]] = ContextVar("cytellect_writing_stores", default=frozenset())
 
 
+class _SqliteConnection(sqlite3.Connection):
+    """Can end what is still being read. SQLite shows a connection the database as it was for as long as one of its reads is
+    not finished, also after a rollback. A loop over a result that is left early (`return`, `break`, `any()`, an error)
+    leaves such a read behind until Python happens to clean it up."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cursors: WeakSet[sqlite3.Cursor] = WeakSet()
+
+    def cursor(self, *args, **kwargs):
+        cursor = super().cursor(*args, **kwargs)
+        self._cursors.add(cursor)
+        return cursor
+
+    def execute(self, *args):
+        # sqlite3's own takes a cursor that nobody else gets to see.
+        return self.cursor().execute(*args)
+
+    def end_reads(self):
+        for cursor in list(self._cursors):
+            cursor.close()
+        self._cursors.clear()
+
+
 @contextlib.contextmanager
 def _opened(store: "Store", conn: Connection, *, writing: bool) -> Iterator[None]:
     """Registers the open connection of `store` for the block."""
@@ -420,15 +504,46 @@ def _opened(store: "Store", conn: Connection, *, writing: bool) -> Iterator[None
 
 DIRECT_JOBS_WAITING = 10
 """Queued and running jobs a direct request is refused behind (`queue_full`)."""
+# Makes the originals of a workspace smaller in the Web service, which starts it on its own: nobody waits for it or behind it.
+ORIGINALS_COMPRESS = "originals-compress"
 
 
-def direct_jobs_waiting(conn):
+def direct_jobs_waiting(conn, workspace_id=None):
     """The queued and running jobs a direct request waits behind. A step of a workspace run is not counted: the run
-    bounds its queued steps on its own (`workspace_runs.RUN_STEPS_PER_WORKSPACE`, `RUN_STEPS_IN_ALL`), and the claim
-    keeps a slot for direct requests, so a run never refuses a correction, a statistic or a figure (#317 A1). Nor does an
-    import."""
-    live = conn.execute(select(jobs.c.payload).where(jobs.c.state.in_(["queued", "running"]), jobs.c.kind != "import")).all()
-    return sum(1 for (payload,) in live if run_step(payload) is None)
+    bounds its queued steps on its own (`workspace_runs.run_step_limits`), and the claim keeps a slot for direct requests, so
+    a run never refuses a correction, a statistic or a figure (#317 A1). Where the workspace is that of a laboratory (in the
+    Web service), only the jobs of this laboratory count: the work of one refuses nothing to another. An import is not
+    counted either: it is read beside the analyses."""
+    live = and_(jobs.c.state.in_(["queued", "running"]), jobs.c.kind != "import")
+    lab = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar()
+    if lab is not None:
+        return conn.execute(select(func.count()).where(
+            live, jobs.c.lab_id == lab, jobs.c.run_created.is_(None), jobs.c.kind != ORIGINALS_COMPRESS)).scalar_one()
+    return sum(1 for (payload,) in conn.execute(select(jobs.c.payload).where(live)).all() if run_step(payload) is None)
+
+
+def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None):
+    """Makes a job: nothing else does. An analysis comes with the `config` of its revision. The Web service finds out here, once, what
+    its queue has to know of the job."""
+    job = {"id": uid(), "workspace_id": workspace_id, "revision_id": revision_id, "kind": kind, "state": "queued", "payload": payload,
+           "created": time.time(), "attempts": 0}
+    if settings.runtime == "cloud":
+        from .cloud.job_queue import facts
+
+        job |= facts(conn, workspace_id, kind, payload, config)
+    conn.execute(jobs.insert().values(**job))
+    return job["id"]
+
+
+def rows_by_id(conn, table, ids, *columns) -> dict[str, dict]:
+    """The rows of `table` with these ids, by id and in the order of `ids`: all columns, or only the ones given (and the
+    id)."""
+    wanted, found = list(dict.fromkeys(ids)), {}
+    chosen = select(table) if not columns else select(table.c.id, *columns)
+    for some in in_pieces(wanted):
+        for row in conn.execute(chosen.where(table.c.id.in_(some))).mappings():
+            found[row["id"]] = dict(row)
+    return {key: found[key] for key in wanted if key in found}
 
 
 def migrations():
@@ -474,10 +589,12 @@ class Store:
             self._begin_write, self._begin_read, self._now = postgres.BEGIN_WRITE, postgres.BEGIN_READ, postgres.NOW
             self._busy: Callable[[], contextlib.AbstractContextManager[None]] = postgres.busy
             self._commit: Callable[[], contextlib.AbstractContextManager[None]] = postgres.commit
+            self._other_policy: Callable[[], Exception] = postgres.other_policy
             self._policy_recorded = True
             return
         self._begin_write, self._begin_read, self._now = "BEGIN IMMEDIATE", "BEGIN", ""
         self._busy = self._commit = contextlib.nullcontext
+        self._other_policy = lambda: ValueError("workspace_retention_manual_to_ttl_forbidden")
         # A permanent, empty marker prevents a later TTL launch from deleting
         # workspaces with dormant historical deadlines. Never auto-remove it.
         marker = self.root / ".manual-workspace-retention"
@@ -502,8 +619,18 @@ class Store:
         self.assert_retention_mode()
         self.engine = create_engine(
             "sqlite:///" + (self.root / "cytellect.sqlite").as_posix(),
-            connect_args={"check_same_thread": False, "timeout": 30},
+            connect_args={"check_same_thread": False, "timeout": 30, "factory": _SqliteConnection},
         )
+
+        @event.listens_for(self.engine, "checkin")
+        def end_reads(dbapi, record):
+            # Whoever takes the connection next has to see what was saved meanwhile. None: it was given up.
+            if dbapi is not None:
+                try:
+                    dbapi.end_reads()
+                except (sqlite3.Error, RuntimeError):
+                    # Somebody still reads there: nobody else gets this connection, and the pool opens another.
+                    record.invalidate()
 
         @event.listens_for(self.engine, "connect")
         def pragma(dbapi, _):
@@ -593,9 +720,11 @@ class Store:
                 self.on_lock_wait(time.perf_counter() - asked)
             with _opened(self, conn, writing=True):
                 self.assert_retention_mode()
-                if self.workspace_retention_mode == "ttl" and getattr(self, "_policy_recorded", False) and conn.execute(
-                        select(retention_policy.c.mode).where(retention_policy.c.id == 1)).scalar() == "manual":
-                    raise ValueError("workspace_retention_manual_to_ttl_forbidden")
+                # With SQLite a `manual` process need not ask: its start has recorded `manual`, or found it there.
+                if getattr(self, "_policy_recorded", False) and (self._postgres or self.workspace_retention_mode == "ttl"):
+                    recorded = conn.execute(select(retention_policy.c.mode).where(retention_policy.c.id == 1)).scalar()
+                    if recorded not in (None, self.workspace_retention_mode):
+                        raise self._other_policy()
                 try:
                     yield conn
                     with self._commit():
@@ -831,50 +960,55 @@ class Store:
     def finish(self, job, result_dir=None, error=None, outcome=None):
         """Publish one attempt, once and only while its lease is live. `outcome` (outcomes.attempt_outcome) is kept with
         the revision of an analysis, together with its success and never without it."""
-        state = "failed" if error else "succeeded"
         with self.transaction() as c:
-            workspace = (
-                c.execute(select(workspaces).where(workspaces.c.id == job["workspace_id"])).mappings().first()
-            )
-            if not self.workspace_is_live(workspace):
-                return False
-            # Adoption and successful publication share this SQLite write lock.
-            # An already completed artifact stays immutable; only the running
-            # attempt is rejected when another tab changed its selected inputs.
-            if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
-                from .workspace_selection import same_selection, selection_at
+            return self.finish_in(c, job, result_dir, error, outcome)
 
-                source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
-                adoption = source["config"].get("workspace_selection") if source else None
-                if adoption and not same_selection(selection_at(c, job["workspace_id"]), adoption):
-                    state, error, result_dir = "failed", "workspace_selection_changed", None
-            result = c.execute(
-                update(jobs)
-                .where(
-                    jobs.c.id == job["id"],
-                    jobs.c.lease == job["lease"],
-                    jobs.c.state == "running",
-                    jobs.c.lease_until > self.now(c),
-                )
-                .values(state=state, result_dir=result_dir, error=error)
+    def finish_in(self, c, job, result_dir=None, error=None, outcome=None, now=None):
+        """finish() in a write transaction that is open, for a caller that writes more in it. `now` is the time its lease is
+        compared with, where the caller has read it."""
+        state = "failed" if error else "succeeded"
+        workspace = (
+            c.execute(select(workspaces).where(workspaces.c.id == job["workspace_id"])).mappings().first()
+        )
+        if not self.workspace_is_live(workspace):
+            return False
+        # Adoption and successful publication share this SQLite write lock.
+        # An already completed artifact stays immutable; only the running
+        # attempt is rejected when another tab changed its selected inputs.
+        if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
+            from .workspace_selection import same_selection, selection_at
+
+            source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
+            adoption = source["config"].get("workspace_selection") if source else None
+            if adoption and not same_selection(selection_at(c, job["workspace_id"]), adoption):
+                state, error, result_dir = "failed", "workspace_selection_changed", None
+        result = c.execute(
+            update(jobs)
+            .where(
+                jobs.c.id == job["id"],
+                jobs.c.lease == job["lease"],
+                jobs.c.state == "running",
+                jobs.c.lease_until > (self.now(c) if now is None else now),
             )
-            if result.rowcount != 1:
-                return False
-            if job["kind"] == "analysis":
-                c.execute(
-                    update(revisions)
-                    .where(revisions.c.id == job["revision_id"])
-                    .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
-                )
+            .values(state=state, result_dir=result_dir, error=error)
+        )
+        if result.rowcount != 1:
+            return False
+        if job["kind"] == "analysis":
             c.execute(
-                events.insert().values(
-                    id=uid(),
-                    kind="job_finished",
-                    created=time.time(),
-                    data={"kind": job["kind"], "state": state, "attempt": job["attempts"]},
-                )
+                update(revisions)
+                .where(revisions.c.id == job["revision_id"])
+                .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
             )
-            return True
+        c.execute(
+            events.insert().values(
+                id=uid(),
+                kind="job_finished",
+                created=time.time(),
+                data={"kind": job["kind"], "state": state, "attempt": job["attempts"]},
+            )
+        )
+        return True
 
     def safe_path(self, *parts):
         target = self.root.joinpath(*parts).resolve()

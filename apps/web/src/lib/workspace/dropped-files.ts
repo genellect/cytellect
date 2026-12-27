@@ -10,6 +10,9 @@ export interface DropSource {
   files: ArrayLike<File>;
 }
 
+/** Said of a drop that gave nothing to add. */
+export const FOLDER_UNREADABLE = "フォルダーを読み込めません。もう一度入れてください。", NO_IMAGES = "画像が見つかりません。";
+
 const relativePaths = new WeakMap<File, string>();
 /** The path of a file to add: inside a dropped or chosen folder, else its name. */
 export const intakePath = (file: File) => relativePaths.get(file) ?? (file.webkitRelativePath || file.name);

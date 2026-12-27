@@ -10,6 +10,7 @@ from cytellect_analysis.images import sha256
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from fastapi import Depends, HTTPException
 
+from .request_body import Checked
 from .results import result_file
 from .storage import read_json
 
@@ -44,7 +45,7 @@ def register_channel_gate_routes(api, store, owner, workspace, revision):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/workspaces/{wid}/channel-gate", response_model=ChannelGateResult)
-    def classify(wid: str, body: ChannelGateRequest, who: Owner):
+    def classify(wid: str, body: Checked[ChannelGateRequest], who: Owner):
         workspace(wid, who)
         snapshot, sources, observations, failed, exclusions = {}, {}, [], [], set()
         target_exclusions, loaded = [], {}

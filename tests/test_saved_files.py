@@ -20,6 +20,7 @@ from cytellect_api.files import LocalFiles
 from cytellect_api.storage import read_json
 from cytellect_showcase._executor import run_job
 from cytellect_worker.main import run_export
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_public_bbbc039 import benchmark
@@ -135,7 +136,7 @@ def test_every_file_an_export_copies_is_named(tmp_path, saved):
     space.store.files = Fetched(space.store, tmp_path / "fetched")
     _, export = space.run(f"revisions/{rid}/export?include_raw=true")
     assert list((tmp_path / "fetched").rglob("figure-001.svg"))
-    bundle = space.store.root / export["result_dir"] / "bundle"
+    bundle = unpacked(space.store.root / export["result_dir"])
     repeat(bundle, bundle / "raw", tmp_path / "replayed")
 
 

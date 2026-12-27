@@ -89,13 +89,17 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
     if behind:
         told = [name for name in behind if name and name.casefold() not in ("gray", "grey", "white")]
         lines.append(f"透過光：{'、'.join(told)}" if told else "透過光の画像を含む")
+    if not reading.get("bright_ground") and any(one.get("matched") == "shade" for one in colours):
+        lines.append("染色の名前ではなく、表示の色（緑など）で、ほかの画像と色をそろえた")
     if _by_position(reading):
         lines.append("色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた")
     elif _without_a_name(reading):
         lines.append("色の名前の記録がない画像：名前の記録がないほかの 1 色の画像と、同じ色として扱う")
     elif any(one.get("matched") == "number" for one in colours):
         lines.append("染色の名前の記録がないため、ほかの画像と、色の番号でそろえた")
-    if reading.get("how"):
+    if reading.get("how") == "undecided":
+        lines.append("名前でも画素でも、同じ場所の別の色か、別の場所の画像かが決まらないため、別々の画像にした")
+    elif reading.get("how"):
         lines.append(f"名前だけでは決まらないため、画素を比べて、{'同じ場所の別の色' if reading['how'] == 'one_place' else '別の場所の画像'}と判断した")
     if reading.get("cut_off"):
         lines.append("途中で切れているファイル：読めた面だけを使った")
