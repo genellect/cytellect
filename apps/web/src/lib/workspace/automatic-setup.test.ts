@@ -121,6 +121,9 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     const many = ["a", "b", "c", "d", "e", "f"];
     expect(saved([...many.map(id => seen(id, id === "b" ? undefined : "c2")), seen("wrong", "c1"), seen("g", "c2")])).toEqual([[[...many, "wrong", "g"], "c1 null measure", "c2 null nuclear"]]);
     expect(undecidedNuclei([seen("a"), seen("b")])).toMatchObject([{fields: 2, proposed: ""}]);
+    // One among many that say nothing is not enough.
+    expect(undecidedNuclei([seen("a", "c1"), ...many.slice(1).map(id => seen(id))])).toMatchObject([{fields: 6, proposed: ""}]);
+    expect(saved([seen("a", "c1"), seen("b")])).toEqual([[["a", "b"], "c1 null nuclear", "c2 null measure"]]);
     // Where they do not agree, each is what it says itself, and only those that say nothing are asked for.
     const apart = [seen("a", "c1"), seen("b", "c2"), seen("c"), seen("d", "c2"), seen("e", "c2")];
     expect(saved(apart)).toEqual([[["a"], "c1 null nuclear", "c2 null measure"], [["b", "d", "e"], "c1 null measure", "c2 null nuclear"]]);

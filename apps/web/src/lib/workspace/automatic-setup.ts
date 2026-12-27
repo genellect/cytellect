@@ -154,7 +154,9 @@ function byTheirPixels(images: readonly SetupField[]): Array<{proposed: string; 
   const folders = new Map<string, SetupField[]>(), all = agreed(images);
   for (const image of images) {const folder = image.paths[0]?.split(/[\\/]/).slice(0, -1).join("/") ?? "";folders.set(folder, [...folders.get(folder) ?? [], image]);}
   const others = [...folders.values()].some(own => {const told = own.filter(({nuclei}) => nuclei);return told.length > 1 && told.every(({nuclei}) => nuclei !== all);});
-  if (all !== undefined && !others || images.every(({nuclei}) => !nuclei)) return [{proposed: all ?? "", images: [...images]}];
+  // A few images that tell something say it for a few others, and not for a dozen.
+  const telling = images.filter(({nuclei}) => nuclei).length, enough = telling > 0 && telling * 4 >= images.length && (telling > 1 || images.length < 4);
+  if (all !== undefined && !others || !telling) return [{proposed: enough ? all ?? "" : "", images: [...images]}];
   const found = new Map<string, {proposed: string; images: SetupField[]}>();
   for (const [folder, own] of folders) {
     const theirs = own.filter(({nuclei}) => nuclei).length > 1 ? agreed(own) : undefined;
