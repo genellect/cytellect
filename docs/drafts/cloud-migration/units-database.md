@@ -95,7 +95,7 @@
 **いまの動き**
 
 - `Store.__init__`（`api/db.py:313`）は、保存先の `cytellect.sqlite` を開き、起動のたびに移行する。`Store` を作る所は 8 つ（`app.py:116`、`cli.py:35`、`37`、`41`、`local_worker.py:69`、`worker/main.py:847`、`worker/child.py:105`、`200`）。
-- 14 個の移行は、手を加えずに PostgreSQL 16 で通り、18 の表が `db.py` の定義と一致する。`workspaces.bytes` は 32 ビットになり、いまの上限の 2 GiB を書くと失敗する。
+- 14 個の移行は、手を加えずに PostgreSQL 16 で通り、18 の表が `db.py` の定義と一致する。`workspaces.bytes` は 32 ビットになり、2 GiB 以上を書くと失敗する。1 つの解析の容量に上限はない（F6）ので、64 ビットの列にする。
 - `rows()` には並び順がない。PostgreSQL では、行を直すと並びが変わる。`fields` には、登録した順を表す列がない。
 - 時刻は、各計算機の `time.time()`（`claim` 440、`heartbeat` 563、565、`finish` 593、`app.py:948`）。
 
@@ -105,12 +105,12 @@
 - `api/db.py`、`api/config.py`、上の 8 か所、画像を登録する 4 か所（`app.py:466`、`537`、`regions.py:291`、`region_ome.py:216`）、並び順を使う 6 か所（`workspace_selection.py:144`、`163`、`region_cohorts.py:188` とその次の仕事を探す所、`figure_render.py` の、再送された依頼を探す 2 か所）、AI の貸し出しの時刻の 2 か所（`proposals.py`、`discussions.py`）。
 - `api/local.py`：PC 版の作業プロセスにも、起動した側の設定の DB を渡す。環境変数に別の DB の住所があっても、画面と作業プロセスが違う DB を使わない。
 - 移行 `0016_cloud_base.py`。中身は[契約 §3.3](contracts.md#33-移行) の `0016_cloud_base`。
-- `pyproject.toml` と `uv.lock`：`[project.optional-dependencies] cloud = ["psycopg[binary]>=3.2,<4"]`。
+- `pyproject.toml` と `uv.lock`：`[project.optional-dependencies] cloud = ["psycopg[binary]>=3.2,<4"]`（K7 から `>=3.3.6`）。
 - `tests/postgres_store.py`、`tests/conftest.py`、`tests/test_concurrent_actions.py`、`.github/workflows/ci.yml`、`CONTRIBUTING.md`（「PostgreSQL で試験する」）、`docs/ci.md`、`docs/architecture.md`。
 
 **仕様**
 
-1. 開き方。`Settings.database_url: str = field(default="", repr=False)`（`CYTELLECT_DATABASE_URL`）。`Store(root, *, workspace_retention_mode="ttl", database_url="")` と `Store.open(settings)`。8 か所は `Store.open(settings)` にする。`database_url` がある時は、目印のファイル（`.manual-workspace-retention`）を作らず、確かめず、移行もしない。`Store` を作るだけでは DB につながない（DB が止まっていても API が起動するため。K7）。保存の決まりは DB の `retention_policy` だけに置き、`ttl` のプロセスは、`manual` と書かれた DB への最初の書き込みで断られる。`api/cloud/postgres.py` は、この時だけ読み込む。
+1. 開き方。`Settings.database_url: str = field(default="", repr=False)`（`CYTELLECT_DATABASE_URL`）。`Store(root, *, workspace_retention_mode="ttl", database_url="")` と `Store.open(settings)`。8 か所は `Store.open(settings)` にする。`database_url` がある時は、目印のファイル（`.manual-workspace-retention`）を作らず、確かめず、移行もしない。`Store` を作るだけでは DB につながない（DB が止まっていても API が起動するため。K7）。保存の決まりは DB の `retention_policy` だけに置き、記録と違う決まりのプロセスは、最初の書き込みで断られる（K7 の仕様 8）。`api/cloud/postgres.py` は、この時だけ読み込む。
 2. エンジンは[契約 §3.1](contracts.md#31-つなぎ方) の値に、`hide_parameters=True` と `json_serializer=lambda value: json.dumps(clean(value), allow_nan=False)` を足す。SQL の失敗の文に、保存しようとした値が入らないようにするため。サーバーが付ける説明には、行の中身が残ることがある。失敗の文は、どこにも記録しない（W22）。
 3. 取引の始まり。4 つの文を 1 回で送る（psycopg は、引数がなければ、まとめた文を受け付ける）。中継を通した接続では、まだ試していない。受け付けない中継なら、同じ順に 4 回送る形へ直す。
 
@@ -131,7 +131,7 @@
 6. 並び順。`FIELD_ORDER = (position NULLS LAST, id)`、`row_order(table)` は、`fields` なら `FIELD_ORDER`、`created` があれば `(created, id)`、ほかは主キー。`rows()` と上の 6 か所に付ける。`next_position(conn, wid)` は `max(行の数, 最大の position + 1)`。登録の取引の中で呼ぶ。同じ PR で `field_snapshot(row)` を作り、`region_enqueue.py:188`、`app.py:627`、`proposals.py:706`（`_source_stamp`）で使う。いまの 8 つの列（`id`、`workspace_id`、`metadata`、`image_info`、`synthetic`、`client_upload_id`、`upload_fingerprint`、`display_name`）だけを返し、`fields` に足した列が、版の `config.field_snapshot`、書き出し、ハッシュ値に入らないようにする。`_source_stamp` は、保存した AI の答えを引く鍵に入るので、列が増えると前の答えが見つからず、同じ質問にもう一度費用がかかる。
 7. `Store.now(conn)`。`claim`、`heartbeat`、`finish`、やり直し（`app.py:948`）、`purge_workspace`、AI の 2 か所は、取引の中でこれを読み、`lease_until` の計算と比較に使う。`created` は `time.time()` のまま。解析の子プロセスの見張り（`worker/child.py` の `lease_is_live`）は、作業プロセスと同じ計算機の SQLite を使うので、`time.time()` のまま。作業プロセスは、`database_url` があると起動しない（Web サービスでは、仕事を 1 件ずつ台に渡す。台の DB は手元の SQLite）。
 8. 移行 `0016_cloud_base`：PostgreSQL だけ `bytes` を `BigInteger` にする。SQLite だけ、既存の `fields.position` を `rowid` の順で 0 から埋める。`db.py` の定義は `BigInteger().with_variant(Integer, "sqlite")`。PC 版の更新の後の最初の起動は、公開デモの DB を 25 倍にしたもの（解析 100、画像 1,800、仕事 5,475、50 MiB）で 0.1 秒長くなる。
-9. `cytellect cloud migrate`：`CYTELLECT_DATABASE_DIRECT_URL` でつなぎ、ロックを取った 1 つの取引で最新まで上げる（この取引だけ `statement_timeout` を 15 分にする）。同じ取引で `retention_policy` に `manual` を書き（もう行があれば触らない）、前と後の版を 1 行の JSON で出す（`{"before": "0015", "after": "0016"}`）。失敗したら終了コード 1 で、標準エラーに `cloud_migrate_failed: <例外の型> <SQLSTATE>` だけを出す。例外の文には、住所が入ることがあるため。2 つ同時に動いても、後のほうは待って、何もしない。ロックを待つのは、ほかの書き込みと同じ 10 秒まで。PC 版と Docker 版の `cytellect migrate` は、`database_url` がある時は、何もせずに終わる代わりに断る（終了コード 2）。段階 1 の Supabase は直接の接続が IPv6 だけなので、同じ中継のセッションの方式（ポート 5432）の住所を入れる。
+9. `cytellect cloud migrate`：`CYTELLECT_DATABASE_DIRECT_URL` でつなぎ、ロックを取った 1 つの取引で最新まで上げる（この取引だけ `statement_timeout` を 15 分にする）。同じ取引で、その環境の保存の決まり `CYTELLECT_WORKSPACE_RETENTION_MODE`（本番は `manual`、検証環境は `ttl`）を `retention_policy` に書き、前と後の版を 1 行の JSON で出す（`{"before": "0015", "after": "0016"}`）。もう行があれば書き換えない。行と設定が違えば、何も変えずに失敗し、違いを示す（K7 で直した。前は、どの環境でも `manual` を書いた）。失敗したら終了コード 1 で、標準エラーに `cloud_migrate_failed: <例外の型> <SQLSTATE>` だけを出す。例外の文には、住所が入ることがあるため。2 つ同時に動いても、後のほうは待って、何もしない。ロックを待つのは、ほかの書き込みと同じ 10 秒まで。PC 版と Docker 版の `cytellect migrate` は、`database_url` がある時は、何もせずに終わる代わりに断る（終了コード 2）。段階 1 の Supabase は直接の接続が IPv6 だけなので、同じ中継のセッションの方式（ポート 5432）の住所を入れる。
 10. 試験を PostgreSQL で動かすしくみ（`tests/postgres_store.py`）。`CYTELLECT_TEST_DATABASE_URL` がある時、`Store(root)` と `Settings(root)` に、保存先ごとに別のスキーマを使う `database_url` を入れる。ロックの番号も、スキーマごとに変える（SQLite でも、保存先ごとに別のロック）。1 つの番号のままだと、同時に動く別の試験が互いに待ち、1 つの試験が 2 つの保存先の取引を開くと止まる。スキーマは最初に 1 回だけ作って移行し、試験の終わりに消す。移行は 1 回だけ本当に動かし、2 つ目のスキーマからは、その時に送った文を 1 回で送る（1 つ約 0.05 秒）。スキーマの選び方は `CYTELLECT_TEST_DATABASE_SCHEMA` で決める。`connection`（既定）は住所の `options=-csearch_path=…` で、子プロセスにも効く。`transaction` は SQLAlchemy の `begin` で `SET LOCAL search_path` を送り、取引ごとの中継を通す時に使う。
 11. 印 `sqlite_only`（`pyproject.toml` の `markers`）を付けた試験は、PostgreSQL では飛ばす。条件（`-m`）で外さずに飛ばすのは、SQLite の時と同じ命令、同じ分割で動かすため。付けるのは、SQLite のファイルそのものを試す試験、PC 版だけの試験、公開デモの試験の時だけ。それ以外の失敗は直す。
     - ファイルごと飛ばすもの（`tests/conftest.py` の `SQLITE_ONLY`）：`test_showcase_*.py`、`test_local.py`、`test_app_update.py`。
@@ -232,7 +232,7 @@
 | 本物の DB | 試す DB と同じ環境のプロジェクトの Cloud Run のジョブ `cytellect-check`（東京、イメージの段 `cloud-check`）。その環境の DB の中に作った、試験だけの DB `cytellect_test` へ、中継を通してつなぐ。本番で動かすのは、ほかの研究室を招く前（手順 2-7）だけ。研究室が使っていない時間を選ぶ。`CYTELLECT_TEST_DATABASE_SCHEMA=transaction` と `CYTELLECT_TEST_STAGE=1` にする |
 
 - 本物の DB の試験を GitHub の計算機から動かさない。東京までの往復が長く、ロックを持つ時間が延びて、待ち切れ（10 秒）になる。
-- 段 `cloud-check` は、`cloud-api` に、開発用の依存、`tests/`、測定の道具（M1-1）を足したもの。本番の API のイメージには入れない。
+- 段 `cloud-check` は、`cloud-api` に、試験が読み込む部品（pytest、httpx）、`tests/`、公開画像、測定の道具（M1-1）を足したもの。本番の API のイメージには入れない。
 - 記録するもの：合否、かかった秒数、ロックを待った時間の中央値と 95%。95% が 0.5 秒を超えたら、解析ごとのロックに分ける作業を起こす。
 - 0.5 秒と比べるのは、DB-02 が出す、24 個の作業の 95%。待ちを測る回だけは、読み取りごとの 15 ミリ秒を入れずに、同じ 54 件をもう一度動かす。本物の DB の待ちには、本物の往復の時間がもう入っていて、15 ミリ秒を足すと二重になるため。手元の PostgreSQL 16 では、15 ミリ秒を入れると 95% が 0.47 秒、入れないと 0.04〜0.10 秒だった（計算機の混み具合で変わる）。
 - SQLite の順番待ちは、来た順ではない（100 ミリ秒ごとに空きを見に行く）。24 個の作業では、1 つの作業が 5 秒ほど待たされることがある。待ちの上限は 30 秒で、1 つの CPU をほかの 10 個の処理と分け合っても、いちばん長い待ちは 8 秒だった。
@@ -255,50 +255,83 @@
 
 **変えるもの**
 
-- 新しい `api/cloud/job_queue.py`（DB だけ）と `api/cloud/dispatch.py`（渡す）。渡す票は `api/cloud/tickets.py`（K12-2）の `make` で作る。K12-2 が先に入っていなければ、票の部分だけを先に作る。移行 `0019_job_queue`（[契約 §3.3](contracts.md#33-移行)）。
-- `api/db.py`：`jobs` の列、表 `usage_ledger` と `service_flags`、`Store.finish()` の中身を `finish_in(conn, job, …)` に分ける、`direct_jobs_waiting(conn, workspace_id)`。
-- `api/workspace_runs.py`：`advance_workspace_runs(store, settings, workspace_ids=None)` と、上限の関数。
-- `api/config.py`：`dispatch_mode`、`cpu_containers`、`gpu_containers`。`api/cloud/app.py`：202 の後の `dispatch`。
+- 新しい `api/cloud/job_queue.py`（DB だけ）と `api/cloud/dispatch.py`（渡す）。渡す票は `api/cloud/tickets.py` の `make`（票を読むほうは K12-2 が足す）。移行 `0019_job_queue`（[契約 §3.3](contracts.md#33-移行)）。
+- `api/db.py`：`jobs` の列、表 `usage_ledger` と `service_flags`、`Store.finish()` の中身を `finish_in(conn, job, …)` に分ける、`direct_jobs_waiting(conn, workspace_id)`。仕事を作る `add_job(conn, settings, …, config)`：`app.py` の `queue()` と `region_enqueue.py` の `enqueue_region_job()` が、これを呼ぶ。`config` は解析の時の、版の条件。
+- `api/workspace_runs.py`：`advance_workspace_runs(store, settings, workspace_ids=None)` と、上限の関数 `run_step_limits(settings)`。
+- `api/config.py`：`dispatch_mode`、`cpu_containers`、`gpu_containers`、`ticket_key`。`api/cloud/app.py`：202 を返す前の `dispatch`。
 
 **仕様**
 
 1. `job_queue` の関数。どれも、開いている書き込みの取引の中で呼び、`now` は `store.now(conn)`。
 
    ```python
-   def claim(conn, now, *, containers: dict[str, int], limit: int | None = None, probe: bool = False) -> list[Handed]
+   def facts(conn, workspace_id, kind, payload, config) -> dict             # 新しい仕事の列。add_job が、cloud の時だけ呼ぶ
+   def claim(conn, now, *, containers: Mapping[str, int], limit: int | None = None, probe: bool = False) -> list[Handed]
+   def wanted(conn, now, *, containers, probe: bool = False) -> dict[str, int]   # pull の時：いま起こす台の数。何も渡さない
    def give_back(conn, handed: Sequence[Handed]) -> None                    # 渡せなかった。queued に戻す
    def start(conn, job_id, attempt, stage, version, now) -> Mapping | None  # None なら 409 ticket_superseded
    def heartbeat(conn, job_id, attempt, now) -> bool
-   def finish(store, conn, job, attempt, stage, *, result_dir, error, outcome, seconds, now) -> bool
-   def expire(conn, now) -> int
-   # Handed: {"job", "attempt", "stage", "pool", "run_seconds", "expires"}
+   def finish(store, conn, job_id, attempt, stage, *, result_dir, error, outcome, seconds, now) -> bool
+   def expire(conn, now) -> int                                             # 待ち行列へ戻した数
+   # Handed: job、attempt、stage、pool、run_seconds、expires
    ```
 
-2. `claim` の順。
+2. 仕事を作る時に `facts` が調べて列に書くこと。渡す時には、版の条件も `payload` も読まない（[契約 §6.2](contracts.md#62-渡す順番と台数)）。
+   - `lab_id`：解析の研究室。
+   - `stage`、`pool`：GPU の工程が要れば `gpu` と `gpu`、ほかは `main` と `cpu`。GPU の工程が要るのは、`recipe.detector.engine` が `cellpose-sam` で始まり、`nucleolar_revision_id` も `cohort_sources` もなく、`field_ids` のうち 1 枚でも、元の版（`reuse_revision`）の `outcome.masks` にない時。輪郭の直し、測り直し、比較の組み立てでは GPU を使わない。
+   - `images`：解析が測る画像の数。統計、図、書き出しと、比べるために保存した結果をまとめる解析（`cohort_sources`）では空。
+   - `run_created`、`run_field`、`run_step`：実行の工程の、実行の中の場所（`payload.run_step` と同じ値）。
+   - やり直し（`POST /v1/jobs/{jid}/retry`）は新しい仕事を作り、同じ `payload` と条件から、もう一度調べる。PC 版では、どの列も空のままで、どこも読まない。更新の間に待っていた仕事も、いまと同じ順で動く。
+3. `claim` の順。
    1. `expire`。
-   2. 工程の決まっていない仕事（`state = queued`、`stage` が空）に、`lab_id`（解析から）、`stage`、`pool` を書く。仕事を足す側（`app.py:213`、`region_enqueue.py:42`）は変えない。
-   3. `service_flags` の `accept_analysis` が `false` なら、種類が `analysis` の仕事を渡さない（`config.cohort_sources` があるものは除く。[契約 §6.2](contracts.md#62-渡す順番と台数)）。
-   4. 空きは、`pool` ごとの台の数から、使っている台の数を引く。使っている台は、`running` と、`lease_until` が 0 より大きい `cancelled`（止まったと、まだ言ってきていない台）。
-   5. 渡す順に 1 件ずつ選び、選ぶたびに空きと研究室の数を直す。解析の実行に属さない仕事は `(0, created, id)`、実行の工程は `(1, その研究室の動いている工程の数, 実行の created, field, step)`、元画像の圧縮（`originals-compress`、K5-3）は `(2, created, id)` の小さい順。圧縮は、ほかの仕事が 1 件でも渡せるうちは選ばない。PC 版にある「1 台を直接の仕事に空けておく」決まりは使わない。直接の仕事は次に空いた台に入り、1 工程は 10 秒ほどで終わる。
+   2. 待っている仕事（`state = queued`）を読む。消した解析と、期限の過ぎた解析の仕事は渡さない（`retention_policy` が `manual` の DB では、期限を見ない）。
+   3. `service_flags` の `accept_analysis` が `false` なら、`images` のある仕事（画像を測る解析）を渡さない（[契約 §6.2](contracts.md#62-渡す順番と台数)）。
+   4. 空きは、`pool` ごとの台の数から、使っている台の数を引く。使っている台は、`lease_until` が 0 より大きい `running` と `cancelled`（止まったと、まだ言ってきていない台）。渡してから台がいなくなるまで `lease_until` を 0 より大きくしておき、いなくなった時に、必ず 0 にする。
+   5. 渡す順に 1 件ずつ選び、選ぶたびに空きと研究室の数を直す。解析の実行に属さない仕事は `(0, created, id)`、実行の工程は `(1, その研究室が使っている台の数, run_created, run_field, run_step, id)`、元画像の圧縮（`originals-compress`、K5-3）は `(2, created, id)` の小さい順。使っている台の数は 4 と同じ数え方で、仕事の種類と `pool` を問わない。直接の仕事で 8 台を使っている研究室が、工程でも先に選ばれることのないようにするため。圧縮は、ほかの仕事が 1 件でも渡せるうちは選ばない。PC 版にある「1 台を直接の仕事に空けておく」決まりは使わない。直接の仕事は次に空いた台に入り、1 工程は 10 秒ほどで終わる。
    6. 行を[契約 §6.1](contracts.md#61-状態と期限) の「渡す」の値にし、解析なら版も `running` にする。
-3. GPU の工程が要るか：`recipe.detector.engine` が `cellpose-sam` で始まり、`nucleolar_revision_id` も `cohort_sources` もなく、`field_ids` のうち 1 枚でも、元の版（`reuse_revision`）の `outcome.masks` にない時。輪郭の直し、測り直し、比較の組み立てでは GPU を使わない。
-   `give_back` は、`lease` がその試行で `started` が空の行だけを `queued` に戻し、`attempts` と `dispatches` を 1 ずつ減らし、`waiting = "workers"` を付ける。時間切れで数えた台が先に始めていたら、何もしない。
-4. `run_seconds(kind, stage, config)`：GPU の工程と、`field_ids` が 1 枚の `analysis` は 180、ほかは 540。
-5. 期限切れ（`lease_until < now`）は契約の表のとおり。`waiting` が `workers` か `storage` の仕事は、`probe` が真の時（定期処理）だけ、`pool` ごとに 1 件を候補に入れる。印を外す時は、[契約 §6.2](contracts.md#62-渡す順番と台数)のとおり、`start` と `finish` の取引の中で行う。加えて、`cancelled` は `lease_until = 0` にして台を空ける。失敗にした解析は、版も `failed` にする。
-6. `finish`：GPU の工程が成功したら、`stage = main`、`pool = cpu`、`state = queued`、`attempts = 0`、`started`、`lease`、`call_id` は空、`lease_until = 0` にし、結果の場所を `payload.gpu_result_dir` に書く。それ以外は `finish_in` で確定し、同じ取引で `lease_until = 0` にする。取り消された仕事は、`lease` が一致すれば `lease_until = 0` にするだけで、`False` を返す。
-7. `start` は、`job_attempts` の行（`id` = 試行）も書く。いまの画面は、この行で「実行中」と始めた時刻を出す（`run_view`、`workspace_runs.py:61`）。渡しただけの仕事は「待ち」のまま見える。取り消された仕事に同じ `lease` の票が来たら、`lease_until = 0` にしてから `None` を返す（始める前に取り消した台を、280 秒待たずに空けるため）。
-8. `dispatch(store, settings, spawner, workspace_ids=(), probe=False) -> int`。`probe` は、そのまま `claim` に渡す。
+4. `give_back` は、`lease` がその試行で `started` が空の行だけを `queued` に戻し、`attempts` と `dispatches` を 1 ずつ減らし、`waiting = "workers"` を付ける。時間切れで数えた台が先に始めていたら、何もしない。その間に取り消された仕事は、`lease_until = 0` にして台を空ける。
+5. `run_seconds(stage, images)`：GPU の工程と、画像 1 枚の解析は 180、ほかは 540。
+6. 期限切れ（`lease_until < now`）は契約の表のとおり。`waiting` が `workers` か `storage` の仕事は、`probe` が真の時（定期処理）だけ、`pool` ごとに 1 件を候補に入れる。選ぶのは、渡した時刻 `handed` がいちばん古いもの（同じなら 3 の順）。印を外す時は、[契約 §6.2](contracts.md#62-渡す順番と台数)のとおり、`start` と `finish` の取引の中で行う。加えて、`cancelled` は `lease_until = 0` にして台を空ける。失敗にした解析は、版も `failed` にする。
+7. `finish`：行は、関数の中で読む（呼ぶ側が読んだ行は、古いことがある）。
+   - GPU の工程が成功したら、`stage = main`、`pool = cpu`、`state = queued`、`attempts = 0`、`started`、`lease`、`call_id` は空、`lease_until = 0` にし、結果の場所を `payload.gpu_result_dir` に書く。
+   - `error` が `worker_interrupted` なら、期限切れと同じ決まりで、その場で戻す（合計 2 回まで）。`storage_unavailable` なら、回数を数えずに戻し、`waiting = "storage"` を付ける（[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。
+   - それ以外は `finish_in` で確定し、同じ取引で `lease_until = 0` にする。取り消された仕事は、`lease` が一致すれば `lease_until = 0` にするだけで、`False` を返す。期限に遅れた `finish` は、何も変えずに `False`（戻すのは `expire` だけ）。
+8. `start` は、`job_attempts` の行（`id` = 試行）も書く。いまの画面は、この行で「実行中」と始めた時刻を出す（`run_view`、`workspace_runs.py:61`）。渡しただけの仕事は「待ち」のまま見える。始まる前に取り消された仕事に、同じ `lease` の票が来たら、`lease_until = 0` にしてから `None` を返す（280 秒待たずに空けるため）。
+9. `dispatch(store, settings, spawner, workspace_ids=(), probe=False) -> int`。`probe` は、そのまま `claim` に渡す。
    1. `advance_workspace_runs`（`workspace_ids` だけ。`None` は全部、空なら進めない）。
    2. 取引 1 つで `claim`。
-   3. 取引の外で、最大 8 本を並行して `spawner.spawn(pool, ticket) -> call_id` を呼ぶ（1 件 10 秒で打ち切る。失敗したら、1 秒後に 1 回だけやり直す）。`Spawner` は `Protocol` にし、本物は K12 が作る。
+   3. 取引の外で、最大 8 本を並行して `spawner.spawn(pool, ticket) -> call_id` を呼ぶ（1 件 10 秒で打ち切る。失敗したら、1 秒後に 1 回だけやり直す）。`Spawner` は `Protocol` にし、本物は K12-3 が作って `api.state.spawner` に入れる。空の間は、何もしない。
    4. 取引 1 つで `call_id` を書き、失敗した分を `give_back` する。
-   - `pull` では 2 から 4 の代わりに、`pool` ごとに `min(空き, 待っている仕事)` 台を `spawner.wake(pool, 数)` で起こす。`off` では何もしない。
-9. 呼ぶ場所。仕事を足す窓口は 21 個あり、すべて 202 を返す。202 を返すほかの窓口は `/v1/app/update`（PC 版だけ）しかない。そこで `api/cloud/app.py` の 1 か所で、応答が 202 の時に、返す前に `dispatch` を呼ぶ。`workspace_ids` は、道が `/v1/workspaces/{wid}/runs` ならその解析、ほかは空。失敗したら 1 秒後に 1 回だけやり直し、それでも失敗なら記録して 202 を返す（仕事は DB にあり、次の `finish` か定期処理が渡す）。ほかの 2 か所は `finish`（その解析だけを進める）と定期処理（全部）。
-10. 上限。クラウドでは、実行の工程は 1 つの解析につき `cpu_containers + gpu_containers` まで待たせ、全体の上限は置かない。`direct_jobs_waiting` は、同じ研究室の仕事だけを数える（`lab_id` が空なら、いまと同じく全部）。`originals-compress` は数えない。
+   - `pull` では 2 から 4 の代わりに、`pool` ごとに `min(空き, 待っている仕事)` 台（`wanted`）を `spawner.wake(pool, 数)` で起こす。`off` では何もしない。
+10. 呼ぶ場所。仕事を足す窓口は 21 個あり、すべて 202 を返す。202 を返すほかの窓口は `/v1/app/update`（PC 版だけ）しかない（窓口を足す時は、試験 `test_every_route_that_queues_a_job_says_so_with_202` が確かめる）。そこで `api/cloud/app.py` の 1 か所で、応答が 202 の時に、返す前に `dispatch` を呼ぶ。`workspace_ids` は、道が `/v1/workspaces/{wid}/runs` ならその解析、ほかは空。失敗したら 1 秒後に 1 回だけやり直し、それでも失敗なら記録して 202 を返す（仕事は DB にあり、次の `finish` か定期処理が渡す）。ほかは、`finish`（その解析だけを進める）、断った `start`（どの解析も進めない）、定期処理（全部）。
+11. 上限。クラウドでは、実行の工程は 1 つの解析につき `cpu_containers + gpu_containers` まで待たせ、全体の上限は置かない。`direct_jobs_waiting` は、同じ研究室の仕事だけを数える（`lab_id` が空なら、いまと同じく全部）。`originals-compress` は数えない。
 
-**手順** (1) 移行と列。(2) `job_queue` と試験。(3) `finish_in`、`advance_workspace_runs` の引数、上限。(4) `dispatch` を、偽の `Spawner` で。(5) 202 の後の呼び出し。
+**2 つの呼び手** 書き込みの取引は、サービス全体で 1 つずつ動く。取引の中で読んだことは、書く時にも正しいので、同じ仕事を 2 つの呼び手が選ぶことはない。残るのは、取引と取引の間に起きること。どれも、試行の番号（`lease`）、`started`、`lease_until` の 3 つだけで見分ける。
 
-**試験** `tests/test_cloud_job_queue.py`（両方のエンジン）：54 件を 8 個と 24 個の呼び手が渡しても 54 回で、同時に動くのは 9 件まで（DB-02 のクラウド版）。40 件を待たせた研究室がいても、後から来た研究室の 3 件が次の 3 台に入り、直接の仕事はその前に入る。GPU と CPU の台を別に数える。始めない台では、5 回の後は失敗にならず `workers` で待ち、定期処理だけが 1 件ずつ試し、`start` が 1 つ届くと残りも渡る。消えた台は 2 回で `worker_interrupted`（時刻を引数で進める）。取り消した台は、応えるか期限が切れるまで数える。`tests/test_cloud_dispatch.py`：`spawn` の失敗、時間切れ、202 の後に 1 回だけ呼ぶこと、`dispatch` が失敗しても 202 のままであること。命令は `uv run pytest tests/test_cloud_job_queue.py tests/test_cloud_dispatch.py`。
+| 起きること | どうなるか | 試験（`test_cloud_job_queue.py`、`test_cloud_dispatch.py`） |
+|---|---|---|
+| 何人もが同時に渡す | 後の呼び手は、前の呼び手が渡した仕事を `running` と見る | `test_54_jobs_are_handed_over_54_times`、`test_two_callers_do_every_job_once` |
+| 渡した後、台を頼む前か途中で、呼び手が止まる | 頼まれた台は仕事をする。残りは 280 秒の後に戻る。回数は数えない | `test_a_job_without_a_container_waits_again_and_no_run_is_counted`、`test_the_containers_of_a_dispatcher_that_stops_do_their_jobs` |
+| `COMMIT` の答えが届かない（渡す時、結果を書く時） | 残っていれば上と同じ。残っていなければ、やり直しが渡す | `test_a_lost_answer_of_the_database_loses_no_job_and_repeats_none` |
+| 頼む返事が遅いか、来ない | 10 秒で打ち切り、もう 1 回だけ頼む。それでもだめなら戻す。台が先に始めていれば、そのまま続く | `test_a_provider_that_says_nothing_is_given_up`、`test_a_job_that_could_not_be_handed_over_is_given_back` |
+| 同じ票が 2 回届く | 始められるのは 1 台だけ。ほかは、何も変えずに断る | `test_a_ticket_that_is_shown_twice_starts_one_container` |
+| 票が期限の後に届く。その間に、別の試行に替わった | 断る。新しい試行は、そのまま | `test_a_container_that_comes_too_late_is_refused_before_anybody_else_has_asked` |
+| どの台も始まらない | 5 回で、失敗にせず待たせる。定期処理が `pool` ごとに 1 件ずつ試し、1 台が始まれば、残りも渡る | `test_when_no_container_starts_the_jobs_wait_and_are_tried_one_at_a_time` |
+| 印の付いた仕事の 1 つが、その仕事だけの理由で、毎回だめになる | 定期処理は、毎回別の仕事を試す。どれか 1 つが進めば、残りの印が外れる | `test_the_maintenance_tries_another_job_each_time` |
+| 版の条件と、その中の文 | 渡す時には読まない。文は、送られたまま残る | `test_a_hand_over_reads_nothing_that_a_researcher_has_written`、`test_the_name_of_a_region_is_kept_as_it_was_sent_and_all_jobs_go_on`、`test_the_reason_why_an_image_is_left_out_is_kept_as_it_was_sent_and_all_jobs_go_on` |
+| 始まった台が消える、止まらない | 240 秒の後に戻す。止まらない台は、1 回の上限と 60 秒まで。2 回目で失敗 | `test_a_job_whose_containers_vanish_runs_twice_and_then_has_failed`、`test_a_container_that_hangs_does_not_keep_its_job` |
+| 古い試行が、後から `heartbeat` か `finish` を送る | 断る。新しい試行の結果は変わらない | `test_a_word_from_an_older_attempt_changes_nothing`、`test_an_end_that_comes_too_late_is_refused` |
+| 渡す前、始まる前、動いている間に取り消す | 台は、応えるか期限が切れるまで数える。始まる前なら、最初の応えで空き、その場で次の仕事に渡る | `test_a_cancelled_job_keeps_its_container_until_that_one_answers`、`test_the_places_of_a_run_that_is_cancelled_at_once_go_to_the_next_laboratory` |
+
+**試験** `uv run pytest tests/test_cloud_job_queue.py tests/test_cloud_dispatch.py`。両方のエンジンで動く。台の代わりは `tests/fake_containers.py`（票を見せて仕事を終えるスレッド。何も計算しない）で、K6-2、K12-2、K23 の試験も使える。時刻は引数で進める。上の表のほかに、次を確かめる。
+- 54 件を 8 個と 24 個の呼び手が渡しても 54 回で、同時に動くのは 9 件まで（DB-02 のクラウド版。段階の判定では、`CYTELLECT_TEST_STAGE=1` で 5 回ずつ）。
+- 40 件を待たせた研究室がいても、後から来た研究室の 3 件が次の 3 台に入り、直接の仕事はその前に入る。両方が多くを待たせている間は、台を半分ずつ使う。
+- 1 つの研究室の中の順番は、`Store.claim()` と同じ。
+- 統計と書き出しがどう終わっても、その解析の版は変わらない。
+- 仕事を作るのは `add_job` だけで、解析には版の条件を渡す（ソースを調べる試験）。PC 版の更新の間に待っていた仕事は、いまと同じ順で動く（`tests/test_row_order.py`）。
+- `spawn` の失敗、202 の前に 1 回だけ渡すこと、`dispatch` が失敗しても 202 のままであること。
+
+守りを 1 つずつ外した写しで動かすと、163 通りのすべてで、どれかの試験が落ちる（ロック、上の 3 つの見分け、台の数え方、順番、期限、回数、印、設定、列、渡す間に読むもの）。
 
 **完了の条件** 2 つの呼び手で全部の仕事を 1 回ずつ終え、ほかの研究室を待たせない。`api/cloud/` を読み込まない PC 版で、いまの `tests/test_analysis_sessions.py` と `tests/test_workspace_runs.py` が変わらず合格する。マージ前の確認を済ませた。
 
@@ -312,7 +345,7 @@
 
 **目的** 台に渡した仕事の費用を、渡す時に確保し、終わったら実際の秒数に直す。月の枠を超える仕事は渡さず、理由を付けて待たせる。
 
-**変えるもの** 新しい `api/cloud/ledger.py`。`api/cloud/job_queue.py`（`claim`、`finish`、`expire`、`give_back` から呼ぶ）、`api/workspace_runs.py` の `run_view`、`api/config.py`、`api/cloud/cli.py`。表 `usage_ledger` は K6-1 の移行にある。
+**変えるもの** 新しい `api/cloud/ledger.py`。`api/cloud/job_queue.py`（`claim`、`start`、`finish`、`expire`、`give_back` から呼ぶ）、`api/workspace_runs.py` の `run_view`、`api/config.py`、`api/cloud/cli.py`。表 `usage_ledger` は K6-1 の移行にある。
 
 **仕様**
 
@@ -328,12 +361,12 @@
    ```
 
    - `settle`：`seconds` があれば `min(reserved_usd, seconds × 単価)`、ないか負なら `reserved_usd` のまま。`reserved` の行だけを直すので、2 回呼んでも変わらない。
-   - `finish` は台が伝えた秒数で、`expire` は秒数なしで `settle` する。`give_back`（`spawn` の失敗）と、始まらないまま期限が切れた試行では、行を消す（計算していないため）。
+   - `finish` は台が伝えた秒数で、`expire` は秒数なしで `settle` する。`give_back`（`spawn` の失敗）と、始まらないまま期限が切れた試行では、行を消す（計算していないため）。`start` が、始まる前に取り消された仕事の台を断った時も、同じ取引で行を消す。消さないと、確保した額が、その月の終わりまで `reserved` のまま残る。
 4. 枠。`CYTELLECT_BUDGET_USD` は `{"<環境の名前>": <数>}`。`claim` は、始めに残り（枠から `spent_usd` を引いた額）を 1 回だけ読み、渡すたびに `worst_usd` を引く。残りより大きい仕事は `waiting = "budget"` にして飛ばし、次の候補へ進む。渡せた時に `waiting` を空に戻す。枠を直すか月が替われば、次の `claim`（遅くとも次の定期処理）で進む。
 5. `run_view` は、待っている工程の仕事に `waiting` があれば、工程に `"waiting"`（[契約 §6.2](contracts.md#62-渡す順番と台数)の値）を足す。ないキーは足さない（PC 版の応答は変わらない）。画面の文は W09-2 の表にある。
 6. `cytellect cloud ledger --month 2027-01`：`pool` と `lab_id` ごとの、件数、秒数、`settled`、`reserved` の合計を JSON で出す。CO-01 で提供元の明細と比べる時に使う。
 
-**試験** `tests/test_cloud_ledger.py`：54 件で 54 行、すべて `settled`。戻らない試行は確保した額のまま。枠が 2 件分なら 2 件だけ渡し、残りに理由が付き、枠を増やすか翌月にすると進む。同じ試行の `settle` を 2 回呼ぶ。JB-01 の台帳の側（K12-2 と合わせる）。検証環境では CO-09（枠を小さくして使い切り、検証だけが待つ）。命令は `uv run pytest tests/test_cloud_ledger.py`。
+**試験** `tests/test_cloud_ledger.py`：54 件で 54 行、すべて `settled`。戻らない試行は確保した額のまま。始まる前に取り消した仕事は、台が断られても、期限が切れても、行が残らない。枠が 2 件分なら 2 件だけ渡し、残りに理由が付き、枠を増やすか翌月にすると進む。同じ試行の `settle` を 2 回呼ぶ。JB-01 の台帳の側（K12-2 と合わせる）。検証環境では CO-09（枠を小さくして使い切り、検証だけが待つ）。命令は `uv run pytest tests/test_cloud_ledger.py`。
 
 **完了の条件** 台帳の行の数が、渡した回数と一致する（`warm-` で始まる行を除く。W15-1）。枠を使い切っても、受け付け、表示、書き出しの依頼は通る。
 
@@ -380,30 +413,38 @@
 
 **目的** 同じ `create_app` を、設定 1 つでクラウド用にも起動できるようにする。記録の中身の規則は W22 が決める。
 
-**いまの動き** `Settings.from_env()`（`api/config.py:141`）は `CYTELLECT_DATA_DIR` だけを必須にする。`/v1/health`（`app.py:244`）は DB を見ない。例外は `security`（`app.py:134`）が 500 `internal_error` に変え、何も残さない。
+**いまの動き** `Settings.from_env()`（`api/config.py`）は `CYTELLECT_DATA_DIR` だけを必須にする。`/v1/health`（`api/app.py`）は DB を見ない。例外は `security`（`api/app.py`）が 500 `internal_error` に変え、何も残さない（K2-2 が決めた 503 と 422 を除く）。`cytellect cloud migrate`（K2-2）は、どの環境の DB にも `manual`（消すまで残す）と記録する。検証環境を 30 日の `ttl` にすると（N2 の決まり）、その DB への書き込みは、すべて断られる。
 
-**変えるもの** `api/config.py`、`api/app.py`（最後の 3 行）、`api/cli.py`、新しい `api/cloud/app.py`。
+**変えるもの** `api/config.py`、`api/app.py`（最後と `security`）、`api/cli.py`、新しい `api/cloud/app.py`、`api/cloud/cli.py`（`migrate` が記録する保存の決まりと、設定の確認）、`api/db.py`（記録と違う決まりの書き込みを断る）、`api/cloud/postgres.py`（DB を待つ秒数と、書き込めるかの確認）、`api/local.py`（作業プロセスに、起動した側の `CYTELLECT_RUNTIME` と、空の `CYTELLECT_ENVIRONMENT` を渡す）、`pyproject.toml` と `uv.lock`（`psycopg` の下限を、待つ秒数を渡せる 3.3.6 にする）。
 
 **仕様**
 
-1. `Settings` に `runtime`（`local` / `cloud`）、`environment`、`code_revision` を足す。`code_revision` は、いまもある `CYTELLECT_CODE_REVISION`（40 桁の Git のコミット。`compose.yaml`、`worker/provenance.py:29`）を読む。コンテナを作る時に入れる。
-2. `cloud` の必須。足りなければ `ValueError("cloud_setting_missing: <変数の名前>")`、形が違えば `cloud_setting_invalid: <変数の名前>`。値と元の例外は出さない（`raise … from None`）。`cytellect serve` はこれを 1 行で出し、終了コード 2 で終わる。
-   - 名前は `config.py` の `CLOUD_REQUIRED` に並べ、設定を足す作業が、そこに 1 行ずつ足す。この作業では `CYTELLECT_ENVIRONMENT`、`CYTELLECT_APP_ORIGIN`（`https://` で始まる）、`CYTELLECT_DATABASE_URL`、`CYTELLECT_DATA_DIR`、`CYTELLECT_WORKSPACE_RETENTION_MODE`、`CYTELLECT_CODE_REVISION`。
+1. `Settings` に `runtime`（`local` / `cloud`）、`environment`、`code_revision` を足す。`code_revision` は、いまもある `CYTELLECT_CODE_REVISION`（40 桁の Git のコミット。`compose.yaml`、`worker/provenance.py:29`）を読む。コンテナを作る時に入れる。実行の形は `config.runtime_from_env()` だけが決め、API（`Settings.from_env()`）と `cytellect cloud …` の両方が、これを呼ぶ。値がなければ `local`、ほかの値は `cloud_setting_invalid: CYTELLECT_RUNTIME`。`CYTELLECT_ENVIRONMENT` は Web サービスだけが持つので、これがあるのに `cloud` でなければ（綴りの誤り、抜け）、同じ形の文で始めない。
+2. `cloud` の必須。足りなければ `ValueError("cloud_setting_missing: <変数の名前>")`、形が違えば `cloud_setting_invalid: <変数の名前>`。値と元の例外は出さない。`cytellect serve` と `cytellect cloud …` はこれを 1 行で出し、終了コード 2 で終わる。`create_app` の中で起きた時（W06-1 の公開鍵など）も同じ。確かめるのは `config.check_cloud_settings()` で、`runtime_from_env()` が呼ぶ（W20-1 の `prepare()` も、これを使う）。
+   - 名前は `config.py` の表 `CLOUD_REQUIRED`（名前と、値がその環境に合うかを答える関数）に並べ、設定を足す作業が、そこに 1 行ずつ足す。この作業では `CYTELLECT_ENVIRONMENT`、`CYTELLECT_APP_ORIGIN`（ブラウザーが `Origin` に書く形。`https://` で始まり、小文字で、`:443` を付けない）、`CYTELLECT_DATABASE_URL`、`CYTELLECT_DATA_DIR`、`CYTELLECT_WORKSPACE_RETENTION_MODE`、`CYTELLECT_CODE_REVISION`。
    - 受け付ける画像を環境で変える設定は作らない（[契約 §1.1](contracts.md#11-検証環境と本番の違い)）。`CYTELLECT_ENVIRONMENT` を読む場所の一覧を試験で固定する。
-   - `CYTELLECT_DATABASE_URL` は `sslmode` を含むこと。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
+   - `CYTELLECT_DATABASE_URL` は `postgresql+psycopg://` で始まり、`sslmode` を含むこと。値は `require`、`verify-ca`、`verify-full` のどれか（ほかの値は、暗号化しない接続を許す）。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
    - `CYTELLECT_DEMO` と `CYTELLECT_DESKTOP_OWNER` が真なら断る。`CYTELLECT_WORKSPACE_RETENTION_MODE` は、`production` では `manual`、`staging` では `ttl` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。`staging` の `CYTELLECT_RETENTION_SECONDS` は `2592000`（30 日）でなければ断る。
 3. 起動の時に移行はしない（K2-2 の `Store.open`）。DB が止まっていても、API は起動する。`create_app` の最後で、`settings.runtime == "cloud"` の時だけ `from .cloud.app import install` を呼ぶ。`install(api, settings, store)` がすること。
-   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`。`api.router.routes` から `(method, path)` の一覧で除く。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
+   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`、`POST /v1/workspaces/{wid}/imports`（選んだファイルを置き場所に置けるようになる W19 まで）。`api.router.routes` から `(method, path)` の一覧 `REMOVED_ROUTES` で除く。一覧の窓口が見つからなければ、起動を止める（名前を変えた窓口が、開いたまま残らないように）。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
    - `GET /v1/ready` を足す（ログインなし、`include_in_schema=False`）。
-   - 一番外側の ASGI の層で、`X-Request-Id`（受け取った値が UUID の形ならそれ、違えば新しい番号）と `X-Cytellect-Version`（`code_revision`）を応答に付ける。番号は `ContextVar` に置き、記録（W22）が読む。`BaseHTTPMiddleware` は使わない。
-   - `security` の、送り元と `X-Cytellect-Request` の確認を、`/v1/internal/` で始まる道だけ飛ばす。Cookie を使わず、票か ID トークンで確かめる窓口なので、偽の依頼を送らせる攻撃は成り立たない。
-4. `GET /v1/ready`：`store.read()` で `alembic_version` と `retention_policy` を読む。よければ 200 `{"status": "ready", "version": …, "schema": …}`。だめなら 503 で、`database_unreachable`、`schema_outdated`（DB の番号が `schema_head()` より小さい）、`retention_policy_missing` のどれか。DB のほうが新しい時は 200（切り戻した前の版が動けるようにするため）。呼ばれるたびに読むので、移行が終われば、起動し直さなくても 200 になる。
+   - 一番外側の ASGI の層で、`X-Request-Id`（受け取った値が UUID の形ならそれ、違えば新しい番号）と `X-Cytellect-Version`（`code_revision`）を応答に付ける。番号は `ContextVar`（`REQUEST_ID`）に置き、記録（W22）が読む。`BaseHTTPMiddleware` は使わない。後から足した層が外側になるので、ほかの層（W06-1、K6-1）は、`install` の中で、この層より前に足す。
+   - `security` の、送り元と `X-Cytellect-Request` の確認を、`cloud` の時の `/v1/internal/` で始まる道だけ飛ばす（`local` の答えは変えない）。Cookie を使わず、票か ID トークンで確かめる窓口なので、偽の依頼を送らせる攻撃は成り立たない。
+4. `GET /v1/ready`：`store.read()` で `alembic_version` と `retention_policy` を読む。よければ 200 `{"status": "ready", "version": …, "schema": …}`。だめなら 503 で、`database_unreachable`、`schema_outdated`（DB の番号が `schema_head()` より小さいか、まだない）、`retention_policy_missing`（この環境の決まりが記録されていない。別の環境の DB につないだ時も）、`database_read_only`（書き込めない。DB が読み取り専用の設定か、複製の台か、役割に書き込みの権利がない。書かずに、DB に尋ねる）のどれか。`schema` は DB の番号。DB のほうが新しい時は 200（切り戻した前の版が動けるようにするため）。呼ばれるたびに読むので、移行が終われば、起動し直さなくても 200 になる。
+   - 5 秒以内に答える（`READY_SECONDS`。監視は 10 秒で切る）。DB に尋ねるのは別のスレッドで、答えがなければ `database_unreachable`。
+   - 尋ねる間だけ、DB を待つ秒数を 3 秒にする（`postgres.patience()`）。答えない接続は捨て、残りの時間でつなぎ直す。ほかの依頼の待ち方は変えない。
+   - 中身は関数 `readiness(settings, store)` に置く（W20-1 の `cloud check` も、これを呼ぶ）。
 5. `/v1/health` は変えない。Cloud Run の起動の確認には `/v1/health`、公開の手順と監視には `/v1/ready` を使う。DB が短く止まっても、台が作り直されないようにするため。
-6. 起動の命令は `cytellect serve --host 0.0.0.0 --port 8080`。`CYTELLECT_DATA_DIR=/tmp/cytellect` は、Cloud Run ではメモリーの上にある。いまの `configure_private_tmp` をそのまま使い、置く量は `CYTELLECT_FILE_CACHE_BYTES` で抑える。
+6. 起動の命令は `cytellect serve --host 0.0.0.0 --port 8080`。`CYTELLECT_DATA_DIR=/tmp/cytellect` は、Cloud Run ではメモリーの上にある。いまの `configure_private_tmp` をそのまま使い、置く量は `CYTELLECT_FILE_CACHE_BYTES`（K5-1）で抑える。
+7. `cytellect cloud migrate`。`CYTELLECT_WORKSPACE_RETENTION_MODE` の値を `retention_policy` に記録する。`cloud` の時は、API と同じ 2 の確認をすべて通し、ジョブだけが使う住所 `CYTELLECT_DATABASE_DIRECT_URL` にも、`CYTELLECT_DATABASE_URL` と同じ形を求める。`cloud` でない時（開発者の DB と試験）は、この住所があり、決まりが `ttl` か `manual` であればよい。合わなければ、DB に触らずに、2 と同じ文と終了コード 2 で終わる。記録済みの決まりと違えば、移行もせずに `cloud_migrate_failed: the database records the retention mode <記録>, CYTELLECT_WORKSPACE_RETENTION_MODE is <設定>` で終わる（終了コード 1）。
+8. 記録と違う決まりの API は、DB に書けない。`Store.transaction()` が、PostgreSQL では書き込みのたびに記録を読み、違えば 503 `service_read_only` にする。`/v1/ready` の答えには頼らない。見ることはできる。SQLite の動きは変えない。
 
-**手順** (1) `Settings` と必須の確認。(2) `install` の空の形と、窓口の一覧。(3) `/v1/ready`。(4) ヘッダーと、`/v1/internal/` の扱い。
+**手順** (1) `Settings` と必須の確認。(2) `install` の空の形と、窓口の一覧。(3) `/v1/ready`。(4) ヘッダーと、`/v1/internal/` の扱い。(5) `migrate`。
 
-**試験** `tests/test_cloud_app.py`（SQLite でも動く。`Settings(…, runtime="cloud")` を直接作る）：必須の名前を 1 つずつ抜き、出力に値が出ない。外した 4 つの窓口が、`local` にはあり、`cloud` では 404 か 405 になる（名前を変えると失敗する）。`/v1/ready` の 4 つの答え。版と依頼の番号のヘッダー。`/v1/internal/` 以外では、送り元の確認が残る。命令は `uv run pytest tests/test_cloud_app.py`。
+**試験** 命令は `uv run pytest tests/test_cloud_app.py`。
+
+- `tests/test_cloud_app.py`（SQLite でも動く。`Settings(…, runtime="cloud")` を直接作る）：必須の名前を 1 つずつ抜くか、違う形にすると、`serve` と `cloud migrate` のどちらも、名前だけを出して終わる。外した 5 つの窓口が、`local` にはあり、`cloud` では 404 か 405 になる（名前を変えると失敗する）。`/v1/ready` の 5 つの答えと、DB が答えない時の時間。版と依頼の番号のヘッダーが、断る時と失敗の時の答えにも付く。`/v1/internal/` 以外では、送り元の確認が残る。`CYTELLECT_ENVIRONMENT` を読む場所の一覧。`migrate` と同じ準備をした DB に、2 つの環境の API が、それぞれ書き込める。DB が止まっていても、プロセスが起動する。`local` の窓口が契約の一覧と同じで、足したヘッダーが付かない。
+- `tests/test_postgres.py`（PostgreSQL だけ）：移行の前に起動した API の `/v1/ready` が、`migrate` の後に 200 になり、書き込める（2 つの環境）。記録と設定が違う `migrate` は、何も変えない。記録と違う決まりの API は、どちらの向きでも、書くことも掃除もできない。黙った接続を捨てて、つなぎ直す。
 
 **完了の条件** `cloud` の API が、移行の済んだ PostgreSQL で起動し、`/v1/ready` が 200 になる。`local` の起動の時間と応答が変わらない。
 
@@ -419,7 +460,7 @@
 
 **いまの動き** `DELETE /v1/workspaces/{wid}`（`app.py:345`）は `deleted` を真にし、作業プロセスの `cleanup` が数秒で消す。「消すまで残す」設定を `localhost` 以外で断る決まり（`config.py:126`）は、クラウドでは K7 が外してある。`touch`（`app.py:196`）は、この設定では何も書かない。
 
-**変えるもの** 移行 `0021_trash`、`api/db.py`、`api/app.py`（`delete_workspace`、`touch`）、新しい `api/cloud/trash.py` と `api/cloud/deletions.py`、`api/cloud/cli.py`。
+**変えるもの** 移行 `0022_trash`、`api/db.py`、`api/app.py`（`delete_workspace`、`touch`）、新しい `api/cloud/trash.py` と `api/cloud/deletions.py`、`api/cloud/cli.py`。
 
 **仕様**
 
@@ -432,7 +473,7 @@
    |---|---|---|
    | 行がない | `purge_after` が過ぎ、`lease_until` が残る仕事がないことを確かめ、行を作る | `waiting` |
    | `waiting` | DB の外に `purge` の記録を書く | `objects` |
-   | `objects` | 取引の外で `store.files.delete_workspace(wid, 試行の番号)`。`labs/<研究室>/<解析>/` の下のすべてと、その解析の `fields.storage` が指す、この外の `key`（圧縮の前の `incoming/…`）を消す。消した数を足す | `rows` |
+   | `objects` | 取引の外で `store.files.delete_workspace(wid, 試行の番号)`。`labs/<研究室>/<解析>/` の下のすべてと、その解析の `fields.storage`、`replaced_fields.storage`、`imports.storage` が指す、この外の `key`（圧縮の前の `incoming/…`）を消す。消した数を足す | `rows` |
    | `rows` | 1 つの取引で、解析の行がある 13 の表と `uploads` の行を消し、`usage_ledger` の `workspace_id` と `job_id` を空にし、`workspaces` の行も消す | `done` |
 
    - どこで止まっても、次の夜に同じ `state` から続ける。各段は、2 回行っても同じ結果になる。1 つの解析の失敗は、記録して次の解析へ進む。
@@ -464,13 +505,13 @@
 1. `cytellect cloud nightly`（Cloud Run のジョブ `cytellect-nightly`、毎日 3:00 日本時間）。順に、(1) ゴミ箱を空にする、(2) 掃除、(3) DB の書き出し、(4) 画像のバックアップ。(3) と (4) は K19 が足す。1 つが失敗しても次へ進み、最後に、失敗があれば終了コード 1。段ごとに `event = "nightly_step"`、`code`、`count`、`bytes`、`seconds` を記録する。
 2. スイッチ（`service_flags`）。`purge`（なければ有効）と `sweep_delete`（なければ無効）。変えるのは `cytellect cloud flag <名前> <true|false> --reason <文>` だけ（`updated_by` は `cli`）。値は処理の始めに読むので、次の夜から効く。
 3. 掃除の順。
-   1. `read()` で、使っている場所の集まりを作る：`fields.storage` と `numerical_tables.storage` のすべての `key`、`revisions` と `jobs` の `result_dir`、`jobs.payload.gpu_result_dir`、`lease_until` が残る試行の `runs/<試行>/`。ゴミ箱の中の解析は、行があるので使っている側に入る。
-   2. `labs/` を端から読む。`fields/` と `tables/` の下は 1 つずつの名前で、`runs/` の下は試行の場所で比べ、集まりになく、書かれてから 14 日を過ぎたものを候補にする。決めた形でない名前は候補にせず、`unknown` として数だけを記録する。
+   1. `read()` で、使っている場所の集まりを作る：`fields.storage`、`replaced_fields.storage`、`imports.storage`、`numerical_tables.storage` のすべての `key`、`revisions` と `jobs` の `result_dir`、`jobs.payload.gpu_result_dir`、`lease_until` が残る試行の `runs/<試行>/`。ゴミ箱の中の解析は、行があるので使っている側に入る。
+   2. `labs/` を端から読む。`fields/`、`imports/`、`tables/` の下は 1 つずつの名前で、`runs/` の下は試行の場所で比べ、集まりになく、書かれてから 14 日を過ぎたものを候補にする。決めた形でない名前は候補にせず、`unknown` として数だけを記録する。
    3. 消す直前に、候補の場所をもう一度 DB で確かめる。1 つでも使っていれば、消さずに失敗で終わる（`sweep_in_use`）。
    4. 候補のオブジェクトの数か大きさが、全体の 1%（全体が 1,000 個より少ない間は 10 個）を超えたら、消さない（`sweep_limit`）。`sweep_delete` が無効の間は、数と理由を記録するだけで、失敗にしない。有効な時は失敗にする。候補が正しいと番号で確かめたら、オーナーの許可を得て `cytellect cloud nightly --only sweep --accept <候補の数>` を動かす。数が同じ時だけ、1 回に限り、上限を超えて消す。
    5. `sweep_delete` が有効な時だけ、1,000 個ずつ消す。無効なら、数と大きさだけを記録する。
 4. 始めの 14 日は `sweep_delete` を無効のまま毎晩動かす。14 日続けて `sweep_in_use` が 0 で、候補の中身が、失敗した試行と登録されなかった画像だけだと番号で確かめたら、オーナーに記録を示して有効にする。
-5. `incoming/` は、書かれてから 48 時間を過ぎ、どの `fields.storage` の `key` でもないものを毎晩消す（削除の防止は付いていない）。消す直前に、その名前を DB でもう一度確かめる。登録した元画像は、圧縮が終わって `storage` から外れるまで、何日たっても消さない。受付の期限（W13）は 24 時間以内なので、送っている途中のものも消えない。この掃除は `sweep_delete` に従わず、いつも行う。その解析に動いている仕事がある時は、次の夜に回す。`uploads` の `reserved` で期限の過ぎた行は `expired` にする。
+5. `incoming/` は、書かれてから 48 時間を過ぎ、`fields.storage`、`replaced_fields.storage`、`imports.storage` のどの `key` でもないものを毎晩消す（削除の防止は付いていない）。消す直前に、その名前を DB でもう一度確かめる。登録した元画像は、圧縮が終わって `storage` から外れるまで、何日たっても消さない。受付の期限（W13）は 24 時間以内なので、送っている途中のものも消えない。この掃除は `sweep_delete` に従わず、いつも行う。その解析に動いている仕事がある時は、次の夜に回す。`uploads` の `reserved` で期限の過ぎた行は `expired` にする。
 6. DB の外の最後の記録と、いまの状態が違う解析には、足りない記録（ゴミ箱の中なら `trash`、戻してあるなら `restore`）を書く。
 
 **試験** `tests/test_cloud_nightly.py`：使っているファイル、14 日より新しい候補、形の違う名前は消えない。1% と 10 個の境で止まる。`--accept` は、数が違えば消さない。確かめ直しの間に行が増えたら止まる。段の 1 つが失敗しても、残りが動く。OS-06 は検証環境で 14 日。OS-08 は、削除の防止を付けない試験専用の置き場所を使い、`nightly --now <時刻>`（`staging` だけで使える）で 31 日進め、本体、DB、バックアップを番号で探す。消した控え（`purges` と `ledger/deletions/`）は探す対象から除く。命令は `uv run pytest tests/test_cloud_nightly.py`。
@@ -542,6 +583,8 @@
 
 **完了の条件** 100 枚の解析でも、1 回の操作の文の数が上限以内。負荷の試験（W24）で、ロックの待ちが 0.5 秒以内（95%）。超えたら、解析ごとのロックに分ける作業を別に起こす。マージ前の確認を済ませた。
 
+**F6 で済んだこと**（2026-12-25） 仕様の 1 から 5 と、`tests/test_statement_counts.py`。1,000 視野の解析に要るので、[F6](units-images.md#f6-枚数色の数容量の上限を見直す) に入れた。数は、9 枚でも 16 枚でも同じ：`POST …/runs` 16、`accept` 14、`selection` 10、`region-cohorts` 20、`advance_workspace_runs` は変化なし 7、1 件が終わった時 9、8 個の工程を待ち行列へ入れる時 33。SQLite と PostgreSQL 16 で同じ数になる（K2-2 とのマージの後に数えた）。工程を待ち行列へ入れる時の数は、同じ選び方で始めた前の実行 1 件につき 1 つ増える（画像の数にはよらない）。残るのは、負荷の試験（W24）。
+
 **戻し方** RB-5（PC 版は RB-1）。
 
 ### W07-1 研究室ごとの枠（API の側）
@@ -552,9 +595,9 @@
 
 **目的** 研究室ごとに、1 か月の画像の枚数、保管の容量、同時に動く仕事の数を決める。超えた分は、理由と再開日とともに待つか断る。AI の額は中継サービスの側で決める（担当は別）。
 
-**いまの動き** 上限は 1 つの解析につき 100 枚と 2 GiB（`config.py:101`、`102`）。研究室の合計は、どこにも数えていない。
+**いまの動き** 画像の数に上限はない（F6）。1 つの解析の容量は、置いた時だけ `CYTELLECT_MAX_UPLOAD_BYTES` で断る（`api/capacity.py` の `check_room`）。研究室の合計は、どこにも数えていない。
 
-**変えるもの** 移行 `0023_lab_limits`、`api/cloud/limits.py`（新しい）、`api/cloud/job_queue.py`、`api/workspace_runs.py`、W13 の受付、`api/cloud/cli.py`。
+**変えるもの** 移行 `0024_lab_limits`、`api/cloud/limits.py`（新しい）、`api/cloud/job_queue.py`、`api/workspace_runs.py`、W13 の受付、`api/cloud/cli.py`。
 
 **仕様**
 
@@ -567,7 +610,7 @@
 
    既定の値は設定 `CYTELLECT_LAB_LIMITS`（JSON、同じ 3 つのキー）。段階 4 からは `production` で必須にする。値は、段階 3 の最初の研究室の、月の最大の 2 倍から始める。
 2. 枚数は、その月に検出を動かした画像の数。同じ画像は、同じ月に何回動かしても 1 枚。輪郭の直し、測り直し、比較、統計は数えない。解析を消しても、`lab_usage` の行は残す（その月の枚数を減らさないため）。K16-1 の試験と OS-08 は、この表を除いて探す。月は日本時間で区切る（研究者に示す再開日のため。費用の台帳の月とは別）。
-3. `claim` は、検出をする仕事（K6-1 の 3 と同じ見方で、`recipe.source` が `manual`、`imported` 以外）を渡す時に、まだ数えていない画像を `lab_usage` に足す。足すと枠を超えるなら、渡さずに `waiting = "lab_images"` にして、次の候補へ進む。
+3. `claim` は、検出をする仕事（`recipe.source` が `manual`、`imported` 以外で、元の版の輪郭がない画像がある解析）を渡す時に、まだ数えていない画像を `lab_usage` に足す。検出をする画像の番号は、仕事を作る時に `job_queue.facts` で調べて書いておく（`claim` は版の条件を読まない。K6-1）。足すと枠を超えるなら、渡さずに `waiting = "lab_images"` にして、次の候補へ進む。
 4. 実行を始める時（`POST …/runs`）、その月の枠が残っておらず、数えていない画像を含むなら、429 `lab_limit_reached` で断る。少しでも残っていれば受け付け、入る分だけ動かす。
 5. 容量は、ゴミ箱を除く `workspaces.bytes` の合計。画像の受付で、送る分を足して超えるなら、413 `lab_storage_full` で断る。復元はいつでもできる。
 6. 同時の数は、`claim` が、その研究室の動いている仕事の数（`originals-compress` を除く）で確かめる。超える分は、理由を付けずに待つ（ほかの仕事が終われば進むため）。
@@ -621,7 +664,7 @@
 
 **いまの動き** 研究室の区切りは、窓口が `workspaces.owner` を比べることだけで守っている（`app.py:177`）。番号の列があるのは `workspaces` と `jobs` だけ。
 
-**変えるもの** 移行 `0024_lab_columns`、`api/db.py`、`api/cloud/postgres.py`、W06 の確認の層、`api/cloud/` の中で全部の研究室を扱う所（`dispatch`、定期処理、台の窓口、夜間の処理）。
+**変えるもの** 移行 `0025_lab_columns`、`api/db.py`、`api/cloud/postgres.py`、W06 の確認の層、`api/cloud/` の中で全部の研究室を扱う所（`dispatch`、定期処理、台の窓口、夜間の処理）。
 
 **仕様**
 
@@ -648,11 +691,11 @@
 
 **目的** DB が、行ごとに研究室の番号を確かめ、違う研究室の行を見せず、書かせない。
 
-**変えるもの** 移行 `0025_row_security`、`api/cloud/app.py`（`/v1/ready`）、`api/cloud/cli.py`（`check` に 3 つの確認を足す）、`tests/test_row_security.py`、手順書（役割の作り方と、制限を外す SQL）。
+**変えるもの** 移行 `0026_row_security`、`api/cloud/app.py`（`/v1/ready`）、`api/cloud/cli.py`（`check` に 3 つの確認を足す）、`tests/test_row_security.py`、手順書（役割の作り方と、制限を外す SQL）。
 
 **仕様**
 
-1. 移行 `0025_row_security`（PostgreSQL だけ。SQLite では何もしない）。`workspaces` を含む 14 の表と、`uploads`、`usage_ledger`、`lab_usage`、`lab_limits`、`purges` に行う。
+1. 移行 `0026_row_security`（PostgreSQL だけ。SQLite では何もしない）。`workspaces` を含む 14 の表と、`uploads`、`usage_ledger`、`lab_usage`、`lab_limits`、`purges` に行う。
 
    ```sql
    ALTER TABLE t ALTER COLUMN lab_id SET NOT NULL;      -- usage_ledger と purges を含む

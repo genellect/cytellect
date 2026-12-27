@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 from cytellect_api.analysis_spec import AnalysisSpec
 from cytellect_api.config import Settings
@@ -119,3 +122,7 @@ def test_a_setting_takes_the_earlier_way_of_sizing_nuclei_back_into_use(tmp_path
     monkeypatch.setenv("CYTELLECT_NUCLEAR_SCALE", "nuclear-size/9.9.9")
     with pytest.raises(ValueError, match="nuclear_scale_protocol_invalid"):
         Settings.from_env()
+    # The Docker edition passes on only what compose.yaml names: to the worker, which builds the runs.
+    services = re.split(r"(?m)^  (\w+):\n", (Path(__file__).resolve().parents[1] / "compose.yaml").read_text(encoding="utf-8"))
+    worker = services[services.index("worker") + 1]
+    assert "CYTELLECT_NUCLEAR_SCALE: ${CYTELLECT_NUCLEAR_SCALE:-}" in worker.partition("volumes:")[0]

@@ -32,7 +32,7 @@ def silver_f(subtract="0"):
 def silicon():
     units = [Unit(name, str(index), float(value)) for name, values in CASES["sirstv"]["data"].items() for index, value in enumerate(values)]
     first, *others = CASES["sirstv"]["data"]
-    return compare_units(units, [first, *others], contrasts=[(name, first) for name in others])
+    return compare_units(units, [first, *others], contrasts=[*zip([first, *others], [*others, first], strict=True)])
 
 
 ANSWERS = {
@@ -45,8 +45,8 @@ ANSWERS = {
     "atmwtag-as-printed": ("atmwtag", "f", silver_f, 1e-8),
     "atmwtag-minus-107.868": ("atmwtag", "f", lambda: silver_f("107.868"), 1e-9),
     "sirstv-f": ("sirstv", "f", lambda: silicon()["omnibus"]["statistic"], 1e-9),
-    # The standard error of a contrast is the residual standard deviation times the square root of 2/5.
-    "sirstv-sd": ("sirstv", "residual_sd", lambda: silicon()["comparisons"][0]["standard_error"] * (5 / 2) ** .5, 1e-9),
+    # The variance of a difference is a fifth of the sum of both variances, so those of the ring of differences add up to twice the residual variance.
+    "sirstv-sd": ("sirstv", "residual_sd", lambda: (sum(row["standard_error"] ** 2 for row in silicon()["comparisons"]) / 2) ** .5, 1e-9),
     "norris": ("norris", "r_squared", lambda: correlate_common_units(*series("norris"), "pearson")["statistic"] ** 2, 1e-9),
     "tuna": ("tuna", "rho", lambda: correlate_common_units(*series("tuna"), "spearman")["statistic"], 1e-9),
     "depression": ("depression", "p_two_sided", lambda: compare_common_units(*series("depression"), "wilcoxon")["p_value"], 1e-9),

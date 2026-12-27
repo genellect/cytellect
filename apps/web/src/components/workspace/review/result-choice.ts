@@ -35,13 +35,15 @@ export interface SavedResultLike {
   acquisition?: {test_withheld?: string[]} | null;
   /** Every observation the result read, with whether it was excluded (a comparison; an association per axis). */
   observation_ledger?: SavedObservationLike[];
+  /** In its place when the result is read without its observations: the excluded regions of each field it read. */
+  excluded_regions?: Record<string, number[]>;
   spec?: {selection?: SavedSelectionLike; x_selection?: SavedSelectionLike; y_selection?: SavedSelectionLike;
     /** The comparison's test ("none" without inference), the association's method and the design, as requested. */
     test?: string | null; method?: string | null; design?: {kind?: string | null; runs?: string | null} | null;
     /** The compared pairs of groups, as requested. */
     comparison_family?: {contrasts?: string[][]} | null} | null;
   x_source?: {metric?: string; channel?: SavedChannelLike | null; source_fields?: SavedResultLike["source_fields"]; observation_ledger?: SavedObservationLike[]} | null;
-  y_source?: {metric?: string; channel?: SavedChannelLike | null; source_fields?: SavedResultLike["source_fields"]; observation_ledger?: SavedObservationLike[]} | null;
+  y_source?: {metric?: string; channel?: SavedChannelLike | null; source_fields?: SavedResultLike["source_fields"]; observation_ledger?: SavedObservationLike[]; excluded_regions?: Record<string, number[]>} | null;
   /** Each field's adopted regions (their mask revision), measurement and channels (with the background each was
    * corrected by), its assignment and, for a per-field summary, its excluded regions, as the result recorded them. */
   source_fields?: Array<{field_id: string; region_set?: {region_set_id?: string; mask_revision_id?: string};
@@ -168,6 +170,17 @@ export function changedSources(saved: SavedResultLike["source_fields"], current:
   });
 }
 
+/** One image as the comparison takes it: left out of the analysis, measured now, or measured with values that could not be read. */
+export interface ComparedImage {fieldId: string; excluded?: boolean; result?: unknown; unread?: boolean}
+/** Whether the images of a result are not those of the analysis any more: one was added (measured or not yet), left out, or
+ * has lost the measurement the result read. `ignored`: images that only set a threshold and may stand in either list. */
+export function otherImages(saved: readonly string[], images: readonly ComparedImage[], ignored: readonly string[] = []): boolean {
+  if (!saved.length) return false;
+  const of = new Set(saved), now = new Map(images.filter(image => !image.excluded).map(image => [image.fieldId, image]));
+  return [...now.keys()].some(id => !of.has(id) && !ignored.includes(id))
+    || saved.some(id => {const image = now.get(id);return !ignored.includes(id) && (!image || !image.result && !image.unread);});
+}
+
 /** The fields a saved result was calculated from; an association keeps them per axis (both axes are measured on the
  * same fields). */
 export const resultSourceFields = (result: SavedResultLike) => result.source_fields ?? result.y_source?.source_fields ?? result.x_source?.source_fields;
@@ -189,6 +202,8 @@ export function fieldAssignment(metadata: SavedAssignmentLike | null | undefined
   const values = ASSIGNMENT.map(key => {const value: unknown = metadata?.[key]; return typeof value === "string" ? value.trim() || null : value ?? null;});
   return values.some(value => value !== null) ? JSON.stringify(values) : "";
 }
+/** The assignment of an image that the design places in no group and no run: known, unlike "". */
+export const UNPLACED = "unplaced";
 const ASSIGNMENT = ["condition", "experimental_unit", "sample", "acquisition_date", "pair"] as const;
 export type SavedAssignmentLike = Partial<Record<(typeof ASSIGNMENT)[number], string | null>>;
 /** The regions of a field excluded in its measured table, in ascending order. Undefined when the table is not loaded or
@@ -213,7 +228,7 @@ function recordRegion(record: SavedObservationLike): number | null {
  * summary. A field without such a record is absent. */
 function savedExclusions(result: SavedResultLike): Map<string, number[] | number> {
   const records = result.observation_ledger ?? result.y_source?.observation_ledger ?? result.selection?.records ?? [];
-  const recorded = new Map<string, number[] | number>();
+  const recorded = new Map<string, number[] | number>(Object.entries(result.excluded_regions ?? result.y_source?.excluded_regions ?? {}));
   for (const record of records) {
     const region = recordRegion(record);
     if (region === null || !record.field_id) continue;
@@ -233,7 +248,7 @@ const pairKey = (pairs: string[][]) => JSON.stringify(pairs.map(pair => JSON.str
  * Whether what a saved result was calculated from has changed since in what its measurement does not show
  * (genellect/cytellect#257 NS-04): a nucleus excluded or included again in 画像 (the regions' mask revision is kept), a
  * field assigned to another group, run or pair in 実験, or other pairs of groups compared. Only what both the result
- * and the current choice record is compared: an older result without the record, a table or design not loaded yet, or
+ * and the current choice record is compared (an image the design places nowhere is known to be `UNPLACED`): an older result without the record, a table or design not loaded yet, or
  * pairs not chosen yet are no evidence of a change. A distribution does not read the assignment.
  */
 export function changedInputs(operation: ResultOperation, result: SavedResultLike, current: CurrentSource[], contrasts: string[][]): boolean {
@@ -245,7 +260,7 @@ export function changedInputs(operation: ResultOperation, result: SavedResultLik
     if (typeof saved === "number" ? saved !== now.length : JSON.stringify([...new Set(saved)].sort((a, b) => a - b)) !== JSON.stringify(now)) return true;
   }
   if (operation !== "distribution") for (const field of resultSourceFields(result) ?? []) {
-    const saved = fieldAssignment(field.metadata), now = chosen.get(field.field_id)?.assignment;
+    const saved = fieldAssignment(field.metadata) || (field.metadata && "condition" in field.metadata ? UNPLACED : ""), now = chosen.get(field.field_id)?.assignment;
     if (saved && now && saved !== now) return true;
   }
   const pairs = result.spec?.comparison_family?.contrasts;
@@ -265,21 +280,15 @@ export function savedMeasureLabel(operation: ResultOperation, result: SavedResul
   return measureLabel(condition.metric, condition.regionSet, stain);
 }
 
-/** Why a measure opens as a distribution although the groups could be compared, and what can be done. */
-export const SATURATED_REASON = "この染色はすべての比較に飽和した画素を含む群があるため、群間比較はできません。別の染色か、面積などの指標を選んでください。";
-
 /** An analysis the chosen measure or design cannot have is changed by the view, and the researcher reads why
  * (genellect/cytellect#257 SR-04). With two or more groups the result is the group comparison (owner decision 15,
- * 2026-11-21): the distribution is an analysis only of a design without a comparison, or the fallback when every
- * pair holds saturated pixels. */
-export function automaticOperation({operation, comparable, canAssociate, saturated, saturatedAny, descriptive}: {
-  operation: ResultOperation; comparable: boolean; canAssociate: boolean; saturated: boolean; saturatedAny: boolean; descriptive: boolean;
+ * 2026-11-21): the distribution is an analysis only of a design without a comparison. */
+export function automaticOperation({operation, comparable, canAssociate, descriptive}: {
+  operation: ResultOperation; comparable: boolean; canAssociate: boolean; descriptive: boolean;
 }): {operation: ResultOperation; reason: string} | null {
-  if (operation === "association" && !canAssociate) return {operation: comparable && !saturated ? "comparison" : "distribution", reason: saturatedAny
-    ? "飽和した画素を含む群があるため、相関は計算しません。" : "この指標では相関を計算できません。"};
-  if (operation === "comparison" && saturated) return {operation: "distribution", reason: SATURATED_REASON};
-  if (operation === "distribution" && comparable && !saturated) return {operation: "comparison", reason: ""};
-  if (operation === "distribution" && !descriptive && !saturated) return {operation: "comparison", reason: "この指標は分布を出せません。"};
+  if (operation === "association" && !canAssociate) return {operation: comparable ? "comparison" : "distribution", reason: "この指標では相関を計算できません。"};
+  if (operation === "distribution" && comparable) return {operation: "comparison", reason: ""};
+  if (operation === "distribution" && !descriptive) return {operation: "comparison", reason: "この指標は分布を出せません。"};
   return null;
 }
 

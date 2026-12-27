@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import type {WorkspaceSelection} from "../src/lib/workspace/api-adapter";
@@ -32,6 +33,7 @@ async function nucleolarWorkspace(context:BrowserContext,page:Page){
     rows:[{condition:"A",experimental_unit:"unit-0",run:null,fields:1,nuclei:3,resolved:2,missing:1,excluded:0,reasons:{no_candidate:1}},
           {condition:"B",experimental_unit:"unit-1",run:null,fields:1,nuclei:2,resolved:2,missing:0,excluded:0,reasons:{}}],
     warnings:[{run:null,difference_points:33.3,fractions:{A:0.3333,B:0}}]};
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route))return;
 
@@ -59,7 +61,7 @@ async function nucleolarWorkspace(context:BrowserContext,page:Page){
     if(path.endsWith("/compartment-ledger")){const rid=path.split("/")[3];return json({policy:"unresolved-as-missing/1.0.0",fields:ledgers[rid]});}
     if(path.endsWith("/region-cohorts")){cohort=body;return json({job_id:"cohortjob",revision_id:"cohort"},202);}
     if(path.endsWith("/review")){review=body;return json({reviewed:true});}
-    if(path.endsWith("/common-statistics")){if(method==="POST"){statistics=body;posted.push(body);return json({job_id:"stats"},202);}
+    if(path.endsWith("/common-statistics")||path==="/v1/jobs/stats/result"){if(method==="POST"){statistics=body;posted.push(body);return json({job_id:"stats"},202);}
       return json({revision_id:"cohort",source_kind:"region-2d",analysis_kind:"region-comparison",region_comparison_version:"2.0.0",spec:statistics,comparisons:[],counts:[],warnings:["compartment_missing_rate_differs"],source_fields:[],estimates:null,compartment_missing:missing,figure:{source_files:[]}});}
     // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
     const measured=(path:string)=>{const rid=path.split("/")[3],fid=rid.endsWith("2")?"f2":"f1";return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].map(region_id=>({region_id,channel_id:"c2",area_px:region_id*10,area_um2:null,mean:30,median:29,integrated:300}))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:[1,2].map(id=>({id,points:id===1?[[3,3],[12,3],[12,12],[3,12]]:[[18,18],[28,18],[28,28],[18,28]]})),metadata:{mask_revision_id:`mask-${rid}`}};};

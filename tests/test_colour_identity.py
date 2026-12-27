@@ -76,12 +76,20 @@ def test_the_order_decides_only_where_a_file_says_nothing_and_the_field_says_so(
     known = KnownColours()
     assert known.identify([Colour(), Colour()]) == [("c1", "new"), ("c2", "new")]
     assert known.identify([Colour(), Colour()]) == [("c1", "position"), ("c2", "position")]
-    # "Cy3" in one file, no name in another, as many colours: by the order. From then on the id is known as Cy3.
-    assert known.identify(named("Cy3", "DAPI")) == [("c1", "position"), ("c2", "position")]
-    assert known.identify(named("DAPI", "Cy3")) == [("c2", "name"), ("c1", "name")]
-    assert known.identify(named("GFP", "DAPI")) == [("gfp", "new"), ("c2", "name")]
+    # A colour that a file names is never matched by the order to one without a name, and none without a name to one that has one.
+    assert known.identify(named("Cy3", "DAPI")) == [("cy3", "new"), ("dapi", "new")]
+    assert known.identify([Colour(), Colour()]) == [("c1", "position"), ("c2", "position")]
+    assert known.identify([Colour("DAPI"), Colour()]) == [("dapi", "name"), ("c2-2", "new")]
     # Another number of colours says nothing about which is which.
-    assert known.identify([Colour(), Colour(), Colour()]) == [("c1-2", "new"), ("c2-2", "new"), ("c3", "new")]
+    assert known.identify([Colour(), Colour(), Colour()]) == [("c1-2", "new"), ("c2-3", "new"), ("c3", "new")]
+
+
+def test_of_one_colour_alone_there_is_no_order():
+    known = KnownColours()
+    known.identify(named("DAPI"))
+    # It is none that has a name, and all that say nothing are one.
+    assert [known.identify([Colour()]) for _ in range(2)] == [[("c1", "new")], [("c1", "position")]]
+    assert known.identify(named("CH1")) == [("ch1", "new")] and known.identify([Colour(excitation_nm=561)]) == [("c1-2", "new")]
 
 
 def test_two_colours_of_one_name_keep_their_places():
@@ -101,14 +109,93 @@ def test_the_order_is_no_evidence_against_what_is_known():
     known.identify([Colour(), Colour()])
     known.identify(named("DAPI", "GFP", "Cy5"))
     assert known.identify(named("DAPI", "FBL")) == [("dapi", "name"), ("fbl", "new")]
-    assert known.identify([Colour("DAPI"), Colour("GFP"), Colour()]) == [("dapi", "name"), ("gfp", "name"), ("cy5", "position")]
+    assert known.identify([Colour("DAPI"), Colour("GFP"), Colour()]) == [("dapi", "name"), ("gfp", "name"), ("c3", "new")]
+
+
+def test_two_recorded_names_that_differ_never_share_an_id():
+    """A word is no number of a detector because it ends in one, and what a dye was bound to is a part of its name."""
+    known = KnownColours()
+    markers = "CD3 CD4 CD8 CD11 CD20 CD31 CD138 CDC42 CDC20 CDT1 SMC1 SMC3 WT1 FLT1 SDC1 EXT1 EMC2 C3 C4 T7 Live Dead NPM1 FBL PD-L1 Ki-67 p53 p21 H3K9me3 H3K27me3".split()
+    found = [ids(known, named("DAPI", marker))[1] for marker in markers]
+    assert len({*found, "dapi"}) == len(markers) + 1 and all(Colour(marker, among_names=True).stain for marker in markers)
+    assert ids(known, named("Ki67", "DAPI", "PDL1")) == [found[markers.index("Ki-67")], "dapi", found[markers.index("PD-L1")]]
+    for first, second in ((Colour("NPM1-AF488"), Colour("FBL-AF488")), (Colour("GFP-NPM1"), Colour("FBL-GFP")),
+                          (Colour("NPM1", "Alexa Fluor 488"), Colour("FBL", "Alexa Fluor 488")), (Colour("AF488"), Colour("NPM1-AF488"))):
+        known = KnownColours()
+        assert known.identify([Colour("DAPI"), first])[1][0] != known.identify([Colour("DAPI"), second])[1][0]
+    # The same name in another order of its parts, with the track of its microscope, and in short as the makers write it.
+    known = KnownColours()
+    known.identify([Colour("GFP-NPM1"), Colour("Hoechst 33342")])
+    assert [how for _, how in known.identify([Colour("NPM1-EGFP-T2"), Colour("H3342-T3", "Hoechst 33342")])] == ["name"] * 2
+
+
+@pytest.mark.parametrize(("dye", "names"), [
+    ("Alexa Fluor 594", ("ER", "AR", "PR", "AXL", "LXR", "FXR", "LAR", "EXO1", "LEF1")), ("Texas Red", ("TEAD", "TEAD1", "TAX", "RAD")),
+    ("Rhodamine", ("RHOA", "RHOB", "RHOD", "RAN")), ("DyLight 488", ("DLG", "DLG1", "DIG")), ("Alexa Fluor 488", ("AURKA", "ALX", None))])
+def test_what_a_dye_was_bound_to_counts_however_short_its_name_is(dye, names):
+    """The letters of a receptor may all occur in the name of its dye."""
+    known = KnownColours()
+    found = [known.identify([Colour("DAPI", "DAPI"), Colour(name, dye)])[1] for name in names]
+    assert len({one for one, _ in found}) == len(names) and {how for _, how in found} == {"new"}
+    # And each of them is found again.
+    assert [known.identify([Colour(name, dye), Colour("DAPI", "DAPI")])[0] for name in names] == [(one, "name") for one, _ in found]
+
+
+def test_two_colours_of_one_name_are_known_by_their_light_in_whatever_order_they_come():
+    """One stain in two lights, or two detectors behind it: a file may call both the same."""
+    first, second = Colour("DAPI", None, 405), Colour("DAPI", None, 488)
+    known = KnownColours()
+    assert known.identify([first, second]) == [("dapi", "new"), ("dapi-2", "new")]
+    assert known.identify([second, first]) == [("dapi-2", "name"), ("dapi", "name")]
+    # Without a light, by how each of them is written.
+    first, second = Colour("GFP low", "EGFP"), Colour("GFP high", "EGFP")
+    known = KnownColours()
+    names = [name for name, _ in known.identify([first, second])]
+    assert [name for name, _ in known.identify([second, first])] == names[::-1]
+
+
+def test_numbers_count_where_a_file_has_no_names():
+    assert KnownColours().identify(named("C1", "C2", "C3")) == [("c1", "new"), ("c2", "new"), ("c3", "new")]
+    assert Colour("C3").stain is None and Colour("Live").stain is None and Colour("Ch2-T1").stain is None and Colour("OP4CH").stain is None
+    assert all(Colour(text).stain is None for text in ("CH1_Projection", "3D SIM 640", "Red camera", "ch1sk1fk1fl1", "Fluorescence", "ch 0", "Rainbow"))
+
+
+def test_recorded_light_decides_before_the_order():
+    known = KnownColours()
+    first, second = Colour("GFP", None, 488), Colour("GFP", None, 561)  # one name twice in a file
+    assert ids(known, [first, second]) == ["gfp", "gfp-2"] and ids(known, [second, first]) == ["gfp-2", "gfp"] and ids(known, [second]) == ["gfp-2"]
+    # Where the light is the same, the way in which they are written.
+    known = KnownColours()
+    dye = "Alexa Fluor 488"
+    assert ids(known, [Colour("CH2", dye), Colour("CH3", dye)]) == ["alexa488", "alexa488-2"] and ids(known, [Colour("CH3", dye), Colour("CH2", dye)]) == ["alexa488-2", "alexa488"]
 
 
 def test_exported_colours_are_their_own():
     known = KnownColours()
     known.identify(named("Red", "Green", "Blue"))
-    assert known.identify(named("Blue")) == [("blue", "name")]
+    assert known.identify(named("Blue")) == [("blue", "shade")]
     assert related(Colour(name="Green"), Colour(name="GFP")) == "unknown"
+
+
+def test_the_shade_in_which_a_stain_is_shown_is_said_and_that_of_a_bright_picture_is_none():
+    """A picture that was exported in the colours of the screen goes with the stains that are shown in them, and that is no name. The
+    red of a photograph is no stain, whichever came first."""
+    lif = [Colour("Blue", "DAPI"), Colour("Green", "Alexa Fluor 488"), Colour("Gray", "Alexa Fluor 647")]
+    photograph = [Colour(shade, bright=True) for shade in ("Red", "Green", "Blue")]
+    known = KnownColours()
+    assert ids(known, lif) == ["dapi", "alexa488", "alexa647"]
+    for _ in range(2):  # the second one is no more certain than the first
+        assert known.identify(named("Red", "Green", "Blue")) == [("red", "new" if _ == 0 else "shade"), ("alexa488", "shade"), ("dapi", "shade")]
+    assert known.identify(photograph) == [("red-2", "new"), ("green", "new"), ("blue", "new")]
+    assert ids(known, photograph) == ["red-2", "green", "blue"] and ids(known, lif) == ["dapi", "alexa488", "alexa647"]
+    known = KnownColours()
+    assert ids(known, photograph) == ["red", "green", "blue"] and ids(known, lif) == ["dapi", "alexa488", "alexa647"]
+    # Also as they are saved.
+    saved = [{"channel_id": name, "name": shade} for name, shade in (("red", "Red"), ("green", "Green"), ("blue", "Blue"))]
+    for bright, expected in ((True, ["dapi", "alexa488", "alexa647"]), (False, ["blue", "green", "alexa647"])):
+        known = KnownColours()
+        known.add_field({"channels": saved, "reading": {"colours": saved, "bright_ground": bright}})
+        assert ids(known, lif) == expected
 
 
 def test_what_is_saved_with_a_field_is_enough_to_know_its_colours_again():

@@ -27,7 +27,6 @@ export function mapBatchFiles<T extends NamedInput>(columns:readonly BatchColumn
  }
  const values=[...rows.values()].sort((a,b)=>a.key.localeCompare(b.key,"ja",{numeric:true}));
  for(const row of values)for(const column of columns)if(!row.files[column.id])row.errors.push(`${column.id}：画像がありません。`);
- if(values.length>100)errors.push("一度に登録できる視野は100件までです。");
  return {rows:values,errors,valid:values.length>0&&errors.length===0&&values.every(row=>!row.errors.length)};
 }
 

@@ -795,9 +795,10 @@ class Wire:
             answer = self.connection.getresponse()
             first = time.perf_counter() - begun
             content = answer.read()
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException) as error:
             self.connection.close()  # the next request opens a new one
-            return {"status": 0, "headers": {}, "body": b"", "bytes": 0, "first_byte": 0.0, "all": 0.0}
+            return {"status": 0, "headers": {}, "body": b"", "bytes": 0, "first_byte": 0.0, "all": 0.0,
+                    "waited": isinstance(error, TimeoutError)}
         return {"status": answer.status, "headers": {key.lower(): value for key, value in answer.getheaders()},
                 "body": content, "bytes": len(content), "first_byte": first, "all": time.perf_counter() - begun}
 
@@ -1305,7 +1306,8 @@ def detections(images: Sequence[tuple[str, bytes]], seen: Callable[[float], dict
         if got["status"] != 200:
             with contextlib.suppress(ValueError):  # the server's own code, such as that of a memory that is full
                 return {"code": json.loads(got["body"])["error"]}
-            return {"code": "time_limit" if time.monotonic() > until else "server_ended"}
+            # A wait can end a little early by this clock, as it does on Windows: that it ended says enough.
+            return {"code": "time_limit" if got.get("waited") or time.monotonic() > until else "server_ended"}
         network[name] = seen(until)
         if "code" in network[name]:
             return network[name]

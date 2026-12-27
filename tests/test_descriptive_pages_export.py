@@ -9,6 +9,7 @@ from cytellect_analysis.exports import build_export_bundle
 from cytellect_analysis.images import sha256
 from cytellect_analysis.region_exports import build_region_bundle, replay_region_bundle
 from cytellect_analysis.replay import replay
+from region_bundles import unpacked
 from test_descriptive_export import package_inputs
 from test_region_area_exports import descriptive, sources
 from test_region_export import bundle_inputs
@@ -31,7 +32,7 @@ def test_area_bundle_preserves_saved_artifact_bytes_and_replay_separates_figure_
     output = tmp_path / "export"
     build_region_bundle(output, **bundle_inputs(store, config, report), statistics_results=[result],
                         statistics_roots=[(0, saved)], include_raw=True)
-    bundle = output / "bundle"
+    bundle = unpacked(output)
     recorded = json.loads((bundle / "statistics/0/result.json").read_text(encoding="utf-8"))
     assert recorded == result
     for filename in result["figure"]["source_files"]:

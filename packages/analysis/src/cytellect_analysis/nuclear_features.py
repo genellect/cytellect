@@ -19,7 +19,7 @@ The features describe nuclei only (StarDist nuclear region sets). Nucleolar shap
     measurable, not excluded nucleus of the revision's fields with that acquisition date. No threshold is taken
     from another image, date or publication.
   A nucleus has no signal value when the background was not established, it touches the image border, any of its
-  pixels is saturated (at the acquisition limit when one was recorded, else at the storage maximum), its corrected
+  pixels is saturated (as the row of the measured table says, saturation.py), its corrected
   mean is not positive, none of its pixels holds a number, or its signal is below the background spread: corrected mean / (1.4826 x MAD of the
   background pixels) below ``MINIMUM_SIGNAL_TO_BACKGROUND`` (the Signal QC 1.0.0 ratio).
 """
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Collection
 from typing import Any, Callable, Literal
 
 import numpy as np
@@ -36,6 +37,7 @@ from .gfp_gate import batch_otsu
 from .masks import region_boxes, validate_label_array
 from .pixel_values import is_plane, largest_value, numbers
 from .regions import NO_NUMBERS
+from .saturation import saturated as is_saturated
 from .shape_circularity import circularity
 
 PROTOCOL: Literal["nuclear-features/1.0.0"] = "nuclear-features/1.0.0"
@@ -155,12 +157,13 @@ def background_spread(image: np.ndarray, labels: np.ndarray, record: dict[str, A
 
 
 def nuclear_signal(labels: np.ndarray, image: np.ndarray, *, background: float | None, spread: float | None,
-                   background_reason: str | None = None, saturation_value: int | float | None = None,
+                   background_reason: str | None = None, saturated: Collection[int] | None = None,
                    minimum_ratio: float | None = None, keep_pixels: bool = False) -> dict[int, dict[str, Any]]:
     """Corrected pixel statistics of every nucleus label, and the reason a nucleus is not measurable.
 
     ``background`` and ``spread`` come from :func:`background_spread`; without a background every nucleus keeps
-    ``background_reason``. ``minimum_ratio`` defaults to the protocol's MINIMUM_SIGNAL_TO_BACKGROUND. With
+    ``background_reason``. ``saturated`` names the nuclei with saturated pixels (saturation.py); without it they are those that
+    hold the largest number of the type. ``minimum_ratio`` defaults to the protocol's MINIMUM_SIGNAL_TO_BACKGROUND. With
     ``keep_pixels`` each row also holds the nucleus's raw pixels (``pixels``) for a date's pooled threshold.
     """
     validate_label_array(labels)
@@ -171,7 +174,7 @@ def nuclear_signal(labels: np.ndarray, image: np.ndarray, *, background: float |
         raise ValueError("nuclear_features_unavailable")
     if (background is None) != (spread is None) or (background is None and background_reason is None):
         raise ValueError("nuclear_features_unavailable")
-    limit = largest_value(image.dtype) if saturation_value is None else saturation_value
+    limit = largest_value(image.dtype)
     touching = _border_ids(labels)
 
     rows: dict[int, dict[str, Any]] = {}
@@ -192,7 +195,7 @@ def nuclear_signal(labels: np.ndarray, image: np.ndarray, *, background: float |
             row["missing_reason"] = background_reason
         elif rid in touching:
             row["missing_reason"] = "touches_border"
-        elif bool((raw >= limit).any()):
+        elif bool((raw >= limit).any()) if saturated is None else rid in saturated:
             row["missing_reason"] = "saturated_pixels"
         else:
             corrected = raw - background
@@ -284,9 +287,9 @@ def compute_features(keys, report: dict[str, Any], field_snapshot: dict[str, Any
                 raise ValueError("nuclear_features_mismatch")
             provenance_record = _channel_record(tables[fid], channel_id)
             median, spread, reason = background_spread(image, field_labels, provenance_record["background"])
-            limit = provenance_record["channel"].get("acquisition_saturation_value")
+            cut_off = {row["region_id"] for row in tables[fid]["rows"] if row["channel_id"] == channel_id and is_saturated(row)}
             signals[fid] = nuclear_signal(field_labels, image, background=median, spread=spread,
-                                          background_reason=reason, saturation_value=limit,
+                                          background_reason=reason, saturated=cut_off,
                                           keep_pixels=metric == "positive_area_fraction")
             backgrounds[fid] = (median, spread)
         thresholds: dict[str | None, dict[str, Any]] = {}

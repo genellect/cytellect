@@ -1,20 +1,25 @@
-"""Optional full-suite collection receipt; no diagnostics or parameter values. Watches every test's transactions."""
+"""Optional full-suite collection receipt; no diagnostics or parameter values. Watches every test's transactions and results."""
 
 import functools
 import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 # A development environment's own cloud services (CONTRIBUTING.md, 外部サービス) stay out of the tests:
-# CI has none, so a configured environment runs the same tests as CI. Tests that need one set it.
+# CI has none, so a configured environment runs the same tests as CI. Tests that need one set it. The runtime stays out as
+# well: the image of the Web service names its own.
 DEVELOPER_SERVICES = re.compile(
-    r"CYTELLECT_(CELLPOSE_REMOTE_\w+|MODAL_PROXY_\w+|PROPOSAL_URL|PROPOSAL_TOKEN|CLOUD_ACCOUNT_FILE|DATABASE_(DIRECT_)?URL)")
+    r"CYTELLECT_(CELLPOSE_REMOTE_\w+|MODAL_PROXY_\w+|PROPOSAL_URL|PROPOSAL_TOKEN|CLOUD_ACCOUNT_FILE|DATABASE_(DIRECT_)?URL"
+    r"|OBJECT_\w+"
+    r"|RUNTIME|ENVIRONMENT)")
 
 
 @pytest.fixture(autouse=True)
@@ -23,11 +28,17 @@ def _without_developer_services(monkeypatch):
         monkeypatch.delenv(name)
 
 
+@pytest.fixture(autouse=True)
+def _a_disk_with_room(monkeypatch):
+    """The tests do not depend on what is free on this computer; those of a full disk make one (test_capacity.py)."""
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(total=2**40, used=0, free=2**40))
+
+
 # Every other writer waits for an open write transaction, so it touches the database only (docs/architecture.md, Database
 # access). A test fails when the code it runs asks for a stored file (Store.files, Store.safe_path) or opens, makes, moves
-# or deletes one meanwhile, or borrows a second connection while one is open. Finds are kept and reported after the test:
-# raised on the spot, they would be lost in an endpoint's `except Exception`. Python's audit events of files, and how many
-# of their arguments are paths:
+# or deletes one meanwhile, publishes a draft or keeps it before its row is saved, or borrows a second connection while one
+# is open. Finds are kept and reported after the test: raised on the spot, they would be lost in an endpoint's `except
+# Exception`. Python's audit events of files, and how many of their arguments are paths:
 FILE_EVENTS = {"open": 1, "os.mkdir": 1, "os.remove": 1, "os.rename": 2, "os.rmdir": 1, "os.scandir": 1,
                "os.listdir": 1, "shutil.rmtree": 1, "shutil.copyfile": 2}
 _finds: list[str] = []
@@ -36,7 +47,7 @@ _finds: list[str] = []
 def _watch_transactions():
     """Installed once per pytest process; an audit hook cannot be taken back."""
     from cytellect_api import db
-    from cytellect_api.files import LocalFiles
+    from cytellect_api.files import Draft, LocalFiles
     from sqlalchemy import event
     from sqlalchemy.pool import Pool
 
@@ -76,22 +87,51 @@ def _watch_transactions():
         folders[id(self)] = {os.path.join(spelled(value), "") for value in (root, os.path.realpath(root))}
         opened(self, root, *args, **kwargs)
 
-    def watched(what, method, store_of):
+    def watched(what, method, writing):
         @functools.wraps(method)
         def call(self, *args, **kwargs):
             # What the window calls to answer has been found as the method that was asked.
-            if store_of(self).writing() and sys._getframe(1).f_globals["__name__"] != LocalFiles.__module__:
+            if writing(self) and sys._getframe(1).f_globals["__name__"] != LocalFiles.__module__:
                 found(what)
             return method(self, *args, **kwargs)
         return call
 
     db.Store.__init__ = init
-    db.Store.safe_path = watched("Store.safe_path", db.Store.safe_path, lambda store: store)
+    db.Store.safe_path = watched("Store.safe_path", db.Store.safe_path, lambda store: store.writing())
     for name, method in list(vars(LocalFiles).items()):
         if not name.startswith("_"):
-            setattr(LocalFiles, name, watched(f"Store.files.{name}", method, lambda files: files._store))
+            setattr(LocalFiles, name, watched(f"Store.files.{name}", method, lambda files: files._store.writing()))
+    for name in ("publish", "keep"):
+        setattr(Draft, name, watched(f"Draft.{name}", getattr(Draft, name), lambda _draft: db._WRITING.get()))
     event.listen(Pool, "checkout", connections)
     sys.addaudithook(files)
+
+
+# The Web service keeps of a result only the files that it knows, and a job of it fails with a file that it does not know
+# (cytellect_api/cloud/outputs.py). A PC keeps the whole folder, so whoever adds a file would not hear of that before a job fails
+# there: every result that a test publishes on a PC is looked at as the Web service would.
+def _watch_results():
+    from cytellect_api.cloud import outputs
+    from cytellect_api.files import LocalFiles
+
+    publish = LocalFiles.publish_run
+
+    @functools.wraps(publish)
+    def call(self, job, output):
+        place = publish(self, job, output)
+        try:
+            outputs.kept_files(job["kind"], job.get("stage"), output)
+        except Exception as refused:  # Reported after the test, as the finds above.
+            known = outputs.KINDS.get(job.get("kind"))
+            names = [path.relative_to(output).as_posix() for path in output.rglob("*") if path.is_symlink() or not path.is_dir()]
+            unknown = sorted(name for name in names if known and not re.fullmatch(f"{known.kept}|{known.left_out}", name))
+            _results.append(" ".join([str(job.get("kind")), type(refused).__name__, str(refused), *unknown]))
+        return place
+
+    LocalFiles.publish_run = call
+
+
+_results: list[str] = []
 
 
 # Where CYTELLECT_TEST_DATABASE_URL is set, the tests run on PostgreSQL (postgres_store.py), without those marked `sqlite_only`
@@ -116,10 +156,13 @@ else:
 
 
 def _report_finds():
-    finds = sorted(set(_finds))
+    finds, results = sorted(set(_finds)), sorted(set(_results))
     _finds.clear()
+    _results.clear()
     if finds:
         pytest.fail("In an open transaction (docs/architecture.md, Database access): " + "; ".join(finds), pytrace=False)
+    if results:
+        pytest.fail("A result that the Web service refuses (cytellect_api/cloud/outputs.py): " + "; ".join(results), pytrace=False)
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +224,7 @@ def pytest_configure(config):
     if postgres_store:
         postgres_store.install()
     _watch_transactions()
+    _watch_results()
     if config.getoption("shard"):
         _shard(config.getoption("shard"))
     if config.getoption("scientific_collection"):

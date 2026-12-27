@@ -5,11 +5,13 @@ brightness.py. Here the saved tables and image records give it what it needs, an
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from typing import Any, get_args
 
 import numpy as np
 
+from .acquisition_record import image_type, number_type
 from .brightness import (
     BrightnessDecision,
     BrightnessImage,
@@ -18,6 +20,7 @@ from .brightness import (
     decide_brightness,
     settings_of,
 )
+from .experiment_comparison_images import NAMED_EXPOSURE
 from .import_planes import type_of_sum
 from .pixel_values import SampleType
 
@@ -39,11 +42,22 @@ def recorded_background(provenance: Mapping[str, Any]) -> float | None:
 
 
 def _settings(image_info: Mapping[str, Any], channel_id: str, kind: str) -> ImageSettings:
-    """``kind``: the type of the measured values. That of a sum is wider than the one in which the file holds its planes."""
+    """``kind``: the type of the measured values. That of a sum is wider than the one in which the file holds its planes. Fractions are
+    one type, and a colour of 8 bits is one of 8 bits also where the file keeps it with more (acquisition_record.number_type)."""
     own = settings_of(image_info, channel_id, kind)
     if own.planes == 1:
-        return own
-    return own.model_copy(update={"storage": next((name for name in get_args(SampleType) if type_of_sum(np.dtype(name), own.planes) == kind), kind)})
+        return own.model_copy(update={"storage": image_type(kind, image_info, channel_id)})
+    plane = next((name for name in get_args(SampleType) if type_of_sum(np.dtype(name), own.planes) == kind), kind)
+    return own.model_copy(update={"storage": number_type(plane)})
+
+
+def _provenance(field: Mapping[str, Any], channel_id: str) -> Mapping[str, Any]:
+    return next(item for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel_id)
+
+
+def stored_as(field: Mapping[str, Any], channel_id: str) -> str:
+    """The type of the numbers in which the file of a measured image holds one colour."""
+    return _settings(field.get("image_info") or {}, channel_id, _provenance(field, channel_id)["dtype"]).storage or ""
 
 
 def decide(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mapping[str, str]) -> BrightnessDecision:
@@ -51,7 +65,7 @@ def decide(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mappin
     images = []
     for field in sources:
         if field["field_id"] in places:
-            own = next(item for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel_id)
+            own = _provenance(field, channel_id)
             images.append(BrightnessImage(field_id=field["field_id"], unit=places[field["field_id"]], background=recorded_background(own),
                                           settings=_settings(field.get("image_info") or {}, channel_id, own["dtype"])))
     return decide_brightness(images)
@@ -79,8 +93,9 @@ def measured_in(unit: str, decision: BrightnessDecision) -> str:
 
 
 def other_exposure(decision: BrightnessDecision) -> set[str]:
-    """The images that were taken with another exposure than the one that all are brought to, or else than most."""
+    """The images that were taken with an exposure so far from the one that all are brought to, or else from that of most, that an
+    experiment is named for it: an automatic exposure is hardly ever the same twice."""
     if not decision.exposures:
         return set()
     usual = max(decision.exposures, key=lambda own: (own.exposure_ms == decision.exposure_ms, len(own.field_ids), -own.exposure_ms))
-    return {fid for own in decision.exposures if own is not usual for fid in own.field_ids}
+    return {fid for own in decision.exposures if abs(math.log(own.exposure_ms / usual.exposure_ms)) > math.log1p(NAMED_EXPOSURE) for fid in own.field_ids}

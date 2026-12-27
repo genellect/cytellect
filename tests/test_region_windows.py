@@ -1,12 +1,12 @@
-"""The part of the image a step reads for one region, on the earlier and on the new path, and the steps that use it:
-nucleolar detection and the binding of model instances to nuclei give the same results on both."""
+"""A region is read inside its bounding box, and the steps that do so, nucleolar detection and the binding of model instances to
+nuclei, give the results of reading the whole image for every region."""
 import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 import tifffile
-from cytellect_analysis import nucleolar_detector_v2
+from cytellect_analysis import cellpose_engine, ncl_objects, ncl_signal_support, nucleolar_detector_v2
 from cytellect_analysis.cellpose_engine import bind_nucleolar_candidates, exclude_nuclear_scale_candidates
 from cytellect_analysis.masks import region_boxes
 from cytellect_analysis.ncl_signal_support import refine_ncl_signal_support
@@ -18,15 +18,14 @@ from cytellect_analysis.nucleolar_detector_v2 import (
     detect_nucleoli_v2,
     rolling_ball,
 )
-from cytellect_analysis.region_windows import grown, inside, region_windows
+from cytellect_analysis.region_windows import grown, inside
 from scipy import ndimage as ndi
 
-BOTH = pytest.mark.parametrize("paths", [",", "measurement"])
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 A09 = "IXMtest_A09_s1_w1CE70AD49-290D-4312-82E6-CDC717F32637"
 SMALL = "ds6b-30min-cis100-294-nuclear-640"
 # Corners of registered public images with saved nuclei (baseline/outlines.npz): their one stain stands in for every
-# channel, because only the two paths are compared and not what is detected.
+# channel, because only the two ways of reading are compared and not what is detected.
 APART = (f"nuclear-scale/{SMALL}", f"nuclear-scale/{SMALL}.tif", 640)  # 16 bits, six nuclei
 CROWDED = (f"bbbc039/{A09}", f"bbbc039/image/{A09}.tif", 260)  # 16 bits, 29 nuclei
 CROWDED_8_BITS = ("bbbc013/A01", "bbbc013/A01-gfp.tif", 220)  # 36 nuclei, the signal beside them too
@@ -42,18 +41,23 @@ def scattered(labels):
     return (labels.astype(np.int64) * 65_537_003 % 4_294_967_291).astype(np.uint32)
 
 
+def whole_image(labels):
+    return dict.fromkeys(region_boxes(labels), (slice(0, labels.shape[0]), slice(0, labels.shape[1])))
+
+
 def both_ways(monkeypatch, calculate):
-    results = []
-    for paths in (",", "measurement"):
-        monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
-        results.append(calculate())
-    return results
+    """With the whole image read for every region, and in boxes."""
+    with monkeypatch.context() as patch:
+        for module in (nucleolar_detector_v2, cellpose_engine, ncl_signal_support):
+            patch.setattr(module, "region_boxes", whole_image)
+        whole = calculate()
+    return whole, calculate()
 
 
 def assert_same(monkeypatch, calculate):
     """Arrays and records, with their types and order; the result."""
-    earlier, new = both_ways(monkeypatch, calculate)
-    for one, other in zip(earlier, new, strict=True):
+    whole, new = both_ways(monkeypatch, calculate)
+    for one, other in zip(whole, new, strict=True):
         if isinstance(one, np.ndarray):
             np.testing.assert_array_equal(one, other, strict=True)
         else:
@@ -72,30 +76,19 @@ def labels():
     return found
 
 
-@BOTH
-def test_every_label_has_a_window_that_holds_all_of_it(paths, labels, monkeypatch):
-    monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
-    windows = region_windows(labels)
+def test_every_label_has_a_box_that_holds_all_of_it(labels):
+    windows = region_boxes(labels)
     assert list(windows) == [2, 3, 7, 4_000_000_000]
     image = np.arange(labels.size).reshape(labels.shape)
     for label, window in windows.items():
         np.testing.assert_array_equal(image[window][labels[window] == label], image[labels == label])
-    assert region_windows(np.zeros((4, 4), np.uint32)) == {}
+    assert region_boxes(np.zeros((4, 4), np.uint32)) == {}
 
 
-def test_only_the_new_path_reads_less_than_the_whole_image(labels, monkeypatch):
-    monkeypatch.setenv("CYTELLECT_FAST_PATHS", ",")
-    assert set(map(str, region_windows(labels).values())) == {str((slice(0, 9), slice(0, 12)))}
-    monkeypatch.setenv("CYTELLECT_FAST_PATHS", "measurement")
-    assert region_windows(labels) == region_boxes(labels)
-
-
-@BOTH
 @pytest.mark.parametrize("margin", [0, 1, 4, 50])
-def test_a_window_grown_and_found_again_is_the_same_place(paths, margin, labels, monkeypatch):
-    monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
+def test_a_window_grown_and_found_again_is_the_same_place(margin, labels):
     image = np.arange(labels.size).reshape(labels.shape)
-    for window in region_windows(labels).values():
+    for window in region_boxes(labels).values():
         outer = grown(window, margin, labels.shape)
         padded = np.pad(image, margin, constant_values=-1)[window[0].start:window[0].stop + 2 * margin,
                                                            window[1].start:window[1].stop + 2 * margin]
@@ -121,11 +114,11 @@ def test_nucleoli_are_the_same_both_ways(corner, parameters, monkeypatch):
 @pytest.mark.parametrize("parameters", [
     NucleolarDetectorV20(), NucleolarDetectorV21(), NucleolarDetectorV21(smoothing_sigma_px=0),
 ], ids=["dark", "marker", "marker, no smoothing"])
-def test_a_window_is_filtered_as_in_the_whole_image(parameters, monkeypatch):
+def test_a_window_is_filtered_as_in_the_whole_image(parameters):
     image, nuclei = public_corner(*APART)
-    earlier, new = both_ways(monkeypatch, lambda: _detection_signals(image, region_windows(nuclei), parameters))
+    whole, new = (_detection_signals(image, windows(nuclei), parameters) for windows in (whole_image, region_boxes))
     for nucleus, window in region_boxes(nuclei).items():
-        np.testing.assert_array_equal(earlier[nucleus][window], new[nucleus], strict=True)
+        np.testing.assert_array_equal(whole[nucleus][window], new[nucleus], strict=True)
 
 
 @pytest.mark.parametrize(("corner", "reads"), [(APART, 6), (CROWDED, 1)], ids=["apart", "crowded"])
@@ -135,9 +128,22 @@ def test_the_filters_read_the_windows_or_the_image_once(corner, reads, monkeypat
     monkeypatch.setattr(nucleolar_detector_v2, "rolling_ball",
                         lambda raw, radius: sizes.append(raw.size) or rolling_ball(raw, radius=radius))
     both_ways(monkeypatch, lambda: detect_nucleoli_v2(image, image, nuclei, NucleolarDetectorV21()))
-    earlier, *new = sizes
-    assert earlier == image.size and len(new) == reads
+    whole, *new = sizes
+    assert whole == image.size and len(new) == reads
     assert new == [image.size] if reads == 1 else sum(new) < image.size
+
+
+def test_every_nucleus_is_a_step(monkeypatch):
+    """By these signs a long job is known to go on."""
+    given = []
+    for module in (nucleolar_detector_v2, ncl_objects):
+        monkeypatch.setattr(module, "step_done", lambda: given.append(1))
+    image, nuclei = public_corner(*CROWDED)
+    dark = np.where(nuclei == nuclei.max(), 0, image)  # one that says nothing is a step, too
+    detect_nucleoli_v2(dark, dark, nuclei, NucleolarDetectorV21())
+    assert len(given) == len(region_boxes(nuclei)) == 29
+    ncl_objects.detect_ncl_objects(image, ncl_objects.NclObjectDetector(), nuclei=nuclei)
+    assert len(given) == 2 * 29
 
 
 @pytest.mark.parametrize(("corner", "nuclear_sized", "reasons"), [

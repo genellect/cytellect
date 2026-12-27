@@ -9,6 +9,7 @@ nuclei. Any other source, or any disagreement, is refused with a safe code.
 """
 from cytellect_analysis.gfp_selection import binding_kind
 from cytellect_analysis.images import sha256
+from cytellect_analysis.saved_report import read_report
 from cytellect_api.db import revisions
 from cytellect_api.storage import read_json
 
@@ -33,7 +34,7 @@ def load_gfp_nuclear_source(store, rev, report, *, error_prefix="gfp_gate"):
             if not store.files.has(nuclear["result_dir"], "measurements.json"):
                 raise ValueError(f"{error_prefix}_nuclear_source_unbound")
             path = store.files.get(nuclear["result_dir"], "measurements.json")
-            loaded[rid] = (nuclear, read_json(path), sha256(path))
+            loaded[rid] = (nuclear, read_report(path), sha256(path))
         nuclear, nuclear_report, digest = loaded[rid]
         mask = nuclear_report.get("field_masks", {}).get(fid)
         table = nuclear_report.get("field_tables", {}).get(fid)

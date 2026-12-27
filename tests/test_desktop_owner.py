@@ -34,6 +34,17 @@ def test_desktop_owner_reconnect_and_expiry(tmp_path):
     assert hosted.post('/v1/desktop/session', headers=HEADERS).status_code == 404
 
 
+def test_an_invited_persons_session_is_not_the_owners(tmp_path):
+    app = create_app(Settings(tmp_path, app_origin=ORIGIN, secure_cookies=False, desktop_owner=True))
+    client = TestClient(app, base_url='http://127.0.0.1:8001')
+    token = app.state.store.invite()
+    assert client.post('/v1/invitations/redeem', json={'token': token}, headers=HEADERS).status_code == 200
+    invited = client.cookies['cytellect_dev']
+    assert client.post('/v1/desktop/session', headers=HEADERS).status_code == 200
+    assert client.cookies['cytellect_dev'] != invited
+    assert len({session['owner'] for session in app.state.store.rows(sessions)}) == 2
+
+
 @pytest.mark.parametrize('change', [
     {'Origin': 'https://evil.example'}, {'Origin': ''}, {'Host': 'evil.example'},
     {'X-Cytellect-Request': ''}, {'Sec-Fetch-Site': 'cross-site'},

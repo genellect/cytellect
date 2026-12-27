@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 
+from .acquisition_record import types_differ
 from .channel_selection import SAFE_ERROR_CODES as CHANNEL_GATE_ERRORS
 from .common_statistics_contracts import (
     RegionAssociationRequest,
@@ -24,10 +25,11 @@ from .compartment_review import compartment_missing_summary, confirmed_policy
 from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, positive_nuclei_of
 from .field_summary_source import exploratory_positivity, nuclear_source, prepare_field_summary_observations
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
-from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings
+from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings, threshold_types
 from .nuclear_features import reads_no_stain
 from .region_comparison import SAFE_ERROR_CODES as COMPARISON_ERRORS
 from .region_comparison import _acquisition, _design_ledger, _source, merge_acquisition, source_fingerprint
+from .saturation import by_condition, warnings_of
 from .statistics import finite_records
 from .unit_inference import aggregate_unit_observations, apply_holm
 
@@ -80,6 +82,7 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
     ledger, unit_ledger, pairs, selected, observation_ledger, missing, counts = _design_ledger(
         snapshot, observations, report, request,
         control_fields=None if gate_record is None else gate_record["control_field_ids"],
+        gate_types_differ=bool((gate_record or {}).get("value_types_differ")),
         gate_kind="channel" if gate_record is not None and gate_record_key(gate_record) == "channel_gate" else "gfp")
     acquisition = None
     warnings: list[str] = []
@@ -87,13 +90,14 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         reviewed, found = _acquisition(sources, snapshot, selected, ledger, review)
         acquisition = merge_acquisition(acquisition, reviewed)
         warnings.extend(code for code in found if code not in warnings)
-    if not reads_no_stain(request.selection.metric) and not per_field:
-        selected_ids = {(row["field_id"], row["region_id"]) for row in selected}
-        for fid, table in report["field_tables"].items():
-            for row in table["rows"]:
-                if ((fid, row["region_id"]) in selected_ids and row["channel_id"] == request.selection.channel_id
-                        and (row["storage_limit_fraction"] > 0 or (row["acquisition_saturation_fraction"] or 0) > 0)):
-                    raise ValueError("region_comparison_saturated_signal")
+    if gate_record is not None and gate_record.get("value_types_differ") and "test_withheld" in (acquisition or {}) and (
+            (own := threshold_types(gate_record, sources)) is None or types_differ({own[row["field_id"]] for row in selected if row["field_id"] in own})):
+        # Who was compared at all was decided on two scales.
+        acquisition = merge_acquisition(acquisition, {"settings": None, "test_withheld": ["acquisition_value_types_differ"]})
+        warnings = [*acquisition["test_withheld"], *(code for code in warnings if code not in acquisition["test_withheld"])]
+    saturation = ([] if reads_no_stain(request.selection.metric) or per_field
+                  else by_condition(selected, report["field_tables"], request.selection.channel_id))
+    warnings.extend(warnings_of(saturation))
     fields, samples, units = aggregate_unit_observations(pd.DataFrame(selected), "value")
     channel = (next(p["channel"] for p in sources[0]["channel_provenance"]
                     if p["channel"]["channel_id"] == request.selection.channel_id)
@@ -109,7 +113,7 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         warnings.append("acquisition_comparability_user_confirmed_not_machine_verified")
     if compartment and request.selection.metric == LOG2:
         warnings.append("nucleolar_union_saturation_not_assessed")
-    selection = {"input_rows": len(observations), **counts}
+    selection = {"input_rows": len(observations), **counts, **({"saturation": saturation} if saturation else {})}
     if gate_record is not None:
         selection[gate_record_key(gate_record)] = gate_record
         warnings.extend(gate_warnings(gate_record))

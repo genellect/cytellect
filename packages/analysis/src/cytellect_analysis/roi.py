@@ -15,6 +15,7 @@ import numpy as np
 from roifile import ROI_OPTIONS, ROI_TYPE, ImagejRoi
 
 from .field_bands import band_rows, let_go
+from .steps import step_done
 
 FORMAT = "cytellect-pixel-runs/1"
 # ImageJ keeps every run of a row as an object of its own in its ROI Manager: more than this many are of no use there.
@@ -84,6 +85,7 @@ def export_roi_zip(labels, destination: Path):
                 name = f"object-{label:010d}-run-{len(entries):07d}"
                 archive.writestr(name + ".roi", _rectangle(name, int(left), int(right), y).tobytes())
                 entries.append({"name": name + ".roi", "label": label})
+            step_done()
         archive.writestr("cytellect-roi.json", json.dumps({
             "format": FORMAT, "shape": list(labels.shape), "labels_sha256": _digest(labels),
             "coordinate_rule": "left <= x < right; top <= y < bottom", "entries": entries
