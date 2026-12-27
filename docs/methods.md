@@ -502,8 +502,9 @@ estimate says that the nuclei are that small. In the enlarged copy they are 20 p
 nuclei well; it is enlarged three times at most. When the nuclei found are small only because larger ones lie in pieces
 (smaller than 0.6 of the estimate), the coarser copy of 1.2.0 comes first. The detections are then compared by the rules of
 1.2.0, and the enlarged one is kept only if it explains the image better, or as well with nuclei nearer to 40 px. A given
-diameter leads to the enlarged copy directly. For an image whose nuclei are 15 px wide or more in that finest copy, 1.3.0 makes the
-detections of 1.2.0 and gives its result, unless something much wider lies beside them:
+diameter leads to the enlarged copy directly. For an image whose nuclei are 15 px wide or more in that finest copy, 1.3.0 mostly makes
+the detections of 1.2.0 and gives its result. It can differ by each of the three rules below: where something much wider lies beside
+the nuclei, and, by the second rule, also where there is no such thing.
 
 **Small nuclei beside something wide** (2026-12-27). In 1.2.0 the typical size of a detection is the one that covers half of the
 area found, and a detection is judged by the brightness it accounts for. Two objects made of a bright band of tissue outweigh
@@ -514,12 +515,17 @@ hundreds of nuclei in both, and the coarse copy that shows the band as two nucle
   nothing 8 times smaller: the smallest objects found on a copy are 5 px wide (4 to 6 px in most of 330 detections of 165
   images). So either the wide objects are not nuclei, or the copy is too fine for them, and a coarser one shows them alone;
 - a detection with fewer nuclei is preferred to one that explains as much only if its nuclei cover at least half of the
-  others: whole nuclei cover their pieces, and a band does not cover the nuclei beside it;
+  others: whole nuclei cover their pieces, and a band does not cover the nuclei beside it. This rule acts by itself, too: where two
+  detections explain an image equally well and find different things, the one that explains more is kept, not the one with fewer
+  objects (in a window of an electron micrograph, which holds no nuclei to find, 320 objects instead of 110);
 - nuclei that lie on their copy less than 15 px wide, because it was made for something wider, are looked at on the finest copy,
   too (a fourth detection at most), and on an enlarged one when the finest shows them that small and less than 0.65 is explained.
 
 The outlines of the detection that is kept are not changed: if wide objects are among them, they stay, and the record of the
 detection (`outsized`) and the Methods text say how many.
+
+Where the tissue lies beside a background with a texture of its own, more of that texture can be taken for nuclei than before
+([validation](public-nuclear-size-validation.md#明るい帯のとなりの小さな核)).
 
 **Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
 taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
@@ -1427,7 +1433,7 @@ positive nuclei divided by all nuclei that could be judged; all nuclei divided b
 of images (an image without any nucleus counts as one with none). Versions 2.x took the median of each field, then the mean
 of the fields. A cell cut by the edge of the image is left out of sizes, shapes, integrated brightness, and nucleolar number
 and area (its other values are used); the number is kept in `counts[].cut_observations`. Saturated cells stay and are counted
-(`selection.saturated_observations`). A unit without any value is named (`units_without_value`).
+(`selection.saturated_observations`; for every group, with those of which it cannot be known, `selection.saturation`). A unit without any value is named (`units_without_value`).
 
 **Which values are compared** is decided once for every two groups, in `compare_units`; tests, n, sizes and sentences are read
 from this decision. For three units, then for two, then for one, the first of these that holds:
@@ -1510,7 +1516,7 @@ in the order of the request.
 
 **How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
 and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
-from the outline of a nucleolus; the area that an image shows for a count per image (within 5%); the number of bits for a brightness.
+from the outline of a nucleolus; the area that an image shows for a count per image (within 5%); the type of the numbers (8 or 16 bits, whole numbers or fractions) for a brightness.
 Exactly the images behind the difference are judged, each by all of these settings together (`acquisition_record.py`, `completed_records` and `taken_alike`): looked
 at one by one, two settings can seem alike although no two images were taken alike. A setting that a file does not record
 contradicts nothing: two incomplete records match on the settings that both hold.
@@ -1528,8 +1534,10 @@ brightnesses of one image, nor for values that were divided by it (`Taken(exposu
 |---|---|
 | on average alike to 5% of the exposure (as independent 10%) and 15% of the images | compared; a unit that differs by more than 10%, or a quarter of the images, is named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`), below that nothing is said |
 | less alike than this, whichever single unit counts as alike; or a single unit that is less alike | not compared: no P value, no size; the difference may come from the settings (`settings_differ`, `pixel_sizes_differ`) |
-| with different numbers of bits within a unit | not compared (`storage_differs`) |
-| with different numbers of bits in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
+| with one threshold for images that hold different types of numbers (`value_types_differ` of the gate) | nothing is compared (`threshold_types_differ`): which nuclei are positive was decided on two scales |
+| as images of different types of numbers (8 and 16 bits, whole numbers and fractions) within a unit | not compared (`storage_differs`) |
+| as images of different types in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
+| as images of different types in different units that hold both groups | compared by the ratios within the units, and said for a brightness (`acquisition.types_differ_between_units`). A group near zero, judged among the values of one type, has no ratios: it is not compared (`storage_differs`) |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
 
 Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its
