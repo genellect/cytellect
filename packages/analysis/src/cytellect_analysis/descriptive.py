@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from . import nuclear_features
+from .acquisition_record import types_differ, value_types
 from .descriptive_contracts import (
     DescriptiveResult,
     LegacySelection,
@@ -16,12 +17,29 @@ from .descriptive_contracts import (
     RegionSelection,
     parse_descriptive_request,
 )
-from .gfp_selection import finish_gated_description, gate_of, gate_record_keys, gate_source_observations
+from .gfp_selection import (
+    finish_gated_description,
+    gate_of,
+    gate_record_key,
+    gate_record_keys,
+    gate_source_observations,
+)
+from .one_colour import (
+    READ,
+    measured_ids,
+    nuclei_in,
+    of_fields,
+    of_one_colour,
+    read_in,
+    stain_of_the_nuclei,
+)
 from .region_contracts import DISPLAY_NAME
-from .region_measurement_v2 import region_table_from_json, require_region_metric
+from .region_measurement_v2 import require_region_metric
 from .region_policy import MEASUREMENT_POLICY, measurement_protocol
 from .regions import CHANNEL_SPEC, Calibration2D
 from .review import unresolved_nucleolar_failures
+from .saturation import by_condition, warnings_of
+from .saved_report import table_parts
 
 VERSION = "1.0.0"
 METADATA = ("condition", "experimental_unit", "sample", "acquisition_date", "pair")
@@ -273,15 +291,15 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
     selector = RegionSelection.model_validate(selector)
     measurement = region_report_measurement_policy(report)
     require_region_metric(measurement, selector.metric)
-    tables = {fid: region_table_from_json(json.dumps(value))
-              for fid, value in report.get("field_tables", {}).items()}
-    for table in tables.values():
+    tables = report.get("field_tables", {})
+    excluded = _coverage(report, field_snapshot, tables)
+    fields: list[dict[str, Any]] = []
+    objects, definitions, colours, modes = {}, set(), list[dict[str, Any]](), set()
+    read = read_in(report, selector.channel_id, field_snapshot)
+    for fid, table in ((fid, part) for fid in sorted(tables) for part in table_parts(tables[fid])):
         if (table.protocol_version != measurement_protocol(measurement)
                 or getattr(table, "measurement", None) != measurement):
             raise ValueError("region_measurement_protocol_mismatch")
-    excluded = _coverage(report, field_snapshot, tables)
-    fields, objects, definitions, identities = [], {}, set(), set()
-    for fid, table in sorted(tables.items()):
         if table.field_id != fid or table.region_set.region_set_id != selector.region_set_id:
             raise ValueError("descriptive_region_identity_mismatch")
         if report.get("revision_id") is not None and table.analysis_revision_id != report["revision_id"]:
@@ -294,7 +312,9 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                                 if recorded_calibration is not None else None)
         if expected_calibration != table.calibration:
             raise ValueError("descriptive_calibration_mismatch")
-        definitions.add((table.region_set.label, table.region_set.defining_channel_id))
+        # (Outlines of the nuclei are the same definition whatever channel shows them.)
+        own, defined = read.ids.get(fid), table.region_set.defining_channel_id
+        definitions.add((table.region_set.label, "nuclei" if defined is not None and defined == nuclei_in(report, fid) else defined))
         declared = [CHANNEL_SPEC.validate_python(item) for item in field_snapshot[fid].get("image_info", {}).get("channels", [])]
         channel_map = {item.channel_id: item for item in declared}
         provenance_map = {item.channel.channel_id: item for item in table.channel_provenance}
@@ -304,10 +324,10 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                 or any(channel_map[cid] != provenance_map[cid].channel for cid in channel_map)):
             raise ValueError("descriptive_channel_identity_mismatch")
         if selector.channel_id is not None:
-            if selector.channel_id not in channel_map:
+            if own not in channel_map:
                 raise ValueError("descriptive_channel_identity_mismatch")
-            channel = channel_map[selector.channel_id]
-            identities.add((channel.label, channel.stain, image_info.get("input_mode", "native")))
+            colours.append(channel_map[own].model_dump(mode="json"))
+            modes.add(image_info.get("input_mode", "native"))
         rows: dict[int, dict[str, Any]] = defaultdict(dict)
         for row in table.rows:
             if (row.field_id != fid or row.analysis_revision_id != table.analysis_revision_id
@@ -334,8 +354,10 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                 expected = area_px * (table.calibration.pixel_size_x_um * table.calibration.pixel_size_y_um)
                 if area_um2 != expected or missing_reason is not None:
                     raise ValueError("descriptive_calibration_mismatch")
-            chosen = channels[selector.channel_id] if selector.channel_id is not None else next(iter(channels.values()))
+            chosen = channels[own] if own is not None else next(iter(channels.values()))
             objects[fid, rid] = chosen
+        if fields and fields[-1]["field_id"] == fid:  # more regions of the same table
+            continue
         fields.append({"field_id": fid, "metadata": _metadata(field_snapshot[fid]),
                        "image_info": image_info,
                        "analysis_revision_id": table.analysis_revision_id,
@@ -343,6 +365,10 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                        "mask_sha256": table.mask_sha256, "hash_format": table.hash_format,
                        "calibration": table.calibration.model_dump(mode="json") if table.calibration else None,
                        "channel_provenance": [item.model_dump(mode="json") for item in table.channel_provenance]})
+        if own != selector.channel_id:
+            fields[-1]["measured_channel_id"] = own
+        if own is not None:
+            fields[-1].update(stain_of_the_nuclei(read, colours[-1]))
         if measurement is not None:
             fields[-1].update(measurement_protocol=measurement_protocol(measurement), measurement=measurement.model_dump(mode="json"))
         # The researcher's name for the field labels figures; snapshots without one keep their shape.
@@ -354,14 +380,14 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
                 raise ValueError("descriptive_invalid_metadata") from None
     if len(definitions) > 1:
         raise ValueError("descriptive_region_definition_mismatch")
-    if len(identities) > 1:
+    if len(modes) > 1:
         raise ValueError("descriptive_channel_identity_mismatch")
     exclusions = _region_exclusions(report, set(field_snapshot), objects, selector.region_set_id)
     if any(exclusions.get((item["field_id"], None)) != item["reason"] for item in excluded):
         raise ValueError("descriptive_failure_exclusion_mismatch")
     feature_values: dict[str, dict[int, dict[str, Any]]] = {}
     if nuclear_features.is_feature(selector.metric):
-        if any(table.region_set.source != nuclear_features.NUCLEAR_SOURCE for table in tables.values()):
+        if any(field["region_set"]["source"] != nuclear_features.NUCLEAR_SOURCE for field in fields):
             raise ValueError("nuclear_features_nuclei_only")
         key = (selector.metric, None if selector.metric in nuclear_features.SHAPE_METRICS else selector.channel_id)
         by_field = (features or {}).get(key)
@@ -384,7 +410,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
         observations.append({"observation_id": json.dumps([fid, selector.region_set_id, rid], separators=(",", ":")),
                              "field_id": fid, "region_id": rid, "region_set_id": selector.region_set_id,
                              "mask_revision_id": row.mask_revision_id, "analysis_revision_id": row.analysis_revision_id,
-                             "channel_id": selector.channel_id, **_metadata(field_snapshot[fid]),
+                             "channel_id": row.channel_id if selector.channel_id is not None else None, **_metadata(field_snapshot[fid]),
                              "value": value, "excluded": bool(reason),
                              "exclusion_reason": reason, "gate_selected": True,
                              "missing_reason": value_reason if value is None else None})
@@ -395,14 +421,36 @@ def describe_regions(report, field_snapshot, request, nuclear=None, features=Non
     """``nuclear`` binds a GFP nucleus filter on a nucleoplasm revision to its adopted nuclei; ``features`` carries
     the nuclear shape values (see :func:`prepare_region_observations`)."""
     request = _request(request, "region")
+    if READ not in report:
+        report, own, aside = of_one_colour(report, {"field_snapshot": field_snapshot}, [request.selection])
+        field_snapshot = own["field_snapshot"]
+        features = features and {key: of_fields(values, field_snapshot) for key, values in features.items()}
+        return {**describe_regions(report, field_snapshot, request, nuclear, features), **({"other_stains": aside} if aside else {})}
     observations, fields, unit, excluded = prepare_region_observations(report, field_snapshot, request.selection,
                                                                        features)
     if gate_of(request.selection) is None:
-        return _finish(observations, fields, request, "region-2d", "regions", unit, excluded)
+        return _with_the_images(_finish(observations, fields, request, "region-2d", "regions", unit, excluded), report)
     observations, record = gate_source_observations(report, report.get("recipe"), field_snapshot, request.selection,
                                                     observations, excluded, nuclear=nuclear)
+    if record.get("value_types_differ") and not any(row["gate_selected"] and not row["excluded"] for row in observations):
+        raise ValueError(f"{gate_record_key(record)}_value_types_differ")
     result = _finish(observations, fields, request, "region-2d", "regions", unit, excluded, gate_record_keys(record))
-    return finish_gated_description(result, record)
+    return _with_the_images(finish_gated_description(result, record), report)
+
+
+def _with_the_images(result, report):
+    """Say whether the images of the shown regions hold different types of numbers, and how many of the regions have saturated pixels,
+    where any has or nobody can know."""
+    if nuclear_features.reads_no_stain(result["metric"]):
+        return result
+    channel = result["spec"]["selection"]["channel_id"]
+    if types_differ(value_types(result["source_fields"], {row["field_id"] for row in result["plot_data"]}, channel)):
+        result["warnings"].append("acquisition_value_types_differ")
+    counts = by_condition(result["plot_data"], report["field_tables"], measured_ids(report, channel))
+    if counts:
+        result["selection"]["saturation"] = counts
+        result["warnings"].extend(warnings_of(counts))
+    return result
 
 
 def describe_numeric(rows, request):

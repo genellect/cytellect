@@ -21,11 +21,12 @@ from .descriptive import _metadata, prepare_region_observations
 from .descriptive_contracts import CompartmentSummarySelection, RegionSelection
 from .gfp_selection import finish_gated_description, gate_of, gate_record_keys, gate_source_observations
 from .group_comparison_contracts import CompartmentSummarySelectionV11
+from .one_colour import READ, of_fields, of_one_colour, provenance_of, read_in, stain_of_the_nuclei
 
 SELECTION_VERSION = "1.0.0"
 LOG2 = "log2_nucleoplasm_over_nucleolus"
 GEOMETRY_KEYS = ("nucleus_area_px", "nucleolar_count", "nucleolar_area_px", "nucleoplasm_area_px")
-SUMMARY_REASONS = frozenset({"no_nucleolus", "no_nucleoplasm", "nonpositive_signal"})
+SUMMARY_REASONS = frozenset({"no_nucleolus", "no_nucleoplasm", "nonpositive_signal", "no_pixel_with_a_number"})
 ECCENTRICITY = "nucleolar_eccentricity"
 LARGEST = "largest_nucleolus_fraction"
 CIRCULARITY = "nucleolar_circularity"
@@ -145,12 +146,13 @@ def _selector(selector):
     return model.model_validate(raw)
 
 
-def prepare_compartment_observations(report, field_snapshot, selector, summaries, shapes=None):
+def prepare_compartment_observations(report, field_snapshot, selector, summaries, shapes=None, *, without_pixel_size=False):
     """Validate the reviewed nucleoplasm source and bind each field's summary to its mask.
 
     ``summaries`` maps every measured field to its saved compartment-summary.json.
     ``shapes`` (field -> nucleus ID -> nucleolar_shape.NucleolarShape, from the same
     adopted nuclear and nucleolar masks) is required only for the nucleolar shape summaries.
+    ``without_pixel_size``: an area in µm² is missing in an image without a pixel size; otherwise such an image is refused.
     Returns ``(observations, source_fields, unit, excluded_failed_fields)`` with the
     same record shape as :func:`prepare_region_observations`.
     """
@@ -167,18 +169,24 @@ def prepare_compartment_observations(report, field_snapshot, selector, summaries
     field_exclusions = {item["field_id"]: item["reason"] for item in report.get("exclusions", [])
                         if item.get("region_id") is None}
     observations = []
+    read = read_in(report, selector.channel_id, field_snapshot)
     for field in fields:
         fid = field["field_id"]
         channel_ids = [item["channel"]["channel_id"] for item in field["channel_provenance"]]
-        if selector.channel_id is not None and selector.channel_id not in channel_ids:
+        own = read.ids.get(fid)
+        if selector.channel_id is not None and own not in channel_ids:
             raise ValueError("descriptive_channel_identity_mismatch")
         document = summaries[fid]
         tables = _validated_rows(document, channel_ids)
-        rows = tables[selector.channel_id if selector.channel_id is not None else sorted(tables)[0]]
+        rows = tables[own if own is not None else sorted(tables)[0]]
         plasm = {nid: row["nucleoplasm_area_px"] for nid, row in rows.items() if row["nucleoplasm_area_px"] > 0}
         measured = {rid: int(row["value"]) for (f, rid), row in by_region.items() if f == fid}
         if plasm != measured:
             raise ValueError("compartment_summary_mask_mismatch")
+        if own != selector.channel_id:
+            field["measured_channel_id"] = own
+        if own is not None and (source := provenance_of(field, own)):
+            field.update(stain_of_the_nuclei(read, source["channel"]))
         field["compartment_summary"] = {
             "protocol": SUMMARY_PROTOCOL, "selection_version": selector.version,
             "sha256": summary_sha256(document), "nucleolar_revision": document.get("nucleolar_revision"),
@@ -202,10 +210,10 @@ def prepare_compartment_observations(report, field_snapshot, selector, summaries
                     value, reason = shape[LARGEST], None
             elif selector.metric == "nucleolar_area_um2":
                 calibration = field["calibration"]
-                if calibration is None:
+                if calibration is None and not without_pixel_size:
                     raise ValueError("compartment_summary_calibration_required")
-                value, reason = (float(row["nucleolar_area_px"]) * calibration["pixel_size_x_um"]
-                                 * calibration["pixel_size_y_um"]), None
+                value, reason = (None, "calibration_unknown") if calibration is None else (
+                    float(row["nucleolar_area_px"]) * calibration["pixel_size_x_um"] * calibration["pixel_size_y_um"], None)
             else:
                 value, reason = float(row[selector.metric]), None
             base = by_region.get((fid, nid))
@@ -214,14 +222,14 @@ def prepare_compartment_observations(report, field_snapshot, selector, summaries
                 "observation_id": json.dumps([fid, selector.region_set_id, nid], separators=(",", ":")),
                 "field_id": fid, "region_id": nid, "nucleus_id": nid, "region_set_id": selector.region_set_id,
                 "mask_revision_id": field["region_set"]["mask_revision_id"],
-                "analysis_revision_id": field["analysis_revision_id"], "channel_id": selector.channel_id,
+                "analysis_revision_id": field["analysis_revision_id"], "channel_id": own,
                 **_metadata(field_snapshot[fid]), "value": value, "excluded": bool(exclusion),
                 "exclusion_reason": exclusion, "gate_selected": True,
                 "missing_reason": reason if value is None else None})
     return observations, fields, UNITS[selector.metric], excluded
 
 
-def compartment_comparison_source(report, config, selection, summaries, shapes=None):
+def compartment_comparison_source(report, config, selection, summaries, shapes=None, *, without_pixel_size=False):
     """Same review/source gates as region comparisons, then compartment observations."""
     from .region_comparison import _source
 
@@ -229,7 +237,7 @@ def compartment_comparison_source(report, config, selection, summaries, shapes=N
     snapshot, *_ = _source(report, config, SimpleNamespace(selection=area))
     require_compartment_source(config.get("recipe"), selection.region_set_id)
     observations, sources, unit, failed = prepare_compartment_observations(report, snapshot, selection, summaries,
-                                                                           shapes)
+                                                                           shapes, without_pixel_size=without_pixel_size)
     return snapshot, observations, sources, unit, failed
 
 
@@ -266,6 +274,11 @@ def describe_compartment_summary(report, field_snapshot, request, summaries, nuc
     from .descriptive import _finish, _request
 
     request = _request(request, "compartment-summary")
+    if READ not in report:
+        report, own, aside = of_one_colour(report, {"field_snapshot": field_snapshot}, [request.selection])
+        field_snapshot = own["field_snapshot"]
+        return {**describe_compartment_summary(report, field_snapshot, request, of_fields(summaries, field_snapshot), nuclear, of_fields(shapes, field_snapshot)),
+                **({"other_stains": aside} if aside else {})}
     observations, fields, unit, excluded = prepare_compartment_observations(
         report, field_snapshot, request.selection, summaries, shapes)
     record = None

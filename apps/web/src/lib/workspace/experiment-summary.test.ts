@@ -121,5 +121,7 @@ describe("summary counts", () => {
     const regions = [{ id: 1 }, { id: 2 }, { id: 2 }, { id: 3 }];
     expect(adoptedNuclei({ masks: { regions } })).toBe(3);
     expect(adoptedNuclei({ masks: { regions }, exclusions: [{ region_id: 3 }, { region_id: null }] })).toBe(2);
+    // The same of a field that is not on the screen, whose outlines are not read.
+    expect(adoptedNuclei({ masks: { regions: [] }, summary: { regions: 3 }, exclusions: [{ region_id: 3 }, { region_id: null }] })).toBe(2);
   });
 });

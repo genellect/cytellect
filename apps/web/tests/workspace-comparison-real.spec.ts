@@ -9,12 +9,13 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   test.skip(process.env.CYTELLECT_COMPARISON_REAL !== "1", "Explicit isolated synthetic comparison acceptance");
   test.setTimeout(1200000);
   const python = process.env.CYTELLECT_TEST_PYTHON!;
-  const output = process.env.CYTELLECT_REAL_OUTPUT!;
+  // Its own folder: the test with the public images keeps its evidence beside it.
+  const output = path.join(process.env.CYTELLECT_REAL_OUTPUT!, "comparison");
   const api = process.env.CYTELLECT_TEST_API_ORIGIN!;
   const origin = process.env.CYTELLECT_WEB_URL!;
   for (const value of [python, output, api, origin, process.env.CYTELLECT_TEST_DATA_DIR]) expect(value).toBeTruthy();
   await mkdir(output, {recursive: true});
-  execFileSync(python, ["-B", "-c", ["import sys,numpy as np,tifffile", "from pathlib import Path", "from cytellect_analysis.synthetic import synthetic_field", "root=Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)", "for i in range(4):", " channels,_,_=synthetic_field(seed=i)", " tifffile.imwrite(root/f'f{i+1}_c1.tif',channels['dapi'])", " tifffile.imwrite(root/f'f{i+1}_c2.tif',(channels['gfp'].astype(np.uint32)+i*500).astype(np.uint16))"].join("\n"), path.join(output, "inputs")], {env: process.env, stdio: "pipe"});
+  execFileSync(python, ["-B", "-c", ["import sys,numpy as np,tifffile", "from pathlib import Path", "from cytellect_analysis.synthetic import synthetic_field", "root=Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)", "for i in range(4):", " channels,_,_=synthetic_field(seed=i)", " tifffile.imwrite(root/f'f{i+1}_ch1.tif',channels['dapi'])", " tifffile.imwrite(root/f'f{i+1}_ch2.tif',(channels['gfp'].astype(np.uint32)+i*500).astype(np.uint16))"].join("\n"), path.join(output, "inputs")], {env: process.env, stdio: "pipe"});
   const resume = process.env.CYTELLECT_COMPARISON_RESUME;
   if (resume) {
     // Recovery is limited to this exact four-field synthetic fixture by raw-byte hashes.
@@ -29,21 +30,21 @@ test("synthetic fields reach real independent-unit comparison and editable expor
     await page.context().addCookies([{name: "cytellect_dev", value: session, url: api, httpOnly: true, sameSite: "Strict"}]);
   }
   const writes: string[] = []; page.on("request", request => {if (request.method() === "POST") writes.push(new URL(request.url()).pathname);});
-  const files = [1,2,3,4].flatMap(i => [1,2].map(c => path.join(output, "inputs", `f${i}_c${c}.tif`)));
+  const files = [1,2,3,4].flatMap(i => [1,2].map(c => path.join(output, "inputs", `f${i}_ch${c}.tif`)));
   await page.goto(resume ? `/workspace?id=${resume}` : await openEmptyWorkspace(page, "Synthetic comparison"));
   if (!resume) {
     await expect(page.getByTestId("file-input")).toBeEnabled();
     await page.getByTestId("file-input").setInputFiles(files);
     // Unpaired groups with typed independent units: added without a form, groups are entered in statistics.
     await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/未測定|核の画像を選択/})).toHaveCount(4, {timeout:120000});
-    await page.getByRole("region", {name:"核の画像"}).getByRole("button", {name:"c1", exact:true}).click();
+    await page.getByRole("region", {name:"核の画像"}).getByRole("button", {name:"ch1", exact:true}).click();
     // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
     await page.locator("summary[aria-label='画像の設定']").click();
     await page.getByRole("button", {name:"染色対応", exact:true}).click();
-    await page.getByLabel("c1の染色名", {exact:true}).fill("DAPI");
-    await page.getByLabel("c1の役割", {exact:true}).selectOption("nuclear");
-    await page.getByLabel("c2の染色名", {exact:true}).fill("GFP");
-    await page.getByLabel("c2の役割", {exact:true}).selectOption("measure");
+    await page.getByLabel("ch1の染色名", {exact:true}).fill("DAPI");
+    await page.getByLabel("ch1の役割", {exact:true}).selectOption("nuclear");
+    await page.getByLabel("ch2の染色名", {exact:true}).fill("GFP");
+    await page.getByLabel("ch2の役割", {exact:true}).selectOption("measure");
     await page.getByRole("button", {name:"保存", exact:true}).click();
     await expect(page.getByRole("button", {name:"測定", exact:true})).toBeEnabled({timeout:900000});
     await page.getByLabel("測定する視野", {exact:true}).selectOption("all");
@@ -59,7 +60,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   const options=page.getByRole("complementary", {name:"解析対象"});
   await options.getByRole("radiogroup", {name:"対象",exact:true}).getByRole("radio", {name:"核",exact:true}).click();
   await options.getByRole("combobox", {name:"指標",exact:true}).selectOption("mean");
-  await options.getByRole("combobox", {name:"染色",exact:true}).selectOption("c2");
+  await options.getByRole("combobox", {name:"染色",exact:true}).selectOption("ch2");
   await panel.getByRole("combobox", {name:"解析",exact:true}).selectOption("comparison");
   await panel.getByLabel("実験単位（任意）", {exact:true}).fill("Synthetic independent-unit execution fixture; not biological replicates");
   for (let i = 0; i < 4; i++) {
@@ -72,7 +73,8 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await panel.locator("details").filter({has:page.getByText("実験情報", {exact:true})}).getByRole("button").first().click();
   await page.getByRole("button", {name:"元の結果へ戻る", exact:true}).click();
   await expect(panel.locator('input[aria-label$=" condition"]').first()).toHaveValue("A");
-  expect(writes.filter(value => value.endsWith("/review"))).toHaveLength(0);
+  // The distribution may have been described meanwhile, on a slow computer; the groups are compared once a pair is chosen.
+  expect(writes.filter(value => value.endsWith("/common-statistics"))).toHaveLength(0);
   await panel.getByLabel("A / B", {exact:true}).check();
   // Nothing is confirmed (genellect/cytellect#337): the typed groups and units are described at once.
   await expect(panel.getByRole("checkbox", {name:/確認/})).toHaveCount(0);
@@ -104,7 +106,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   expect(result.counts.map((row: {experimental_units: number}) => row.experimental_units)).toEqual([2,2]);
   const report = await (await page.request.get(`${api}/v1/revisions/${job.revision_id}/region-measurements`)).json();
   for (const field of result.field_summary) {
-    const values = report.field_tables[field.field_id].rows.filter((row: {channel_id: string}) => row.channel_id === "c2").map((row: {mean: number}) => row.mean).sort((a: number,b: number) => a-b);
+    const values = report.field_tables[field.field_id].rows.filter((row: {channel_id: string}) => row.channel_id === "ch2").map((row: {mean: number}) => row.mean).sort((a: number,b: number) => a-b);
     const median = values.length % 2 ? values[(values.length - 1)/2] : (values[values.length/2-1]+values[values.length/2])/2;
     expect(field.value ?? field.median ?? field.field_median).toBeCloseTo(median, 10);
   }
@@ -174,6 +176,12 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await page.getByRole("navigation", {name:"作業の切替"}).getByRole("button", {name:"統計", exact:true}).click();
   await expect(panel.locator('input[aria-label$=" condition"]').first()).toHaveValue("A");
   await expect(panel.locator('input[aria-label$=" experimental_unit"]').first()).toHaveValue("synthetic-unit-0");
-  await expect(panel.getByRole("button", {name:"計算", exact:true})).toBeDisabled();
+  // Opened again, the analysis shows its saved comparison, not a button to calculate it.
+  await expect(panel.getByRole("img", {name:"保存された解析結果のグラフ"})).toBeVisible({timeout:120000});
+  await expect(panel.locator("[data-calculate]")).toHaveCount(0);
+  // The answer about the runs brings the saved test back. Nothing is calculated again.
+  await panel.getByRole("button", {name:"別々に用意した", exact:true}).click();
+  await expect(panel.getByText("Welch t-test", {exact:true}).first()).toBeVisible({timeout:120000});
+  expect(statisticsPosts()).toHaveLength(beforeFigure);
   await writeFile(path.join(output, "receipt.json"), JSON.stringify({recovery_bootstrap: !!resume, scope: "seeded synthetic images with real Fiji/API/browser; independent-unit arithmetic and editable export acceptance; no biological validation", workspace, job: job.id, revision: job.revision_id, counts: result.counts, comparisons: result.comparisons, replay, sizes, input_bytes: (await readFile(files[0])).length}, null, 2));
 });

@@ -14,6 +14,7 @@ import time
 import uuid
 from typing import Annotated
 
+from cytellect_analysis.common_statistics_contracts import COMMON_COMPARISON_REQUESTS
 from cytellect_analysis.discussion_context import DiscussionUnsupported, discussion_context
 from cytellect_analysis.discussion_contracts import ExperimentNote, ValidatedDiscussion, discussion_protocol
 from cytellect_analysis.discussion_validation import DiscussionRejected, context_sha256, validate_discussion
@@ -22,7 +23,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from sqlalchemy import select, update
 
 from .db import jobs, result_discussions, workspaces
+from .files import STORAGE_FAULTS
 from .proposals import ProposalServiceError, effective_settings, post_to_service, service_url, while_busy
+from .request_body import Checked
 
 
 class ShownSummary(BaseModel):
@@ -67,7 +70,7 @@ def _comparison_identity(result: dict) -> dict:
 def _saved_result(store, job) -> dict:
     payload = job["payload"]
     if (job["kind"] != "statistics" or payload.get("mode") != "region-experimental-unit"
-            or payload.get("version") not in ("2.0.0", "2.1.0") or job["state"] != "succeeded" or not job["result_dir"]):
+            or payload.get("version") not in COMMON_COMPARISON_REQUESTS or job["state"] != "succeeded" or not job["result_dir"]):
         raise HTTPException(404, "artifact_not_found")
     return json.loads(store.files.get(job["result_dir"], "result.json").read_text(encoding="utf-8"))
 
@@ -116,6 +119,8 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
             if error.status_code == 404 and error.detail == "artifact_not_found":
                 return DiscussionHistory(current=current)
             raise
+        except STORAGE_FAULTS:
+            raise
         except (FileNotFoundError, ValueError):
             return DiscussionHistory(current=current)
         with store.read() as conn:
@@ -132,6 +137,8 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
                           "state": row["source_state"], "result_dir": row["source_dir"]}
                 if _comparison_identity(_saved_result(store, source)) != identity:
                     continue
+            except STORAGE_FAULTS:
+                raise  # Not the one before it: that would be called the last one.
             except (HTTPException, OSError, ValueError):
                 continue
             return DiscussionHistory(current=current, previous=DiscussionView(job_id=row["job_id"], created=row["created"],
@@ -139,7 +146,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
         return DiscussionHistory(current=current)
 
     @api.post("/v1/jobs/{jid}/discussion", response_model=DiscussionView)
-    def draft_discussion(jid: str, body: DiscussionRequest, who: Owner):
+    def draft_discussion(jid: str, body: Checked[DiscussionRequest], who: Owner):
         jid, job = result_job(jid, who)
         wid = job["workspace_id"]
         if body.transmission_confirmed is not True:

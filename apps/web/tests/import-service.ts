@@ -3,6 +3,7 @@ import type {ImportedField, WorkspaceSelection} from "../src/lib/workspace/api-a
 import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
 import {createImportService, Refused, type Found as Read, type StoredField} from "../src/lib/workspace/import-service.fixture";
 import {aiReadFixture} from "./ai-read-fixture";
+import {lightReads} from "./light-reads";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 
 type Colour = {channel_id: string; label: string; stain: string | null; identity_source?: "ome_metadata" | "filename" | "unresolved"};
@@ -19,7 +20,8 @@ export type Found = Image & {name?: string} | {without: NonNullable<Read<Image>[
 export function importService(find: (path: string, content: string) => Found = () => ({}), named = (count: number) => `field-${count}`) {
   const core = createImportService<Image>({named, find: files => {
     const found = find(files[0].path, new TextDecoder().decode(files[0].content));
-    if ("without" in found || "aside" in found) return found;
+    if ("without" in found) return found;
+    if ("aside" in found) return {...found, form: "one plane", image: {channels: [{channel_id: "c1", label: "DAPI", stain: "DAPI", identity_source: "ome_metadata"}]}};
     const {name, ...image} = found;
     return {image, name, form: image.planes ? `${image.planes} planes` : "one plane"};
   }});
@@ -40,7 +42,7 @@ export function importService(find: (path: string, content: string) => Found = (
     /** How many files are read before the reading waits; the test lets the others through. */
     until: Infinity,
     /** What was sent whole, by name. */
-    sent: () => core.imports().flatMap(({files}) => files.filter(({bytes, content}) => bytes === content.length).map(({path}) => path)),
+    sent: () => core.imports().flatMap(({files}) => files.filter(({bytes, content, out}) => !out && bytes === content.length).map(({path}) => path)),
     imports: () => core.imports().map(({id}) => core.view(id)),
     /** The bodies of the changes that were asked for. */
     changes: [] as Array<{path: string; body: Record<string, unknown>}>,
@@ -87,6 +89,7 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
     failing:"",
     specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},roles:{version:0,groups:[] as Array<{id:string;field_ids:string[];channel_ids:string[];assignments:unknown[]}>}};
   page.on("pageerror",error=>state.pageErrors.push(error.message));
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route)||await service.answer(route))return;
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
@@ -111,6 +114,8 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
       if(method==="PUT"){const body=request.postDataJSON();if(body.version!==state.specification.version)return json({detail:"analysis_spec_changed"},409);state.specification={version:state.specification.version+1,spec:body.spec};}
       return json(state.specification);
     }
+    // The service tells the colours of the images apart; without its list those of the image on the screen are offered.
+    if(path.endsWith("/colours"))return json([]);
     if(path.endsWith("/channel-assignments")){
       if(method==="PUT"){const body=request.postDataJSON() as {version:number;field_ids:string[];assignments:Array<{channel_id:string}>};
         if(body.version!==state.roles.version)return json({detail:"channel_assignments_changed"},409);

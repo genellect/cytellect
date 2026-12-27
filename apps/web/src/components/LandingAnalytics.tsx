@@ -9,11 +9,29 @@ const events = new Set(["download", "store", "download_section", "example", "pla
 /** Public pages without research content. The private analysis workspace is never measured; /demo shows public images only. */
 export type MeasuredPage = "/" | "/demo" | "/plan" | "/download";
 
+/**
+ * True where this browser is left out of the count. The owner opens /?measure=off once per browser
+ * and /?measure=on to return; the notice reads the stored value back, so it never confirms a failed change.
+ */
+function optedOut() {
+  const choice = new URLSearchParams(location.search).get("measure");
+  let stored: string | null = null;
+  try {
+    if (choice === "off") localStorage.setItem("measure", "off");
+    if (choice === "on") localStorage.removeItem("measure");
+    stored = localStorage.getItem("measure");
+  } catch {}
+  if (choice === "off") alert(stored === "off" ? "このブラウザーを計測から外しました。" : "設定を保存できませんでした。このブラウザーは計測されます。");
+  if (choice === "on" && stored !== "off") alert("このブラウザーを計測に戻しました。");
+  return choice === "off" || stored === "off";
+}
+
 /** The Google tag lives in a disposable document, never the application shell. */
 export function LandingAnalytics({ page }: { page: MeasuredPage }) {
   useEffect(() => {
     if (LOCAL_MODE || API_CONFIGURED || location.origin !== origin || location.pathname !== page
-      || navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl) return;
+      || navigator.webdriver || navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl
+      || optedOut()) return;
 
     const frame = document.createElement("iframe");
     frame.src = "/lp-metrics.html";
@@ -69,12 +87,21 @@ export function LandingAnalytics({ page }: { page: MeasuredPage }) {
       }
       frame.contentWindow?.postMessage({ type: "cytellect-lp-event", id, sequence: serial }, origin);
     };
+    // GA4 cannot see the LP's scrolling from its own document, so reaching 90% is reported once from here.
+    const scroll = () => {
+      if (window.scrollY + window.innerHeight < document.documentElement.scrollHeight * 0.9) return;
+      window.removeEventListener("scroll", scroll);
+      if (ready) frame.contentWindow?.postMessage({ type: "cytellect-lp-event", id: "scroll", sequence: ++sequence }, origin);
+      else queued.push("scroll");
+    };
+    if (page === "/") window.addEventListener("scroll", scroll, { passive: true });
     window.addEventListener("message", receive);
     document.addEventListener("click", click, true);
     document.body.appendChild(frame);
     return () => {
       window.removeEventListener("message", receive);
       document.removeEventListener("click", click, true);
+      window.removeEventListener("scroll", scroll);
       timers.forEach(clearTimeout);
       pending.clear();
       if (frame.contentWindow) (frame.contentWindow as Window & Record<string, unknown>)["ga-disable-G-EHKJ8B8N0Y"] = true;

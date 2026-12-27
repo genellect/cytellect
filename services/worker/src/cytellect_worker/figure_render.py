@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from cytellect_analysis.common_statistics_contracts import COMMON_COMPARISONS
 from cytellect_analysis.common_statistics_figures import (
     FIGURE_VERSION,
     PUBLICATION_VERSIONS,
@@ -17,7 +18,10 @@ from cytellect_analysis.region_comparison_figures import render_region_compariso
 from cytellect_analysis.statistical_methods import saved_methods_template
 from cytellect_api.db import jobs, revisions
 from cytellect_api.figure_render import validated_plot
+from cytellect_api.observations import write_result
 from cytellect_api.storage import read_json, write_json
+
+from .kept_files import keep_file, share_unchanged
 
 
 def drawn_version(store, job, source, result):
@@ -45,7 +49,7 @@ def run_figure_render(store, job, output):
         raise ValueError("figure_source_mismatch")
     result = deepcopy(read_json(store.files.get(source["result_dir"], "result.json")))
     recorded = {"figure": result.get("figure", {})}
-    common = result.get("analysis_kind") == "region-association" or result.get("region_comparison_version") == "2.0.0"
+    common = result.get("analysis_kind") == "region-association" or result.get("region_comparison_version") in COMMON_COMPARISONS
     version = drawn_version(store, job, source, result) if common else FIGURE_VERSION
     result.pop("figure", None)
     result.pop("source_job_id", None)
@@ -64,7 +68,8 @@ def run_figure_render(store, job, output):
     manifest["source_files"] = list(dict.fromkeys([*manifest["source_files"], *[f"figure.{suffix}" for suffix in manifest.get("formats", []) if suffix in ("svg", "pdf", "png")]]))
     result["figure"] = manifest
     result["source_job_id"] = source["id"]
-    write_json(output / "result.json", result)
+    write_result(output, result)
+    share_unchanged(store.files, source["result_dir"], output)
     if manifest.get("status", "ready") == "ready":
         names = manifest["source_files"]
         if any(Path(name).name != name or not (output / name).is_file() for name in names):
@@ -81,7 +86,7 @@ def figure_images(store, job, result):
     """The original channel arrays and saved label images of the fields a figure shows as
     representative images (a publication figure of the common statistics, composition images-quantification)."""
     import numpy as np
-    from cytellect_analysis.figure_images import image_channels, representative_fields
+    from cytellect_analysis.figure_images import ids_in, image_channels, representative_fields
     from cytellect_analysis.regions import _array_hash
 
     presentation = (result.get("spec", {}).get("plot") or {}).get("presentation") or {}
@@ -101,18 +106,18 @@ def figure_images(store, job, result):
         # or differ from the record is left out, and the figure is drawn without images.
         if not store.files.has(revision["result_dir"], field_id, "labels.npy"):
             continue
-        labels = np.load(store.files.get(revision["result_dir"], field_id, "labels.npy"), allow_pickle=False)
+        labels = np.load(store.files.get(revision["result_dir"], field_id, "labels.npy"), allow_pickle=False, mmap_mode="r")
         if _array_hash(labels, "<u4") != source.get("mask_sha256"):
             continue
         records = (source.get("image_info") or {}).get("channel_arrays") or {}
         channels = {}
-        for channel_id in (measured, counterstain):
-            record = records.get(channel_id) if channel_id else None
-            name = f"channel-{channel_id}.npy"
+        for channel_id, own in zip((measured, counterstain), ids_in(source, measured, counterstain), strict=True):
+            record = records.get(own) if channel_id and own else None
+            name = f"channel-{own}.npy"
             if record and store.files.field_has(job["workspace_id"], field_id, name):
                 path = store.files.field(job["workspace_id"], field_id, name)
                 if path.stat().st_size == record["bytes"] and sha256(path) == record["sha256"]:
-                    channels[channel_id] = np.load(path, allow_pickle=False)
+                    channels[channel_id] = np.load(path, allow_pickle=False, mmap_mode="r")
         if measured in channels and channels[measured].shape == labels.shape:
             loaded[field_id] = {"channels": channels, "labels": labels}
     return loaded
@@ -140,7 +145,7 @@ def run_publication_package(store, job, output):
     original = files.get(analysis["result_dir"], "analysis.zip")
     drawn = {name: files.get(figure["result_dir"], name) for name in names}
     output.mkdir(parents=True, exist_ok=True)
-    write_json(output / "figure-result.json", result)
+    keep_file(files.get(figure["result_dir"], "result.json"), output / "figure-result.json")
     receipt = {"version": "1.0.0", "revision_id": job["revision_id"],
                "figure_job_id": figure["id"], "analysis_job_id": analysis["id"],
                "files": {"analysis.zip": sha256(original), "figure-result.json": sha256(output / "figure-result.json"),
@@ -188,7 +193,7 @@ result = json.loads((root / 'figure-result.json').read_text(encoding='utf-8'))
 template = result.get('figure', {}).get('methods_template')
 version = result.get('figure', {}).get('common_statistics_figure_version')
 result.pop('figure', None)
-if result.get('analysis_kind') == 'region-association' or result.get('region_comparison_version') == '2.0.0':
+if result.get('analysis_kind') == 'region-association' or result.get('region_comparison_version') in ('2.0.0', '3.0.0'):
     renderer = render_common_statistics
 elif result.get('analysis_kind') == 'region-comparison':
     renderer = render_region_comparison

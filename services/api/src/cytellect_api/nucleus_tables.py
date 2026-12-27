@@ -9,6 +9,7 @@ import zipfile
 from typing import Annotated
 
 import numpy as np
+from cytellect_analysis.field_bands import closing_files
 from cytellect_analysis.nucleus_table import NucleusTable, nucleus_table, nucleus_table_files
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from cytellect_analysis.regions import _array_hash
@@ -22,20 +23,46 @@ from .workspace_runs import adopted_for
 from .workspace_selection import selection_at
 
 
+@closing_files()
+def joining(*paths):
+    """How many bytes of memory reading and joining these saved label images takes at most (tests/test_nucleus_table.py measures it)."""
+    def pixels(path):
+        try:
+            return np.load(path, allow_pickle=False, mmap_mode="r").size
+        except (AttributeError, EOFError, OSError, ValueError):  # It is no label image, as _labels() will say.
+            return 0
+
+    return sum(map(pixels, paths)) * 12 + 1024**2
+
+
 def _saved_field(store, rev, field_id):
-    """The strictly parsed saved table (areas in µm² for the field's current pixel size), mask record and hash-checked
-    labels of one field."""
+    """The strictly parsed saved table (areas in µm² for the field's current pixel size), mask record, label image (its file) and
+    exclusions of one field."""
     report = region_report_from_json(json.dumps(
         current_report(store, rev, read_json(result_file(store, rev, "measurements.json")), field_id)))
     validate_region_report_policy(report, rev["config"])
     table, mask = report.field_tables.get(field_id), report.field_masks.get(field_id)
     if table is None or mask is None or not store.files.has(rev["result_dir"], field_id, "labels.npy"):
         raise HTTPException(409, "field_not_measured")
-    labels = np.load(store.files.get(rev["result_dir"], field_id, "labels.npy"), allow_pickle=False)
+    exclusions = [item.model_dump(mode="json") for item in report.exclusions if item.field_id == field_id]
+    return table, mask, store.files.get(rev["result_dir"], field_id, "labels.npy"), exclusions
+
+
+def _labels(path, mask):
+    """The hash-checked labels."""
+    labels = np.load(path, allow_pickle=False, mmap_mode="r")
     if not isinstance(labels, np.ndarray) or labels.ndim != 2 or _array_hash(labels, "<u4") != mask.mask_sha256:
         raise HTTPException(409, "nucleus_table_mask_mismatch")
-    exclusions = [item.model_dump(mode="json") for item in report.exclusions if item.field_id == field_id]
-    return table, mask, labels, exclusions
+    return labels
+
+
+def _outcome(ask):
+    """What `ask` gives, and the error with which it ended instead: for whoever has something to say before that error. Without where
+    it came from: that would lead back to whoever keeps it, and hold the label images open that he reads."""
+    try:
+        return ask(), None
+    except Exception as error:
+        return None, error.with_traceback(None)
 
 
 def register_nucleus_table_routes(api, store, owner, revision):
@@ -49,6 +76,7 @@ def register_nucleus_table_routes(api, store, owner, revision):
             raise HTTPException(409, "revision_not_succeeded")
         return rev
 
+    @closing_files()
     def build(rid, field_id, who, nucleolar_revision_id):
         rev = measured(rid, who)
         recipe = rev["config"].get("recipe", {})
@@ -58,7 +86,7 @@ def register_nucleus_table_routes(api, store, owner, revision):
             raise HTTPException(422, "nucleus_table_nuclear_source_required")
         if field_id not in rev["config"].get("field_ids", []):
             raise HTTPException(404, "field_not_found")
-        table, mask, labels, exclusions = _saved_field(store, rev, field_id)
+        table, mask, path, exclusions = _saved_field(store, rev, field_id)
         with store.read() as conn:
             selection = selection_at(conn, rev["workspace_id"])
             adopted = adopted_for(conn, rev["workspace_id"], field_id, selection)
@@ -68,10 +96,12 @@ def register_nucleus_table_routes(api, store, owner, revision):
                                  if entry.get("field_id") == field_id and entry.get("exclusion_reason")), None)
         if workspace_reason and not any(item.get("region_id") is None for item in exclusions):
             exclusions = [*exclusions, {"field_id": field_id, "region_id": None, "reason": workspace_reason}]
-        nucleoli = states = source = None
+        found = failed = record = unrecorded = nucleoli = states = source = None
         child_exclusions: list = []
         calibration_matches, missing_reason = True, "nucleolar_revision_not_selected"
-        if nucleolar_revision_id is not None:
+
+        def nucleolar():
+            """The nucleolar revision and its _saved_field(), without that where this field was not measured."""
             child = measured(nucleolar_revision_id, who)
             child_recipe = child["config"].get("recipe", {})
             if (child["workspace_id"] != rev["workspace_id"] or child_recipe.get("source") != "fiji_nuclear_compartment"
@@ -79,37 +109,61 @@ def register_nucleus_table_routes(api, store, owner, revision):
                     or field_id not in child["config"].get("field_ids", [])):
                 raise HTTPException(422, "nucleus_table_nucleolar_source_invalid")
             try:
-                child_table, child_mask, nucleoli, child_exclusions = _saved_field(store, child, field_id)
+                return child, _saved_field(store, child, field_id)
             except HTTPException as exc:
-                # This field's nucleoli could not be read (not measured or a damaged mask): the nuclei
-                # are still shown, with the nucleolar values marked unavailable, never zero.
-                if exc.detail not in ("field_not_measured", "nucleus_table_mask_mismatch"):
+                if exc.detail != "field_not_measured":
                     raise
-                nucleolar_revision_id, missing_reason = None, "nucleolar_revision_unavailable"
+                return child, None
+
+        # All files are asked for before the labels are read, for which the Web service waits until so much memory is free. What is
+        # wrong with the nuclei is told first all the same, then what is wrong with the nucleoli, and at last with their record.
         if nucleolar_revision_id is not None:
-            record = read_json(result_file(store, child, "provenance.json")).get("fields", {}).get(field_id, {})
-            pinned = record.get("nuclear_source") or {}
-            # The nucleoli must have been derived from exactly these saved nuclei.
-            if pinned.get("revision_id") != rid or pinned.get("mask_sha256") != mask.mask_sha256:
-                raise HTTPException(409, "nucleus_table_nucleolar_source_mismatch")
-            states = (record.get("detector") or {}).get("engine", {}).get("nucleolar_states") or {}
-            source = {"revision_id": child["id"], "mask_revision_id": child_mask.mask_revision_id,
-                      "mask_sha256": child_mask.mask_sha256,
-                      "adopted": adopted.get("nucleoli", {}).get("id") == child["id"]}
-            calibration_matches = child_table.calibration == table.calibration
-        try:
-            return nucleus_table(
-                field_id=field_id, nuclear_revision_id=rid, nuclear_mask=mask.model_dump(mode="json"),
-                nuclear_table=table, nuclear_labels=labels, exclusions=exclusions,
-                nuclear_channel_id=recipe["defining_channel_id"],
-                nuclear_adopted=adopted.get("nuclei", {}).get("id") == rid,
-                nucleoli=nucleoli, nucleolar_states=states, nucleolar_exclusions=child_exclusions,
-                nucleolar_source=source, nucleolar_calibration_matches=calibration_matches,
-                nucleolar_missing_reason=missing_reason)
-        except ValueError as exc:
-            code = str(exc)
-            raise HTTPException(409, code if code.startswith(("nucleus_table_", "nucleolus_", "nucleolar_"))
-                                else "nucleus_table_invalid") from None
+            found, failed = _outcome(nucleolar)
+            if found and found[1]:
+                record, unrecorded = _outcome(lambda: read_json(result_file(store, found[0], "provenance.json"))
+                                              .get("fields", {}).get(field_id, {}))
+        with store.files.taking(joining(path, *([found[1][2]] if found and found[1] else []))):
+            labels = _labels(path, mask)
+            if failed is not None:
+                raise failed
+            if found is not None:
+                # Where this field's nucleoli cannot be read (not measured or a damaged mask), the nuclei
+                # are still shown, with the nucleolar values marked unavailable, never zero.
+                missing_reason = "nucleolar_revision_unavailable"
+                child, saved = found
+                if saved is not None:
+                    child_table, child_mask, child_path, of_the_child = saved
+                    try:
+                        nucleoli = _labels(child_path, child_mask)
+                    except HTTPException:
+                        pass
+            if nucleoli is not None:
+                if unrecorded is not None:
+                    raise unrecorded
+                child_exclusions, missing_reason = of_the_child, "nucleolar_revision_not_selected"
+                record = record or {}
+                pinned = record.get("nuclear_source") or {}
+                # The nucleoli must have been derived from exactly these saved nuclei.
+                if pinned.get("revision_id") != rid or pinned.get("mask_sha256") != mask.mask_sha256:
+                    raise HTTPException(409, "nucleus_table_nucleolar_source_mismatch")
+                states = (record.get("detector") or {}).get("engine", {}).get("nucleolar_states") or {}
+                source = {"revision_id": child["id"], "mask_revision_id": child_mask.mask_revision_id,
+                          "mask_sha256": child_mask.mask_sha256,
+                          "adopted": adopted.get("nucleoli", {}).get("id") == child["id"]}
+                calibration_matches = child_table.calibration == table.calibration
+            try:
+                return nucleus_table(
+                    field_id=field_id, nuclear_revision_id=rid, nuclear_mask=mask.model_dump(mode="json"),
+                    nuclear_table=table, nuclear_labels=labels, exclusions=exclusions,
+                    nuclear_channel_id=recipe["defining_channel_id"],
+                    nuclear_adopted=adopted.get("nuclei", {}).get("id") == rid,
+                    nucleoli=nucleoli, nucleolar_states=states, nucleolar_exclusions=child_exclusions,
+                    nucleolar_source=source, nucleolar_calibration_matches=calibration_matches,
+                    nucleolar_missing_reason=missing_reason)
+            except ValueError as exc:
+                code = str(exc)
+                raise HTTPException(409, code if code.startswith(("nucleus_table_", "nucleolus_", "nucleolar_"))
+                                    else "nucleus_table_invalid") from None
 
     @api.get("/v1/revisions/{rid}/nucleus-table", response_model=NucleusTable)
     def get_nucleus_table(rid: str, field_id: str, who: Owner,

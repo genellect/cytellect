@@ -24,7 +24,9 @@ from typing import Annotated, Literal, TypeVar
 
 import numpy as np
 from cytellect_analysis.acquisition_record import acquisition_dates
+from cytellect_analysis.field_bands import closing_files
 from cytellect_analysis.images import render_preview_with_display
+from cytellect_analysis.plane_pictures import reduction
 from cytellect_analysis.proposal_contracts import (
     INTENT_FIELDS,
     MODEL_NAME,
@@ -47,6 +49,7 @@ from cytellect_analysis.region_contracts import (
     AutoScaledNuclearRecipe,
     RegionImageInfo,
     ScaledNuclearRecipe,
+    SizedNuclearRecipe,
     validate_nuclear_role_evidence,
 )
 from fastapi import Depends, HTTPException
@@ -66,8 +69,11 @@ from .db import (
     workspaces,
 )
 from .regions import is_region
+from .request_body import Checked
 
 MAX_RESPONSE_BYTES = 64 * 1024
+# The assistant's service reads up to six channels and pictures up to 4,096 px a side (services/proposal-worker/src/contract.json).
+ASSISTANT_CHANNELS = 6
 PROVIDER_ERROR_CODES = frozenset({
     "model_not_found", "invalid_api_key", "insufficient_quota", "rate_limit_exceeded",
     "invalid_request_error", "invalid_value", "invalid_json_schema", "unsupported_parameter",
@@ -491,11 +497,12 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
     if region and len(region) != len(rows):
         raise HTTPException(409, "proposal_mixed_input_modes")
     if region:
-        if config.get("recipe", {}).get("version") in ("1.2.0", "1.5.0", "1.7.0"):
+        if config.get("recipe", {}).get("version") in ("1.2.0", "1.5.0", "1.7.0", "1.9.0"):
             version = config["recipe"]["version"]
-            adopted: AdoptedNuclearRecipe | ScaledNuclearRecipe | AutoScaledNuclearRecipe = (
+            adopted: AdoptedNuclearRecipe | ScaledNuclearRecipe | AutoScaledNuclearRecipe | SizedNuclearRecipe = (
                 ScaledNuclearRecipe.model_validate(config["recipe"]) if version == "1.5.0"
                 else AutoScaledNuclearRecipe.model_validate(config["recipe"]) if version == "1.7.0"
+                else SizedNuclearRecipe.model_validate(config["recipe"]) if version == "1.9.0"
                 else AdoptedNuclearRecipe.model_validate(config["recipe"]))
             for row in region:
                 validate_nuclear_role_evidence(adopted, RegionImageInfo.model_validate(row["image_info"]))
@@ -523,7 +530,7 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
             token = f"ch{index + 1}"
             links.append(ProposalChannelLink(token=token, channel_id=channel_id, stain=spec.get("stain")))
             recipe = config.get("recipe", {})
-            adopted_role = (recipe.get("version") in ("1.2.0", "1.5.0", "1.7.0")
+            adopted_role = (recipe.get("version") in ("1.2.0", "1.5.0", "1.7.0", "1.9.0")
                             and recipe.get("nuclear_role_source") in ("recorded_stain", "user_selected_role"))
             role = ("nuclear" if recipe.get("defining_channel_id") == channel_id
                     and (recipe.get("nuclear_stain_confirmed") is True or adopted_role) else None)
@@ -543,8 +550,11 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
             channels.append({"token": token, "stain": stain, "role": kind, "label": role[:80] or None})
     if rows and not channels:
         raise HTTPException(409, "proposal_requires_images")
-    if len(channels) > 6:
-        raise HTTPException(409, "proposal_channel_limit")
+    if len(channels) > ASSISTANT_CHANNELS:
+        # Those that a role was chosen for first, then those whose stain is known; each keeps its token.
+        first = sorted(range(len(channels)), key=lambda i: (channels[i]["role"] in (None, "unused"), channels[i]["stain"] is None, i))
+        kept = sorted(first[:ASSISTANT_CHANNELS])
+        channels, links = [channels[i] for i in kept], [links[i] for i in kept]
     conditions = {row["metadata"].get("condition") for row in rows if row["metadata"].get("condition")}
     backgrounds = config.get("backgrounds", {})
     background_available = bool(rows) and all(
@@ -621,10 +631,11 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
     for row in region:
         info = row["image_info"]
         calibration = info.get("calibration") or {}
-        image = {"width": info["shape"][1], "height": info["shape"][0], "axes": "YX",
+        by = reduction(info["shape"])  # a larger image is described as the picture that the screen shows of it
+        sizes = {axis: calibration.get(f"pixel_size_{axis}_um") for axis in "xy"}
+        image = {"width": -(-info["shape"][1] // by), "height": -(-info["shape"][0] // by), "axes": "YX",
                  "input_mode": info.get("input_mode", "native"),
-                 "pixel_size_x_um": calibration.get("pixel_size_x_um"),
-                 "pixel_size_y_um": calibration.get("pixel_size_y_um")}
+                 **{f"pixel_size_{axis}_um": size if size is None or by == 1 else size * by for axis, size in sizes.items()}}
         if image not in image_metadata and len(image_metadata) < 8:
             image_metadata.append(image)
     context = ProposalContext.model_validate(dict(
@@ -702,11 +713,20 @@ def _block_mean(pixels: np.ndarray, side: int) -> np.ndarray:
     height, width = (pixels.shape[0] // step) * step, (pixels.shape[1] // step) * step
     if not height or not width:
         return np.asarray(pixels, dtype=np.float32)
-    bands = [np.asarray(pixels[top:top + step, :width], dtype=np.float32).reshape(step, width // step, step).mean(axis=(0, 2))
-             for top in range(0, height, step)]
-    return np.stack(bands)
+    if pixels.dtype.kind != "f":
+        bands = [np.asarray(pixels[top:top + step, :width], dtype=np.float32).reshape(step, width // step, step).mean(axis=(0, 2))
+                 for top in range(0, height, step)]
+        return np.stack(bands)
+    means = []  # of the pixels that hold a number; a block without any has none
+    for top in range(0, height, step):
+        band = np.asarray(pixels[top:top + step, :width], dtype=np.float64).reshape(step, width // step, step)
+        held = np.isfinite(band)
+        count = held.sum(axis=(0, 2))
+        means.append(np.where(count > 0, np.where(held, band, 0).sum(axis=(0, 2)) / np.maximum(count, 1), np.nan))
+    return np.stack(means)
 
 
+@closing_files()
 def representative_previews(store, wid: str, links: list[ProposalChannelLink], field_id: str | None = None) -> list[dict]:
     """Display-scaled PNG previews (at most 512 px a side, one per channel) of one representative field.
 
@@ -719,7 +739,7 @@ def representative_previews(store, wid: str, links: list[ProposalChannelLink], f
     if row is None or row["image_info"].get("input_mode", "native") != "native":
         return []
     previews = []
-    for link in links[:6]:
+    for link in links[:ASSISTANT_CHANNELS]:
         name = f"channel-{link.channel_id}.npy"
         if not store.files.field_has(wid, row["id"], name):
             continue
@@ -872,7 +892,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
         return AssistantMessages(messages=[message_view(row) for row in rows])
 
     @api.patch("/v1/workspaces/{wid}/assistant-messages/{mid}", response_model=AssistantMessage)
-    def record_effect(wid: str, mid: str, body: AssistantEffect, who: Owner):
+    def record_effect(wid: str, mid: str, body: Checked[AssistantEffect], who: Owner):
         """What the researcher did with an answer (applied its settings, ran it). The answer never does it."""
         workspace(wid, who)
         with store.transaction() as conn:
@@ -886,7 +906,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             return message_view(conn.execute(MESSAGE_ROWS.where(assistant_messages.c.id == mid)).mappings().one())
 
     @api.post("/v1/workspaces/{wid}/proposal-drafts", response_model=ProposalDraftResponse)
-    def draft_proposal(wid: str, body: ProposalDraftRequest, who: Owner):
+    def draft_proposal(wid: str, body: Checked[ProposalDraftRequest], who: Owner):
         workspace(wid, who)
         if body.transmission_confirmed is not True:
             raise HTTPException(428, "proposal_transmission_not_confirmed")

@@ -1,6 +1,7 @@
 import {expect,test,type Page} from "@playwright/test";
 import {appAlerts} from "./app-alerts";
 import {chosenFile,importWorkspace,type Found} from "./import-service";
+import {lightReads} from "./light-reads";
 
 /** Transport and screen only: what a researcher meets when files are added. The bytes are texts, and what the service finds in
  * them is what each test says; that real files are read is tested in tests/test_import_worker.py and workspace-intake-real. */
@@ -42,6 +43,48 @@ test("every chosen file is sent as it is, the images come one by one, and what g
   expect(state.warmed).toBe(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("an image whose nuclei nobody knows holds no other back: it is asked about where it is opened, also while the others are looked at",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:{channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))}});
+  let free!:()=>void;const held=new Promise<void>(done=>{free=done;});
+  await page.route("**/v1/workspaces/w/runs",async route=>{if(route.request().method()==="POST")await held;await route.fallback();});
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["0.czi","A.czi","B.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(3);
+  const question=page.getByRole("region",{name:"核の画像",exact:true});
+  // One that is measured is shown first, whichever came or stands first.
+  await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();await expect(question).toHaveCount(0);
+  await cards(page).filter({hasText:"A"}).first().click();
+  await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();await expect(question).toHaveCount(0);
+  await expect(page.locator("header").getByRole("status").first()).toContainText("核");
+  await cards(page).filter({hasText:"B"}).first().click();
+  await expect(question.getByRole("button",{name:"c2",exact:true})).toBeEnabled();
+  // An image that somebody opened stays.
+  await page.waitForTimeout(500);await expect(question).toBeVisible();
+  await expect(question.getByText("ほか 1 枚も同じ")).toBeVisible();await expect(question.getByRole("list",{name:"同じ答えになる画像"}).locator("img")).toHaveCount(1);
+  await question.getByRole("button",{name:"核の画像はない",exact:true}).focus();await page.keyboard.press("Enter");free();
+  await expect(question).toHaveCount(0);
+  // The keyboard goes on at the image: at the first control of its bar that can be used while the detection starts.
+  await expect(page.getByRole("toolbar",{name:"画像の表示"}).locator(":focus")).toHaveCount(1);
+  // The detection that the answer broke off begins again for the others.
+  await expect(cards(page).filter({hasText:"A"}).first()).toContainText("（候補）");
+  await expect(page.getByRole("alert").filter({hasText:/核/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("the question comes first where no image is measured",async({page,context})=>{
+  await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))})});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["A.czi","B.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(2);await expect(page.getByRole("region",{name:"核の画像",exact:true})).toBeVisible();
+});
+
+test("the keyboard stays in the workspace when the last file of the list is taken out",async({page,context})=>{
+  await importWorkspace(page,context,{existing:true,find:path=>path==="broken.czi"?damaged:stained});
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["A.czi","broken.czi"].map(name=>chosenFile(name)));
+  await page.getByRole("button",{name:"取込 1件",exact:true}).click();
+  const out=files(page).getByRole("button",{name:/取り込みから外す$/});await out.focus();await page.keyboard.press("Enter");
+  await expect(files(page)).toHaveCount(0);await expect(page.getByRole("button",{name:"AIの会話を開く",exact:true})).toBeFocused();
+});
+
 test("files that gave no image are explained at once, and go on with what they lacked",async({page,context})=>{
   let folder=false;
   const state=await importWorkspace(page,context,{find:path=>path==="s_C001.tif"?(folder=true,{without:{why:"part_of_another",reason:"「s_C001.tif」は、ほかのファイルの一部",next:null,needs:[]}}):folder?{name:"Image1"}
@@ -58,6 +101,28 @@ test("files that gave no image are explained at once, and go on with what they l
   folder=true;await (await chooser).setFiles([chosenFile("s_C001.tif")]);
   await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","Image1");
   expect(state.service.imports()).toHaveLength(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("a file that gave no image is taken out of the import in one press, and another copy takes the place of a broken one",async({page,context})=>{
+  const note:Found={without:{why:"not_an_image",reason:"画像ではないファイル",next:null,needs:[]}};
+  const state=await importWorkspace(page,context,{find:(path,content)=>path.endsWith(".txt")?note:content==="broken"?damaged:{}});
+  await open(page,"/workspace");
+  await page.getByTestId("file-input").setInputFiles([chosenFile("A01.czi"),chosenFile("patients.txt"),chosenFile("A02.czi","broken"),chosenFile("A03.czi","broken")]);
+  await expect(cards(page)).toHaveCount(1);await page.getByRole("button",{name:"取込 2件",exact:true}).click();
+  const row=(text:string)=>files(page).getByRole("listitem").filter({hasText:text});
+  await files(page).getByText("画像ではないファイル 1 個",{exact:true}).click();
+  // Nothing is asked before: the file of the researcher stays where it is.
+  await row("patients.txt").getByRole("button",{name:"取り込みから外す",exact:true}).press("Enter");await expect(row("patients.txt")).toHaveCount(0);
+  // The keyboard goes on in the list.
+  await expect(files(page).getByRole("region",{name:"取り込んだファイル"})).toBeFocused();
+  expect(state.service.sent()).not.toContain("patients.txt");await expect(row("A02.czi、A03.czi")).toHaveCount(1);
+  const chooser=page.waitForEvent("filechooser");await row("A02.czi").getByRole("button",{name:"ファイルを選ぶ",exact:true}).click();await (await chooser).setFiles([chosenFile("A02.czi","image")]);
+  await expect(cards(page)).toHaveCount(2);await expect(row("A03.czi")).toHaveCount(1);await expect(row("A02.czi")).toHaveCount(0);
+  // For a broken file a file is chosen, and no folder.
+  await expect(row("A03.czi").getByRole("button",{name:"フォルダーを選ぶ",exact:true})).toHaveCount(0);
+  await row("A03.czi").getByRole("button",{name:"取り込みから外す",exact:true}).click();
+  await expect(files(page)).toHaveCount(0);await expect(page.getByRole("button",{name:/^取込/})).toHaveCount(0);await expect(cards(page)).toHaveCount(2);
+  expect(state.service.imports()).toMatchObject([{progress:{files:2}}]);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
 test("the list is put away in one step: a choice without any image is forgotten, one that gave some stays",async({page,context})=>{
@@ -114,7 +179,7 @@ test("another window shows what is being sent, offers nothing that would end it,
   state.service.instead=async(route,method,path)=>{if(method==="PUT"&&path.endsWith("/files/1"))while(hold)await new Promise(done=>setTimeout(done,50));return false;};
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.tif","b.tif"].map(name=>chosenFile(name)));
   await expect.poll(()=>state.service.sent()).toEqual(["a.tif"]);
-  const other=await context.newPage();await open(other,"/workspace?id=w");
+  const other=await context.newPage();await lightReads(other);await open(other,"/workspace?id=w");
   await expect(other.getByText("ほかの画面で取り込み中：1 / 2",{exact:true})).toBeVisible();
   for(const name of ["やめる","続ける","取り込みを中止"])await expect(other.getByRole("button",{name,exact:true})).toHaveCount(0);
   hold=false;await expect(cards(page)).toHaveCount(2);await expect(cards(other)).toHaveCount(2);
@@ -174,8 +239,8 @@ test("how an image was read stands below it, and is changed for all images of it
   await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"核の画像はない",exact:true}).click();
   await cards(page).filter({hasText:"stack2"}).click();
   const read=page.getByText("読み方：Z 14 枚：明るさは合計、輪郭は最大値");await expect(read).toBeVisible();
-  await page.getByRole("button",{name:"読み方を変える",exact:true}).click();
-  const dialog=page.getByRole("dialog",{name:"画像の読み方"});
+  const dialog=page.getByRole("dialog",{name:"画像の読み方"}),opener=page.getByRole("button",{name:"読み方を変える",exact:true});
+  await opener.press("Enter");await expect(dialog).toBeVisible();await opener.press("Escape");await expect(dialog).toHaveCount(0);await opener.click();
   await expect(dialog.getByRole("button",{name:"Z の 14 枚を合わせる",exact:true})).toHaveAttribute("aria-pressed","true");
   await dialog.getByLabel(/^Z の 1 枚だけを使う/).fill("3");await dialog.getByRole("button",{name:"使う",exact:true}).click();
   // The image on screen is the same one, read in the other way.

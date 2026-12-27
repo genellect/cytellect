@@ -206,7 +206,7 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
     await page.getByLabel(`${channel.id}の役割`, {exact: true}).selectOption(channel.role);
   }
   await page.getByRole("button", {name: "保存", exact: true}).click();
-  // Saving reloads the previews of every field (30 × 4 channels); allow for that, not only the default wait.
+  // Saving reads the workspace again, with the images of the fields on screen; allow for that, not only the default wait.
   await expect(page.getByRole("button", {name: "Hoechst · c01", exact: true})).toBeVisible({timeout: 300_000});
 
   // Measure every field with Fiji StarDist.

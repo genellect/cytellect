@@ -13,8 +13,9 @@ import {GATE_STATUS_LABELS,GATE_STATUS_ORDER,gateExploratory,gateHistogram,gateM
  * or value it did not record is answered with the demo's notice.
  * `decision`: the decision the image is coloured by; its values and thresholds are shown for judging the threshold,
  * with the selected nucleus's own value (MV-04). Production offers the negative control first (M22). */
-export function ConnectedChannelGate({adapter,workspace,fields,channels,disabled=false,recorded=false,initialChannel="",decision,selected,onClassified}:{
+export function ConnectedChannelGate({adapter,workspace,fields,channels,disabled=false,recorded=false,note,initialChannel="",decision,selected,onClassified}:{
   adapter:ApiAdapter;workspace:string;fields:GateField[];channels:Array<{id:string;label?:string;stain:string|null}>;disabled?:boolean;recorded?:boolean;
+  /** Why the threshold is found automatically now, though one was typed in. */ note?:string;
   initialChannel?:string;decision?:{result:ChannelGateResult;filter:ChannelGateFilter}|null;selected?:{fieldId:string;regionId:number}|null;
   onClassified:(result:ChannelGateResult,filter:ChannelGateFilter)=>void|Promise<void>;
 }){
@@ -54,6 +55,7 @@ export function ConnectedChannelGate({adapter,workspace,fields,channels,disabled
       <option value="negative_control">撮影日ごとの陰性対照</option><option value="batch_otsu">撮影日ごとのOtsu（探索的）</option><option value="manual">しきい値を指定（探索的）</option></select></label>
     {gateExploratory(method)&&<small>陰性対照によらないしきい値での分類は探索的です。陽性率の比較は記述統計のみで、検定はしません。</small>}
     {recorded&&<small>公開デモには、撮影日ごとの Otsu による分類だけを記録しています。陰性対照による判定としきい値の指定は記録していないため、選ぶと案内が出ます。お手元の画像では使えます。</small>}
+    {note&&<p role="status">{note}</p>}
     <label>測定値<select value={values} onChange={event=>setValues(event.target.value as typeof values)} disabled={disabled||busy}>
       <option value="raw">原値</option><option value="corrected">背景補正値</option></select></label>
     {method==="manual"&&<label>核内平均輝度のしきい値<input type="number" step="any" value={threshold} onChange={event=>setThreshold(event.target.value)} disabled={disabled||busy}/></label>}

@@ -12,7 +12,15 @@ from collections import Counter
 from .acquisition_record import acquisition_dates
 from .channel_gate_contracts import PROTOCOL, ChannelGateFilter
 from .gfp_gate import MINIMUM_CONTROL_NUCLEI, control_thresholds, exploratory_thresholds
-from .gfp_selection import _channel, _nuclear_rows, binding_kind, same_revision_nuclear_source
+from .gfp_selection import (
+    _channel,
+    _nuclear_rows,
+    binding_kind,
+    mixed_value_types,
+    same_revision_nuclear_source,
+)
+from .one_colour import GATED, ids_of, of_all
+from .saturation import unknown_among
 
 GATE_KEYS = ("channel_mean", "channel_positive", "channel_gate_threshold", "channel_gate_reason",
              "channel_control_field", "channel_gate_status")
@@ -21,7 +29,7 @@ SAFE_ERROR_CODES = frozenset({f"channel_gate_{suffix}" for suffix in (
     "channel_identity_mismatch", "unknown_control_field", "control_field_excluded", "intensity_not_measured",
     "threshold_invalid", "control_percentile_invalid", "control_fields_invalid", "duplicate_control_field",
     "duplicate_field", "conflicting_filters", "unsupported_request", "preview_unsupported",
-    "condition_only_control_fields", "unit_without_selected_nuclei", "requires_nuclear_revision",
+    "condition_only_control_fields", "unit_without_selected_nuclei", "value_types_differ", "requires_nuclear_revision",
     "source_invalid", "acquisition_date_required", "too_few_nuclei", "uniform_distribution",
     "record_mismatch", "record_required",
 )})
@@ -71,8 +79,9 @@ def _thresholds(rows, gate, dates):
 
 
 def apply_channel_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), field_exclusions=(),
-                       exact_nuclear_area=None, smaller_than_nucleus=None, target_exclusions=()):
-    """Return marked observations and the complete, pre-selection nucleus decision record."""
+                       exact_nuclear_area=None, smaller_than_nucleus=None, target_exclusions=(), ids=None):
+    """Return marked observations and the complete, pre-selection nucleus decision record. ``ids``: what the channel of the gate is
+    called in every image, where they do not all call it the same."""
     gate = ChannelGateFilter.model_validate(gate)
     controls, failed, excluded_fields = set(gate.control_field_ids), set(failed_fields), set(field_exclusions)
     target_reasons = {(item["field_id"], item.get("region_id")): item["reason"] for item in target_exclusions}
@@ -82,18 +91,19 @@ def apply_channel_gate(observations, snapshot, gate, nuclear, *, failed_fields=(
     if controls & (failed | excluded_fields):
         raise ValueError("channel_gate_control_field_excluded")
     measured = set(snapshot) - failed
+    ids = {fid: (ids or {}).get(fid) or gate.channel_id for fid in snapshot}
     rows, nuclear_excluded, sources = _nuclear_rows(
-        nuclear, snapshot, gate, measured, channel_id=gate.channel_id, value_key="channel_mean",
+        nuclear, snapshot, gate, measured, ids=ids, value_key="channel_mean",
         saturation_key="channel_saturated", error_prefix="channel_gate", include_excluded=True)
     if controls & nuclear_excluded:
         raise ValueError("channel_gate_control_field_excluded")
     excluded_fields |= nuclear_excluded
-    channels = {fid: _channel(value.get("image_info"), gate.channel_id) for fid, value in snapshot.items()}
+    channels = {fid: _channel(value.get("image_info"), ids[fid]) for fid, value in snapshot.items()}
     if any(value is None for value in channels.values()):
         raise ValueError("channel_gate_channel_unknown")
     identities = [{key: value.get(key) for key in ("channel_id", "label", "stain")}
                   for value in channels.values()]
-    if not identities or any(value != identities[0] for value in identities):
+    if not identities:
         raise ValueError("channel_gate_channel_identity_mismatch")
     dates = {fid: _date(snapshot, fid) for fid in snapshot}
     population = []
@@ -179,7 +189,7 @@ def apply_channel_gate(observations, snapshot, gate, nuclear, *, failed_fields=(
         "decision_sha256": digest,
         "field_metadata": {fid: value.get("metadata", {}) for fid, value in snapshot.items()},
         "target_exclusions": sorted(target_exclusions, key=lambda value: json.dumps(value, sort_keys=True)),
-        "channel": identities[0], "channels_by_field": channels, "values": gate.values,
+        "channel": {**of_all(identities), "channel_id": gate.channel_id}, "channels_by_field": channels, "values": gate.values,
         "statistic": f"arithmetic mean of {gate.values} channel intensity within each adopted nucleus",
         "threshold_rule": "mean strictly greater than threshold; equality is negative",
         "thresholds": thresholds, "dates": recorded_dates, "control_field_ids": sorted(controls),
@@ -187,6 +197,9 @@ def apply_channel_gate(observations, snapshot, gate, nuclear, *, failed_fields=(
         "nuclear_binding": nuclear["binding"], "nuclear_sources": sources,
         "nuclei": list(classified.values()), "field_counts": field_counts,
         "saturated_nuclei": sum(bool(row["channel_saturated"]) for row in population if not row["channel_excluded"]),
+        **unknown_among([row for row in population if not row["channel_excluded"]], "channel_saturated"),
+        **mixed_value_types(nuclear, ids, {fid: None if gate.method == "manual" else dates[fid]
+                                                       for fid in measured - excluded_fields}),
         "observations": len(marked), "kept_observations": sum(row["gate_selected"] for row in marked),
         "by_field": [{"field_id": fid, "acquisition_date": dates[fid],
                       "role": "negative_control" if fid in controls else "measured", **counts}
@@ -207,6 +220,12 @@ def gate_source_observations(report, recipe, snapshot, selection, observations, 
         nuclear = same_revision_nuclear_source(report, snapshot, error_prefix="channel_gate")
     if not isinstance(nuclear, dict) or nuclear.get("binding") != binding:
         raise ValueError("channel_gate_nuclear_source_unbound")
+    exclusions = report.get("exclusions", [])
+    if scope := report.get(GATED):
+        # Who counts is decided in all images with the colour of the gate, also those without the colour that is measured.
+        if binding == "same_revision":
+            nuclear = same_revision_nuclear_source(scope[0], scope[1]["field_snapshot"], error_prefix="channel_gate")
+        exclusions, snapshot, failed = scope[0].get("exclusions", []), scope[1]["field_snapshot"], scope[0].get("excluded_failed_fields", [])
     exact, inner = {}, {}
     if selection.source == "compartment-summary":
         for fid, document in (summaries or {}).items():
@@ -215,11 +234,11 @@ def gate_source_observations(report, recipe, snapshot, selection, observations, 
     elif binding == "parent_nucleus":
         for fid, table in report["field_tables"].items():
             inner.update({(fid, row["region_id"]): row["area_px"] for row in table["rows"]})
-    field_exclusions = {item["field_id"] for item in report.get("exclusions", []) if item.get("region_id") is None}
+    field_exclusions = {item["field_id"] for item in exclusions if item.get("region_id") is None}
     marked, record = apply_channel_gate(observations, snapshot, gate, nuclear,
                                         failed_fields=[row["field_id"] for row in failed], field_exclusions=field_exclusions,
                                         exact_nuclear_area=exact, smaller_than_nucleus=inner,
-                                        target_exclusions=report.get("exclusions", []))
+                                        target_exclusions=exclusions, ids=ids_of(report, gate.channel_id, snapshot))
     if selects_by_measured_channel(selection):
         record = {**record, "selected_by_measured_channel": True}
     return marked, record
@@ -242,6 +261,10 @@ def gate_warnings(record):
         warnings.append("channel_gate_unclassified_nuclei_not_selected")
     if record["saturated_nuclei"]:
         warnings.append("channel_gate_saturated_nuclei_present")
+    if record.get("saturation_unknown_nuclei"):
+        warnings.append("channel_gate_saturation_unknown")
+    if record.get("value_types_differ"):
+        warnings.append("channel_gate_value_types_differ")
     if record.get("selected_by_measured_channel"):
         warnings.append("channel_gate_selection_and_outcome_share_channel")
     return warnings

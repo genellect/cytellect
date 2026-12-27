@@ -1,12 +1,13 @@
 "use client";
 import {useEffect,useRef,useState,type ReactNode} from "react";
-import {channelName,type ReviewField,type ReviewTarget} from "@/lib/workspace/review-preview";
+import {channelName,unreadRows,type ReviewField,type ReviewTarget} from "@/lib/workspace/review-preview";
 import {NUCLEOLUS_CONTEXT} from "@/lib/workspace/context-pick";
 import {progressText} from "@/lib/workspace/run-progress";
 import type {SavedResult} from "@/lib/workspace/api-adapter";
 import type {useWorkspaceRuntime} from "@/lib/workspace/use-workspace-runtime";
 import {fieldsIn,pairPanes,paneKey,stratumLabel,type ExperimentDesign,type FieldAssignment} from "@/lib/workspace/experiment-design";
 import {decodedPreview,percentileRange,planeRange,redrawnPreview,remapTable,sharedRange} from "@/lib/shared-display";
+import {regionCount} from "@/lib/workspace/result-regions";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
 import {nucleolarBasis} from "@/lib/workspace/nucleolar-definition";
 import {compositeLayers} from "./composite-layers";
@@ -25,7 +26,11 @@ export type PairDisplay={shared:boolean;black?:number;white?:number;fields?:stri
 interface Props {
   /** The part of a field's name that differs from the others' (#326 U09). */
   shortName?:(field:{id:string;label:string})=>string;
-  design:ExperimentDesign;fields:ReviewField[];runtime:Runtime;target:ReviewTarget;channel:string;
+  design:ExperimentDesign;fields:ReviewField[];runtime:Runtime;target:ReviewTarget;
+  /** Which channel shows the chosen stain in an image, and whether it is that stain: an image without it shows another one, on its own range. */
+  channelOf:(field:ReviewField)=>{channel:string;chosen:boolean};
+  /** The stains of all images: what one is called there, and which channel shows it in an image (one_colour.py). */
+  stains:{of:(fieldId:string,channel:string)=>string;in:(fieldId:string,stain:string)=>string|null};
   /** The selected field shows in its group's pane, with the selected region (the workspace's one selection). */
   selectedField?:string;region?:number;onSelect:(fieldId:string,channel:string,region?:number)=>void;
   /** A figure's source: the saved version of that field, shown instead of the adopted one (read-only). */
@@ -37,8 +42,8 @@ interface Props {
   runId:string;linked:boolean;tables:boolean;onDisplay?:(value:PairDisplay|null)=>void;
   /** Both panes show the colour merge of their stains (重ねて表示, #317 B7), display only. */
   composite?:boolean;
-  /** The stains of the merge (重ねる染色, #317 D5); every stain when null. */
-  overlay?:string[]|null;
+  /** The stains of the merge (重ねる染色, #317 D5) in an image; every stain when null. */
+  overlay?:(field:ReviewField)=>string[]|null;
   /** The public demo: its images show the requested value at the selected and the pointed nucleus only, as recorded. */
   demo?:boolean;
   /** The measure asked for (#317 B6): its column first in each pane's table, its values beside the selected and the
@@ -50,7 +55,7 @@ interface Props {
 
 /** The requested measure as the panes show it (#317 B6). `nucleus`: a value of each nucleus, read from the nucleus table
  * of the nuclei and nucleoli on screen (`revisions`, candidates included); otherwise the region table's `first` column. */
-export interface PairRequest {request:RequestedMetric;label:string;
+export interface PairRequest {request:(fieldId:string)=>RequestedMetric|null;label:string;
   /** The measure's name without 「（候補）」: each pane names its own values candidates (#317 B6). */
   base?:string;
   /** The nucleus chosen while the image shows its nucleoli (U19). */
@@ -70,7 +75,7 @@ export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>d
  * that version's structures, with its nucleus (`nucleus`) outlined among the nuclei of the same analysis (`context`). */
 export interface Historical {target:ReviewTarget;result:SavedResult;context?:SavedResult["masks"]["regions"];nucleus?:number}
 
-export function PairStage({design,fields,runtime:r,target,channel,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=null,demo=false,requested,shortName=value=>value.label,onControl,controlDisabled=false,
+export function PairStage({design,fields,runtime:r,target,channelOf,stains:named,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=()=>null,demo=false,requested,shortName=value=>value.label,onControl,controlDisabled=false,
   colorBy,states,legend,fills,gateTable,heading,next,partition}:Props&ColorView){
   const runs=pairRuns(design);
   const run=runs.find(value=>value.id===runId)??runs[0];
@@ -91,17 +96,18 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   const stratumName=layoutPanes.stratumId?stratumLabel(design,layoutPanes.stratumId):null;
   const panes=layoutPanes.panes.map(pane=>({group:design.groups.find(value=>value.id===pane.groupId)!,ids:pane.ids,key:pane.key,
     field:fields.find(value=>value.id===pane.fieldId)}));
-  const {urls,failed,range,own,shared}=usePairChannel(panes,channel);
+  const {urls,failed,range,own,shared}=usePairChannel(panes,panes.map(pane=>pane.field&&channelOf(pane.field).channel),panes.every(pane=>!pane.field||channelOf(pane.field).chosen));
   const shownFields=panes.flatMap(pane=>pane.field?[pane.field.id]:[]);
   // The colour merge (重ねて表示, #317 B7): each stain of both panes is drawn on that stain's range shared by the two
   // images (V-03), as the single stain is; a stain without a shared range is drawn on each image's own.
   const merged=composite&&panes.some(pane=>pane.field&&compositeLayers(pane.field).length>1);
-  const stains=merged?[...new Set(panes.flatMap(pane=>pane.field?compositeLayers(pane.field,overlay).map(layer=>layer.channel):[]))]:[];
-  const layerSlots=[usePairChannel(panes,stains[0]),usePairChannel(panes,stains[1]),usePairChannel(panes,stains[2]),usePairChannel(panes,stains[3])];
-  const layersOf=(field:ReviewField,index:number)=>compositeLayers(field,overlay).map(layer=>{const slot=layerSlots[stains.indexOf(layer.channel)];return {...layer,src:slot?.urls[index]??layer.src};});
+  const stains=merged?[...new Set(panes.flatMap(pane=>pane.field?compositeLayers(pane.field,overlay(pane.field)).map(layer=>named.of(pane.field!.id,layer.channel)):[]))]:[];
+  const channelsOf=(stain:string|undefined)=>panes.map(pane=>stain===undefined||!pane.field?undefined:named.in(pane.field.id,stain)??undefined);
+  const layerSlots=[usePairChannel(panes,channelsOf(stains[0])),usePairChannel(panes,channelsOf(stains[1])),usePairChannel(panes,channelsOf(stains[2])),usePairChannel(panes,channelsOf(stains[3]))];
+  const layersOf=(field:ReviewField,index:number)=>compositeLayers(field,overlay(field)).map(layer=>{const slot=layerSlots[stains.indexOf(named.of(field.id,layer.channel))];return {...layer,src:slot?.urls[index]??layer.src};});
   const layerRanges=stains.map((id,position)=>{const slot=layerSlots[position];return slot&&slot.shared.status==="shared"&&!slot.failed&&!slot.own?{channel:id,black:(slot.range??slot.shared).black,white:(slot.range??slot.shared).white}:null;});
   const display:PairDisplay|null=!run?null:merged?{shared:stains.length<=4&&layerRanges.every(Boolean),composite:true,fields:shownFields,
-      stains:layerRanges.flatMap(value=>value?[{name:channelName(panes.flatMap(pane=>pane.field?.channels??[]).find(item=>item.id===value.channel)??{id:value.channel}),black:value.black,white:value.white}]:[])}
+      stains:layerRanges.flatMap(value=>value?[{name:channelName(panes.flatMap(pane=>pane.field?.channels.filter(item=>named.of(pane.field!.id,item.id)===value.channel)??[])[0]??{id:value.channel}),black:value.black,white:value.white}]:[])}
     :shared.status==="shared"&&!failed&&!own?{shared:true,black:(range??shared).black,white:(range??shared).white,fields:shownFields}:{shared:false,fields:shownFields};
   const displayValue=JSON.stringify(display);
   // Both panes have the same size; the first one's body is measured for the shared layout.
@@ -129,7 +135,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
   if(!run)return <p className={styles.empty}>2 つの群に画像がある実験回がありません。「実験」で群と実験回に画像を割り当ててください。</p>;
   return <div className={styles.pair} data-placement={layout.placement} data-compact={demo?undefined:""}>
     {panes.map((pane,index)=>{
-      const field=pane.field;
+      const field=pane.field,channel=field?channelOf(field).channel:"";
       // A detection preview (for example an AI proposal) is shown as in one field, read-only until adopted.
       const savedView=field&&historical?.target===target&&historical.result.field===field.id?historical:undefined,saved=savedView?.result;
       const candidate=field&&!saved?r.shownCandidate(field.id,target):undefined,value=field?saved||candidate||r.currentResult(field.id,target):undefined;
@@ -138,7 +144,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       const shown=field&&field.id===selectedField?region:undefined;
       const view=linked?viewport.shared:field?viewport[field.id]:undefined;
       const rows=value?.rows.filter(row=>row.channel_id===channel)??[];
-      const count=value?new Set(value.masks.regions.map(region=>region.id)).size:null;
+      const count=value?regionCount(value):null;
       // What the nucleoli were detected from, beside their count (A02).
       const basis=field&&value&&!saved&&target==="nucleoli"?nucleolarBasis(r.shownRecipe(field.id,target),id=>channelName(field.channels.find(ch=>ch.id===id)??{id})):"";
       const select=(n:number)=>{if(field)onSelect(field.id,channel,n);};
@@ -168,7 +174,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           {stratumName&&<span className={styles.badge} title="この実験回・この層の視野のみ表示">層：{stratumName}</span>}
           {pane.ids.length>1&&<select title={field?.label} aria-label={`${pane.group.label} の視野`} value={field?.id} onChange={event=>{const id=event.target.value;setChosen(previous=>({...previous,[pane.key]:id}));
             // The chosen field is also the selected one, so measuring and candidates act on what is shown.
-            onSelect(id,channel);}}>
+            const next=fields.find(value=>value.id===id);onSelect(id,next?channelOf(next).channel:channel);}}>
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?shortName(known):`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
           <small>{pane.ids.length} 視野{count===null?progress?"":" · 未測定":` · ${targets[target]} ${count}${basis?`（${basis}）`:""}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
@@ -206,10 +212,10 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)
           :<>
-          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request}
+          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request(field.id)}
             nucleolarRevision={nuclear.nucleolarRevision} adoption={nuclear.adoption} candidates={requested?.candidates?.(field.id)} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shownNucleus} onSelect={selectNucleus}
             aside={index===panes.length-1&&next&&!lowTable?<NextStep next={next}/>:undefined}/>
-          :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{value?"この染色の測定値はありません。":"未測定"}</p>}</>}</div>}
+          :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{unreadRows(value,field.error)??(value?"この染色の測定値はありません。":"未測定")}</p>}</>}</div>}
         </div>
       </section>;
     })}
@@ -221,13 +227,13 @@ const LOW_PANE=400;
 const targets:Record<ReviewTarget,string>={nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞ROI"};
 
 /** One stain of both panes, redrawn on the range the two previews share (V-03); with no stain, nothing is redrawn.
- * What is shown: the same fields, channel and display ranges are the same images, even when the runtime re-creates
+ * `channels`: what shows it in each pane; `same`: whether they are one stain. What is shown: the same fields, channels and display ranges are the same images, even when the runtime re-creates
  * their preview URLs (for example when the remaining fields have loaded). */
-function usePairChannel(panes:Array<{field?:ReviewField}>,channel:string|undefined){
-  const receipts=panes.map(pane=>channel?pane.field?.previewDisplay?.[channel]:undefined);
-  const shared=sharedRange(receipts);
-  const displayKey=JSON.stringify([panes.map(pane=>pane.field?.id??null),channel??null,shared,receipts.map(planeRange)]);
-  return {...useSharedPreviews(panes.map(pane=>channel?pane.field?.previews[channel]:undefined),receipts.map(planeRange),!!channel&&shared.status==="shared",displayKey),shared};
+function usePairChannel(panes:Array<{field?:ReviewField}>,channels:Array<string|undefined>,same=true){
+  const receipts=panes.map((pane,index)=>channels[index]?pane.field?.previewDisplay?.[channels[index]]:undefined);
+  const shared=sharedRange(same?receipts:[]);
+  const displayKey=JSON.stringify([panes.map(pane=>pane.field?.id??null),channels,shared,receipts.map(planeRange)]);
+  return {...useSharedPreviews(panes.map((pane,index)=>channels[index]?pane.field?.previews[channels[index]]:undefined),receipts.map(planeRange),channels.some(Boolean)&&shared.status==="shared",displayKey),shared};
 }
 
 /** Phones stack the panes and scroll (the stylesheet's narrow layout). */

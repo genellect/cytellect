@@ -5,7 +5,8 @@ import {createImportService, Refused, type Found} from "./import-service.fixture
 type Step = "read" | {ask: string; json?: unknown; piece?: [string, number, number | null]; status: number; answer: unknown};
 const sizes = book.bytes as Record<string, number>, content = (name: string) => Uint8Array.from({length: sizes[name]}, (_, at) => name.charCodeAt(at % name.length));
 const KINDS: Record<string, string> = {id: "import", job_id: "job", field_id: "field", replaces: "field", form: "form"};
-const NOTHING = {empty: {why: "empty", reason: "中身のないファイル（0 バイト）", next: "顕微鏡のパソコンから、もう一度コピーして選ぶ。"}, text: {why: "not_an_image", reason: "画像ではないファイル", next: null}} as const;
+const NOTHING = {empty: {why: "empty", reason: "中身のないファイル（0 バイト）", next: "顕微鏡のパソコンから、もう一度コピーして選ぶ。"}, text: {why: "not_an_image", reason: "画像ではないファイル", next: null},
+  cut: {why: "cut_off", reason: "途中で切れているファイル（100 バイトしかない）", next: "顕微鏡のパソコンから、もう一度コピーして選ぶ。"}} as const;
 
 /** Ids as the file calls them, in the order in which they come (tests/test_import_answers.py). */
 function names() {
@@ -13,7 +14,7 @@ function names() {
   const written = (answer: unknown, kind?: string): unknown => {
     if (Array.isArray(answer)) return answer.map(value => written(value, kind));
     if (answer && typeof answer === "object") return Object.fromEntries(Object.entries(answer).filter(([key]) => key !== "created" && key !== "piece_bytes")
-      .map(([key, value]) => [key, key === "replaces" ? (written(value, "field") as string[]).sort() : written(value, "picture" in answer && "why" in answer && key === "id" ? "aside" : KINDS[key])]));
+      .map(([key, value]) => [key, key === "replaces" ? (written(value, "field") as string[]).sort() : key === "aside" ? (written(value) as Array<{path: string}>).sort((a, b) => a.path < b.path ? -1 : 1) : written(value, "picture" in answer && "why" in answer && key === "id" ? "aside" : KINDS[key])]));
     return kind && typeof answer === "string" ? of(kind, answer) : answer;
   };
   return {written, read: (asked: unknown) => {const ids = new Map([...known].map(([value, name]) => [name, value]));return JSON.parse(JSON.stringify(asked).replace(/\{[a-z]+ \d+\}/g, name => ids.get(name)!), (_, one) =>
@@ -26,7 +27,8 @@ describe("the imitation of the import", () => {
     // "place 1 2" is what lies at place 1, in colour 2.
     const service = createImportService<string>({copies: true, onePlace: files => new Set(files.map(file => nameOf(file.content).split(" ")[1])).size === 1, find: files => {
       const name = files.length ? nameOf(files[0].content) : "";
-      return (name in NOTHING ? {without: {...NOTHING[name as keyof typeof NOTHING], needs: []}} : {image: name, form: name.split(" ")[0]}) satisfies Found<string>;}}), said: Step[] = [], {written, read} = names();
+const [kind] = name.split(" ");
+      return (kind in NOTHING ? {without: {...NOTHING[kind as keyof typeof NOTHING], needs: []}} : {image: name, form: kind}) satisfies Found<string>;}}), said: Step[] = [], {written, read} = names();
     for (const step of steps) {
       if (step === "read") {while (service.work());said.push("read");continue;}
       const [method, path] = (read(step.ask) as string).split(" ");

@@ -325,6 +325,7 @@
 
    - 前の道と新しい道で、ループを 2 つ書かない。どちらの道でも、同じ番号を、小さい順に返す。違うのは読む広さだけ。
    - 使い始めるのは K8-2。K8-3 は、囲みを使わない方法のほうが速い。
+   - 2026-12-26：`region_windows` と「画像全体を返す」道は、[どんな画像も開く設計](../open-any-image/plan.md)の R3 で先に消した。核の多い視野で、核ごとに画像の全体を読むと、解析が何時間もかかるため。いまは、どの設定でも `masks.region_boxes` の囲みだけを読む。結果が同じことは、登録した画像の全部で確かめた。`grown` と `inside` は残る
 3. CI。`python-tests` の組み合わせに `paths: [",", "measurement,engine-start,corrections"]` を足し、`CYTELLECT_FAST_PATHS` に入れる。いまの試験の全部が、両方の道で動く。
    - 1 つ目の結果だけを、いまの名前 `python-tests-<番号>` で残し、`python` の仕事がまとめる。2 つ目は `fast-path-tests-<番号>` にする。`python` は `needs.python-tests.result` を見るので、どちらかが落ちればマージできない。
    - 手元では `CYTELLECT_FAST_PATHS=measurement,engine-start,corrections python3 scripts/dev.py check --related` を足して動かす。
@@ -650,7 +651,7 @@
 
 **いまの動き** `advance_workspace_runs`（`api/workspace_runs.py:168`）は、工程を待ち行列に入れる前に、採用中の版と、前の実行の同じ工程を見る（281-375 行）。
 - 採用中の版の検出の条件が同じなら、背景が違っても、その版から測り直す。前に同じ背景で測った版があっても、探さない。
-- 前の実行は、採用の記録の全部が同じ時だけ使う（314 行）。1 度でも採用すると、それより前の実行は使われなくなり、検出からやり直す。
+- 前の実行は、その画像の採用と除外の記録が同じ時だけ使う（`_earlier_steps`。2026-12-25 までは、採用の記録の全部）。その画像を 1 度でも採用すると、それより前の実行は使われなくなり、検出からやり直す。
 
 公開画像 2 視野で、核、核小体、核質（6 工程）を動かして数えた（K2-1 の試作の上で。757d2f60 の `workspace_runs.py` は、b513c349 と同じ）。
 
@@ -705,6 +706,8 @@
    | `accept_run` | 採用の記録と染色の全部が同じ | 実行に入っている画像の分が同じ。違えば、いまと同じ 409 `workspace_selection_changed` か `channel_assignments_changed` |
    | `GET …/runs` の `spec_current` | 染色の設定の全部が同じ | 実行に入っている画像の分が同じ |
    | `same_detection_spec` | `channel_assignment_version` も比べる | 比べない（染色は画像ごとに比べるため） |
+
+   **済んだ**（2026-12-25、#422。数日にわたって画像を足す PC 版の解析でも、同じことが起きるため、先に入れた）。`GET …/runs/current` と、前の実行の工程を使い回す時も、画像ごとに比べる。画面の側（`candidateSignature` と `adoptionOf`）は、W15-2 に残る。
 
 3. 台を起こす。クラウドの `POST …/engine/warm` は、新しい `dispatch.keep_warm(store, spawner)` を呼ぶ。
    - `Spawner` に `keep(pool, count)` を足す。`keep("cpu", 1)` は、Modal の `Cpu` の `run.autoscaler.update(min_containers=1)`。すでに起こしてあれば、期限だけを延ばす。
@@ -780,11 +783,11 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
 
 **目的** 解析を開いた時に、小さい画像をすぐ見せる。50 Mbps の回線で、縮小画像は 1 秒以内、原寸は 2.5 秒以内（PF-06）。
 
-**先に済んだ部分（K14-1）** クラウドの保管先を待たずに、仕様 1 の描き方、仕様 2 の縮小（`reduced_picture`）、仕様 4 のうち `preview` の `size` を作った。`size` には `reduced`（長い辺が 1024 以下）のほかに、`small`（256 以下）を足した。多くの画像を、群と実験回に分けて並べる画面のため。`small` も、画像全体の百分位で明るさを決める。登録の時に作ること、一覧の窓口、いまの画面の切り替えは、段階 4 で行う。
+**先に済んだ部分（K14-1）** クラウドの保管先を待たずに、仕様 1 の描き方、仕様 2 の縮小（`reduced_picture`）、仕様 4 のうち `preview` の `size` を作った。`size` には `reduced`（長い辺が 1024 以下）のほかに、`small`（256 以下）を足した。多くの画像を、群と実験回に分けて並べる画面のため。`small` も、画像全体の百分位で明るさを決める。視野の一覧の画像は、F6 で `small` に替えた。登録の時に作ること、一覧の窓口、開いた画像の切り替えは、段階 4 で行う。
 
 **いまの動き**
 - `GET /v1/region-fields/{fid}/preview`（`api/regions.py:315`）は、`size` を付けなければ、縮小しない。画像の全画素を 8 ビットの PNG にして返す。公開の 2304 × 2304 画素の視野で、3 染色の合計が 6.4 MB、作るのに 1 染色 0.15 から 0.3 秒。
-- 画面は、開いた時に、全部の視野の全部の染色を読む（`web/lib/workspace/review-preview.ts:143-154`）。
+- 画面は、出ている視野の全部の染色を原寸で読み、一覧の画像は、見えている所だけを `small` で読む（F6。`web/lib/workspace/review-preview.ts`）。
 - 書き出しの ZIP を保管先から直接渡す形は、K5-2 の `GET /v1/jobs/{jid}/files/{name}/link` で済んでいる。ここでは作らない。
 
 **変えるもの**
@@ -917,7 +920,7 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
 **始める条件** P1-1 の版を配布してから 14 日たち、`CYTELLECT_FAST_PATHS=,` に戻した報告も、基準との違いの報告もない。1 つでもあれば、その道だけを残して直す。
 
 **変えるもの**
-- 消す：`analysis/options.py`、`tests/test_options.py`、`analysis/region_windows.py` の「画像全体を返す」道、`analysis/background_candidate.py` の前の式、`analysis/engine.py` の `_compiled_bridge`（`engine-cache/` に、橋渡しだけを置く控え）。橋渡しを出力のフォルダーにコンパイルし、JAR を全部渡す起こし方は、準備した部品を作れない時と、部品の置き場所を持たない導入の確認（`install_check`）が使うので残す。
+- 消す：`analysis/options.py`、`tests/test_options.py`、`analysis/background_candidate.py` の前の式、`analysis/engine.py` の `_compiled_bridge`（`engine-cache/` に、橋渡しだけを置く控え）。橋渡しを出力のフォルダーにコンパイルし、JAR を全部渡す起こし方は、準備した部品を作れない時と、部品の置き場所を持たない導入の確認（`install_check`）が使うので残す。
 - 残す：`Correction` がない時に元の TIFF のハッシュ値を計算し直す道（解析の仕事が使う）、Store 版の道。
 - 画面の、6 つの依頼で直す道（`web/lib/workspace/api-adapter.ts` の `editMask` と `correct` の前の形）と、`SessionView.corrections`。`POST …/region-edits` の窓口は、公開デモと、前の版の画面のために残す。
 - `.github/workflows/ci.yml` の 2 つ目の組み合わせ、`infra/` と[契約 §1](contracts.md#1-2-つの実行の形)、[§2](contracts.md#2-設定環境変数)の `CYTELLECT_FAST_PATHS`。

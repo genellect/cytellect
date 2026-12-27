@@ -53,6 +53,13 @@ export function fieldMetadata(design:ExperimentDesign):Record<string,DerivedMeta
   return derived;
 }
 
+/** Whether an image's group and run were given by a design (saved with the statistics), not typed in 統計: the run is named by
+ * its label and its group. Once the design places the image nowhere, they are no longer its group and run. */
+export function givenByDesign(metadata:{condition?:string|null;experimental_unit?:string|null;pair?:string|null}|undefined):boolean {
+  const {condition, experimental_unit:unit, pair} = metadata ?? {};
+  return !!condition && !!unit && (pair ? unit === `${pair}${SEPARATOR}${condition}` : unit.endsWith(`${SEPARATOR}${condition}`));
+}
+
 export function readiness(design:ExperimentDesign, registeredFieldIds:string[]):ReadinessIssue[] {
   const registered = new Set(registeredFieldIds), assigned = design.fields ?? {}, runs = design.runs ?? [];
   const issues:ReadinessIssue[] = [];
@@ -131,9 +138,14 @@ export function renameGroup(design:ExperimentDesign, groupId:string, label:strin
   return {...design, groups:design.groups.map(group => group.id === groupId ? {...group, label} : group)};
 }
 
-export function assignFields(design:ExperimentDesign, fieldIds:string[], target:{group_id:string;run_id:string;sample?:string|null}):ExperimentDesign {
+export interface FieldPlace {group_id:string;run_id:string;sample?:string|null}
+export function assignFields(design:ExperimentDesign, fieldIds:string[], target:FieldPlace):ExperimentDesign {
+  return assignEach(design, fieldIds.map(id => [id, target]));
+}
+/** Each field to its own run and group, in one new design. */
+export function assignEach(design:ExperimentDesign, places:ReadonlyArray<readonly [string, FieldPlace]>):ExperimentDesign {
   const fields:Record<string,FieldAssignment> = {...(design.fields ?? {})};
-  for (const id of fieldIds) fields[id] = {group_id:target.group_id, run_id:target.run_id, sample:target.sample || null, acquired_on:fields[id]?.acquired_on ?? null,
+  for (const [id, target] of places) fields[id] = {group_id:target.group_id, run_id:target.run_id, sample:target.sample || null, acquired_on:fields[id]?.acquired_on ?? null,
     ...(isStratified(design) ? {stratum_id:fields[id]?.stratum_id ?? null} : {})};
   return {...design, fields} as ExperimentDesign;
 }

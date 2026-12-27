@@ -2,7 +2,7 @@ import type {NucleusTableData} from "@/lib/workspace/api-adapter";
 import type {RequestedMetric} from "@/lib/workspace/requested-metric";
 
 /** A field's channel as the workspace shows it: the stain name when known, else the channel ID. */
-export interface NucleusTableChannel {id:string;stain?:string|null}
+export interface NucleusTableChannel {id:string;label?:string;stain?:string|null}
 interface Column {key:string;label:string;title?:string;requested?:boolean}
 interface Cell {text:string;title?:string}
 type Row = NucleusTableData["rows"][number];
@@ -20,10 +20,16 @@ const reasons:Record<string,string>={
 };
 export const reasonText=(reason:string|null|undefined)=>reason?reasons[reason]??reason:"";
 const missing=(reason?:string|null):Cell=>({text:"—",title:reasonText(reason)||"値なし"});
+/** One format for each number of decimals: making it is what takes the time in a table of hundreds of nuclei. */
+const formats=new Map<number,Intl.NumberFormat>();
+function decimals(value:number,digits:number){
+  let format=formats.get(digits);if(!format)formats.set(digits,format=new Intl.NumberFormat("ja-JP",{maximumFractionDigits:digits,minimumFractionDigits:digits}));
+  return format.format(value);
+}
 const number=(value:number|null|undefined,digits:number,reason?:string|null):Cell=>
-  value===null||value===undefined?missing(reason):{text:value.toLocaleString("ja-JP",{maximumFractionDigits:digits,minimumFractionDigits:digits})};
+  value===null||value===undefined?missing(reason):{text:decimals(value,digits)};
 const percent=(value:number|null|undefined,reason?:string|null):Cell=>
-  value===null||value===undefined?missing(reason):{text:`${(value*100).toLocaleString("ja-JP",{maximumFractionDigits:1,minimumFractionDigits:1})}%`};
+  value===null||value===undefined?missing(reason):{text:`${decimals(value*100,1)}%`};
 
 /** Everything the served table depends on: the field, both revisions, the field's exclusion on the
  * workspace's selection screen and whether the revisions are adopted. Excluding or restoring a field, or adopting
@@ -77,7 +83,7 @@ function columnValue(row:Row,key:string,calibrated:boolean):number|null{
  * candidates in the cell's title, instead of 「—」. */
 export function nucleusTableView(table:NucleusTableData,channels:NucleusTableChannel[],gate?:NucleusTableGate,request?:RequestedMetric|null,
   candidates?:ReadonlyMap<number,{value:number|null;text:string}>){
-  const name=(id:string)=>channels.find(channel=>channel.id===id)?.stain||id;
+  const name=(id:string)=>{const channel=channels.find(value=>value.id===id);return channel?.stain||channel?.label||id;};
   const calibrated=table.calibration!==null;
   const order=table.rows[0]?.channels.map(item=>({id:item.channel_id,role:item.role}))??[];
   const corrected=new Set(order.filter(({id})=>table.rows.some(row=>row.channels.some(item=>item.channel_id===id&&(item.mean_corrected!==null||item.integrated_corrected!==null)))).map(({id})=>id));

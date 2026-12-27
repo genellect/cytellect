@@ -13,6 +13,15 @@ from defusedxml import ElementTree
 from PIL import Image
 
 from .display_contracts import PreviewDisplayMetadata, PreviewPlaneDisplay
+from .pixel_values import is_plane
+from .plane_pictures import (
+    LONGEST_SIDE,
+    drawn_as_before,
+    gray_picture,
+    means_of_squares,
+    reduction,
+)
+from .steps import step_done
 
 MAX_SIDE = 4096
 # Far beyond what is written for one field: the pages of a file with those nested in them, their tags, and the bytes of the
@@ -127,6 +136,15 @@ def read_pixels(series: tifffile.TiffPageSeries) -> np.ndarray:
     return series.asarray(out=None if whole else np.zeros(series.shape, series.dtype))
 
 
+def beside_pixels(series: tifffile.TiffPageSeries) -> int:
+    """How many bytes of memory read_pixels takes for what is not the image, beyond what a multiple of its own size covers. A tile
+    is unpacked as a whole, however little of it belongs to the image, and what is packed can be longer than the pixels."""
+    page, image = series.keyframe, math.prod(series.shape) * series.dtype.itemsize
+    unpacked = math.prod(page.chunks) * math.prod(page.chunked) * series.dtype.itemsize * len(series.pages) if page.is_tiled else 0
+    packed = sum(sum(one.databytecounts) for one in series.pages if one is not None)
+    return 3 * max(unpacked - image, 0) + max(packed - image, 0)
+
+
 def described_channels(image, pixel) -> list:
     """The channels an OME file describes: in Pixels, or beside it as LogicalChannel, as was done until 2009. They need
     not be as many as SizeC, which alone says how many there are: OME lets channels go undescribed."""
@@ -224,6 +242,7 @@ def sha256(path: Path) -> str:
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(chunk)
+            step_done()
     return h.hexdigest()
 
 def read_tiff(path: Path, *, legacy=False, channel_indices=None, every_channel=False, max_channels=3) -> np.ndarray:
@@ -332,7 +351,11 @@ def _gray(plane: np.ndarray, low: float, high: float, gain: float) -> tuple[np.n
     first, last = (int(plane.min()), int(plane.max())) if plane.dtype.kind in "ui" else (0, 2**16)
     whole = last - first < 2**16
     if whole:
-        places = plane.astype(np.int64) - first if plane.dtype.kind == "i" else plane - plane.dtype.type(first)
+        if plane.dtype.kind == "i":
+            places = plane.astype(np.int64)
+            places -= first  # In place: not every computer reuses the memory of the array before.
+        else:
+            places = plane - plane.dtype.type(first)
         counts = np.bincount(places.ravel())
         lo, hi = (_between(counts, first, percent) for percent in (low, high))
         values = np.arange(first, last + 1, dtype=float)
@@ -344,19 +367,16 @@ def _gray(plane: np.ndarray, low: float, high: float, gain: float) -> tuple[np.n
 
 
 # The longest side of a small picture: for a list of images, and for one that is open while its full size is on its way.
+# The range of a list's picture: a few very bright or dark pixels (a scale bar, a defect of the camera) do not hide the rest of it.
+LIST_RANGE = (0.2, 99.8)
 REDUCED_SIDES = {"small": 256, "reduced": 1024}
 
 
 def reduced_picture(picture: np.ndarray, side: int) -> np.ndarray:
     """An 8-bit gray picture made smaller by a whole number: every pixel is the mean of a square of pixels, at the edge of
     those that exist. For the screen only; nothing is measured on it."""
-    by = math.ceil(max(picture.shape) / side)
-    if by <= 1:
-        return picture
-    starts = [np.arange(0, length, by) for length in picture.shape]
-    sums = np.add.reduceat(np.add.reduceat(picture, starts[0], axis=0, dtype=np.uint32), starts[1], axis=1)
-    counts = np.outer(*(np.minimum(by, length - own) for own, length in zip(starts, picture.shape, strict=True)))
-    return ((2 * sums + counts) // (2 * counts)).astype(np.uint8)
+    by = reduction(picture.shape, side)
+    return picture if by == 1 else means_of_squares(picture, by)
 
 
 def render_preview_with_display(
@@ -371,6 +391,8 @@ def render_preview_with_display(
     ids = [c for c in ("ncl", "gfp", "dapi") if c in channels] if merge else [channel]
     if not ids or any(c not in channels for c in ids):
         raise ValueError("invalid_display_channels")
+    if any(not drawn_as_before(channels[c]) for c in ids):
+        return _any_picture(channels, ids, channel, merge, low, high, gain, field_id, legacy, side or LONGEST_SIDE)
     planes: list[PreviewPlaneDisplay] = []
 
     def scale(c):
@@ -399,6 +421,26 @@ def render_preview_with_display(
         image = Image.fromarray(gray if side is None else reduced_picture(gray, side), mode="L")
     stream = io.BytesIO()
     # Fast compression: previews travel over loopback or a LAN; encoding time, not size, made opening slow.
+    image.save(stream, format="PNG", compress_level=1)
+    return stream.getvalue(), PreviewDisplayMetadata(
+        field_id=field_id, requested_channel=channel, composite=merge,
+        low_percentile=low, high_percentile=high, gain=gain, planes=planes,
+    )
+
+
+def _any_picture(channels, ids, channel, merge, low, high, gain, field_id, legacy, side) -> tuple[bytes, PreviewDisplayMetadata]:
+    """The picture of planes of other types than 8 and 16 bits, or beyond 4,096 px, which it shows smaller."""
+    if any(not is_plane(channels[c]) or not channels[c].size for c in ids):
+        raise ValueError("invalid_display_pixels")
+    grays, planes = {}, []
+    for c in ids:
+        grays[c], shown = gray_picture(channels[c], low, high, gain, side)
+        planes.append(PreviewPlaneDisplay(channel_id=c, dtype=str(channels[c].dtype),
+                                          value_basis="legacy-imported" if legacy else "native-grayscale", **shown))
+    black = np.zeros_like(grays[ids[0]])
+    image = (Image.fromarray(np.stack([grays.get(c, black) for c in ("ncl", "gfp", "dapi")], axis=-1)) if merge
+             else Image.fromarray(grays[channel], mode="L"))
+    stream = io.BytesIO()
     image.save(stream, format="PNG", compress_level=1)
     return stream.getvalue(), PreviewDisplayMetadata(
         field_id=field_id, requested_channel=channel, composite=merge,

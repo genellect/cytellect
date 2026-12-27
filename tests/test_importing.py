@@ -12,14 +12,17 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis import importing
-from cytellect_analysis.colour_identity import KnownColours
+from cytellect_analysis.acquisition_record import image_type
+from cytellect_analysis.colour_identity import Colour, KnownColours
+from cytellect_analysis.import_images import Images
 from cytellect_analysis.import_planes import hue_of, positions, put_together, type_of_sum
-from cytellect_analysis.import_sets import File, arranged, look, stem
+from cytellect_analysis.import_sets import File, arranged, look, settled, stem
 from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
-from cytellect_analysis.importing import Reading, common_name, main, named
+from cytellect_analysis.importing import Reading, common_name, main, named, with_gaps
 from cytellect_analysis.open_images import Channel, OutOfRoom, Picture
 from cytellect_analysis.reading_contracts import ImportPlan
 from cytellect_analysis.region_contracts import RegionImageInfo
+from cytellect_analysis.saturation import limits_of
 from PIL import Image
 
 FORMATS = Path(__file__).parents[1] / "fixtures/public/formats"
@@ -45,15 +48,20 @@ class Import:
         shutil.rmtree(self.folder, ignore_errors=True)
         for name in ("out", "scratch"):
             (self.folder / name).mkdir(parents=True)
-        files = [File(path.relative_to(root).as_posix(), path, path.stat().st_size) for path in sorted(root.rglob("*")) if path.is_file()]
+        files = [File(path.relative_to(root).as_posix(), path, path.stat().st_size, number=number)
+                 for number, path in enumerate(sorted(path for path in root.rglob("*") if path.is_file()))]
         self.events, self.count = [], len(files)
         self.known = more.pop("known", None) or KnownColours()
+        images = Images(more.pop("rows", ()), more.pop("others", ()), frozenset(more.pop("use", ())))
         Reading("import-1", files, self.folder / "out", self.folder / "scratch", lambda event: self.events.append(json.loads(json.dumps(event))),
-                ImportPlan.model_validate(plan or {}), known=self.known, within=root, **{"strict": True, **more}).run()
-        self.fields = {event["field"]["name"]: {**event["field"], "form": event["field"]["image_info"]["reading"]["form"]} for event in self.events if "field" in event}
-        self.aside = [one for event in self.events for one in (*event.get("aside", ()), *filter(None, [event.get("more")]))]
-        self.without = {one["path"]: one["why"] for event in self.events for one in event.get("without", ())}
-        self.there = [one for event in self.events for one in event.get("fields", ())]  # all that are fields now, read or left as they were
+                settled(ImportPlan.model_validate(plan or {}).model_dump(mode="json"), {file.number: file.path for file in files}), images, known=self.known,
+                within=root, **{"strict": True, **more}).run()
+        self.fields = {event["field"]["name"]: event["field"] for event in self.events if "field" in event}
+        end = next((event for event in self.events if "end" in event), {"sets": {}})
+        self.aside = [one for told in end["sets"].values() for one in told["aside"]]
+        self.without = {one["path"]: one["why"] for told in (*self.events, *end["sets"].values()) for one in told.get("without", ())}
+        self.there = [one for told in end["sets"].values() for one in told["fields"]]  # all that are images now, read or left as they were
+        self.gone = {one["id"]: one["heirs"] for one in end.get("gone", ())}  # those that left, each with the ones that took its place
 
     def info(self, name=None) -> RegionImageInfo:
         return RegionImageInfo.model_validate(self.fields[name or next(iter(self.fields))]["image_info"])
@@ -70,7 +78,8 @@ class Import:
 def row(field) -> dict:
     """A field as the next reading hears of it."""
     reading = field["image_info"]["reading"]
-    return {"id": field["key"], "key": field["key"], "way": field["way"], "made_of": field["made_of"], "lacks": bool(reading.get("not_read")),
+    return {"id": field["key"], "name": field["name"], "way": field["way"], "made_of": field["made_of"], "asked": "", "new": False, "waits": False,
+            "lacks": sum(len(lost["planes"]) for lost in reading.get("not_read", ())), "passing": field["passing"], "bytes": [],
             "colours": [[one["number"], one["channel_id"], one["matched"]] for one in reading["colours"]]}
 
 
@@ -198,6 +207,34 @@ def test_planes_that_nobody_explains_are_not_put_together(root):
     assert np.array_equal(film.array("c1", "nine"), stack[1]) and film.info("nine").reading.times.count == 9 and film.info("nine").reading.heights is None
 
 
+def test_heights_whose_numbers_lie_far_apart_are_the_ones_that_there_are(root):
+    """The name of a file may hold a date where others have the number of a height."""
+    assert with_gaps([1, 2, 4]) == [1, 2, 3, 4] and with_gaps([0, 2, 4]) == [0, 2, 4] and with_gaps([7]) == [7] and with_gaps([1, 2, 90]) == [1, 2, 90]
+    far, planes = [1, 2, 20241226153012], numbers(3, 20, 20)
+    assert with_gaps(far) == far and with_gaps([-10 ** 30, 0, 10 ** 30]) == [-10 ** 30, 0, 10 ** 30]
+    for z, plane in zip(far, planes, strict=True):
+        tifffile.imwrite(root / f"p_Z{z:02}.tif", plane, metadata=None)
+    tifffile.imwrite(root / "q.tif", planes[0].T, metadata=None)
+    read = Import(root, plan={"fields": [{"name": "p", "files": [{"path": f"p_Z{z:02}.tif", "z": z, "t": z} for z in far]}]})
+    assert set(read.fields) == {"p", "q"}
+    read = Import(root, plan={"fields": [{"name": "p", "files": [{"path": f"p_Z{z:02}.tif", "z": z} for z in far]}]})
+    assert set(read.fields) == {"p", "q"} and np.array_equal(read.array("c1", "p"), planes.sum(axis=0)) and not read.without
+
+
+def test_a_copy_has_the_very_type_that_was_announced(tmp_path, monkeypatch):
+    """A system may have two types for the same numbers: C int and C long on Windows, C long and C long long here."""
+    one = np.dtype("l")
+    other = next(kind for kind in map(np.dtype, "iq") if kind == one)
+    assert one == other and one.char != other.char
+    monkeypatch.setattr(importing.readers, "_document", lambda *_: b"")
+    plane = numbers(12, 14, kind=one)
+    picture = Picture(name="a", sizes={**dict.fromkeys("CZT", 1), "Y": 12, "X": 14}, dtype=one, channels=(Channel(),))
+    for number, saved, wanted in ((0, one, other), (1, other, one), (2, np.dtype(np.uint16), other)):
+        np.save(tmp_path / f"{number}.npy", plane.astype(saved))
+        importing.write_copy(tmp_path / f"{number}.tif", [tmp_path / f"{number}.npy"], picture, wanted)
+        assert np.array_equal(tifffile.imread(tmp_path / f"{number}.tif"), plane)
+
+
 # --- red, green and blue ---
 
 def test_red_green_and_blue_are_one_colour_when_they_hold_one(root):
@@ -212,7 +249,9 @@ def test_red_green_and_blue_are_one_colour_when_they_hold_one(root):
     read = Import(root)
     kinds = {name: (field["image_info"]["reading"]["exported"], [channel["label"] for channel in field["image_info"]["channels"]]) for name, field in read.fields.items()}
     assert kinds == {"grey": ("equal", ["c1"]), "violet": ("one_hue", ["Blue"]), "merge": ("three", ["Red", "Green", "Blue"]), "stained": ("three", ["Red", "Green", "Blue"])}
-    assert np.array_equal(read.array("blue", "violet"), grey) and np.array_equal(read.array("green", "merge"), grey.T)
+    ids = {name: [channel.channel_id for channel in read.info(name).channels] for name in ("violet", "merge", "stained")}
+    assert np.array_equal(read.array(ids["violet"][0], "violet"), grey) and np.array_equal(read.array(ids["merge"][1], "merge"), grey.T)
+    assert ids["violet"][0] == ids["merge"][2] and set(ids["merge"]).isdisjoint(ids["stained"])
     assert read.info("stained").reading.bright_ground and not read.info("merge").reading.bright_ground
     assert axis_note(read.fields["merge"]["image_info"]["reading"]) == "書き出した画像の値"
     one = Import(root, forms={read.fields["merge"]["form"]: {"exported": "largest"}})
@@ -220,8 +259,23 @@ def test_red_green_and_blue_are_one_colour_when_they_hold_one(root):
                                                                   np.maximum.reduce([grey, grey.T, dark]))
 
 
+def test_a_photograph_shares_no_colour_with_a_stain_and_an_export_says_that_it_does(root):
+    known = KnownColours()
+    known.identify([Colour("Blue", "DAPI"), Colour("Green", "Alexa Fluor 488"), Colour("Red", "Alexa Fluor 594")])
+    white = np.full((60, 60, 3), 230, np.uint8)
+    white[20:40, 20:40] = (120, 60, 90)
+    white[5:15, 5:15] = (90, 60, 150)
+    Image.fromarray(white).save(root / "stained.png")
+    Image.fromarray(numbers(60, 60, 3, kind=np.uint8, top=90)).save(root / "export.png")
+    read = Import(root, known=known)
+    said = "染色の名前ではなく、表示の色（緑など）で、ほかの画像と色をそろえた"
+    assert [one.channel_id for one in read.info("export").channels] == ["alexa594", "alexa488", "dapi"]
+    assert [one.channel_id for one in read.info("stained").channels] == ["red", "green", "blue"]
+    assert {name: said in reading_lines(field["image_info"]["reading"]) for name, field in read.fields.items()} == {"export": True, "stained": False}
+
+
 def test_a_colour_picture_loses_nothing_by_itself():
-    """Rule 7: one colour only where red, green and blue say the same at every pixel, however dark or sparse a second one is."""
+    """Rule 8: one colour only where red, green and blue say the same at every pixel, however dark or sparse a second one is."""
     grey, nothing = numbers(200, 200, kind=np.uint8, top=250), np.zeros((200, 200), np.uint8)
     assert hue_of(grey, grey, grey)[0] == "equal"
     few = nothing.copy()
@@ -292,6 +346,59 @@ def test_one_file_for_each_colour_in_any_order_gives_the_same_colours_the_same_i
     assert [colour.matched for colour in read.info("Rep2/2").reading.colours] == ["name", "name", "new"]
     assert {channel.identity_source for channel in read.info("Rep1/1").channels} == {"filename"}
     assert [source.path for source in read.info("Rep1/1").reading.sources] == ["Rep1/1_DAPI.tif", "Rep1/1_GFP.tif"]
+
+
+def test_a_colour_picture_named_after_one_stain_shows_it_in_the_colour_that_holds_nearly_all(root):
+    """As a microscope's software exports DAPI in blue: a scale bar and a little noise in the other two, which are kept."""
+    signal, noise = numbers(60, 60, kind=np.uint8, top=250), numbers(60, 60, kind=np.uint8, top=9)
+    blue, green, spread = np.dstack([noise, noise.T, signal]), np.dstack([noise, signal.T, noise.T]), np.dstack([signal, signal.T, noise])
+    for picture_ in (blue, green, spread):
+        picture_[50:52, 10:50] = 255
+    for name, picture_ in {"1_DAPI.png": blue, "1_EdU.png": green, "2_DAPI.png": spread}.items():
+        Image.fromarray(picture_).save(root / name)
+    read = Import(root, {"fields": [planned("1", ("1_DAPI.png", {"colour": "DAPI", "stain": "DAPI"}), ("1_EdU.png", {"colour": "EdU", "stain": "EdU"})),
+                                    planned("2", ("2_DAPI.png", {"colour": "DAPI", "stain": "DAPI"}))]})
+    named = {channel.stain: channel.channel_id for channel in read.info("1").channels if channel.stain}
+    assert set(named) == {"DAPI", "EdU"} and len(read.info("1").channels) == 6
+    assert np.array_equal(read.array(named["DAPI"], "1"), blue[..., 2]) and np.array_equal(read.array(named["EdU"], "1"), green[..., 1])
+    # Nobody knows which of two colours is the stain.
+    assert [channel.stain for channel in read.info("2").channels] == [None, None, None]
+
+
+def test_the_pixels_say_which_colour_shows_the_nuclei_where_no_name_does(root):
+    """The registered picture of BBBC007 A9: actin in the first colour, DNA in the second."""
+    samples = Path(__file__).resolve().parents[1] / "apps/web/public/samples"
+    actin, dna = (np.asarray(Image.open(samples / f"bbbc007-a9-{name}.webp").convert("L")) for name in ("actin", "dna"))
+    tifffile.imwrite(root / "cells.tif", np.stack([actin, dna]), imagej=True, metadata={"axes": "CYX"})
+    for name, plane in {"1_DAPI.tif": dna, "1_Cy5.tif": actin}.items():
+        tifffile.imwrite(root / name, plane, metadata=None)
+    read = Import(root, {"fields": [planned("1", ("1_DAPI.tif", {"colour": "DAPI", "stain": "DAPI"}), ("1_Cy5.tif", {"colour": "Cy5"}))]})
+    cells = read.info("cells")
+    assert cells.reading.nuclei == cells.channels[1].channel_id and np.array_equal(read.array(cells.reading.nuclei, "cells"), dna)
+    assert read.info("1").reading.nuclei is None
+
+
+def test_the_bits_of_a_detector_and_of_a_smaller_type_are_kept(root):
+    """In the plane that is measured nothing shows them any more: 4,095 and 255 are no end of 16 bits (saturation.py)."""
+    twelve = numbers(2, 30, 40, top=4000)
+    twelve[0, 3, 3] = 4095
+    tifffile.imwrite(root / "twelve.ome.tif", twelve, metadata={"axes": "CYX", "SignificantBits": 12})
+    tifffile.imwrite(root / "stack.ome.tif", np.stack([twelve, twelve // 2]), metadata={"axes": "ZCYX", "SignificantBits": 12})
+    tifffile.imwrite(root / "sixteen.tif", twelve, imagej=True, metadata={"axes": "CYX"})
+    eight = numbers(20, 20, kind=np.uint8, top=250)
+    eight[5, 5] = 255
+    tifffile.imwrite(root / "two_a.tif", eight)
+    tifffile.imwrite(root / "two_b.tif", numbers(20, 20))
+    read = Import(root, {"fields": [planned("two", ("two_a.tif", {"colour": "a"}), ("two_b.tif", {"colour": "b"})),
+                                    *(planned(name, (f"{name}{end}", {})) for name, end in (("twelve", ".ome.tif"), ("stack", ".ome.tif"), ("sixteen", ".tif")))]})
+    bits = {name: [read.info(name).recorded_bits.get(channel.channel_id) for channel in read.info(name).channels] for name in read.fields}
+    assert bits == {"two": [8, None], "twelve": [12, 12], "stack": [12, 12], "sixteen": [None, None]}
+    assert "recorded_bits" not in read.info("sixteen").model_dump(mode="json")
+    for name, cut_off in (("twelve", 4095), ("two", 255), ("stack", 4095)):
+        info = read.info(name)
+        channels = {channel.channel_id: read.array(channel.channel_id, name) for channel in info.channels}
+        limit = limits_of(info, channels, {cid: read.array(cid, name, plane="outline") for cid in info.outline_arrays})[info.channels[0].channel_id]
+        assert (limit.value, limit.record.found_by, limit.record.of_added_planes) == (cut_off, "recorded_bits", name == "stack")
 
 
 def test_one_file_for_each_height_and_moment(root):
@@ -401,7 +508,7 @@ def test_long_work_on_a_file_shows_that_it_goes_on(root, monkeypatch):
         out.writestr("a.bin", content)
     said = []
     look([File("a.zip", root / "a.zip", len(content))], root, lambda _bytes: True, lambda: said.append("unpacked"))
-    assert len(said) == 2 + 3  # each file, and the three pieces of the one inside
+    assert len(said) == 2 + 1 + 3  # each file, and the one inside before it is unpacked, and its three pieces
     reading = Reading("i", [], root, root, lambda _event: None)
     monkeypatch.setattr(reading, "_alive", lambda: said.append("hashed"))
     assert reading._hash(File("a.zip", root / "a.zip", 1)) == hashlib.sha256((root / "a.zip").read_bytes()).hexdigest() and said.count("hashed") == 3
@@ -445,20 +552,37 @@ def test_what_shows_the_same_once_more_is_set_aside_and_named(root):
     assert list(Import(root).fields) == ["1_Overlay"]
 
 
+def test_a_stain_that_no_cell_has_does_not_make_two_places_one(root):
+    """The exported picture of it is the same empty one everywhere, byte for byte."""
+    fields = []
+    for name in ("A", "B", "C"):
+        tifffile.imwrite(root / f"{name}_DAPI.tif", numbers(20, 20), metadata=None)
+        tifffile.imwrite(root / f"{name}_GFP.tif", np.zeros((20, 20), np.uint8), metadata=None)
+        fields.append(planned(name, (f"{name}_DAPI.tif", {"colour": "DAPI", "stain": "DAPI"}), (f"{name}_GFP.tif", {"colour": "GFP", "stain": "GFP"})))
+    read = Import(root, {"fields": fields})
+    assert sorted(read.fields) == ["A", "B", "C"] and not read.aside
+    # What does show something is the same place, also beside another stain.
+    gfp = numbers(20, 20)
+    for name in ("A", "B", "C"):
+        tifffile.imwrite(root / f"{name}_GFP.tif", gfp, metadata=None)
+    again = Import(root, {"fields": fields})
+    assert len(again.fields) == 1 and [one["why"] for one in again.aside] == ["instead", "instead"]
+
+
 def test_the_same_file_twice_is_one_field_also_from_another_import(root):
     write_colours(root / "a", ["x.tif"])
     (root / "b").mkdir()
     shutil.copyfile(root / "a" / "x.tif", root / "b" / "y.tif")
     read = Import(root)
     assert list(read.fields) == ["x"] and [(one["path"], one["why"], one["of"]) for one in read.aside] == [("b/y.tif", "copy", "x")]
-    other = Import(root, others=[{"name": "Day 1 x", "content": read.fields["x"]["made_of"]["content"]}])
+    other = Import(root, others=[{"id": "of another import", "name": "Day 1 x", "content": read.fields["x"]["made_of"]["content"], "bytes": [], "used": False}])
     assert not other.fields and [one["of"] for one in other.aside] == ["Day 1 x", "Day 1 x"]
 
 
 def test_files_without_a_picture_say_why(root):
     write_colours(root, ["whole.tif"], shape=(80, 80))
     content = (root / "whole.tif").read_bytes()
-    for name, bytes_ in {"notes.txt": b"stained on Monday", "メモ.txt": "月曜に染色".encode("cp932"), "table.csv": b"a,b\n1,2\n", "paper.pdf": b"%PDF-1.7", "empty.czi": b"",
+    for name, bytes_ in {"notes.txt": b"stained on Monday", "メモ.txt": "月曜に染色".encode("cp932"), "table.csv": b"a,b\n1,2\n", "paper.pdf": b"%PDF-1.7", "empty.czi": b"", "撮影メモ.txt": b"", "empty.csv": b"", "metadata.txt": b"", "no ending": b"",
                          "part.tif": content[:len(content) // 2], "Image1.oif": "\ufeff[Version Info]".encode("utf-16-le"), ".DS_Store": b"\0\0\0\1Bud1", "._whole.tif": b"\0\5\x16\7",
                          "old.7z": b"7z\xbc\xaf'\x1c", "scan.zarr/0/.zarray": b"{}", "scan.zarr/.zgroup": b"{}", "slides/_Image_01_/stack1/frame_t_0.ets": b"SIS\0" + bytes(40)}.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -466,6 +590,7 @@ def test_files_without_a_picture_say_why(root):
     read = Import(root)
     assert list(read.fields) == ["whole"]
     assert read.without == {"notes.txt": "not_an_image", "メモ.txt": "not_an_image", "table.csv": "not_an_image", "paper.pdf": "not_an_image", "empty.czi": "empty",
+                            "撮影メモ.txt": "not_an_image", "empty.csv": "not_an_image", "metadata.txt": "empty", "no ending": "empty",
                             "part.tif": "cut_off", "Image1.oif": "companions_missing", "old.7z": "archive", "scan.zarr": "format_not_read_yet",
                             "slides/_Image_01_/stack1/frame_t_0.ets": "part_of_another"}
     needs = {one["path"]: one["needs"] for event in read.events for one in event.get("without", ()) if one.get("needs")}
@@ -590,7 +715,7 @@ def test_one_position_of_a_set_lacks_nothing_and_the_others_can_follow(root):
     (root.parent / "later.tif").rename(root / "s_p1.ome.tif")
     again = Import(root, **first.done)
     assert np.array_equal(again.array("dapi"), planes[1, 0]) and len(again.fields) == 1
-    assert [len(event["fields"]) for event in again.events if "fields" in event] == [2]
+    assert len(again.there) == 2 and not again.gone
 
 
 def test_a_file_whose_record_lies_in_another_one_says_so(root):
@@ -614,7 +739,9 @@ def test_a_colour_whose_file_is_missing_is_named_and_can_follow(root):
     assert reading_lines(first.info().reading.model_dump()) == ["ファイルから読めなかった面：GFP", "一緒に選ばれていないファイル：「f_C1.ome.tif」"]
     (root.parent / "later.tif").rename(root / "f_C1.ome.tif")
     again = Import(root, **first.done)
-    assert np.array_equal(again.array("gfp"), planes[0, 1]) and [field["key"] for field in again.fields.values()] == [field["key"] for field in first.fields.values()]
+    assert np.array_equal(again.array("gfp"), planes[0, 1])
+    # It holds all that the first one held, and takes its place.
+    assert again.gone == {field["key"]: [new["key"] for new in again.fields.values()] for field in first.fields.values()} and len(again.there) == 1
 
 
 # --- real files ---
@@ -679,7 +806,7 @@ def test_index_files_come_first_and_their_folders_with_them(root):
     for name in names:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"II*\0")
-    sets = arranged([File(name, root / name, 4, index=name.endswith(".oif")) for name in names])
+    sets = arranged([File(name, root / name, 4, index=name.endswith(".oif"), number=number) for number, name in enumerate(names)], {"fields": []}, {})
     assert [[file.path for file in one.files] for one in sets] == [names[1:4], ["b.tif"], ["Exp/other.tif"]]
 
 
@@ -687,11 +814,34 @@ def test_the_process_reads_one_import_and_ends(root):
     write_colours(root, ["a.tif"])
     for name in ("out", "scratch"):
         (root.parent / name).mkdir()
-    job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size, "mark": "a.tif", "round": 0}],
-           "out": str(root.parent / "out"), "scratch": str(root.parent / "scratch"), "within": str(root), "plan": None, "use": [], "forms": {}, "single": {}, "known": [],
-           "rows": [], "others": [], "seen": {}, "again": True, "coming": [], "later": [], "lost": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
+    job = {"import_id": "import-1", "files": [{"path": "a.tif", "place": str(root / "a.tif"), "bytes": (root / "a.tif").stat().st_size, "mark": "a.tif", "number": 0, "copy": 0}],
+           "out": str(root.parent / "out"), "scratch": str(root.parent / "scratch"), "within": str(root), "plan": {"fields": []}, "use": [], "forms": {}, "single": {}, "known": [],
+           "rows": [], "others": [], "former": [], "copies": [], "set_aside": [], "seen": {}, "again": "", "coming": {}, "later": [], "lost": {}, "keep_free": 0, "room": {"heap_mb": 512, "seconds": 30}}
     out = io.StringIO()
     main(io.StringIO(json.dumps(job) + "\n"), out)
     events = [json.loads(line) for line in out.getvalue().splitlines()]
     assert [next(iter(event)) for event in events] == ["read", "now", "now", "field", "set", "end"]
     main(io.StringIO(""), out)  # the one who waits for it has gone
+
+
+def test_the_type_of_the_numbers_of_a_colour_and_the_range_of_fractions(root):
+    """What tells two images on different scales (acquisition_record.py): the type of the file, and not that of the plane they are stored
+    in; and where fractions lie."""
+    eight, sixteen = numbers(20, 20, kind=np.uint8, top=250), numbers(20, 20)
+    tifffile.imwrite(root / "a.tif", eight)
+    tifffile.imwrite(root / "b.tif", sixteen)
+    tifffile.imwrite(root / "d.tif", sixteen[::-1])
+    tifffile.imwrite(root / "c.tif", (sixteen / sixteen.max()).astype(np.float32))
+    tifffile.imwrite(root / "stack.ome.tif", np.stack([eight, eight]), metadata={"axes": "ZYX"})
+    read = Import(root, {"fields": [planned("two", ("a.tif", {"colour": "a"}), ("b.tif", {"colour": "b"})), planned("three", ("d.tif", {"colour": "d"}), ("c.tif", {"colour": "c"})),
+                                    planned("stack", ("stack.ome.tif", {}))]})
+
+    def types(name):
+        info = read.info(name)
+        return [image_type(read.array(channel.channel_id, name).dtype.name, info.model_dump(mode="json"), channel.channel_id) for channel in info.channels]
+    assert (types("two"), types("three")) == (["uint8", "uint16"], ["uint16", "fractions"])
+    assert types("stack") == [read.array(read.info("stack").channels[0].channel_id, "stack").dtype.name] == ["uint16"]
+    ranges = read.info("three").value_ranges
+    assert list(ranges) == [read.info("three").channels[1].channel_id] and "value_ranges" not in read.info("two").model_dump(mode="json")
+    own = next(iter(ranges.values()))
+    assert own.largest == 1 and 0 <= own.smallest <= own.background < 1

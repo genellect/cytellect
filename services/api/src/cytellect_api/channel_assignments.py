@@ -1,13 +1,17 @@
 """Explicit current channel identities, separate from immutable upload/revision records."""
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Annotated, Literal
 
+from cytellect_analysis.one_colour import Image, nuclear_channel, of_all, offered
 from cytellect_analysis.regions import Id, Label, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select
 
-from .db import fields, uid, workspace_channel_assignments
+from .db import fields, revisions, rows_by_id, uid, workspace_channel_assignments
+from .request_body import Checked
+from .workspace_selection import selection_at
 
 
 class ChannelAssignment(RegionModel):
@@ -25,16 +29,16 @@ class ChannelAssignment(RegionModel):
 
 class ChannelAssignmentGroup(RegionModel):
     id: Id
-    field_ids: list[Id] = Field(max_length=100)
-    channel_ids: list[Id] = Field(max_length=6)
-    assignments: list[ChannelAssignment] = Field(max_length=6)
+    field_ids: list[Id]
+    channel_ids: list[Id]
+    assignments: list[ChannelAssignment]
 
 
 class ChannelAssignments(RegionModel):
     version: int = Field(ge=0)
-    assignments: list[ChannelAssignment] = Field(max_length=6)
-    global_field_ids: list[Id] = Field(default_factory=list, max_length=100)
-    groups: list[ChannelAssignmentGroup] = Field(default_factory=list, max_length=100)
+    assignments: list[ChannelAssignment]
+    global_field_ids: list[Id] = Field(default_factory=list)
+    groups: list[ChannelAssignmentGroup] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique(self):
@@ -45,10 +49,19 @@ class ChannelAssignments(RegionModel):
         return self
 
 
+class WorkspaceColour(RegionModel):
+    """A colour of all images together, with a channel ID that stands for it in a request."""
+    channel_id: Id
+    label: str
+    stain: str | None
+    nuclear: bool
+    ids: dict[Id, Id]  # what its channel is called in every image that has it
+
+
 class ChannelAssignmentsWrite(RegionModel):
     version: int = Field(ge=0)
-    assignments: list[ChannelAssignment] = Field(max_length=6)
-    field_ids: list[Id] | None = Field(default=None, max_length=100)
+    assignments: list[ChannelAssignment]
+    field_ids: list[Id] | None = None
 
     @model_validator(mode="after")
     def unique(self):
@@ -64,6 +77,15 @@ def assignments_at(conn, wid):
     return {"version": row["version"], "assignments": row["assignments"], "global_field_ids": row["global_field_ids"], "groups": row["groups"]} if row else {"version": 0, "assignments": [], "global_field_ids": [], "groups": []}
 
 
+def assignments_of(snapshot, field_ids):
+    """The snapshot as far as it is about these fields, whose assignments it gives as the whole one does. An analysis
+    keeps this part: a workspace has one analysis per field and region, and each would repeat every other field."""
+    own = set(field_ids)
+    groups = [{**group, "field_ids": [fid for fid in group["field_ids"] if fid in own]} for group in snapshot["groups"]]
+    return {**snapshot, "global_field_ids": [fid for fid in snapshot["global_field_ids"] if fid in own],
+            "groups": [group for group in groups if group["field_ids"]]}
+
+
 def effective_assignments(snapshot, field_id):
     for group in snapshot.get("groups", []):
         if field_id in group["field_ids"]:
@@ -71,6 +93,15 @@ def effective_assignments(snapshot, field_id):
     # Pre-migration saved revision snapshots retain their historical meanings.
     entries = snapshot["assignments"] if "global_field_ids" not in snapshot or field_id in snapshot["global_field_ids"] else []
     return {"version": snapshot["version"], "assignments": entries}
+
+
+def entries_of(snapshot) -> Callable[[str], list]:
+    """The entries that `effective_assignments` gives for a field, for asking about many: one group can name a thousand."""
+    own: dict[str, list] = dict.fromkeys(snapshot.get("global_field_ids", ()), snapshot["assignments"])
+    for group in reversed(snapshot.get("groups", [])):
+        own.update(dict.fromkeys(group["field_ids"], group["assignments"]))
+    others = [] if "global_field_ids" in snapshot else snapshot["assignments"]
+    return lambda field_id: own.get(field_id, others)
 
 
 def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignment_snapshot=None):
@@ -84,9 +115,13 @@ def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignme
             entry = assigned.get(channel["channel_id"])
             if entry is None:
                 continue
-            channel.update(stain=entry["stain"], label=entry["stain"] or channel["channel_id"])
             channel.pop("identity_confirmed", None)
-            channel["identity_source"] = "user_entered" if entry["stain"] is not None else "unresolved"
+            if entry["stain"] is not None:
+                channel.update(stain=entry["stain"], label=entry["stain"], identity_source="user_entered")
+            elif channel.get("stain"):  # taken away by the researcher
+                channel.update(stain=None, label=channel["channel_id"], identity_source="unresolved")
+            else:  # it stays called as its file calls it ("EdU")
+                channel.setdefault("identity_source", "unresolved")
             if include_roles:
                 channel["assignment_role"] = entry["role"]
     return result
@@ -118,8 +153,31 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
         with store.read() as conn:
             return assignments_at(conn, wid)
 
+    @api.get("/v1/workspaces/{wid}/colours", response_model=list[WorkspaceColour])
+    def get_colours(wid: str, who: Owner):
+        """The colours of all images together, as the results tell them apart (one_colour.py): what 統計 and グラフ can ask for."""
+        workspace(wid, who)
+        rows = [row for row in store.rows(fields, workspace_id=wid) if row["image_info"].get("channels")]
+        with store.read() as conn:
+            saved = assignments_at(conn, wid)
+            entries = {entry["field_id"]: entry for entry in reversed(selection_at(conn, wid)["entries"]) if entry.get("field_id")}
+            rows = apply_channel_assignments(store, wid, rows, include_roles=True, assignment_snapshot=saved)
+            named = {row["id"]: next((channel["channel_id"] for channel in row["image_info"]["channels"] if channel.get("assignment_role") == "nuclear"), None) for row in rows}
+            # (Nuclei that were adopted before roles were saved name their channel.)
+            adopted = {fid: (entry.get("target_revisions") or {}).get("nuclei") or entry.get("revision_id") for fid, entry in entries.items() if fid in named and named[fid] is None}
+            recipes = {rid: row["config"].get("recipe") for rid, row in rows_by_id(conn, revisions, [rid for rid in adopted.values() if rid], revisions.c.config).items()}
+        images = [Image(row["id"], row["image_info"]["channels"], named[row["id"]] or nuclear_channel(recipes.get(adopted.get(row["id"]) or "")),
+                        row["image_info"].get("input_mode", "native"), bool((entries.get(row["id"]) or {}).get("exclusion_reason"))) for row in rows]
+        found = []
+        unused = {(row["id"], channel["channel_id"]) for row in rows for channel in row["image_info"]["channels"] if channel.get("assignment_role") == "unused"}
+        # What the researcher uses in no image comes last.
+        for channel_id, colour in sorted(offered(images), key=lambda one: {*one[1].ids.items()} <= unused):
+            named_as = of_all(colour.channels)
+            found.append({"channel_id": channel_id, "label": named_as["label"], "stain": named_as.get("stain"), "nuclear": colour.nuclear, "ids": colour.ids})
+        return found
+
     @api.put("/v1/workspaces/{wid}/channel-assignments", response_model=ChannelAssignments)
-    def save_assignments(wid: str, body: ChannelAssignmentsWrite, who: Owner):
+    def save_assignments(wid: str, body: Checked[ChannelAssignmentsWrite], who: Owner):
         workspace(wid, who)
         with store.transaction() as conn:
             touch(conn, wid)

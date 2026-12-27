@@ -26,6 +26,8 @@ def content(name: str) -> bytes:
     kind, _, number = name.partition(" ")
     if kind in ("text", "empty"):
         return b"stained on Monday" if kind == "text" else b""
+    if kind == "cut":  # an image that broke off when it was copied
+        return content(f"image {number}")[:100]
     number, _, colour = number.partition(" ")  # "place 1 2": what lies at place 1, in colour 2
     values = np.random.default_rng(int(number)).integers(0, 4000, {"stack": (4, 16, 16), "place": (64, 64)}.get(kind, (16, 16))).astype(np.uint16) * int(colour or 1)
     out = io.BytesIO()
@@ -56,9 +58,10 @@ class Names:
 
     @staticmethod
     def sorted(answer):
-        """The images that one took the place of come in no order."""
+        """The images that one took the place of, and the pictures that lie aside, come in no order."""
         if isinstance(answer, dict):
-            return {key: sorted(value) if key == "replaces" else Names.sorted(value) for key, value in answer.items()}
+            return {key: sorted(value) if key == "replaces" else sorted(value, key=lambda one: one["path"]) if key == "aside" else Names.sorted(value)
+                    for key, value in answer.items()}
         return [Names.sorted(value) for value in answer] if isinstance(answer, list) else answer
 
     def read(self, asked):
@@ -104,7 +107,7 @@ def test_the_api_answers_as_the_file_says(lab, scenario):
     if os.environ.get("CYTELLECT_WRITE_ANSWERS"):
         book = json.loads(ANSWERS.read_text(encoding="utf-8"))
         next(one for one in book["scenarios"] if one["name"] == scenario["name"])["steps"] = said
-        used = set(re.findall(r'"(?:image|stack|place|empty|text)(?: \d+)*"', json.dumps(book["scenarios"])))
+        used = set(re.findall(r'"(?:image|stack|place|cut|empty|text)(?: \d+)*"', json.dumps(book["scenarios"])))
         book["bytes"] = {name.strip('"'): len(content(name.strip('"'))) for name in sorted(used)}
         ANSWERS.write_text(json.dumps(book, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     assert said == scenario["steps"] or os.environ.get("CYTELLECT_WRITE_ANSWERS")

@@ -1,7 +1,11 @@
 """Re-render an immutable result without recalculating observations or tests."""
 from typing import Annotated, Any
 
-from cytellect_analysis.common_statistics_contracts import AssociationPlot, CommonComparisonPlot
+from cytellect_analysis.common_statistics_contracts import (
+    COMMON_COMPARISONS,
+    AssociationPlot,
+    CommonComparisonPlot,
+)
 from cytellect_analysis.contracts import PlotSpec, StrictModel
 from cytellect_analysis.descriptive_contracts import DescriptivePlot
 from cytellect_analysis.figures import figure_settings
@@ -9,6 +13,7 @@ from fastapi import Depends, HTTPException
 from pydantic import Field, ValidationError
 
 from .db import jobs, row_order
+from .request_body import Checked
 from .storage import read_json
 
 
@@ -28,7 +33,7 @@ def validated_plot(result, proposed):
     model: type[AssociationPlot] | type[CommonComparisonPlot] | type[PlotSpec] | type[DescriptivePlot]
     if kind == "region-association":
         model = AssociationPlot
-    elif result.get("region_comparison_version") == "2.0.0":
+    elif result.get("region_comparison_version") in COMMON_COMPARISONS:
         model = CommonComparisonPlot
     elif kind == "region-comparison":
         model = PlotSpec
@@ -57,7 +62,7 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
     Owner = Annotated[str, Depends(owner)]
 
     @api.post("/v1/jobs/{jid}/publication-package", status_code=202)
-    def publication_package(jid: str, body: PublicationPackageRequest, who: Owner):
+    def publication_package(jid: str, body: Checked[PublicationPackageRequest], who: Owner):
         figure = job_record(jid, who)
         analysis = job_record(body.analysis_job_id, who)
         if any(record["state"] != "succeeded" or not record["result_dir"] for record in (figure, analysis)):
@@ -65,7 +70,8 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
         if figure["workspace_id"] != analysis["workspace_id"] or figure["revision_id"] != analysis["revision_id"]:
             raise HTTPException(409, "figure_source_mismatch")
         result = read_json(store.files.get(figure["result_dir"], "result.json"))
-        if not result.get("figure") or not store.files.has(analysis["result_dir"], "analysis.zip"):
+        if (not result.get("figure") or store.files.expired(analysis["result_dir"])
+                or not store.files.has(analysis["result_dir"], "analysis.zip")):
             raise HTTPException(409, "publication_source_unavailable")
         payload = {"figure_job_id": jid, "analysis_job_id": body.analysis_job_id, "request_id": body.request_id}
         with store.transaction() as conn:
@@ -81,7 +87,7 @@ def register_figure_render_routes(api, store, owner, job_record, queue):
         return {"job_id": created}
 
     @api.post("/v1/jobs/{jid}/figure-render", status_code=202)
-    def render(jid: str, body: FigureRenderRequest, who: Owner):
+    def render(jid: str, body: Checked[FigureRenderRequest], who: Owner):
         source = job_record(jid, who)
         if source["state"] != "succeeded" or not source["result_dir"]:
             raise HTTPException(409, "job_not_ready")

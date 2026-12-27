@@ -31,7 +31,7 @@ const WAVELENGTHS = "350|355|365|385|395|405|430|440|445|458|470|473|475|488|491
 const ALEXA = "350|405|430|488|514|532|546|555|568|594|610|633|635|647|660|680|700|750|790";
 
 const WORDS: Array<[WordKind, RegExp]> = [
-  ["dye", new RegExp(`^(?:(?:dapi|hoechst|hoescht|draq|draq5|draq7)(?:33342|33258|34580|${WAVELENGTHS})?|h(?:33342|33258|34580))$`)],
+  ["dye", new RegExp(`^(?:(?:dapi|hoechst|hoescht|ヘキスト|draq|draq5|draq7)(?:33342|33258|34580|${WAVELENGTHS})?|h(?:33342|33258|34580))$`)],
   ["dye", new RegExp(`^(?:(?:alexa|alexafluor|af|a)(?:${ALEXA})|(?:atto|cf|dylight|jf|janeliafluor|star|abberiorstar)\\d{3}p?|cy[23579]|cy[357]5)$`)],
   ["dye", /^(?:alexa|alexafluor|fitc|tritc|texasred|txred|rhodamine|rhodaminered|fluorescein|bodipy|nilered|propidiumiodide|topro[13]?|toto[13]?|yoyo[13]?|nuc(?:blue|green|red)|sir(?:dna|actin|tubulin)|spy\d{3}(?:dna|actin|tubulin|fastact)?|sytox(?:green|orange|red|blue|deepred)?|syto(?:\d{1,2}|green|red)?|phalloidin|wga|mitotracker(?:red|green|deepred|orange)?|lysotracker(?:red|green|deepred)?|ertracker|cellmask|cellrox|mitosox|calcein|tmrm|tmre|fluo4|fura2|tamra|fam|quasar\d{3})$/],
   ["protein", new RegExp(`^(?:e|m|sf|pa|em|i|mi|emi|n|c|tag|turbo|super|mtag)?(?:gfp|rfp|yfp|cfp|bfp)(?:${WAVELENGTHS}|670|682|702|713|720)?$`)],
@@ -44,6 +44,13 @@ const WORDS: Array<[WordKind, RegExp]> = [
 /** Kinds of light that are called so by no sample: what else stands in their place is another image, too. */
 const PLAIN_LIGHT = /^(?:bf|brightfield|brightfld|dic|nomarski|phasecontr(?:ast)?|transmittedlight|tpmt|darkfield|明視野|位相差|微分\u5e72\u6e09|透過光)$/;
 export const isPlainLight = (text: string) => PLAIN_LIGHT.test(plain(text));
+/** Words for the nuclei, as a picture of them is called, and for what an antibody shows. Beside each other they are two colours of one
+ * field: nobody treats cells with nuclei. */
+const NUCLEI = /^(?:nuc|nuclei|nucleus|nuclear|nuclearstain|(?:細胞)?核(?:染|染色)?(?:像|画像)?)$/;
+/** Also with what it is against (NPM1抗体, 抗NPM1抗体), but not a sample without one (無抗体). */
+const ANTIBODY = /^(?:(?:1st|2nd|primary|secondary)?(?:ab|abs|antibody|antibodies)|(?!無)[\p{L}\p{N}]{0,20}抗体(?:染色)?(?:像|画像)?|免疫染色)$/u;
+export const isNuclei = (text: string) => NUCLEI.test(plain(text));
+export const isAntibody = (text: string) => ANTIBODY.test(plain(text));
 const WAVELENGTH = new RegExp(`^(?:${WAVELENGTHS})$`);
 const plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s_.-]+/g, "");
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comparisonDefaults, declareStrata, emptyDesign, fieldMetadata, labelProblem, newId, orderedFields, readiness, removeStrata, runPreparation, withRunPreparation, type PlainExperimentDesign as ExperimentDesign } from "./experiment-design";
+import { comparisonDefaults, declareStrata, emptyDesign, fieldMetadata, givenByDesign, labelProblem, newId, orderedFields, readiness, removeStrata, runPreparation, withRunPreparation, type PlainExperimentDesign as ExperimentDesign } from "./experiment-design";
 
 // The same cases as tests/test_experiment_design.py, so both derivations agree.
 const design = (overrides: Partial<ExperimentDesign> = {}): ExperimentDesign => ({
@@ -102,6 +102,17 @@ describe("editing an experiment design", () => {
     expect(fieldMetadata(pair).f1.pair).toBe("2026-10-01");
     expect(fieldsIn(pair, "group-1", "2026-10-01").map(([id]) => id)).toEqual(["f1", "f2"]);
     expect(Object.keys(unassignField(pair, "f1").fields!)).toEqual(["f2"]);
+  });
+});
+
+describe("the group and run saved with the statistics", () => {
+  it("are known to come from a design, unlike typed ones", () => {
+    const pair = fieldMetadata(design()).f1;
+    expect(givenByDesign(pair)).toBe(true);
+    expect(givenByDesign({...pair, pair: null})).toBe(true);
+    expect(givenByDesign({condition: "ActD", experimental_unit: "2026-10-01", pair: null})).toBe(false);
+    expect(givenByDesign({condition: "ActD", experimental_unit: null})).toBe(false);
+    expect(givenByDesign(undefined)).toBe(false);
   });
 });
 

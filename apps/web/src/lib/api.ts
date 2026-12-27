@@ -1,7 +1,9 @@
 import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport} from "./showcase";
 import {reportConnection} from "./local-connection";
 import {cloudMessage} from "./cloud-messages";
+import {ACCOUNT_HEADER, noteAnswer, noteRefusal, openedFor} from "./web-session";
 import {refusalMessage} from "./workspace/intake-reasons";
+import type {components} from "./generated";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
 /** The Web service: a static export whose address also answers /v1 (docs/web.md). None of the PC edition's own routes exist there. */
 export const CLOUD_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "cloud";
@@ -84,9 +86,15 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  const headers = new Headers(options.headers);
  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
+ if (openedFor()) headers.set(ACCOUNT_HEADER, openedFor());
  const send = () => fetch(API + path, {...options, headers, credentials: "include", cache: "no-store"});
  const result = showcase ? await showcaseTransport()!.fetch(path, {...options, headers}) : LOCAL_MODE ? await localExchange(send, path, (options.method || "GET").toUpperCase()) : await sent(send);
- if (!result.ok) throw new ApiError(await detailCode(result, "request_failed"), result.status, await detailReasons(result), await detailFields(result));
+ if (!result.ok) {
+   const code = await detailCode(result, "request_failed");
+   noteRefusal(result.status, code);
+   throw new ApiError(code, result.status, await detailReasons(result), await detailFields(result));
+ }
+ noteAnswer();
  if (result.status === 204) return undefined as T; // No content (e.g. the engine warm-up hint).
  return result.json() as Promise<T>;
 }
@@ -106,14 +114,25 @@ export async function fetchPrivateResponse(path: string, signal?: AbortSignal): 
  }
  if(!API_CONFIGURED) throw new ApiError("server_not_configured",503);
  assertLocalHost();
- const send = () => fetch(API + path, {credentials:"include",cache:"no-store",signal});
+ const headers = openedFor() ? {[ACCOUNT_HEADER]: openedFor()} : undefined;
+ const send = () => fetch(API + path, {credentials:"include",cache:"no-store",signal,headers});
  const result = LOCAL_MODE ? await localExchange(send, path) : await sent(send);
- if (!result.ok) throw new ApiError("artifact_unavailable", result.status);
+ if (!result.ok) {
+  // The Web service says why: the time of an export is over, its storage does not answer now, or the session has ended.
+  const code = await detailCode(result, "artifact_unavailable");
+  noteRefusal(result.status, code);
+  throw new ApiError(CLOUD_MODE ? code : "artifact_unavailable", result.status);
+ }
+ noteAnswer();
  return result;
 }
+/** A ZIP that a job has made: in the Web service the browser takes it from the storage, whose answer names the file. */
+const JOB_ZIP = /^\/v1\/jobs\/[^/?]+\/files\/[^/?]+\.zip$/;
 export async function download(path: string, name: string) {
+ const anchor = document.createElement("a"); anchor.download=name;
+ if (CLOUD_MODE && JOB_ZIP.test(path)) {anchor.href=(await request<components["schemas"]["FileLink"]>(`${path}/link`)).url;anchor.click();return;}
  const blob = await fetchBlob(path); const url = URL.createObjectURL(blob);
- const anchor = document.createElement("a"); anchor.href=url;anchor.download=name;anchor.click();
+ anchor.href=url;anchor.click();
  setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 /** The texts by code. The Web service reads its own first (`cloud-messages.ts`, whose test reads every text here). */
@@ -198,7 +217,6 @@ export const messages:Record<string,string> = {
  proposal_channel_identity_conflict:"視野によって同じチャンネルの染色名が異なります。染色の設定を確認してください。",
  proposal_channel_coverage_incomplete:"視野のチャンネル構成が揃っていません。対象の視野と染色の設定を確認してください。",
  proposal_requires_images:"この提案には画像が必要です。画像を追加してから送信してください。",
- proposal_channel_limit:"AI に送れるチャンネルは6種類までです。対象のチャンネルを確認してください。",
  proposal_transmission_not_confirmed:"AI に送る内容を確認してから生成してください。",
  proposal_context_unsupported:"現在の画像や設定を提案に引き継げませんでした。対象の視野と設定を確認してください。",
  proposal_request_superseded:"別の依頼に切り替わりました。現在の依頼の結果を確認してください。",
@@ -309,12 +327,14 @@ export const messages:Record<string,string> = {
  region_parent_fields_must_be_retained:"修正済みの全視野を対象に含めてください。",
  workflow_kind_mismatch:"この作業とは異なる解析形式です。新しい作業へ登録してください。",
  // What stops the sending of files; why a file gave no image comes from the service, in words (import_words.py).
- disk_full:"保存する場所の空きが足りません。空きを作ると、続けられます。",
+ disk_full:"ディスクの空きが足りません。使わないファイルを削除して、もう一度実行してください。",
  import_failed:"ファイルの取り込みが途中で止まりました。",
  internal_error:"サービスの中でエラーが起きました。もう一度お試しください。",
  // Another tab changed what this one still shows.
  field_not_found:"この画像は、別の画面で変わりました。ページを開き直してください。",
  import_not_found:"この取り込みは、別の画面で消されました。ページを開き直してください。",
+ import_arrangement_changed:"ほかの画面で、同じ取り込みが変えられています。少し待って、もう一度選んでください。",
+ import_file_has_fields:"このファイルから画像ができたため、取り込みから外せません。",
  import_aside_not_found:"選んだ画像が、いまの読み取りの結果にありません。一覧から選び直してください。",
  batch_must_include_reused_fields:"修正済みの視野を含めて全視野解析を実行してください。",
  stale_region_mask:"領域の版が更新されています。最新の領域を確認してから修正してください。",
@@ -351,6 +371,8 @@ export const messages:Record<string,string> = {
  region_analysis_required:"この操作には領域・輝度解析の解析版が必要です。",
  descriptive_source_mismatch:"選択した測定値が解析版の種類と一致しません。採用中の版で測定値を選び直してください。",
  descriptive_unresolved_field_failures:"失敗した視野を再処理するか、理由付きで除外してから図を作成してください。",
+ cohort_recipe_mismatch:"輪郭を検出した設定が、視野によって違います。全視野を測定し直すと比べられます。",
+ cohort_channel_identity_mismatch:"輪郭を決める染色（核小体の染色など）が、視野によって違います。染色対応で確かめてください。",
  descriptive_channel_identity_mismatch:"視野間でチャンネルの意味が一致しません。登録時の標識名と染色を確認してください。",
  descriptive_calibration_mismatch:"画像の校正情報と測定結果が一致しません。原画像から再測定してください。",
  field_summary_nuclear_source_required:"核数には核の領域が必要です。領域を「核」にして計算してください。",
@@ -391,6 +413,7 @@ export const messages:Record<string,string> = {
  analysis_run_nuclear_proposal_invalid:"核染色が決まっていません。「染色対応」で核染色を選んでください。",
  job_memory_limit:"この画像の解析に、メモリーが足りませんでした。ほかのアプリを閉じて、もう一度実行してください。",
  job_time_limit:"解析が時間内に終わりませんでした。もう一度実行してください。",
+ region_rows_exceed_memory:"領域と色が多く、この視野の表がメモリーに入らないため、測っていません。輪郭は残っています。この視野を外すと、残りの視野で進めます。測るには、画像を分けて入れ直してください。",
  analysis_run_image_gone:"この画像は、解析の途中で外れました。ほかの画像は、もう一度検出すると続けられます。",
  analysis_run_settings_invalid:"検出条件の値と範囲を確認してください。",
  analysis_run_cell_channel_required:"細胞を検出する画像を選択してください。",
@@ -441,9 +464,12 @@ export const messages:Record<string,string> = {
  confirm_background_for_every_field:"すべての視野で背景ROIを描いて確認してください。",
  demo_accepts_synthetic_only:"この環境では実画像の解析を実行できません。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",
- // Also of tables and analyses; the reasons of images (intake-reasons.ts) have texts of their own for these two.
- workspace_limit:"作業の容量または視野数の上限を超えています。",
+ // Also of tables and analyses; the reasons of images (intake-reasons.ts) have texts of their own for this one.
+ workspace_limit:"作業の容量の上限を超えています。",
+ request_body_limit:"一度に扱える画像の数を超えています。画像を分けて、もう一度実行してください。",
  invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
+ channel_assignments_changed:"画像の染色が変わりました。もう一度操作してください。",
+ analysis_spec_changed:"解析の条件が変わりました。もう一度操作してください。",
  workspace_selection_changed:"別のタブで採用状態が更新されました。再読み込みして比較対象を確認してください。",
  workspace_selection_incomplete:"比較には、各視野の測定結果の採用、または理由を付けた対象外の指定が必要です。",
  workspace_selection_required:"視野の採用状態を確認できません。再読み込みしてください。",

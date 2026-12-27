@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
@@ -24,6 +25,7 @@ test("stain assignments persist, name thumbnails and determine the actual nuclea
     if(method==="POST"&&/^\/v1\/workspaces\/[^/]+\/engine\/warm$/.test(path))return route.fulfill({status:204,headers});
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
     if(path==="/v1/workspaces/assignments")return json({id:"assignments",active_revision:"nuclei"});
+    if(path.endsWith("/colours"))return json([]);
     if(path.endsWith("/channel-assignments")){if(method==="PUT"){const body=route.request().postDataJSON();expect(body.version).toBe(assignments.version);assignments={...body,version:assignments.version+1};}return json(assignments);}
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
@@ -48,6 +50,7 @@ test("stain assignments persist, name thumbnails and determine the actual nuclea
     unexpected.push(`${method} ${path}`);
     return json({detail:"unused_fixture_route"},404);
   });
+  await lightReads(page);
   await page.goto("/workspace?id=assignments");
   await expect(page.getByRole("toolbar",{name:"画像の表示"}).getByRole("combobox",{name:"領域",exact:true})).toBeEnabled();
   // The field menu closes with Escape instead of staying over the image and table.

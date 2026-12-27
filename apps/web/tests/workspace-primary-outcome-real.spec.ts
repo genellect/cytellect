@@ -34,6 +34,9 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   // declaration the analysis-spec PUT returned.
   const described: Array<{metric?: string; channel: string | null; job?: string}> = [];
   const jobs = new Map<string, {kind: string; calculated_at: number | null}>();
+  // 統計 reads the list of all jobs when it opens, and a job it waits for by itself: whichever told the screen the time.
+  type Job = {id: string; kind: string; calculated_at?: number | null};
+  const told = (job: Job) => {jobs.set(job.id, {kind: job.kind, calculated_at: job.calculated_at ?? null});};
   const declarations: Array<{metric: string; region_set_id: string; channel_id: string | null; declared_at: number}> = [];
   let detections = 0;
   page.on("request", request => {
@@ -51,8 +54,9 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
         const entry = described.findLast(value => !value.job);
         if (entry) entry.job = job;
       } else if (method === "GET" && /^\/v1\/workspaces\/[^/]+\/jobs$/.test(pathname)) {
-        for (const job of await response.json() as Array<{id: string; kind: string; calculated_at?: number | null}>)
-          jobs.set(job.id, {kind: job.kind, calculated_at: job.calculated_at ?? null});
+        (await response.json() as Job[]).forEach(told);
+      } else if (method === "GET" && /^\/v1\/jobs\/[^/]+$/.test(pathname)) {
+        told(await response.json() as Job);
       } else if (method === "PUT" && pathname.endsWith("/analysis-spec")) {
         const primary = (await response.json() as {spec?: {primary_outcome?: typeof declarations[number]}}).spec?.primary_outcome;
         if (primary) declarations.push(primary);
@@ -67,8 +71,7 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   // Its only run and group take the images added in this session, without a step of their own (#337).
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
-  // No recorded name says which image shows nuclei: it is picked by looking (#337), and its stains are named after.
-  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"c2",exact:true}).click();
+  // No recorded name says which image shows nuclei, and the pixels do: nobody is asked, and its stains are named after.
   await expect(page.getByRole("toolbar", {name: "画像の表示"}).getByRole("combobox", {name: "領域", exact: true})).toBeEnabled({timeout: 120_000});
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();

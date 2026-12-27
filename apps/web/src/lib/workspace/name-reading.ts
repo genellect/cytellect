@@ -12,7 +12,7 @@
  * and a number (C1, w1) may be a control or a well as well as a channel: they join files only where every field of the set
  * has the same partners.
  */
-import {ACQUISITION, CARRIER, CHANNEL_MARKER, COUNTED, OTHER_MARKER, UNIT, isControl, isPlainLight, isProcessing, isWavelength, stainIn, stainOf, wordKind} from "./channel-words";
+import {isAntibody, isNuclei, ACQUISITION, CARRIER, CHANNEL_MARKER, COUNTED, OTHER_MARKER, UNIT, isControl, isPlainLight, isProcessing, isWavelength, stainIn, stainOf, wordKind} from "./channel-words";
 import {GAP, layouts, partTokens, parts, signed, span, splitPath, tokens, type Cut, type Layout, type Part, type Range, type Token} from "./name-parts";
 
 /** The colour of one file and the field it belongs to. */
@@ -113,9 +113,10 @@ function channelIndex(name: readonly Token[], at: number): Sure {
   // ZEN writes the place of a tile behind the channel (b0c1x0-1024y0-1024).
   const written = (index: number) => counts(index, WRITTEN_ON) || counts(index, /^x$/i) && name.some((_, other) => counts(other, /^y$/i));
   if ((before === at - 2 && written(before) || after === at + 1 && written(after + 1)) && name.slice(at + 1).every(({kind, text}) => kind === "number" || kind === "between" || kind === "id" || kind === "word" && (ACQUISITION.test(text) || MADE.test(text)))) return 3;
-  // Fiji names the channels it splits C1-, C2-… in front of the name of the image, which starts with a word (also 2DG).
+  // Fiji names the channels it splits C1-, C2-… in front of the name of the image, which starts with a word (also 2DG). It writes no
+  // zeros and no two digits, and an image that is named after one stain is no image of several: C01-DAPI and C1-DAPI are a well and its stain.
   const [title, more] = [name[at + 2], name[at + 3]];
-  if ((word.text === "C" || at === 1) && name[at + 1]?.text === "-" && (title?.kind === "word" || title?.kind === "known" || title?.kind === "number" && more?.kind === "word" && !UNIT.test(more.text))) return 2;
+  if (/^[1-9]$/.test(number.text) && !((title?.says === "dye" || title?.says === "protein" && endsName(name, at + 2)) && name.filter(({says}) => says === "dye" || says === "protein").length === 1) && (word.text === "C" || at === 1) && name[at + 1]?.text === "-" && (title?.kind === "word" || title?.kind === "known" || title?.kind === "number" && more?.kind === "word" && !UNIT.test(more.text))) return 2;
   return !endsName(name, at) ? 0 : !counts(before, ACQUISITION) ? 1 : /^0/.test(number.text) && /^0\d/.test(name[before].text) && counts(before, /^(?:t|z|xy)$/i) ? 3 : 2;
 }
 
@@ -295,8 +296,12 @@ function notChannels(layout: Layout): Array<ReadonlySet<number>> {
   const found = layout.rows.map(() => new Set<number>()), width = layout.rows[0]?.length ?? 0;
   for (let column = 0; column + 1 < width; column++) {
     const words = layout.rows.map(row => row[column]?.kind === "word" && row[column + 1]?.kind === "number" && row[column]!.end === row[column + 1]!.start ? row[column]!.text : "");
+    // C01 to C12 are the wells of a row: nobody has ten channels.
+    const numbers = words.map((word, row) => word === "C" ? layout.rows[row][column + 1]!.text : ""), row12 = numbers.some(text => /^0[1-9]$/.test(text)) && numbers.some(text => /^(?:1\d|2[0-4])$/.test(text));
+    // Where a name is that of a dye right behind the count (C1-DAPI, C1-EdU), the count is that of a sample in all of them.
+    const stained = layout.rows.some((row, at) => numbers[at] && row[column + 2]?.text === "-" && row[column + 3]?.says === "dye" && row.filter(token => token?.says === "dye" || token?.says === "protein").length === 1);
     // Beside the count of a time or a plane (t1, z1) a `c` stays a channel, unless the names are nothing but this.
-    if (!words.some(word => word && !CHANNEL_MARKER.test(word) && (!OTHER_MARKER.test(word) || /^[A-P]$/.test(word) || width === 2))) continue;
+    if (!row12 && !stained && !words.some(word => word && !CHANNEL_MARKER.test(word) && (!OTHER_MARKER.test(word) || /^[A-P]$/.test(word) || width === 2))) continue;
     words.forEach((word, row) => {if (/^c$/i.test(word)) found[row].add(layout.rows[row][column]!.start);});
   }
   return found;
@@ -395,6 +400,8 @@ function readingOf(stretch: Stretch, counts?: boolean): Reading | null {
     const places = as("place"), protein = places.length === 1 && !as("control").length && /^(?:\p{L}{1,2}[1-9]\d+|\p{Lu}[1-9])$/u.test(places[0].text) ? [{...places[0], loose: true}] : [];
     if (named.length + plain.length + words.length + protein.length + counted.length > 1) return reading(2, false, named, plain, words, protein, counted);
   }
+  const nuclei = values.filter(({text}) => isNuclei(text) || /^dna$/i.test(text)), antibodies = values.filter(({text}) => isAntibody(text));
+  if (nuclei.length && antibodies.length && nuclei.length + antibodies.length === values.length) return {...reading(2, false, nuclei, antibodies), asked: new Set()};
   // A part in which one of the names says WT, DMSO or KO is the sample.
   if (as("control").length) return null;
   // A picture called merged says that the part names colours.
@@ -737,7 +744,8 @@ function decided(source: Source, family: Family, index: number, part: ColourPart
   // Another part that changes as well and could be the colour as much. What is written on to a count is its name (w1Nuclei).
   // So may be a part of the name of a folder (DAPI IF/GFP_1, IL-1 IF/GFP_1).
   if (family.stretches.some(stretch => stretch.level && !stretches.some(own => own.level === stretch.level) && couldBe(stretch, index) >= level)) return null;
-  if (words.some(stretch => !stretches.includes(stretch) && couldBe(stretch, index) >= level && !(count && !main.level && stretch.cuts[index]?.[0] === main.cuts[index]![1]))) return null;
+  const place = ({values, cuts}: Stretch) => values[index].look === "index" && !!cuts[index] && family.notChannels[index].has(cuts[index]![0]);
+  if (words.some(stretch => !stretches.includes(stretch) && !place(stretch) && couldBe(stretch, index) >= level && !(count && !main.level && stretch.cuts[index]?.[0] === main.cuts[index]![1]))) return null;
   if (level > 3) return "part";
   // A letter and a number (C1, w2) alone, beside another one, or beside proteins, may be the sample as well as the channel.
   if (letter && !main.level && isBare(name, own) || level < 2 && letters(name, family.notChannels[index]).some(token => !own(token) && (letter || words.some(stretch => holds(stretch, token))))) return null;

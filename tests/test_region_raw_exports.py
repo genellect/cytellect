@@ -16,6 +16,7 @@ from cytellect_analysis.region_exports import build_region_bundle, replay_region
 from cytellect_analysis.statistical_methods import CURRENT_METHODS_TEMPLATE
 from cytellect_api.db import fields
 from cytellect_api.storage import read_json
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_region_area_worker import execute_versioned
 from test_region_comparison import comparison_request
@@ -101,7 +102,7 @@ def test_raw_bundle_replays_measurements_comparison_and_editable_figures_exactly
         result["figure"] = {"methods_template": CURRENT_METHODS_TEMPLATE.model_dump(mode="json")}
     output = tmp_path / "export"
     build_region_bundle(output, **bundle_inputs(store, config, report), statistics_results=[described, compared], include_raw=True)
-    bundle, replay = output / "bundle", tmp_path / "replay"
+    bundle, replay = unpacked(output), tmp_path / "replay"
     assert read_json(bundle / "manifest.json")["format"] == "cytellect-region-reproducibility/3"
     assert not list(bundle.rglob("background-*.npy"))
     rows = list(csv.DictReader((bundle / "regions.csv").read_text(encoding="utf-8-sig").splitlines()))

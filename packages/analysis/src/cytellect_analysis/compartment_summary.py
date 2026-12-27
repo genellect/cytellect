@@ -15,7 +15,9 @@ import math
 
 import numpy as np
 
+from .field_bands import band_rows, let_go
 from .masks import region_boxes, validate_labels
+from .pixel_values import numbers
 
 PROTOCOL = "compartment-summary/1.0.0"
 
@@ -25,8 +27,11 @@ def compartment_regions(nuclei: np.ndarray, nucleoli: np.ndarray, nucleoplasm: n
     validate_labels(nuclei, nucleoli)
     if nucleoplasm.shape != nuclei.shape:
         raise ValueError("compartment_summary_shape_mismatch")
-    if np.any((nucleoplasm > 0) & (nucleoli > 0)) or np.any((nucleoplasm > 0) & (nucleoplasm != nuclei)):
-        raise ValueError("compartment_summary_masks_inconsistent")
+    for rows in band_rows(nuclei.shape):
+        plasm = nucleoplasm[rows]
+        if np.any((plasm > 0) & (nucleoli[rows] > 0)) or np.any((plasm > 0) & (plasm != nuclei[rows])):
+            raise ValueError("compartment_summary_masks_inconsistent")
+        let_go(nuclei, nucleoli, nucleoplasm)
     regions = []
     for parent, box in region_boxes(nuclei).items():
         nucleus = nuclei[box] == parent
@@ -51,6 +56,7 @@ def compartment_summary(nuclei: np.ndarray, nucleoli: np.ndarray, nucleoplasm: n
     # the whole field once per nucleus.
     for parent, box, nucleus, union, plasm, count in regions:
         values = image[box].astype(np.float64)
+        held = np.isfinite(values)
         row = {"nucleus_id": parent, "nucleus_area_px": int(nucleus.sum()), "nucleolar_count": count,
                "nucleolar_area_px": int(union.sum()), "nucleoplasm_area_px": int(plasm.sum()),
                "nucleolar_area_fraction": float(union.sum() / nucleus.sum()) if nucleus.any() else None,
@@ -63,12 +69,15 @@ def compartment_summary(nuclei: np.ndarray, nucleoli: np.ndarray, nucleoplasm: n
             row["missing_reason"] = "no_nucleolus"
         elif not plasm.any():
             row["missing_reason"] = "no_nucleoplasm"
+        elif not (union & held).any() or not (plasm & held).any():
+            row["missing_reason"] = "no_pixel_with_a_number"
         else:
             offset = float(background) if background is not None else 0.0
-            nucleolar_mean = float(values[union].mean()) - offset
-            plasm_mean = float(values[plasm].mean()) - offset
-            nucleolar_integrated = float(values[union].sum()) - offset * int(union.sum())
-            plasm_integrated = float(values[plasm].sum()) - offset * int(plasm.sum())
+            nucleolar, outside = numbers(values[union]), numbers(values[plasm])
+            nucleolar_mean = float(nucleolar.mean()) - offset
+            plasm_mean = float(outside.mean()) - offset
+            nucleolar_integrated = float(nucleolar.sum()) - offset * len(nucleolar)
+            plasm_integrated = float(outside.sum()) - offset * len(outside)
             row.update({"nucleolar_mean": nucleolar_mean, "nucleoplasm_mean": plasm_mean,
                         "nucleolar_integrated": nucleolar_integrated, "nucleoplasm_integrated": plasm_integrated})
             if nucleolar_mean <= 0 or plasm_mean <= 0:

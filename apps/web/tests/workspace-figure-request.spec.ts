@@ -1,3 +1,4 @@
+import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
@@ -29,6 +30,7 @@ async function comparedWorkspace(context:BrowserContext,page:Page,extra:Record<s
   const revisions=fieldIds.map(id=>({id:`m-${id}`,state:"succeeded",created:1,config:{recipe,field_ids:[id],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}}));
   let request:Record<string,unknown>={};
   const figure=(plot:Plot)=>({source_files:["figure.svg"],forms:[{id:"points",kind:"superplot",observations:"points"},{id:"bar",kind:"unit-mean-bar"}],compositions:["quantification","images-quantification"],presentation:plot.presentation,style:{width_mm:89}});
+  await lightReads(page);
   await context.route("**/v1/**",async route=>{
     if(await aiReadFixture(route)||await noImports(route))return;
     const req=route.request(),url=new URL(req.url()),target=url.pathname,method=req.method();
@@ -40,6 +42,7 @@ async function comparedWorkspace(context:BrowserContext,page:Page,extra:Record<s
     if(target==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
     if(target==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:null});
     if(target.endsWith("/region-fields"))return json(fieldIds.map((id,index)=>({id,workspace_id:"w",metadata:{display_name:`視野 ${index+1}`},image_info:{shape:[32,32],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]}})));
+    if(target.endsWith("/colours"))return json([]);
     if(target.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
     if(target.endsWith("/field-links"))return json({version:0,entries:[]});
     if(target.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:2,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:2,known_field_ids:[]},dates:{}});

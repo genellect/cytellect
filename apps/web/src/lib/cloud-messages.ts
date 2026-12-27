@@ -14,12 +14,14 @@ const DETECTION_FAILED = "核小体・細胞の検出に失敗しました。も
 const DETECTION_UNAVAILABLE = "検出を実行できませんでした。続く場合は、お問い合わせください。";
 const FIGURE_UNAVAILABLE = "図を作成できませんでした。続く場合は、お問い合わせください。";
 const ANALYSIS_INTERRUPTED = "解析を続けられませんでした。もう一度実行してください。";
+const SENT_AGAIN = "再送すると、今月の枠を使う場合があります。";
 const AI_ALLOWANCE_USED = "今月の AI（解析提案・考察）の枠を使い切りました。再開日：{日付}";
 
 /** `{日付}` is the day a limit lifts; read the table through `cloudMessage`, which fills it. */
 export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {} : {
   api_unreachable: "サーバーに接続できません。通信の状態を確認してください。",
   session_required: "ログインの期限が切れました。ログインし直してください。",
+  account_changed: "ほかの人がログインしました。画面を開き直してください。",
   origin_or_csrf_invalid: REQUEST_REFUSED,
   local_host_required: REQUEST_REFUSED,
   local_origin_required: REQUEST_REFUSED,
@@ -34,12 +36,12 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   upload_incomplete: "届いていない画像があります。もう一度送ってください。",
   upload_completed: "この画像は登録済みです。",
   upload_body_limit: "送る内容が大きいため、受け付けられません。",
-  disk_full: "いまはファイルを受け付けられません。少し待つと、続けられます。",
 
   worker_interrupted: "解析が途中で止まりました。もう一度実行してください。",
   job_time_limit: "解析が制限時間を超えました。",
   region_exclusion_requires_ids_and_reason: "除外する領域と理由を指定してください。",
   stored_file_damaged: "保存した画像か結果を読めませんでした。お問い合わせください。",
+  image_reader_changed: "この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。",
   bundle_incomplete: ANALYSIS_INTERRUPTED,
   bundle_file_damaged: ANALYSIS_INTERRUPTED,
   compression_failed: ANALYSIS_INTERRUPTED,
@@ -95,6 +97,10 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   proposal_response_invalid: AI_FAILED,
   proposal_model_unavailable: AI_FAILED,
   proposal_provider_context_length_exceeded: "AI への入力が長さの上限を超えました。指示を短くしてください。",
+  // Nobody bills the researcher: what a second request can cost is a part of the laboratory's allowance.
+  proposal_model_output_invalid: `AI の出力を読み取れませんでした。${SENT_AGAIN}`,
+  proposal_model_output_incomplete: `AI の出力が途中で終わりました。${SENT_AGAIN}`,
+  proposal_explicit_retry_required: `前回の依頼が未完了です。${SENT_AGAIN}`,
 };
 
 /** The Web service's text for a code; undefined where the shared one fits, and in the other editions. `date`: the day a
@@ -102,8 +108,12 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
  * service's to mend. */
 export function cloudMessage(code: string, date = ""): string | undefined {
   if (!WEB_SERVICE) return undefined;
-  return CLOUD_MESSAGES[code]?.replace("{日付}", date || "来月 1 日") ?? (code.startsWith("proposal_provider_") ? AI_FAILED : undefined);
+  return (Object.hasOwn(CLOUD_MESSAGES, code) ? CLOUD_MESSAGES[code].replace("{日付}", date || "来月 1 日") : undefined) ?? (code.startsWith("proposal_provider_") ? AI_FAILED : undefined);
 }
+
+/** What a failed request says once the session has ended. The Web service's screens leave it out where it would stand beside the
+ * notice with the way back in (entry/Parts.tsx). "" in the other editions. */
+export const SESSION_ENDED = cloudMessage("session_required") ?? "";
 
 /** Why the service holds back a step of a run (`waiting`, contracts.md 6.2). */
 export const WAITING_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {} : {

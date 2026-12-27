@@ -34,7 +34,10 @@ sent. The files of one choice are one import (`lib/workspace/imports.ts`). They 
 connection from where each stopped. A file that cannot be sent, because the browser cannot open it or the service cannot store it,
 stays behind with its reason, and the others are read. Files of one colour, height or time each go with a plan that says
 which of them are [one image](#which-files-are-one-field); it covers the files of one choice, so colours that are chosen one
-after the other stay images of their own. The service finds the images inside
+after the other stay images of their own. Files that an earlier import still lacks go on there when they are chosen again, and
+what was chosen with them is an import of its own: new names never change what was read from the names of images that are
+there. Only a file that is given to an import from its line in the list can complete one of its images
+(`lib/workspace/later-plan.ts`). The service finds the images inside
 ([imports](generic-regions.md#imports)), and each is shown as soon as it is read. The image on screen stays, a detection goes on
 beside it, and any other operation under way ends first. The line beside the input counts the files that are sent (from 200 MB on
 also their share), then those that are read (「画像を読み取り中：12 / 40」), with 「中止」: images that came stay, an import that gave
@@ -44,7 +47,8 @@ there says so (「別の解析へ取り込み中：3 / 12」).
 
 Each import has one state, which `imports.ts` alone changes, and what the service says of it wins over what the page believed.
 Another window shows what this one sends (「ほかの画面で取り込み中：3 / 12」) and offers nothing that would end it: windows of one
-browser tell each other by a Web Lock, and another computer is known by what arrives. A page that is opened again follows
+browser tell each other by a Web Lock, and another computer is known by what arrives. When two windows change the plan or the
+pictures that are used, the second is told by the `version` of the import, looks again, and adds its own change to the other one. A page that is opened again follows
 what the service still reads, asks for files that did not arrive whole, and looks for the nuclei of images that came while no page
 was open.
 
@@ -57,7 +61,9 @@ again (`components/workspace/imports/ImportReport.tsx`). A line belongs to files
 that comes later does not take it away, and no file is counted twice. It says why files gave no image and what helps, in the
 service's words where the service has looked at them, which pictures were set aside, with 「この画像も使う」 (or 「こちらを使う」 for one that
 takes the place of others which show the same), and which import stopped halfway, with 「続ける」. Files that are no images, and
-images that lack a stain which others of their import have, are named without being counted. When a choice gave no image at
+images that lack a stain which others of their import have, are named without being counted. 「取り込みから外す」 beside files that
+gave no image takes them out of the import, and the service deletes them; nothing is asked before, for the researcher's own files
+are not touched. Another copy that is chosen beside a broken file takes its place. When a choice gave no image at
 all, the column opens by itself, and in an empty workspace the start says it. 「この一覧を消す」 puts the list away, also for the next
 time, and forgets an import that gave no image with its files. What an earlier version could not read is listed there by
 name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A comparison that was saved with such rows still
@@ -141,7 +147,11 @@ Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cyt
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
 known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups of the folders (「群と実験回：フォルダー名 変える」 opens
 実験) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
-one field are shown side by side (「核が写っている画像を選ぶ」). Below the images stand the pixel size with its source and
+one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
+it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
+`対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
+what their names say of them and in how they were taken; all of these are shown (small pictures, 「ほか 7 枚も同じ」), and no other image takes
+it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and
 「変える」, and whether the files record the same acquisition settings. 「この輪郭で 18 視野を比べる」 adopts the outlines
 and opens the comparison. An answer that names one nuclear stain says so (「核染色：…（AI の案）」) and records it when it
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
@@ -156,10 +166,21 @@ the pictures to a band (from 841 px wide) and a width up to 840 px sets them one
 in a short window of a laptop's width. While files are sent and read, their count stands in place of the buttons, with 「中止」.
 When none of them gave an image, the reasons stand in place of the pictures.
 
-Once all images of a choice are there, their nuclei are detected as candidates in one run (requirement U03, 2026-12-21): right
-away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that
-shows nuclei. Images that come later take the stains of those with the same channels, and one run covers them together with the
-candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
+Once all images of a choice are there, their nuclei are detected as candidates in one run (requirement U03, 2026-12-21), on the
+colour that shows them. Which one that is, is decided for each image, by the first of these that says it:
+
+1. a name in its own file (DAPI, Hoechst, DRAQ),
+2. what holds for the images before it with the same channels: for a colour of the same wavelength, or one without a name in an
+   image that was taken alike (the same form of file and the same size of its pixels). A number alone (`c0`, `c1`) says nothing of
+   an image from another microscope,
+3. the pixels ([how often they are right](validation.md#which-colour-shows-the-nuclei)). All images of its kind are asked together, and answer
+   where at least a quarter of them tells something and five of six of these say the same. Where they do not agree, or a folder says another
+   colour than the others (two colours swapped on one day), each folder is asked, then each image,
+4. the researcher, who picks the image that shows nuclei, for the images that are still open. The other images do not wait for it.
+
+Images that come later get their stains in the same way, and nothing of the images before them changes. A name in a file is never
+replaced: `dapi` and `DAPI` are compared as one ([one rule](methods.md)). DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
+the new images together with the candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
 adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting
 and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain
 names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines
@@ -179,9 +200,9 @@ waiting, not detecting. The header counts the finished steps of each stage and n
 runs); a run of one stage is said in words: 「核を検出中 · 3/18 視野 · 5 秒」, 「核を再測定中 · 0/18 視野」. Fields are named
 here, in the list, in the panes and in 実験 by the part of the name that differs between them; the title keeps the whole
 name, as saved results and exports do. Nothing is estimated. While the run goes
-on (read every 0.5 s), the result of each step that finished is read once, the fields on screen first and four at a time,
-and its candidate outlines and values show at once (A2); a field's result is one request (`region-result`, A4), and
-neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
+on (read every 0.5 s, only the steps that changed since the last read), each finished field shows its count, and the
+candidate outlines and values of the fields on screen at once (A2, [what the screen reads](#what-the-screen-reads)); a
+field's result is one request (`region-result`, A4), and neither the end of the run nor the adoption reads it again. The run continues in the API, so a lost connection while following it is retried
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
@@ -196,9 +217,31 @@ The panel offers only analyses the API accepts: an association needs two differe
 measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose brightness was cut off at the
 highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
 group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
-where that value lies. With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
+where that value lies (with the number, where it is so for a part of the group: 「3 個（1%）と不明 150 個（50%）」). With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
+The chosen stain belongs to the analysis and not to the open image: chosen on an image or in 統計, it stays when another image is opened, and an
+image without it shows another stain and changes no choice. The stain choice of 統計 and グラフ lists the colours of all images together, as the service tells them apart (`GET /v1/workspaces/{id}/colours`,
+[one rule](methods.md)), and calls each as most of the images do. Images that have another stain there, or none, are left out of that figure and
+counted in one line (「1 枚は NPM1 なので、この図に入らない」, 「4 枚は、どの色がこの染色か分からないので、この図に入らない」).
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
+
+### What the screen reads
+
+An experiment can hold a thousand images (requirement I07), so the screen reads the images, outlines and values that are
+on it, and for all others their counts (2026-12-25, F6 of the [cloud migration plan](drafts/cloud-migration/units-images.md#f6-枚数色の数容量の上限を見直す)).
+Nothing about it shows, except that an image can appear a moment after its card.
+
+| What | Read |
+|---|---|
+| The fields, their design and their stains | Whole, when the workspace opens and after a change |
+| Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
+| The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
+| The image of a card in a list | A small one (`size=small`) of the nuclei, or, while they are not known, of the first stain that shows anything, when the card scrolls into view, four at a time |
+| A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |
+| A comparison | Its estimates, tests, counts and conditions (`GET /v1/jobs/{id}/result?observations=false`). The value of every nucleus is read when 図の元データ is opened, 1,000 rows at a time (`GET /v1/jobs/{id}/observations`) |
+| A figure of more than 10,000 marks | The saved SVG, whose small marks the screen shows as a picture (`figure-marks.ts`): as elements, the nuclei of a thousand fields are more than a browser holds. A click still opens the nucleus under it, and the files saved are the vector figures |
+
+The public demo replays recorded answers and keeps the requests it was recorded with (`recorded()` in `api-adapter.ts`).
 
 ### Which files are one field
 
@@ -229,6 +272,9 @@ that a file is called), folders or titles called `Channel 1` that may be chamber
   when it is one in the whole selection and not in one pair: it stands beside a known colour in every field that has it, and is
   set apart in the name like the dye. What is the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is
   no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image.
+- **Row C of a plate is no row of channels.** `C01-DAPI` to `C12-DAPI` are twelve fields, and with `C01-GFP` to `C12-GFP` still
+  twelve, of two colours each. Only Fiji puts a channel in front of a name (`C1-exp1`): without a zero, before the name of an
+  image, which is not that of one stain.
 - **A folder may be the sample too.** It is a colour when it changes with the colour that its files say
   (`20585-Hoechst/A01_s1_w1`), or when they say none. One that holds several colours or a merged picture is none
   (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. Neither is one that holds a folder for each image,
@@ -345,11 +391,13 @@ same; with all its names, that study tells the difference since the pictures of 
 
 Research pixels go directly from browser to API. No Next.js server action, image
 optimization, analytics, service worker, persistent Query cache, or localStorage is used
-(the public demo stores only its guide dismissal and never handles research data).
+(the public demo stores only its guide dismissal and never handles research data; the
+measured public pages store only the choice to leave a browser out of the count).
 Blob URLs are revoked when preview/result components change or unmount. Logout clears
 in-memory queries. All API fetches use `credentials: include` and `cache: no-store`;
 mutation requests add `X-Cytellect-Request: 1`. The server validates Origin.
-Save outputs before the 24-hour activity-based retention expires.
+Save outputs before the workspace expires, where it does: 24 hours after the last explicit action, unless
+[manual retention](security.md#explicit-manual-workspace-retention) is chosen. That section also covers the web service.
 
 ## Browser verification
 
@@ -418,6 +466,13 @@ review route `/workspace-review` (the workspace without its session gate) redire
   neither, never adopting; while outlines can be adopted it waits for them, as measuring other fields first would change
   what their run was made from. Groups and runs typed in 統計 without a design are compared the same way. The demo keeps
   the screen and the requests of its recording.
+- Production only, a result belongs to the images it was calculated from. Once an image is added or left out, a group, run or
+  pair changes, or an outline or a measurement does, the earlier result stays in view, marked
+  「変更する前の結果です」 (「変更する前の図です」 in グラフ), and that of the present images is calculated and
+  takes its place as soon as every image is measured. Nothing is asked, and no earlier result is deleted: it stays under
+  保存した図 and 保存した比較 and is drawn, copied and saved from its own record, with its own images and groups. The same
+  holds when an analysis is opened again. A tab that the researcher comes back to reads the workspace again when another tab
+  changed it.
 - Demo only: the AI composer also offers the recorded instructions (`snapshot/proposal-examples.json`)
   as examples. The header shows a デモ badge with the image source and limits (`snapshot/dataset.json`)
   and a ダウンロード link. Image, folder, drag-and-drop and CSV intake open a dialog that points to the
@@ -625,10 +680,13 @@ not advertise a download until a concrete release artifact is available.
 
 ## Web service build
 
-`build:cloud` exports the screens of the Web service only: the analysis screen, at `/` and `/workspace/`. The landing
-page, the demo, the planner, the download page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
+`build:cloud` exports the screens of the Web service only: the analyses at `/`, the analysis screen at `/workspace/`, and the
+sign-in and the account ([below](#entry-screens-of-the-web-service)). The landing page, the demo, the planner, the download
+page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
 on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
-update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
+update or connection notice, no demo and no download of the PC edition. A ZIP that a job has made is saved from the
+object storage: the screen asks for its address (`/v1/jobs/{jid}/files/{name}/link`) and opens it, and where a file cannot
+be saved it says why (the 14 days of an export are over, the storage does not answer now). A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
 
 The Web service has its own texts where those of the other builds speak of the PC, its administrator, an invitation
@@ -691,3 +749,54 @@ reasons in this table stop it before it touches anything.
 
 Screens of the Web service link to each other with a plain `<a>`, not `next/link`. A page that stays open while a new
 version is placed then loads the next screen whole, and needs files of its own version only for what it shows.
+
+### Entry screens of the Web service
+
+`components/workspace/entry/` holds what someone sees before an analysis is open:
+
+| Screen | Address | Shows |
+|---|---|---|
+| Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes ([sources](oss.md#website-components-and-media)) |
+| No laboratory | the same, with `#unknown=<address>` | That the account is not registered. Nobody is created and nobody is told |
+| Start | `/` while there is no analysis, and `/workspace/` | The whole page takes a folder or images and hands them to the analysis screen |
+| Analyses | `/` | A card for each, the newest first, with its figure or, before there is one, its first image. A figure more than twice as wide as high takes two columns. A card that could not be read stays blank and is read again |
+| Account | `/account/?next=<path>` | Address, laboratory, role, what goes to the AI, sign-out |
+
+The screens know one thing about how people sign in: `signInAddress(next)` in `lib/web-account.ts`, the address that the button
+opens. The service returns to `next`, if that is `/workspace/` or `/account/` with its query or `/login/?done`, and otherwise to `/`. Whoever does
+not get in returns to `/login/` with the reason behind a `#`, which reaches no server and no log and which the screen takes out
+of the address at once. The entry and the relay do the rest ([Web sign-in](proposal-deployment.md#web-sign-in)).
+
+A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it
+was opened for:
+
+- A sign-in or sign-out in one tab reaches the others, and a tab that comes into view asks who is signed in. When it is somebody
+  else, what the tab shows is dropped before the new person's screen opens. After 「戻る」, too, a page comes back empty first.
+- Each request names the tab's person and laboratory in `X-Cytellect-Account`. The entry answers 409 `account_changed` when the
+  session is another one's, and asks the API nothing.
+- What the browser kept of the work, such as the names of chosen images, is deleted at a sign-out and before somebody else's
+  screen opens. Whether previews go to the AI is each person's own choice and stays.
+
+When a session ends during the work, the screen stays as it is, with chosen images and unsaved outlines, below one line with the
+button 「ログイン」. The sign-in opens in a tab of its own and ends at `/login/?done`, which closes the tab, or says so where the
+browser does not allow it. Once the same person is in again, the line goes and the work continues.
+
+While images wait to be taken, the screen says how many it has (「受け取り」). An analysis whose run is still under way is open as
+soon as that is known: images are chosen and the run is stopped meanwhile. This holds for the other builds too. What did not come
+while the session was over is read after the sign-in.
+
+Images may be dropped on every screen but the sign-in and the account, also while it still waits for an answer or for the
+analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes them. Dropped on the analyses, they begin a new
+one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.
+
+To work on these screens with everything behind them:
+
+```sh
+pnpm --filter @cytellect/web build:cloud
+uv run python scripts/cloud_stack.py      # http://localhost:8970; a page on 8972 stands in for Google
+pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
+```
+
+`cloud_stack.py` joins the screens, the entry, the relay and the API, with two invented laboratories. It needs no account and no
+network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's `Secure`
+cookie without HTTPS.

@@ -199,6 +199,18 @@ const ORDINARY: Row[] = [
   ["such folders, a second picture of one marker, and what was made of another", ["{WT|KO}/<DAPI|GFAP|Iba1>.tif", "{WT|KO}/{GFAP-2|Iba1 zoom|mask|overview}.tif"], "DAPI · GFAP · Iba1"],
   ["such folders, with a picture called like the folder", ["mouse A/<DAPI|GFAP>.tif", "mouse B/<DAPI|GFAP>.tif", "mouse A/mouse A.tif", "mouse B/mouse B.tif"], "DAPI · GFAP"],
   ["such folders, and a figure elsewhere", ["{WT|KO}/<DAPI|PI|+merge>.tif", "figure/{WT|KO|cortex|liver}.tif"], "DAPI · PI"],
+  ["the nuclei beside the antibody", "対照{1|2}_<核|抗体>.tif", "核 · 抗体"],
+  ["the same in English", "{ctrl|drug}{1|2}_<nuc|ab>.tif", "nuc · ab"],
+  ["the same in one word more", "s{1|2}_<nuclei|antibody>.tif", "nuclei · antibody"],
+  ["the same said in full", "s{1|2}_<核染色|二次抗体>.tif", "核染色 · 二次抗体"],
+  ["the same in front", "<核|抗体>_{1|2}.tif", "核 · 抗体"],
+  ["the nuclei said in short", "{対照|処理}_{1|2}_<核染|抗体>.tif", "核染 · 抗体"],
+  ["what the antibody is against", "{対照|処理}_{1|2}_<核染色像|NPM1抗体>.tif", "核染色像 · NPM1抗体"],
+  ["the first antibody and the second", "{WT|KO}{1|2}_<Nucleus|1st Ab|2nd Ab>.tif", "Nucleus · 1st Ab · 2nd Ab"],
+  ["the same in Japanese", "p{1|2}_<核|1次抗体|2次抗体>.tif", "核 · 1次抗体 · 2次抗体"],
+  ["nuclei of two treatments", "nuclei_{ab|drug}.tif"],
+  ["antibodies that were tried", "{antibody|control}_{1|2}.tif"],
+  ["antibodies by themselves", "{抗体|二次抗体}_{1|2}.tif"],
   ["structures at positions", "cell_<nuclei|actin>-pos{1|2}.tif", "nuclei · actin"],
   ["a protein that is written like a position", "A0{1|2}_<DAPI|p53>.tif", "DAPI · p53"],
   ["Greek letters", "WT_{1|2}_<DAPI|γH2AX>.tif", "DAPI · γH2AX"],
@@ -526,6 +538,19 @@ describe("what a plan says", () => {
     expect(plan("GFP_2_KRAS.tif", "HE DAPI/GFP_3.tif", "A01_c2.tif", "GFP_1_DAPI.tif").flatMap(({files}) => files.map(({path, colour}) => [path, colour]))).toEqual([["GFP_1_DAPI.tif", "DAPI"]]);
     // Nothing is said of the image where the name says it of the sample, or says several colours.
     expect(plan("WT_1.tif", "RFP+_1.tif", "CD4-_1.tif", "NCL-KO_1.tif", "C1_1.tif", "HeLa GFP/1.tif", "WT_DAPI_GFP.tif", "WT_DAPI_merge.tif")).toEqual([]);
+  });
+  it("takes the twelve wells of row C for twelve fields, not for twelve colours, however they are written", () => {
+    const wells = Array.from({length: 12}, (_, at) => `C${String(at + 1).padStart(2, "0")}`), of = (paths: string[]) => planOf(paths).fields!.map(({name, files, sure}) => [name, files.map(({path, colour, stain}) => `${path} ${colour} ${stain ?? ""}`.trim()), sure]);
+    // One stain: each well is a field, and its file says the stain.
+    for (const gap of ["-", "_", " "]) expect(of(wells.map(well => `${well}${gap}dapi.tif`))).toEqual(wells.map(well => [undefined, [`${well}${gap}dapi.tif dapi DAPI`], undefined]));
+    for (const some of [["C01", "C02"], ["C03", "C07"], ["C1", "C2", "C3"]]) expect(of(some.map(well => `${well}-DAPI.tif`))).toHaveLength(some.length);
+    // Two: each well is a field of both, also where the colours are only counted.
+    expect(of(wells.flatMap(well => [`${well}-DAPI.tif`, `${well}-GFP.tif`]))).toEqual(wells.map(well => [well, [`${well}-DAPI.tif DAPI DAPI`, `${well}-GFP.tif GFP GFP`], undefined]));
+    expect(of(wells.flatMap(well => [`${well}_w1.tif`, `${well}_w2.tif`]))).toEqual(wells.map(well => [well, [`${well}_w1.tif w1`, `${well}_w2.tif w2`], false]));
+    for (const names of [wells, ["C1", "C2", "C3"], ["C10", "C11"]]) expect(of(names.flatMap(well => [`${well}-dapi.tif`, `${well}-edu.tif`])).map(([name, files]) => [name, (files as string[]).length])).toEqual(names.map(name => [name, 2]));
+    expect(of(["C1", "C2"].flatMap(slip => [`${slip}-dapi.tif`, `${slip}-gfp.tif`])).map(([name]) => name)).toEqual(["C1", "C2"]);
+    // Fiji splits an image into C1-, C2-: the name behind it is that of the image.
+    for (const name of ["exp1", "DAPI_GFP_1"]) expect(planOf([`C1-${name}.tif`, `C2-${name}.tif`]).fields!.map(field => [field.name, field.files.length])).toEqual([[name, 2]]);
   });
   it("says where the files of a field may be samples as well as colours", () => {
     const sure = (pattern: Names) => (plan(...paths(pattern)) as Array<{files: unknown[]; sure?: boolean}>).filter(({files}) => files.length > 1).map(field => field.sure ?? true);

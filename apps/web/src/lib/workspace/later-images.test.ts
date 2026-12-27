@@ -1,4 +1,8 @@
+import {ApiError} from "../api";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
+import {ConnectedChannelGate} from "@/components/workspace/review/ConnectedChannelGate";
 import type {createApiAdapter, ChannelAssignment, Recipe, SavedResult, SelectionEntry} from "./api-adapter";
 import {automaticSetup, type SetupField} from "./automatic-setup";
 import {nclCellposeDetector} from "./cellpose-settings";
@@ -27,7 +31,7 @@ function workspace(measured: boolean, target: "nuclei" | "nucleoli" = "nucleoli"
     saveChannelAssignments: vi.fn(async (_workspace: string, body: {assignments: ChannelAssignment[]; field_ids: string[]}) => {
       version++;groups = [...groups.map(group => ({...group, field_ids: group.field_ids.filter(id => !body.field_ids.includes(id))})).filter(group => group.field_ids.length), {id: `g${version}`, field_ids: body.field_ids, channel_ids: ["c4", "c5"], assignments: body.assignments}];}),
     editMask: vi.fn(async (_workspace: string, source: SavedResult) => {const own = result(`${source.revision}+edit`, "f1");recipes[own.revision] = nuclei;edited.push(own.revision);return own;}),
-    startWorkspaceRun: vi.fn(async (_workspace: string, body: {field_ids: string[]}) => runOf(...body.field_ids)), waitWorkspaceRun: vi.fn(async (_workspace: string, id: string) => runOf(...(id === "run-1" ? ["f1"] : id.slice(7).split("+")))), listWorkspaceRuns: vi.fn(async () => []), readResult: vi.fn(async (revision: string, field: string) => result(revision, field)), acceptWorkspaceRun: vi.fn(async () => {}),
+    startWorkspaceRun: vi.fn(async (_workspace: string, body: {field_ids: string[]}) => runOf(...body.field_ids)), waitWorkspaceRun: vi.fn(async (_workspace: string, id: string) => runOf(...(id === "run-1" ? ["f1"] : id.slice(7).split("+")))), currentRun: vi.fn(async () => undefined), readResult: vi.fn(async (revision: string, field: string) => result(revision, field)), acceptWorkspaceRun: vi.fn(async () => {}),
   };
   const own = (id: string, channel: string) => groups.find(group => group.field_ids.includes(id))?.assignments.find(value => value.channel_id === channel);
   const loadPreview = vi.fn(async (): Promise<ReviewData> => ({workspaceId: "w", title: "t", channels: [], fields: ids.map(id => ({id, label: id, width: 10, height: 10, channels: [["c4", "DAPI"], ["c5", names.get(id)!]].map(([channel, name]) => ({id: channel, label: own(id, channel)?.stain ?? name, stain: own(id, channel)?.stain ?? name, role: own(id, channel)?.role ?? null})),
@@ -49,6 +53,8 @@ function workspace(measured: boolean, target: "nuclei" | "nucleoli" = "nucleoli"
       groups = groups.map(group => ({...group, field_ids: group.field_ids.map(one => one === id ? next : one)}));
       await runtime.takeFields();
     },
+    /** The service found that the values of an image cannot be compared any more (replacement.py `comparable`). */
+    reset(note: string) {spec = {...spec, version: spec.version + 1, threshold_note: note, spec: {...spec.spec, selection: {channel_gate: {method: "batch_otsu"}}, threshold_reset: "values_not_comparable"} as never};},
     /** Something is adopted, or excluded, elsewhere. */
     record(id: string, change: Partial<SelectionEntry>) {records++;entries = entries.map(entry => entry.field_id === id ? {...entry, ...change} : entry);}};
 }
@@ -88,6 +94,20 @@ describe("an image that comes later", () => {
     await runtime.acceptRun("nucleoli");expect(adapter.acceptWorkspaceRun.mock.calls).toEqual([["w", "run-1"], ["w", "run-of-f2"]]);
   });
 });
+describe("a threshold that was put back to automatic", () => {
+  const note = "画像の読み方が変わって明るさを比べられないため、入力したしきい値を自動に戻しました。";
+  it("is read once the images are exchanged, and why it was stays with the settings that are saved next", async () => {
+    const {runtime, come, read, written, reset} = workspace(true);await runtime.load("w");await come("f2");
+    expect(runtime.specification().threshold_note).toBeUndefined();
+    reset(note);await read("f2", "f2-again");expect(runtime.specification().threshold_note).toBe(note);
+    written.length = 0;await runtime.saveExperiment({version: "1.0.0", layout: "single", groups: [{id: "g", label: "A"}], control_group_id: null, independence_confirmed: false} as never);
+    expect(written.map(({spec}) => spec)).toEqual([expect.objectContaining({threshold_reset: "values_not_comparable", selection: {channel_gate: {method: "batch_otsu"}}})]);
+  });
+  it("says so beside the threshold", () => {
+    const shown = (own?: string) => renderToStaticMarkup(createElement(ConnectedChannelGate, {adapter: {} as never, workspace: "w", fields: [], channels: [], onClassified: () => {}, note: own}));
+    expect(shown(note)).toContain(`<p role="status">${note}</p>`);expect(shown()).not.toContain(note);
+  });
+});
 describe("outlines that wait to be used", () => {
   it("stay when something is adopted of another image, and are out of date when it is of their own", async () => {
     const {runtime, come, record} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");await come("f2");
@@ -108,6 +128,28 @@ describe("outlines that wait to be used", () => {
     expect(runtime.adoption("nuclei")).toEqual({fields: ["f1", "f2-again"], state: "ready", blocking: []});
     await runtime.acceptRun("nuclei");expect(adapter.acceptWorkspaceRun.mock.calls).toEqual([["w", "run-of-f1+f2-again"]]);
   });
+  it("are used after what was changed elsewhere is read: once, by itself, and without a code on the screen", async () => {
+    const {runtime, adapter} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");
+    const reads = adapter.restore.mock.calls.length;
+    adapter.acceptWorkspaceRun.mockRejectedValueOnce(new ApiError("channel_assignments_changed", 409) as never);
+    await runtime.acceptRun("nucleoli");
+    expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(2);expect(adapter.restore.mock.calls.length).toBeGreaterThan(reads);expect(runtime.getSnapshot().error).toBe("");
+    await runtime.preview("f1", "nucleoli");adapter.acceptWorkspaceRun.mockReset();
+    adapter.acceptWorkspaceRun.mockRejectedValue(new ApiError("channel_assignments_changed", 409) as never);
+    await expect(runtime.acceptRun("nucleoli")).rejects.toThrow("もう一度操作してください");
+    expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(2);expect(runtime.getSnapshot().error).not.toContain("channel_assignments");
+  });
+  it("are not used when what is found now is not what the screen showed: that is shown first", async () => {
+    const {runtime, adapter} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");
+    adapter.acceptWorkspaceRun.mockRejectedValueOnce(new ApiError("channel_assignments_changed", 409) as never);
+    const run = await adapter.startWorkspaceRun("w", {field_ids: ["f1"]}), again = {...run, id: "run-again", steps: run.steps.map(step => ({...step, revision_id: `${step.revision_id}-again`}))};
+    adapter.startWorkspaceRun.mockResolvedValue(again);adapter.waitWorkspaceRun.mockResolvedValue(again);
+    adapter.readResult.mockImplementation(async (revision: string, field: string) => ({...result(revision, field), masks: {regions: [{id: 1, points: [[0, 0], [9, 0], [9, 9]]}], metadata: {mask_revision_id: "another"}}}) as never);
+    await expect(runtime.acceptRun("nucleoli")).rejects.toThrow("輪郭を確かめてから");
+    expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(1);expect(runtime.candidateResult("f1", "nucleoli")?.masks.metadata.mask_revision_id).toBe("another");
+    // What the researcher sees now is used at the next press.
+    await runtime.acceptRun("nucleoli");expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(2);
+  });
   it("go when the stains of their own image become others", async () => {
     const {runtime} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");
     await runtime.saveAssignments(stains("Hoechst"), "f1");
@@ -124,6 +166,30 @@ describe("stains that the researcher changes", () => {
     // Of the image itself, nothing that was made with the old stains is taken for current: also not the settings, once no image keeps them.
     await runtime.saveAssignments(stains("Hoechst"), "f1");
     expect(runtime.canUndo("f1", "nuclei")).toBe(false);
+  });
+  it("are saved for the images that an answer was given for, and for no other", async () => {
+    const {runtime, adapter, come} = workspace(true);await runtime.load("w");await come("f2", {name: "FBL"});await come("f3", {name: "FBL"});await come("f4", {name: "FBL"});adapter.saveChannelAssignments.mockClear();
+    await runtime.saveAssignments(stains("Hoechst"), ["f2", "f4"]);
+    expect(adapter.saveChannelAssignments.mock.calls.map(([, body]) => body.field_ids)).toEqual([["f2", "f4"]]);
+  });
+  it("can be those of one image alone", async () => {
+    const {runtime, adapter, come} = workspace(true);await runtime.load("w");await come("f2", {name: "FBL"});await come("f3", {name: "FBL"});adapter.saveChannelAssignments.mockClear();
+    expect([runtime.stainedAlike("f1"), runtime.stainedAlike("f2")]).toEqual([1, 2]);
+    await runtime.saveAssignments(stains("Hoechst"), "f2", true);
+    expect(adapter.saveChannelAssignments.mock.calls.map(([, body]) => body.field_ids)).toEqual([["f2"]]);
+    expect([runtime.stainedAlike("f2"), runtime.stainedAlike("f3")]).toEqual([1, 1]);
+  });
+  it("are shown beside a run that is picked up again after the page was opened", async () => {
+    const {runtime, adapter, read} = workspace(false, "nuclei"), run = await adapter.startWorkspaceRun("w", {field_ids: ["f1"]}), underWay = {...run, state: "running"};
+    let end!: () => void;
+    const ended = new Promise<void>(done => {end = done;});
+    Object.assign(adapter, {currentRun: async () => underWay, waitWorkspaceRun: async (_workspace: string, _id: string, tell: (run: unknown) => void) => {tell(underWay);await ended;return run;}});
+    const opened = runtime.load("w");
+    await vi.waitFor(() => expect(runtime.getSnapshot().operation).toContain("再開中"));
+    await read("f1", "f9");
+    expect(runtime.getSnapshot().data!.fields.map(({id}) => id)).toEqual(["f9"]);
+    expect(runtime.getSnapshot().operation).toContain("再開中");
+    end();await opened;
   });
   it("reset the settings of the detection when every image is stained otherwise", async () => {
     const {runtime} = workspace(true);await runtime.load("w");

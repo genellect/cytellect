@@ -5,6 +5,7 @@
 | Numerical unit tests | Precisely defined synthetic pixels/masks | Equations, area/intensity arithmetic, invalid states, weighting, correction and replay |
 | Image integration | Published real microscopy, source/axes/stains recorded | TIFF/engine/editor behavior on actual cells; detector comparison where annotation exists |
 | [Varied real images](varied-images.md) (Japanese) | 85 public images of different targets, instruments, files and picture qualities | Whether researchers' images get through at all, and what is lost or wrong on the way, failures included |
+| [Whole experiments](flow-yardsticks.md) (Japanese) | 20 experiments with the names, folders, groups and repeats researchers have, made from public images | Whether a figure is reached, with how many operations, and which errors a figure shows without saying so |
 | [Baseline of a release](#baseline-of-a-release) | Registered public images and what one release measured on them | A change to the code left outlines, measured values and statistics as they were |
 | Public interface | Redistribution-cleared real images with attribution | Browser display, selection, layout and accurate explanation of supported channels |
 | Private scientific validation | User-provided raw images outside repo/Cloud | Suitability for the actual experiment, manual/Fiji agreement and legacy reconciliation |
@@ -112,50 +113,158 @@ The images of `large` are downloaded from Zenodo once; the others are in the rep
 | Measured again from the saved nuclei | The five CI sets: no value differed. With NumPy's newer processor instructions turned off, 15 of 114,564 values change, by at most 2.5 × 10⁻¹⁵, and no outline |
 | Not recorded | An installed Windows edition; GPU detection (`cellpose`) |
 
+## Detection in tiles
+
+StarDist was run on the same detection copy (chosen by nuclear-size/1.2.0) once as a whole and once in tiles, on nuclear
+planes of public images ([list](../fixtures/public/variety/catalog.json)): cultures (Z02, A02, I05, I06), a section of a
+cleared mouse embryo (I17), and one field each of a CZI and a LIF file. 2026-12-25, real Fiji. "Same" is the same pixels.
+
+| Image, copy (px) | One run | Tiles of 512 px: found, same, lowest IoU | Tiles of 1,152 px: found, same, lowest IoU |
+|---|---|---|---|
+| I17, 1617 × 1667 | 1,670 | 1,670, 1,660, 0.993 | 1,670, 1,664, 0.995 |
+| Z02, 1539 × 1539 | 139 | 141, 130, 0.938 | 141, 134, 0.938 |
+| CZI, 1471 × 1834 | 258 | 258, 258, 1.000 | 258, 257, 0.982 |
+| LIF, 837 × 2048 | 1,814 | 1,814, 1,809, 0.938 | 1,814, 1,812, 0.978 |
+| I05, 1st plane, 1473 × 1746 | 332 | 332, 317, 0.919 | 332, 317, 0.919 |
+| I05, 3rd plane, 1440 × 1707 | 337 | 337, 336, 0.999 | 337, 336, 0.999 |
+| I05, 4th plane, 1157 × 1372 | 461 | — | 459, 419, 0.557 |
+| A02, 1307 × 1307 | 187 | 187, 183, 0.943 | one run is enough |
+| I06, 1st plane, 1323 × 1323 | 142 | 142, 142, 1.000 | one run is enough |
+
+- Tiles of 512 px (94 tiles, eight images): 4,879 nuclei in one run, 4,881 in tiles; 4,835 the same pixel for pixel, 4,858 with
+  an IoU of 0.99 or more, all but the two additional ones 0.9 or more.
+- Tiles of 1,152 px, as the product makes them: 5,011 and 5,011 nuclei on the seven images; 4,939 the same, 4,961 with
+  an IoU of 0.99 or more, 4,998 with 0.9 or more. Three nuclei of the 4th plane of I05 have no counterpart above 0.5.
+- The area of all nuclei together differs by at most 0.3 %. No nucleus was cut in two or counted twice.
+- Pictures beyond 4,096 px have no result of one run to compare with: one run cannot hold them.
+
+**A field of 10,000 × 10,000 px with four channels** went through the real worker and its supervisor, on a computer with four
+cores that many other programs used at the time (load 20 to 30): a window of a mouse section of S-BIAD1184, 8 bits,
+automatic background. 2026-12-25.
+
+- With the scale of nuclear-size/1.2.0 (a copy of 8,022 px, 49 tiles): 60,407 nuclei in 32.5 minutes, 30 of them for the
+  detection. At most 3.0 GB of memory, within the worker's limit of 4 GB: Fiji up to 2.5 GB during the detection, Python 3.0 GB
+  while 241,628 rows were measured and written, after Fiji had ended.
+- The measurement needs less memory since: 1.5 GB when the saved outlines were measured again, with the same values in every row.
+- Not run to its end: the default, nuclear-size/1.3.0. Its nuclei are about 14.5 px wide, so that the copy becomes 13,755 px and
+  144 tiles; 80 to 100 minutes are estimated on the same busy computer.
+- For the screen (one request each, on the same computer): the picture 7.7 s, then 0.0 s from its cache; the outlines 95 s; the
+  table 27 s, 145 MB. The outlines are made faster since: 0.6 instead of 5.4 s of processor time on a part of this field with
+  5,761 nuclei. The whole field was not timed again.
+
+**Images of 8 and 16 bits are measured and exported as before.** For nine registered fields (three of 8 bits, six of 16) the worker
+made 117 analyses from the saved nuclei, with the code before this change and with that of f3f88fa90: the four measurement
+protocols, an edit, four nucleolar detectors and the nucleoplasm of each, and the export and replay of all. All 2,205 files were
+the same byte for byte, previews and outlines included (of the ROI archives, which hold the time of writing, every entry). After
+the import had been joined, the same comparison of 47f07f8a6 with the import alone (282db7927) gave no difference, either.
+
+Nuclei were also detected again with Fiji in 45 fields of the [baseline](#baseline-of-a-release) (`bbbc013`, `bbbc039`,
+`nuclear-scale`, `actd`, `plk1`) under nuclear-size/1.3.0. Against a recording of 1.2.0 of the same day and machine, all 81 outline
+images and every measured value were the same, but for the areas of `bbbc039` in µm², which that recording does not have (their
+pixel size is read from the files since). Against the published baseline (1.1.0), 79 of 81 were; the other two are the fields
+that 1.2.0 had changed. Not recorded: `cisplatin`, `oxaliplatin`, `large`. This was
+before the rules of 1.2.0 took their final form (2026-12-26), and was not repeated after it; the comparison of 1.2.0 with 1.3.0 on
+[other images](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野) was.
+
+**Images of other kinds, from the choice of their files to the replay.** The files were chosen, sent and read by the import, one
+field was detected with real Fiji under nuclear-size/1.3.0, measured with the automatic background, measured again from its
+outlines, exported and replayed. 2026-12-25.
+
+| Image | Values measured | Regions |
+|---|---|---|
+| S-BIAD1495, 24 files with two colours and 5 planes along Z; the first field, 384 × 512 px | sums, `uint32`; outlines from the largest values, `uint16` | 21 |
+| R01, one RGB picture, 520 × 696 px | three colours, `uint8` | 88 |
+| B06, five files, one for each colour, 520 × 696 px | five colours, `uint16` | 74 |
+| Z10, three colours and 28 planes after deconvolution, 172 × 157 px | sums, `float32` | 3 |
+| I15, super-resolution (SIM), three colours, 256 × 256 px | `float32` | 43 |
+| X2, a mosaic exported as RGB, 4,742 × 4,749 px, detected in 25 tiles | one colour, `uint8` | 17,253 |
+
+No field failed, every integrated value was the sum of the measured plane inside the outline, the second measurement gave the same
+means, and every replay matched. This shows that such images go all the way. It does not show that the outlines are right: Z10
+and I15 have no nuclear stain, and that of X2 is not recorded. The import read the names of the five files of B06 with
+a plan, as the screen sends it.
+
+Small nuclei in enlarged copies: [size of the nuclei to detect](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野)
+(Japanese). Not checked with the model itself: Cellpose in tiles. The runner's own normalization was checked to use the levels
+of the whole field in every tile, and the joining of tiles with a stand-in for the model.
+
 ## Recorded external and independent checks
 
 - [BBBC039](public-validation.md): fixed published nuclear test subset; retain field-level errors and training-overlap limitations.
 - [Published NCL image](public-nucleolar-validation.md): real 16-bit image and explicit channel metadata discrepancy; no nucleolar ground-truth accuracy claim.
+- [Size of the nuclei to detect](public-nuclear-size-validation.md) (Japanese): nuclear-size/1.2.0 on images of sources it was not developed on (cultures at 10x to 63x, sections of more than 20 mouse tissues, embryos, large scans, nuclei that fill much of the field, fields without nuclei), with the split fixed before any result, results by kind and the failures that remain; nuclear-size/1.3.0 on those of these images whose nuclei had been too small for a copy that is never enlarged.
 - [Nucleolar shape and signal metrics](public-nucleolar-shape-validation.md) (Japanese): Schmidt et al. DS6b and DS1 with a tuning/evaluation split and rules fixed before reading values; resolution error, measurable rates and missingness per condition; no hand-drawn ground truth.
 - [BBBC013 GFP](public-gfp-validation.md): 817 ImageJ/Python object comparisons on published 8-bit exports; native FRM intensities remain unvalidated.
 - [Statistical audit](archive/scientific-audit-2026-10-02.md): closed-form t references, explicit CRV1 matrix calculation, selection/missingness/pairing checks.
 - [Figures](figures.md): physical/vector/font/source checks.
 - [Browser evidence](web.md), [Fiji installation evidence](fiji.md), and [release path](deployment.md).
 
+## Which colour shows the nuclei
+
+Where no name says it, an import asks the pixels ([`nuclear_colour.py`](../packages/analysis/src/cytellect_analysis/nuclear_colour.py)):
+nuclei are compact parts that lie apart, in no other colour as convex, or in no other as even. In doubt nothing is said, and
+the researcher picks the picture. The answer decides where the detector looks first. The outlines are seen before they are used.
+
+Tried on 2026-12-27 with public images. The rule was made on the first two rows and then not changed any more:
+
+| Images | Right | Wrong | Not told |
+|---|---|---|---|
+| 39 fields whose files name DAPI, Hoechst or DRAQ (files of the makers, varied images) | 13 | 0 | 26 |
+| 69 fields without such a name, judged by eye where a colour was given | 10 | 0 | 59 |
+| 19 fields of ActD and BBBC007 (only the rule on evenness was made on them) | 15 | 0 | 4 |
+| Not seen before: 60 fields of a plate with DAPI and Cy5 | 29 | **1** | 30 |
+| Not seen before: 19 fields in five and two colours, judged by eye where a colour was given | 3 | 0 | 16 |
+
+The wrong one is a field with three cells at its edge. The images of one choice with the same colours are therefore asked together,
+and most of those that say anything decide: so asked, the plate gives DAPI. Not told are mostly sections full of nuclei, single
+cells, and colours that both show nuclei.
+
 ## One place or several
 
 Names such as `WT_c1` and `WT_c2` can mean two stains of one field or two coverslips. The import asks the pixels
 ([`same_place.py`](../packages/analysis/src/cytellect_analysis/same_place.py), same-place/1.0.0): two stains of one place agree in their
-pattern when the pictures lie exactly on each other, and at no other shift.
+pattern when the pictures lie exactly on each other, and at no other shift. Pictures with one thing in the middle, such as single
+cells, always agree best there. So those of one name also have to agree 1.5 times as well as pictures that cannot show the same
+place: those of two names, and a picture with the other one turned round. A single pair of pictures needs a larger agreement (6.5)
+than the mean of several (5.0 for six pairs). An agreement below 4 is what chance gives: several places. Between the two the pixels do
+not tell; the files then stay separate images, and the reading says why.
 
-Tried on 2026-12-25 with the public images of 18 of the twenty experiments on which the flow of the workspace is measured (cultures,
-sections of several organs, a plate; F13 and F20 were left out because their files were not at hand as single planes), 499 fields with up
-to five colours. For
-every case 1 to 6 fields and 2 to 4 pictures of each were drawn at random, either the colours of one field or as many fields in one
-stain. The limit was chosen on the experiments with an odd number; the others were looked at once before it was fixed and once after.
+Tried on 2026-12-26 with public images: the whole fields of 18 of the twenty experiments on which the flow of the workspace is measured
+(cultures, sections of several organs, a plate; F13 and F20 were left out because their files were not at hand as single planes, and one
+stain of F06 because one picture stands for all of its fields), and pictures of 34 to 396 px around single nuclei of 15 of them. For every
+case 1, 2, 3 or 6 names with 2 to 4 pictures each were drawn at random: either the colours of one place, or as many places in one stain.
 
-| | One group of names | Two to six groups |
-|---|---|---|
-| Colours of one place, recognized | 60 of 63 | 80 of 80 |
-| Several places, recognized | 97 of 108 | 118 of 120 |
+| | Names | Taken for one place | Several places | The pixels do not tell |
+|---|---|---|---|---|
+| Colours of one field | one | **73 of 83** | 4 | 6 |
+| | two to six | **233 of 242** | 2 | 7 |
+| Several fields in one stain | one | **0 of 90** | 81 | 9 |
+| | two to six | **0 of 227** | 215 | 12 |
+| Colours of one cell | one | **18 of 78** | 29 | 31 |
+| | two to six | **63 of 230** | 54 | 113 |
+| Several cells in one stain | one | **0 of 80** | 37 | 43 |
+| | two to six | **0 of 224** | 126 | 98 |
 
-Sections whose tissue has the same outline in every picture are the hardest (F15). What is not recognized as one place becomes separate
-images, which the researcher sees.
+The limits were chosen on the experiments with an odd number. On the others alone, which were also looked at on the way, 31 of 38 and 102 of
+107 colours of one field are recognized, and none of 45 and 119 several fields is taken for one. Stains that have little to do with each
+other are the hardest (DAPI with Iba1 in F05, with GFAP or Iba1 in F16, with F-actin in F19). Most pictures of single cells are too small
+to tell. What is not recognized as one place becomes separate images, which the researcher sees and can put together.
 
-The numbers above are for single planes. Of a stack the import compares the plane in the middle, so that not all planes are read for
-it, and that has a price. Tried on the same day with the 19 stacks of two or more stains among the public files of the microscope
-makers and the [varied images](varied-images.md), each as a group of names of its own:
+With the files of the microscope makers and the [varied images](varied-images.md), one name each:
+
+- The fluorescence colours of 94 of 114 pictures are recognized as those of one place; 7 are called several places, for 13 the pixels do not
+  tell.
+- 23 pictures show one thing in the middle or nearly so: a nucleus, an egg, an embryo, a round section. The colours of 19 of 21 are recognized.
+  Two different things under one name are taken for one place in 4 of 251 pairs, and in none of 115 draws with three or six names.
+- Of a stack the import compares the plane in the middle, so that not all planes are read for it, and that has a price. Tried with the 16
+  stacks of two or more stains that have at least three planes:
 
 | | Middle plane | Largest value of all planes |
 |---|---|---|
-| Colours of one stack, recognized as one place | 16 of 19 | 16 of 19 |
-| One stain of a stack with another stain of another stack, kept apart | 63 of 66 | 65 of 66 |
+| Colours of one stack, recognized as one place | 11 of 16 | 13 of 16 |
+| One stain of a stack with another stain of another stack, kept apart | 55 of 56 | 56 of 56 |
 
-Only the middle plane takes two of these pairs for one place, both with the second stain of I11 (3D-SIM): the first stain of
-`Lan_Larval_Chitin_DMSO_control_01.lsm` (agreement 5.7, by the largest value 1.8) and that of G01 (`cells3d.tif`, 7.2 and 3.0). The
-limit is 5. Both ways take the first stain of the second picture of `Project007.lif` for one place with the second stain of
-`DAPI_mCherry_4Z_5Lambda-420-630-w10nm-s50nm.oir` (5.4 and 5.5). These are single pairs; with two groups of names or more, the mean of all
-decides.
+The pair that only the middle plane takes for one place is the first stain of G01 (`cells3d.tif`) with the second one of I11 (3D-SIM).
 
 ## Completion audit regression coverage
 

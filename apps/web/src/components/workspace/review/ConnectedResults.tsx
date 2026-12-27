@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {ApiError,download,errorCodeMessage,errorMessage,fetchBlob,post,request} from "@/lib/api";
 import {formatValue,type Job} from "@/lib/types";
@@ -11,34 +11,41 @@ import {commonWarnings} from "@/lib/common-statistics";
 import {descriptiveWarning} from "@/lib/descriptive-view";
 import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortStratum,type CompartmentLedgerEntry,type Metadata,type ComparisonSource,type GfpSelectionChoice} from "@/lib/workspace/comparison-adapter";
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
-import {comparisonPollDelay} from "@/lib/workspace/api-adapter";
+import {comparisonPollDelay,readJob,resultPath} from "@/lib/workspace/api-adapter";
+import {isPartial,measuredChannels} from "@/lib/workspace/result-regions";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity,withReading} from "@/lib/workspace/metric-catalog";
 import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,type PrimaryOutcome} from "@/lib/workspace/primary-outcome";
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
-import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,regionsAtLimit,resultAtLimit,atLimitLine,type Saturation,emptyMetadata,pageSize,restoredMetric,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
+import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,regionsAtLimit,resultAtLimit,atLimitLine,type Saturation,emptyMetadata,pageSize,restoredMetric,savedResultJobs,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
+import {ContactLink} from "./ContactLink";
+import {SESSION_ENDED} from "@/lib/cloud-messages";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AutomaticBackground} from "./AutomaticBackground";
 import {Elapsed} from "./Elapsed";
+import {NeededDetails} from "./NeededDetails";
 import {automaticBackgrounds,type BackgroundSource} from "./automatic-background";
 import {METRIC_HINTS} from "../../../lib/showcase/terms";
 import {DiscussionPanel} from "./DiscussionPanel";
 import {showcaseNotices,type RecordedStatistic,type ShowcaseDataset} from "@/lib/showcase";
-import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,withheldCodes,type ResultCondition,type SavedResultLike} from "./result-choice";
+import {automaticOperation,backgroundFingerprint,changedInputs,UNPLACED,changedSources,otherImages,distinctResults,excludedRegions,fieldAssignment,resultKind,resultSourceFields,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,testWithheld,withheldCodes,type ResultCondition,type SavedResultLike} from "./result-choice";
 import {declarations as statisticsDeclarations,remainingWork,requestedRuns,type RemainingWork} from "./statistics-readiness";
 import {RunChoice,runsName} from "./RunChoice";
-import {fieldsText,resultAcquisition,runDatesText,withheldText,type ResultAcquisition} from "@/lib/workspace/acquisition";
+import {fieldsText,otherStainsText,resultAcquisition,runDatesText,withheldText,type ResultAcquisition} from "@/lib/workspace/acquisition";
 import {AxisControls,axisPlotOptions,emptyAxis,type AxisState} from "./AxisControls";
 import {ConnectedCsvResults} from "./ConnectedCsvResults";
 import {EditableFigure,type FigurePart,type FigureSource} from "./EditableFigure";
+import {drawMarks} from "./figure-marks";
 import type {components} from "@/lib/generated";
-import {comparisonDefaults,fieldMetadata,isStratified,scopedIdentity,strataOf,stratumRequestFor,unassignedFieldCount,type ExperimentDesign,type RunPreparation} from "@/lib/workspace/experiment-design";
+import {comparisonDefaults,fieldMetadata,givenByDesign,isStratified,scopedIdentity,strataOf,stratumRequestFor,unassignedFieldCount,type ExperimentDesign,type RunPreparation} from "@/lib/workspace/experiment-design";
 import {missingImages as countMissingImages,type MissingImages} from "@/lib/workspace/intake-record";
 import {breakdown,formatNumber,isFractionMetric,metricText,summarize,tidy,type ComparisonEstimates,type ResultBasis,type CountRow,type FieldLedgerRow,type SavedComparison} from "@/lib/result-summary";
 import {channelGateInputSignature,channelGateName,channelGateRequest,channelGateThresholds,recordedChannelGate,type ChannelGateFilter,type ChannelGateResult} from "@/lib/workspace/channel-gate";
 
 export interface ConnectedResultItem {fieldId:string;label:string;result?:SavedResult;metadata?:Metadata;excluded?:boolean;
+  /** Its adopted measurement could not be read: nothing is known about it, which is no change. */
+  unread?:boolean;
   /** The field's pixel size, and the date its file records. */
   pixelSize?:{x:number;y:number}|null;acquiredOn?:string|null}
 export interface ConnectedResultsProps {
@@ -64,6 +71,10 @@ export interface ConnectedResultsProps {
   onOpening?:(metric:string,channel:string|null)=>void;
   /** False while the workspace shows the images: the results view is mounted but not on screen. */
   shown?:boolean;
+  /** The images are still being read: which of them the analysis holds is not known yet. */
+  loading?:boolean;
+  /** Counts the times the workspace was read again because another tab changed it: the saved results are read again too. */
+  reread?:number;
   /** Counts the researcher's own measurements (the 「測定」 action), not previews. */
   measured?:number;
   /** A next step's request to compare the groups (MV-09): the analysis is the group comparison, whatever the saved specification held. */
@@ -90,6 +101,8 @@ export interface ConnectedResultsProps {
   onStatistics?:()=>void;
   /** The recorded stain name of a channel (「5-EU」), for the name of a measure. */
   stainName?:(channelId:string)=>string;
+  /** The stains that a result can be asked for, and the channel that shows one in an image (null: not there). Without them one ID is one stain. */
+  stains?:string[];channelIn?:(fieldId:string,stain:string)=>string|null;
   /** What of the reading of images changes their brightness (「Z 14 枚の合計」), for the name of a measure of it: of these
    * images, or of all that are analysed. Null also for images that are not there any more. */
   reading?:(fieldIds?:readonly string[])=>string|null;
@@ -101,11 +114,11 @@ export interface ConnectedResultsProps {
    * passes none, so it shows no mark (implementation plan decision 26). */
   primary?:PrimaryOutcome|null;
 }
-interface SavedSource {field_id:string;region_set?:{region_set_id:string};metadata?:{condition?:string};channel_provenance?:BackgroundSource["channel_provenance"]}
+interface SavedSource {field_id:string;measured_channel_id?:string;region_set?:{region_set_id:string};metadata?:{condition?:string};channel_provenance?:BackgroundSource["channel_provenance"]}
 interface SavedChannel {channel_id:string;label?:string;stain?:string|null}
 interface SavedRegion {region_set_id?:string;label?:string}
 interface SavedSelection {metric?:string;channel_id?:string|null;source?:string;region_set_id?:string}
-interface ResultPayload {acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{saturation?:Saturation[];channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;images_missing?:boolean;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
+interface ResultPayload {other_stains?:Array<{stain:string|null;unnamed?:boolean;unpaired?:boolean;field_ids:string[]}>;acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{saturation?:Saturation[];channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;/** How many rows the figure is drawn from, when they are not in the result (`observations=false`). */observations?:number;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;images_missing?:boolean;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
 type MissingSummary=components["schemas"]["CompartmentMissingSummary"];
 /** A form the saved result supports (common-statistics figure 2.0.0), as the analysis package lists it (FQ-02). */
 interface FigureForm {id:string;kind:RenderPlot["kind"];observations?:Observations}
@@ -170,7 +183,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -223,34 +236,45 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const [history,setHistory]=useState<Saved[]>([]),[historyLoaded,setHistoryLoaded]=useState(false);
   // One entry per saved result, with its latest figure: a setting redrawn on its own is not another saved figure.
   const savedResults=history.filter((entry,index)=>history.findIndex(other=>other.job===entry.job)===index);
-  const receivedSpec=useRef(""),savedDraft=useRef(""),skipOwnSpec=useRef(false);
+  const receivedSpec=useRef(""),savedDraft=useRef("");
+  // What this panel saves itself: the specification it brings is known by being that one. A mark for 「the next one is mine」
+  // would take a later one (an undone answer) for its own when the screen draws both at once, on a slow computer.
+  const ownSpec=useRef<{saving:boolean;saved:unknown}>({saving:false,saved:null});
+  async function saveOwn(draft:Parameters<NonNullable<typeof onSaveDraft>>[0]){ownSpec.current={saving:true,saved:null};let saved:unknown=null;
+    try{saved=await onSaveDraft?.(draft);}finally{ownSpec.current={saving:false,saved};}}
   const [selectedSeries,setSelectedSeries]=useState("");
   const [pointSource,setPointSource]=useState<{job:string;source:FigureSource}|null>(null);
-  const [saved,setSaved]=useState<Saved|null>(null),[busy,setBusy]=useState(""),[error,setError]=useState("");
+  const [held,setSaved]=useState<Saved|null>(null),[busy,setBusy]=useState(""),[said,setError]=useState("");
+  // What stopped a calculation speaks of the images, groups and settings it was given (`of`): with others it is over.
+  const [stopped,setStopped]=useState<{of:string;text:string}|null>(null);
   // Images that never became a field, from the selection saved with this comparison (#284 W1): counted in the n
   // breakdown as technical missing data. The demo records no such request and shows none.
   const [missingRecord,setMissingRecord]=useState<{revision:string;selection:WorkspaceSelection|null}|null>(null);
-  const savedRevision=saved?.revision??null;
+  const savedRevision=held?.revision??null;
   useEffect(()=>{if(!savedRevision||demo)return;let live=true;
     adapter.comparisonSelection(savedRevision).then(selection=>{if(live)setMissingRecord({revision:savedRevision,selection});}).catch(()=>{});
     return()=>{live=false;};},[savedRevision,demo,adapter]);
   const shownMissingImages=useMemo(()=>savedRevision&&missingRecord?.revision===savedRevision?countMissingImages(missingRecord.selection,experiment):[],[savedRevision,missingRecord,experiment]);
-  const width=chosenWidth??pageSize(saved?saved.operation:operation).width,height=chosenHeight??pageSize(saved?saved.operation:operation).height;
+  const width=chosenWidth??pageSize(held?held.operation:operation).width,height=chosenHeight??pageSize(held?held.operation:operation).height;
   const [recordedGate,setRecordedGate]=useState<{identity:string;revision:string;filter:ChannelGateFilter;result:ChannelGateResult}|null>(null);
   const [rawExport,setRawExport]=useState<{revision:string;included:boolean}|null>(null);
-  const includeRaw=!!saved&&rawExport?.revision===saved.revision&&rawExport.included;
+  const includeRaw=!!held&&rawExport?.revision===held.revision&&rawExport.included;
   const lock=useRef(false),renderCache=useRef(new Map<string,{job:string;figure:ResultPayload["figure"]}>()),renderIds=useRef(new Map<string,string>());
   useEffect(()=>{if(!workspace)return;let live=true;void request<Job[]>(`/v1/workspaces/${workspace}/jobs`).then(async jobs=>{
-    // Newest first, one entry per result: a result redrawn many times does not push the others out.
-    const completed=jobs.filter(job=>job.state==="succeeded"&&(job.kind==="statistics"||job.kind==="figure-render")).sort((a,b)=>b.created-a.created).slice(0,200);
-    const load=async(job:Job):Promise<Saved|null>=>{try{const result=await request<ResultPayload>(`/v1/jobs/${job.id}/result`);if(result.source_kind!=="region-2d"||!result.figure)return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;}catch{return null;}};
+    // One entry per result: a result redrawn many times does not push the others out, and is read once.
+    const completed=savedResultJobs(jobs).slice(0,200);
+    const read=async(job:Job):Promise<Saved|null>=>{const result=await request<ResultPayload>(resultPath(job.id));if(!result.source_kind||!result.figure)throw new Error("result_unreadable");if(result.source_kind!=="region-2d")return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;};
+    // A drawing that cannot be read does not hide its result: whether a declaration came first is judged by its time.
+    const load=async(shown:Job[]):Promise<Saved|null>=>{for(const job of shown)try{return await read(job);}catch{/* the drawing before it, or the statistics */}return null;};
     const records:Saved[]=[];
     for(let start=0;start<completed.length&&records.length<40&&live;start+=20){
       for(const entry of await Promise.all(completed.slice(start,start+20).map(load)))if(entry&&records.length<40&&!records.some(value=>value.job===entry.job))records.push(entry);
     }
     if(live){setHistory(previous=>[...previous,...records.filter(value=>!previous.some(old=>old.figureJob===value.figureJob||old.job===value.job))]);setHistoryLoaded(true);}
-  }).catch(()=>{if(live)setHistoryLoaded(true);});return()=>{live=false;};},[workspace]);
-  const sources:ComparisonSource[]=items.flatMap(item=>item.result&&!item.excluded?[{field:item.fieldId,revision:item.result.revision,label:item.label,result:item.result,metadata:derived[item.fieldId]??metadata[item.fieldId]??item.metadata??emptyMetadata}]:[]);
+  }).catch(()=>{if(live)setHistoryLoaded(true);});return()=>{live=false;};},[workspace,reread]);
+  // What the design gave an image is saved with the statistics: taken out of its group in 実験, the image does not keep it.
+  const typed=(id:string)=>!demo&&experiment&&givenByDesign(metadata[id])?undefined:metadata[id];
+  const sources:ComparisonSource[]=items.flatMap(item=>item.result&&!item.excluded?[{field:item.fieldId,revision:item.result.revision,label:item.label,result:item.result,metadata:derived[item.fieldId]??typed(item.fieldId)??item.metadata??emptyMetadata}]:[]);
   const byField=new Map(items.map(item=>[item.fieldId,item]));
   // A typed run without its own sample or pair name has one: the run itself. The table keeps what was typed.
   const fields:Record<string,Metadata>=Object.fromEntries(sources.map(source=>[source.field,demo||source.field in derived?source.metadata
@@ -288,7 +312,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const declared=experiment?.layout==="pair"&&(!demo||experiment.control_group_id)?comparisonDefaults(experiment):null;
   // The declared pair reads treatment − control; other pairs keep the order the groups appear in.
   const pairs=conditions.flatMap((a,index)=>conditions.slice(index+1).map(b=>declared&&new Set([a,b,declared.control,declared.treatment]).size===2?declared.contrasts[0]:[a,b]));
-  const channels=[...new Set(sources.flatMap(source=>source.result.rows.map(row=>row.channel_id)))];
+  const channels=stains??[...new Set(sources.flatMap(source=>measuredChannels(source.result)))];
   // Only choices the calculation accepts are offered: an association needs two different region measurements.
   // The horizontal axis needs a stain for brightness.
   const xStain=channels.find(value=>value===xChannel)??channels[0]??null;
@@ -336,7 +360,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!initialSpec)return;const key=JSON.stringify(initialSpec);if(receivedSpec.current===key)return;receivedSpec.current=key;
     // The specification this panel saved itself is not applied again, but its statistics part is the one now received:
     // a later save of something else (the measure asked for, #317 B6) must not read as a changed analysis (DM-04).
-    if(skipOwnSpec.current){skipOwnSpec.current=false;receivedStatistics.current=JSON.stringify(initialSpec.statistics??null);return;}
+    if(ownSpec.current.saving||ownSpec.current.saved===initialSpec){receivedStatistics.current=JSON.stringify(initialSpec.statistics??null);return;}
     const stat=initialSpec.statistics,figure=initialSpec.figure;
     // A saved specification changes for many reasons (settings, measurement policy): only a changed statistics part
     // replaces the analysis, so a measurement or a background setting never brings back an earlier metric (DM-04).
@@ -381,6 +405,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // One the files or the dates keep from being tested is the whole answer (#337).
   const withheldTest=(entry:Saved)=>entry.result.spec?.design?.runs==="separate"&&testWithheld(entry.result);
   const described=(entry:Saved)=>testable&&entry.operation!=="distribution"&&!tested(entry)&&!withheldTest(entry);
+  // A result calculated here belongs to the images and groups it was calculated from. Once these are others it is an earlier
+  // one, as a result saved before: it keeps its own groups, is drawn and saved from its own record, and says so (below).
+  const controls=channelGate?.control_field_ids??[];
+  const nowOther=(fieldIds:string[])=>!demo&&!loading&&otherImages(fieldIds,items,controls);
+  const overtaken=!!held&&!held.historical&&!demo&&held.requestIdentity===requestIdentity&&(held.identity!==identity||nowOther((held.sources??[]).map(source=>source.field)));
+  const saved:Saved|null=overtaken?{...held,historical:true}:held;
+  const inputsKey=`${identity}\n${requestIdentity}`,error=said||(stopped?.of===inputsKey?stopped.text:"");
   const stale=!!saved&&!saved.historical&&(saved.identity!==identity||saved.requestIdentity!==requestIdentity||(design.inference===false&&tested(saved))||described(saved));
   const excludedCount=items.filter(item=>item.excluded).length;
   const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
@@ -395,8 +426,12 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // The run hierarchy is drawn as a publication figure; a run-value form keeps its own drawing.
   const layered=figureKind==="superplot"||figureKind==="unit-mean-bar";
   const canRender=!!saved&&!stale&&!disabled&&!busy;
-  const pointRows=saved&&pointSource?.job===saved.figureJob?(saved.result.plot_data||saved.result.y_source?.plot_data||[]).filter(row=>["condition","sample","experimental_unit"].every(key=>!(key in pointSource.source)||row[key]===pointSource.source[key as keyof FigureSource])):[];
-  function openPoint(source:FigureSource){if(!saved)return;if(source.field_id){if(!resultSources(saved.result).some(field=>field.field_id===source.field_id))return;onSource(source.field_id,source.region_id??source.nucleus_id,saved.revision,saved.target,savedChannel,savedStructure);}else if(source.experimental_unit){setPointSource({job:saved.figureJob,source});}}
+  const pointRows=saved&&pointSource?.job===saved.figureJob?(saved.result.plot_data||saved.result.y_source?.plot_data||[]).filter(row=>RUN_KEYS.every(key=>!(key in pointSource.source)||row[key]===pointSource.source[key])):[];
+  /** An image of the saved result, in the channel in which the result read its stain there. */
+  function openAt(field:string,region?:number){if(!saved)return;const read=resultSources(saved.result).find(source=>source.field_id===field);
+    // (An image that the result left out does not have the stain.)
+    onSource(field,region,saved.revision,saved.target,read?savedChannel&&(read.measured_channel_id??savedChannel):null,savedStructure);}
+  function openPoint(source:FigureSource){if(!saved)return;if(source.field_id){if(!resultSources(saved.result).some(field=>field.field_id===source.field_id))return;openAt(source.field_id,source.region_id??source.nucleus_id);}else if(source.experimental_unit){setPointSource({job:saved.figureJob,source});}}
   const series=saved?.historical?(saved.operation==="distribution"?(saved.sources||[]).map(source=>source.field):saved.result.spec?.conditions||[]):resultSeries(operation,sources.map(source=>source.field),conditions,contrasts);
   const plot=():RenderPlot=>({...checkedPlot(width,height,font,xLabel,yLabel,yMin,yMax),...axisPlotOptions(xAxis,{...yAxis,min:yMin,max:yMax,...(layered&&(saved?.historical?saved.operation:operation)==="comparison"?{scale:"linear" as const}:{})},(saved?.historical?saved.operation:operation)==="association"),...(pointSize?{point_size:pointSize}:{}),group_order:seriesOrder(order,series),style:{version:"1.0.0",series_colors:colors,show_legend:legend},
     // Distribution pages have their own layout; comparisons and associations draw the publication figure.
@@ -410,7 +445,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   async function persist(){if(unsupportedAxes)throw new Error("保存した相関案の横軸と縦軸には同じ測定領域を指定してください。解析案を作り直してください。");if(!onSaveDraft)return;const display={...plot(),kind:operation==="association"?"scatter" as const:operation==="comparison"&&figureKind==="distribution"&&!demo?comparisonKind():figureKind};
     const canonicalMetric=metric==="log2_nucleoplasm_over_nucleolus"?"ncl_log2_nucleoplasm_over_nucleoli":metric;
     const value={statistics:{method:{kind:operation==="distribution"?"descriptive":operation,test:operation==="comparison"?(rank?(paired?"wilcoxon":"mann-whitney-u"):(paired?"paired-t":"welch-t")):null,omnibus:operation==="comparison"&&!paired&&conditions.length>=3?(rank?"kruskal-wallis":"welch-anova"):null,association:operation==="association"?(rank?"spearman":"pearson"):null,x:operation==="association"?{metric:xMetric,channel:xChannel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null,y:operation==="association"?{metric:canonicalMetric,channel,region:regionSet==="nuclei"?"nucleus":regionSet==="cell"?"supplied":regionSet}:null},metric:canonicalMetric,channel_id:channel,design:paired?"paired":"independent",unit_definition:unit,pairing_basis:pairing,conditions,comparisons:contrasts,field_metadata:fields,x_metric:xMetric,x_channel_id:xChannel},figure:{metric:canonicalMetric,channel_id:channel,plot:display,...(compositionBy?{composition_by:compositionBy}:{})}};
-    const key=JSON.stringify(value);if(savedDraft.current===key)return;skipOwnSpec.current=true;try{await onSaveDraft(value);savedDraft.current=key;}catch(cause){skipOwnSpec.current=false;throw cause;}
+    const key=JSON.stringify(value);if(savedDraft.current===key)return;await saveOwn(value);savedDraft.current=key;
   }
 
   /** On a saved result opened again the settings are not saved (they are another calculation's), but a composition chosen
@@ -419,11 +454,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     const draft=initialSpec?.figure,saved=draft as SavedFigureDraft|null|undefined;
     if(demo||!onSaveDraft||compositionBy!=="researcher"||saved?.composition_by==="researcher"&&saved.plot?.presentation?.composition===composition)return;
     const shown=draft?.plot??{...plot(),kind:figureKind},presentation=(shown as {presentation?:Presentation|null}).presentation??plot().presentation;
-    skipOwnSpec.current=true;try{await onSaveDraft({figure:{...draft,plot:{...shown,presentation:{version:"1.0.0",...presentation,composition}},composition_by:"researcher"}});savedDraft.current="";}catch(cause){skipOwnSpec.current=false;throw cause;}
+    await saveOwn({figure:{...draft,plot:{...shown,presentation:{version:"1.0.0",...presentation,composition}},composition_by:"researcher"}});savedDraft.current="";
   }
   async function waitJob(id:string) {
     const started=Date.now();
-    for(;;){const jobs=await request<Job[]>(`/v1/workspaces/${workspace}/jobs`);const job=jobs.find(value=>value.id===id);
+    for(;;){const job=await readJob({request},workspace,id);
       if(!job)throw new Error("保存された処理が見つかりません。");if(job.state==="succeeded")return job;
       if(job.state==="failed"||job.state==="cancelled")throw new Error(job.error||"処理が中止されました。");
       await new Promise(resolve=>setTimeout(resolve,comparisonPollDelay(Date.now()-started)));}
@@ -466,7 +501,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     runPendingReclassify();
   },[reclassifyRequest,currentGate,channelGate,busy,disabled,sources.length,missing,ledgerReady,mode,metric]);
   async function calculate(automatic=false){
-    if(lock.current||!ready)return;lock.current=true;setBusy("解析中…");setError("");setUnrecorded("");const startedFor=choiceNow.current;
+    if(lock.current||!ready)return;lock.current=true;setBusy("解析中…");setError("");setStopped(null);setUnrecorded("");const startedFor=choiceNow.current,given=inputsKey;
     try{
       // The public demo calculates with the default figure (recorded for every result); a width the
       // visitor chose beforehand is drawn right after (below).
@@ -501,7 +536,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       // recorded requests keep their paths.
       const accepted=await post<{job_id:string}>(`/v1/revisions/${revision}/${operation==="distribution"?"descriptive":`common-statistics${demo?"":"?figure=screen"}`}`,spec);
       const calculatedJob=await waitJob(accepted.job_id);
-      const result=await request<ResultPayload>(`/v1/jobs/${accepted.job_id}/${operation==="distribution"?"result":"common-statistics"}`);
+      const result=await request<ResultPayload>(demo&&operation!=="distribution"?`/v1/jobs/${accepted.job_id}/common-statistics`:resultPath(accepted.job_id));
       if(result.revision_id!==revision)throw new Error("結果の解析版が一致しません。");
       const current=choiceNow.current===startedFor;
       if(current){setFigureKind(chosenKind);if(demo){restorePresentation((display as RenderPlot).presentation);}
@@ -509,17 +544,17 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       // A design, stratum or source changed while this ran: its result is not shown as current.
       if(requestedStratum&&scopedIdentity("",requestedStratum)!==scopedIdentity("",stratumRequestRef.current))throw new Error("層または実験デザインが計算中に変わりました。もう一度計算してください。");
       const created:Saved={job:accepted.job_id,revision,result,identity:resultIdentity(sources,fields,requestedStratum),requestIdentity,plot:{...display,kind:chosenKind},figureJob:accepted.job_id,figure:result.figure,operation,sources:sources.map(source=>({field:source.field,label:source.label})),target:["nuclei","nucleoli","nucleoplasm","cell"].includes(regionSet)?regionSet as ReviewTarget:target,created:Date.now()/1000,calculated:calculatedJob.calculated_at??null};
-      if(current)setSaved(created);setHistory(previous=>[created,...previous.filter(value=>value.job!==created.job)]);
+      if(current){openedLatest.current=created.job;setSaved(created);}setHistory(previous=>[created,...previous.filter(value=>value.job!==created.job)]);
     // In the demo, a choice the recording cannot answer (after an AI example changed the detection, say) is told as
     // the demo's limit on the condition's card, not as an error.
-    }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setError(fail(cause));}finally{lock.current=false;setBusy("");}
+    }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setStopped({of:given,text:fail(cause)});}finally{lock.current=false;setBusy("");}
   }
   /** The shown settings drawn from the saved result by a figure-render job, in every format (SVG, PDF, PNG). */
   async function drawFigure(source:Saved){
     if(!source.historical)await persist();else await persistComposition();const display={...plot(),kind:figureKind};const key=JSON.stringify([source.job,display]);let rendered=renderCache.current.get(key);
     if(!rendered){let requestId=renderIds.current.get(key);if(!requestId){requestId=crypto.randomUUID();renderIds.current.set(key,requestId);}
       const accepted=await post<{job_id:string}>(`/v1/jobs/${source.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id);
-      const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(`/v1/jobs/${accepted.job_id}/figure-render`);
+      const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(demo?`/v1/jobs/${accepted.job_id}/figure-render`:resultPath(accepted.job_id));
       if(output.source_job_id!==source.job)throw new Error("図の元データが一致しません。");rendered={job:accepted.job_id,figure:output.figure};renderCache.current.set(key,rendered);}
     baseline.current={job:rendered.job,signature:JSON.stringify(display)};failedSignature.current="";
     const updated={...source,plot:display,figureJob:rendered.job,figure:rendered.figure,created:Date.now()/1000};setSaved(updated);setHistory(previous=>[updated,...previous.filter(value=>value.figureJob!==updated.figureJob)]);
@@ -565,7 +600,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // The saved result opened on its own when the view opened; one the researcher picks is no longer it.
   const openedLatest=useRef("");
   function showRecorded(entry:Saved){openedLatest.current="";
-    restoreFigure(entry);
+    // One calculated here from other images or groups than the present ones is shown as what it is, an earlier result.
+    restoreFigure(!demo&&!entry.historical&&entry.identity!==identity?{...entry,historical:true}:entry);
     // The analysis settings follow the chosen result too, so its test is shown under its own method.
     const method=savedMethod(entry.operation,entry.result.spec);if(method.paired!==undefined)setPaired(method.paired);if(method.rank!==undefined)setRank(method.rank);
     // The side panel follows, so the shown result is the chosen metric's and not a "previous" one.
@@ -589,6 +625,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!signature||signature===baseline.current.signature||signature===failedSignature.current||busy||stale||disabled)return;
     const timer=setTimeout(()=>void render(),350);return()=>clearTimeout(timer);},[signature,saved?.figureJob,busy,stale,disabled]);// eslint-disable-line react-hooks/exhaustive-deps
   const openingTarget=useRef<ReviewTarget|null>(null),openingCommit=useRef(false);
+  // Counts the opening steps, so that the chosen condition is looked at again once the commit of each is over.
+  const [opened,setOpened]=useState(0),beginOpening=()=>{openingCommit.current=true;setOpened(value=>value+1);};
   const openLatestSaved=useEffectEvent((entry:Saved)=>{if(saved)return;restoreFigure(entry);openedLatest.current=entry.job;
     // A composition someone decided is the one the figure opens with, also when another was drawn last (an undone answer
     // draws nothing new): グラフ draws it. Drafts that name nobody open as they were drawn.
@@ -603,11 +641,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(!metric||!entry.target)return;const opening=metricStructure(metric,entry.target);
     // A deep link (step=statistics) shows the view before the saved results load: apply the region at once.
     if(shown&&(mode==="statistics"||mode==="figure"))(onOpeningTarget??onAnalysisTargetChange)?.(opening);else openingTarget.current=opening;});
-  useEffect(()=>{if(measured)openingTarget.current=null;if(!shown||(mode!=="statistics"&&mode!=="figure")||!openingTarget.current)return;(onOpeningTarget??onAnalysisTargetChange)?.(openingTarget.current);openingTarget.current=null;openingCommit.current=true;},[shown,mode,history]);// eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(measured)openingTarget.current=null;if(!shown||(mode!=="statistics"&&mode!=="figure")||!openingTarget.current)return;(onOpeningTarget??onAnalysisTargetChange)?.(openingTarget.current);openingTarget.current=null;beginOpening();},[shown,mode,history]);// eslint-disable-line react-hooks/exhaustive-deps
   // The researcher measured before the statistics view was first shown: their new measurement is what they compare
   // next, so the opening region is no longer applied (DM-04 applies to the first look only).
   useEffect(()=>{if(measured)openingTarget.current=null;},[measured]);
-  useEffect(()=>{if(openedSaved.current||!history[0])return;openedSaved.current=true;openingCommit.current=true;openLatestSaved(history[0]);},[history]);
+  useEffect(()=>{if(openedSaved.current||!history[0])return;openedSaved.current=true;beginOpening();openLatestSaved(history[0]);},[history]);
   // What the side panel chooses now, and the saved result that answers it (genellect/cytellect#257 D-1, owner decision
   // 2026-11-21): a newly chosen condition shows its own result at once, never the previous condition's.
   const gateNow=currentGate?.filter??channelGate;
@@ -629,15 +667,24 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // again instead of showing the earlier values as the current ones. A saved result the researcher picks stays shown.
   // Nor once a nucleus has been excluded in 画像 (the mask revision is kept), a field assigned again in 実験 or other
   // pairs of groups chosen, as far as the result recorded them (genellect/cytellect#257 NS-04, #291 review).
-  const currentInputs=currentSources.map((source,index)=>({...source,excluded:excludedRegions(sources[index].result.exclusions,source.field),assignment:fieldAssignment(fields[sources[index].field]),pixelSize:pixelSizeOf(source.field)}));
-  const outdatedOpening=!!saved?.historical&&openedLatest.current===saved.job&&(changedSources(resultSourceFields(saved.result),currentInputs)||changedInputs(saved.operation,saved.result,currentInputs,contrasts));
-  const pending=resultMode&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod,testWithheld(saved.result)))||(!!shownCondition&&conditionKey(shownCondition)!==choiceKey));
+  const currentInputs=currentSources.map((source,index)=>({...source,excluded:excludedRegions(sources[index].result.exclusions,source.field),assignment:fieldAssignment(fields[sources[index].field])||(!demo&&!loading&&experiment&&!(source.field in derived)?UNPLACED:""),pixelSize:pixelSizeOf(source.field)}));
+  // Nor once an image has been added to the analysis or left out of it: a p value belongs to the images it was calculated from.
+  const otherChoice=!!shownCondition&&conditionKey(shownCondition)!==choiceKey;
+  const inputsChanged=overtaken||!!saved?.historical&&(changedSources(resultSourceFields(saved.result),currentInputs)||changedInputs(saved.operation,saved.result,currentInputs,contrasts)
+    ||nowOther((resultSourceFields(saved.result)??[]).map(source=>source.field_id)));
+  const outdatedOpening=inputsChanged&&openedLatest.current===saved?.job;
+  // An earlier result stays in view and says that it is from before, until the one of the present images takes its place:
+  // that one is calculated by itself as soon as it can be. The recorded demo keeps the screen it was recorded with.
+  const before=resultMode&&!demo&&!loading&&inputsChanged&&!otherChoice&&!stale;
+  const pending=resultMode&&!before&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod,testWithheld(saved.result)))||otherChoice);
+  const unanswered=pending||before&&outdatedOpening;
   // Regions whose brightness was cut off are counted beside the choice (F9): those that the shown result analysed, as the service says;
-  // before there is one, those of the measured fields. With a filter of the nuclei it is not known here which they will be.
-  const analysedAtLimit=!pending&&saved?resultAtLimit(saved.result.selection?.saturation):[];
-  const limitLine=atLimitLine(analysedAtLimit.length?analysedAtLimit:gfp||channelGate?[]:regionsAtLimit(sources,fields,metric,channel),regionNames[regionSet]??"領域");
+  // before there is one, those of the measured fields, once all of them are read. With a filter of the nuclei it is not known here
+  // which they will be.
+  const analysedAtLimit=!pending&&saved?resultAtLimit(saved.result.selection?.saturation,saved.result.spec?.conditions):[];
+  const limitLine=atLimitLine(analysedAtLimit.length?analysedAtLimit:gfp||channelGate||sources.some(source=>isPartial(source.result))?[]:regionsAtLimit(sources,fields,metric,channel,channelIn),regionNames[regionSet]??"領域");
   // The comparison on screen, as an answer about the figure must name it (#347); none while another choice is pending.
-  const compared=!demo&&saved?.operation==="comparison"&&!stale&&!outdatedOpening&&!condition.filter&&!condition.stratum&&shownCondition&&conditionKey(shownCondition)===choiceKey?requestedMetric(metric,regionSet as ReviewTarget,channel):null;
+  const compared=!demo&&saved?.operation==="comparison"&&!stale&&!before&&!outdatedOpening&&!condition.filter&&!condition.stratum&&shownCondition&&conditionKey(shownCondition)===choiceKey?requestedMetric(metric,regionSet as ReviewTarget,channel):null;
   const comparedKey=JSON.stringify(compared),reportCompared=useEffectEvent((value:RequestedMetric|null)=>onCompared?.(value));
   useEffect(()=>{reportCompared(JSON.parse(comparedKey) as RequestedMetric|null);},[comparedKey]);
   const answers=(entry:Saved)=>entry.historical?sameMethod(entry.operation,entry.result.spec,chosenMethod,testWithheld(entry.result)):(entry.identity===identity&&entry.requestIdentity===requestIdentity&&!(design.inference===false&&tested(entry))&&!described(entry));
@@ -675,13 +722,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     appliedChoice.current=key;
     // The saved result opened here for the chosen condition is checked like the one opened with the view: a nucleus
     // deleted or excluded, or a field assigned again, afterwards describes the condition again (NS-04).
-    if(pending&&available.current){restoreFigure(available.current);openedLatest.current=available.current.job;}
-  },[choiceKey,available.current?.job,shown,busy,mode]);// eslint-disable-line react-hooks/exhaustive-deps
+    if(unanswered&&available.current){restoreFigure(available.current);openedLatest.current=available.current.job;}
+  },[choiceKey,available.current?.job,shown,busy,mode,opened]);// eslint-disable-line react-hooks/exhaustive-deps
   // A chosen condition without a saved result is calculated at once (owner decisions D-5, 2026-11-21 and 11): in the demo
   // from its recording, elsewhere once 画像 and 実験 hold what it needs. A comparison is tested when the declared design
   // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
   const autoDescribed=useRef("");
-  const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&ready&&pending&&!available.current&&!!choiceKey&&recordedChoice(condition)
+  const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&ready&&unanswered&&!available.current&&!!choiceKey&&recordedChoice(condition)
     &&(demo||operation==="distribution"||operation==="comparison"&&contrasts.length>0);
   // Once per choice and per set of measurements and settings: measuring again describes the choice again. The request
   // identity leaves the declarations out, so whether the design determines the test is part of the key: a choice
@@ -707,7 +754,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // Corrected values stand beside the background they were measured from. The recorded demo keeps its recorded screen.
   const usedBackground=saved&&!demo&&mode==="statistics"?automaticBackgrounds(saved.result):null;
   const backgroundNote=usedBackground&&<AutomaticBackground value={usedBackground} stain={stainName(usedBackground.channel)} fieldLabels={fieldLabels}
-    onField={field=>onSource(field,undefined,saved!.revision,saved!.target,savedChannel,savedStructure)}
+    onField={field=>openAt(field)}
     onRaw={onMetricChange&&metric===usedBackground.metric&&channel===usedBackground.channel?()=>onMetricChange(usedBackground.raw,usedBackground.channel,true):undefined}/>;
 
   // The names of the image view (#326 U09), where the whole one is cut off; the control's title keeps it.
@@ -733,13 +780,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   function chooseRuns(value:RunPreparation){setError("");if(!experiment){setTypedRuns(value);return;}void onRunPreparation?.(value).catch(cause=>setError(fail(cause)));}
   /** What the result's files record: why no test was made, and what stands beside the values. */
   const acquisitionText=(entry:Saved)=>{const parts=[entry.result.acquisition,entry.result.x_source?.acquisition,entry.result.y_source?.acquisition];
-    const read=parts.map(value=>resultAcquisition(value,ids=>fieldsText(ids,id=>fields[id]?.condition)));
-    return {alerts:[...new Set(read.flatMap(value=>value.alerts))],note:read.map(value=>value.note).find(Boolean)??""};};
+    const read=parts.map(value=>resultAcquisition(value,ids=>fieldsText(ids,id=>(demo?undefined:resultSources(entry.result).find(field=>field.field_id===id)?.metadata?.condition)??fields[id]?.condition)));
+    return {alerts:[...new Set([...read.flatMap(value=>value.alerts),...otherStainsText(entry.result.other_stains)])],note:read.map(value=>value.note).find(Boolean)??""};};
   const untestedReason=(entry:Saved)=>entry.result.spec?.test!=="none"||!entry.result.spec.design?.runs?null
     :entry.result.spec.design.runs==="separate"||testWithheld(entry.result)?"withheld" as const:entry.result.spec.design.runs as "shared"|"unknown"|"not_stated";
   // Where no answer about the runs could give a p value, the reason stands in place of the choice.
   const noTest=demo||exploratory||!conditions.length?"":!enoughRuns?`実験回が ${runCount} 回のため、p 値なし`
-    :saved&&!pending&&testWithheld(saved.result)?withheldText(withheldCodes(saved.result)):"";
+    :saved&&!pending&&!before&&testWithheld(saved.result)?withheldText(withheldCodes(saved.result)):"";
   // Said where it is seen: beside the results while the AI has the settings' column (#347).
   const notices=<>{stale&&!pending&&<p role="status">測定結果または解析条件が変わりました。再計算してください。</p>}{error&&<ErrorText text={error}/>}</>;
   // What stopped a figure is said above the figure, where the researcher looks, and stays
@@ -750,7 +797,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     {/* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
         from its button): the save would only be refused, and the settings are saved with the calculation anyway. The
         switch to the AI leaves them too: it hides this column (#347). */}
-    <div className={styles.settings} onBlur={event=>{const next=event.relatedTarget as HTMLElement|null;if(event.currentTarget.contains(next)&&!next?.closest("[data-side-switch]")||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!saved?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
+    <div className={styles.settings} onBlur={event=>{const next=event.relatedTarget as HTMLElement|null;if(event.currentTarget.contains(next)&&!next?.closest("[data-side-switch]")||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!held?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
       {sideSwitch}
       <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount?` · 除外 ${excludedCount}`:""}</span></header>
       {stratifiedDesign&&<div className={styles.stratumPick}>
@@ -779,7 +826,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {operation!=="distribution"&&<>
           <div className={styles.row}>{demo&&operation==="comparison"&&(unconfirmed||exploratory)?<div className={styles.methodNone}><label>方法<select value="none" disabled><option value="none">記述統計</option></select></label><details><summary>検定の条件</summary><p>{exploratory?"検定には、陰性対照に基づくしきい値が必要です。":"検定には、実験回の独立性の確認が必要です。"}</p></details></div>
             :(demo||testable)&&<label>方法<select value={rank?"rank":"parametric"} onChange={event=>setRank(event.target.value==="rank")}><option value="parametric">{operation==="association"?"Pearson":"t 検定 / Welch ANOVA"}</option><option value="rank">{operation==="association"?"Spearman":"順位に基づく検定"}</option></select></label>}{operation==="comparison"&&<label>対応<select value={paired?"paired":"independent"} disabled={demo} onChange={event=>setPaired(event.target.value==="paired")}><option value="independent">対応なし</option><option value="paired">対応あり</option></select></label>}</div>
-          {operation==="association"&&<div className={styles.row}><label>横軸<select value={xMetric} onChange={event=>setXMetric(event.target.value)}>{xAxes.map(value=><option key={value} value={value}>{metricLabels[value]}</option>)}</select></label><label>横軸チャンネル<select value={xChannel||""} onChange={event=>setXChannel(event.target.value||null)}><option value="">選択</option>{channels.map(value=><option key={value}>{value}</option>)}</select></label></div>}
+          {operation==="association"&&<div className={styles.row}><label>横軸<select value={xMetric} onChange={event=>setXMetric(event.target.value)}>{xAxes.map(value=><option key={value} value={value}>{metricLabels[value]}</option>)}</select></label><label>横軸チャンネル<select value={xChannel||""} onChange={event=>setXChannel(event.target.value||null)}><option value="">選択</option>{channels.map(value=><option key={value} value={value}>{stainName(value)}</option>)}</select></label></div>}
 
           {declared?<p className={styles.designLine}><span>実験回 {experiment?.runs?.length??0}</span><span>{paired?"対応あり":"対応なし"}</span>{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験 ↗</button>}</p>:<>
           <label>実験単位（任意）<input value={unit} maxLength={200} placeholder="例：別の日に調製した培養" onChange={event=>setUnit(event.target.value)}/></label>
@@ -792,11 +839,11 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
               :`p 値：あり（n = ${runCount} 回）`}/>}
           {!demo&&exploratory&&<p className={styles.figureHint}>検定には、陰性対照に基づくしきい値が必要です。</p>}
         </>}
-        {compartment&&currentLedger?.error&&<p role="alert">{currentLedger.error}</p>}
+        {compartment&&currentLedger?.error&&currentLedger.error!==SESSION_ENDED&&<p role="alert">{currentLedger.error}<ContactLink text={currentLedger.error}/></p>}
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
         {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
-        {!demo&&!pending&&!(remaining&&!busy)&&<button className={saved&&!stale?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>}
+        {!demo&&!pending&&!(remaining&&!busy)&&<button className={saved&&!stale&&!before?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>}
       </>:pending?null:<>
         <nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
         {part==="figure"&&<>
@@ -817,7 +864,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         </>}
         {part==="x"&&<fieldset className={styles.plain}><label>横軸ラベル<input value={xLabel} maxLength={120} onChange={event=>setXLabel(event.target.value)}/></label><AxisControls axis="x" value={xAxis} onChange={setXAxis} numeric={(saved?.operation||operation)==="association"}/></fieldset>}
         {part==="y"&&<fieldset className={styles.plain}><label>縦軸ラベル<input value={yLabel} maxLength={120} onChange={event=>setYLabel(event.target.value)}/></label><AxisControls axis="y" value={{...yAxis,min:yMin,max:yMax}} onChange={value=>{setYAxis(value);setYMin(value.min);setYMax(value.max);}} scale={!(layered&&saved?.operation==="comparison")}/></fieldset>}
-        {part==="series"&&<><fieldset className={styles.plain}><label>系列<select value={selectedSeries||series[0]||""} onChange={event=>setSelectedSeries(event.target.value)}>{(order.length?seriesOrder(order,series):series).map(key=><option key={key} value={key}>{sources.find(source=>source.field===key)?.label||key}</option>)}</select></label><label>色<input type="color" value={colors[selectedSeries||series[0]]||"#0072b2"} onChange={event=>setColors(previous=>({...previous,[selectedSeries||series[0]]:event.target.value}))}/></label><label>点の大きさ<input type="number" min={1} max={400} value={pointSize??""} placeholder="自動" onChange={event=>setPointSize(event.target.value?Number(event.target.value):null)}/></label><div className={styles.row}>{[-1,1].map(direction=><button key={direction} onClick={()=>{const current=order.length?seriesOrder(order,series):[...series];const index=current.indexOf(selectedSeries||series[0]);if(index+direction<0||index+direction>=current.length)return;[current[index],current[index+direction]]=[current[index+direction],current[index]];setOrder(current);}}>{direction<0?"前へ":"後へ"}</button>)}</div></fieldset>{operation==="distribution"&&<button onClick={()=>onSource(selectedSeries||series[0],undefined,saved?.revision,saved?.target,savedChannel,savedStructure)}>元の視野を表示</button>}</>}
+        {part==="series"&&<><fieldset className={styles.plain}><label>系列<select value={selectedSeries||series[0]||""} onChange={event=>setSelectedSeries(event.target.value)}>{(order.length?seriesOrder(order,series):series).map(key=><option key={key} value={key}>{sources.find(source=>source.field===key)?.label||key}</option>)}</select></label><label>色<input type="color" value={colors[selectedSeries||series[0]]||"#0072b2"} onChange={event=>setColors(previous=>({...previous,[selectedSeries||series[0]]:event.target.value}))}/></label><label>点の大きさ<input type="number" min={1} max={400} value={pointSize??""} placeholder="自動" onChange={event=>setPointSize(event.target.value?Number(event.target.value):null)}/></label><div className={styles.row}>{[-1,1].map(direction=><button key={direction} onClick={()=>{const current=order.length?seriesOrder(order,series):[...series];const index=current.indexOf(selectedSeries||series[0]);if(index+direction<0||index+direction>=current.length)return;[current[index],current[index+direction]]=[current[index+direction],current[index]];setOrder(current);}}>{direction<0?"前へ":"後へ"}</button>)}</div></fieldset>{operation==="distribution"&&<button onClick={()=>(saved?openAt:onSource)(selectedSeries||series[0])}>元の視野を表示</button>}</>}
         {busy&&<p role="status" className={styles.figureHint}>{busy}{!demo&&<> · <Elapsed/></>}</p>}
         {!saved&&<p>図の編集には、統計での計算結果が必要です。</p>}
       </>}
@@ -826,15 +873,17 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {!noticesAbove&&notices}
-      {saved&&!pending&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,svgFiles[0]))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale||disabled} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,svgFiles[0]))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
+      {/* Always there, so that what it says is read out when it appears; the clock beside it is not. */}
+      {!demo&&<div className={styles.earlier} data-shown={before||undefined}><p role="status">{before?mode==="figure"?"変更する前の図です":"変更する前の結果です":""}</p>{before&&busy&&<span>{busy} · <Elapsed/></span>}</div>}
       {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
-      {mode==="statistics"&&operation!=="distribution"&&(<details className={styles.metadata} open={!demo&&!experiment&&!comparable||!saved&&!experiment}><summary>実験情報</summary>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></details>)}
-      {pending?<>
+      {mode==="statistics"&&operation!=="distribution"&&(<NeededDetails className={styles.metadata} summary="実験情報" arrived={saved?.job} needed={!demo&&!experiment&&!comparable||!saved&&!experiment}>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></NeededDetails>)}
+      {loading&&!demo&&saved?.historical?<p className={styles.current} role="status">読み込み中…</p>:pending?<>
         {recorded.length>0&&savedChips}
         {/* A condition without a result keeps the result's card and figure frame in place: its name and 計算 (plan 4.1). */}
         <div className={styles.resultGrid} data-columns={busy||demo?2:1}>
@@ -869,36 +918,38 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
             {mode==="statistics"&&saved.result.compartment_missing&&!saved.result.estimates&&!(saved.operation==="distribution"&&experiment)&&<><MissingLead summary={saved.result.compartment_missing}/><MissingNucleoli summary={saved.result.compartment_missing}/></>}
           </div>
           <div>{svgFiles.map(file=><VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
-            {fieldCheck&&<details className={styles.fieldCheck}><summary>視野ごとの分布</summary><VectorFigure key={`${saved.figureJob}:fields`} alt="視野ごとの測定値と中央値" path={`/v1/jobs/${saved.figureJob}/files/fields.svg`}/></details>}</div>
+            {fieldCheck&&<Folded className={styles.fieldCheck} summary="視野ごとの分布">{()=><VectorFigure key={`${saved.figureJob}:fields`} alt="視野ごとの測定値と中央値" path={`/v1/jobs/${saved.figureJob}/files/fields.svg`}/>}</Folded>}</div>
         </div>:svgFiles.map((file,index)=>mode==="figure"?<div key={`${saved.figureJob}:${file}`} className={styles.figureFrame} style={saved.figure.style?.width_mm?{maxWidth:`${Math.round(saved.figure.style.width_mm*8)}px`}:undefined}>
           {/* Several pages are shown one below another, often more than one at a time: each has its own copy button. */}
           {svgFiles.length>1&&<div className={styles.pageHead}><span>{index+1} / {svgFiles.length} ページ</span><button type="button" aria-label={`PNG をコピー：${index+1} ページ`} disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,file))} onClick={()=>void copyPng(file)}>PNG をコピー</button>
             {pageNote?.job===saved.figureJob&&pageNote.page===file&&<span role={pageNote.failed?"alert":"status"}>{pageNote.text}</span>}</div>}
           <EditableFigure path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`} onSelect={setPart} onSource={openPoint}/></div>:<VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
         {mode==="figure"&&saved.figure.source_files.includes("figure-legend.md")&&<FigureLegend key={saved.job} path={`/v1/jobs/${saved.figureJob}/files/figure-legend.md`} gaps={saved.figure.legend_gaps||[]} terms={initialSpec?.figure_presentation?.legend_terms??null}/>}
-        {pointSource?.job===saved.figureJob&&pointRows.length>0&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><SavedTable rows={pointRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/></section>}
+        {pointSource?.job===saved.figureJob&&(pointRows.length>0||!!saved.result.observations)&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><Observations job={saved.job} source={pointSource.source} rows={pointRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>openAt(field,region)}/></section>}
         {!svgFiles.length&&<p>この設定では図を表示できません。測定表と出力条件を確認してください。</p>}
         {mode==="statistics"&&tableRows&&(saved.result.estimates
-          ?<Folded summary="検定の詳細">{()=><SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
-          :<SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
+          ?<Folded summary="検定の詳細">{()=><SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>openAt(field,region)}/>}</Folded>
+          :<SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>openAt(field,region)}/>)}
         {mode==="statistics"&&saved.result.omnibus&&<p>全体検定 {String(saved.result.omnibus.method)} · p = {formatValue(saved.result.omnibus.p_value)}</p>}
         {/* With a result summary (it states n and its breakdown) the full count table is one click away;
             without one (associations, several groups, descriptions) it stays open, so n is always in view (S-03, S-07). */}
         {mode==="statistics"&&Array.isArray(saved.result.counts)&&(saved.result.estimates
-          ?<Folded summary="数の内訳（観測・視野・実験回）">{()=><SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
-          :<SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
+          ?<Folded summary="数の内訳（観測・視野・実験回）">{()=><SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>openAt(field,region)}/>}</Folded>
+          :<SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>openAt(field,region)}/>)}
         {!!saved.result.warnings?.length&&<details><summary>解析上の注意</summary><ul>{saved.result.warnings.map(value=><li key={value}>{comparisonWarnings[value]||commonWarnings[value]||descriptiveWarning(value)}</li>)}</ul></details>}
-        {!!saved.result.plot_data?.length&&<Folded summary="図の元データ">{()=><SavedTable rows={saved.result.plot_data!} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>}
-        <details><summary>元の視野{saved.historical?"（保存時の解析版）":""}</summary>{(saved.sources||[]).map(source=><button key={source.field} onClick={()=>onSource(source.field,undefined,saved.revision,saved.target,savedChannel,savedStructure)}>{items.find(item=>item.fieldId===source.field)?.label||source.label}</button>)}</details>
+        {(!!saved.result.plot_data?.length||saved.operation!=="association"&&!!saved.result.observations)&&<Folded summary="図の元データ">{()=><Observations job={saved.job} rows={saved.result.plot_data??[]} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>openAt(field,region)}/>}</Folded>}
+        <details><summary>元の視野{saved.historical?"（保存時の解析版）":""}</summary>{(saved.sources||[]).map(source=><button key={source.field} onClick={()=>openAt(source.field)}>{items.find(item=>item.fieldId===source.field)?.label||source.label}</button>)}</details>
       </>:<p className={styles.empty}>計算した結果とグラフをここに表示します。</p>}
     </div>
   </section>;
 }
 
+/** A saved drawing as the screen shows it: with the marks of very many nuclei as one picture. */
+async function forScreen(file:Blob):Promise<Blob>{const drawn=drawMarks(await file.text());return drawn?new Blob([drawn.svg],{type:"image/svg+xml"}):file;}
 /** A figure at the proportions of its printed size: a 50 mm panel is not stretched to a page width (FU-05). */
 /** A size in millimetres as its field shows it, to 0.1 mm (7 in is 177.8, not 177.79999999999998); the size itself is kept. */
 const shownMm=(value:number)=>Math.round(value*10)/10;
-function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path);return url?<img className={styles.figure} style={widthMm?{maxWidth:`min(100%,${Math.round(widthMm*6)}px)`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
+function VectorFigure({path,widthMm,alt="保存された解析結果のグラフ"}:{path:string;widthMm?:number;alt?:string}){const url=usePrivateImage(path,forScreen);return url?<img className={styles.figure} style={widthMm?{maxWidth:`min(100%,${Math.round(widthMm*6)}px)`}:undefined} src={url} alt={alt}/>:<p role="status">図を読み込み中…</p>;}
 /** The paper's figure legend, drafted from the saved result (FL-03). Bracketed gaps are facts the workspace does not
  * record (FL-05); the researcher fills them here before copying. The draft is Markdown (a bold title); the box and
  * the copy hold plain text, as a manuscript takes it. */
@@ -964,6 +1015,24 @@ function SavedTable({rows,fieldLabels,onSource,fraction=false}:{rows:Record<stri
   return <><div className={styles.tableScroll} tabIndex={0}><table><thead><tr>{keys.map(head)}</tr></thead>{body(keys)}</table></div>
     {records.length>0&&<Folded summary="記録の詳細" className={styles.recordDetails}>{()=><div className={styles.tableScroll} tabIndex={0}><table><thead><tr>{[...fieldColumn,...records].map(head)}</tr></thead>{body([...fieldColumn,...records])}</table></div>}</Folded>}</>;
 }
+
+/** The rows a figure is drawn from, of the whole result or of one run (`source`). A comparison of many fields holds a
+ * hundred thousand of them: they are read when they are opened, a part at a time. The recorded demo has them (`rows`). */
+function Observations({job,source,rows,...table}:{job:string;source?:FigureSource;rows:Record<string,unknown>[]}&Omit<Parameters<typeof SavedTable>[0],"rows">){
+  const recorded=rows.length>0,query=RUN_KEYS.flatMap(key=>source?.[key]===undefined?[]:[`&${key}=${encodeURIComponent(source[key]!)}`]).join("");
+  const path=recorded?"":`/v1/jobs/${job}/observations?limit=${ROWS_AT_ONCE}${query}`;
+  const [read,setRead]=useState<{path:string;total:number;rows:Record<string,unknown>[];error:string}>({path:"",total:0,rows:[],error:""});
+  const more=useCallback((held:Record<string,unknown>[],live:()=>boolean=()=>true)=>request<{total:number;rows:Record<string,unknown>[]}>(`${path}&offset=${held.length}`)
+    .then(value=>{if(live())setRead({path,total:value.total,rows:[...held,...value.rows],error:""});},cause=>{if(live())setRead({path,total:0,rows:held,error:fail(cause)});}),[path]);
+  useEffect(()=>{if(!path)return;let live=true;void more([],()=>live);return()=>{live=false;};},[path,more]);
+  if(recorded)return <SavedTable rows={rows} {...table}/>;
+  if(read.path!==path)return <p role="status">読み込み中…</p>;
+  if(read.error&&!read.rows.length)return <ErrorText text={read.error}/>;
+  return <><SavedTable rows={read.rows} {...table}/>{read.rows.length<read.total&&<p>{read.total.toLocaleString("ja-JP")} 行のうち {read.rows.length.toLocaleString("ja-JP")} 行 <button type="button" onClick={()=>void more(read.rows)}>続きを表示</button></p>}</>;
+}
+const ROWS_AT_ONCE=1000;
+/** What a run's mark in a figure names of its observations. */
+const RUN_KEYS=["condition","sample","experimental_unit"] as const;
 
 /** A folded section draws its content once opened: a saved table can hold every observation, and thousands of
  * hidden rows would slow the page for everyone who never opens it (N-03). */

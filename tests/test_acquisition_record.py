@@ -1,6 +1,7 @@
 """Acquisition records read from files instead of asked for (genellect/cytellect#337)."""
 import copy
 
+import numpy as np
 import pytest
 from cytellect_analysis.acquisition_record import (
     AcquisitionRecord,
@@ -14,6 +15,7 @@ from cytellect_analysis.common_statistics_contracts import RegionAssociationRequ
 from cytellect_analysis.common_statistics_figures import common_statistics_methods, render_common_statistics
 from cytellect_analysis.recalibration import recalibrated_report
 from cytellect_analysis.regions import Calibration2D
+from cytellect_analysis.untested import untested_reason
 from defusedxml import ElementTree
 from pydantic import ValidationError
 from test_common_statistics import association_request, request_v2
@@ -152,6 +154,32 @@ def test_a_different_exposure_withholds_the_p_value_of_the_intensity_only():
         analyze_region_comparison(report, config, recorded(metric="area_px"))
     # A stored result is described again alike (an export recomputes it from its own request).
     assert analyze_region_comparison(report, config, intensity["spec"]) == intensity
+
+
+def test_images_with_different_types_of_numbers_are_described_and_not_tested():
+    report, config = with_records(1000.0)
+    provenance = report["field_tables"]["B1"]["channel_provenance"][0]
+    provenance.update(dtype="float32", storage_maximum=float(np.finfo(np.float32).max))
+    result = analyze_region_comparison(report, config, recorded())
+    assert result["acquisition"]["test_withheld"] == ["acquisition_value_types_differ"] and result["comparisons"] == []
+    assert [row["mean"] for row in result["means"]] == [pytest.approx(7 / 3), pytest.approx(19 / 3)]
+    assert untested_reason(result) == "the images hold different types of numbers, whose scales can differ"
+
+
+def test_fractions_that_may_lie_on_other_scales_are_said_and_tested():
+    """In 2.x as in 3.0.0: an image that ends at 1 beside one whose background lies above 1. It can be right, so nothing is withheld."""
+    report, config = with_records(1000.0)
+    for table in report["field_tables"].values():
+        table["channel_provenance"][0].update(dtype="float64" if table is report["field_tables"]["B1"] else "float32")
+    channel = report["field_tables"]["A1"]["channel_provenance"][0]["channel"]["channel_id"]
+    before = analyze_region_comparison(report, config, recorded())
+    assert before["acquisition"]["test_withheld"] == [] and "scales_may_differ" not in before["acquisition"]
+    for fid, (background, largest) in {"A1": (20.0, 300.0), "B1": (0.01, 1.0)}.items():
+        config["field_snapshot"][fid]["image_info"]["value_ranges"] = {channel: {"smallest": 0.0, "background": background, "largest": largest}}
+    result = analyze_region_comparison(report, config, recorded())
+    assert result["comparisons"] == before["comparisons"] != [] and result["warnings"] == before["warnings"]
+    said = "hold only values from 0 to 1, while the background of others lies above 1"
+    assert common_statistics_methods(result).count(said) == 1 and said not in common_statistics_methods(before)
 
 
 @pytest.mark.parametrize("exposures, warning", [(None, "acquisition_records_absent"),

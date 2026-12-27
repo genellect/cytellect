@@ -38,6 +38,8 @@ public class CytellectImages {
     /** A file that is open. The folder is the one in which the files that it names have to lie. */
     static final class Opened {
         String path, folder;
+        /** The class of the reader that the contents ask for, where the name of the file does not. */
+        String kind;
         /** Whether a Nikon file has loops, and whether the file is read without the others that it names. */
         boolean looped, alone;
         /** Whether no plane is believed without a second look, and whether the file is shorter than it says itself. */
@@ -112,6 +114,7 @@ public class CytellectImages {
         Opened opened = new Opened();
         opened.path = request.get("open").getAsString();
         opened.folder = request.get("folder").getAsString();
+        opened.kind = request.has("kind") ? "loci.formats.in." + request.get("kind").getAsString() : null;
         opened.looped = !request.has("looped") || request.get("looped").getAsBoolean();
         opened.cut = request.has("cut");
         opened.doubted = opened.cut || request.has("doubted");
@@ -143,6 +146,7 @@ public class CytellectImages {
     /** A reader that has opened the file. */
     static Look look(Opened opened, OMEXMLMetadata record) throws Exception {
         ClassList<IFormatReader> known = new ClassList<>(IFormatReader.class);
+        if (opened.kind != null) known.addClass(Class.forName(opened.kind).asSubclass(IFormatReader.class)); // it is asked first
         known.append(ImageReader.getDefaultReaderClasses());
         // One makes pictures up from the name of a file, one from a table of numbers, and one reads whatever files a text names.
         known.removeClass(loci.formats.in.FakeReader.class);
@@ -153,6 +157,11 @@ public class CytellectImages {
             for (Class<? extends IFormatReader> one : List.of(loci.formats.in.NDPIReader.class, loci.formats.in.BDVReader.class,
                     loci.formats.in.CellH5Reader.class, loci.formats.in.TecanReader.class, loci.formats.in.TissueFAXSReader.class)) known.removeClass(one);
         ImageReader formats = new ImageReader(known);
+        if (opened.kind != null) {
+            java.lang.reflect.Field byName = FormatReader.class.getDeclaredField("suffixNecessary");
+            byName.setAccessible(true);
+            byName.set(formats.getReaders()[0], false);
+        }
         if (!opened.looped) withoutLoops(formats);
         // Of a recording that was stopped early it would share out the planes that are there among fewer heights.
         ((loci.formats.in.DeltavisionReader)formats.getReader(loci.formats.in.DeltavisionReader.class)).setTruncatedFileFlag(true);

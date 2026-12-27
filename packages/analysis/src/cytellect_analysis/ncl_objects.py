@@ -1,10 +1,11 @@
 """Protocol 3.0.0: local-contrast, compact NCL objects in adopted nuclei.
 
-Detection uses unchanged input code units and original-coordinate pixels.
+Detection uses unchanged input code units and original-coordinate pixels, of images of any type: the settings
+marked ``Brightness`` are values of the image, and no copy of it is made.
 The unbounded core is also used by the private trial reproduction; the product
 entry point always supplies adopted nuclei. No image-size or LUT normalization.
 """
-from typing import Literal
+from typing import Annotated, Literal
 
 import numpy as np
 from pydantic import Field, FiniteFloat, model_validator
@@ -12,8 +13,13 @@ from scipy import ndimage as ndi
 from skimage.measure import regionprops
 from skimage.morphology import closing, disk, opening, remove_small_holes
 
-from .masks import validate_label_array
+from .masks import region_boxes, validate_label_array
+from .pixel_values import Brightness, extremes, is_plane
 from .regions import RegionModel
+from .steps import step_done
+
+Level = Annotated[FiniteFloat, Brightness.LEVEL]
+Difference = Annotated[FiniteFloat, Brightness.DIFFERENCE]
 
 
 class NclObjectDetector(RegionModel):
@@ -22,20 +28,20 @@ class NclObjectDetector(RegionModel):
     smoothing_sigma_px: FiniteFloat = Field(default=0.9, ge=0, le=10)
     background_radius_px: int = Field(default=10, ge=1, le=200)
     coarse_sigma_px: FiniteFloat = Field(default=1.5, gt=0, le=20)
-    core_contrast: FiniteFloat = Field(default=36, ge=0, le=65535)
-    core_coarse_contrast: FiniteFloat = Field(default=27, ge=0, le=65535)
+    core_contrast: Difference = Field(default=36, ge=0, le=65535)
+    core_coarse_contrast: Difference = Field(default=27, ge=0, le=65535)
     minimum_core_area_px: int = Field(default=6, ge=1, le=100000)
     local_crop_radius_px: int = Field(default=24, ge=2, le=200)
     background_inner_radius_px: int = Field(default=12, ge=1, le=200)
     background_outer_radius_px: int = Field(default=22, ge=2, le=200)
-    background_signal_floor: FiniteFloat = Field(default=15, ge=0, le=65535)
+    background_signal_floor: Level = Field(default=15, ge=0, le=65535)
     minimum_background_pixels: int = Field(default=40, ge=1, le=160000)
     peak_radius_px: int = Field(default=2, ge=1, le=20)
-    minimum_peak_difference: FiniteFloat = Field(default=30, ge=0, le=65535)
+    minimum_peak_difference: Difference = Field(default=30, ge=0, le=65535)
     minimum_peak_ratio: FiniteFloat = Field(default=1.6, ge=1, le=100)
     boundary_fraction: FiniteFloat = Field(default=0.5, gt=0, lt=1)
     minimum_area_px: int = Field(default=28, ge=1, le=100000)
-    maximum_area_px: int | None = Field(default=800, ge=1, le=16777216)
+    maximum_area_px: int | None = Field(default=800, ge=1)
     minimum_solidity: FiniteFloat = Field(default=0.8, ge=0, le=1)
     minimum_circularity: FiniteFloat = Field(default=0.5, ge=0, le=1)
     hole_fill_max_px: int = Field(default=64, ge=0, le=100000)
@@ -53,7 +59,7 @@ class NclObjectDetector(RegionModel):
 def detect_ncl_objects(signal, parameters: NclObjectDetector, *, nuclei=None, valid=None):
     """Shared trial core. Without nuclei it is not a product analysis recipe."""
     p = NclObjectDetector.model_validate(parameters)
-    if signal.ndim != 2 or signal.dtype not in (np.uint8, np.uint16):
+    if not is_plane(signal):
         raise ValueError("compartment_source_shape_or_dtype_invalid")
     valid = np.ones(signal.shape, bool) if valid is None else np.asarray(valid, dtype=bool)
     if valid.shape != signal.shape:
@@ -64,23 +70,32 @@ def detect_ncl_objects(signal, parameters: NclObjectDetector, *, nuclei=None, va
             raise ValueError("compartment_source_shape_or_dtype_invalid")
     # Do not zero nuclear exterior: it would create an artificial nuclear rim.
     raw = signal.astype(float)
+    beyond = False
+    if signal.dtype not in (np.uint8, np.uint16):
+        lowest, highest = extremes(signal) or (0.0, 0.0)
+        raw[~np.isfinite(raw)] = lowest
+        # The settings are values of the image. In one whose whole range is smaller than the difference that is asked for, as with
+        # the usual setting in an image of fractions, finding nothing says nothing.
+        beyond = highest - lowest < min(p.core_contrast, p.core_coarse_contrast)
     raw[~valid] = 0
     smooth = ndi.gaussian_filter(raw, p.smoothing_sigma_px)
     contrast = np.maximum(smooth - opening(smooth, disk(p.background_radius_px)), 0)
     coarse = ndi.gaussian_filter(contrast, p.coarse_sigma_px)
-    scopes = [0] if nuclei is None else [int(v) for v in np.unique(nuclei) if v]
+    # Each nucleus is looked at inside its bounding box: the same pixels in the same order, without the whole field for each.
+    scopes = {0: (slice(0, signal.shape[0]), slice(0, signal.shape[1]))} if nuclei is None else region_boxes(nuclei)
     accepted, diagnostics, states = [], {}, {}
     structure = np.ones((3, 3), bool)
-    for parent in scopes:
-        inside = valid if nuclei is None else valid & (nuclei == parent)
-        core = (contrast >= p.core_contrast) & (coarse >= p.core_coarse_contrast) & inside
+    for parent, box in scopes.items():
+        step_done()
+        inside = valid[box] if nuclei is None else valid[box] & (nuclei[box] == parent)
+        core = (contrast[box] >= p.core_contrast) & (coarse[box] >= p.core_coarse_contrast) & inside
         core = ndi.binary_opening(core, structure=disk(1))
         cores, _ = ndi.label(core, structure)
         candidates, rejected, seeds = [], [], 0
         for obj in regionprops(cores):
             if obj.area < p.minimum_core_area_px:
                 continue
-            coords = obj.coords
+            coords = obj.coords + (box[0].start, box[1].start)
             sy, sx = coords[np.argmax(coarse[tuple(coords.T)])]
             seeds += 1
             radius = p.local_crop_radius_px
@@ -88,7 +103,9 @@ def detect_ncl_objects(signal, parameters: NclObjectDetector, *, nuclei=None, va
             x0, x1 = max(0, sx-radius), min(signal.shape[1], sx+radius+1)
             yy, xx = np.mgrid[y0:y1, x0:x1]
             dist = np.sqrt((yy-sy)**2 + (xx-sx)**2)
-            patch, scope = smooth[y0:y1, x0:x1], inside[y0:y1, x0:x1]
+            patch, scope = smooth[y0:y1, x0:x1], valid[y0:y1, x0:x1]
+            if nuclei is not None:
+                scope = scope & (nuclei[y0:y1, x0:x1] == parent)
             annulus = (dist >= p.background_inner_radius_px) & (dist <= p.background_outer_radius_px) & (patch > p.background_signal_floor) & scope
             if annulus.sum() < p.minimum_background_pixels:
                 rejected.append("insufficient_local_background")
@@ -139,7 +156,9 @@ def detect_ncl_objects(signal, parameters: NclObjectDetector, *, nuclei=None, va
                 continue
             kept.append(candidate)
         accepted.extend(kept)
-        states[parent] = "candidate" if kept else "indeterminate" if "insufficient_local_background" in rejected or "overlapping_ambiguous_objects" in rejected else "no_candidate"
+        if beyond:
+            rejected.append("difference_beyond_the_range_of_the_image")
+        states[parent] = "candidate" if kept else "indeterminate" if beyond or "insufficient_local_background" in rejected or "overlapping_ambiguous_objects" in rejected else "no_candidate"
         diagnostics[parent] = {"seeds": seeds, "candidates": len(kept), "rejections": rejected}
     out = np.zeros(signal.shape, np.uint32)
     parents, objects = {}, {}

@@ -38,6 +38,11 @@ export class Kept<T> {
     if (value === undefined || this.#answers.get(key)?.value === value) this.#answers.delete(key);
   }
 
+  /** Drops the answers that `these` picks out, for someone who does not know their keys. */
+  forgetThese(these: (value: T) => boolean) {
+    for (const [key, { value }] of this.#answers) if (these(value)) this.#answers.delete(key);
+  }
+
   #ask(key: string, ask: () => Promise<Answer<T>>, ctx: Context): Asked<T> {
     const asked: Asked<T> = {
       until: Date.now() + WAIT_MS,

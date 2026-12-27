@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {channelGateInputSignature,channelGateName,channelGateRequest,recordedChannelGate,type ChannelGateFilter,type ChannelGateResult} from "./channel-gate";
+import {channelGateInputSignature,channelGateName,channelGateRequest,decisionAgain,recordedChannelGate,type ChannelGateFilter,type ChannelGateResult} from "./channel-gate";
 import {comparisonSelection} from "./comparison-adapter";
 
 const filter:ChannelGateFilter={version:"1.0.0",gate_protocol:"channel-gate/1.0.0",channel_id:"marker",method:"manual",values:"corrected",threshold:10,keep:"negative",percentile:99,control_field_ids:[]};
@@ -7,6 +7,10 @@ const fields=[{fieldId:"f",revisionId:"nuclei-1",label:"Field"}];
 const result:ChannelGateResult={protocol:"channel-gate/1.0.0",filter,channel:{channel_id:"marker",label:"Marker",stain:"NPM1"},dates:{all:{threshold:10}},nuclei:[],field_counts:{},record:{decision_sha256:"a".repeat(64)}};
 
 describe("channel gate transport",()=>{
+  it("takes the decision of a filter that has none, and otherwise says whether it still holds", () => {
+    const made = {record: {decision_sha256: "a".repeat(64)}} as never;
+    expect([undefined, null, "a".repeat(64), "b".repeat(64)].map(reference_sha256 => decisionAgain({reference_sha256}, made))).toEqual(["new", "new", "same", "other"]);
+  });
   it("sends the actual channel and saved nuclear revision without GFP aliases",()=>{
     const request=channelGateRequest(filter,fields);
     expect(request).toEqual({filter,fields:[{field_id:"f",revision_id:"nuclei-1"}]});

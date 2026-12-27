@@ -8,9 +8,10 @@ import {createImportService, Refused, type StoredFile} from "./import-service.fi
 import {createImports, type ImportPlan, type ImportsState} from "./imports";
 
 const text = (file: StoredFile) => new TextDecoder().decode(file.content);
-/** What a file of these tests holds is said by its first word: "image …", "stack …", "text …", "label …". */
-function find(files: StoredFile[]) {
+/** What a file of these tests holds is said by its first word: "image …", "stack …", "text …", "label …", "held". */
+function find(files: StoredFile[], held: boolean) {
   const [kind] = text(files[0]).split(" ");
+  if (kind === "held" && held) return {without: {why: "held" as const, reason: "いまは開けなかったファイル", next: "少し待って、もう一度読む。", needs: []}};
   if (kind === "text") return {without: {why: "not_an_image" as const, reason: "画像ではないファイル", next: null, needs: []}};
   if (kind === "broken") return {without: {why: "damaged" as const, reason: "画像を取り出せないファイル", next: "もう一度コピーして選ぶ。", needs: []}};
   if (kind === "label") return {aside: {picture: null, why: "overview" as const, reason: "スライド全体やラベルの写真", count: 1, of: null}, image: "label"};
@@ -29,15 +30,17 @@ export interface Window {number: number; imports: ReturnType<typeof createImport
   /** The images that the screen has read: after each word that they are others now. */
   seen: Set<string>}
 
-export function createWorld({pieceBytes = 4}: {pieceBytes?: number} = {}) {
+export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: number; plan?: (paths: readonly string[]) => ImportPlan} = {}) {
   const services = new Map<string, ReturnType<typeof createImportService<string>>>(), log: string[] = [], windows: Window[] = [];
   /** Each workspace has its own; most tests need the one of "w". */
-  const serviceOf = (workspace: string) => {if (!services.has(workspace)) services.set(workspace, createImportService<string>({find, pieceBytes, copies: true}));return services.get(workspace)!;}, service = serviceOf("w");
+  const serviceOf = (workspace: string) => {if (!services.has(workspace)) services.set(workspace, createImportService<string>({find: files => find(files, world.held), pieceBytes, copies: true}));return services.get(workspace)!;}, service = serviceOf("w");
   let pending: Pending[] = [], timers: Timer[] = [], now = 0;
   const world = {
     service, serviceOf, log, windows,
     /** Nothing arrives, and no answer does. */
     offline: false,
+    /** Whether files of the kind "held" cannot be opened just now. */
+    held: true,
     /** Files that the service cannot store, by their paths, with the code that it answers. */
     faults: new Map<string, {code: string; status: number}>(),
     /** Files that the browser cannot open. */
@@ -71,7 +74,7 @@ export function createWorld({pieceBytes = 4}: {pieceBytes?: number} = {}) {
       return await world.pass() || read;
     },
     /** `workspace`: the one that the images are added to. */
-    window(workspace: () => string = () => "w"): Window {
+    window(workspace: () => string | Promise<string> = () => "w"): Window {
       const number = windows.length + 1;
       const claims: Claims = {
         take: async id => {const by = holders.get(id);if (by !== undefined && by !== number) return false;holders.set(id, number);return true;},
@@ -102,7 +105,7 @@ export function createWorld({pieceBytes = 4}: {pieceBytes?: number} = {}) {
       });
       const wait = (ms: number) => new Promise<void>(go => {timers.push({at: now + ms, window: number, go});});
       const made: Window = {number, open: true, seen: new Set(service.fields().map(({id}) => id)), state: () => made.imports.getSnapshot(),
-        imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan: planByName, send, wait, claims})};
+        imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan, send, wait, claims})};
       windows.push(made);
       return made;
     },

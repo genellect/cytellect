@@ -1,8 +1,8 @@
+import type {MeasurementRow} from "../../../lib/workspace/api-adapter";
 import {comparisonRequest, comparisonSelection, FIELD_SUMMARY_METRICS, type ComparisonChoices, type ComparisonMetric, type Metadata, type GfpSelectionChoice} from "../../../lib/workspace/comparison-adapter";
 import {metricUsesChannel} from "../../../lib/workspace/metric-catalog";
 import {defaultFigureEdits} from "../../../lib/figure-controls";
 import type {AssociationRequest} from "../../../lib/common-statistics";
-import type {MeasurementRow} from "../../../lib/workspace/api-adapter";
 import type {ChannelGateFilter} from "../../../lib/workspace/channel-gate";
 
 export type ResultOperation = "distribution" | "comparison" | "association";
@@ -15,6 +15,15 @@ export function restoredMetric(statistics:{metric?:string|null}):string|null{
 /** The numeric renderer names its explicitly declared formats figure.<format>. */
 export function numericFigureFiles(figure:{source_files?:string[];formats?:string[]}):string[]{
   return [...new Set([...(figure.source_files||[]),...(figure.formats||[]).filter(format=>["svg","pdf","png"].includes(format)).map(format=>`figure.${format}`)])];
+}
+/** The finished jobs that show each saved result: its figures drawn again and its own statistics job, newest first, and
+ * the results by their newest. A result redrawn many times is one of them, and its newest job that can be read shows it. */
+export function savedResultJobs<T extends {id:string;kind:string;state:string;created:number;source_job_id?:string|null}>(jobs:T[]):T[][]{
+  const results=new Map<string,T[]>();
+  for(const job of jobs.filter(value=>value.state==="succeeded"&&(value.kind==="statistics"||value.kind==="figure-render")).sort((a,b)=>b.created-a.created)){
+    const result=job.source_job_id??job.id;results.set(result,[...results.get(result)??[],job]);
+  }
+  return [...results.values()];
 }
 /** The figure's drawings on screen, one per page. The fields behind a comparison (fields.svg) are a check inside the
  * result, not a page (owner decisions 15, 19). */
@@ -83,14 +92,14 @@ export function associationAxes(metric: string, channel: string|null, xChannel: 
  * off, so they are at least as bright as measured. It is said beside the choice and holds back no analysis. `unknown`: regions of
  * images whose files do not say where that limit lies. */
 export interface AtLimit {group: string; count: number; of: number; unknown: number}
-export function regionsAtLimit(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null): AtLimit[] {
+export function regionsAtLimit(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null, channelIn: (field: string, stain: string) => string | null = (_field, stain) => stain): AtLimit[] {
   const groups = new Map<string, AtLimit>();
   if (!channel || !metricUsesChannel(metric)) return [];
   for (const source of sources) {
-    const group = fields[source.field]?.condition?.trim(), excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
-    if (!group) continue;
+    const group = fields[source.field]?.condition?.trim(), measured = channelIn(source.field, channel), excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
+    if (!group || measured === null) continue;
     const own = groups.get(group) ?? {group, count: 0, of: 0, unknown: 0};
-    for (const row of source.result?.rows ?? []) if (row.channel_id === channel && !excluded.has(row.region_id)) {
+    for (const row of source.result?.rows ?? []) if (row.channel_id === measured && !excluded.has(row.region_id)) {
       own.of++;
       if ((row.storage_limit_fraction ?? 0) > 0 || (row.acquisition_saturation_fraction ?? 0) > 0) own.count++;
       else if (row.storage_limit_fraction == null && row.acquisition_saturation_fraction == null) own.unknown++;
@@ -99,14 +108,16 @@ export function regionsAtLimit(sources: Array<{field: string; result?: {rows: Me
   }
   return [...groups.values()];
 }
-/** The same of the regions that a saved result analysed, as the service counted them. */
+/** The same of the regions that a saved result analysed, as the service counted them, in the order of its groups. */
 export interface Saturation {condition: string | null; regions: number; saturated: number; unknown: number}
-export const resultAtLimit = (saturation: readonly Saturation[] | null | undefined): AtLimit[] => (saturation ?? []).map(({condition, regions, saturated, unknown}) => ({group: condition ?? "", count: saturated, of: regions, unknown}));
-/** 「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」; empty when no group has any. */
+export const resultAtLimit = (saturation: readonly Saturation[] | null | undefined, order: readonly string[] = []): AtLimit[] => [...saturation ?? []].sort((one, other) => order.indexOf(one.condition ?? "") - order.indexOf(other.condition ?? "")).map(({condition, regions, saturated, unknown}) => ({group: condition ?? "", count: saturated, of: regions, unknown}));
+/** 「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」; empty when no group has any. Of a group whose limit is known for some
+ * regions alone, both are said, as in the figure's Methods: 「DMSO 3 個（1%）と不明 150 個（50%）」. */
 export function atLimitLine(groups: readonly AtLimit[], region: string): string {
   if (!groups.some(({count, unknown}) => count > 0 || unknown > 0)) return "";
   const share = (count: number, of: number) => count * 100 < of ? "1% 未満" : `${Math.round(count * 100 / of)}%`;
-  return `明るさが上限に達した${region}：${groups.map(({group, count, of, unknown}) => `${group && `${group} `}${count ? `${count} 個（${share(count, of)}）` : unknown ? "不明" : "0 個"}`).join("、")}`;
+  const number = (count: number, of: number) => count ? `${count} 個（${share(count, of)}）` : "0 個";
+  return `明るさが上限に達した${region}：${groups.map(({group, count, of, unknown}) => `${group && `${group} `}${unknown && unknown === of ? "不明" : `${number(count, of)}${unknown ? `と不明 ${number(unknown, of)}` : ""}`}`).join("、")}`;
 }
 /** Figure series are exactly the analysed groups: fields for a distribution, the
  * checked groups for a comparison (as sent in the request), all groups for an association. */

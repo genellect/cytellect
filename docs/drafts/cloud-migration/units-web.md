@@ -139,7 +139,7 @@ enabled = false
 - **ID トークン**は、鍵で署名した JWT を `https://oauth2.googleapis.com/token` で 1 時間のトークンに替え、切れる 5 分前まで使う。同時に何件来ても、替えるのは 1 回にする。`API_ORIGIN` が `http://127.0.0.1:<番号>` か `http://localhost:<番号>` の時だけ、トークンを付けない（手元と CI の試験のため）。
 - **同時の依頼**：トークン、書類、`/v1/ready` の答えは、最初の依頼が取りに行き、ほかの依頼は一緒に待つ。画面を閉じて依頼が切れると、その依頼が始めた通信も消え、待っている依頼が終わらなくなる（手元の `workerd` で確かめた）。取りに行く処理は `waitUntil` に渡して続けさせ、待つのは 30 秒までにする。
 - **応答**：`Set-Cookie`、`Server`、`Via`、`Alt-Svc`、`X-Cloud-Trace-Context` を消す。`Cache-Control` に `no-store` か `private` がなければ `no-store` にする。`fetch` には `cache: "no-store"` を付ける。
-- **失敗**：API の断りは JSON なので、そのまま返す。JSON でない 401 と 403 は Cloud Run の断りなので、トークンを捨て、本文のない依頼だけを 1 回やり直し、だめなら 503 `busy_try_again`。JSON でない 429 と 5xx、つながらない時も 503 `busy_try_again`。
+- **失敗**：API の断りは JSON なので、そのまま返す。API の 401 は、書類を断ったという意味なので、返さない（W09-1 で足した）：書類を捨てて中継サービスから取り直し、本文のない依頼だけを 1 回やり直す。中継サービスがログインの終わりを告げれば 401、それでも断られるか、本文のある依頼なら 503 `busy_try_again`（次の依頼は、新しい書類で通る）。JSON でない 401 と 403 は Cloud Run の断りなので、トークンを捨て、本文のない依頼だけを 1 回やり直し、だめなら 503 `busy_try_again`。JSON でない 429 と 5xx、つながらない時も 503 `busy_try_again`。
 - **鍵が使えない時**：`GOOGLE_SERVICE_ACCOUNT_KEY` が空か `{}` なら、API に何も送らず、ログインの窓口を除くすべての `/v1/*` が 503 `busy_try_again` になる（`API_ORIGIN` が `https://` の住所でない時も同じ）。ログインと画面のファイルは動く。事故の時に、[手順書](runbooks.md)がこれを使って入口を閉じる。
 - 依頼の本文、Cookie、書類、トークンを記録に書かない。入口の記録は W22 で足す。
 
@@ -154,7 +154,7 @@ enabled = false
 - Cloud Run の断りは 1 回だけやり直す。API の 404 はそのまま返る。Cookie がなければ、API にも中継サービスにも届かない。
 - 鍵が `{}`、空、JSON でない時は、`/v1/ready` を含む API の道が 503 になり、外への通信が 0 回。ログインの窓口は答える。
 - 台の窓口では `Authorization: Bearer v1.…` が API に届き、`/v1/workspaces` では届かない。
-- 中継サービスの失敗では、ログアウトしない。中継サービスの答えごとに、Cookie を書く、消す、触らないのどれか。ログアウトの後に、前の書類を使わない。`/v1/ready` は 10 秒に 1 回だけ API に届く。振り分けの表の全部の行。
+- 中継サービスの失敗と、API が書類を断った時に、ログアウトしない。中継サービスの答えごとに、Cookie を書く、消す、触らないのどれか。ログアウトの後に、前の書類を使わない。`/v1/ready` は 10 秒に 1 回だけ API に届く。振り分けの表の全部の行。
 - 中継サービスの本物の `WebSessions` につなぎ、コードの送信からログアウトまでを通す。
 - TN-12：検証環境で、API の住所をトークンなしで呼ぶ（W20-1 の `cloud_check.py closed`）。
 - コマンド：`pnpm --filter @cytellect/app-worker check`、`pnpm --filter @cytellect/app-worker test`
@@ -315,12 +315,12 @@ CREATE TRIGGER settle_lab AFTER INSERT ON settlements WHEN NEW.lab_id IS NOT NUL
 END;
 ```
 
-`WebSessions`（`relay/web-entrypoint.ts`）は `WorkerEntrypoint` を継ぎ、次の 5 つだけを持つ。補助の関数は `#` で始まる名前にする（ふつうの `private` は、外の Worker から呼べてしまう）。
+`WebSessions`（`relay/web-entrypoint.ts`）は `WorkerEntrypoint` を継ぎ、次の 5 つだけを持つ（下の `code` と `verify` は、[W29](#w29-google-のログイン)で `googleStart` と `googleFinish` に替わり、`end` が加わった）。補助の関数は `#` で始まる名前にする（ふつうの `private` は、外の Worker から呼べてしまう）。
 
 | 関数 | 答え |
 |---|---|
 | `code({email, lab?}, {ip})` | 研究室に入っている人：コードを送り `{"state": "code_sent", "email", "retry_after_seconds": 60}`。入っていない人：まだ申請していなければ、何も記録せずに `{"state": "lab_required", "email"}` を返す。研究室の名前 `lab` を付けて呼ぶと、申請を記録し `{"state": "pending_approval", "email"}`（`lab` は W05-2 が足した）。停止した人と、閉じた研究室の人：`{"state": "revoked"}`（申請にせず、オーナーにも知らせない） |
-| `verify({email, code}, {ip})` | `{"state": "allowed", "email", "role", "lab": {"id", "name"}, "environment"}` と、Cookie に入れる `session`。コードは合ったが、その間に研究室から外れた人と停止した人には、`code` と同じ答え（`session` はない） |
+| `verify({email, code}, {ip})` | `{"state": "allowed", "user", "email", "role", "lab": {"id", "name"}, "environment"}` と、Cookie に入れる `session`。コードは合ったが、その間に研究室から外れた人と停止した人には、`code` と同じ答え（`session` はない） |
 | `me(session)` | 上と同じ本文。なければ 401 `session_required` |
 | `logout(session)` | ログイン状態の行を消す。答えは 204 |
 | `identity(session)` | `{"statement", "expires_at"}`（書類の `exp` と同じ UNIX 秒）か `{"detail"}`。形は[契約 §7.3](contracts.md#73-身元の書類) |
@@ -359,7 +359,7 @@ END;
 
 **変えるもの** `services/proposal-worker/migrations/0007_web_request_lab.sql`（新規。`users.web_requested_lab`）、`relay/auth-store.ts`（研究室の読み書き、`restore`）、`relay/web-sessions.ts`（`lab`、申請のメール）、`relay/cloud.ts`（`GET` と `POST /v1/admin/labs`、承認のリンク、メール）、`relay/admin-page.ts`（全体）、`relay/test-support.ts`（管理ページのスクリプトを試験で動かすための、小さな DOM の代わり）、それぞれの試験、`docs/proposal-service.md`、`docs/proposal-deployment.md`、`docs/security.md`、`SECURITY.md` と `SECURITY.en.md`、`wrangler.toml.example`（`WEB_APP_ORIGIN`）。
 
-**仕様：申請と承認**
+**仕様：申請と承認**（Web アプリの申請は、2026-12-26 のオーナーの判断でなくなった。はじめての人は、お問い合わせから連絡し、オーナーが「研究室」で登録する。下の Web の申請の部分は、[W29](#w29-google-のログイン)で消す。PC 版の申請は変わらない）
 - 申請する人は、ログインの画面（W09-1）で研究室の名前を書く（`code` の `lab`）。1 から 80 文字の 1 行で、文字か数字を 1 つは含む。`://` と `www.`、制御文字、並びを変える文字は断る（オーナーへのメールと管理ページに出るため）。メールでは、名前の中の「.」の後に見えない印を入れ、リンクにならないようにする。
 - オーナーへのメール：件名「Cytellect の Web アプリの利用申請」、本文「{メールアドレス} から、Web アプリの利用申請がありました。申請した人が書いた研究室の名前: {名前}」と、承認のリンク（7 日間、1 回だけ有効）。リンクを開くと、相手、研究室、ボタン「承認」だけのページが出る。開いただけでは承認にならない。押すと、ページが見せた内容だけを承認する。開いている間に、申請か、同じ名前の研究室が変わっていたら、新しい内容でもう一度尋ねる。PC 版の承認のリンクとは、別の用途の署名にする（片方のリンクで、もう片方を許可できないように）。
 - 承認すると、その名前の研究室を作り、申請した人を代表にして、本人にメールで知らせる。
@@ -448,16 +448,17 @@ END;
 
 | 場所 | すること |
 |---|---|
-| `api/app.py:168-173`、`api/upload_guard.py:52-57` | Cookie から持ち主を決める。同じ処理が 2 つある |
-| `api/local.py:169-171`、`:225-227`、`:238-240`、`api/desktop.py:33-36` | PC の持ち主の Cookie が生きているかを見る |
-| `api/app.py:179`、`:313`、`api/upload_guard.py:67`、`api/proposals.py:872`、`api/discussions.py:164`、`api/region_cohorts.py:181` | `workspaces.owner` と比べる |
-| `api/app.py:277-288`、`:300-305`、`:330`、`api/local.py:243`、`api/desktop.py:39` | 持ち主を書く |
+| `api/app.py` の `owner()`、`api/upload_guard.py` の `__call__` | Cookie から持ち主を決める。同じ処理が 2 つある |
+| `api/local.py` の `local_session`、`probe`、`bootstrap`、`api/desktop.py` の `connect` | PC の持ち主の Cookie が生きているかを見る |
+| `api/app.py` の `workspace()` と `list_workspaces`、`api/upload_guard.py`、`api/proposals.py` の `draft_proposal`、`api/discussions.py` の `draft_discussion`、`api/region_cohorts.py` の `assemble` | `workspaces.owner` と比べる |
+| `api/app.py` の `redeem`、`logout`、`new_workspace`、`api/local.py` の `bootstrap`、`api/desktop.py` の `connect` | 持ち主を書く |
 
 **変えるもの**
-- `api/principal.py`（新規）、`api/cloud/identity.py`（新規）、`tests/test_cloud_identity.py`（新規）。
+- `api/principal.py`（新規）、`api/cloud/identity.py`（新規）、`tests/test_cloud_identity.py`（新規）、`tests/statements.py`（新規。試験の中で鍵を作り、書類に署名する）。
+- `fixtures/identity-statement.json`（新規）：中継サービスのコードが署名した書類の見本。中継サービス（`relay/web-sessions.test.ts`）は同じ書類をもう一度作り、入口（`services/app-worker/src/index.test.ts`）はそれを渡し、API（`tests/test_cloud_identity.py`）はそれを読む。片方だけを変えると、試験が落ちる。
 - `api/app.py`、`api/upload_guard.py`、`api/local.py`、`api/desktop.py`：上の表の 1 行目と 2 行目を、新しい関数に替える。比べる 6 か所は、文字列の比較のまま変えない。
 - `api/cloud/app.py`：K7 の `install` で、身元を確かめる層を付ける。
-- `api/config.py`：`identity_keys`。K7 の `CLOUD_REQUIRED` に `CYTELLECT_IDENTITY_KEYS` を足す。
+- `api/config.py`：`identity_keys`。K7 の `CLOUD_REQUIRED` に `CYTELLECT_IDENTITY_KEYS` を足す。鍵の形は、`load_keys` でここから確かめる（使えない鍵を、`cytellect cloud check` でも見つけるため）。
 
 **仕様**
 
@@ -478,16 +479,23 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 - `cloud` では、ASGI の層 `IdentityLayer` が、依頼ごとに 1 回だけ書類を確かめ、`scope[PRINCIPAL]` に `Principal` を置く。書類がないか、正しくなければ、何も置かずに通す（`/v1/health`、`/v1/ready`、`/v1/internal/*` は、書類なしで届くため）。`make_principal` が返す関数は、置かれた値を読むだけにする。ヘッダーが 2 つ以上あれば、ないものとして扱う。
 - 層は、`security`、CORS、`UploadGuardMiddleware` の外側、K7 の版と番号を付ける層の内側に置く。K17-1 からは、この層が `with as_lab(<研究室>)` で後の処理を包む。
-- `create_app` は `principal = make_principal(store, settings)` を 1 回だけ作り、`owner()` と `UploadGuardMiddleware(…, principal=principal)` に渡す。`UploadGuardMiddleware` の `principal` は省けるようにし、省いたら `session_owner` を使う（既存の試験 2 つが、直接作っているため）。
-- `api/cloud/identity.py` は、`load_keys(jwks)` と `read_identity(statement, keys, environment, now)` も持つ。確かめることは[契約 §7.3](contracts.md#73-身元の書類)のとおり。加えて、2,048 文字を超える書類、UUID の形でない `sub` と `lab`、整数でない `iat` と `exp` を断る。どれが違ったかは答えない。`CYTELLECT_IDENTITY_KEYS` が、秘密鍵を含むか、Ed25519 でないか、空なら、`cloud_setting_invalid: CYTELLECT_IDENTITY_KEYS` で起動を止める。
-- `app.py:317` の `new_workspace` は、`Principal` を受け取り、`lab_id` と `created_by` も書く。`local` では空のまま。
-- 解析はあるのに持ち主が違う依頼は、`app.py:179` と `upload_guard.py:67` で、答え（404）を変えずに `api.state.refused(<解析の番号>)` を呼ぶ。`local` では何もしない関数。W22 が、`cloud` の時に `event = "cross_lab_refused"` を残す関数へ替える。
+- `create_app` は `principal = make_principal(store, settings)` を 1 回だけ作り、`owner()` と `UploadGuardMiddleware(…, principal=principal)` に渡す。`UploadGuardMiddleware` の `principal` は省けるようにし（既存の試験が、直接作っているため）、省いたら同じ `make_principal` で作る。渡し忘れても、`cloud` で Cookie を読まないようにするため。
+- `api/cloud/identity.py` は、`load_keys(jwks)` と `read_identity(statement, keys, environment, now)` も持つ。確かめることは[契約 §7.3](contracts.md#73-身元の書類)のとおり。どれが違ったかは、答えにも記録にも出さない。加えて、次を断る。
+  - 2,048 文字を超える書類。UUID の形でない `sub` と `lab`（大文字など、中継サービスが書かない書き方も。別の持ち主になるため）。整数でない `iat` と `exp`。
+  - 300 秒より長く続く書類。研究室から外した人が見られる時間を、中継サービスの誤りで延ばさないため。
+  - `access` がある書類。見ることだけを許す印（W07-3）で、読み飛ばすと、書き込みまで許す。W07-3 がこの決まりを替えるまで、何も開かない。
+  - base64url の別の書き方。Python は、余分な文字と、最後の文字の使わないビットを読み飛ばすので、署名の最後の 1 文字を変えても、同じ署名として通る。
+- `CYTELLECT_IDENTITY_KEYS` が、秘密鍵を含むか、Ed25519 でないか、空か、同じ名前の鍵を 2 つ含むなら、`cloud_setting_invalid: CYTELLECT_IDENTITY_KEYS` で起動を止める。
+- `new_workspace` は、`Principal` を受け取り、`lab_id` と `created_by` も書く。`local` では空のまま。
+- 解析はあるのに持ち主が違う依頼は、`app.py` の `workspace()` と `upload_guard.py` で、答え（404）を変えずに `api.state.refused(<解析の番号>)` を呼ぶ。消した解析でも、持ち主が違えば呼ぶ。`local` では何もしない関数。W22 が、`cloud` の時に `event = "cross_lab_refused"` を残す関数へ替える（`create_app` の後で替えてよい。呼ぶたびに読む）。
 
 **手順** 1. `principal.py` を作り、いまの 6 か所を置き換える。既存の試験がそのまま通ることを確かめる。2. `identity.py` と試験を作る。3. 層を付け、研究室の番号を書く。
 
 **試験**
-- `tests/test_cloud_identity.py`：正しい書類で開く。次のどれも 401：署名の 1 文字違い、`alg` が `none` か `HS256`、知らない `kid`、別の環境の `aud`、違う `iss`、31 秒過ぎた期限、31 秒先の `iat`、知らない役割、形の違う番号、2 つのヘッダー。公開鍵が 2 つある時は、どちらの署名も通る。1 回の依頼で、書類を確かめるのは 1 回。書類なしで `/v1/health` が開く。
-- 既存：`tests/test_upload_guard.py`、`tests/test_region_upload_idempotency.py`、`tests/test_analysis_sessions.py`、`tests/test_desktop_owner.py`、`tests/test_local.py`、`tests/test_cloud_boundary.py`（K2-2。`local` が `api/cloud/` を読み込まない）。
+- `tests/test_cloud_identity.py`：中継サービスが書いた見本で開き、研究室と利用者の番号が残る。次のどれも 401：署名のどの 1 文字の違い、`alg` が `none` か `HS256`、知らない `kid`、別の環境の `aud`、違う `iss`、31 秒過ぎた期限、31 秒先の `iat`、知らない役割、形の違う番号、2 つのヘッダーなど。どれも、違う 1 点のほかは正しく署名し、答えはヘッダーと本文まで、書類がない時と同じ。公開鍵が 2 つある時は、どちらの署名も通る。1 回の依頼で、書類を確かめるのは 1 回。
+- 同じファイル：ログインなしで答える窓口の一覧を、`cloud`、自分のサーバー、PC、Docker のそれぞれで固定する。`cloud` では、生きている Cookie があっても、書類がないか誤っていれば、一覧のほかはすべて 401。`local` では、正しい書類があっても、Cookie がなければ 401。Cookie を読む関数の一覧も固定する。
+- 既存：`tests/test_upload_guard.py`、`tests/test_region_upload_idempotency.py`、`tests/test_analysis_sessions.py`、`tests/test_desktop_owner.py`、`tests/test_local.py`、`tests/test_cloud_boundary.py`（K2-2。`local` が `api/cloud/` を読み込まない）。変える前と後で、同じ依頼への答えが、ヘッダーと本文まで同じことも確かめる。
+- 中継サービスと入口：`pnpm --filter @cytellect/proposal-worker test`、`pnpm --filter @cytellect/app-worker test`（見本の書類）。
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_identity.py tests/test_upload_guard.py tests/test_desktop_owner.py tests/test_local.py tests/test_cloud_boundary.py`
 
 **完了の条件** 同じ研究室の人は開け、別の研究室には 404 `workspace_not_found` が返る。PC 版の起動、ログイン、更新が変わらない。
@@ -507,7 +515,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 **変えるもの** `tests/route_access_cases.py`（新規。表だけ）、`tests/test_route_access.py`（新規）、`api/region_enqueue.py:126-131`（答えをそろえる）、`docs/ci.md`。
 
 **仕様**
-- アプリを `cloud` の設定で作る（`Settings(…, runtime="cloud")` を直接作る。DB は SQLite でよい）。鍵は試験の中で作る。K7 が外した窓口は、一覧に出ないので、表にも書かない。解析 1 件、公開画像 1 枚、解析の版、仕事、数値表、会話を 1 つずつ、DB に入れる。
+- アプリを `cloud` の設定で作る（`Settings(…, runtime="cloud")` を直接作る。DB は SQLite でよい。`tests/test_cloud_app.py` の `service()` と `signed_in()` が使える）。鍵は試験の中で作る（`tests/statements.py`）。ログインなしで答える窓口の一覧は、W06-1 の `tests/test_cloud_identity.py` にもあり、増やす時は両方を直す。K7 が外した窓口は、一覧に出ないので、表にも書かない。解析 1 件、公開画像 1 枚、解析の版、仕事、数値表、会話を 1 つずつ、DB に入れる。
 - 表 `CASES` は `(方法, 道の型)` から、本文、問い合わせ、期待を引く。型の一覧は `app.routes` から作り、表と 1 つでも違えば失敗する（足りない行と、なくなった行の両方）。
 - 4 人で依頼する。
 
@@ -532,73 +540,64 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **戻し方** 試験だけなので、いらない。
 
-### W09-1 ログインとアカウントの画面
+### W09-1 ログイン、最初の画面、アカウント
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-11 | 中 | W02、W03-1、W05-1、W06-1 | なし。PC 版のアカウントの画面は変えない |
+| 1 | 1-11 | 中 | W02、W03-1、W05-1、W06-1 | なし。PC 版の画面は変えない |
 
-**目的** メールに届く番号で入り、アカウントを見て、ログアウトする画面を作る。はじめての人は、同じ画面から利用を申請する。画像解析にも、アカウントの管理にも慣れていない人が、説明を読まずに進めること。
+**目的** 研究者が、説明を読まずに Web サービスに入り、画像を入れるか、前の解析を開けるようにする。
 
-**いまの動き**
-- PC 版は `web/components/workspace/CloudAccount.tsx:304-415` の `LoginDialog`。送り先は PC の `/v1/account/*` で、文は PC での利用が前提になっている。
-- 自分のサーバーで動かす版は、招待コードの欄を出す（`web/components/workspace/WorkspaceAccess.tsx:31-46`、`:84-90`）。
+**決まり**（2026-12-26、オーナーの判断）
+- ログインは Google だけ。メールアドレスの欄、番号のメール、利用の申請、招待は置かない。はじめての人は、お問い合わせ（`web/lib/contact.ts`）からオーナーへ連絡し、オーナーが管理ページで登録する。
+- 登録のない Google アカウントは、そのことだけを画面に出す。人を作らず、オーナーにも知らせない。
+- ログインの画面は、白地に「Google でログイン」を 1 つと、下に 4 つの色素の蛍光の色（案 2）。顕微鏡の写真は使わず、LP の見た目にも合わせない。
 
 **変えるもの**
-- `web/lib/web-account.ts`（新規）：`/v1/auth/web/*` の呼び出し、失敗の文、ログインの後の行き先。`web/lib/web-account.test.ts`（新規）。
-- `web/components/workspace/WebLogin.tsx`、`WebAccountScreen.tsx`、`web-login.module.css`（新規）、`web/app/login/page.cloud.tsx`、`web/app/account/page.cloud.tsx`（新規）。
-- `web/components/workspace/WorkspaceAccess.tsx`：`cloud` では `/v1/session` の代わりに `me` を読む。401 なら `/login/?next=<いまの道>` へ移る。招待コードの欄は出さない。
-- `web/components/workspace/review/ConnectedWorkspace.tsx:925`：`cloud` では、右上に「アカウント」（`/account/`）、検証環境では左上の名前の横に「検証環境」を出す。
-- `apps/web/scripts/build-cloud.mjs`：残す一覧に `login` と `account`。
-- `scripts/cloud_stack.py`（新規）：画面、入口、中継サービス、API を手元でつなぐ。
-- `apps/web/playwright.cloud.config.ts`、`apps/web/cloud-tests/login.spec.ts`（新規）、`apps/web/package.json` の `test:cloud`、`.github/workflows/ci.yml` の `web`（W02 の `build:cloud` の後）、`tests/test_dev_commands.py` の `CI_ONLY`。Web サービスの画面の試験は、このフォルダーに集める（W23 も同じ所に足す）。
+- `web/lib/web-session.ts`（新規）：このタブが誰のものか。ほかのタブへの知らせ、残した記録の消し方。`web/lib/web-account.ts`（新規）：誰がログインしているか、ログインの入口の住所、失敗の文、行き先。`web/lib/analyses.ts`（新規）：解析のカードに出すもの。それぞれの試験。
+- `web/components/workspace/entry/`（新規）：`LoginScreen`、`StartScreen`、`AnalysisList`、`AccountScreen`、門の `CloudScreen` と、どの画面を開くかを決める `CloudWorkspace`。`web/app/{login,account,workspace}/page.cloud.tsx`、`web/app/page.cloud.tsx`。
+- `web/components/workspace/review/ConnectedWorkspace.tsx`：最初の画面で選んだ画像を受け取る。`cloud` では、右上に「アカウント」、検証環境では「検証環境」を出す。
+- `web/lib/api.ts`、`services/app-worker/src/index.ts`：依頼に、このタブの人と研究室を付け、入口が比べる。中継サービスの `me` は、人の番号 `user` も返す。
+- `scripts/cloud_stack.py`、`apps/web/playwright.cloud.config.ts`、`apps/web/cloud-tests/entry.spec.ts`（新規）、`test:cloud`、CI の `web`。
 
 **仕様**
 
-`LoginForm` は 1 つの部品にし、`/login/` の画面と、作業の途中で開く窓（W16-1）の両方が使う。1 つの画面で頼むことは 1 つにし、欄も主なボタンも 1 つずつにする（[W05-2](#w05-2-オーナーの承認で研究室を作る)の考え方）。
+| 画面 | 住所 | 出すもの |
+|---|---|---|
+| ログイン | `/login/?next=` | 見出し「ログイン」、「Google でログイン」、「はじめての方は お問い合わせ」。下半分に、395 から 770 nm の DAPI、GFP、mCherry、Cy5 の蛍光（色素の名前と極大の波長。飾りなので、読み上げに出さない） |
+| 登録がない | `/login/#unknown=` | 「ログインできません」、メールアドレス、「このアカウントは登録されていません。」、「Google でログイン」、「利用の登録は お問い合わせ」 |
+| 最初 | `/`（解析が 1 件もない時）、`/workspace/` | 「画像をここに入れる」、「フォルダーを選ぶ」、「画像を選ぶ」、「できあがりの例を開く」。画面のどこに落としても受け取り、いまの解析の画面に渡す |
+| 解析 | `/` | 「解析」、「新しい解析」、カード（図。まだなければ最初の画像。名前、群と画像の数、日付）。新しい順 |
+| アカウント | `/account/?next=` | メールアドレス、研究室、役割、AI への送信、「ログアウト」 |
 
-| 段（`code` か `verify` の答え） | 見出し | 文 | 操作 |
-|---|---|---|---|
-| メール | ログイン | メールアドレスに、6 桁の番号を送ります。パスワードは使いません。 | 欄「メールアドレス」、「次へ」（送信中は「送信中…」） |
-| 番号（`code_sent`） | 番号の入力 | {メールアドレス} に届いた 6 桁の番号を入力してください。 | 大きな 1 つの欄「6 桁の番号」。6 桁目が入ったら、押さなくても進む。「ログイン」（「確認中…」）。畳んだ「番号が届かない時」の中に「迷惑メールのフォルダーを確認してください。」、「もう一度送る」（60 秒の間は「送りました（{n} 秒後にもう一度）」）、「メールアドレスを直す」 |
-| 申請（`lab_required`） | 利用の申請 | {メールアドレス} は、はじめての利用です。研究室の名前を入れて申請してください。 | 欄「研究室の名前」（下に「例：山田研究室」）、「申請」、「メールアドレスを直す」 |
-| 受付（`pending_approval`） | 申請を受け付けました | 承認されると、{メールアドレス} にメールが届きます。この画面は閉じてかまいません。 | — |
-| 利用できない（`revoked`） | 利用できません | {メールアドレス} では、Cytellect を利用できません。 | 「お問い合わせ」（`web/lib/site.ts:20` の `CONTACT_URL`） |
-
-| 失敗 | 文 |
-|---|---|
-| `account_email_invalid` | メールアドレスを確認してください。例：name@example.ac.jp |
-| `account_lab_invalid` | 研究室の名前を確認してください。80 文字までです。 |
-| `account_rate_limited` | 続けて試した回数が上限に達しました。{約 n 分後}に、もう一度試してください。 |
-| `account_code_invalid` | 番号が違います。あと {n} 回試せます。 |
-| `account_code_expired`、`account_code_attempts_exhausted` | 番号の期限が切れました。／まちがいが続いたため、この番号は使えません。どちらも「もう一度送ってください。」を続け、「もう一度送る」を主なボタンにする |
-| `account_mail_failed` | メールを送れませんでした。少し待ってから、もう一度試してください。 |
-| `account_cloud_unavailable` | ログインを一時的に受け付けていません。少し待ってから、もう一度試してください。 |
-| つながらない | サーバーに接続できません。通信の状態を確認してください。 |
-
-- 見た目：左に 1 列の欄（幅 416 px まで）、右に、LP で使っている登録済みの公開画像の蛍光画像を大きく置く（飾り。読み上げに出さない）。スマートフォンでは、画像を上の帯にする。画面とメールで、言葉を「番号」にそろえる（PC 版は「コード」のまま）。
-- WCAG 2.2 の AA：段が変わったら、欄か見出しへフォーカスを移す。欄は `autocomplete="email"`、`one-time-code`、`organization`。貼り付けられる。失敗は、欄のすぐ下に `role="alert"` で出し、欄に `aria-invalid` を付ける。キーボードだけで操作でき、押す所の高さは 44 px 以上。幅 320 px でも横に動かさずに読める。
-- アカウントの画面：見出し「アカウント」。項目は「メールアドレス」「研究室」「役割」（`owner` は代表、`admin` は管理、`member` はメンバー）。検証環境では「環境：検証」「解析の保存：最後に使ってから 30 日」を足す。見出し「AI への送信」の下に、いまの `AI_SCOPE` と `DISCUSSION_SCOPE`、選択「代表的な視野の縮小画像も送信（チャンネルごと、512 px 以下）」（いまの設定と同じ保存先）。ボタン「ログアウト」。
-- ログインの後の行き先 `next` は、この住所の道だけを受ける（`/` で始まり、`//` と `/\` で始まらず、空白を含まない）。`/login` で始まる値と、ほかの値は `/` にする。
-- 画面を開くたびに `me` を 1 回読む。ログイン状態の期限（最後に使ってから 90 日）は中継サービスが延ばし、Cookie は書き直さない。
-- W09-2 が残した文を、`cloud` の時だけ替える：
-  - `web/lib/workspace/api-adapter.ts` の `waitJob` の「作業の保存期限を確認してください」（Web サービスに保存期限はない）：「処理が見つかりません。画面を再読み込みしてください。」
-  - AI へ送り直す時の「課金される場合があります」（`web/lib/api.ts` の 3 つ、`DiscussionPanel.tsx`、`ConnectedWorkspace.tsx` の「AIへの再送の確認」）：研究者に請求は届かないので、「今月の枠を使う場合があります」
-  - 「お問い合わせください」で終わる文：解析の画面でも、文の横に `CONTACT_URL` へのリンク「お問い合わせ」を出す
-- `scripts/cloud_stack.py` は、メールの代わりの受け口、`cloud` の API、`wrangler dev`（入口と中継サービス。中継サービスの D1 は手元のファイル）を動かし、`http://localhost:8970` を開けるようにする。鍵は起動のたびに作る。研究室 2 つと人 3 人を入れる。API は `Settings(…, runtime="cloud")` を直接作って動かす（K7 が必須にした値のうち、`https://` の住所と PostgreSQL は、手元では使わない）。DB は SQLite、保管先は K5-1 の `tests/fake_s3.py`（K5-1 がまだなら、保管先なしで作り、W14-2 で足す）。
-
-**手順** 1. `web-account.ts` と試験。2. 2 つの画面と `WorkspaceAccess`。3. `cloud_stack.py` を作り、実際の画面で通す。4. CI に足す。5. 画面の確認（`cytellect-screen-check`）。
+- 大きさは、ログインと最初の画面で 1 組にする：見出し 40 px（スマートフォン 32 px）、ボタンの高さ 68 px（64 px）と文字 20 px、下の文 18 px。
+- **ログインの入口は 1 か所**：画面は `signInAddress(next)`（`GET /v1/auth/web/google/start?next=`）を開くだけで、方法を知らない。サービスは、入れたら `next` へ、入れなければ `/login/?next=…#unknown=<メールアドレス>` か `#failed=<コード>` へ戻す。`#` の後ろはサーバーにも記録にも届かず、画面は読んだらすぐ住所から消す。中継サービスの側は [W29](#w29-google-のログイン)。
+- 戻る先 `next` は、この住所の `/workspace/` と `/account/`（問い合わせ文字列を含む）、`/login/?done` だけを受ける。ほかの値は `/` にする。
+- 新しい解析の名前は、画像の入っていたフォルダーの名前。フォルダーが 1 つに決まらなければ「{YYYY-MM-DD} の解析」。
+- **1 つのブラウザーを何人かで使う時**：ログインは、ブラウザーのすべてのタブで 1 つ。
+  - ログインとログアウトを、ほかのタブに知らせる。見えるようになったタブは `me` を読み直す。人か研究室が替わっていたら、中身を捨ててから開き直す。
+  - 画面からの依頼には `X-Cytellect-Account: <人の番号>.<研究室の番号>` を付ける。いまのログインと違えば、入口が 409 `account_changed` で断り、API に送らない。
+  - ログアウトした時と、別の人が入った時に、ブラウザーに残した記録（選んだ画像の名前、書いた目的）を消す。AI へ縮小画像を送るかどうかは、人ごとに残す。
+  - ブラウザーの「戻る」で前のままの画面が戻る時は、隠してから空で出し、`me` の答えを待つ。
+- 作業の途中でログインが切れたら、選んだ画像と保存していない輪郭ごと画面を残し、いちばん上の 1 行に「ログインの期限が切れました。」と「ログイン」を出す。「ログイン」は別のタブで開き、`/login/?done` に戻って、そのタブを閉じる。ブラウザーが閉じさせない時は「ログインしました」「このタブを閉じると、元の画面で続けられます。」と「解析の一覧」を出す。同じ人が入り直すと、1 行は消え、元のタブで続けられる。
+- 画像は、答えを待っている間も、解析の一覧でも受け取り、解析の画面に渡す。解析の画面を読み込めない時は、画像を持ったまま「再接続」を出す。ログインとアカウントの画面では、何も起こさない。
+- 読めなかったカードは「図：なし」と書かず、空けておいて、自分で読み直す。横が縦の 2 倍を超える図は、2 列の幅を使う。
+- `me` の答えを待つのは 15 秒まで。Cookie を受け取らないブラウザーでは、そのことを書く。
+- WCAG 2.2 の AA。押す所の高さは 44 px 以上。幅 320 px でも、横に動かさずに読める。動く飾りは置かない。
+- 蛍光の形の出典は、[オープンソースの表示](../../oss.md#web-サイトの部品と素材)。
+- `scripts/cloud_stack.py` は、画面、入口、中継サービス、API を手元でつなぐ。Google の代わりのページ（`http://127.0.0.1:8972`）で人を選ぶ。研究室 2 つ、人 3 人と、登録のない人 1 人。
+- W09-2 が残した文を、`cloud` の時だけ替える：AI へ送り直す時の「課金される場合があります」は「今月の枠を使う場合があります」。「お問い合わせください」で終わる文の横に、リンク「お問い合わせ」。`waitJob` の「作業の保存期限を確認してください」は「処理が見つかりません。画面を再読み込みしてください。」。
 
 **試験**
-- `web/lib/web-account.test.ts`：失敗の文の表の全部の行。`next` に `//example.org`、`/\example.org`、`https:…`、`/login/` を入れると `/` になる。
-- `apps/web/cloud-tests/login.spec.ts`：`cloud_stack.py` の上で、`/workspace/?id=abc` を開くとログインへ移る、番号を 1 回間違える、入ると同じ住所へ戻る、アカウントに研究室と役割が出る、ログアウトで Cookie が消える、知らないメールアドレスは研究室の名前を聞かれ、申請を受け付けた画面になる。5 つの段を、アクセシビリティの検査（axe）に通す。
-- コマンド：`pnpm --filter @cytellect/web test`、`uv run python scripts/cloud_stack.py`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/login.spec.ts`
+- `web-session.test.ts`、`web-account.test.ts`、`analyses.test.ts`、`services/app-worker/src/index.test.ts`（別の人のタブからの依頼を断る）。
+- `apps/web/cloud-tests/entry.spec.ts`：`cloud_stack.py` の上で、キーボードだけでログインして元の住所へ戻る、登録のない人、フォルダーを落として解析を作りカードで開く、ログアウトでほかのタブも空になる、眠っていたタブが別の人の研究室に登録できない、「戻る」、期限切れ（選んだ画像、描いた範囲、開きかけの解析が残る）、待っている間に落とした画像、解析の画面を読み込めない時、読めなかったカード。画面ごとに、幅 1920、1440、1100、390、320 px と拡大 200 % で、axe、押す所の高さ、横にはみ出さないことを確かめる。
+- コマンド：`pnpm --filter @cytellect/web build:cloud`、`pnpm --filter @cytellect/web test:cloud`
 
-**完了の条件** 申請、承認、ログイン、ログアウトを、実際の画面で通した。キーボードだけで操作できる。オーナーが画面を見て、この形でよいと答えた。
+**完了の条件** 5 つの画面を、実際の入口、中継サービス、API の上で通した。キーボードだけで操作できる。オーナーが画面を見て、この形でよいと答えた。
 
 **戻し方** RB-5。
 
-**注意** `Secure` の Cookie は、`http://localhost` では Chromium が受け取る（試作で確かめた）。`http://127.0.0.1` やほかのブラウザーでは確かめていないので、手元の試験は `localhost` と Chromium に限る。
+**注意** `Secure` の Cookie は、`http://localhost` では Chromium が受け取る。`http://127.0.0.1` やほかのブラウザーでは確かめていないので、手元の試験は `localhost` と Chromium に限る。
 
 ### W09-2 Web サービスの文言
 
@@ -630,6 +629,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | `upload_body_limit` | 送る内容が大きいため、受け付けられません。 |
 | 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：サービス全体の今月の枠」、`paused`「待機中：点検」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」 |
 | `stored_file_damaged` | 保存した画像か結果を読めませんでした。お問い合わせください。 |
+| `image_reader_changed`（K5-1） | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `cellpose_runtime_missing`、`cellpose_model_missing`、`_identity_mismatch`、`_integrity_failed`、`cellpose_gpu_unavailable`、`cellpose_remote_url_invalid`、`_rejected`、`_version_mismatch`、`_revoked`、`_quota_exceeded`、`_auth_required`、`fiji_not_configured`、`fiji_temporary_path_invalid`、`_too_long` | 検出を実行できませんでした。続く場合は、お問い合わせください。 |
 | `japanese_font_not_installed`、`sans_serif_font_not_installed` | 図を作成できませんでした。続く場合は、お問い合わせください。 |
 | `figure_font_glyphs_unavailable` | 選択した書体では図中の一部の文字を表示できません。図の言語とラベルを確認してください。 |
@@ -652,7 +652,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **目的** 画像 1 視野を登録する処理を、PC 版の窓口と、保管先から受け取る窓口（W13-3）で共有する。
 
-**いまの動き** 同じ手順が 2 つある。`api/regions.py:167-313` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py:146-232` の `upload_ome`（1 つの OME-TIFF）。どちらも、受信、ハッシュ値、公開画像の確認、同じ依頼の確認、読み取り、上限の確認、DB への登録を、窓口の関数の中で行う。
+**いまの動き** 同じ手順が 2 つある。`api/regions.py` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py` の `upload_ome`（1 つの OME-TIFF）。どちらも、`draft` を開き（K4-3）、受信、ハッシュ値、同じ依頼の確認、読み取り、上限の確認、DB への登録を、同じファイルの `save_region_field` と `save_ome` で行う。
 
 **変えるもの** `api/registration.py`（新規）、`api/regions.py`、`api/region_ome.py`（受信だけを残す）、`tests/test_region_upload_idempotency.py`（差し替える先の名前を `registration.read_region_channel` と `registration.sha256` に変える）、`tests/test_registration.py`（新規）。
 
@@ -681,7 +681,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 答えの 2 つ目は、新しく作ったかどうか。
 - 確定の答えが届かず、成否がわからない時（`CommitUnanswered`。K2-2）は、ファイルを消さない。行のないファイルは、夜間の掃除（K16-2）が消す。
 - 受け取る前の確認（`upload_guard.py`、CSV の取り込みを含む）と受け取りの DB の読み書きは、スレッドで行う。いまはイベントループの中で待つので、ロックが空くまで、ほかの依頼も止まる。
-- `draft.publish()` の戻り値が `None` でなければ、`fields.storage` に入れる（列は K5-1）。
+- `draft.publish()` の戻り値を、`fields.storage` に入れる（PC 版では `null`。K5-2 が、いまの 2 つの窓口にも入れた）。
+- 保管先の失敗（`files.STORAGE_FAULTS`）は、読めない画像（422）に替えずに通す（K5-2）。
 - `keep_arrays=False` の時は、`channel-<番号>.npy` と `labels.npy` を書かず、書いた時と同じハッシュ値だけを計算する。値は同じになる（試作で、`image_info` が一致した）。Web サービスでは、配列は、要る時に元画像から作り直す（K5-1）。
 
 **手順** 1. いまの 2 つの窓口に、答えと DB の行を固定する試験を足す。2. `registration.py` を作り、`regions.py`、`region_ome.py` の順に替える。3. `keep_arrays=False` を足す。4. ブランチで、基準との比較（E1）と Windows の試験を動かす。
@@ -702,7 +703,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 
 **いまの動き** 画像は API を通る（`api/regions.py:167`、`api/region_ome.py:146`）。入口と Cloud Run を通せる本文は 32 MiB までなので、クラウドでは使えない。
 
-**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0020_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
+**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0021_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
 
 **仕様**
 
@@ -723,16 +724,16 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 受け付けの順番：
 1. 解析の持ち主を確かめる。
 2. 形を確かめる。`specification` は、いまの `RegionFieldInput`。スロットは、`channels` なら `ch0` から順にチャンネルの数だけと、任意の `labels`。`ome` なら `ome` だけ（違えば 422 `region_channel_file_count_mismatch`）。`sha256` は 16 進 64 文字、`bytes` は 1 以上。合計が 256 MiB を超えたら 413 `field_upload_limit`。
-3. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。数は「画像 + 期限内の受け付け」が `max_fields` 以上、量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
+3. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。画像の数に上限はない（[F6](units-images.md#f6-枚数色の数容量の上限を見直す)）。量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が、置いた時の `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
 4. 取引の外で、住所を作る（K5-1 の `incoming_key` と `Objects.url`）。名前は `incoming/<研究室>/<受付>/<スロット>.tif`、期限は 15 分（[契約 §5.3](contracts.md#53-一時的な住所)）。受け付けの期限は 24 時間で、延ばさない（K16-2 が、48 時間を過ぎた `incoming/` を消すため）。
 
 - `sent` は、保管先に問い合わせ、大きさが申告と同じなら真。問い合わせは同時に 8 件まで。
 - 取り消しは、行を `expired` にし、`incoming/` の自分のファイルを消す。消せなくても成功にする（残りは K16-2 が消す）。
 - 期限の過ぎた受け付けは、10 分ごとの `tick` が、`dispatch` の前の取引で `expired` にする。答えに `uploads_expired`（数）を足す。`tick` が遅れても、上限の計算と `complete` は、いつも `expires` と今の時刻を比べる。
-- 上限の確認は、関数 `check_room(conn, workspace, files, bytes)` の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
+- 上限の確認は、`api/capacity.py` の `check_room(settings, workspace, added)`（F6 で作った）の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
 - 依頼と答えの型（`UploadRequest`、`UploadView`、`UploadList`）を `register_contract_schemas` に入れ、`local` で作る OpenAPI にも型だけを出す。
 
-**手順** 1. 移行 `0020_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
+**手順** 1. 移行 `0021_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
 
 **試験** `tests/test_cloud_uploads.py`（保管先は K5-1 の `tests/fake_s3.py`）
 - 同じ依頼を 2 回送ると、同じ番号が返る。中身が違えば 409。登録した後に送ると、その画像が返る。
@@ -750,19 +751,19 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 |---|---|---|---|---|
 | 1 | 1-12 | 中 | W13-2、K5-2 | なし |
 
-**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。
+**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。 W13 は、画像の取り込みの窓口 `POST /v1/workspaces/{wid}/imports` も Web サービスで開く（選んだファイルは保管先へ直接送り、読み取りは K12 で動く）。
 
 **変えるもの**
 - `api/cloud/uploads.py`、`web/lib/cloud-messages.ts`（`upload_incomplete`「届いていない画像があります。もう一度送ってください。」と `upload_hash_mismatch`）、`scripts/measure_upload_memory.py`（新規）。
 - `api/cloud/app.py`：K7 の外す窓口の一覧に、画像を本文で受ける 3 つを足す（`POST` の `/v1/intake/inspect`、`/v1/workspaces/{wid}/region-fields`、`/v1/workspaces/{wid}/region-fields/ome`）。
-- `infra/Dockerfile.python` の段 `cloud-api`：環境変数 `MALLOC_MMAP_THRESHOLD_=1048576`。
+- 画像を読む子プロセスの始めに `give_memory_back()`（`api/cloud/cache.py`、K5-1）を呼ぶ。API のプロセスは、起動の時に呼んでいる。
 - `tests/test_cloud_uploads.py`、`tests/test_cloud_app.py`、`tests/route_access_cases.py`。
 
 **仕様** `POST /v1/workspaces/{wid}/uploads/{upload_id}/complete`。本文は `{}`。
 
 1. 登録済みなら、その画像を 200 で返す。期限切れなら 410 `upload_expired`。
 2. 各ファイルを保管先に問い合わせる。ないものがあれば 409 `upload_incomplete`。
-3. メモリーの枠を取る。使う量は `1.8 × 申告した合計 + 20 MiB` と見積もり、1 つの台で合計 256 MiB まで。ほかに動いていなければ、これを超える 1 件も通す。60 秒待っても空かなければ 503 `busy_try_again`。
+3. `store.files.taking(1.8 × 申告した合計 + 20 MiB)`（K5-1）の中で、4 と 5 を行う。1 つの台の 256 MiB を、縮小画像を描く依頼などと分け合う。これを超える 1 件は、それだけで通る。誰も進まない時間が 120 秒続けば 503 `busy_try_again`。
 4. 1 つずつ読みながら SHA-256 を計算し、`draft` のフォルダーに書く。大きさか値が申告と違えば、保管先のそのファイルを消し、422 `upload_hash_mismatch`。受け付けは残るので、同じ受け付けで送り直せる（同じ名前には上書きできないので、消してから新しい住所を渡す）。
 5. `store.files.draft(wid, "fields", <field_id>, received={"ch0.tif": "<incoming/ の名前>", …})`（K5-2）と `register_field(…, keep_arrays=False)`。`publish()` は何も書かず、送られた場所を指す `storage` を返す。読めない画像は、いまと同じ 422 のコード。この時は受け付けも取り消す。
 6. 画像の行を足すのと同じ取引で（`register_field` の `confirm`）、受け付けがまだ `reserved` で期限内であることを確かめ、`completed` にする。違えば 410 `upload_expired` で、行を足さない。画像を 201 で返す。`incoming/` のファイルは消さない。
@@ -782,7 +783,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 申告したハッシュ値と、中身のハッシュ値が違うファイルは登録できない。
 - `complete` が、保管先に 1 バイトも書かない。
 - 読み取りが上限を超えた 1 件だけが 422 になり、同時に動いているほかの登録は終わる。
-- メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。`MALLOC_MMAP_THRESHOLD_` がないと、同じ 18 件で 728 MiB になった。解放した配列を、スレッドごとに持ち続けるため。
+- メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。大きい配列のメモリーをすぐに返す設定（`give_memory_back` と同じ）がないと、同じ 18 件で 728 MiB になった。
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_uploads.py tests/test_cloud_app.py tests/test_route_access.py`
 
 **完了の条件** 同じ画像を 2 回送っても 1 件。ハッシュ値の違うものは断る。
@@ -790,9 +791,9 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 **戻し方** RB-5。
 
 **注意**
-- Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、枠の 256 MiB を 128 MiB にする。
+- Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。控えの上限と、同時に使うメモリーの上限（256 MiB）は、いつも守られる（K5-1）。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、メモリーの上限を 128 MiB にする。
 - 古い 3 つの窓口を外すと、W14-2 が入るまで、Web サービスの画面から画像を足せない。W13-3 と W14-2 は続けてマージする。
-- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage` が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
+- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage`（取り込みでは `replaced_fields.storage` と `imports.storage` も）が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
 
 ### W14-1 画像の確認をブラウザーで行う
 
@@ -996,13 +997,13 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 | `session` | ログイン：期限切れ | 続けるには、ログインが必要です。描いた輪郭は、この画面に残っています。 | ログイン |
 
 - `unreachable` の間は、5 秒ごとに `GET /v1/session` で確かめる（いまの `RECONNECT_INTERVAL_MS`）。見えていないタブでは止める。`session` の間は確かめない。
-- 「ログイン」は、画面を移らずに、窓で `LoginForm`（W09-1）を開く。ログインが終わったら、いまの `onReconnected`（保存状態の読み直し）を呼ぶ。別の研究室の人が入った時は、`/` を開き直す（元の解析は 404 になるため）。
+- 「ログイン」は、新しいタブでログインの入口（W09-1 の `signInAddress`）を開く。Google の画面は、窓の中に出せない。ログインが終わると、W09-1 のタブどうしの知らせが元のタブに届くので、同じ人なら、いまの `onReconnected`（保存状態の読み直し）を呼ぶ。別の人が入った時は、W09-1 のとおり中身を捨てる。W09-1 が上に出す「ログインの期限が切れました。」は、この知らせに置き換える。
 - 切れている間も、画像を見る、拡大する、輪郭を描くことはできる。保存を押すと失敗し、描いた線は残る。
 - 解析は、切れている間も進む。つながったら、いまの追い方で続きを読む。画像の送信は、W14-2 のやり直しで続く。
 - 解析が待っている間に画面を開き直しても、操作できるようにする。いまの `recoverRun` は、解析が終わるまで `busy` のままなので、測定、画像の追加、AI への送信が無効で、中止のボタンも出ない。PC 版では数分で終わるが、Web サービスでは、枠（K6-2）や点検（K20-1）で何時間も待つことがある。`cloud` では、開き直した後も、実行を始めた時と同じように「実行を中止」を出し、保存した結果を見ることと書き出しを使えるようにする。
 - 動いている工程がなく、`waiting` の理由で止まっている間は、状態を読む間隔を 30 秒にする。ふだんの 1 秒（`RUN_POLL_MS`）のままだと、1 つのタブで 1 日 86,400 回になり、入口の無料の回数（W03-1 の「注意」）に近づく。
 
-**試験** `cloud-connection.test.ts`：答えと状態の対応。`connection.spec.ts`：RL-02 の一部。輪郭を 3 点まで描き、通信を切り、保存し、つなぎ直すと、同じ線のまま保存できる。Cookie を消してから保存し、その場でログインすると、同じ線のまま保存できる。すべての工程が枠で待っている解析を開き直し、中止できる。その間に状態を読む回数が、1 分に 3 回以下。コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/connection.spec.ts`
+**試験** `cloud-connection.test.ts`：答えと状態の対応。`connection.spec.ts`：RL-02 の一部。輪郭を 3 点まで描き、通信を切り、保存し、つなぎ直すと、同じ線のまま保存できる。Cookie を消してから保存し、新しいタブでログインすると、同じ線のまま保存できる。すべての工程が枠で待っている解析を開き直し、中止できる。その間に状態を読む回数が、1 分に 3 回以下。コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/connection.spec.ts`
 
 **完了の条件** 通信とログインが切れても、描いた輪郭が失われない。待っている解析を、開き直した画面から中止できる。
 
@@ -1050,27 +1051,26 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 
 **目的** 解析を選んで開き、名前を変え、ゴミ箱に移し、期間内に戻せるようにする。
 
-**いまの動き** 一覧の画面はない。番号なしで開くと、最も新しい解析が開く（`web/lib/workspace/review-preview.ts:75-82` の `newestWorkspaceId`）。作った解析の名前は、すべて「画像解析」になる（`web/lib/workspace/api-adapter.ts:277`）。
+**いまの動き** 一覧、`/` と `/workspace/` の使い分け、新しい解析の名前は、W09-1 がカードの形で作った（2026-12-26、オーナーの判断。表にはしない）。名前の変更、ゴミ箱、検索がない。
 
-**変えるもの** `web/app/page.cloud.tsx`（一覧に替える）、`web/components/workspace/WorkspaceList.tsx`、`workspace-list.module.css`、`web/lib/workspace-list.ts`、`workspace-list.test.ts`（新規）、`review-preview.ts:75`、`api-adapter.ts:277`、`apps/web/cloud-tests/workspaces.spec.ts`（新規）、`docs/web.md`。
+**変えるもの** `web/components/workspace/entry/AnalysisList.tsx`、`CloudWorkspace.tsx`、`entry.module.css`、`web/lib/analyses.ts` と試験、`apps/web/cloud-tests/workspaces.spec.ts`（新規）、`docs/web.md`。
 
 **仕様**
-- `/` は一覧、`/?view=trash` はゴミ箱、`/workspace/?id=<番号>` は解析、`/workspace/`（番号なし）は新しい解析。`cloud` の `newestWorkspaceId` は、いつも `undefined` を返す（空の解析から始まる。画像を足した時に番号が付き、いまの処理が住所に番号を入れる）。左上の `cytellect` は `/` を開く。
-- 解析を作る時の名前は、`cloud` では「{YYYY-MM-DD} の解析」（ブラウザーの日付）。
+- `/?view=trash` はゴミ箱。ほかの住所は [W09-1](#w09-1-ログイン最初の画面アカウント)のまま。
 
-| 画面 | 見出し | 表の列 | 行の操作 | ほか |
+| 画面 | 見出し | 出すもの | 1 件ごとの操作 | ほか |
 |---|---|---|---|---|
-| 一覧 | 解析 | 名前（開くリンク）、更新、容量 | 名前を変更、ゴミ箱に移動 | ボタン「新しい解析」、リンク「ゴミ箱」。1 件もない時は「解析：なし」 |
+| 一覧 | 解析 | W09-1 のカード。日付は更新の日にする | 名前を変更、ゴミ箱に移動 | リンク「ゴミ箱」 |
 | ゴミ箱 | ゴミ箱 | 名前、移動日、消去日 | 復元 | 「消去日を過ぎた解析は、画像と結果を含めて完全に消えます。」。リンク「解析」。空の時は「ゴミ箱：空」 |
 
-- 並びは、`updated`（なければ `created`）の新しい順。11 件以上の時だけ、欄「検索」（名前の一部で絞る）を出す。日付は、今年なら「12月24日 10:15」、違う年なら年を付ける。
-- 名前を変更：その行が欄「名前」になり、「保存」「取消」。Enter で保存、Esc で取消。1〜100 文字でなければ「名前は 1〜100 文字で入力してください。」。
+- 並びは、`updated`（なければ `created`）の新しい順。11 件以上の時だけ、欄「検索」（名前の一部で絞る）を出す。
+- 名前を変更：そのカードの名前が欄「名前」になり、「保存」「取消」。Enter で保存、Esc で取消。1〜100 文字でなければ「名前は 1〜100 文字で入力してください。」。
 - ゴミ箱に移動：尋ねずに移し、「「{名前}」をゴミ箱に移動しました。」と、ボタン「元に戻す」を、次の操作まで出す。`DELETE /v1/workspaces/{wid}` を使う。動いている解析は API が取り消す（K16-1）。
 - 復元：`POST …/restore`。成功したら「「{名前}」を復元しました。」とリンク「開く」。404 なら「保存期間を過ぎたため、復元できません。」とし、一覧を読み直す。
 - 開いている解析が、ほかの画面でゴミ箱に入った時は、次の依頼が 404 になる。「解析が見つかりません。」と、リンク「解析」を出す。
 - ゴミ箱からすぐに完全に消す操作は置かない（保管先の 14 日の削除の防止があるため）。
 
-**試験** `workspace-list.test.ts`：並び、日付、検索。`workspaces.spec.ts`：名前を変えて読み直す、移して元に戻す、ゴミ箱から復元して画像が開く、2 つの画面の片方で移すともう片方に案内が出る、キーボードだけで全部できる。画面は `design:ux-copy` と `cytellect-screen-check` で確かめる。コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/workspaces.spec.ts`
+**試験** `analyses.test.ts` に追加：更新の順、検索。`workspaces.spec.ts`：名前を変えて読み直す、移して元に戻す、ゴミ箱から復元して画像が開く、2 つの画面の片方で移すともう片方に案内が出る、キーボードだけで全部できる。画面は `design:ux-copy` と `cytellect-screen-check` で確かめる。コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/workspaces.spec.ts`
 
 **完了の条件** 期間内なら、画面から元に戻せる。
 
@@ -1082,9 +1082,9 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 |---|---|---|---|---|
 | 4 | 4-6 | 中 | W05-2、W06-1 | 変わらない |
 
-**目的** 研究室の代表と管理が、メンバーを招き、外し、役割を変えられるようにする。いまは、オーナーが `/admin` で行うしかない（W05-2）。
+**目的** 研究室の代表と管理が、メンバーを招き、外し、役割を変えられるようにする。いまは、オーナーが `/admin` で行うしかない（W05-2）。2026-12-26 のオーナーの判断では、ログインの画面に招待を置かない。研究室の中の招待を作るかどうかは、この作業を始める前に確かめる。
 
-**変えるもの** `services/proposal-worker/migrations/0008_lab_invitations.sql`（新規）、`relay/auth-store.ts`、`relay/lab-members.ts`、`lab-members.test.ts`（新規）、`relay/web-entrypoint.ts`、`relay/web-sessions.ts`、`services/app-worker/src/route.ts`、`src/index.ts` と試験。
+**変えるもの** `services/proposal-worker/migrations/0009_lab_invitations.sql`（新規）、`relay/auth-store.ts`、`relay/lab-members.ts`、`lab-members.test.ts`（新規）、`relay/web-entrypoint.ts`、`relay/web-sessions.ts`、`services/app-worker/src/route.ts`、`src/index.ts` と試験。
 
 **仕様**
 
@@ -1115,7 +1115,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 - 最後の代表は、外す、抜ける、移る、役割を下げる、のどれもできない（409 `last_owner`）。権限がない操作は 403 `role_required`。研究室のメンバーでない番号は 404 `member_not_found`。
 - W05-2 の `joinLab` は、最初の人を代表、あとの人をメンバーにする。招待から入る時のために、役割を渡せるようにする。
-- 招待は、メールアドレスに結び付く。住所に鍵を入れない（転送されたメールで、ほかの人が入れないように）。どの研究室にも入っていない人が、招待されたメールアドレスのコードでログインした時に、期限内の最も新しい招待で研究室に入る。招待があれば、オーナーの承認は要らない。`code` は、期限内の招待がある人にもコードを送る。`me` の答えに `"invitation": {"id", "lab", "expires_at"} | null` を足す（`lab` は研究室の名前。`move` に使う）。
+- 招待は、メールアドレスに結び付く。住所に鍵を入れない（転送されたメールで、ほかの人が入れないように）。どの研究室にも入っていない人が、招待されたメールアドレスの Google アカウントでログインした時に（アドレスの確かめ方は [W29](#w29-google-のログイン)と同じ）、期限内の最も新しい招待で研究室に入る。招待があれば、オーナーの登録は要らない。`me` の答えに `"invitation": {"id", "lab", "expires_at"} | null` を足す（`lab` は研究室の名前。`move` に使う）。
 - 招待のメール：件名「Cytellect への招待」。本文「研究室「{研究室名}」に招待されました。次のページで、このメールアドレスを使ってログインしてください。招待の期限：{日付}。{WEB_APP_ORIGIN}/login/」。
 - 回数：研究室ごとに 1 日 20 通まで、期限内の招待は 30 件まで（429 `account_rate_limited`、409 `invitation_limit`）。
 - 招かれた人にも、PC 版のクラウド機能の許可（`users.state`）は与えない。
@@ -1143,7 +1143,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 - アカウントの画面に「研究室を抜ける」と、招待がある時は「招待：{研究室名}（期限：{日付}）」とボタン「移る」を足す。「移る」の確認は「いまの研究室の解析は見られなくなります。」。
 - 失敗の文：`last_owner`「代表が 1 人だけのため、変更できません。」、`role_required`「この操作には、代表か管理の役割が必要です。」、`invitation_limit`「招待中の人が上限に達しました。」、`member_not_found`「メンバーが見つかりません。画面を再読み込みしてください。」。
 
-**試験** `members.spec.ts`：代表が招き、招かれた人がコードで入り、一覧に出る。外すと、開いている画面が 5 分以内にログインへ移る。
+**試験** `members.spec.ts`：代表が招き、招かれた人が Google で入り、一覧に出る。外すと、開いている画面が 5 分以内にログインへ移る。
 
 **完了の条件** 抜けた人は、5 分以内に見られなくなる。解析は研究室に残る。
 
@@ -1219,7 +1219,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **仕様**
 1. 中継サービス：`labs.closed_at` から 90 日の間は、その研究室の人のログインを受け付け、身元の書類に `"access": "read"` を足す（ふだんは項目を付けない）。`me` の答えに `"closes": "<日付>"` を足す。90 日を過ぎたら 401 `session_required`。すぐに止める時は、`remove_member` を使う。
-2. API：`Principal` に `access`（`full` か `read`）を足す。`read` の人の依頼は、K20-1 の「見るだけ」で許す窓口だけを通し、ほかは 403 `lab_closing` で断る。
+2. API：`Principal` に `access`（`full` か `read`）を足す。`read` の人の依頼は、K20-1 の「見るだけ」で許す窓口だけを通し、ほかは 403 `lab_closing` で断る。W06-1 の API は、`access` のある書類を断るので、API を先に公開し、その後で中継サービスを替える。
 3. 画面：解析の一覧の上に「この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。」。403 `lab_closing` の文も同じ。
 4. 消す：90 日を過ぎたら、オーナーが `cytellect cloud close-lab --lab <番号> --confirm` を動かす。その研究室のすべての解析を、K16-1 の「消す」でゴミ箱に移す。以後は、夜間の処理が、14 日後に本体と DB、30 日以内にバックアップから消す。`--confirm` がなければ、数と大きさだけを出す。自動では動かさない。
 5. 示す：`cytellect cloud purge-report --lab <番号>` は、`purges` から、解析の番号、ゴミ箱に入れた日時、本体から消えた日時、バックアップから消えた日時を JSON で出す。全部に `backup_deleted` があれば `"complete": true`。研究室へ渡す書類の形は、別紙。
@@ -1257,34 +1257,36 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 4 | 4-7 | 中 | W06-1、W11-1 | なし。PC 版のログインは変えない |
+| 1 | 1-11 | 中 | W05-1、W06-1、W09-1 | なし。PC 版のログイン（メールのコード）は変えない |
 
-**目的** コードのメールが届かない研究機関の人が、Google のアカウントで入れるようにする。同じ人を 2 つに分けない。
+**目的** Web サービスのログインを、Google に替える（2026-12-26、オーナーの判断。段階 4 から移した）。メールのコードによる Web のログインと、Web の利用申請はなくす。同じ人を 2 つに分けない。
 
-**変えるもの** `services/proposal-worker/migrations/0010_identities.sql`（新規）、`relay/google-login.ts`、`google-login.test.ts`（新規）、`relay/web-entrypoint.ts`、`services/app-worker/src/route.ts`、`src/index.ts`、`WebLogin.tsx`、`WebAccountScreen.tsx`、`SECURITY.md` と `SECURITY.en.md`。
+**変えるもの** `services/proposal-worker/migrations/0008_identities.sql`（新規）、`relay/google-login.ts`、`google-login.test.ts`（新規）、`relay/web-entrypoint.ts`（`code` と `verify` の入口をなくす）、`relay/access.ts`（署名の確かめ方を共有する）、`services/app-worker/src/route.ts`、`src/index.ts`、`scripts/cloud_stack.py`（Google の代わりを、本物と同じ窓口にする）、`SECURITY.md` と `SECURITY.en.md`。
 
 **仕様**
-- 表 `user_identities (provider TEXT CHECK (provider = 'google'), subject TEXT, user_id TEXT REFERENCES users (id), email TEXT, created_at INTEGER, PRIMARY KEY (provider, subject))`（`email` は画面に出すだけ）。人を見分けるのは、Google の `sub` だけ。メールアドレスでは見分けない（[Google の説明](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)）。
-- 流れ：`GET /v1/auth/web/google/start?next=` が、`state`、`nonce`、PKCE（戻りの `code` を横取りされても使えなくするしくみ。S256）を作り、10 分の Cookie `__Host-cytellect-google`（`SameSite=Lax`）に入れて、Google へ移す。求める範囲は `openid email` だけ。`GET /v1/auth/web/google/callback` は、`state` を比べ、`code` を中継サービスへ渡す。中継サービスが Google とトークンを交換し、署名（Google の公開鍵、RS256）、`iss`、`aud`、`exp`、`nonce` を確かめる。
-- 戻りの答えは、転送ではなく、200 の小さなページで Cookie を書き、そのページから `next` へ移る。Google から続く転送では、`SameSite=Strict` の Cookie が次の依頼に付かないため。
+- 表 `user_identities (provider TEXT CHECK (provider = 'google'), subject TEXT, user_id TEXT REFERENCES users (id), created_at INTEGER, PRIMARY KEY (provider, subject), UNIQUE (provider, user_id))`。人を見分けるのは、Google の `sub` だけ。メールアドレスでは見分けない（[Google の説明](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)）。
+- 流れ：`GET /v1/auth/web/google/start?next=` が、`state`、`nonce`、PKCE（戻りの `code` を横取りされても使えなくするしくみ。S256）を作り、10 分の Cookie `__Host-cytellect-google-<state>`（`HttpOnly`、`SameSite=Lax`。2 つのタブで始めても、どちらも入れる。新しいものから 5 つまで残す）に入れて、Google へ移す。求める範囲は `openid email` だけ。共用の PC で前の人のまま入らないように、いつもアカウントを選ばせる（`prompt=select_account`）。`GET /v1/auth/web/google/callback` は、`state` を比べ、`code` を中継サービスへ渡す。中継サービスが Google とトークンを交換し、署名（Google の公開鍵、RS256）、`iss`、`aud`、`exp`、`nonce` を確かめる。
+- 戻りの答えは、転送ではなく、200 の小さなページで Cookie を書き、そのページから `next` へ移る。Google から続く転送では、`SameSite=Strict` の Cookie が次の依頼に付かないため。入れなかった時の戻り方は [W09-1](#w09-1-ログイン最初の画面アカウント)。
+- ログインすると、同じブラウザーの前のログイン状態を終わらせる（中継サービスの `end(hash)`）。Google からの戻りには `Strict` の Cookie が付かないため、ログイン状態のハッシュを、`Lax` の Cookie `__Host-cytellect-here` に置く。ハッシュでは、だれも入れない。やめた時と入れなかった時は、前のログイン状態を残す。
+- `next` は、画面の住所（`/workspace/` と `/account/`、その問い合わせ文字列、`/login/?done`）だけを受ける。ほかは `/` にする。
 
 | 場合 | すること |
 |---|---|
-| `sub` が登録済み | その人としてログインする |
-| `sub` は初めてで、`email` が登録済みの人か、期限内の招待と一致し、Google がそのアドレスを管理している（`@gmail.com` で終わるか、`email_verified` が真で `hd` がある） | その人に `sub` を結び付けてログインする。招待なら研究室に入る（W11-1 と同じ） |
-| `email` は一致するが、Google が管理していない | 結び付けない。メールのコードを 1 回求め、通ったら結び付ける |
-| 一致する人も招待もない | 新しい人を作らない。「この Google アカウントは登録されていません。招待を受けたメールアドレスで、ログインしてください。」 |
+| `sub` が登録済み | その人としてログインする。メールアドレスが変わっていてもよい |
+| `sub` は初めてで、`email` が、まだ Google と結び付いていない登録済みの人と一致し、Google が本人のものと確かめている（`email_verified` が真）。大学のアドレスで作った Google アカウントでも入れる | その人に `sub` を結び付けてログインする |
+| そのほか（登録がない、停止した人、研究室に入っていない人、Google が確かめていないアドレス） | `#unknown=<メールアドレス>` へ戻す。人を作らず、何も記録せず、だれにも知らせない |
 
-- `me` は `google`（`{"email"}` か `null`）を返し、401 の本文にも `google_login`（鍵があれば真）を付ける。ログインの画面は、これが真の時だけボタンを出す。外す窓口は `POST /v1/auth/web/google/unlink`。コードを求める時は、確かめた `sub` とメールアドレスを D1 に 10 分だけ置き、同じアドレスの `verify` が通ったら結び付ける。
-- アカウントの画面に「Google アカウント：なし／{メールアドレス}」と、ボタン「追加」「外す」。追加は、ログインしたまま同じ流れを通る。ほかの人に結び付いた `sub` は 409 `identity_in_use`（「この Google アカウントは、ほかの利用者に登録されています。」）。外しても、メールのコードで入れる。
-- ログインの画面では、メールの欄の下にボタン「Google でログイン」。
-- 鍵 `GOOGLE_LOGIN_CLIENT_ID` と `GOOGLE_LOGIN_CLIENT_SECRET` は、中継サービスの秘密に置く。なければ、ボタンを出さず、道は 404。検証と本番で別のクライアントにする。
+- 使えるのは、W05-1 と同じく、研究室に入っていて、停止していない人だけ。研究室と人は、オーナーが管理ページの「研究室」（[W05-2](#w05-2-オーナーの承認で研究室を作る)）で登録する。
+- 失敗のコード：`sign_in_cancelled`（Google でやめた。画面には出さない）、`sign_in_failed`（`state` の違い、10 分の期限切れ、そのほか）、`account_rate_limited`、`account_cloud_unavailable`。
+- 鍵 `GOOGLE_LOGIN_CLIENT_ID` と `GOOGLE_LOGIN_CLIENT_SECRET` は、中継サービスの秘密に置く。なければ `#failed=account_cloud_unavailable` へ戻す。検証と本番で別のクライアントにする。Google の画面での登録は、オーナーが行う。
 
-**試験** `google-login.test.ts`（鍵の組を試験の中で作る）：表の 4 行。同じ人が、先にコード、後で Google、その逆、メールアドレスを変えた後の Google で入っても、`users` は 1 行。`state` の違い、`nonce` の違い、期限切れ、別の `aud`、`email_verified` が偽を断る。`next` にほかの住所を入れても移らない。
+**試験** `google-login.test.ts`（鍵の組を試験の中で作る）：表の 3 行。同じ人がメールアドレスを変えた後の Google で入っても、`users` は 1 行。`state` の違い、`nonce` の違い、期限切れ、別の `aud`、`email_verified` が偽を断る。`next` にほかの住所を入れても移らない。`cloud-tests/entry.spec.ts` を、Google の代わりの窓口で通す。
 
-**完了の条件** 同じ人が 2 つに分かれない。
+- 入口のなくなった `webCode` と `webVerify`、管理ページの Web の申請、使わなくなった列は、次の PR でまとめて消す。
 
-**戻し方** 鍵を消すと、ボタンと道がなくなる。メールのコードでは入れる。
+**完了の条件** 同じ人が 2 つに分かれない。登録のないアカウントで、利用者、研究室、アカウントの行が 1 つも増えない（回数の制限は、IP アドレスのハッシュだけを数える）。
+
+**戻し方** RB-5。鍵を消すと、だれも新しくログインできない（ログイン中の人は、そのまま使える）。
 
 ### K18 AI への依頼を裏で動かす
 
