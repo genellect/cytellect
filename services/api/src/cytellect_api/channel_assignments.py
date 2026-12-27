@@ -104,9 +104,12 @@ def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignme
             entry = assigned.get(channel["channel_id"])
             if entry is None:
                 continue
-            channel.update(stain=entry["stain"], label=entry["stain"] or channel["channel_id"])
             channel.pop("identity_confirmed", None)
-            channel["identity_source"] = "user_entered" if entry["stain"] is not None else "unresolved"
+            if entry["stain"] is not None:
+                channel.update(stain=entry["stain"], label=entry["stain"], identity_source="user_entered")
+            elif channel.get("stain"):  # taken away by the researcher
+                channel.update(stain=None, label=channel["channel_id"], identity_source="unresolved")
+            # (Without a stain a channel stays called as its file calls it: "EdU".)
             if include_roles:
                 channel["assignment_role"] = entry["role"]
     return result

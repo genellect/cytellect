@@ -18,6 +18,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, FiniteFloat
 
 from .older_results import said_now
+from .one_colour import provenance_of
 from .regions import Id, RegionModel
 
 VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
@@ -246,8 +247,7 @@ def types_differ(types: Iterable[str]) -> bool:
 
 def value_types(fields: Iterable[Mapping[str, Any]], used: Collection[str], channel_id: str) -> set[str]:
     """The types of the images of this channel in the measured fields that are used."""
-    return {provenance["dtype"] for field in fields if field["field_id"] in used
-            for provenance in field["channel_provenance"] if provenance["channel"]["channel_id"] == channel_id}
+    return {read["dtype"] for field in fields if field["field_id"] in used if (read := provenance_of(field, channel_id)) is not None}
 
 
 def dates_disjoint(a: Iterable[str | None], b: Iterable[str | None]) -> bool:

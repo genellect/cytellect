@@ -14,7 +14,7 @@ from pydantic import (
 )
 
 from .contracts import PlotSpec
-from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, _omit_default
+from .descriptive_contracts import CompartmentMissingSummary, OtherStain, RegionSelection, _omit_default
 from .experiment_strata import StratumRecord
 from .group_comparison_contracts import ComparisonEstimates, ComparisonSelection
 from .region_comparison_contracts import (
@@ -199,7 +199,7 @@ class RegionComparisonRequestV3(RegionModel):
 class PValueState(RegionModel):
     """Whether the comparison has a p value, and if not why."""
     shown: bool
-    reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs",
+    reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs", "nuclear_stains_differ",
                     "threshold_types_differ", "pixel_sizes_differ"] | None = None
     # Two experiments per group would give a p value that is not shown now; the researcher can ask for it.
     from_two: bool = False
@@ -210,7 +210,8 @@ class ComparisonNote(RegionModel):
 
     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
     ``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.
-    ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
+    ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``nuclear_stains_differ`` (the brightness of the nuclei is that of
+    different stains), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
     part differs, and they are compared.
@@ -218,7 +219,7 @@ class ComparisonNote(RegionModel):
     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
     them (``compared`` of their unit is false)."""
     code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
-                  "threshold_types_differ", "storage_differs", "settings_differ", "settings_differ_in_units", "settings_differ_in_part", "pixel_sizes_differ", "pixel_sizes_differ_in_part",
+                  "threshold_types_differ", "storage_differs", "nuclear_stains_differ", "settings_differ", "settings_differ_in_units", "settings_differ_in_part", "pixel_sizes_differ", "pixel_sizes_differ_in_part",
                   "days_differ", "not_recorded", "without_pixel_size"]
     conditions: list[str] = Field(default_factory=list)
     units: list[str] = Field(default_factory=list)
@@ -375,6 +376,8 @@ class RegionAssociationResult(RegionModel):
     counts: list[dict[str, Any]]
     missingness: list[dict[str, Any]]
     warnings: list[str]
+    # Images that hold another stain under the ID of a colour that was read, or no such colour; the result is that of the others.
+    other_stains: list[OtherStain] = Field(default_factory=list, exclude_if=lambda value: not value)
     # Present only for a cohort of one declared stratum (experiment design 1.1.0).
     stratum: StratumRecord | None = Field(default=None, json_schema_extra=_omit_default)
 

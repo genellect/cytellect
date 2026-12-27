@@ -19,9 +19,12 @@ if TYPE_CHECKING:
 # A way in which images can differ: the value that each image has there. An image without a record is absent.
 Way = Mapping[str, Any]
 # The respects that matter, in the order in which one is named.
-# THRESHOLD: images that share a threshold, which decides about their nuclei, hold different types of numbers.
-THRESHOLD, STORAGE, SETTINGS, PIXELS = "threshold_types_differ", "storage_differs", "settings_differ", "pixel_sizes_differ"
-MATTERS = (THRESHOLD, STORAGE, SETTINGS, PIXELS)
+# THRESHOLD: images that share a threshold, which decides about their nuclei, hold different types of numbers. DYE: the brightness of the
+# nuclei is that of different stains, such as DAPI and Hoechst.
+THRESHOLD, STORAGE, DYE, SETTINGS, PIXELS = "threshold_types_differ", "storage_differs", "nuclear_stains_differ", "settings_differ", "pixel_sizes_differ"
+MATTERS = (THRESHOLD, STORAGE, DYE, SETTINGS, PIXELS)
+# Values that differ in one of these have no common unit at all, however few they are.
+UNITS = (STORAGE, DYE)
 # How differently two groups can have been taken before their difference can come from it. Over all experiments together, when one
 # of them counts as taken alike: by how much the mean exposure times differ (as independent values, which spread more), and which part
 # of the images of a group would have to change their other settings for the same mixture. What goes one way in some
@@ -68,21 +71,22 @@ class Taken:
         return [way for code in codes for way in self.ways.get(code, ()) if len({way[fid] for fid in images if fid in way}) > 1]
 
     def types(self, unit: Unit) -> frozenset[Any]:
-        """The types of numbers that the images behind a value hold."""
-        return frozenset(way[fid] for way in self.ways.get(STORAGE, ()) for fid in self._pictures([unit]) if fid in way)
+        """The types of numbers that the images behind a value hold, and the stains of their nuclei: each a unit of its own."""
+        return frozenset((code, way[fid]) for code in UNITS for way in self.ways.get(code, ()) for fid in self._pictures([unit]) if fid in way)
 
     def on_one_scale(self, units: Iterable[Unit]) -> bool:
-        """Whether these values can stand beside each other: no brightnesses of images that hold different types of numbers. Results
-        from before images of all types were taken are calculated again without this."""
-        return not self.raw or not said_now() or len(frozenset().union(*map(self.types, units))) < 2
+        """Whether these values can stand beside each other: no brightnesses of images that hold different types of numbers, or of
+        different stains of the nuclei. Results from before images of all types were taken are calculated again without this."""
+        types = frozenset().union(*map(self.types, units))
+        return not self.raw or not said_now() or all(sum(code == own for own, _ in types) < 2 for code in UNITS)
 
-    def same_types(self, first: Sequence[Unit], second: Sequence[Unit], within: bool) -> bool:
-        """Whether all values come from images of one type of numbers in every experiment; as independent values brightnesses in all
-        of them, because those of different types have no common unit."""
+    def same_types(self, first: Sequence[Unit], second: Sequence[Unit], within: bool, codes: Collection[str] = UNITS) -> bool:
+        """Whether all values come from images of one type of numbers, and of one stain of the nuclei, in every experiment; as independent
+        values brightnesses in all of them, because those of different ones have no common unit."""
         places = defaultdict[Any, list["Unit"]](list)
         for unit in (*first, *second):
             places[None if self.raw and not within else (unit.block,) if unit.block is not None else (unit.group, unit.unit)].append(unit)
-        return not any(self._ways([STORAGE], self._pictures(own)) for own in places.values())
+        return not any(self._ways(codes, self._pictures(own)) for own in places.values())
 
     def _read(self, codes: Collection[str], places: Sequence[Sequence[Unit]]) -> dict[Unit, tuple[float | None, dict[Any, float]]]:
         """For every value of these experiments the mean exposure time of its images, and the part of its images in each combination of
@@ -180,13 +184,14 @@ class Taken:
         return code == THRESHOLD and not self.one_threshold or bool(self.ways.get(code)) or code == SETTINGS and len({*self.exposures.values()}) > 1
 
     def why_not(self, first: Sequence[Unit], second: Sequence[Unit], within: bool, *, ratios: bool = True) -> str | None:
-        """Why two groups cannot be compared: other types of numbers, or images taken so differently in more than one experiment that
+        """Why two groups cannot be compared: other types of numbers, other stains of the nuclei, or images taken so differently in more than one experiment that
         their difference can come from it. None where they can. ``ratios``: whether the changes within experiments are ratios, which do
         not depend on the scale of each experiment."""
         if not self.one_threshold:
             return THRESHOLD
-        if self.ways.get(STORAGE) and not (self.same_types(first, second, within) and (ratios or self.on_one_scale([*first, *second]))):
-            return STORAGE
+        for code in UNITS:
+            if self.ways.get(code) and not (self.same_types(first, second, within, [code]) and (ratios or self.on_one_scale([*first, *second]))):
+                return code
         codes = [code for code in (SETTINGS, PIXELS) if self.matters(code)]
         if not codes or self.otherwise(codes, first, second, within) < 2:
             return None
@@ -227,10 +232,10 @@ def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callab
                 if not any(days):
                     against[code, (), a].append(b)
                 continue
-            some = tuple(sorted(taken.named(code, own.first, own.second, own.why == code))) if own.within and code not in (THRESHOLD, STORAGE) else ()
+            some = tuple(sorted(taken.named(code, own.first, own.second, own.why == code))) if own.within and code not in (THRESHOLD, *UNITS) else ()
             if own.why == code:
                 against[code, some, a].append(b)
-            elif code not in (THRESHOLD, STORAGE) and (some if own.within else taken.otherwise([code], own.first, own.second, False)):
+            elif code not in (THRESHOLD, *UNITS) and (some if own.within else taken.otherwise([code], own.first, own.second, False)):
                 against[code + ("_in_units" if code == SETTINGS and own.within else "_in_part"), some, a].append(b)
         # Groups that differ in the same way from the same others share a sentence.
         for (name, units, group), others in against.items():

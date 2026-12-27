@@ -619,6 +619,63 @@ def test_only_a_brightness_needs_files_with_the_same_bits_in_all_experiments():
     assert (result["comparisons"], result["p_value"]["reason"]) == ([], "storage_differs")
 
 
+def nuclei_stained_with(stains, report, config):
+    """The outlines are those of the nuclei, shown by the channel "dna", which these images have in another stain than Hoechst."""
+    report["recipe"] = config["recipe"] = {**config["recipe"], "source": "stardist_nuclear", "defining_channel_id": "dna", "nuclear_role_source": "recorded_stain", "version": "1.2.0",
+                                           "detector": {"model": "Versatile (fluorescent nuclei)"}}
+    for fid, table in report["field_tables"].items():
+        table["region_set"].update(source="stardist_nuclear", defining_channel_id="dna")
+        for channel in (table["channel_provenance"][1]["channel"], config["field_snapshot"][fid]["image_info"]["channels"][1]):
+            assert channel["channel_id"] == "dna"
+            channel.update(stain=stains.get(fid, "Hoechst"), label=stains.get(fid, "Hoechst") or "dna")
+
+
+@pytest.mark.parametrize("version", ["2.1.0", "3.0.0"])
+def test_the_brightness_of_different_nuclear_stains_has_no_common_unit(version, tmp_path):
+    """DAPI and Hoechst show the same nuclei, but not equally bright. Everything else of these images is compared as ever."""
+    def result(stains, metric="mean", channel="dna", shared=True):
+        report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO", shared=shared)
+        nuclei_stained_with(stains, report, config)
+        asked = {**asked, "selection": {**SELECTION, "metric": metric, "channel_id": channel}}
+        if version == "2.1.0":
+            asked = {"mode": asked["mode"], "version": version, "selection": asked["selection"], "conditions": ["DMSO", "drug"], "acquisition_review": {"basis": "file-records", "version": "acquisition-record/1.0.0"},
+                     "design": {"kind": "paired" if shared else "independent", "runs": "separate", "unit_definition": "culture", "pairing_basis": "p" if shared else None}, "comparison_family": {"family_id": "f", "kind": "planned", "contrasts": [["drug", "DMSO"]]}, "test": "paired-t" if shared else "welch-t"}
+        return analyze_region_comparison(report, config, asked)
+    drug = dict.fromkeys(("drug0", "drug1", "drug2"), "DAPI")
+    withheld = result(drug)
+    assert withheld["comparisons"] == [] and withheld["acquisition"]["test_withheld"] == ["acquisition_nuclear_stains_differ"] and len(withheld["unit_summary"]) == 6
+    assert withheld["channel"]["stain"] == "DAPI or Hoechst"
+    # The brightness of another stain, another way to write the same one, and one that nobody named.
+    for other in (result(drug, channel="actin"), result(dict.fromkeys(drug, "Hoechst 33342")), result(dict.fromkeys(drug, None))):
+        assert other["acquisition"]["test_withheld"] == [] and len(other["comparisons"]) == 1
+    run = result({"DMSO2": "DAPI", "drug2": "DAPI"})
+    if version == "2.1.0":
+        assert run["comparisons"] == []
+        return
+    # (All areas are equal here, and that is the reason why nothing is tested.)
+    assert result(drug, "area_px", None)["p_value"]["reason"] == "no_variation"
+    assert withheld["p_value"]["reason"] == "nuclear_stains_differ" and [note["code"] for note in withheld["notes"]] == ["nuclear_stains_differ"]
+    assert "not all nuclei of drug were stained with the same dye as those of DMSO, so that their brightness cannot be compared" in pictured(withheld, tmp_path)[0]
+    # An experiment that has one dye throughout is compared within itself, by the ratio; as independent values it is not.
+    assert run["comparisons"] == result({})["comparisons"] != [] and run["acquisition"]["nuclear_stains_differ_between_units"] is True
+    assert "types_differ_between_units" not in run["acquisition"]
+    assert any("stained with different dyes" in sentence for sentence in experiment_comparison_text.acquisition_sentences(run))
+    assert result({"DMSO2": "DAPI", "drug2": "DAPI"}, shared=False)["p_value"]["reason"] == "nuclear_stains_differ"
+
+
+def test_a_comparison_holds_the_images_that_have_its_stain():
+    """One image of the drug has NPM1 where the others have phalloidin, and one names nothing."""
+    report, config, asked = measured({"DMSO": [1, 2, 3.5, 3], "drug": [4, 5, 9, 7]}, control="DMSO")
+    for fid, stain in (("drug3", "NPM1"), ("DMSO1", None)):
+        for channel in (report["field_tables"][fid]["channel_provenance"][0]["channel"], config["field_snapshot"][fid]["image_info"]["channels"][0]):
+            channel.update(stain=stain, label=stain or channel["channel_id"])
+    result = analyze_region_comparison(report, config, asked)
+    assert result["other_stains"] == [{"channel_id": "actin", "stain": "NPM1", "field_ids": ["drug3"]}] and result["channel"]["stain"] == "phalloidin"
+    assert {row["field_id"] for row in result["plot_data"]} == {*report["field_tables"]} - {"drug3"} == {row["field_id"] for row in result["source_field_ledger"]}
+    assert result["source_fingerprint"] == analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})["source_fingerprint"]
+    assert "other_stains" not in analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
+
+
 @pytest.mark.parametrize("raw,mixed,why", [(False, False, None), (False, True, STORAGE), (True, False, STORAGE)])
 def test_a_proportion_is_not_compared_where_one_experiment_mixes_the_bits(raw, mixed, why):
     """``mixed``: the first experiment holds both groups, one in a file of 16 bits and the other in one of 8."""

@@ -111,6 +111,13 @@ def image_channels(canonical) -> tuple[str | None, str | None, dict[str, str]]:
     return measured, counterstain, names
 
 
+def ids_in(source, measured, counterstain) -> tuple[str | None, str | None]:
+    """The IDs of both stains in one image: that of the nuclei can be another one there (one_colour.py)."""
+    region = source.get("region_set") or {}
+    own = region.get("defining_channel_id") if region.get("source") == "stardist_nuclear" else counterstain
+    return source.get("measured_channel_id") or measured, own if counterstain else None
+
+
 def _regions_of(canonical, field_id) -> list[tuple[int, float]]:
     return [(int(row["region_id"]), float(row["value"])) for row in canonical.get("plot_data") or []
             if row.get("field_id") == field_id and row.get("region_id") is not None

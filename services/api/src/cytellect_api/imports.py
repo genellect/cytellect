@@ -268,8 +268,8 @@ def without_picture(found, out=frozenset()) -> list[dict[str, Any]]:
     groups: dict[tuple, list[dict[str, Any]]] = {}
     for one in found.get("without", []):
         if not (one["numbers"] and out.issuperset(one["numbers"])):
-            needs = () if one["why"] == "companions_missing" and len(folders) > APART else tuple(one.get("needs", ()))
-            groups.setdefault((one["why"], one.get("form"), needs, bool(one.get("kept")), bool(one.get("chosen")), one.get("count")), []).append(one)
+            folder = () if one["why"] == "companions_missing" and len(folders) > APART else tuple(one.get("needs", ()))
+            groups.setdefault((one["why"], one.get("form"), folder, bool(one.get("kept")), bool(one.get("chosen")), one.get("count")), []).append(one)
     listed = []
     for (why, form, _, kept, chosen, count), alike in groups.items():
         names, free = [one["path"] for one in alike], min(one.get("bytes_free", 0) for one in alike)
@@ -390,7 +390,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             if earlier is not None:
                 return import_view(conn, earlier)
         total = sum(file.bytes for file in body.files)
-        require_room(total)
+        require_room(0)
         iid = uid()
         while import_folder(store, wid, iid).exists():
             iid = uid()
@@ -471,7 +471,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 files[number] = other
             files += announced(new, files, out, record["found"].get("missed", ()))
             more = sum(file.bytes for file in new)
-            require_room(more + sum(file["bytes"] for file in again.values()))
+            require_room(0)
             with store.transaction() as conn:
                 touch(conn, wid)
                 now = one_import(conn, wid, iid, imports.c.listed, imports.c.progress)
@@ -543,7 +543,8 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             path = arriving_file(store, record, number)
             if not content and at < size or not path.exists() and import_file(store, record, number).is_file():
                 return
-            require_room(len(content))
+            # The rest of this file has to fit. One that does not is refused at its first piece, and what fits beside it is taken.
+            require_room(size - at)
             try:
                 with open(path, "r+b", opener=lambda name, flags: os.open(name, flags | (0 if at else os.O_CREAT), 0o644)) as stream:
                     stream.seek(at)

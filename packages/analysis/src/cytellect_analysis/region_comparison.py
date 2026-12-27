@@ -17,10 +17,10 @@ from .acquisition_record import (
     types_differ,
     value_types,
 )
-from .colour_identity import of_all
 from .descriptive import SAFE_ERROR_CODES as DESCRIPTIVE_ERRORS
 from .descriptive import _finite, prepare_region_observations
 from .nuclear_features import reads_no_stain, samples_space
+from .one_colour import colour_read, ids_of, provenance_of, stains_of_the_nuclei, under_one_id
 from .region_comparison_contracts import RegionComparisonRequest, RegionComparisonResult, reads_records
 from .region_source import _measurement_policy, source_fingerprint
 from .saturation import by_condition, warnings_of
@@ -182,7 +182,7 @@ def _design_ledger(snapshot, observations, report, request, control_fields=None,
 # Why a comparison requested with a test is described instead, in the order one reason is named. Each is a fact read from
 # the files or the dates; the means, the runs' differences and the figure are never withheld for it.
 WITHHELD = ("acquisition_settings_differ", "acquisition_dates_disjoint", "acquisition_pair_dates_differ",
-            "acquisition_pixel_sizes_differ", "acquisition_value_types_differ")
+            "acquisition_pixel_sizes_differ", "acquisition_value_types_differ", "acquisition_nuclear_stains_differ")
 
 
 def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
@@ -206,6 +206,9 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
         channel = request.selection.channel_id
         if types_differ(value_types(sources, used, channel)):
             withheld.append("acquisition_value_types_differ")
+        infos = under_one_id(infos, sources, channel)
+        if len({*stains_of_the_nuclei(field for field in sources if field["field_id"] in used).values()}) > 1:
+            withheld.append("acquisition_nuclear_stains_differ")
         settings = compare_settings(infos, [channel])
         if settings["state"] == "different":
             withheld.append("acquisition_settings_differ")
@@ -279,8 +282,8 @@ def _acquisition(sources, snapshot, selected, field_ledger, request):
             raise ValueError("region_comparison_acquisition_batch_required")
         batches[fid] = batch
         if not area:
-            provenance = next(p for p in field["channel_provenance"]
-                              if p["channel"]["channel_id"] == request.selection.channel_id)
+            provenance = provenance_of(field, request.selection.channel_id)
+            assert provenance is not None
             dtypes.add(provenance["dtype"])
     if len(dtypes) > 1:
         raise ValueError("region_comparison_incompatible_intensity_scale")
@@ -310,7 +313,7 @@ def compare_regions(report, config, request):
         snapshot, observations, report, request)
     acquisition, warnings = _acquisition(sources, snapshot, selected, ledger, request)
     saturation = ([] if reads_no_stain(request.selection.metric)
-                  else by_condition(selected, report["field_tables"], request.selection.channel_id))
+                  else by_condition(selected, report["field_tables"], ids_of(report, request.selection.channel_id)))
     warnings.extend(warnings_of(saturation))
     frame = pd.DataFrame(selected)
     field_summary, sample_summary, units = aggregate_unit_observations(frame, "value")
@@ -354,8 +357,7 @@ def compare_regions(report, config, request):
     warnings += ["acquisition_comparability_user_confirmed_not_machine_verified",
                  "pointwise_confidence_intervals_are_not_holm_adjusted"]
     source = sources[0]
-    channel = (of_all(p["channel"] for one in sources for p in one["channel_provenance"] if p["channel"]["channel_id"] == request.selection.channel_id)
-               if request.selection.channel_id is not None else None)
+    channel = colour_read(sources, request.selection.channel_id)
     return RegionComparisonResult(
         inference_version=VERSION, revision_id=report["revision_id"], source_fingerprint=source_fingerprint(report, config),
         spec=request, metric=request.selection.metric, unit=unit, region=source["region_set"], channel=channel,

@@ -15,6 +15,7 @@ import numpy as np
 import tifffile
 
 from .background_candidate import Occupied, occupied_sha256
+from .compartment_review import recipe_in
 from .exports import environment
 from .exports_csv import write_csv
 from .field_bands import band_rows, in_bands, let_go, save_plane
@@ -466,6 +467,8 @@ def _region_methods(config, report, provenance):
         lines.append(f"Signal detector protocol 1.0.0; recipe {request.recipe.version}; "
                      f"defining channel {request.recipe.defining_channel_id}; settings "
                      + json.dumps(request.recipe.detector.model_dump(mode="json"), sort_keys=True) + ".")
+    if others := config.get("nuclear_channels"):
+        lines.append("The nuclei have another channel ID in some fields: " + ", ".join(f"{fid} {cid}" for fid, cid in sorted(others.items())) + ".")
     for fid in request.field_ids:
         info = RegionImageInfo.model_validate(config["field_snapshot"][fid]["image_info"])
         labels = "; ".join(f"{channel.channel_id}: {channel.label} (stain: {channel.stain or 'not recorded'})"
@@ -1027,7 +1030,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
                      if (name := f"masks/{fid}/saturated-{cid}.npy") in manifest["files"]}
         table = measure_regions_versioned(channels, labels, backgrounds, scientific_specification(
             field_id=fid, revision_id=report["revision_id"], mask_revision_id=mask_record["mask_revision_id"],
-            recipe=request.recipe, image_info=info, measurement=request.measurement,
+            recipe=recipe_in(request.recipe, (report.get("nuclear_channels") or {}).get(fid)), image_info=info, measurement=request.measurement,
         ), background_exclusion=background_exclusions.get(fid)
            if request.measurement is not None and request.measurement.mode == "automatic_background" else None,
            limits=saved_limits(report["field_tables"][fid], info, channels, saturated))

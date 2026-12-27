@@ -6194,6 +6194,13 @@
             "type": "array",
             "title": "Warnings"
           },
+          "other_stains": {
+            "items": {
+              "$ref": "#/components/schemas/OtherStain"
+            },
+            "type": "array",
+            "title": "Other Stains"
+          },
           "stratum": {
             "anyOf": [
               {
@@ -8705,6 +8712,13 @@
             "type": "array",
             "title": "Warnings"
           },
+          "other_stains": {
+            "items": {
+              "$ref": "#/components/schemas/OtherStain"
+            },
+            "type": "array",
+            "title": "Other Stains"
+          },
           "omnibus": {
             "anyOf": [
               {
@@ -9125,6 +9139,7 @@
               "images_without_unit",
               "threshold_types_differ",
               "storage_differs",
+              "nuclear_stains_differ",
               "settings_differ",
               "settings_differ_in_units",
               "settings_differ_in_part",
@@ -9179,7 +9194,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false)."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``nuclear_stains_differ`` (the brightness of the nuclei is that of\ndifferent stains), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false)."
       },
       "ComparisonRecord": {
         "properties": {
@@ -10924,6 +10939,13 @@
             },
             "type": "array",
             "title": "Warnings"
+          },
+          "other_stains": {
+            "items": {
+              "$ref": "#/components/schemas/OtherStain"
+            },
+            "type": "array",
+            "title": "Other Stains"
           },
           "omnibus": {
             "anyOf": [
@@ -15529,6 +15551,45 @@
         "title": "ObservedChannelSpec",
         "description": "Recorded import evidence is not a human acquisition confirmation."
       },
+      "OtherStain": {
+        "additionalProperties": false,
+        "description": "Images that a result does not hold, because the colour that it reads is another stain there, or missing (None).",
+        "properties": {
+          "channel_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "stain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stain"
+          },
+          "field_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Field Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel_id",
+          "stain",
+          "field_ids"
+        ],
+        "title": "OtherStain",
+        "type": "object"
+      },
       "PValueState": {
         "properties": {
           "shown": {
@@ -15547,6 +15608,7 @@
                   "no_variation",
                   "settings_differ",
                   "storage_differs",
+                  "nuclear_stains_differ",
                   "threshold_types_differ",
                   "pixel_sizes_differ"
                 ]
@@ -19110,6 +19172,13 @@
             "type": "array",
             "title": "Warnings"
           },
+          "other_stains": {
+            "items": {
+              "$ref": "#/components/schemas/OtherStain"
+            },
+            "type": "array",
+            "title": "Other Stains"
+          },
           "figure": {
             "additionalProperties": true,
             "type": "object",
@@ -21627,6 +21696,22 @@
             },
             "type": "array",
             "title": "Exclusions"
+          },
+          "nuclear_channels": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Nuclear Channels"
           }
         },
         "additionalProperties": false,
@@ -21779,6 +21864,22 @@
             },
             "type": "array",
             "title": "Exclusions"
+          },
+          "nuclear_channels": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Nuclear Channels"
           }
         },
         "additionalProperties": false,
@@ -21932,6 +22033,22 @@
             },
             "type": "array",
             "title": "Exclusions"
+          },
+          "nuclear_channels": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Nuclear Channels"
           }
         },
         "additionalProperties": false,
@@ -22084,6 +22201,22 @@
             },
             "type": "array",
             "title": "Exclusions"
+          },
+          "nuclear_channels": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Nuclear Channels"
           }
         },
         "additionalProperties": false,
@@ -26066,6 +26199,13 @@
               "type": "string"
             },
             "title": "Warnings",
+            "type": "array"
+          },
+          "other_stains": {
+            "items": {
+              "$ref": "#/components/schemas/OtherStain"
+            },
+            "title": "Other Stains",
             "type": "array"
           },
           "independence_status": {

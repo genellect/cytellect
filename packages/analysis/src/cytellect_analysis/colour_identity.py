@@ -154,7 +154,7 @@ def _light(one: Colour, other: Colour) -> Relation | None:
 
 def _seen_as(one: Colour, other: Colour) -> bool:
     """Whether a stain and a colour in which something is only shown do not fit each other."""
-    seen = next((shade for shade, stains in SEEN.items() if one.stain and stains.fullmatch(one.stain)), None)
+    seen = _seen(one)
     return bool(seen and not other.stain and other.shade in SEEN and other.shade != seen)
 
 
@@ -290,21 +290,56 @@ class KnownColours:
         return result
 
 
-def _of(channel: Mapping[str, Any]) -> Colour:
-    label = channel.get("label")
-    return Colour(None if label in (channel.get("channel_id"), channel.get("stain")) else label, channel.get("stain"))
+# What a colour is called when it is only counted, also by somebody who typed it. (A "C3" that somebody typed is a protein.)
+COUNTED = re.compile(r"(?:ch|chs|chan|channel)\W*\d*")
+LINE = re.compile(r"[3-8]\d\d")  # a laser line, or the dye that is named after it
+
+
+def name_in(channel: Mapping[str, Any]) -> str | None:
+    """What a channel of an image is called: its stain, else the name in its file. None where nobody names it: "c1", "CH2"."""
+    stain, label = channel.get("stain"), channel.get("label")
+    if stain and stain.strip():
+        return None if COUNTED.fullmatch(stain.strip().casefold()) else stain
+    if not label or label == channel.get("channel_id") and channel.get("identity_source") != "filename":
+        return None
+    words = words_of(label)
+    if words.dyes or LINE.fullmatch(words.count) or SHADE.fullmatch(_plain(label)):
+        return label
+    return None if words.count or not words.name or EITHER.fullmatch(words.name) else label
+
+
+def same_name(one: str, other: str, *, nuclear: bool = True) -> bool:
+    """Whether two names can be those of one stain. Two that differ are two, but for ways to write one, a line and the dye that is named after
+    it (488, Alexa 488), and a stain that is only shown in its colour (Green, GFP). ``nuclear``: whether all stains of DNA are one."""
+    if _plain(one) == _plain(other) and _plain(one) or one.strip() == other.strip():
+        return True
+    first, second = (Colour(name, among_names=True) for name in (one, other))
+    said = related(first, second)
+    if said == "nuclear":
+        return nuclear
+    if said in ("name", "shade"):
+        return True
+    if first.shade or second.shade:
+        return (first.shade or _seen(first)) == (second.shade or _seen(second))
+    lines = [set(LINE.findall(_plain(name))) for name in (one, other)]
+    return any(LINE.fullmatch(_plain(name)) for name in (one, other)) and bool(lines[0] & lines[1])
+
+
+def _seen(colour: Colour) -> str | None:
+    """The colour in which a stain is seen."""
+    return next((shade for shade, stains in SEEN.items() if colour.stain and stains.fullmatch(colour.stain)), None)
 
 
 def alike(channels: Iterable[Mapping[str, Any]], nuclear: bool = False) -> bool:
     """Whether the colour that several images hold under one id can be one: two names that differ say no, a missing one says nothing.
     ``nuclear``: it is what shows the nuclei in all of them, whatever each was stained with."""
-    said = [*dict.fromkeys(map(_of, channels))]
-    return nuclear or all(related(one, other) != "different" for index, one in enumerate(said) for other in said[index + 1:])
+    names = [*dict.fromkeys(name for channel in channels if (name := name_in(channel)) is not None)]
+    return nuclear or all(same_name(names[0], name) for name in names[1:])
 
 
 def of_all(channels: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """The colour of several images as a result names it: with every stain that they have, "DAPI or Hoechst"."""
     all_ = [*channels]
-    first = next((channel for channel in all_ if channel.get("stain")), all_[0])
+    first = next((channel for channel in all_ if channel.get("stain")), None) or next((channel for channel in all_ if name_in(channel)), all_[0])
     names = sorted({channel["stain"].casefold(): channel["stain"] for channel in all_ if channel.get("stain")}.values(), key=str.casefold)
     return dict(first) if len(names) < 2 else {**first, "stain": " or ".join(names)[:120], "label": " or ".join(names)[:120]}

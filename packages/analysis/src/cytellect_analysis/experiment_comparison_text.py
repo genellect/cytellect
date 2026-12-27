@@ -35,6 +35,7 @@ THRESHOLD = ("images that share a threshold hold different types of numbers, who
              "mean something else in each of them")
 APART = {"threshold_types_differ": THRESHOLD,
          "storage_differs": "the images of some groups hold another type of numbers than those of others, so that their values can lie on different scales",
+         "nuclear_stains_differ": "the nuclei of some groups were stained with another dye than those of others, so that their brightness cannot be compared",
          "settings_differ": "some groups were imaged with other settings of the microscope than others, so that a difference may come from the settings",
          "pixel_sizes_differ": "the images of some groups have another size of a pixel, or show another area, than those of others, so that a difference may come from this"}
 NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
@@ -158,6 +159,7 @@ def _how_taken(result: dict[str, Any], codes: Iterable[str]) -> list[str]:
             clause = {
                 "threshold_types_differ": THRESHOLD,
                 "storage_differs": f"not all images of {who} hold the same type of numbers as those of {whom}, so that their values can lie on different scales",
+                "nuclear_stains_differ": f"not all nuclei of {who} were stained with the same dye as those of {whom}, so that their brightness cannot be compared",
                 "settings_differ": f"{partly}, so that a difference may come from the settings",
                 "settings_differ_in_units": partly, "settings_differ_in_part": partly,
                 "pixel_sizes_differ": f"{sized}, so that a difference may come from this",
@@ -377,6 +379,10 @@ def acquisition_sentences(result: dict[str, Any]) -> list[str]:
         several = words(result)[1]
         sentences.append(f"The images of different {several} hold different types of numbers, so that the values of these {several} can lie on different "
                          f"scales; the groups are compared within the {several}.")
+    if result["acquisition"].get("nuclear_stains_differ_between_units"):
+        several = words(result)[1]
+        sentences.append(f"The nuclei of different {several} were stained with different dyes, so that their brightness differs between the {several}; "
+                         f"the groups are compared within the {several}.")
     # Of results that were saved before this was counted for every group (saturation.methods_lines).
     if saturated and "saturation" not in result["selection"]:
         sentences.append(f"In {saturated:,} of the cells shown ({images} image{'' if images == 1 else 's'}) some pixels had reached the upper limit of the camera or the file.")

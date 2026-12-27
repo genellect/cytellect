@@ -210,8 +210,12 @@ def test_the_room_on_the_disk_is_the_only_end(lab, monkeypatch):
     client, _, wid = lab
     monkeypatch.setattr(module, "RESERVE_BYTES", 5000)
     monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: SimpleNamespace(total=9000, used=3900, free=5100))
-    assert announce(client, wid, [("a.tif", bytes(101))]).json() == {"detail": "disk_full"}
-    assert announce(client, wid, [("a.tif", bytes(100))]).status_code == 202
+    # A file that does not fit is refused by itself, at its first piece; what fits is taken.
+    iid = announce(client, wid, [("large.tif", bytes(101)), ("small.tif", bytes(100))]).json()["id"]
+    assert send(client, wid, iid, 0, bytes(1)).json() == {"detail": "disk_full"}
+    assert send(client, wid, iid, 1, bytes(100)).json()["received"] == 100
+    monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: SimpleNamespace(total=9000, used=4001, free=4999))
+    assert announce(client, wid, [("c.tif", bytes(1))]).json() == {"detail": "disk_full"}
 
 
 # --- names ---
