@@ -151,6 +151,13 @@ def test_why_a_value_is_pale_is_true_for_a_test_of_all_groups_alone():
     assert "The groups were compared within the experiments (analysis of variance with the experiments as blocks and the Greenhouse–Geisser correction on the logarithms of the values)" in methods[2]
 
 
+def test_a_value_that_lacks_the_group_in_between_is_pale_for_that():
+    """R4 holds the control and B, but not A, through which these two are compared: no test of all groups is concerned."""
+    result = compared([*runs("DMSO", [200, 215, 190, 230]), *runs("A", [280, 310, 262]), *runs("A", [300, 290, 330], 5), *runs("B", [290], 4), *runs("B", [410, 400, 455], 5)], contrasts=[["B", "DMSO"]])
+    assert result["comparisons"][0]["through"] == ["A"]
+    assert "Drawn pale and not compared, because they are compared through A, which has no value in the same experiment: R4 (DMSO); R4 (B)" in told(result)[0]
+
+
 def test_images_of_one_culture_are_one_value_when_only_some_name_the_experiment():
     """Three cultures in each group, with names of their own as the product writes them, and two images of each."""
     values, found = {"DMSO": [(200, 210), (220, 240), (180, 190)], "drug": [(250, 265), (300, 310), (215, 235)]}, []
@@ -440,6 +447,9 @@ class Raw:
                 assert partners - {group}
                 if reason.startswith("no group"):
                     assert not any(name in self.held[other] for other in partners - {group}), (group, name)
+                elif reason.startswith("they are"):
+                    third = re.fullmatch(rf"they are compared through ({ONE}), which has no value in the same experiment", reason)[1]
+                    assert name not in self.held[third] and any(group in pair and own.through == third for pair, own in self.all.items())
                 else:
                     assert self.together.test in ("friedman", "block-anova") and reason.startswith("a ") == (self.together.groups is None) and any(name not in self.held[other] for other in self.together.core)
                 self.said["pale"].append((group, name))
@@ -482,7 +492,7 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (r"Tests?: (.+?)(; P values adjusted for the number of comparisons \(Holm\), confidence intervals not adjusted)?$", Raw.tests),
     (rf"(All groups|{NAMES[1:-1]}) together: (P [=<] [\d.e-]+) \((.+)\)", Raw.all_together),
     (rf"In the figure the means of ({ONE}) and ({ONE}) stand the other way round, because (?:the difference is calculated from (the logarithms of the values), and the lines are plain means|the two also have (values in different experiments))", Raw.other_way),
-    (r"Drawn pale and not compared, because (no group that they are compared with has a value in the same experiment|(?:the|a) test of all groups uses only the experiments that hold all of them): (.+)", Raw.pale_values),
+    (r"Drawn pale and not compared, because (no group that they are compared with has a value in the same experiment|they are compared through \S+ which has no value in the same experiment|(?:the|a) test of all groups uses only the experiments that hold all of them): (.+)", Raw.pale_values),
     (rf"((?:{ONE} has \d experiments?(?:, | and )?)+), and a P value needs (\d)", Raw.lacking),
     (rf"too few experiments hold both groups \({PAIRS}\)", Raw.few_both),
     (rf"the values, or the changes, are the same in every experiment \({PAIRS}\)", Raw.no_spread),

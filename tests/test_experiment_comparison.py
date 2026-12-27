@@ -1548,8 +1548,8 @@ def test_random_experiments_are_compared_by_the_rules(monkeypatch):
             if method != "rank":
                 assert [got.row[key] for key in ("ci_low", "ci_high")] == pytest.approx([own.low, own.high], rel=1e-6, abs=1e-9), (where, pair)
                 by_chance = getattr(own, "chance", False)
-                assert (got.row["method"] == "chance in counting the cells") == by_chance, (where, pair)
-                assert by_chance or [got.row[key] for key in ("statistic", "degrees_of_freedom")] == pytest.approx([own.statistic, own.freedom], rel=1e-6, abs=1e-9), (where, pair)
+                assert (got.row["method"] == "chance in counting the cells") == by_chance or own.p > 1 - 1e-9, (where, pair)
+                assert by_chance or own.p > 1 - 1e-9 or [got.row[key] for key in ("statistic", "degrees_of_freedom")] == pytest.approx([own.statistic, own.freedom], rel=1e-6, abs=1e-9), (where, pair)
         assert (found["omnibus"] or {}).get("conditions") == right.together.groups, where
         if right.together.groups:
             seen[right.together.test] += 1

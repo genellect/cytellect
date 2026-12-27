@@ -205,13 +205,18 @@ def _pale(result: dict[str, Any]) -> list[str]:
     for groups in [whole, *((row["group_a"], row["group_b"]) for row in result["changes"] if row["change"])]:
         for group in groups:
             against[group].update({*groups} - {group})
-    reasons = {False: f"no group that they are compared with has a value in the same {one}", True: f"{'the' if result['omnibus'] else 'a'} test of all groups uses only the {several} that hold all of them"}
-    drawn = {beside: defaultdict[str, list[str]](list) for beside in reasons}
+    apart = f"no group that they are compared with has a value in the same {one}"
+    together = f"{'the' if result['omnibus'] else 'a'} test of all groups uses only the {several} that hold all of them"
+    drawn: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     for row in result["unit_summary"]:
         if not row["compared"]:
-            drawn[bool(row["pair"] and held[row["pair"]] & against[row["condition"]])][row["condition"]].append(row["experimental_unit"])
+            group, beside = row["condition"], held[row["pair"]] if row["pair"] else set()
+            thirds = [third for change in result["changes"] if group in (change["group_a"], change["group_b"]) for third in change["through"] if third not in beside]
+            # A value beside one of the other group can lack the third one through which too few of such pairs are compared.
+            reason = apart if not beside & against[group] else together if group in whole or not thirds else f"they are compared through {thirds[0]}, which has no value in the same {one}"
+            drawn[reason][group].append(row["experimental_unit"])
     return [f"Drawn pale and not compared, because {reason}: " + "; ".join(f"{_listed(natural_order(units))} ({group})" for group in result["spec"]["conditions"]
-                                                                          if (units := drawn[beside].get(group))) for beside, reason in reasons.items() if drawn[beside]]
+                                                                          if (units := own.get(group))) for reason, own in sorted(drawn.items(), key=lambda item: (item[0] != apart, item[0] != together, item[0]))]
 
 
 # ---- The tests ----

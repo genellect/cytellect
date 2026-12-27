@@ -1253,7 +1253,7 @@ in the order of the request.
 **How the images were taken.** What the files record is compared for every two groups: the exposure, gain, binning, detector
 and objective for a brightness or a positive nucleus; the size of a pixel for everything counted, measured in pixels or read
 from the outline of a nucleolus; the area that an image shows for a count per image (within 5%); the number of bits for a brightness.
-Exactly the images behind the difference are judged, each by all of these settings together (`acquisition_record.taken_alike`): looked
+Exactly the images behind the difference are judged, each by all of these settings together (`acquisition_record.py`, `completed_records` and `taken_alike`): looked
 at one by one, two settings can seem alike although no two images were taken alike. A setting that a file does not record
 contradicts nothing: two incomplete records match on the settings that both hold.
 
