@@ -416,6 +416,10 @@ class _SqliteConnection(sqlite3.Connection):
         self._cursors.add(cursor)
         return cursor
 
+    def execute(self, *args):
+        # sqlite3's own takes a cursor that nobody else gets to see.
+        return self.cursor().execute(*args)
+
     def end_reads(self):
         for cursor in list(self._cursors):
             cursor.close()
@@ -563,10 +567,14 @@ class Store:
         )
 
         @event.listens_for(self.engine, "checkin")
-        def end_reads(dbapi, _):
+        def end_reads(dbapi, record):
             # Whoever takes the connection next has to see what was saved meanwhile. None: it was given up.
             if dbapi is not None:
-                dbapi.end_reads()
+                try:
+                    dbapi.end_reads()
+                except (sqlite3.Error, RuntimeError):
+                    # Somebody still reads there: nobody else gets this connection, and the pool opens another.
+                    record.invalidate()
 
         @event.listens_for(self.engine, "connect")
         def pragma(dbapi, _):
