@@ -64,10 +64,18 @@ class Rules:
         self.scale, self.method, self.least, self.images, self.ways = scale, method, least, images or {}, ways or {}
         self.raw, self.exposures = raw, exposures or {}
         self.of = {group: own for group in groups if (own := [unit for unit in units if unit.group == group])}
-        self.zero = {group for group, own in self.of.items() if scale == "log" and near_zero([unit.value for unit in own])}
+        self.zero = {group for group, own in self.of.items() if scale == "log" and any(near_zero(some) for some in self.scales(own))}
         held = Counter(unit.block for unit in units if unit.block is not None)
         self.shared = {run for run, count in held.items() if count > 1}
         self.pairs = {}
+
+    def scales(self, units):
+        """The values that can stand beside each other: brightnesses only of images with one type of numbers."""
+        held = {}
+        for unit in units:
+            kind = tuple(sorted({way[image] for way in self.ways.get(BITS, ()) for image in self.pictures([unit]) if image in way})) if self.raw else ()
+            held.setdefault(kind, []).append(unit.value)
+        return list(held.values())
 
     # ---- How the images were taken ----
 
@@ -183,7 +191,7 @@ class Rules:
 
     def refused(self, own):
         """Other bits; or images taken so differently that the difference can come from it, whatever single run counts as alike."""
-        if not self.bits(own):
+        if not self.bits(own) or own.scale == "plain" and len(self.scales([*own.first, *own.second])) > 1:
             return BITS
         codes = [code for code in OTHERS if any(len(set(way.values())) > 1 for way in self.ways.get(code, ())) or code == "settings_differ" and len(set(self.exposures.values())) > 1]
         return [*(code for code in codes if self.aside([code], own) > 1), codes[0]][0] if codes and self.aside(codes, own) > 1 else None

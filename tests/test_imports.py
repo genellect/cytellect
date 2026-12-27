@@ -413,7 +413,7 @@ def test_every_answer_has_words():
         reason, helps = no_picture_words(why, names=["a.oif"], needs=["a.oif.files"], form=".mrxs", size=8, count=5, pixels=[10_000, 1024], needed=19 * 1024**3, free=4 * 1024**3)
         assert reason and "None" not in f"{reason}{helps or ''}"
         # "Read it again" is said only where that can help.
-        assert ("もう一度読む" in (helps or "")) == (why in {"held", "failed", "memory", "time", "disk_full"})
+        assert ("もう一度読む" in (helps or "")) == (why in {"held", "failed", "memory", "time", "disk_full", "too_many_colours", "too_large"})
     assert no_picture_words("too_many_colours", count=5)[0].startswith("5 色") and "10,000 × 1,024" in no_picture_words("too_large", pixels=[10_000, 1024])[0]
     assert "必要 19 GB、空き 4.0 GB" in no_picture_words("disk_full", needed=19 * 1024**3, free=4 * 1024**3)[0]
     reading = {"heights": {"count": 14, "mode": "projection", "first": 0, "last": 13, "step_um": 0.5}, "times": {"count": 3, "used": 0}, "colours": []}

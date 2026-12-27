@@ -1,5 +1,6 @@
 """The comparison answered at once: the same numbers as a saved one, with nothing stored and no job."""
 import copy
+import hashlib
 from collections import Counter
 
 import numpy as np
@@ -7,10 +8,12 @@ import pytest
 from cytellect_analysis.experiment_comparison_text import acquisition_sentences, methods
 from cytellect_analysis.experiment_comparison_text import test_annotations as annotations
 from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
+from cytellect_analysis.saturation import methods_lines as saturation_lines
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.storage import read_json
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from open_files import answers_close_files  # noqa: F401
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_region_comparison_api import comparison_request, reviewed_units
@@ -58,7 +61,7 @@ def same(answer, saved):
         assert answer[key] == saved[key], key
     assert (answer["omnibus"] is None) == (saved["omnibus"] is None)
     # What stands beside the figure is that of the saved one, and nothing of it twice.
-    legend = [*annotations(saved, saved["spec"]["conditions"], "value").legend, *acquisition_sentences(saved)]
+    legend = [*saturation_lines(saved["selection"]), *annotations(saved, saved["spec"]["conditions"], "value").legend, *acquisition_sentences(saved)]
     assert answer["legend"] == legend and len(set(legend)) == len(legend)
     assert len({note["code"] for note in answer["notes"]}) == len(answer["notes"])
 
@@ -80,6 +83,62 @@ def test_the_answer_is_the_one_a_saved_comparison_has(experiment):
     shown = answer["points"]
     assert sorted((answer["images"][image], region, value) for image, region, value in zip(shown["image"], shown["region"], shown["value"], strict=True)) \
         == sorted((row["field_id"], row["region_id"], row["value"]) for row in saved["plot_data"])
+
+
+def of_other_numbers(experiment, change):
+    """The images of these fields as another program saved them: ``change`` gives the new pixels by the place of the image, or None. A
+    new result is measured from them by the worker."""
+    _, app, _, wid, _, fids = experiment
+    store = app.state.store
+    for place, fid in enumerate(fids):
+        info, path = store.one(fields, id=fid)["image_info"], store.safe_path("workspaces", wid, "fields", fid, "channel-marker.npy")
+        if (plane := change(place, np.load(path).astype(np.float64))) is not None:
+            np.save(path, plane, allow_pickle=False)
+            info = {**info, "channel_arrays": {"marker": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "bytes": path.stat().st_size}}}
+            with store.transaction() as conn:
+                conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info))
+    return measured_anew(experiment, fids, "raw_intensity", "1.1.0")
+
+
+def fractions(only):
+    return lambda place, plane: (plane / 1000).astype(np.float32) if place in only else None
+
+
+@pytest.mark.parametrize("change,units,reason,words", [
+    (fractions(range(6)), "123123", None, "Whether pixels are saturated is unknown"),
+    (fractions((2, 5)), "123123", None, "the groups are compared within the experiments"),
+    (fractions((3, 4, 5)), "123456", "storage_differs", "so that their values can lie on different scales"),
+    (fractions((3,)), "123123", "storage_differs", "so that their values can lie on different scales"),
+    (lambda place, plane: np.where(plane > 10, 65535, 10).astype(np.uint16) if place == 5 else None, "123123", None, "Saturated pixels, which hold the largest value")],
+    ids=["fractions", "one experiment in fractions", "one group in fractions", "one image in fractions", "saturated"])
+def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_factory, answers_close_files, change, units, reason, words):  # noqa: F811
+    """Measured by the worker from their pixels. The numbers, the reasons and the sentences are those of the saved figure, each of
+    them stands in its legend, and none twice."""
+    client, app, settings = authenticated(tmp_path_factory.mktemp("types"))
+    wid, rid, fids = reviewed_units(client, app, settings, values=(200, 230, 185, 260, 280, 235))
+    own = (client, app, settings, wid, rid, fids)
+    result = of_other_numbers(own, change)
+    design = layout(fids, "AAABBB", units)
+    answer = live(own, measure(selection={**SELECTION, "metric": "mean"}, p_from=3), design=design, results=images(result, fids))["comparisons"][0]
+    assert answer["p_value"]["reason"] == reason and sum(words in sentence for sentence in answer["legend"]) == 1, answer["legend"]
+    places = {fid: place.model_dump(mode="json") for fid, place in field_metadata(ExperimentLayout.model_validate(design), fids).items()}
+    config = copy.deepcopy(app.state.store.one(revisions, id=result)["config"])
+    for fid in fids:
+        config["field_snapshot"][fid]["metadata"] = places[fid]
+    with app.state.store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == result).values(config=config))
+    assert client.post(f"/v1/revisions/{result}/review", headers=HEADERS, json={}).status_code == 200
+    response = client.post(f"/v1/revisions/{result}/common-statistics", headers=HEADERS, json=answer["spec"])
+    assert response.status_code == 202, response.text
+    process_one(app.state.store, settings)
+    job = app.state.store.one(jobs, id=response.json()["job_id"])
+    assert job["state"] == "succeeded", job["error"]
+    same(answer, read_json(app.state.store.files.get(job["result_dir"], "result.json")))
+    figure = app.state.store.files.get(job["result_dir"], "figure-legend.md").read_text(encoding="utf-8")
+    assert [figure.count(sentence.rstrip(".")) for sentence in answer["legend"]] == [1] * len(answer["legend"])
+    # Nothing stays open after an error either: with a result that is not there, and with a measure that has no value.
+    live(own, design=design, results=images("nothing", fids), status=404)
+    assert isinstance(live(own, measure(selection={**SELECTION, "metric": "area_um2", "channel_id": None}), design=design, results=images(result, fids))["comparisons"][0], str)
 
 
 def recorded(app, name, rid, fids, metadata, exposures):

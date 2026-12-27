@@ -837,13 +837,14 @@ def gpu_fields(cache: Path) -> list[dict]:
 
 def nuclei_of(image, fiji: str):
     """The nuclei StarDist finds, at the size the product chooses by itself."""
-    from cytellect_analysis.engine import detect_nuclei
+    from cytellect_analysis.engine import detect_nuclei, needs_tiles
     from cytellect_analysis.nuclear_detection import detect_sized_nuclei
     from cytellect_analysis.region_contracts import NuclearDetectorSpec
 
     with tempfile.TemporaryDirectory(prefix="cytellect-baseline-", ignore_cleanup_errors=True) as work:
         return detect_sized_nuclei(image, lambda side, number: detect_nuclei(
-            image, NuclearDetectorSpec(), Path(work) / f"engine-{number}", fiji, detection_max_side=side))[0]
+            image, NuclearDetectorSpec(), Path(work) / f"engine-{number}", fiji, detection_max_side=side,
+            in_tiles=needs_tiles(image.shape, side)))[0]
 
 
 def nuclei_given(fields: list[dict]) -> dict[str, str]:

@@ -98,7 +98,6 @@ MADE_BY = ("form", "colours", "heights", "times", "without", "how", "words", "to
 RECORD = re.compile(r"\.(?:ome|xml)$|metadata\.txt$", re.I)  # files that hold no planes, but what the others show
 AMONG_PLACES = frozenset({"TIFF", "OME-TIFF", "Tagged Image File Format"})  # in whose sets a file may hold another place
 LOSSY = frozenset({"JPEG", "WEBP"})
-MOST_COLOURS, LONGEST_SIDE = 4, 4096  # of an image, as the analysis takes it (region_contracts.RegionImageInfo)
 NAMES = 12  # of the files of a picture, that are kept to tell which others belong to it
 OPEN_AT_ONCE = 16  # files
 PACKED_ABOVE = 32 * 1024**2  # bytes of pixels
@@ -955,8 +954,6 @@ class Reading:
                         colour.stain = words.stain if len(colours) == 1 else None
                     taken.append(replace(colour, number=len(taken)) if len(views) > 1 else colour)
                 exported, bright = kind or exported, bright or light
-            if too_much := beyond(len(taken), view):
-                return {**entry, **too_much}
             if len(taken) == 1 and image is None and len(seen.parts) == 1 and view.sizes["Z"] == view.sizes["T"] == 1 and seen.key not in report.record["regions"]:
                 planes = taken[0].read()
                 taken[0].read = lambda: planes
@@ -1023,6 +1020,7 @@ class Reading:
                 channel["label"] = f"{channel['label'][:112]} ({alike + 1})"
             written.shape = planes.values.shape
             written.kinds[name] = planes.values.dtype
+            written.own[name] = (planes.values if planes.outline is None else planes.outline).dtype
             written.arrays[name] = saved(folder / f"channel-{name}.npy", planes.values)
             if projected and planes.outline is not planes.values and planes.outline is not None:
                 written.outlines[name] = saved(folder / f"outline-{name}.npy", planes.outline)
@@ -1077,6 +1075,7 @@ class Reading:
         return RegionImageInfo.model_validate({
             "shape": list(written.shape), "channels": written.channels, "inputs": {"ome": recorded(path)}, "channel_arrays": written.arrays,
             "outline_arrays": written.outlines, "labels_array": None, "calibration": pixel and {**pixel, "source": "file"},
+            "recorded_bits": {name: bits for name, kind in written.own.items() if (bits := bits_of(kind, picture.bits)) and bits < (bits_of(written.kind) or 99)},
             "calibration_proposal": pixel and {**pixel, "source": "ome_metadata"},
             "acquisition": record_from_ome(ElementTree.fromstring(document), ids).model_dump(), "reading": FieldReading.model_validate(reading).model_dump(),
         }).model_dump(mode="json")
@@ -1091,6 +1090,7 @@ class Written:
     arrays: dict[str, dict[str, Any]] = field(default_factory=dict)
     outlines: dict[str, dict[str, Any]] = field(default_factory=dict)
     kinds: dict[str, np.dtype] = field(default_factory=dict)
+    own: dict[str, np.dtype] = field(default_factory=dict)  # the type of the planes, before they were added or widened
     lost: list[dict[str, Any]] = field(default_factory=list)
     passing: bool = False  # something was lost for a reason of the moment
     shape: tuple[int, ...] = ()
@@ -1239,14 +1239,6 @@ def facts_of(seen: Seen, lacks: bool) -> dict[str, Any]:
             **{name: [one[-300:] for one in found] or None for name, found in lists.items()}}
 
 
-def beyond(colours: int, view: View) -> dict[str, Any] | None:
-    """What an image has more of than the analysis takes."""
-    if colours > MOST_COLOURS:
-        return {"why": "too_many_colours", "count": colours}
-    size = [view.sizes["X"], view.sizes["Y"]]
-    return {"why": "too_large", "size": size} if max(size) > LONGEST_SIDE else None
-
-
 def bytes_of(view: View, pictures: Sequence[Picture], colours: int, heights: int) -> int:
     """What the files of an image take on the disk at most: the values of its colours, the same once more as an OME-TIFF, and the
     planes that outlines are detected on."""
@@ -1387,6 +1379,12 @@ def write_copy(path: Path, planes: Sequence[Path], picture: Picture, kind: np.dt
                      photometric="minisblack", description=document, metadata=None, software="Cytellect", bigtiff=size > 2 ** 31,
                      compression="zlib" if packed else None, compressionargs={"level": 1} if packed else None, predictor=packed and kind.kind != "f")
     return document
+
+
+def bits_of(kind: np.dtype, detector: int | None = None) -> int | None:
+    """How many bits the largest number of a colour has: those of its detector, or of the type of its planes. None for fractions and
+    for numbers beyond 16 bits, which no detector gives."""
+    return min(detector or 16, 8 * kind.itemsize - (kind.kind == "i")) if kind.kind in "iu" and kind.itemsize <= 2 else None
 
 
 def recorded(path: Path) -> dict[str, Any]:

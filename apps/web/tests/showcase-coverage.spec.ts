@@ -43,8 +43,8 @@ async function shows(page: Page, what: string) {
   const card = results(page).getByRole("region", {name: "選択中の条件"});
   await expect(card, `${what}: no result`).toHaveCount(0, {timeout: live});
   await expect(results(page).getByText(NOT_RECORDED), what).toHaveCount(0);
-  // A comparison opens on its summary; a distribution (a stain with saturated pixels offers no comparison, Q-04) on the
-  // values of each run and group.
+  // A comparison opens on its summary; a distribution (recorded alone for a stain with saturated pixels, while their comparison was
+  // refused) on the values of each run and group.
   const result = results(page).getByRole("region", {name: /^(結果のまとめ|実験回と群ごとの値)$/}).first();
   await expect(result, what).toBeVisible({timeout: live});
   // The measure is named by its stain, never by a channel identifier (SL-02; the demo's identifiers are lower case:

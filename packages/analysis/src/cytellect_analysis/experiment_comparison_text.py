@@ -34,7 +34,10 @@ PER_IMAGE = ("nucleus_count", "positive_count")
 # Saved unit labels that say nothing beside a difference.
 UNITLESS = frozenset({"", "dimensionless", "count", "log2 ratio", "fraction of evaluable nuclei"})
 # How the groups were taken: the reasons for which two are not compared.
-APART = {"storage_differs": "not all groups are stored with the same number of bits",
+THRESHOLD = ("images that share a threshold hold different types of numbers, whose scales can differ, so that above and below the threshold can "
+             "mean something else in each of them")
+APART = {"threshold_types_differ": THRESHOLD,
+         "storage_differs": "the images of some groups hold another type of numbers than those of others, so that their values can lie on different scales",
          "settings_differ": "some groups were imaged with other settings of the microscope than others, so that a difference may come from the settings",
          "pixel_sizes_differ": "the images of some groups have another size of a pixel, or show another area, than those of others, so that a difference may come from this"}
 NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
@@ -155,14 +158,16 @@ def _how_taken(result: dict[str, Any], codes: Iterable[str]) -> list[str]:
             partly = f"{inside}not all images of {who} were taken with the same {settings} as those of {whom}"
             sized = f"{inside}not all images of {who} have the same {size} as those of {whom}"
             was = "was" if len(item["conditions"]) == 1 else "were"
-            clauses.append({
-                "storage_differs": f"the images of {who} are not all stored with the same number of bits as those of {whom}",
+            clause = {
+                "threshold_types_differ": THRESHOLD,
+                "storage_differs": f"not all images of {who} hold the same type of numbers as those of {whom}, so that their values can lie on different scales",
                 "settings_differ": f"{partly}, so that a difference may come from the settings",
                 "settings_differ_in_units": partly, "settings_differ_in_part": partly,
                 "pixel_sizes_differ": f"{sized}, so that a difference may come from this",
                 "pixel_sizes_differ_in_part": sized,
                 "days_differ": f"{who} {was} imaged on other days than {whom}",
-                "not_recorded": f"the image files of {who} record no {settings if item.get('of') == 'settings_differ' else 'pixel size'}, those of {whom} do"}[item["code"]])
+                "not_recorded": f"the image files of {who} record no {settings if item.get('of') == 'settings_differ' else 'pixel size'}, those of {whom} do"}[item["code"]]
+            clauses += [clause] if clause not in clauses else []
     return clauses
 
 
@@ -380,7 +385,12 @@ def acquisition_sentences(result: dict[str, Any]) -> list[str]:
     unsaid = tuple(APART) if result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
     sentences = [f"{_capital(clause)}." for clause in (*_how_taken(result, (*unsaid, *codes)), *_on_average(result))]
     saturated, images = result["selection"].get("saturated_observations", 0), result["selection"].get("saturated_fields", 0)
-    if saturated:
+    if result["acquisition"].get("types_differ_between_units"):
+        several = words(result)[1]
+        sentences.append(f"The images of different {several} hold different types of numbers, so that the values of these {several} can lie on different "
+                         f"scales; the groups are compared within the {several}.")
+    # Of results that were saved before this was counted for every group (saturation.methods_lines).
+    if saturated and "saturation" not in result["selection"]:
         sentences.append(f"In {saturated:,} of the cells shown ({images} image{'' if images == 1 else 's'}) some pixels had reached the upper limit of the camera or the file.")
     return sentences + [f"{sentence}." for sentence in by_hand(result)]
 

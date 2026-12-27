@@ -23,7 +23,7 @@ def scaled_recipe(size=320):
                                nuclear_role_source="recorded_stain", detection_max_side_px=size)
 
 
-@pytest.mark.parametrize("value", [63, 2049, True, 320.0, "320", None])
+@pytest.mark.parametrize("value", [63, True, 320.0, "320", None])
 def test_scale_requires_explicit_bounded_integer(value):
     with pytest.raises(ValidationError):
         scaled_recipe(value)
@@ -45,7 +45,7 @@ def test_worker_forwards_scale_and_preserves_original_measurements_and_reused_ma
     store, settings, config = nuclear_fields(tmp_path)
     config["recipe"] = scaled_recipe().model_dump(mode="json")
     calls = []
-    def detector(image, parameters, destination, executable, scratch_root=None, *, detection_max_side=None):
+    def detector(image, parameters, destination, executable, scratch_root=None, *, detection_max_side=None, in_tiles=False):
         assert not image.flags.writeable
         calls.append((image.copy(), detection_max_side))
         return detected_labels(), {"requested_detection_max_side_px": detection_max_side}

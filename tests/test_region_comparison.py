@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from cytellect_analysis.region_comparison import compare_regions, source_fingerprint
 from cytellect_analysis.region_comparison_contracts import RegionComparisonRequest
+from cytellect_analysis.region_comparison_figures import region_comparison_methods
 from cytellect_analysis.regions import (
     BackgroundSpec,
     ChannelSpec,
@@ -166,15 +167,25 @@ def test_actual_batch_confirmation_does_not_fill_an_unknown_date():
     assert set(result["acquisition"]["field_batches"].values()) == {"recorded_session"}
 
 
-def test_saturated_selected_regions_block_intensity_but_explicit_exclusion_is_respected():
+def test_saturated_regions_are_compared_and_counted_by_condition():
     report, config = comparison_fixture()
-    report["field_tables"]["A0"]["rows"][0]["storage_limit_fraction"] = 1.0
-    with pytest.raises(ValueError, match="saturated_signal"):
-        compare_regions(report, config, comparison_request())
+    clear = compare_regions(report, config, comparison_request())
+    assert "saturation" not in clear["selection"] and not any("saturat" in warning for warning in clear["warnings"])
+    report["field_tables"]["A0"]["rows"][0]["storage_limit_fraction"] = 0.25
+    report["field_tables"]["B1"]["rows"][0].update(storage_limit_fraction=None, storage_limit_missing_reason="storage_limit_unknown")
+    result = compare_regions(report, config, comparison_request())
+    assert result["comparisons"] == clear["comparisons"] and result["means"] == clear["means"]
+    regions = {row["condition"]: row["observations"] for row in result["counts"]}
+    assert result["selection"]["saturation"] == [
+        {"condition": "A", "regions": regions["A"], "saturated": 1, "unknown": 0},
+        {"condition": "B", "regions": regions["B"], "saturated": 0, "unknown": 1}]
+    assert {"selected_regions_have_saturated_pixels", "saturation_of_selected_regions_unknown"} <= set(result["warnings"])
+    methods = region_comparison_methods(result)
+    assert f"1 of {regions['A']} regions" in methods and "Whether pixels are saturated is unknown for" in methods
     report["exclusions"] = [{"field_id": "A0", "region_id": 7, "reason": "Saturated region"}]
     config["exclusions"] = copy.deepcopy(report["exclusions"])
     result = compare_regions(report, config, comparison_request())
-    assert result["selection"]["excluded"] == 1
+    assert result["selection"]["excluded"] == 1 and "selected_regions_have_saturated_pixels" not in result["warnings"]
 
 
 def test_hypothesis_family_is_prespecified_without_legacy_repeat_semantics():
