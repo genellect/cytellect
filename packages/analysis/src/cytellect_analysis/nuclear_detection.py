@@ -78,6 +78,7 @@ MINIMUM_SHORT_SIDE = 16  # px of a detection copy: with fewer there is nothing t
 SMALL_DIAMETER_PX = 15  # nuclei narrower than this in the finest copy of one run ask for a larger one ...
 ENLARGED_DIAMETER_PX = 20  # ... in which they have the least width that StarDist finds well ...
 LARGEST_ENLARGEMENT = 3  # ... at nine times the work at most: four times found hardly more
+OUTSIZED = 8  # an object so many times wider than the nuclei around it is none: a band, a fold, a glow
 
 # The windows in which the size is looked for in a field beyond one run.
 WINDOWS, WINDOW_PX = 3, 2048
@@ -106,6 +107,17 @@ def _typical_diameter(labels: np.ndarray, least: int = 1) -> tuple[float, int]:
         return 0.0, 0
     typical = float(areas[np.searchsorted(np.cumsum(areas), areas.sum() / 2.0)])
     return 2.0 * math.sqrt(typical / math.pi), int(areas.size)
+
+
+def _outsized(labels: np.ndarray) -> np.ndarray:
+    """The numbers of the objects that are far wider than the nuclei among which they lie."""
+    width = np.sqrt(np.bincount(labels.ravel()).astype(np.float64) * 4.0 / math.pi)
+    width[0] = 0.0
+    ordered = np.sort(width[width > 0])
+    if not ordered.size:
+        return np.zeros(0, np.int64)
+    usual = ordered[np.searchsorted(np.cumsum(ordered), ordered.sum() / 2.0)]
+    return np.nonzero(width > OUTSIZED * usual)[0]
 
 
 def _separated_diameter(image: np.ndarray) -> float | None:
@@ -225,12 +237,13 @@ class _Look:
     diameter: float  # typical diameter in original pixels, 0 without nuclei
     reason: str  # why this size was looked at
     structure: _Structure
+    judged: np.ndarray  # the labels without outsized objects
     opened: dict[float, float] = field(default_factory=dict)
 
     def left_open(self, sigma: float) -> float:
         """The part of the image's structure that these nuclei do not explain, against a background of this smoothness."""
         if sigma not in self.opened:
-            self.opened[sigma] = self.structure.left_open(self.labels[self.structure.places], sigma)
+            self.opened[sigma] = self.structure.left_open(self.judged[self.structure.places], sigma)
         return self.opened[sigma]
 
     @property
@@ -331,8 +344,11 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
         side = None if size == finest else int(size)
         labels, engine = detect(side, len(looks))
         copy = max(nuclear_detection_shape(image.shape, detection_max_side=side, in_tiles=enlarged))
-        diameter, nuclei = _typical_diameter(labels)
-        looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure))
+        judged = labels
+        if protocol != PROTOCOL_1_2 and (outsized := _outsized(labels)).size:
+            judged = np.where(np.isin(labels, outsized), 0, labels)
+        diameter, nuclei = _typical_diameter(judged)
+        looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure, judged))
         return True
 
     def in_pieces(found: _Look) -> bool:
