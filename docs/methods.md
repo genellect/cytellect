@@ -292,7 +292,7 @@ colour, and 2.0.0 in all.
 **Limits.** The level is that of the darkest part: on average 1 to 2% of the brightest nuclei too low, and up to 11% where the
 illumination is uneven (Zenodo 7950222). Where cells cover a small image altogether it is that of the thinnest cytoplasm (up
 to +43% in pieces of 128 px of the studies it was chosen on). In tissue without any gap nothing tells the background from
-the tissue, and the level says nothing about it. Pixels are not corrected for uneven illumination.
+the tissue, and the level says nothing about it; the comparison [makes up for it or says so](#how-brightness-is-decided-100-2026-12-25). Pixels are not corrected for uneven illumination.
 
 
 ## Planes of an imported field (field-reading/1.0.0)
@@ -1921,6 +1921,19 @@ found in every compared image and from the settings that the files record, how t
 reads no pixel. The compared brightness of a region is `(measured − background) × factor`, for a sum over a region
 `(sum − pixels × background) × factor`.
 
+- **Crowded images.** Where cells leave hardly any free place, the darkest one holds light of the cells. When the background was found in
+  less than a fifth of the blocks of an image (`blocks_used` of [its record](#background-level-200-2026-12-25), without the empty
+  ones), the image takes the middle background of the images beside it that show more, if that is lower: images of the
+  same experiment, taken with the same settings. Where there is none, its own is subtracted and the legend names how many images
+  that are (`crowded`). Without this, a treatment that thins the cells makes a difference of the background. Pieces of 256 px of
+  public images, crowded against open ones of the same picture, difference of the found background in percent of the brightest nuclei:
+
+  | | Pictures with both | Error above 10% before | One in ten at least, before | Error above 10% now |
+  |---|---|---|---|---|
+  | Nuclear stain | 61 | 7% | 5% | 0% |
+  | Other colours | 23 | 35% | 26% | 4% |
+
+  15 more pictures hold crowded pieces only (11 and 4): there nothing makes up for it. Only one study design was tried: pieces of one picture.
 - **All images above their background, or none.** An image without a level of its own gets the middle one of the images of the
   same experiment that were taken with the same settings. When one is still missing, all values stay as recorded
   (`basis: "as_recorded"`), because a mixture would compare a corrected with an uncorrected image.
@@ -1928,6 +1941,9 @@ reads no pixel. The compared brightness of a region is `(measured − background
   divided by that of the image. The usual one is that of most images. It is never done without a background, for exported
   pictures, or when an exposure is not known; then the exposure is a setting that differs. A file that lacks its exposure
   gets that of its experiment when all others there agree.
+- **A sign of scanning is enough.** When the file does not say what the microscope was but records a pinhole or a detector that only
+  scanners have (PMT, HyD, GaAsP, APD, Airyscan), nothing is divided by the time; a difference is one of the settings that are left. A spinning
+  disk, which has a pinhole and an exposure, is divided when its file says that it did not scan.
 - **A scanning microscope has no exposure** (`scanned`). It writes the time of the whole image, and the light of a pixel does
   not grow with it. In Zenodo 7950222 (Nikon A1, ND2) the files of one experiment say 3 s for one group, whose colours were
   scanned one after the other, and 1 s for the others; the nuclear stain is equally bright in both (median 0.8 to 1.1

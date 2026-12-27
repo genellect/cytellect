@@ -359,12 +359,12 @@ def measured_anew(experiment, fids, mode, version, **more):
 def test_the_brightness_is_above_the_background_where_every_image_has_one(experiment):
     fids = experiment[-1]
     outlined = live(experiment)["comparisons"][0]
-    assert outlined["brightness"] == {"basis": "above_background", "without_background": [], "exposure_ms": None}
+    assert outlined["brightness"] == {"basis": "above_background", "without_background": [], "crowded": None, "exposure_ms": None}
     assert [row["value"] for row in outlined["units"]] == [2, 4, 5, 7] and not any(row["other_settings"] for row in outlined["units"])
     raw = measured_anew(experiment, fids, "raw_intensity", "1.1.0")
     answer = live(experiment, results=images(raw, fids))
     assert [row["value"] for row in answer["comparisons"][0]["units"]] == [12, 14, 15, 17] and answer["without_result"] == []
-    assert answer["comparisons"][0]["brightness"] == {"basis": "as_recorded", "without_background": sorted(fids), "exposure_ms": None}
+    assert answer["comparisons"][0]["brightness"] == {"basis": "as_recorded", "without_background": sorted(fids), "crowded": None, "exposure_ms": None}
     # One image measured in another way than the others is named, not mixed with them.
     mixed = live(experiment, results=[*images(raw, fids)[:3], *images(experiment[4], fids)[3:]])
     assert mixed["measured_otherwise"] == [fids[3]] and mixed["without_result"] == [] and len(mixed["comparisons"][0]["units"]) == 3

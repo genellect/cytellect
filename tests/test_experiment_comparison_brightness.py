@@ -192,6 +192,27 @@ def test_a_stack_is_compared_by_its_light_and_not_by_its_steps(tmp_path):
     assert "the sum of its planes times their distance" in legend
 
 
+def test_cells_without_a_gap_do_not_make_a_difference_of_the_background(tmp_path):
+    """In every image of one group cells leave no free place, and the darkest place is three times as bright as the background."""
+    report, config = saved(days())
+    asked_for = asked(["DMSO", "Drug"])
+    usual = analyze_region_comparison(report, config, asked_for)
+
+    def crowd(only):
+        for fid, field in config["field_snapshot"].items():
+            if field["metadata"]["condition"] in only:
+                record = report["field_tables"][fid]["channel_provenance"][0]["background"]
+                record.update(blocks_used=1, block_count=20, uniform_block_count=0, level=300.0)
+    crowd(["Drug"])
+    result = analyze_region_comparison(report, config, asked_for)
+    assert units(result) == pytest.approx(units(usual)) and "crowded" not in result["brightness"]
+    assert "in which none was found or cells leave hardly any free place, that of the images of the same experiment" in told(result, tmp_path / "one")[0]
+    crowd(["DMSO", "Drug"])
+    result = analyze_region_comparison(report, config, asked_for)
+    assert len(result["brightness"]["crowded"]) == len(config["field_snapshot"])
+    assert "the cells leave hardly any free place: the background that was subtracted there can hold light of the cells." in told(result, tmp_path / "both")[0]
+
+
 def test_numbers_of_other_bits_and_pictures_for_looking_at_are_named():
     # The numbers of one day are of one type: the changes within the days are compared, and no mean is drawn over two scales.
     mixed = compared(days(lambda group, run: EIGHT if run == "day 1" else {}))
