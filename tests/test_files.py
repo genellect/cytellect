@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,11 +14,23 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from cytellect_analysis.images import sha256
-from cytellect_api.db import CommitUnanswered, Store, fields, jobs, revisions, tables, workspaces
+from cytellect_api.config import Settings
+from cytellect_api.db import (
+    CommitUnanswered,
+    Store,
+    fields,
+    jobs,
+    next_position,
+    revisions,
+    tables,
+    uid,
+    workspaces,
+)
 from cytellect_api.files import Draft, StoredLinkError
 from cytellect_api.results import require_result, result_file
 from cytellect_api.storage import write_json
 from cytellect_worker.main import cleanup
+from fake_s3 import FakeS3
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import update
@@ -211,30 +224,72 @@ def test_a_kept_draft_stays(store):
     assert store.files.table("w", "new", "table.json").read_bytes() == b"{}"
 
 
-def test_a_draft_stays_when_nobody_knows_whether_its_row_was_saved(store):
-    with pytest.raises(CommitUnanswered), store.files.draft("w", "fields", "new") as draft:
+@pytest.fixture(params=["a PC", "the Web service"])
+def held(request, tmp_path):
+    """A Store with one workspace, and its number: with the window to a folder, and with that to an object storage."""
+    store, wid = Store(tmp_path / "data"), uid()
+    with store.transaction() as conn:
+        conn.execute(workspaces.insert().values(id=wid, owner="o", title="w", created=1.0, expires=time.time() + 3600, bytes=0, lab_id=uid()))
+    if request.param == "a PC":
+        yield store, wid
+        return
+    pytest.importorskip("boto3")
+    from cytellect_api.cloud.files import connect_files
+
+    with FakeS3() as storage:
+        connect_files(store, Settings(store.root, **storage.settings))
+        yield store, wid
+
+
+def saved(store, wid, fid, end):
+    """An image as a registration saves it: its files, its row, and then what ends the request."""
+    with store.files.draft(wid, "fields", fid) as draft:
         (draft.folder / "ch0.tif").write_bytes(b"pixels")
+        storage = draft.publish()
+        with store.transaction() as conn:
+            conn.execute(fields.insert().values(id=fid, workspace_id=wid, metadata={}, image_info={}, position=next_position(conn, wid), storage=storage))
+        end()
+
+
+def test_a_draft_stays_when_nobody_knows_whether_its_row_was_saved(held):
+    store, wid = held
+    first, second = uid(), uid()
+
+    def unanswered():
         raise CommitUnanswered
-    assert store.files.field("w", "new", "ch0.tif").read_bytes() == b"pixels"
-    # The server stops while the request closes what was sent: the end of the request takes the place of the first error.
-    with pytest.raises(asyncio.CancelledError), store.files.draft("w", "fields", "ended") as draft:
-        (draft.folder / "ch0.tif").write_bytes(b"pixels")
+
+    def ended():
+        """The server stops while the request closes what was sent: the end of the request takes the place of the first error."""
         try:
             raise CommitUnanswered
         finally:
             raise asyncio.CancelledError
-    assert store.files.field("w", "ended", "ch0.tif").read_bytes() == b"pixels"
+
+    with pytest.raises(CommitUnanswered):
+        saved(store, wid, first, unanswered)
+    with pytest.raises(asyncio.CancelledError):
+        saved(store, wid, second, ended)
+    assert [store.files.field(wid, fid, "ch0.tif").read_bytes() for fid in (first, second)] == [b"pixels"] * 2
 
 
 @pytest.mark.parametrize("error", [HTTPException(422, "unsupported_or_invalid_image"), FileNotFoundError("ch0.tif")])
-def test_what_fails_because_the_workspace_was_deleted_says_so(store, error):
-    with pytest.raises(HTTPException) as refused, store.files.draft("w", "fields", "new"):
-        store.files.delete_workspace("w", ())
+def test_what_fails_because_the_workspace_was_deleted_says_so(held, error):
+    store, wid = held
+
+    def deleted():
+        with store.transaction() as conn:
+            conn.execute(update(workspaces).where(workspaces.c.id == wid).values(deleted=True))
+        store.files.delete_workspace(wid, ())
+
+    with pytest.raises(type(error)), store.files.draft(wid, "fields", uid()):
+        raise error  # The workspace is there: it is told as it is.
+    with pytest.raises(HTTPException) as refused, store.files.draft(wid, "fields", uid()):
+        deleted()
         raise error
     assert (refused.value.status_code, refused.value.detail) == (404, "workspace_not_found")
     # A request that was ended is still ended.
-    with pytest.raises(asyncio.CancelledError), store.files.draft("w", "fields", "other"):
-        store.files.delete_workspace("w", ())
+    with pytest.raises(asyncio.CancelledError), store.files.draft(wid, "fields", uid()):
+        deleted()
         raise asyncio.CancelledError
 
 

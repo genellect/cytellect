@@ -12,6 +12,7 @@ import psutil
 from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, jobs, workspaces
+from cytellect_api.files import ReaderChanged, StorageError, StoredFileDamaged
 from cytellect_api.storage import read_json, write_json
 
 from .errors import SAFE_ERRORS
@@ -42,7 +43,19 @@ ERROR_CODES = {
     "comparison_not_estimable",
     "confounded_or_rank_deficient_model",
     "at_least_three_fields_for_cluster_model",
+    # The object storage of the Web service. After the first of these the job waits again (cytellect_api/cloud/job_queue.py, finish).
+    "storage_unavailable",
+    "stored_file_damaged",
+    "image_reader_changed",
 }
+
+
+def error_code(error: Exception) -> str:
+    """What is saved of the error that ended a job. The text of a fault of the storage is the storage's own."""
+    for fault, code in ((StorageError, "storage_unavailable"), (StoredFileDamaged, "stored_file_damaged"), (ReaderChanged, "image_reader_changed")):
+        if isinstance(error, fault):
+            return code
+    return str(error) if str(error) in ERROR_CODES | SAFE_ERRORS else "analysis_failed"
 
 
 def lease_is_live(store, job, parent, parent_started):
@@ -86,11 +99,8 @@ def _run_job(store, settings, job, descriptor):
             handlers[job["kind"]]()
         write_json(descriptor.parent / "status.json", {"error": None})
     except Exception as exc:
-        message = "disk_full" if ended_by_full_disk(store, exc) else str(exc)
-        write_json(
-            descriptor.parent / "status.json",
-            {"error": message if message in ERROR_CODES | SAFE_ERRORS else "analysis_failed"},
-        )
+        write_json(descriptor.parent / "status.json",
+                   {"error": "disk_full" if ended_by_full_disk(store, exc) else error_code(exc)})
 
 
 def _stop_children():

@@ -41,6 +41,7 @@ from cytellect_api.db import (
     workspace_selections,
     workspaces,
 )
+from cytellect_api.files import STORAGE_FAULTS
 from cytellect_api.storage import read_json, write_json
 from sqlalchemy import delete, select, update
 
@@ -235,6 +236,8 @@ def run_analysis(store, settings, job, output):
             cells.extend(fc)
             objects.extend(fo)
             manual_rows.extend(fm)
+        except STORAGE_FAULTS:
+            raise
         except Exception as exc:
             if exclusion:
                 excluded_failures.append({"field_id": field_id, "reason": exclusion})

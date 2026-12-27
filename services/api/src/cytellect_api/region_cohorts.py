@@ -35,6 +35,7 @@ from .db import (
     workspace_selections,
     workspaces,
 )
+from .files import STORAGE_FAULTS
 from .regions import is_region
 from .request_body import Checked
 from .results import require_result, result_file
@@ -157,6 +158,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                 provenance_file = (result_file(store, saved, "provenance.json")
                                    if config["recipe"].get("source") == "fiji_nuclear_compartment" else None)
                 provenance = read_json(provenance_file) if provenance_file is not None else None
+            except STORAGE_FAULTS:
+                raise
             except (ValueError, OSError):
                 raise HTTPException(409, "cohort_source_invalid") from None
             if provenance is not None:

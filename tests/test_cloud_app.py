@@ -307,7 +307,7 @@ def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):
               ("POST", "/v1/workspaces/{wid}/synthetic"): 404, ("POST", "/v1/workspaces/{wid}/fields"): 405,
               ("POST", "/v1/workspaces/{wid}/imports"): 405}
     assert operations(here) - operations(there) == set(removed)
-    assert operations(there) - operations(here) == {("GET", "/v1/ready")}
+    assert operations(there) - operations(here) == {("GET", "/v1/ready"), ("GET", "/v1/jobs/{jid}/files/{name}/link")}
     assert [route.path for route in there.routes if not route.include_in_schema] == ["/v1/ready"]  # No screen asks for it.
     client = signed_in(there)
     wid = client.post("/v1/workspaces", json={"title": "w"}).json()["id"]

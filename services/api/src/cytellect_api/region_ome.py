@@ -16,6 +16,7 @@ from sqlalchemy import select, update
 from .acquisition import file_calibration, ome_record, register_acquisition_routes
 from .capacity import check_room, ended_by_full_disk, require_disk
 from .db import CommitUnanswered, fields, next_position, rows_by_id, uid, workspaces
+from .files import STORAGE_FAULTS
 from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
 from .request_body import Checked
 
@@ -167,7 +168,7 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                 "calibration": file_calibration(pixel_size), "calibration_proposal": pixel_size, "input_mode": "native",
                 "acquisition": ome_record(path, [channel.channel_id for channel in spec.channels])})
             require_disk(store)
-            draft.publish()
+            storage = draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 prior = existing(conn)
@@ -179,12 +180,12 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
                     raise HTTPException(409, "workflow_kind_mismatch")
                 conn.execute(fields.insert().values(id=fid, workspace_id=wid, metadata=spec.metadata.model_dump(mode="json"),
                     image_info=info.model_dump(mode="json"), synthetic=False, client_upload_id=client_upload_id,
-                    upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid)))
+                    upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid), storage=storage))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=record["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             draft.keep()
             return result
-        except (CommitUnanswered, HTTPException):
+        except (CommitUnanswered, HTTPException, *STORAGE_FAULTS):
             raise
         except RegionReadError as exc:
             raise HTTPException(422, exc.code) from None

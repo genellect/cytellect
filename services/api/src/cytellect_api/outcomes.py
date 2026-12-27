@@ -14,6 +14,7 @@ import time
 from sqlalchemy import and_, or_, select, update
 
 from .db import revisions
+from .files import StorageError
 from .storage import read_json
 
 VERSION = 2  # 2: with `fields`.
@@ -101,7 +102,10 @@ def ensure_outcomes(store, workspace_ids, starting=()) -> None:
     with _filling:  # One thread reads the reports; the worker's other slots then find nothing missing.
         found = {}
         for row in _missing(store, workspace_ids, starting):
-            outcome = _read(store, row.result_dir, READ_AGAIN_SECONDS if row.outcome is None else ())
+            try:
+                outcome = _read(store, row.result_dir, READ_AGAIN_SECONDS if row.outcome is None else ())
+            except StorageError:
+                continue  # Looked at again the next time.
             if outcome != row.outcome:
                 found[row.id] = outcome
         if found:
@@ -125,6 +129,8 @@ def _read(store, result_dir, waits=READ_AGAIN_SECONDS) -> dict:
             return analysis_outcome(read_json(store.files.get(result_dir, "measurements.json")))
         except FileNotFoundError:
             break
+        except StorageError:
+            raise  # Nobody can say anything of the result: neither the researcher nor the database is told that it cannot be read.
         except OSError:
             if wait is not None:
                 time.sleep(wait)
