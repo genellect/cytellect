@@ -1932,17 +1932,17 @@
     "license": "CC0-1.0"
   },
   "tests/saved_exports/02d43b131.zip": {
-    "sha256": "53e7f8bc0dfcd87d718484a133f472d2467bc7644f97957d1a875397e3188482",
+    "sha256": "33cc8ac156140563f52ecf2bc65671aef67380b43e2284f9b5170524283f10e1",
     "source": "Made with the code of commit 02d43b131 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
     "license": "AGPL-3.0"
   },
   "tests/saved_exports/50e916da3.zip": {
-    "sha256": "a87eb0e0d1f4ca7e4df3725654ef7d350cdb3137df2e742fba1de6ebf1bbffcb",
+    "sha256": "eda1c1f489b7b580ec70cff2b34688a0d26098635f1a0754acd21758d18dd535",
     "source": "Made with the code of commit 50e916da3 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
     "license": "AGPL-3.0"
   },
   "tests/saved_exports/dd8677f58.zip": {
-    "sha256": "da4bbc8bfd1b56a5c83cda38ab35d4bd1a0b4a9f766d4d9c46ad1d4c1dd3c325",
+    "sha256": "5461621c32ac40d727a6023bc17ed12d301653d8caf40476e5937d8cd3b08a10",
     "source": "Made with the code of commit dd8677f58 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
     "license": "AGPL-3.0"
   }
