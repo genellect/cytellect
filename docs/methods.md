@@ -483,7 +483,8 @@ reused only under the way they were made with. `CYTELLECT_NUCLEAR_SCALE=nuclear-
 
 Limits: where nuclei less than about 8 px wide lie close together, more than half of them can be missed (the copy is never
 enlarged; [1.3.0](#small-nuclei-and-large-fields-recipe-190-nuclear-size130-2026-12-25) enlarges it); StarDist normalizes a whole field at once and misses dim nuclei beside bright ones at every size; small bright
-fragments of dying cells are counted as nuclei; where few nuclei lie in a field, two results can explain it equally well
+fragments of dying cells are counted as nuclei; a bright band of tissue in the field can be taken for a few wide nuclei and the
+small ones beside it be missed ([1.3.0](#small-nuclei-and-large-fields-recipe-190-nuclear-size130-2026-12-25) does not); where few nuclei lie in a field, two results can explain it equally well
 although one has a nucleus more; in super-resolution images of a single nucleus it finds only parts at every size; and
 images that are not a nuclear stain (a colour merge, H&E) give no meaningful nuclei. The methods that were compared, the
 images and the results by kind: [validation](public-nuclear-size-validation.md).
@@ -502,7 +503,23 @@ nuclei well; it is enlarged three times at most. When the nuclei found are small
 (smaller than 0.6 of the estimate), the coarser copy of 1.2.0 comes first. The detections are then compared by the rules of
 1.2.0, and the enlarged one is kept only if it explains the image better, or as well with nuclei nearer to 40 px. A given
 diameter leads to the enlarged copy directly. For an image whose nuclei are 15 px wide or more in that finest copy, 1.3.0 makes the
-detections of 1.2.0 and gives its result.
+detections of 1.2.0 and gives its result, unless something much wider lies beside them:
+
+**Small nuclei beside something wide** (2026-12-27). In 1.2.0 the typical size of a detection is the one that covers half of the
+area found, and a detection is judged by the brightness it accounts for. Two objects made of a bright band of tissue outweigh
+hundreds of nuclei in both, and the coarse copy that shows the band as two nuclei won over the one that shows the nuclei. So in 1.3.0
+
+- objects more than 8 times wider than the median object of their detection count neither in the typical size, which is then that
+  median, nor in the explained share. The copy on which nuclei are about 40 px wide, where StarDist finds them best, holds
+  nothing 8 times smaller: the smallest objects found on a copy are 5 px wide (4 to 6 px in most of 330 detections of 165
+  images). So either the wide objects are not nuclei, or the copy is too fine for them, and a coarser one shows them alone;
+- a detection with fewer nuclei is preferred to one that explains as much only if its nuclei cover at least half of the
+  others: whole nuclei cover their pieces, and a band does not cover the nuclei beside it;
+- nuclei that lie on their copy less than 15 px wide, because it was made for something wider, are looked at on the finest copy,
+  too (a fourth detection at most), and on an enlarged one when the finest shows them that small and less than 0.65 is explained.
+
+The outlines of the detection that is kept are not changed: if wide objects are among them, they stay, and the record of the
+detection (`outsized`) and the Methods text say how many.
 
 **Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
 taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
@@ -511,7 +528,7 @@ nuclei have the middle size gives the scale, and the whole field is detected onc
 with all their detections. Earlier protocols have no result for such a field: they estimate the size on the whole field and
 detect it in tiles, too.
 
-The three values (15 px, 20 px, three times) were set on development images only: crops of 37 images of S-BSST265 and
+These three values (15 px, 20 px, three times) were set on development images only: crops of 37 images of S-BSST265 and
 CellBinDB (10x), some binned so that their nuclei are small. How often nuclei are found, and what remains:
 [validation](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野).
 
