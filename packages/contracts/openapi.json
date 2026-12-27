@@ -11184,7 +11184,6 @@
               "$ref": "#/components/schemas/ExperimentLabel"
             },
             "type": "array",
-            "maxItems": 5000,
             "title": "Units"
           },
           "fields": {
@@ -11198,7 +11197,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 5000,
             "title": "Fields"
           }
         },
