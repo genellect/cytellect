@@ -7,8 +7,9 @@ import secrets
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
+from itertools import batched
 from pathlib import Path, PurePath, PureWindowsPath
 from types import MappingProxyType
 from weakref import WeakSet
@@ -25,6 +26,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
+    and_,
     create_engine,
     event,
     false,
@@ -57,6 +59,8 @@ workspaces = Table(
     Column("created_by", String),
     Column("updated", Float),
     Index("ix_workspaces_deleted_expires", "deleted", "expires"),
+    # Another way than the usual one to read the files of a form: {form: reading choice} (imports.py).
+    Column("readings", JSON),
 )
 # One installation-wide row. Once manual retention is recorded, a later TTL start
 # is refused even if the marker file beside the database is lost.
@@ -138,10 +142,56 @@ fields = Table(
     Column("display_name", String),
     # The place among the workspace's images, in the order they were registered (next_position).
     Column("position", Integer),
+    # The import that made it (imports.py), how it was read and the name of its picture there, the form of its files, the first of
+    # them, and what the picture is: the files that hold it, and all that a later reading needs to know of it (import_seen.py).
+    Column("import_id", String, index=True),
+    Column("import_key", String),
+    Column("import_form", String),
+    Column("import_path", String),
+    Column("made_of", JSON),
     # Of the Web service, empty on a PC: which object is which file of the image, by the name that the file has on a PC:
     # {name: {"key", "codec", "sha256", "bytes", "stored_bytes"}} (cloud/files.py). In the other tables alike.
     Column("storage", JSON(none_as_null=True)),
     Index("uq_fields_workspace_client_upload_id", "workspace_id", "client_upload_id", unique=True),
+)
+# Fields that others took the place of when their files were read in another way. In a table of their own, so that no list
+# of a workspace's fields can count a picture twice; results that were saved with them still find them (Store.field). A field that
+# is wanted again comes back from here, with what was said of it when it left (replacement.said_of).
+replaced_fields = Table(
+    "replaced_fields",
+    meta,
+    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns),
+    Column("replaced_by", String),
+    Column("replaced_at", Float),
+    Column("said", JSON),
+    Index("ix_replaced_fields_workspace_id", "workspace_id"),
+)
+# The files that a researcher chose together, and what was read from them. A job of kind "import" does the reading; its
+# `revision_id` is the import. `revised` counts what was asked for (the first reading, more files, another way to read): a
+# reading that ends finds there whether more was asked meanwhile. `listed` counts the changes of the list of files, `version`
+# those of the plan and of the pictures that are used: whoever changes one of these says which one it has seen.
+imports = Table(
+    "imports",
+    meta,
+    Column("id", String, primary_key=True),
+    Column("workspace_id", String, nullable=False, index=True),
+    Column("client_import_id", String, nullable=False),
+    Column("fingerprint", String, nullable=False),
+    Column("created", Float, nullable=False),
+    Column("files", JSON, nullable=False),
+    Column("plan", JSON),
+    Column("choices", JSON, nullable=False),
+    Column("receiving", Boolean, default=True, nullable=False),
+    Column("revised", Integer, default=0, nullable=False),
+    Column("listed", Integer, default=0, nullable=False),
+    Column("version", Integer, default=0, nullable=False),
+    Column("progress", JSON, nullable=False),
+    Column("found", JSON, nullable=False),
+    # What was seen in each set of its files, so that they are not opened again to decide about them.
+    Column("seen", JSON, nullable=False),
+    # Of the Web service: which object is which of the files, by its place in the list above.
+    Column("storage", JSON(none_as_null=True)),
+    Index("uq_imports_client_id", "workspace_id", "client_import_id", unique=True),
 )
 revisions = Table(
     "revisions",
@@ -314,6 +364,15 @@ def row_order(table):
     return (table.c.created, table.c.id) if "created" in table.c else tuple(table.primary_key)
 
 
+# The most ids one statement names (SQLite takes 32,766 values in one statement, older builds 999).
+IDS_AT_ONCE = 500
+
+
+def in_pieces(names: Iterable[str]) -> Iterator[list[str]]:
+    """Names for one statement after the other."""
+    yield from map(list, batched(names, IDS_AT_ONCE))
+
+
 def next_position(conn, wid) -> int:
     """The position of the next image of the workspace; asked in the transaction that registers it."""
     count, last = conn.execute(select(func.count(), func.max(fields.c.position)).where(fields.c.workspace_id == wid)).one()
@@ -453,8 +512,9 @@ def direct_jobs_waiting(conn, workspace_id=None):
     """The queued and running jobs a direct request waits behind. A step of a workspace run is not counted: the run
     bounds its queued steps on its own (`workspace_runs.run_step_limits`), and the claim keeps a slot for direct requests, so
     a run never refuses a correction, a statistic or a figure (#317 A1). Where the workspace is that of a laboratory (in the
-    Web service), only the jobs of this laboratory count: the work of one refuses nothing to another."""
-    live = jobs.c.state.in_(["queued", "running"])
+    Web service), only the jobs of this laboratory count: the work of one refuses nothing to another. An import is not
+    counted either: it is read beside the analyses."""
+    live = and_(jobs.c.state.in_(["queued", "running"]), jobs.c.kind != "import")
     lab = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar()
     if lab is not None:
         return conn.execute(select(func.count()).where(
@@ -475,17 +535,13 @@ def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=Non
     return job["id"]
 
 
-# The most ids one statement names (SQLite takes 32,766 values in one statement, older builds 999).
-IDS_AT_ONCE = 500
-
-
 def rows_by_id(conn, table, ids, *columns) -> dict[str, dict]:
     """The rows of `table` with these ids, by id and in the order of `ids`: all columns, or only the ones given (and the
     id)."""
     wanted, found = list(dict.fromkeys(ids)), {}
     chosen = select(table) if not columns else select(table.c.id, *columns)
-    for start in range(0, len(wanted), IDS_AT_ONCE):
-        for row in conn.execute(chosen.where(table.c.id.in_(wanted[start:start + IDS_AT_ONCE]))).mappings():
+    for some in in_pieces(wanted):
+        for row in conn.execute(chosen.where(table.c.id.in_(some))).mappings():
             found[row["id"]] = dict(row)
     return {key: found[key] for key in wanted if key in found}
 
@@ -707,6 +763,10 @@ class Store:
         with self._statement() as conn:
             return conn.execute(select(table).filter_by(**filters)).mappings().first()
 
+    def field(self, fid):
+        """A field by its id, also one that a later reading of its files took the place of."""
+        return self.one(fields, id=fid) or self.one(replaced_fields, id=fid)
+
     def rows(self, table, **filters):
         with self._statement() as conn:
             return list(conn.execute(select(table).filter_by(**filters).order_by(*row_order(table))).mappings())
@@ -736,27 +796,12 @@ class Store:
         """
         with self.transaction() as c:
             now = self.now(c)
-            expired = (
-                c.execute(select(jobs).where(jobs.c.state == "running", jobs.c.lease_until < now))
-                .mappings()
-                .all()
-            )
-            for job in expired:
-                state = "queued" if job["attempts"] < 2 else "failed"
-                c.execute(
-                    update(jobs)
-                    .where(jobs.c.id == job["id"])
-                    .values(
-                        state=state, lease=None, error="worker_interrupted" if state == "failed" else None
-                    )
-                )
-                if state == "failed" and job["kind"] == "analysis":
-                    c.execute(
-                        update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed")
-                    )
-            # At most `capacity` live scientific tasks across multiple accidental worker processes.
+            self._recover_leases(c, now)
+            # At most `capacity` live scientific tasks across multiple accidental worker processes. The reading of an
+            # import runs beside them (claim_import).
             live = c.execute(
-                select(jobs.c.payload).where(jobs.c.lease_until > now, jobs.c.state.in_(["running", "cancelled"]))
+                select(jobs.c.payload).where(jobs.c.lease_until > now, jobs.c.state.in_(["running", "cancelled"]),
+                                             jobs.c.kind != "import")
             ).all()
             if len(live) >= capacity:
                 return None
@@ -767,7 +812,8 @@ class Store:
                     select(jobs)
                     .join(workspaces, jobs.c.workspace_id == workspaces.c.id)
                     .where(
-                        jobs.c.state == "queued", workspaces.c.deleted.is_(False), ~self.workspace_expired_filter(now)
+                        jobs.c.state == "queued", workspaces.c.deleted.is_(False), ~self.workspace_expired_filter(now),
+                        jobs.c.kind != "import"
                     )
                     .order_by(jobs.c.created)
                 )
@@ -798,6 +844,53 @@ class Store:
                     update(revisions).where(revisions.c.id == job["revision_id"]).values(state="running")
                 )
             return {**dict(job), "lease": lease, "attempts": job["attempts"] + 1}
+
+    def claim_import(self):
+        """Lease the next import: its files are read beside the analyses, so that neither waits for the other. In one
+        workspace one at a time, because the colours of a new field are named by those of the fields before it."""
+        with self._statement() as c:
+            waiting = (jobs.c.state == "queued") | (jobs.c.state == "running") & (jobs.c.lease_until < self.now(c))
+            if c.execute(select(jobs.c.id).where(jobs.c.kind == "import", waiting).limit(1)).first() is None:
+                return None  # asked often, so that a researcher does not wait: no lock is taken for nothing
+        with self.transaction() as c:
+            now = self.now(c)
+            self._recover_leases(c, now)
+            busy = select(jobs.c.workspace_id).where(jobs.c.kind == "import", jobs.c.lease_until > now)
+            job = (
+                c.execute(
+                    select(jobs)
+                    .join(workspaces, jobs.c.workspace_id == workspaces.c.id)
+                    .where(jobs.c.kind == "import", jobs.c.state == "queued", workspaces.c.deleted.is_(False),
+                           ~self.workspace_expired_filter(now), jobs.c.workspace_id.not_in(busy))
+                    .order_by(jobs.c.created)
+                )
+                .mappings()
+                .first()
+            )
+            if job is None:
+                return None
+            lease = uid()
+            c.execute(update(jobs).where(jobs.c.id == job["id"])
+                      .values(state="running", lease=lease, lease_until=now + 60, attempts=job["attempts"] + 1))
+            return {**dict(job), "lease": lease, "attempts": job["attempts"] + 1}
+
+    @staticmethod
+    def _recover_leases(c, now):
+        """Queue again, or fail, the jobs whose worker went away. An import goes on from the fields that it has, so it may
+        be started more often."""
+        for job in c.execute(select(jobs).where(jobs.c.state == "running", jobs.c.lease_until < now)).mappings().all():
+            state = "queued" if job["attempts"] < (10 if job["kind"] == "import" else 2) else "failed"
+            c.execute(
+                update(jobs)
+                .where(jobs.c.id == job["id"])
+                .values(
+                    state=state, lease=None, error="worker_interrupted" if state == "failed" else None
+                )
+            )
+            if state == "failed" and job["kind"] == "analysis":
+                c.execute(
+                    update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed")
+                )
 
     # A request older than this is dropped: the researcher has had time to start the run, which warms the engine.
     ENGINE_WARM_REQUEST_SECONDS = 120
@@ -883,11 +976,11 @@ class Store:
         # An already completed artifact stays immutable; only the running
         # attempt is rejected when another tab changed its selected inputs.
         if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
-            from .workspace_selection import selection_at
+            from .workspace_selection import same_selection, selection_at
 
             source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
             adoption = source["config"].get("workspace_selection") if source else None
-            if adoption and selection_at(c, job["workspace_id"]) != adoption:
+            if adoption and not same_selection(selection_at(c, job["workspace_id"]), adoption):
                 state, error, result_dir = "failed", "workspace_selection_changed", None
         result = c.execute(
             update(jobs)

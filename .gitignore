@@ -27,6 +27,8 @@ build/
 *.czi
 *.nd2
 *.lif
+# Small published files of microscope makers, for the tests of open_images.py.
+!fixtures/public/formats/*
 *.zip
 *.pdf
 *.png

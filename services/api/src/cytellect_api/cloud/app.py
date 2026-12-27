@@ -31,11 +31,13 @@ RUNS = re.compile(r"/v1/workspaces/([^/]+)/runs")
 log = logging.getLogger(__name__)
 
 # Not in the Web service: people sign in at the relay, and nobody adds images to the earlier workflow (the screen /legacy).
+# An import keeps the chosen files on the disk of this computer, until they can go to object storage (W19).
 REMOVED_ROUTES = (
     ("POST", "/v1/invitations/redeem"),
     ("DELETE", "/v1/session"),
     ("POST", "/v1/workspaces/{wid}/synthetic"),
     ("POST", "/v1/workspaces/{wid}/fields"),
+    ("POST", "/v1/workspaces/{wid}/imports"),
 )
 
 # Those who ask /v1/ready wait for 10 seconds, the way to this container included. It answers within READY_SECONDS, whatever the

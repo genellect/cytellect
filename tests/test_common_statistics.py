@@ -6,7 +6,8 @@ import pytest
 from cytellect_analysis import common_statistics_figures
 from cytellect_analysis.common_statistics import analyze_region_association, analyze_region_comparison
 from cytellect_analysis.common_statistics_contracts import RegionAssociationRequest, RegionComparisonRequestV2
-from cytellect_analysis.common_statistics_figures import render_common_statistics
+from cytellect_analysis.common_statistics_figures import common_statistics_methods, render_common_statistics
+from cytellect_analysis.reading_contracts import FieldReading
 from cytellect_analysis.region_comparison import compare_regions
 from cytellect_analysis.region_comparison_contracts import RegionComparisonRequest
 from pydantic import ValidationError
@@ -174,3 +175,24 @@ def test_export_renderer_preserves_saved_figure_version(tmp_path):
         assert (tmp_path / "1.0.0" / filename).read_bytes() == (tmp_path / "1.0.1" / filename).read_bytes()
     with pytest.raises(ValueError, match="figure_version_unsupported"):
         _render_statistics(result, tmp_path / "unsupported", saved_figure={"common_statistics_figure_version": "9.0.0"})
+
+
+def test_the_methods_say_how_imported_images_were_read():
+    """Sums of stacks, all read in one way, that hold ten to fifteen planes."""
+    report, config = comparison_fixture((("A", [1, 2, 3]), ("B", [4, 5, 6])))
+    plain = common_statistics_methods(analyze_region_comparison(report, config, request_v2()))
+    for number, field in enumerate(config["field_snapshot"].values()):
+        field["image_info"]["reading"] = FieldReading.model_validate({
+            "import_id": "i", "sources": [{"path": f"{number}.czi", "sha256": "0" * 64, "bytes": 1}], "format": "CZI", "reader": "czifile", "reader_version": "2026.11.8",
+            "form": "CZI C2 Z", "colours": [{"channel_id": "actin", "number": 0, "name": "AF488"}],
+            "heights": {"count": 10 + number, "mode": "projection", "first": 0, "last": 9 + number, "step_um": 0.5}}).model_dump(mode="json")
+    methods = common_statistics_methods(analyze_region_comparison(report, config, request_v2()))
+    said = ("Outcome, 6 of 6 images: read with czifile 2026.11.8 (CZI); the values are the sum of all Z planes (10 to 15), 0.5 um apart, pixel by pixel and "
+            "without scaling, and outlines were detected on the largest value of the same planes.")
+    assert said in methods and "images: read with" not in plain
+    # Of one colour that no file names, it is an assumption that it is the same in all images.
+    for field in config["field_snapshot"].values():
+        del field["image_info"]["reading"]["colours"][0]["name"]
+    methods = common_statistics_methods(analyze_region_comparison(report, config, request_v2()))
+    assert said not in methods and (
+        said.removesuffix(".") + "; the file does not name its one channel, which is taken as the same in all images of one channel without a name.") in methods

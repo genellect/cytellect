@@ -6,19 +6,22 @@ under the name that cytellect_api/cloud/objects.py gives it, and recorded in the
 
 from cytellect_api.cloud.compression import pack
 from cytellect_api.cloud.files import CloudFiles
-from cytellect_api.cloud.objects import Objects, field_key, run_key, table_key
+from cytellect_api.cloud.objects import Objects, field_key, import_key, run_key, table_key
 from cytellect_api.config import Settings
 from cytellect_api.db import (
     Store,
     attempts,
     fields,
+    imports,
     jobs,
+    replaced_fields,
     revisions,
     sessions,
     tables,
     uid,
     workspaces,
 )
+from cytellect_api.imports import import_file
 from cytellect_api.stored_arrays import READER, kept_files
 
 
@@ -34,10 +37,13 @@ def moved(pc, folder, storage, *, lab=None, cache_bytes=256 * 1024**2):
         packed.unlink()
         return {"key": key, **record}
 
-    rows = {table: [dict(row) for row in pc.rows(table)] for table in (workspaces, fields, tables, attempts, jobs, revisions, sessions)}
+    rows = {table: [dict(row) for row in pc.rows(table)] for table in (workspaces, fields, replaced_fields, imports, tables, attempts, jobs, revisions, sessions)}
     for row in rows[workspaces]:
         row["lab_id"] = lab
-    for row in rows[fields]:
+    for row in rows[imports]:
+        row["storage"] = {str(number): sent(import_key(lab, row["workspace_id"], row["id"], uid(), number), import_file(pc, row, number))
+                          for number, chosen in enumerate(row["files"]) if chosen["bytes"]}
+    for row in (*rows[fields], *rows[replaced_fields]):
         home, attempt = folder_of / "workspaces" / row["workspace_id"] / "fields" / row["id"], uid()
         read = {} if row["image_info"].get("reading") else {"reader": READER}
         row["storage"] = {name: {**sent(field_key(lab, row["workspace_id"], row["id"], attempt, called), home / name), **read}

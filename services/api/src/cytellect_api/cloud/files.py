@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from sqlalchemy import Column, Table, select
 
 from ..config import Settings
-from ..db import Store, attempts, fields, tables, workspaces
+from ..db import Store, attempts, fields, replaced_fields, tables, workspaces
 from ..files import Draft, LocalFiles, StoredFileDamaged
 from ..stored_arrays import (
     arrays_of,
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from fastapi import Response
 
 RESULT = re.compile(rf"labs/(?P<lab>{UUID.pattern})/(?P<workspace>{UUID.pattern})/runs/(?P<attempt>{UUID.pattern})")
-IMAGES = (fields,)  # The tables that hold images.
+IMAGES = (fields, replaced_fields)  # The tables that hold images.
 
 
 @dataclass(frozen=True)

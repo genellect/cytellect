@@ -10,7 +10,11 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis.images import sha256
-from cytellect_analysis.region_contracts import RegionFieldMetadata, RegionImageInfo, RegionReport
+from cytellect_analysis.region_contracts import (
+    RegionFieldMetadata,
+    RegionImageInfo,
+    region_report_from_json,
+)
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, fields, revisions, workspaces
 from cytellect_api.storage import read_json
@@ -80,7 +84,7 @@ def execute(store, settings, config, rid="r1"):
         conn.execute(update(revisions).where(revisions.c.id == rid).values(
             state="succeeded", result_dir=str(output.relative_to(store.root))))
     report = read_json(output / "measurements.json")
-    assert RegionReport.model_validate_json(json.dumps(report)).model_dump(mode="json") == report
+    assert region_report_from_json(json.dumps(report)).model_dump(mode="json") == report
     return report
 
 

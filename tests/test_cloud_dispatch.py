@@ -674,7 +674,7 @@ def test_the_answer_waits_until_the_jobs_are_handed_over(tmp_path, monkeypatch):
     assert order == ["handed over", "http.response.start", "http.response.body"]
 
 
-QUEUEING = {"queue", "enqueue_region", "enqueue_region_job", "child_revision"}
+QUEUEING = {"queue", "enqueue_region", "enqueue_region_job", "child_revision", "ask_for_reading"}
 
 
 def test_every_route_that_queues_a_job_says_so_with_202():
@@ -691,7 +691,8 @@ def test_every_route_that_queues_a_job_says_so_with_202():
                     queueing.add(name)
                 if any(word.arg == "status_code" and ast.unparse(word.value) == "202" for word in made.keywords):
                     accepted.add(name)
-    assert accepted - queueing == {("post", "/v1/app/update")} and queueing <= accepted and len(queueing) == 21
+    announced = {("post", "/v1/workspaces/{wid}/imports"), ("post", "/v1/workspaces/{wid}/imports/{iid}/files")}  # their files follow, and then the start
+    assert accepted - queueing == {("post", "/v1/app/update"), *announced} and queueing <= accepted and len(queueing) == 24
 
 
 def test_every_job_is_made_in_one_place_and_an_analysis_comes_with_its_configuration():
