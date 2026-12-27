@@ -12,8 +12,8 @@ from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadat
 from cytellect_analysis.saturation import methods_lines as saturation_lines
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.storage import read_json
-from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from kept_child import kept_child, process_one  # noqa: F401
 from open_files import answers_close_files  # noqa: F401
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated

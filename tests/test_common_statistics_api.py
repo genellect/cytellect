@@ -11,8 +11,8 @@ from cytellect_api.db import jobs, revisions
 from cytellect_api.storage import read_json
 from cytellect_worker.common_statistics import run_common_statistics
 from cytellect_worker.figure_render import figure_images
-from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from kept_child import kept_child, process_one  # noqa: F401
 from test_api_worker import HEADERS, authenticated
 from test_region_comparison_api import comparison_request, reviewed_units
 
