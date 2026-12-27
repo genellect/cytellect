@@ -201,8 +201,24 @@ EdU values were doubled and cut at 65,535, and the file says twice the exposure.
 The authors' numbers are those of the whole wells (`Primary_analysis.xlsx` of the study), here of the two wells that a group was
 cut from.
 
-- **Exposure.** Taken as recorded, the second experiment lies at twice the others, and the 12% less at 1uM have P = 0.91.
-  Divided back, as the comparison does, P = 0.006 (Holm).
+- **Exposure.** Taken as recorded, the second experiment lies at twice the others (28.5, 26.6 and 22.7 thousand); divided back, as
+  the comparison does, at 14.2, 13.3 and 11.3. The changes within the experiments are ratios, so the P values are the same either way.
+- **The test** (calculated again 2026-12-27; all 9,017 nuclei, their values and which are positive are identical to the first run).
+  The first version of 3.0.0 tested every group with one spread from all four and gave 0.006 for the 12% less at 1uM. The present
+  one compares two groups by their own changes:
+
+| Mean EdU against DMSO, n = 3 experiments that hold all groups | Change (95% CI) | P (Holm), first version | P (Holm), now |
+|---|---|---|---|
+| 0.1uM | +5.4% (−2.3 to +14) | 0.079 | 0.098 |
+| 1uM | −12% (−22 to −0.9) | 0.006 | 0.087 |
+| 10uM | −98% (−99 to −93) | < 0.001 | 0.012 |
+| Test | | analysis of variance with blocks, plain values, one spread, 6 degrees of freedom | paired t tests on the logarithms, a spread each, 2 degrees of freedom |
+
+  Both tests fit a design in which every experiment holds all groups. The first one is right only if all groups spread alike, which
+  three experiments cannot show; as ratios the changes at 10uM spread 8 to 13 times as much as the others. In 40,000 simulated studies with
+  the spreads of this experiment, a difference of 1uM that is not there is found in 2.3% (first version) and 2.8% (now); where 1uM
+  spreads three times as much, in 7.0% and 2.8%. The price is power: a true −12% is found with three experiments in 82%
+  and 45% of the studies, with four in 97% and 81%, with five in more than 99% and 96%.
 - **Positive nuclei.** The three limits are 1,142, 1,054 and 1,085. Twice or half as much moves no share by more than 3 points.
   In the first three groups the shares are 10 to 17 points above those of the authors, whose table compares a nucleus with a
   ring around it. Of 113 nuclei drawn at random from these groups, Claude, an AI and no expert, saw 77.0% positive, without their
@@ -210,7 +226,7 @@ cut from.
   of bright neighbours.
 - **Background.** It is 0 to 4 in the EdU images of this study, so it changes nothing here. In 18 images of Zenodo 6643470 (5-EU
   with and without actinomycin D, three experiments, 159 nuclei) it is 715 to 1,327, about 40% of what is measured in a nucleus:
-  the change is -5.7% as recorded and -10.2% above the background. Neither is a difference (P = 0.61 and 0.50).
+  the change is -4.6% as recorded and -8.7% above the background (ratios of geometric means). Neither is a difference (P = 0.67 and 0.57).
 - **Settings.** 27 ND2 files of Zenodo 7950222 (Nikon A1, three groups, three experiments; only their records were read): in two
   of the three experiments the groups were taken with other detector voltages (40 to 58), laser powers (2 or 3%) and pinholes (20
   to 59 µm). The decision about the brightness lists all three as settings that differ, and divides by no exposure. As the general
