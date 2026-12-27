@@ -276,7 +276,8 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
     for source, told in where.items():
         own = [name for name, unit in zip(called, units, strict=True) if not unit["divided"] and unit["found_from"] == source]
         if own and ways > 1:
-            sentences.append(f"For {len(own)} of these {len(units)} limits the nuclei do not divide into two populations; {'it' if len(own) == 1 else 'each of them'} {told}"
+            which = f"any of these {len(units)} limits" if len(own) == len(units) else f"{len(own)} of these {len(units)} limits"
+            sentences.append(f"The nuclei do not divide into two populations for {which}; {'it' if len(own) == 1 else 'each of them'} {told}"
                              + (" taken with the same settings." if source == "other_units" else "."))
         elif own:
             sentences.append(f"The nuclei of {f'every {one}' if len(own) == len(units) > 1 else _listed(own)} do not divide into two populations; the limit {told}.")
