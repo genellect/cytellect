@@ -9,12 +9,20 @@ from typing import Any
 import pandas as pd
 from scipy import stats
 
-from .acquisition_record import acquisition_dates, compare_settings, dates_disjoint, pixel_sizes
+from .acquisition_record import (
+    acquisition_dates,
+    compare_settings,
+    dates_disjoint,
+    pixel_sizes,
+    types_differ,
+    value_types,
+)
 from .descriptive import SAFE_ERROR_CODES as DESCRIPTIVE_ERRORS
 from .descriptive import _finite, prepare_region_observations
 from .nuclear_features import reads_no_stain, samples_space
 from .region_comparison_contracts import RegionComparisonRequest, RegionComparisonResult, reads_records
 from .region_source import _measurement_policy, source_fingerprint
+from .saturation import by_condition, warnings_of
 from .statistics import finite_records
 from .unit_inference import VERSION, aggregate_unit_observations, apply_holm, compare_unit_arrays
 
@@ -25,7 +33,7 @@ SAFE_ERROR_CODES = DESCRIPTIVE_ERRORS | frozenset({
     "region_comparison_acquisition_review_required", "region_comparison_acquisition_batch_required",
     "region_comparison_condition_batch_confounded", "region_comparison_paired_acquisition_mismatch",
     "region_comparison_incompatible_sampling", "region_comparison_incompatible_intensity_scale",
-    "region_comparison_saturated_signal", "region_comparison_invalid_family",
+    "region_comparison_invalid_family",
     "region_comparison_invalid_text", "region_comparison_pairing_basis_required",
     "unique_complete_pairs_required", "inconsistent_pair_identity_for_shared_unit",
     "incomplete_pairs", "two_pairs_required", "shared_units_require_paired_analysis",
@@ -52,9 +60,10 @@ def _source(report, config, request, features=None):
     return snapshot, observations, sources, unit, failed
 
 
-def _design_ledger(snapshot, observations, report, request, control_fields=None, gate_kind="gfp"):
+def _design_ledger(snapshot, observations, report, request, control_fields=None, gate_kind="gfp", gate_types_differ=False):
     """``control_fields`` is set only by a recorded nucleus filter; ``None`` keeps the
-    historical ledger exactly (no gate keys or statuses are added)."""
+    historical ledger exactly (no gate keys or statuses are added). ``gate_types_differ``: the
+    filter's threshold was applied to images with other types of numbers."""
     gated = control_fields is not None
     control_fields = set(control_fields or ())
     excluded = {row["field_id"]: row["reason"] for row in report.get("exclusions", [])
@@ -155,8 +164,8 @@ def _design_ledger(snapshot, observations, report, request, control_fields=None,
         record["status"] = "excluded" if explicitly_excluded else "selected" if record["selected_observations"] else "no_values"
         if record["status"] == "no_values":
             # An unexcluded unit without kept nuclei is undefined, never zero or dropped.
-            raise ValueError(f"{gate_kind}_gate_unit_without_selected_nuclei" if key in gate_emptied
-                             else "region_comparison_unit_without_values")
+            raise ValueError("region_comparison_unit_without_values" if key not in gate_emptied else
+                             f"{gate_kind}_gate_value_types_differ" if gate_types_differ else f"{gate_kind}_gate_unit_without_selected_nuclei")
     pair_ledger = []
     for pair, groups in sorted(pairs.items()):
         statuses = {record["status"] for record in groups.values()}
@@ -172,13 +181,14 @@ def _design_ledger(snapshot, observations, report, request, control_fields=None,
 # Why a comparison requested with a test is described instead, in the order one reason is named. Each is a fact read from
 # the files or the dates; the means, the runs' differences and the figure are never withheld for it.
 WITHHELD = ("acquisition_settings_differ", "acquisition_dates_disjoint", "acquisition_pair_dates_differ",
-            "acquisition_pixel_sizes_differ")
+            "acquisition_pixel_sizes_differ", "acquisition_value_types_differ")
 
 
 def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
     """The acquisition of a request that reads the files' records (acquisition-record/1.0.0): what they say about the
-    fields used, and whether that leaves a test meaningful. It stops only where no value exists or can be compared: µm²
-    without a pixel size, and images stored on different intensity scales."""
+    fields used, and whether that leaves a test meaningful. It stops only where no value exists: µm² without a pixel size.
+    Values of images that hold different types of numbers (8 and 16 bits, or an image divided by another one) can lie on
+    different scales: they are described, and not tested."""
     metric, area, sampled = request.selection.metric, reads_no_stain(request.selection.metric), samples_space(request.selection.metric)
     used = {row["field_id"] for row in selected}
     if metric == "area_um2" and any(
@@ -193,9 +203,8 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
     dates = acquisition_dates(fields)
     if not area:
         channel = request.selection.channel_id
-        if len({provenance["dtype"] for field in sources if field["field_id"] in used
-                for provenance in field["channel_provenance"] if provenance["channel"]["channel_id"] == channel}) > 1:
-            raise ValueError("region_comparison_incompatible_intensity_scale")
+        if types_differ(value_types(sources, used, channel)):
+            withheld.append("acquisition_value_types_differ")
         settings = compare_settings(infos, [channel])
         if settings["state"] == "different":
             withheld.append("acquisition_settings_differ")
@@ -299,13 +308,9 @@ def compare_regions(report, config, request):
     ledger, unit_ledger, pairs, selected, observation_ledger, missing, selection_counts = _design_ledger(
         snapshot, observations, report, request)
     acquisition, warnings = _acquisition(sources, snapshot, selected, ledger, request)
-    if not reads_no_stain(request.selection.metric):
-        selected_ids = {(row["field_id"], row["region_id"]) for row in selected}
-        for fid, table in report["field_tables"].items():
-            for row in table["rows"]:
-                if ((fid, row["region_id"]) in selected_ids and row["channel_id"] == request.selection.channel_id
-                        and (row["storage_limit_fraction"] > 0 or (row["acquisition_saturation_fraction"] or 0) > 0)):
-                    raise ValueError("region_comparison_saturated_signal")
+    saturation = ([] if reads_no_stain(request.selection.metric)
+                  else by_condition(selected, report["field_tables"], request.selection.channel_id))
+    warnings.extend(warnings_of(saturation))
     frame = pd.DataFrame(selected)
     field_summary, sample_summary, units = aggregate_unit_observations(frame, "value")
     comparisons, means, counts = [], [], []
@@ -357,6 +362,7 @@ def compare_regions(report, config, request):
         source_fields=sources, source_field_ledger=ledger, observation_ledger=observation_ledger,
         plot_data=selected, field_summary=finite_records(field_summary), sample_summary=finite_records(sample_summary),
         unit_summary=finite_records(units), unit_ledger=unit_ledger, pair_ledger=pairs,
-        counts=counts, selection={"input_rows": len(observations), **selection_counts}, missingness=missing,
+        counts=counts, selection={"input_rows": len(observations), **selection_counts, **({"saturation": saturation} if saturation else {})},
+        missingness=missing,
         excluded_failed_fields=failed, acquisition=acquisition, comparisons=comparisons, means=means, warnings=warnings,
     ).model_dump(mode="json")

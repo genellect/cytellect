@@ -11,10 +11,10 @@ Database access).
 import threading
 import time
 
+from cytellect_analysis.saved_report import read_report
 from sqlalchemy import and_, or_, select, update
 
 from .db import revisions
-from .storage import read_json
 
 VERSION = 2  # 2: with `fields`.
 # Waits before a report that another program holds for a moment (a virus scanner on Windows) is read again.
@@ -42,11 +42,15 @@ def _field_summaries(report) -> dict:
     excluded = {(item.get("field_id"), item.get("region_id")) for item in report.get("exclusions", [])}
     summaries = {}
     for fid, table in report.get("field_tables", {}).items():
-        rows = table.get("rows", [])
-        saturated = {row["channel_id"] for row in rows if (fid, row["region_id"]) not in excluded and (
-            (row.get("storage_limit_fraction") or 0) > 0 or (row.get("acquisition_saturation_fraction") or 0) > 0)}
-        summaries[fid] = {"regions": len({row["region_id"] for row in rows}),
-                          "channels": list(dict.fromkeys(row["channel_id"] for row in rows)),
+        regions, channels, saturated = set(), dict[str, None](), set()
+        for row in table.get("rows", []):  # once: the rows of a large field are read from its file
+            regions.add(row["region_id"])
+            channels[row["channel_id"]] = None
+            if (fid, row["region_id"]) not in excluded and (
+                    (row.get("storage_limit_fraction") or 0) > 0 or (row.get("acquisition_saturation_fraction") or 0) > 0):
+                saturated.add(row["channel_id"])
+        summaries[fid] = {"regions": len(regions),
+                          "channels": list(channels),
                           "saturated": sorted(saturated),
                           "provenance": [{**source, "channel": {"channel_id": source["channel"]["channel_id"]}}
                                          for source in table.get("channel_provenance", [])]}
@@ -59,7 +63,7 @@ def attempt_outcome(job, output) -> dict | None:
     if job["kind"] != "analysis":
         return None
     try:
-        return analysis_outcome(read_json(output / "measurements.json"))
+        return analysis_outcome(read_report(output / "measurements.json"))
     except Exception:  # Whatever is wrong with the report, a finished analysis does not fail here.
         return None
 
@@ -122,7 +126,7 @@ def _missing(store, workspace_ids, starting):
 def _read(store, result_dir, waits=READ_AGAIN_SECONDS) -> dict:
     for wait in (*waits, None):
         try:
-            return analysis_outcome(read_json(store.files.get(result_dir, "measurements.json")))
+            return analysis_outcome(read_report(store.files.get(result_dir, "measurements.json")))
         except FileNotFoundError:
             break
         except OSError:

@@ -31,7 +31,7 @@ def _saved_field(store, rev, field_id):
     table, mask = report.field_tables.get(field_id), report.field_masks.get(field_id)
     if table is None or mask is None or not store.files.has(rev["result_dir"], field_id, "labels.npy"):
         raise HTTPException(409, "field_not_measured")
-    labels = np.load(store.files.get(rev["result_dir"], field_id, "labels.npy"), allow_pickle=False)
+    labels = np.load(store.files.get(rev["result_dir"], field_id, "labels.npy"), allow_pickle=False, mmap_mode="r")
     if not isinstance(labels, np.ndarray) or labels.ndim != 2 or _array_hash(labels, "<u4") != mask.mask_sha256:
         raise HTTPException(409, "nucleus_table_mask_mismatch")
     exclusions = [item.model_dump(mode="json") for item in report.exclusions if item.field_id == field_id]

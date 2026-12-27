@@ -3,7 +3,6 @@
 import hashlib
 import io
 import json
-import math
 from typing import Annotated, Literal
 
 import numpy as np
@@ -13,6 +12,7 @@ from cytellect_analysis.display_contracts import (
     OriginalRgbPreviewMetadata,
     RegionPreviewDisplayMetadata,
 )
+from cytellect_analysis.field_bands import BAND_PIXELS
 from cytellect_analysis.gfp_gate import (
     apply_control_gate,
     apply_exploratory_gate,
@@ -29,6 +29,7 @@ from cytellect_analysis.images import (
 from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
 from cytellect_analysis.pixel_size import field_pixel_size
+from cytellect_analysis.plane_pictures import drawn_as_before, reduction
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldInput,
@@ -42,6 +43,7 @@ from cytellect_analysis.region_contracts import (
     validate_region_report_policy,
 )
 from cytellect_analysis.region_metadata import region_metadata_child_config
+from cytellect_analysis.saved_report import read_report
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
 from PIL import Image
@@ -169,17 +171,23 @@ class GfpGateRequest(BaseModel):
 PREVIEW_RENDERER = "grayscale-png/2"
 
 
-def drawing(path, shape):
+def drawing(path):
     """How many bytes of memory a preview of this plane takes at most while it is drawn (tests/test_preview_display.py measures it):
-    more for each pixel where its values are not looked up in a table."""
-    pixels = math.prod(shape)
-    return pixels * (13 if path.stat().st_size < 3 * pixels else 32) + 1024**2
+    more for each pixel where its values are not looked up in a table, and of a large plane one band of rows at a time."""
+    plane = np.load(path, allow_pickle=False, mmap_mode="r")
+    if drawn_as_before(plane):
+        return plane.size * 13 + 1024**2
+    return min(plane.size, BAND_PIXELS) * 32 + 1024**2
 
 
 def outlines(store, path):
-    """The outlines of a saved label image. How much memory they take depends on how long they are, which nobody knows before."""
+    """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
+    they have about as many corners as can be seen there; the regions themselves are the label image. How much memory they take
+    depends on how long they are, which nobody knows before."""
     with store.files.taking(None):
-        return contours(np.load(path, allow_pickle=False))
+        labels = np.load(path, allow_pickle=False, mmap_mode="r")
+        by = reduction(labels.shape)
+        return contours(labels, int(1.4 * by) if by > 1 else 1)
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,
@@ -214,7 +222,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         except ValidationError:
             raise HTTPException(422, "invalid_region_field_specification") from None
         channel_files = [ch0, ch1, ch2, ch3]
-        if any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files)):
+        if (len(spec.channels) > len(channel_files)
+                or any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files))):
             raise HTTPException(422, "region_channel_file_count_mismatch")
         fid = uid()
         with store.files.draft(wid, "fields", fid) as draft:
@@ -415,13 +424,13 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                          path.stat().st_mtime_ns, *([size] if size != "full" else [])]).encode("ascii")).hexdigest()[:32]
 
         def draw():
-            pixels = np.load(path, allow_pickle=False)
+            pixels = np.load(path, allow_pickle=False, mmap_mode="r")
             png, display = render_preview_with_display(
                 {channel_id: pixels}, channel_id, low, high, gain, field_id=fid, composite=False, side=REDUCED_SIDES.get(size),
             )
             return json.dumps(display.model_dump(), ensure_ascii=True, separators=(",", ":")).encode("ascii"), png
 
-        header, png = store.files.preview(f["workspace_id"], fid, (f"{key}.json", f"{key}.png"), draw, drawing(path, info.shape))
+        header, png = store.files.preview(f["workspace_id"], fid, (f"{key}.json", f"{key}.png"), draw, drawing(path))
         return Response(png, media_type="image/png", headers={PREVIEW_DISPLAY_HEADER: header.decode("ascii")})
 
     @api.post("/v1/workspaces/{wid}/region-analyses", status_code=202)
@@ -516,7 +525,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         require_result(store, rev)
         if not store.files.has(rev["result_dir"], field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
-        report = read_json(result_file(store, rev, "measurements.json"))
+        report = read_report(result_file(store, rev, "measurements.json"))
         return {"regions": outlines(store, result_file(store, rev, field_id, "labels.npy")),
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
@@ -553,7 +562,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if not store.files.has(parent["result_dir"], body.field_id, "labels.npy"):
             raise HTTPException(409, "field_failed")
         if body.expected_mask_revision_id is not None:
-            metadata = read_json(result_file(store, parent, "measurements.json")).get("field_masks", {}).get(body.field_id, {})
+            metadata = read_report(result_file(store, parent, "measurements.json")).get("field_masks", {}).get(body.field_id, {})
             if metadata.get("mask_revision_id") != body.expected_mask_revision_id:
                 raise HTTPException(409, "stale_region_mask")
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
@@ -569,7 +578,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if body.field_ids is not None and set(body.field_ids) != set(parent["config"]["field_ids"]):
             raise HTTPException(409, "field_selection_requires_new_analysis")
         selected = list(parent["config"]["field_snapshot"].values())
-        validate_request(body, selected, read_json(result_file(store, parent, "measurements.json")).get("field_masks", {}))
+        validate_request(body, selected, read_report(result_file(store, parent, "measurements.json")).get("field_masks", {}))
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         # Returning to v1 removes the v2 policy instead of retaining it through
         # an update of the old revision dictionary. Other v1 defaults stay exact.

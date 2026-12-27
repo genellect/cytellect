@@ -1069,7 +1069,8 @@ def test_a_change_of_what_is_adopted_or_excluded_counts_for_its_own_image_only(g
     assert growing.current() == (set(), None)
 
 
-def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monkeypatch):
+@pytest.mark.parametrize("way", ["nuclear-size/1.1.0", "nuclear-size/1.2.0"])
+def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monkeypatch, way):
     """Requirement A18: what one figure compares was found in one way, without a question. Images added to an analysis
     are detected as those it holds, in every run, repeat and new detection; a new analysis uses the present way."""
     from dataclasses import replace
@@ -1078,7 +1079,7 @@ def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monk
     from test_region_api import tiff_bytes
 
     client, app, settings = authenticated(tmp_path)
-    earlier = replace(settings, nuclear_scale="nuclear-size/1.1.0")  # what the analysis was begun with
+    earlier = replace(settings, nuclear_scale=way)  # what the analysis was begun with
     monkeypatch.setattr("cytellect_worker.regions.detect_nuclei",
                         lambda image, *args, **kwargs: (np.zeros(image.shape, np.uint32), {"engine": "synthetic-test"}))
 
@@ -1108,13 +1109,13 @@ def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monk
 
     wid, (first, second, third) = analysis("begun before", 3)
     begun, ways = run(wid, [first], "first", 0, earlier)
-    assert begun["state"] == "succeeded" and ways == ["nuclear-size/1.1.0"]
+    assert begun["state"] == "succeeded" and ways == [way]
     # After the update of the server: an image added later, before and after the first nuclei are adopted.
-    assert run(wid, [second], "second", 1, settings)[1] == ["nuclear-size/1.1.0"]
+    assert run(wid, [second], "second", 1, settings)[1] == [way]
     assert client.post(f"/v1/workspaces/{wid}/runs/{begun['id']}/accept", headers=HEADERS).status_code == 200
     # A new detection of all of them with another threshold, and a repeat.
-    assert run(wid, [first, second, third], "again", 2, settings, nuclearProbability=0.7)[1] == ["nuclear-size/1.1.0"] * 3
-    assert run(wid, [third], "repeat", 3, settings, nuclearProbability=0.7)[1] == ["nuclear-size/1.1.0"]
+    assert run(wid, [first, second, third], "again", 2, settings, nuclearProbability=0.7)[1] == [way] * 3
+    assert run(wid, [third], "repeat", 3, settings, nuclearProbability=0.7)[1] == [way]
     # Where several ways were used all the same (a request that names one), images follow that of most fields.
     other = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json={
         "field_ids": [third], "measurement": {"version": "1.1.0", "mode": "raw_intensity"}, "backgrounds": {},
@@ -1122,24 +1123,24 @@ def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monk
                    "defining_channel_id": "dna", "nuclear_role_source": "recorded_stain"}})
     assert other.status_code == 202, other.text
     finish_analysis(app, settings)
-    assert run(wid, [second], "most", 4, settings, nuclearProbability=0.8)[1] == ["nuclear-size/1.1.0"]
+    assert run(wid, [second], "most", 4, settings, nuclearProbability=0.8)[1] == [way]
     # What an analysis was asked for is read once, also after the server started again.
     asked = []
     with monkeypatch.context() as patch, app.state.store.read() as conn:
         patch.setattr(workspace_runs, "_sized_nuclei", {})
         patch.setattr(workspace_runs, "rows_by_id", lambda conn, table, ids, *columns:
                       asked.extend(ids) or rows_by_id(conn, table, ids, *columns))
-        assert [workspace_runs.nuclear_scale_of(conn, wid) for _ in range(2)] == ["nuclear-size/1.1.0"] * 2
+        assert [workspace_runs.nuclear_scale_of(conn, wid) for _ in range(2)] == [way] * 2
         assert len(asked) == len(set(asked)) == len(app.state.store.rows(revisions, workspace_id=wid))
         # With no room to keep them, they are read again.
         patch.setattr(workspace_runs, "SIZED_NUCLEI_KEPT", 1)
-        assert workspace_runs.nuclear_scale_of(conn, wid) == "nuclear-size/1.1.0"
+        assert workspace_runs.nuclear_scale_of(conn, wid) == way
     # The next analysis uses the present way, and keeps it when the setting takes the earlier one back into use: also
     # while its first nuclei are still being detected. What was cancelled is not there.
     wid, (first, second) = analysis("begun after", 2)
     under_way, ways = run(wid, [first], "first", 0, settings, finish=False)
-    assert under_way["steps"][0]["state"] == "queued" and ways == ["nuclear-size/1.2.0"]
-    assert run(wid, [second], "second", 1, earlier, finish=False)[1] == ["nuclear-size/1.2.0"]
+    assert under_way["steps"][0]["state"] == "queued" and ways == ["nuclear-size/1.3.0"]
+    assert run(wid, [second], "second", 1, earlier, finish=False)[1] == ["nuclear-size/1.3.0"]
     for view in client.get(f"/v1/workspaces/{wid}/runs").json():
         assert client.post(f"/v1/workspaces/{wid}/runs/{view['id']}/cancel", headers=HEADERS).status_code == 200
-    assert run(wid, [first], "begun-again", 2, earlier)[1] == ["nuclear-size/1.1.0"]
+    assert run(wid, [first], "begun-again", 2, earlier)[1] == [way]

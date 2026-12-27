@@ -24,6 +24,8 @@ def clean(value):
 
 
 def write_json(path: Path, value):
+    """The text of ``json.dumps``, written as it is made: in one piece, the tables of a large field would take several times
+    their size in memory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     write_text_json(path, clean(value))
 

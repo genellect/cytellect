@@ -1926,7 +1926,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--detections-from", type=Path, default=None,
                         help="scenario, grid, proposals: replay the detections recorded in this seed.zip and never run a "
                              "detector (an unrecorded detection fails the build)")
-    parser.add_argument("--nuclear-scale", choices=("nuclear-size/1.0.0", "nuclear-size/1.1.0", "nuclear-size/1.2.0"), default=None,
+    parser.add_argument("--nuclear-scale", default=None,
+                        choices=("nuclear-size/1.0.0", "nuclear-size/1.1.0", "nuclear-size/1.2.0", "nuclear-size/1.3.0"),
                         help="the automatic nuclear detection scale of new runs (default: the API's current one)")
     parser.add_argument("--journal-concurrency", type=positive_int, default=3,
                         help="journal: walks recorded at once (each page holds the in-browser API, about 3 GB)")

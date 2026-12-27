@@ -46,7 +46,7 @@ class CellDefinitionDraft(RegionModel):
 
 class RuntimeSettingsDraft(RegionModel):
     """Names deliberately match the workspace runtime; null keeps versioned detector defaults."""
-    nuclearMaxSide: Annotated[int, Field(ge=64, le=2048)] | None = None
+    nuclearMaxSide: Annotated[int, Field(ge=64)] | None = None
     nuclearProbability: Annotated[FiniteFloat, Field(ge=0, le=1)] = 0.5
     nuclearNms: Annotated[FiniteFloat, Field(ge=0, le=1)] = 0.3
     nucleolarDefinition: NucleolarDefinitionDraft = Field(default_factory=NucleolarDefinitionDraft)
@@ -54,7 +54,7 @@ class RuntimeSettingsDraft(RegionModel):
     nucleolarSigma: Annotated[FiniteFloat, Field(ge=0, le=20)] | None = None
     nucleolarRim: Annotated[int, Field(ge=0, le=100)] | None = None
     nucleolarMinimumArea: Annotated[int, Field(ge=1, le=100000)] | None = None
-    nucleolarMaximumArea: Annotated[int, Field(ge=1, le=16777216)] | None = None
+    nucleolarMaximumArea: Annotated[int, Field(ge=1)] | None = None
     background: Literal["raw", "automatic", "confirmed_roi"] = "raw"
 
     @model_validator(mode="after")
@@ -214,7 +214,7 @@ class AnalysisSpec(RegionModel):
     processing: SavedProcessing | None = None
     measurement: RawIntensityPolicy | AutomaticBackgroundPolicy | None = None
     backgrounds: dict[Id, dict[Id, RegionBackground]] = Field(default_factory=dict)
-    confirmed_channel_ids: list[Id] = Field(default_factory=list, max_length=6)
+    confirmed_channel_ids: list[Id] = Field(default_factory=list)
     metrics: list[SavedDraftMetric] = Field(default_factory=list, max_length=8)
     selection: AnalysisSelectionDraft = Field(default_factory=AnalysisSelectionDraft)
     statistics: StatisticsDraft | None = None

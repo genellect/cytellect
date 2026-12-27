@@ -9,9 +9,9 @@ import math
 from typing import TypedDict
 
 import numpy as np
-from scipy import ndimage
 
-from .masks import validate_labels
+from .field_bands import label_areas
+from .masks import label_pairs, region_boxes, validate_labels
 from .shape_circularity import circularity as object_circularity
 
 # Nucleoli below this many pixels have too few pixels for a shape: on public masks sampled at half resolution their
@@ -44,31 +44,20 @@ def object_eccentricity(rows: np.ndarray, columns: np.ndarray) -> float | None:
 
 def nucleolar_objects(nuclei: np.ndarray, nucleoli: np.ndarray) -> dict[int, list[int]]:
     """Nucleolus labels inside each parent nucleus, ascending; parents without one are absent."""
-    inside = nucleoli > 0
     children: dict[int, list[int]] = {}
-    if inside.any():
-        pairs = np.unique(np.stack([nuclei[inside].astype(np.int64), nucleoli[inside].astype(np.int64)]), axis=1)
-        for parent, child in pairs.T:
-            children.setdefault(int(parent), []).append(int(child))
+    for child, parents in label_pairs(nucleoli, nuclei).items():
+        for parent in parents:
+            children.setdefault(parent, []).append(child)
     return children
 
 
 def _object_pixels(nucleoli: np.ndarray):
-    """Return a function giving one object's pixel centres in original coordinates and C order.
-
-    Labels are compacted before `find_objects`, so sparse 32-bit label values do not
-    allocate one slot per possible value; each object is then read from its bounding box.
-    """
-    values, inverse = np.unique(nucleoli, return_inverse=True)
-    if values.size and values[0] != 0:
-        values, inverse = np.concatenate([[0], values]), inverse + 1
-    compact = inverse.reshape(nucleoli.shape)
-    boxes = ndimage.find_objects(compact)
+    """Return a function giving one object's pixel centres in original coordinates and C order, read from its bounding box."""
+    boxes = region_boxes(nucleoli)
 
     def pixels(label: int):
-        index = int(np.searchsorted(values, label))
-        box = boxes[index - 1]
-        rows, columns = np.nonzero(compact[box] == index)
+        box = boxes[label]
+        rows, columns = np.nonzero(nucleoli[box] == label)
         return rows + box[0].start, columns + box[1].start
     return pixels
 
@@ -79,7 +68,7 @@ def nucleolar_eccentricity(nuclei: np.ndarray, nucleoli: np.ndarray) -> dict[int
     children = nucleolar_objects(nuclei, nucleoli)
     pixels = _object_pixels(nucleoli)
     shapes: dict[int, NucleolarShape] = {}
-    for parent in (int(value) for value in np.unique(nuclei) if value):
+    for parent in label_areas(nuclei):
         objects = children.get(parent, [])
         weighted, weight, measured = 0.0, 0, 0
         round_weighted, round_weight, round_measured = 0.0, 0, 0

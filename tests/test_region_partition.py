@@ -227,12 +227,22 @@ def test_synthetic_invalid_intensity_types_are_rejected(dtype):
 
 
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
-@pytest.mark.parametrize("position", [(0, 0), (0, 4), (1, 4)])
-def test_synthetic_nonfinite_input_is_rejected_even_outside_memberships(value, position):
-    nuclei, target, reference, image = synthetic_arithmetic_arrays()
-    image[position] = value
-    with pytest.raises(ValueError, match="^region_partition_nonfinite_image$"):
-        region_partition(nuclei, target, reference, image)
+def test_synthetic_pixels_without_a_number_are_left_out_and_counted(value):
+    nuclei = np.array([[1, 1, 1, 1, 2, 2]], dtype=np.uint8)
+    target = np.array([[True, True, False, False, True, False]])
+    reference = np.array([[False, False, True, True, False, True]])
+    image = np.array([[value, 6.0, 1.0, 3.0, value, 4.0]])
+    first, second = region_partition(nuclei, target, reference, image, background=1)["rows"]
+    assert first["target"] == {"area_px": 2, "raw_mean": 6, "raw_integrated": 6, "corrected_mean": 5, "corrected_integrated": 5,
+                               "raw_missing_reason": None, "corrected_missing_reason": None, "missing_pixels": 1}
+    assert first["reference"]["raw_mean"] == 2 and "missing_pixels" not in first["reference"]
+    assert first["raw"]["k"] == 3 and first["corrected"]["k"] == 5
+    assert second["target"]["area_px"] == second["target"]["missing_pixels"] == 1 and second["target"]["raw_mean"] is None
+    assert second["raw"]["missing_reasons"] == second["corrected"]["missing_reasons"] == ["no_pixel_with_a_number"]
+    # Outside every nucleus such a pixel changes nothing.
+    outside = np.pad(image, 1, constant_values=value)
+    padded = region_partition(np.pad(nuclei, 1), np.pad(target, 1), np.pad(reference, 1), outside, background=1)
+    assert padded["rows"] == [first, second]
 
 
 @pytest.mark.parametrize("background", [

@@ -13,7 +13,7 @@ from .analysis_spec import AnalysisSpec
 # Protocols of new detection runs. The public demo's in-browser runtime pins the ones its recordings were made
 # with (services/showcase runtime.py), so its replay is unchanged until the demo is recorded again.
 # CYTELLECT_NUCLEAR_SCALE takes an earlier way of sizing the nuclei back into use for new runs (config.py).
-NUCLEAR_SCALE_PROTOCOL = "nuclear-size/1.2.0"
+NUCLEAR_SCALE_PROTOCOL = "nuclear-size/1.3.0"
 # Marker protocol 2.2.0 (decisions 20, 22) failed its pre-registered acceptance criteria on public images
 # (docs/public-nucleolar-shape-validation.md); it is not the default. Adopting it awaits the owner's decision.
 MARKER_PROTOCOL = "2.1.0"
