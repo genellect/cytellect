@@ -1009,7 +1009,7 @@ descriptive endpoint (one-screen descriptions); comparison estimates remain comp
 | Unresolved-nucleoli policy | `unresolved-as-missing/1.0.0` | Opt-in `compartment_missing` on cohorts and reviews of nucleolar/nucleoplasm revisions; comparisons and descriptions | Absent from historical requests, review records and results; without it every parent must be a candidate |
 | Raw measurement with the [background level](#background-level-200-2026-12-25) | Policy 1.3.0 (`raw_intensity`), protocol 3.0.0; `cytellect-background-level` 2.0.0 | New analyses: the values of policy 1.1.0 with the level of every colour beside them (`background_level.py`) | Policy 1.1.0 unchanged and still accepted; an analysis that began with it keeps it. Measurement protocol 4.0.0 and its background 1.0.0 unchanged |
 | Raw measurement with [the ring around a nucleus](#the-ring-around-a-nucleus-100-2026-12-26) | Policy 1.4.0 (`raw_intensity`), protocol 3.0.0; `stain-ring/1.0.0` | New analyses that the server plans, region set `nuclei` | Policies 1.1.0 and 1.3.0 unchanged and still accepted; an analysis that began with one keeps it and has no rings |
-| [Positive nuclei by settings](#positive-nuclei-110-one-limit-for-images-that-were-taken-alike-2026-12-26), [the place of a stain](#the-place-of-a-stain-100-2026-12-26) | `positive-nuclei/1.1.0`, `stain-place/1.0.0` | The calculation (`positive_nuclei.py`, `stain_place.py`); no request can ask for them yet | Positive nuclei 1.0.0 unchanged |
+| [Positive nuclei by settings](#positive-nuclei-110-one-limit-for-images-that-were-taken-alike-2026-12-26), [the place of a stain](#the-place-of-a-stain-100-2026-12-26) | `positive-nuclei/1.1.0`, `stain-place/1.0.0` | Comparison 3.0.0, for a request that names them: `gate_protocol` `positive-nuclei/1.1.0`, `place`, metric `log2_nucleus_over_ring` | A request without them is answered as before; positive nuclei 1.0.0 unchanged |
 | [How brightness is decided](#how-brightness-is-decided-100-2026-12-25) | `brightness/1.0.0` | Every brightness of a comparison 3.0.0, and the brightness by which it judges nuclei (`experiment_comparison_brightness.py`) | Comparisons 1.0.0 and 2.x and descriptions show the values that were measured |
 | [Positive nuclei](#positive-nuclei-100-2026-12-25) | `positive-nuclei/1.0.0` | A `positivity` of `positive_fraction` and `positive_count` (`gate_protocol`, `channel_id`, `shift`) in a comparison 3.0.0 and its live answer (`experiment_comparison_positive.py`) | GFP and channel gates unchanged; other requests refuse it (`positive_nuclei_comparison_3_required`) |
 | Region comparison 1.0.0, common statistics 2.0.0, statistics 1.2.3, figure policies | unchanged | Implemented | Replayed with their original definitions |
@@ -2073,8 +2073,10 @@ images that were taken with the same settings. The classes (`brightness.taken_al
 [brightness 1.0.0](#how-brightness-is-decided-100-2026-12-25) leaves uncorrected: an exposure that was divided by parts nothing, and an image
 whose file does not record a setting goes to the largest class that it does not contradict. Within a class all experiments
 are judged together, as in 1.0.0 where a brightness means the same in all of them; nothing is taken from one class to another.
-Where all images were taken alike, the limits are those of 1.0.0. Saved figures keep 1.0.0. This version stands ready; no
-comparison asks for it yet.
+Where all images were taken alike, the limits are those of 1.0.0. The classes are the combinations of settings by which
+[comparison 3.0.0](#group-comparison-300-2026-12-25) decides whether two groups were taken alike. An exposure that could not be divided by
+is hardly ever the same twice: times within a tenth are one setting. A request names the version (`gate_protocol`), and a saved figure
+keeps the one that it was made with. The slider moves the limits of all classes together.
 
 **Why.** In the E-cadherin study of Zenodo 7950222 the images of one staining were taken with six gains, four laser powers and four
 pinholes. One limit for all of them fits none. Percent positive (CRISPR / DMD / healthy) in two of its three stainings, 60 images; the
@@ -2094,9 +2096,8 @@ third has not been looked at. The value is the mean over nucleus and ring:
   colony and misses the dim ones beside them. That DMD has almost none comes out; how many the others have does not (healthy, first
   staining: 5% instead of 15%), nor which of the two has more. Single images agree badly with the counts (correlation 0.27 and 0.79).
 - **A group with settings of its own.** Where most nuclei of such a group are positive, they are taken for the negative ones and its
-  share shrinks. A brightness of other settings says nothing here, so nothing can repair that. The comparison does not test groups
-  that were taken differently in every experiment. It has to be given the classes: setting by setting two groups can look half
-  alike and share no class. Where the groups were taken alike in only one of several experiments it still tests them.
+  share shrinks. A brightness of other settings says nothing here, so nothing can repair that. The comparison gives no P value for groups
+  that were taken differently in most experiments, and says so.
 
 ### The place of a stain 1.0.0 (2026-12-26)
 
@@ -2109,12 +2110,24 @@ group, whether it is in the nucleus or in the cell around it.
 3. Between 1 and 2 the name of the stain goes before the pixels, where its place is known (E-cadherin, cPARP). Without a background or a ring
    the name decides, and else the nucleus. One press of the researcher goes before everything.
 
+A comparison 3.0.0 is asked with `place`: `automatic` for this rule, `nucleus` or `cell` for what the researcher chose. The result holds the
+decision with its ratio, the legend says where a stain was measured when that is not simply the nucleus, and Methods how it was found.
+A request without `place` is measured in the nucleus and says nothing of it.
+
+**Images measured before there were rings** (policies 1.1.0 and 1.3.0) have no place: the nucleus stands in, `found_from` is `not_measured`, and
+the answer names the images (`without_rings`). A run with `measure_again` measures their adopted nuclei once more on the same outlines;
+nothing is detected and nobody is asked. All earlier values stay the same to the last bit.
+
 **Values.** A stain of the cell is measured as the mean over the nucleus and its ring together (`cell_mean`); without a ring, over
 the nucleus. For stains that move between the two (p65, YAP, FOXO), the ratio of a nucleus is `log2((inside − background) / (ring − background))`,
-and the value of an experiment the mean over its nuclei; a nucleus or ring that is not above the background has none.
+and the value of an experiment the mean over its nuclei; a nucleus or ring that is not above the background has none. The metric
+`log2_nucleus_over_ring` compares it on this scale, and the change is read as a ratio. The background is that of the image; one image
+without any takes it from no other image but those of its experiment that were taken alike. Exposure, gain and the power of the
+light multiply both sides of the ratio alike and withhold no P value; another pinhole or objective does.
 
 **On what it was tried.** The rule and its numbers were chosen on these images, so they do not prove it. The images kept back
-(`fixtures/public/stain-place/images.json`, part `last`) have not been measured yet.
+(`fixtures/public/stain-place/images.json`, part `last`) have been measured once for the ratio (below); for the place and the positive
+cells not yet.
 
 | | Ratio | Place |
 |---|---|---|
@@ -2128,6 +2141,18 @@ and the value of an experiment the mean over its nuclei; a nucleus or ring that 
 The nuclear proteins of the atlas end at 1.91 and the others at 1.68: the gap is narrow, and an image with few cells can fall on the wrong
 side. The ratio of log2 follows the treatment: NF-κB −0.27 without TNF and 1.55 after 30 minutes; FKHR-EGFP −0.50, 0.41 and 2.02 in three
 wells of BBBC013; a kinase reporter (S-BIAD478) 0.37 and 0.53 after 40 minutes at the two doses and −0.08 without.
+
+**The ratio on images kept back** (2026-12-27, measured once, with the comparison as it is):
+
+| | log2 of the ratio, mean of the experiments or fields |
+|---|---|
+| ERK reporter (S-BIAD478, 36 images, 4 fields of each well) after 0, 20 and 40 minutes: no inhibitor | −0.11, −0.11, −0.10 |
+| 0.5 µM; 8 µM | −0.07, 0.21, 0.42; −0.09, 0.44, 0.53 |
+| p65 (yardstick F03, 54 images, 3 experiments) after 0, 1 and 5 hours: wild type; without the gene | 0.21, 1.30, 0.27; 0.78, 2.84, 2.14 |
+| ERK reporter of S-BIAD2275, 12 frames, against the authors' own ring of 4 px | inside / ring without background 1.09 to 1.18, theirs 1.32 to 1.60; correlation 0.89 |
+
+The wells and the fields of S-BIAD478 are no independent experiments. The ring of 0.5 to 3 µm shows smaller ratios than that of the authors of
+S-BIAD2275, in nearly the same order. The frames were read one by one without their pixel size, so a nucleus counted as 12 µm wide.
 
 **Why not the ring alone.** It holds few pixels, and the noise of a dark place makes positive cells. In organoids where about 560 specks
 had been outlined as nuclei, the ring alone called 27% of the cells without virus positive on the first day (nucleus and ring 6%; with virus 23%). The mean brightness of
