@@ -737,6 +737,13 @@ describe("a file that gave no image", () => {
     expect(whys(window)).toEqual([]);expect(paths(window)).toEqual(["plate/a.tif", "plate/b.tif"]);expect(item().view!.progress.files).toBe(2);
     expect(asked("DELETE")).toEqual(["DELETE /imports/i1/files/1"]);expect(asked("PUT").slice(before).filter(line => line.includes("/files/")).every(line => line.startsWith("PUT /imports/i1/files/2"))).toBe(true);
   });
+  it("is taken anew also when the other copy has its name and its length", async () => {
+    const {world, window, imports, item, choose} = await opened();
+    void imports.add(choose(["a.tif", "image 1", 1], ["b.tif", "broken 1", 1]));await world.rest();
+    expect(whys(window)).toEqual([["damaged", "b.tif"]]);
+    void imports.complete(item().key, choose(["b.tif", "image 22", 2]));await world.rest();
+    expect(whys(window)).toEqual([]);expect(paths(window)).toEqual(["a.tif", "b.tif"]);
+  });
   it("completes its image when another copy of it comes", async () => {
     const {world, window, imports, item, choose} = await opened(), there = () => world.service.fields().map(({name, files}) => [name, files.length]).sort();
     void imports.add(choose(["A01_c1.tif", "broken", 1], ["A01_c2.tif", "image 1", 1], ["A02_c1.tif", "image 2", 1], ["A02_c2.tif", "image 3", 1]));await world.rest();
