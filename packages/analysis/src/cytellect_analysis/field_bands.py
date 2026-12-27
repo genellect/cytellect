@@ -39,12 +39,22 @@ def let_go(*arrays: np.ndarray) -> None:
     A worker is stopped at a limit of its memory, and the pages of a file that it has looked at count, too.
     """
     for array in arrays:
-        view: Any = array
-        while view is not None:  # a view of the array has the file through its base
-            if (memory := getattr(view, "_mmap", None)) is not None:
-                _unload(memory)
-                break
-            view = getattr(view, "base", None)
+        if (memory := _file_of(array)) is not None:
+            _unload(memory)
+
+
+def on_disk(array: np.ndarray) -> bool:
+    """Whether an array lies in a file, which stays open as long as the array is there."""
+    return _file_of(array) is not None
+
+
+def _file_of(array: np.ndarray) -> mmap.mmap | None:
+    view: Any = array
+    while view is not None:  # a view of the array has the file through its base
+        if (memory := getattr(view, "_mmap", None)) is not None:
+            return memory
+        view = getattr(view, "base", None)
+    return None
 
 
 def _unload(memory: mmap.mmap) -> None:
