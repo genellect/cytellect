@@ -14,16 +14,12 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
-from typing import Annotated, Literal
 
 import numpy as np
-from pydantic import Field, FiniteFloat
 
 from .positive_nuclei import populations
-from .regions import RegionModel
+from .stain_place_contracts import Place, PlaceDecision
 
-VERSION: Literal["stain-place/1.0.0"] = "stain-place/1.0.0"
-Place = Literal["nucleus", "cell"]
 NUCLEAR, OPEN = 1.8, (1.0, 2.0)
 PART, FEWEST = .1, 10
 
@@ -37,19 +33,6 @@ _CELL = re.compile(_START + r"(?:[enp]|ve)-?cadherin|cadherin|cdh\d+|epcam|zo-?1
                    r"cytokeratin.*|(?:α|alpha|a)?-?sma|collagen.*|laminin|fibronectin|wga|mitotracker.*|tom-?20|cox-?iv|calnexin|gm130|lamp-?[12]|lc3b?|albumin|insulin" + _END, re.I)
 _MOVES = re.compile(_START + r"p65|rela|nf-?k-?b|nf-?κ-?b|yap1?|taz|yap/taz|foxo-?\d?a?|fkhr|smad-?\d(?:/\d)?|p-?smad.*|p-?stat-?\d|stat-?\d|nfat.*|irf-?3|tfeb|nrf-?2|"
                     r"β-?catenin|beta-?catenin|b-?catenin|(?:erk|jnk|p38|akt)-?ktr|ktr" + _END, re.I)
-
-
-class PlaceDecision(RegionModel):
-    version: Literal["stain-place/1.0.0"] = VERSION
-    place: Place
-    # "researcher": chosen by one press. "unknown": neither the pixels nor the name say it, and it is measured in the nucleus.
-    found_from: Literal["pixels", "name", "researcher", "unknown"]
-    # The inside over the ring, of the nuclei that have the stain. None where no background was subtracted or no ring was found,
-    # and where the ring is as dark as the background.
-    ratio: Annotated[FiniteFloat, Field(ge=0)] | None
-    # How many nuclei it was read from, and how many have a ring.
-    read: int
-    nuclei: int
 
 
 def known_place(name: str | None) -> Place | None:

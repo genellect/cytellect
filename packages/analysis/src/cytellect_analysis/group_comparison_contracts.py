@@ -17,6 +17,7 @@ from .descriptive_contracts import (
     FIELD_SUMMARY_VERSION as FIELD_SUMMARY_VERSION,
 )
 from .descriptive_contracts import (
+    RING_RATIO,
     CompartmentSummarySelection,
     RegionSelection,
     _selection_tag,
@@ -64,7 +65,7 @@ _SCALES: dict[str, MetricScale] = {
     "nucleolar_circularity": "difference",
     # nuclear-features/1.0.0 (#257): nuclear shape is compared as a difference.
     "solidity": "difference", "axis_ratio": "difference", "eccentricity": "difference", "circularity": "difference",
-    "log2_nucleoplasm_over_nucleolus": "log2",
+    "log2_nucleoplasm_over_nucleolus": "log2", RING_RATIO: "log2",
 }
 
 

@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from . import experiment_comparison_brightness as brightnesses
+from . import experiment_comparison_place as places_of_stains
 from . import experiment_comparison_positive as positives
 from .acquisition_record import (
     BRIGHTNESS,
@@ -42,6 +43,7 @@ from .compartment_review import compartment_missing_summary
 from .descriptive import _finite
 from .descriptive_contracts import (
     NUCLEAR_SHAPE_METRICS,
+    RING_RATIO,
     CompartmentMissingSummary,
     FieldSummarySelection,
     positive_nuclei_of,
@@ -78,6 +80,7 @@ from .nuclear_features import reads_no_stain, samples_space
 from .older_results import brightness_decided
 from .region_source import source_fingerprint
 from .saturation import by_condition, saturated
+from .stain_place_contracts import PlaceAsked, PlaceDecision
 
 # A cell cut by the edge of the image is too small: its size, its shape, its total brightness and what is added up in it
 # are wrong. Its mean brightness is not, and it still counts as a cell.
@@ -92,7 +95,9 @@ UNIT_WORDS = {"run": "independent experiment", "animal": "animal"}
 # The one experiment of a group that nothing divides, beside groups whose experiments are named.
 UNNAMED = "not named"
 # Ratios of two brightnesses of one image, in which the exposure time cancels out.
-WITHOUT_EXPOSURE = frozenset({LOG2, "cv_corrected"})
+WITHOUT_EXPOSURE = frozenset({LOG2, RING_RATIO, "cv_corrected"})
+# What multiplies every value above the background of an image alike, and so cancels out in the ratio of two of them.
+CANCELS_OUT = frozenset({"gain", "digital_gain", "light_power"})
 # The scale on which the values of a measure spread alike at every level, by what kind of number it is.
 SCALE = {"ratio": "log", "difference": "log", "fraction": "arcsine", "log2": "plain"}
 # How a difference that was not tested because of how its images were taken stands in the acquisition record.
@@ -118,6 +123,9 @@ class Source:
     pixels: Mapping[tuple[str, int], int] | None  # of every region, for a sum over them
     nuclei: positives.Nuclei | None = None  # where the comparison itself says which are positive
     saturated: Mapping[str, Any] | None = None  # of the nuclei that it judges: what ``_saturated`` says
+    rings: places_of_stains.Rings | None = None  # around every nucleus, for a stain whose place is asked for
+    place: PlaceDecision | None = None  # of the stain by which it judges them
+    exported: int = 0  # how many images behind its ratios are pictures made for looking at
 
 
 def read_source(report, config, request: RegionComparisonRequestV3, observed) -> Source:
@@ -134,15 +142,39 @@ def read_source(report, config, request: RegionComparisonRequestV3, observed) ->
         None if channel is None or judged is None and reads_no_stain(metric) else {
             fid: {"rows": [{name: row.get(name) for name in ("region_id", "channel_id", "storage_limit_fraction", "acquisition_saturation_fraction")}
                            for row in table["rows"] if row["channel_id"] == channel]} for fid, table in tables.items()},
-        brightnesses.measured_pixels(tables, channel) if metric == "integrated" and channel is not None else None)
-    if judged is None:
+        brightnesses.measured_pixels(tables, channel) if metric == "integrated" and channel is not None else None,
+        rings=places_of_stains.rings_of(tables, channel) if channel is not None and (metric == RING_RATIO or _place_asked(selection) is not None) else None)
+    if judged is None and metric != RING_RATIO:
         return source
+    assert channel is not None
     images, _, selected, *_ = _ledgers(source, observations, sources, request, "mean")
-    decision = brightnesses.decide(sources, judged.channel_id, _places(selected))
+    decision = brightnesses.decide(sources, channel, _places(selected))
+    if judged is None:
+        return replace(source, unit=COMPARTMENT_METRICS[LOG2], exported=len(decision.exported), observations=places_of_stains.as_ratios(
+            observations, source.rings, brightnesses.backgrounds(sources, channel, _places(selected))))
+    place = _placed(source, decision, selected, judged.place, sources, channel, [selected])
     brightnesses.compare_as(decision, selected)
     fields = field_inputs(report, sources, observations, source.excluded, lambda row: None)
-    return replace(source, observations=[], unit=FIELD_UNITS[metric], nuclei=positives.nuclei_of(decision, selected, request.conditions, fields),
+    return replace(source, observations=[], unit=FIELD_UNITS[metric], nuclei=positives.nuclei_of(decision, selected, request.conditions, fields, judged.gate_protocol), place=place,
                    saturated=_saturated(source, selected, channel))
+
+
+def _place_asked(selection) -> PlaceAsked | None:
+    """Where a comparison is asked to measure the stain; None for a request that says nothing of it."""
+    return getattr(positive_nuclei_of(selection) or selection, "place", None)
+
+
+def _placed(source: Source, decision: BrightnessDecision, selected, asked: PlaceAsked | None, fields, channel: str, ledgers) -> PlaceDecision | None:
+    """Decides where a stain is from the ``selected`` nuclei, and where it is around them too gives the rows of ``ledgers`` the
+    mean over the nucleus and its ring."""
+    if asked is None:
+        return None
+    named = next(item["channel"] for item in fields[0]["channel_provenance"] if item["channel"]["channel_id"] == channel)
+    place = places_of_stains.place_of(decision, selected, source.rings, asked, named)
+    if place.place == "cell" and source.rings is not None:
+        for rows in ledgers:
+            places_of_stains.over_cells(rows, source.rings)
+    return place
 
 
 def _places(selected: Iterable[Mapping[str, Any]]) -> dict[str, str]:
@@ -275,7 +307,8 @@ def _taken(source: Source, sources, selected, request, decision: BrightnessDecis
         if decision is None:
             ways[STORAGE] = [{field["field_id"]: next((image_type(item["dtype"], infos[field["field_id"]], channel) for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel), "")
                               for field in sources if field["field_id"] in infos}]
-            ways[SETTINGS] = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"] if item["item"] != "exposure_ms"]
+            ways[SETTINGS] = [{fid: index for index, value in enumerate(item["values"]) for fid in value["field_ids"]} for item in record["settings"]["differences"]
+                              if item["item"] != "exposure_ms" and not (metric == RING_RATIO and item["item"] in CANCELS_OUT)]
         else:
             left = {item.item: {fid: index for index, value in enumerate(item.values) for fid in value.field_ids} for item in decision.settings_left}
             ways[STORAGE] = [way for item, way in left.items() if item == "storage"]
@@ -399,7 +432,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
     same request, where it was called before. ``nuclei``: whether the result lists every nucleus that was judged."""
     request = RegionComparisonRequestV3.model_validate(request)
     metric, selection_asked, gate = request.selection.metric, request.selection, source.gate
-    observations, sources, unit_name, decision = source.observations, source.fields, source.unit, None
+    observations, sources, unit_name, decision, where = source.observations, source.fields, source.unit, None, source.place
     if source.nuclei is not None:
         assert isinstance(selection_asked, FieldSummarySelection)
         judged, decision = judged or judge_source(source, request), source.nuclei.decision
@@ -409,6 +442,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
     stain = _stain_of(request.selection, gate)
     if brightnesses.is_brightness(metric) and stain is not None and brightness_decided():
         decision = brightnesses.decide(sources, stain, _places(selected))
+        where = _placed(source, decision, selected, _place_asked(request.selection), sources, stain, (ledger, selected))
         for rows in (ledger, selected):
             brightnesses.compare_as(decision, rows, source.pixels)
         for row in selected:
@@ -433,8 +467,10 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
     if decision is not None:
         ahead = sum(note["code"].startswith((THRESHOLD, STORAGE, SETTINGS, PIXELS)) for note in notes)
         notes[ahead:ahead] = _pictures(decision, notes, units, selected, exposure=judged is None)
+    if source.exported:
+        notes.append({"code": "exported_pictures", "fields": source.exported})
     if judged is not None:
-        notes = [*positives.notes(judged.decision), *notes]
+        notes = [*positives.notes(judged), *notes]
     compared, tested = ({(unit.group, unit.unit) for unit in own} for own in ([unit for own in shown.values() for unit in own], found["tested"]))
     p_value = {"shown": bool(tested), "reason": found["reason"], "from_two": found["from_two"]}
     lines = _lines(found, p_value, request, units, compared, images, unit_ledger)
@@ -487,7 +523,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
                     "complete_pairs": sum(set(own).issuperset({name for name, _ in tested or compared}) for own in blocks.values()) if paired else None}
                    for group in groups],
         "selection": selection, "missingness": missing, "excluded_failed_fields": source.failed, "acquisition": acquisition,
-        "brightness": decision, "positive": None if judged is None else judged.decision,
+        "brightness": decision, "positive": None if judged is None else judged.decision, "place": where,
         "nucleus_ledger": positives.ledger(source.nuclei, judged) if judged is not None and source.nuclei is not None and nuclei else [],
         "changes": list(changes.values()), "without_other_settings": without, "comparisons": comparisons, "omnibus": found["omnibus"],
         "means": [{"condition": group, **_means(taken, mean=own), "n": len(own), "ci_low": None, "ci_high": None,

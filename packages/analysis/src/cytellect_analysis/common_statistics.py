@@ -22,7 +22,7 @@ from .comparison_estimates import comparison_estimates
 from .compartment_observations import LOG2, acquisition_reviews, compartment_comparison_source
 from .compartment_observations import SAFE_ERROR_CODES as COMPARTMENT_ERRORS
 from .compartment_review import compartment_missing_summary, confirmed_policy
-from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, positive_nuclei_of
+from .descriptive_contracts import RING_RATIO, CompartmentMissingSummary, RegionSelection, positive_nuclei_of
 from .field_summary_source import exploratory_positivity, nuclear_source, prepare_field_summary_observations
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
 from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings, threshold_types
@@ -148,6 +148,10 @@ def comparison_source(report, config, request: RegionComparisonRequestV3, summar
     from .experiment_comparison_result import read_source
 
     if (judged := positive_nuclei_of(request.selection)) is None:
+        if request.selection.metric == RING_RATIO:
+            # Read as the brightness inside the nuclei; what the rings make of it follows from all images (experiment_comparison_place.py).
+            inside = SimpleNamespace(version=request.version, selection=request.selection.model_copy(update={"metric": "mean"}))
+            return read_source(report, config, request, _observed(report, config, inside, summaries, nuclear, shapes, features))
         return read_source(report, config, request, _observed(report, config, request, summaries, nuclear, shapes, features))
     # Which nuclei are positive follows from the brightness of all of them.
     nuclear_source(report)

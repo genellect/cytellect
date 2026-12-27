@@ -20,11 +20,14 @@ from .acquisition_record import SCALES_MAY_DIFFER
 from .common_statistics_contracts import CommonStatisticsResult
 from .compartment_observations import DEFINITIONS as COMPARTMENT_DEFINITIONS
 from .compartment_review import compartment_missing_lines, compartment_missing_tables
+from .descriptive_contracts import RING_RATIO
 from .experiment_comparison_text import (
     SETTING_NAMES,
     above_background,
     brightness_methods,
+    over_cells,
     over_units,
+    place_methods,
     positive_methods,
 )
 from .experiment_comparison_text import methods as experiment_comparison_methods
@@ -105,9 +108,10 @@ def compartment_methods_sentence(axis, metric, version="1.0.0"):
 def _label(source, ja=False):
     channel = source["channel"]
     metric = source["metric"]
+    around, ja_around = (" over the nucleus and its ring", "（核とそのまわり）") if over_cells(source) else ("", "")
     labels = {"area_px": ("Region area", "領域面積"), "area_um2": ("Region area", "領域面積"),
-              "mean": ("Mean intensity", "平均輝度"), "median": ("Median intensity", "輝度中央値"),
-              "integrated": ("Integrated intensity", "積算輝度"), **COMPARTMENT_LABELS, **FIELD_SUMMARY_LABELS,
+              "mean": (f"Mean intensity{around}", f"平均輝度{ja_around}"), "median": ("Median intensity", "輝度中央値"),
+              "integrated": ("Integrated intensity", "積算輝度"), RING_RATIO: ("Nucleus / ring around it, mean", "核 / そのまわり 平均輝度比"), **COMPARTMENT_LABELS, **FIELD_SUMMARY_LABELS,
               **{key.removesuffix("_corrected"): value for key, value in NUCLEAR_FEATURE_LABELS.items()}}
     label = labels[metric.removesuffix("_corrected")][ja]
     if channel:
@@ -224,10 +228,10 @@ def common_statistics_methods(result):
         elif source["metric"].startswith("area_"):
             lines.append(f"{axis} counts original mask pixels" +
                          (f" multiplied by {pixel_area_words(source)}." if source["metric"] == "area_um2" else "."))
-        elif not (pooled and source["brightness"]):
+        elif not (pooled and (source["brightness"] or source["metric"] == RING_RATIO)):
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
         if pooled:
-            lines.extend([*brightness_methods(source), *positive_methods(source)])
+            lines.extend([*brightness_methods(source), *place_methods(source), *positive_methods(source)])
         lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
         said = pooled and any(item["code"] == "threshold_types_differ" for item in source["acquisition"]["differences"])
         lines.extend(recorded_gate_lines(source.get("selection"), types=not said))

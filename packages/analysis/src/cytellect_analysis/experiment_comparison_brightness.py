@@ -16,6 +16,7 @@ from .brightness import (
     BrightnessDecision,
     BrightnessImage,
     ImageSettings,
+    backgrounds_of,
     brightness,
     decide_brightness,
     settings_of,
@@ -60,15 +61,24 @@ def stored_as(field: Mapping[str, Any], channel_id: str) -> str:
     return _settings(field.get("image_info") or {}, channel_id, _provenance(field, channel_id)["dtype"]).storage or ""
 
 
-def decide(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mapping[str, str]) -> BrightnessDecision:
-    """``sources``: the measured images. ``places``: the compared ones among them, each with its experiment or animal."""
+def _images(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mapping[str, str]) -> list[BrightnessImage]:
     images = []
     for field in sources:
         if field["field_id"] in places:
             own = _provenance(field, channel_id)
             images.append(BrightnessImage(field_id=field["field_id"], unit=places[field["field_id"]], background=recorded_background(own),
                                           settings=_settings(field.get("image_info") or {}, channel_id, own["dtype"])))
-    return decide_brightness(images)
+    return images
+
+
+def decide(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mapping[str, str]) -> BrightnessDecision:
+    """``sources``: the measured images. ``places``: the compared ones among them, each with its experiment or animal."""
+    return decide_brightness(_images(sources, channel_id, places))
+
+
+def backgrounds(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mapping[str, str]) -> dict[str, float | None]:
+    """The background of every compared image, for ratios inside each of them: one image without any takes it from no other."""
+    return {fid: None if found is None else found[0] for fid, found in backgrounds_of(_images(sources, channel_id, places)).items()}
 
 
 def measured_pixels(tables: Mapping[str, Mapping[str, Any]], channel_id: str) -> dict[tuple[str, int], int]:

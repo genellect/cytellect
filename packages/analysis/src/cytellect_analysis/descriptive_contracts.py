@@ -20,6 +20,7 @@ from .contracts import PlotSpec, StrictModel
 from .experiment_strata import StratumRecord
 from .positive_nuclei_contracts import PositiveNucleiFilter
 from .regions import Id
+from .stain_place_contracts import PlaceAsked
 from .statistical_methods import StatisticalMethodsTemplate
 
 LegacyMetric = Literal[
@@ -44,6 +45,9 @@ RegionMetric = Literal[
 ]
 NUCLEAR_SHAPE_METRICS = ("solidity", "axis_ratio", "eccentricity", "circularity")
 NUCLEAR_FEATURE_METRICS = NUCLEAR_SHAPE_METRICS
+# How much brighter a nucleus is than the ring around it, for stains that move between the two (stain_place.py).
+RingRatio = Literal["log2_nucleus_over_ring"]
+RING_RATIO: RingRatio = "log2_nucleus_over_ring"
 
 
 class GfpGateFilter(StrictModel):
@@ -196,7 +200,9 @@ class RegionSelection(_OptionalGate):
     source: Literal["region"]
     region_set_id: Id
     channel_id: Id | None = None
-    metric: RegionMetric
+    metric: RegionMetric | RingRatio
+    # Where the mean brightness of a stain is measured (stain_place.py); without it inside the regions.
+    place: PlaceAsked | None = Field(default=None, exclude_if=lambda value: value is None, json_schema_extra=_omit_default)
     gfp_gate: GfpFilter | None = Field(default=None, json_schema_extra=_omit_default)
     channel_gate: ChannelGateFilter | None = Field(default=None, json_schema_extra=_omit_default)
 
@@ -210,6 +216,8 @@ class RegionSelection(_OptionalGate):
         # Nuclear features describe nuclei only (nucleolar shape failed the public-image check).
         if self.metric in NUCLEAR_FEATURE_METRICS and self.region_set_id != "nuclei":
             raise ValueError("nuclear_features_nuclei_only")
+        if (self.place is not None or self.metric == RING_RATIO) and self.region_set_id != "nuclei" or self.place is not None and self.metric != "mean":
+            raise ValueError("stain_place_nuclear_mean_only")
         return self
 
 
@@ -278,6 +286,14 @@ class FieldSummarySelection(StrictModel):
         return self
 
 
+def comparison_3_only(selection) -> None:
+    """Refuses what follows from all nuclei of a comparison together, which only a comparison 3.0.0 knows."""
+    if positive_nuclei_of(selection) is not None:
+        raise ValueError("positive_nuclei_comparison_3_required")
+    if getattr(selection, "place", None) is not None or getattr(selection, "metric", None) == RING_RATIO:
+        raise ValueError("stain_place_comparison_3_required")
+
+
 def positive_nuclei_of(selection) -> PositiveNucleiFilter | None:
     """The nuclei to be judged by the limits of their experiments, when a selection asks for that."""
     judged = getattr(selection, "positivity", None)
@@ -333,8 +349,7 @@ class DescriptiveRequest(StrictModel):
 
     @model_validator(mode="after")
     def positive_nuclei_are_compared(self):
-        if positive_nuclei_of(self.selection) is not None:
-            raise ValueError("positive_nuclei_comparison_3_required")
+        comparison_3_only(self.selection)
         return self
 
 

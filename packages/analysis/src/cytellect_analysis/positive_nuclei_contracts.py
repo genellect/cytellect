@@ -6,10 +6,11 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, FiniteFloat
+from pydantic import Field, FiniteFloat, model_validator
 
 from .contracts import StrictModel
 from .regions import Id, RegionModel
+from .stain_place_contracts import PlaceAsked
 
 VERSION: Literal["positive-nuclei/1.0.0"] = "positive-nuclei/1.0.0"
 VERSION_ALIKE: Literal["positive-nuclei/1.1.0"] = "positive-nuclei/1.1.0"
@@ -20,12 +21,21 @@ Shift = Annotated[FiniteFloat, Field(ge=-10, le=10)]
 
 class PositiveNucleiFilter(StrictModel):
     """The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are
-    compared, so only a comparison 3.0.0 can ask for them."""
-    gate_protocol: Literal["positive-nuclei/1.0.0"]
+    compared, so only a comparison 3.0.0 can ask for them. 1.1.0 finds one for each way in which the images of an experiment were
+    taken; a saved figure keeps the rule that it was made with."""
+    gate_protocol: Literal["positive-nuclei/1.0.0", "positive-nuclei/1.1.0"]
     channel_id: Id
+    # Where the stain is measured (stain_place.py); without it in the nucleus.
+    place: PlaceAsked | None = Field(default=None, exclude_if=lambda value: value is None)
     # What the slider says: every limit is multiplied by 2 to the power of this, counted from the background. 0 is where the
     # rule puts the limits.
     shift: Shift = 0.0
+
+    @model_validator(mode="after")
+    def place_since_1_1_0(self):
+        if self.place is not None and self.gate_protocol != VERSION_ALIKE:
+            raise ValueError("positive_nuclei_place_unsupported")
+        return self
 
 
 class PositiveUnit(RegionModel):

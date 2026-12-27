@@ -19,11 +19,11 @@ from .descriptive_contracts import (
     CompartmentMissingSummary,
     RegionSelection,
     _omit_default,
-    positive_nuclei_of,
+    comparison_3_only,
 )
 from .experiment_strata import StratumRecord
 from .group_comparison_contracts import ComparisonEstimates, ComparisonSelection
-from .positive_nuclei_contracts import PositiveDecision
+from .positive_nuclei_contracts import PositiveDecision, PositiveDecisionAlike
 from .region_comparison_contracts import (
     AcquisitionRecords,
     AcquisitionReview,
@@ -36,6 +36,7 @@ from .region_comparison_contracts import (
     recorded_request,
 )
 from .regions import RegionModel
+from .stain_place_contracts import PlaceDecision
 
 
 class FigurePresentation(RegionModel):
@@ -105,8 +106,7 @@ class RegionComparisonRequestV2(RegionComparisonRequest):
         if (self.version == "2.1.0") != (self.acquisition_review.basis == "file-records"):
             raise ValueError("explicit_confirmation_required")
         recorded_request(self, self.test != "none")
-        if positive_nuclei_of(self.selection) is not None:
-            raise ValueError("positive_nuclei_comparison_3_required")
+        comparison_3_only(self.selection)
         if self.estimates is not None and (len(self.conditions) != 2 or len(self.comparison_family.contrasts) != 1):
             raise ValueError("comparison_estimates_single_contrast_required")
         if self.test == "none":
@@ -315,7 +315,9 @@ class RegionComparisonResultV3(RegionComparisonResultV2):
     brightness: BrightnessDecision | None = None
     # The limits of the positive nuclei, when these follow from the brightness of all nuclei (positive-nuclei/1.0.0), and every
     # nucleus with its measured and its compared brightness and on which side of its limit it lies.
-    positive: PositiveDecision | None = None
+    positive: Annotated[PositiveDecision | PositiveDecisionAlike, Field(discriminator="version")] | None = None
+    # Where the stain was measured, for a request that asks for it (stain-place/1.0.0).
+    place: PlaceDecision | None = Field(default=None, exclude_if=_omit_none)
     nucleus_ledger: list[dict[str, Any]] = Field(default_factory=list, exclude_if=lambda rows: not rows)
     changes: list[ComparedChange]
     without_other_settings: WithoutOtherSettings | None = None
@@ -367,6 +369,8 @@ class RegionAssociationRequest(RegionModel):
         if (self.version == "1.2.0") != (self.acquisition_review.basis == "file-records"):
             raise ValueError("explicit_confirmation_required")
         recorded_request(self, self.method != "none")
+        for selection in (self.x_selection, self.y_selection):
+            comparison_3_only(selection)
         if self.method == "none" and self.version != "1.2.0":
             raise ValueError("common_statistics_unknown_method")
         if self.version == "1.0.0" and (self.x_selection.gfp_gate is not None or self.y_selection.gfp_gate is not None):

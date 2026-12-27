@@ -187,7 +187,7 @@ def _filled(images: Sequence[BrightnessImage], name: str) -> dict[str, float | N
     return {fid: value if value is not None else held[units[fid]][0][0] if len(held[units[fid]]) == 1 else None for fid, value in own.items()}
 
 
-def _backgrounds(images: Sequence[BrightnessImage]) -> dict[str, tuple[float, Literal["image", "unit"]] | None]:
+def backgrounds_of(images: Sequence[BrightnessImage]) -> dict[str, tuple[float, Literal["image", "unit"]] | None]:
     """The background of every image: its own, or the middle one of the images of its experiment that were taken like it."""
     def beside(image: BrightnessImage) -> list[float]:
         return [other.background for other in images if other.background is not None and other.unit == image.unit and _alike(other.settings, image.settings)]
@@ -218,7 +218,7 @@ def decide_brightness(images: Sequence[BrightnessImage]) -> BrightnessDecision:
     """What is subtracted from the values of the compared images and what they are multiplied by, alike for all of them."""
     if not images or len({image.field_id for image in images}) != len(images):
         raise ValueError("brightness_images_invalid")
-    backgrounds = _backgrounds(images)
+    backgrounds = backgrounds_of(images)
     missing = sorted(fid for fid, found in backgrounds.items() if found is None)
     above, exported = not missing, [image.field_id for image in images if image.settings.exported]
 

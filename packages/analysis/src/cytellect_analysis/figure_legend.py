@@ -17,6 +17,7 @@ from .experiment_comparison_text import (
     headline,
     numbers,
     over_units,
+    place_sentences,
     positive_sentences,
     unit_value_words,
     words,
@@ -251,7 +252,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     n = _counts(counts, order, nouns, unit_word, one=pooled)
     if n:
         lines.append(n)
-    lines.extend([*_selection_sentence(canonical), *brightness_sentences(canonical, said=above_background(canonical)), *positive_sentences(canonical)])
+    lines.extend([*_selection_sentence(canonical), *brightness_sentences(canonical, said=above_background(canonical)), *place_sentences(canonical), *positive_sentences(canonical)])
     lines.extend(saturation_lines(canonical.get("selection")))
     groups = drawn.summary
     if groups and any(g.get("ci_low") is not None for g in groups):

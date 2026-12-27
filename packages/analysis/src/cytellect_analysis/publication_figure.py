@@ -17,7 +17,8 @@ from matplotlib.lines import Line2D
 from matplotlib.text import Text
 from matplotlib.ticker import MaxNLocator
 
-from .experiment_comparison_text import above_background, over_units, words
+from .descriptive_contracts import RING_RATIO
+from .experiment_comparison_text import above_background, over_cells, over_units, words
 from .figure_annotations import Annotations, association_label, comparison_annotations
 from .figure_forms import figure_forms
 from .figure_layout import beeswarm
@@ -88,11 +89,12 @@ def axis_title(source) -> tuple[str, str]:
     corrected = metric.endswith("_corrected") or above_background(source)
     base = metric.removesuffix("_corrected")
     if base in INTENSITY:
-        words = " ".join(part for part in (region, stain, INTENSITY[base]) if part)
+        words = " ".join(part for part in ("Nuclear and perinuclear" if over_cells(source) else region, stain, INTENSITY[base]) if part)
         unit = ("background-subtracted, " if corrected else "") + (unit or "a.u.")
         return words[:1].upper() + words[1:], unit
     if base in ("area_px", "area_um2"):
         return f"{region or 'Region'} area", "µm²" if base == "area_um2" else "pixel²"
+    cells = "cells" if over_cells(source) else "nuclei"
     titles = {
         "nucleolar_count": ("Nucleoli per nucleus", ""),
         "nucleolar_area_px": ("Nucleolar area per nucleus", "pixel²"),
@@ -102,10 +104,11 @@ def axis_title(source) -> tuple[str, str]:
         "nucleolar_circularity": ("Nucleolar circularity", ""),
         "largest_nucleolus_fraction": ("Largest nucleolus fraction", ""),
         "log2_nucleoplasm_over_nucleolus": (" ".join(p for p in (stain, "nucleoplasm/nucleolus ratio") if p), "log2"),
+        RING_RATIO: (" ".join(p for p in (stain, "nucleus/surroundings ratio") if p), "log2"),
         "nucleus_count": ("Nuclei per field", ""),
         "nucleus_density_per_mm2": ("Nuclear density", "nuclei per mm²"),
-        "positive_count": (f"{stain}-positive nuclei per field" if stain else "Positive nuclei per field", ""),
-        "positive_fraction": (f"{stain}-positive nuclei" if stain else "Positive nuclei", ""),
+        "positive_count": (f"{stain}-positive {cells} per field" if stain else f"Positive {cells} per field", ""),
+        "positive_fraction": (f"{stain}-positive {cells}" if stain else f"Positive {cells}", ""),
         # nuclear-features/1.0.0: nuclei only.
         "solidity": ("Nuclear solidity", ""),
         "axis_ratio": ("Nuclear axis ratio", ""),
