@@ -1534,11 +1534,26 @@ brightnesses of one image, nor for values that were divided by it (`Taken(exposu
 |---|---|
 | on average alike to 5% of the exposure (as independent 10%) and 15% of the images | compared; a unit that differs by more than 10%, or a quarter of the images, is named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`), below that nothing is said |
 | less alike than this, whichever single unit counts as alike; or a single unit that is less alike | not compared: no P value, no size; the difference may come from the settings (`settings_differ`, `pixel_sizes_differ`) |
-| with one threshold for images that hold different types of numbers (`value_types_differ` of the gate) | nothing is compared (`threshold_types_differ`): which nuclei are positive was decided on two scales |
+| with one threshold for images that hold different types of numbers (`value_types_differ` of the gate) | nothing is compared (`threshold_types_differ`): which nuclei are positive was decided on two scales. A threshold given by hand is one number, and withholds only the pairs whose own images hold more than one type |
 | as images of different types of numbers (8 and 16 bits, whole numbers and fractions) within a unit | not compared (`storage_differs`) |
 | as images of different types in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
-| as images of different types in different units that hold both groups | compared by the ratios within the units, and said for a brightness (`acquisition.types_differ_between_units`). A group near zero, judged among the values of one type, has no ratios: it is not compared (`storage_differs`) |
+| as images of different types in different units that hold both groups | compared by the ratios within the units, and said for a brightness (`acquisition.types_differ_between_units`). A group whose values lie on more than one scale is drawn without a mean and without a box, an outline or a histogram (`acquisition.without_mean`). A group near zero, judged among the values of one type, has no ratios: it is not compared (`storage_differs`) |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
+
+**The type of the numbers** (`acquisition_record.py`, `number_type`; the same in 2.x) is that of the file. Fractions are one type, of 16, 32 or 64
+bits. A colour of 8 bits that is stored with 16, because another colour of its file has them, still goes to 255: it is of 8 bits
+(`recorded_bits`). A sum along Z has the type of the sum.
+
+Two images of fractions can lie on different scales all the same, such as one divided by its largest value beside one that was not. One sign
+is said in Methods and in the legend (`acquisition.scales_may_differ`, 2.1.0 and 3.0.0, for a brightness): some images hold only values from 0 to 1, and
+the background of others (the lowest hundredth of the pixels) lies above 1. An import notes both for every colour of fractions
+(`value_ranges`); of images imported before nothing is said. It withholds nothing, because it can be wrong and can miss:
+
+| Public images on disk | Sign |
+|---|---|
+| 281 planes, each beside itself divided by its largest value (other scale) | seen in 157; in none of them once the background is subtracted |
+| Ratio images of the two colours of 95 fields (one scale) | 6 lie wholly from 0 to 1, and in 6 others the background lies above 1: side by side these would give a false sign |
+| 21 planes of fractions, as their authors saved them | one lies from 0 to 1 (phase contrast), 15 have a background above 1; none beside another in the same colour |
 
 Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its
 direction, also for groups that are compared (`acquisition.shifts`): an exposure time that is more than 2% longer or shorter, and other

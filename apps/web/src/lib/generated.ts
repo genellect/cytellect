@@ -7122,6 +7122,10 @@ export interface components {
             recorded_bits?: {
                 [key: string]: number;
             };
+            /** Value Ranges */
+            value_ranges?: {
+                [key: string]: components["schemas"]["ValueRange"];
+            };
             reading?: components["schemas"]["FieldReading"] | null;
         };
         /** RegionMaskEdit */
@@ -8650,6 +8654,18 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * ValueRange
+         * @description The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it.
+         */
+        ValueRange: {
+            /** Smallest */
+            smallest: number;
+            /** Background */
+            background: number;
+            /** Largest */
+            largest: number;
         };
         /**
          * WithoutPicture
