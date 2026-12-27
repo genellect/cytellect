@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,12 @@ def test_live_scratch_is_preserved_and_dead_process_creation_is_recovered(tmp_pa
         process.kill()
         process.wait(timeout=5)
         process.stdout.close()
-    assert reap_owned_temporaries(tmp_path) == {"recovered": 1, "deferred": 0}
+    # Windows releases the locks of a process that was ended only some time after its end; how long that takes "depends upon available
+    # system resources" (LockFileEx). Until then the folder counts as deferred and is tried again, here as in the product.
+    deadline = time.monotonic() + 30
+    while (found := reap_owned_temporaries(tmp_path)) == {"recovered": 0, "deferred": 1} and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert found == {"recovered": 1, "deferred": 0}
     assert list(tmp_path.iterdir()) == []
 
 
