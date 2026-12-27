@@ -353,6 +353,8 @@ class OtherStain(StrictModel):
     """Images that a result does not hold, because the colour that it reads is another stain there, or missing (None)."""
     channel_id: Id
     stain: str | None
+    # They have a colour without a name, which nobody knows to be this one.
+    unnamed: bool = Field(default=False, exclude_if=lambda value: not value)
     field_ids: Annotated[list[str], Field(min_length=1)]
 
 

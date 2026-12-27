@@ -1263,6 +1263,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/colours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Colours
+         * @description The colours of all images together, as the results tell them apart (one_colour.py): what 統計 and グラフ can ask for.
+         */
+        get: operations["get_colours_v1_workspaces__wid__colours_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/analysis-spec": {
         parameters: {
             query?: never;
@@ -5735,6 +5755,11 @@ export interface components {
             channel_id: string;
             /** Stain */
             stain: string | null;
+            /**
+             * Unnamed
+             * @default false
+             */
+            unnamed: boolean;
             /** Field Ids */
             field_ids: string[];
         };
@@ -7738,6 +7763,8 @@ export interface components {
             nuclear_channels?: {
                 [key: string]: string;
             };
+            /** Image Order */
+            image_order?: string[];
         };
         /**
          * RegionReportV2
@@ -7782,6 +7809,8 @@ export interface components {
             nuclear_channels?: {
                 [key: string]: string;
             };
+            /** Image Order */
+            image_order?: string[];
         };
         /** RegionReportV3 */
         RegionReportV3: {
@@ -7823,6 +7852,8 @@ export interface components {
             nuclear_channels?: {
                 [key: string]: string;
             };
+            /** Image Order */
+            image_order?: string[];
         };
         /**
          * RegionReportV4
@@ -7867,6 +7898,8 @@ export interface components {
             nuclear_channels?: {
                 [key: string]: string;
             };
+            /** Image Order */
+            image_order?: string[];
         };
         /** RegionSelection */
         RegionSelection: {
@@ -8737,6 +8770,24 @@ export interface components {
             pixel_size_y_um: number;
             /** Field Ids */
             field_ids: string[];
+        };
+        /**
+         * WorkspaceColour
+         * @description A colour of all images together, with a channel ID that stands for it in a request.
+         */
+        WorkspaceColour: {
+            /** Channel Id */
+            channel_id: string;
+            /** Label */
+            label: string;
+            /** Stain */
+            stain: string | null;
+            /** Nuclear */
+            nuclear: boolean;
+            /** Ids */
+            ids: {
+                [key: string]: string;
+            };
         };
         /** WorkspaceInput */
         WorkspaceInput: {
@@ -11801,6 +11852,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChannelAssignments"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_colours_v1_workspaces__wid__colours_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceColour"][];
                 };
             };
             /** @description Validation Error */

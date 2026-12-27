@@ -104,18 +104,29 @@ beside 16-bit originals). They are described with their means and runs, and the 
 threshold decided in images of different types which nuclei are positive, as when the control fields hold 16 bits and the others
 fractions (`gfp_gate_value_types_differ`, `channel_gate_value_types_differ`); where no nucleus is left for that, this is the reason.
 
-**One colour of many images** (`one_colour.py`). Images of several days name their colours differently, and three rules follow:
+**One colour of many images** (`one_colour.py`). Images of several days name and number their colours differently. Whether two colours are
+the same is decided in one place, for the results, the sets of results, the gates, the names in figures and the list of stains on the screen. Every
+colour of every image belongs to exactly one class, so the answer does not depend on the order of the images or on their IDs:
 
-- The nuclei can have another channel ID in some images (`ch1` in the files of one day, `dapi` in those of another). They are
-  compared by their role and by the way they were detected (the recipe without that ID). A joined revision names one ID in its
-  recipe and the others by field in `nuclear_channels`; every table, saved row and exported file keeps the ID of its own image.
-- Two recorded names that differ, of a stain that is not a nuclear one, never share a result (EdU, and NPM1 in one image, also
-  488 and 568). The result is that of the stain that most images have; it names the images of the other stain and those
-  without it (`other_stains`), and leaves them out. An image whose colour has no name contradicts nothing.
+| A colour of an image | Its class |
+|---|---|
+| shows the nuclei in this image (by its recorded role, whatever its ID or name) | the nuclei. No other colour is ever one with it, also not under the same ID |
+| has a name: what was stained, with which dye ("NPM1-488") | all colours of that name, in any way to write it (EdU, edu; NCL, nucleolin). NPM1-488 and NPM1-568 are two |
+| has a part of a name: a dye, a line or a shade alone ("488", "Green"), or a target without its dye ("NPM1") | the one name of the analysis that it can be a part of, where there is exactly one, and none of the images holds both; else a class of its own |
+| has no name ("CH2", "c1") | that of the same place (its ID) in the images that were taken alike: as many colours, the nuclei under the same ID. If exactly one name is recorded for that place, it is that name |
+| has the name of another colour of its image | its place decides, as without a name |
+
+- A request names a channel ID. It stands for the nuclei where it shows them in most images, else for the class that most images have under that ID;
+  of equal numbers the first in the order of the images on the screen (`image_order`). Images that were left out decide nothing.
+- Images that do not have the class are left out of that result alone, and the result names them (`other_stains`).
+- The nuclei can have another ID in some images. They are compared by their role and by the way they were detected (the recipe without that ID). A
+  joined revision names one ID in its recipe and the others by field in `nuclear_channels`; every table, saved row and exported file keeps the ID of
+  its own image, and a result says which it read (`measured_channel_id`).
 - Different nuclear stains (DAPI beside Hoechst) show the same nuclei: area, count, shape and the other stains are compared as
   ever. The mean and integrated brightness of the nuclear stain itself is described, but not tested, because the dyes do not
   shine alike (`acquisition_nuclear_stains_differ`). Comparison 3.0.0 compares it by the ratios within the runs where every run
   has one dye throughout.
+- Results that were saved before 2026-12-27 are calculated again without these rules: their images all had the same names.
 
 ### Saturated pixels (saturation/1.0.0)
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 
-from .colour_identity import of_all
 from .experiment_comparison_text import (
     acquisition_sentences,
     error_bars,
@@ -20,6 +19,7 @@ from .experiment_comparison_text import (
 )
 from .experiment_comparison_text import left_out as cut_by_edge
 from .figure_annotations import _grouped
+from .one_colour import of_all
 from .publication_figure import axis_title
 from .saturation import methods_lines as saturation_lines
 from .untested import runs_independent, untested_reason

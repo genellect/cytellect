@@ -3,13 +3,15 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Annotated, Literal
 
+from cytellect_analysis.one_colour import Image, nuclear_channel, of_all, offered
 from cytellect_analysis.regions import Id, Label, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select
 
-from .db import fields, uid, workspace_channel_assignments
+from .db import fields, revisions, rows_by_id, uid, workspace_channel_assignments
 from .request_body import Checked
+from .workspace_selection import selection_at
 
 
 class ChannelAssignment(RegionModel):
@@ -45,6 +47,15 @@ class ChannelAssignments(RegionModel):
         if sum(item.role == "nuclear" for item in self.assignments) > 1:
             raise ValueError("single_nuclear_channel_required")
         return self
+
+
+class WorkspaceColour(RegionModel):
+    """A colour of all images together, with a channel ID that stands for it in a request."""
+    channel_id: Id
+    label: str
+    stain: str | None
+    nuclear: bool
+    ids: dict[Id, Id]  # what its channel is called in every image that has it
 
 
 class ChannelAssignmentsWrite(RegionModel):
@@ -109,7 +120,8 @@ def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignme
                 channel.update(stain=entry["stain"], label=entry["stain"], identity_source="user_entered")
             elif channel.get("stain"):  # taken away by the researcher
                 channel.update(stain=None, label=channel["channel_id"], identity_source="unresolved")
-            # (Without a stain a channel stays called as its file calls it: "EdU".)
+            else:  # it stays called as its file calls it ("EdU")
+                channel.setdefault("identity_source", "unresolved")
             if include_roles:
                 channel["assignment_role"] = entry["role"]
     return result
@@ -140,6 +152,27 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
         workspace(wid, who)
         with store.read() as conn:
             return assignments_at(conn, wid)
+
+    @api.get("/v1/workspaces/{wid}/colours", response_model=list[WorkspaceColour])
+    def get_colours(wid: str, who: Owner):
+        """The colours of all images together, as the results tell them apart (one_colour.py): what 統計 and グラフ can ask for."""
+        workspace(wid, who)
+        rows = [row for row in store.rows(fields, workspace_id=wid) if row["image_info"].get("channels")]
+        with store.read() as conn:
+            saved = assignments_at(conn, wid)
+            entries = {entry["field_id"]: entry for entry in reversed(selection_at(conn, wid)["entries"]) if entry.get("field_id")}
+            rows = apply_channel_assignments(store, wid, rows, include_roles=True, assignment_snapshot=saved)
+            named = {row["id"]: next((channel["channel_id"] for channel in row["image_info"]["channels"] if channel.get("assignment_role") == "nuclear"), None) for row in rows}
+            # (Nuclei that were adopted before roles were saved name their channel.)
+            adopted = {fid: (entry.get("target_revisions") or {}).get("nuclei") or entry.get("revision_id") for fid, entry in entries.items() if fid in named and named[fid] is None}
+            recipes = {rid: row["config"].get("recipe") for rid, row in rows_by_id(conn, revisions, [rid for rid in adopted.values() if rid], revisions.c.config).items()}
+        images = [Image(row["id"], row["image_info"]["channels"], named[row["id"]] or nuclear_channel(recipes.get(adopted.get(row["id"]) or "")),
+                        row["image_info"].get("input_mode", "native"), bool((entries.get(row["id"]) or {}).get("exclusion_reason"))) for row in rows]
+        found = []
+        for channel_id, colour in offered(images):
+            named_as = of_all(colour.channels)
+            found.append({"channel_id": channel_id, "label": named_as["label"], "stain": named_as.get("stain"), "nuclear": colour.nuclear, "ids": colour.ids})
+        return found
 
     @api.put("/v1/workspaces/{wid}/channel-assignments", response_model=ChannelAssignments)
     def save_assignments(wid: str, body: Checked[ChannelAssignmentsWrite], who: Owner):

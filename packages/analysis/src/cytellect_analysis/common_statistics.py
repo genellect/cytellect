@@ -26,7 +26,7 @@ from .field_summary_source import exploratory_positivity, prepare_field_summary_
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
 from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings
 from .nuclear_features import reads_no_stain
-from .one_colour import channels_read, colour_read, ids_of, of_fields, other_stains, without
+from .one_colour import colour_read, measured_ids, of_fields, of_one_colour
 from .region_comparison import SAFE_ERROR_CODES as COMPARISON_ERRORS
 from .region_comparison import _acquisition, _design_ledger, _source, merge_acquisition, source_fingerprint
 from .saturation import by_condition, warnings_of
@@ -95,7 +95,7 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         acquisition = merge_acquisition(acquisition, {"settings": None, "test_withheld": ["acquisition_value_types_differ"]})
         warnings = [*acquisition["test_withheld"], *(code for code in warnings if code not in acquisition["test_withheld"])]
     saturation = ([] if reads_no_stain(request.selection.metric) or per_field
-                  else by_condition(selected, report["field_tables"], ids_of(report, request.selection.channel_id)))
+                  else by_condition(selected, report["field_tables"], measured_ids(report, request.selection.channel_id)))
     warnings.extend(warnings_of(saturation))
     fields, samples, units = aggregate_unit_observations(pd.DataFrame(selected), "value")
     channel = colour_read(sources, getattr(request.selection, "channel_id", None))
@@ -142,14 +142,12 @@ def _counts(prepared, conditions, paired=False):
 def _of_one_colour(calculate, report, config, selections, by_field, features):
     """The result of the images whose colours are those that the selections read, and which the others are (one_colour.py). It stays a
     result of the whole analysis."""
-    aside = other_stains(report, config.get("field_snapshot", {}), channels_read(*selections))
-    if not aside:
-        return calculate(report, config, *by_field, features)
-    held, own = without(aside, report, config)
-    fields = own["field_snapshot"]
-    result = calculate(held, own, *(of_fields(values, fields) for values in by_field),
-                       features and {key: of_fields(values, fields) for key, values in features.items()})
-    return {**result, "source_fingerprint": source_fingerprint(report, config), "other_stains": aside}
+    held, own, aside = of_one_colour(report, config, selections)
+    if aside:
+        fields = own["field_snapshot"]
+        by_field, features = [of_fields(values, fields) for values in by_field], features and {key: of_fields(values, fields) for key, values in features.items()}
+    result = calculate(held, own, *by_field, features)
+    return {**result, "source_fingerprint": source_fingerprint(report, config), **({"other_stains": aside} if aside else {})}
 
 
 def analyze_region_comparison(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):

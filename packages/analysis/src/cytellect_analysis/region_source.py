@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 
 from .descriptive import region_report_measurement_policy
+from .one_colour import GATED, READ
 from .region_policy import MEASUREMENT_POLICY
 from .saved_report import json_pieces
 
@@ -16,7 +17,8 @@ def source_fingerprint(report, config):
     if measurement is not None:
         source["measurement"] = measurement.model_dump(mode="json")
     digest = hashlib.sha256()
-    for piece in json_pieces({"report": report, "source": source}, level=None):
+    saved = {key: value for key, value in report.items() if key not in (READ, GATED)}
+    for piece in json_pieces({"report": saved, "source": source}, level=None):
         digest.update(piece.encode())
     return digest.hexdigest()
 

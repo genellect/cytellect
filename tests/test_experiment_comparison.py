@@ -664,9 +664,9 @@ def test_the_brightness_of_different_nuclear_stains_has_no_common_unit(version, 
 
 
 def test_a_comparison_holds_the_images_that_have_its_stain():
-    """One image of the drug has NPM1 where the others have phalloidin, and one names nothing."""
+    """One image of the drug has NPM1 where the others have phalloidin."""
     report, config, asked = measured({"DMSO": [1, 2, 3.5, 3], "drug": [4, 5, 9, 7]}, control="DMSO")
-    for fid, stain in (("drug3", "NPM1"), ("DMSO1", None)):
+    for fid, stain in (("drug3", "NPM1"),):
         for channel in (report["field_tables"][fid]["channel_provenance"][0]["channel"], config["field_snapshot"][fid]["image_info"]["channels"][0]):
             channel.update(stain=stain, label=stain or channel["channel_id"])
     result = analyze_region_comparison(report, config, asked)

@@ -23,7 +23,6 @@ from .acquisition_record import AcquisitionRecord
 from .cellpose_engine import CellposeDetectorSpec
 from .compartment_engine import NucleolarDetector, NucleolarDetectorSpec
 from .compartment_review import recipe_of_field
-from .one_colour import nuclear_channel
 from .plan_adoption import PlanResolution
 from .reading_contracts import FieldReading
 from .region_measurement_v2 import (
@@ -536,6 +535,8 @@ class RegionReport(RegionModel):
     exclusions: list[RegionExclusion]
     # In a set of images: the channel that shows the nuclei of a field, where it has another ID there than the recipe names.
     nuclear_channels: dict[Id, Id] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The images of the set in the order in which the screen shows them.
+    image_order: list[Id] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def complete_outcomes(self):
@@ -558,6 +559,8 @@ class RegionReportV2(RegionModel):
     exclusions: list[RegionExclusion]
     # In a set of images: the channel that shows the nuclei of a field, where it has another ID there than the recipe names.
     nuclear_channels: dict[Id, Id] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The images of the set in the order in which the screen shows them.
+    image_order: list[Id] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def complete_outcomes(self):
@@ -607,8 +610,6 @@ def validate_region_report_policy(report: RegionReportType, config: Mapping) -> 
 
 def _validate_report_outcomes(report: RegionReport | RegionReportV2) -> None:
     others, recipe = report.nuclear_channels, report.recipe.model_dump(mode="json")
-    if others and nuclear_channel(recipe) is None:
-        raise ValueError("region_report_nuclear_channels_invalid")
     failed = [item.field_id for item in report.field_failures]
     excluded = [item.field_id for item in report.excluded_failed_fields]
     if len(failed) != len(set(failed)) or len(excluded) != len(set(excluded)):

@@ -6,11 +6,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from .colour_identity import alike, of_all
 from .import_words import methods_lines, summed
 from .nuclear_features import SHAPE_METRICS, is_feature, reads_no_stain
 from .nuclear_features import methods_lines as feature_methods_lines
-from .one_colour import provenance_of
+from .one_colour import of_all, provenance_of
 from .saturation import methods_lines as saturation_lines
 
 
@@ -190,10 +189,6 @@ def _measurement(result, version="1.0.0"):
                 if read is None:
                     raise ValueError("statistical_methods_source_invalid")
                 identities.append(read["channel"])
-            nuclear = all(field.get("nuclear_stain") or field["region_set"].get("source") == "stardist_nuclear"
-                          and field["region_set"].get("defining_channel_id") == (field.get("measured_channel_id") or channel_id) for field in fields)
-            if not alike(identities, nuclear=nuclear):
-                raise ValueError("statistical_methods_source_invalid")
             named = of_all(identities)
             label, stain = named["label"], named.get("stain")
             own = Counter(field["measured_channel_id"] for field in fields if field.get("measured_channel_id"))

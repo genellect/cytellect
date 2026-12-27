@@ -23,7 +23,6 @@ from .acquisition_record import (
     record_of,
     records_setting,
 )
-from .colour_identity import of_all
 from .common_statistics_contracts import ComparisonRecord, RegionComparisonRequestV3, RegionComparisonResultV3
 from .compartment_observations import LOG2
 from .compartment_observations import UNITS as COMPARTMENT_METRICS
@@ -48,7 +47,15 @@ from .experiment_comparison_images import DAYS, DYE, PIXELS, SETTINGS, STORAGE, 
 from .gfp_selection import gate_record_key, gate_warnings
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
-from .one_colour import colour_read, ids_of, own_channel, provenance_of, stains_of_the_nuclei, under_one_id
+from .one_colour import (
+    colour_read,
+    measured_ids,
+    nuclei_in,
+    of_all,
+    provenance_of,
+    stains_of_the_nuclei,
+    under_one_id,
+)
 from .region_source import source_fingerprint
 from .saturation import by_condition, saturated
 
@@ -394,7 +401,7 @@ def _saturated(report, request, selected) -> dict[str, Any]:
     """Cells and images whose brightest pixels were cut off by the camera or the file, and for how many cells of each group this is so or
     cannot be known; they stay in the comparison."""
     channel = getattr(request.selection, "channel_id", None)
-    ids = {} if channel is None else ids_of(report, channel)
+    ids = {} if channel is None else measured_ids(report, channel)
     if channel is None or reads_no_stain(request.selection.metric):
         return {}
     used = {(row["field_id"], row["region_id"]) for row in selected}
@@ -418,7 +425,7 @@ def with_record(result, report, config, provenance):
     recipe, engines = config.get("recipe") or {}, [((provenance.get("fields", {}).get(fid) or {}).get("detector") or {}).get("engine") or {} for fid in sorted(shown)]
     versions = {found[1] for engine in engines for part in engine.get("artifacts", []) if (found := re.search(r"StarDist_-(.+)\.jar$", part["path"]))}
     nuclear = [item for fid in sorted(shown) for item in config["field_snapshot"][fid]["image_info"]["channels"]
-               if item["channel_id"] == own_channel(config, fid, recipe.get("defining_channel_id"))]
+               if item["channel_id"] == nuclei_in(config, fid)]
     named = of_all(nuclear) if nuclear else {}
     stain = named.get("stain") or named.get("label")
     edited = {row["field_id"] for row in mask_correction_summary(report, provenance)["fields"] if row["edit_revision_ids"]}

@@ -726,7 +726,7 @@ def run_region_analysis(store, settings, job, output):
         "field_masks": field_masks, "field_outcomes": outcomes, "field_failures": failures,
         "excluded_failed_fields": excluded_failures,
         "exclusions": [item.model_dump(mode="json") for item in request.exclusions],
-        **({"nuclear_channels": config["nuclear_channels"]} if config.get("nuclear_channels") else {}),
+        **{name: config[name] for name in ("nuclear_channels", "image_order") if config.get(name)},
         **policy,
     }
     try:

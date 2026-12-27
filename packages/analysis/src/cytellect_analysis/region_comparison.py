@@ -20,7 +20,7 @@ from .acquisition_record import (
 from .descriptive import SAFE_ERROR_CODES as DESCRIPTIVE_ERRORS
 from .descriptive import _finite, prepare_region_observations
 from .nuclear_features import reads_no_stain, samples_space
-from .one_colour import colour_read, ids_of, provenance_of, stains_of_the_nuclei, under_one_id
+from .one_colour import colour_read, measured_ids, provenance_of, stains_of_the_nuclei, under_one_id
 from .region_comparison_contracts import RegionComparisonRequest, RegionComparisonResult, reads_records
 from .region_source import _measurement_policy, source_fingerprint
 from .saturation import by_condition, warnings_of
@@ -66,7 +66,7 @@ def _design_ledger(snapshot, observations, report, request, control_fields=None,
     historical ledger exactly (no gate keys or statuses are added). ``gate_types_differ``: the
     filter's threshold was applied to images with other types of numbers."""
     gated = control_fields is not None
-    control_fields = set(control_fields or ())
+    control_fields = set(control_fields or ()) & set(snapshot)
     excluded = {row["field_id"]: row["reason"] for row in report.get("exclusions", [])
                 if row.get("region_id") is None}
     excluded.update({row["field_id"]: row["reason"] for row in report.get("excluded_failed_fields", [])})
@@ -313,7 +313,7 @@ def compare_regions(report, config, request):
         snapshot, observations, report, request)
     acquisition, warnings = _acquisition(sources, snapshot, selected, ledger, request)
     saturation = ([] if reads_no_stain(request.selection.metric)
-                  else by_condition(selected, report["field_tables"], ids_of(report, request.selection.channel_id)))
+                  else by_condition(selected, report["field_tables"], measured_ids(report, request.selection.channel_id)))
     warnings.extend(warnings_of(saturation))
     frame = pd.DataFrame(selected)
     field_summary, sample_summary, units = aggregate_unit_observations(frame, "value")
