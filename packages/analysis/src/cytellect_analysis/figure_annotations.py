@@ -122,6 +122,10 @@ def _runs(estimates) -> tuple[str | None, str | None]:
 
 def comparison_annotations(result, order, mode: str = "value") -> Annotations:
     """Brackets and legend sentences for a saved group comparison."""
+    from .experiment_comparison_text import over_units, test_annotations
+
+    if over_units(result):
+        return test_annotations(result, order, mode)
     notes = Annotations()
     if mode == "none":
         mode = "value"  # the legend keeps the facts; the renderer omits the brackets
