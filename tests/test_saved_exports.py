@@ -1,6 +1,7 @@
 """Exports that earlier versions made are calculated again to the same results. Each file was made with the code of the commit that it is named
 after: six images of numbers, compared by the brightness of the nuclei, by that of another stain and by area, with the comparisons 2.1.0
-and 3.0.0. (The drawn figures were taken out of them.)"""
+and 3.0.0. (The drawn figures were taken out of them, and from the hashes of the program's files that of
+``cytellect_api/openapi.py``: the scan for secrets takes "api" with such a hash for a key.)"""
 import json
 import zipfile
 from pathlib import Path
