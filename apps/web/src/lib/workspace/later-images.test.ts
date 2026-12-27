@@ -144,6 +144,13 @@ describe("stains that the researcher changes", () => {
     await runtime.saveAssignments(stains("Hoechst"), "f1");
     expect(runtime.canUndo("f1", "nuclei")).toBe(false);
   });
+  it("can be those of one image alone", async () => {
+    const {runtime, adapter, come} = workspace(true);await runtime.load("w");await come("f2", {name: "FBL"});await come("f3", {name: "FBL"});adapter.saveChannelAssignments.mockClear();
+    expect([runtime.stainedAlike("f1"), runtime.stainedAlike("f2")]).toEqual([1, 2]);
+    await runtime.saveAssignments(stains("Hoechst"), "f2", true);
+    expect(adapter.saveChannelAssignments.mock.calls.map(([, body]) => body.field_ids)).toEqual([["f2"]]);
+    expect([runtime.stainedAlike("f2"), runtime.stainedAlike("f3")]).toEqual([1, 1]);
+  });
   it("reset the settings of the detection when every image is stained otherwise", async () => {
     const {runtime} = workspace(true);await runtime.load("w");
     await runtime.saveAssignments(stains("Hoechst"), "f1");expect(runtime.getSnapshot().processing).toBeNull();

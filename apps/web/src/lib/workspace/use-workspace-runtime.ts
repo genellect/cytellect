@@ -1124,7 +1124,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Declares the primary measure (#257 RP-04), or removes the declaration with null; the server records the time. */
     savePrimaryOutcome(primary:PrimaryOutcome|null){return exclusive("主要指標を保存中",async()=>{await checkCurrent();const spec:Record<string,unknown>={...currentSpecification(specification.spec?.target??state.activeTarget)};if(primary)spec.primary_outcome=primary;else delete spec.primary_outcome;specification=await writeSpecification(workspace(),{version:specification.version,spec:spec as typeof specification.spec});specificationDirty=false;publish({});});},
-    saveAssignments(assignments:ChannelAssignment[],fieldId?:string){interruptDetection();return exclusive("染色設定を保存中",()=>storeAssignments(assignments,fieldId?stainedAlike(fieldId):undefined));},
+    /** For an image and those that are stained alike, or for it alone; without one, for all. */
+    saveAssignments(assignments:ChannelAssignment[],fieldId?:string,alone=false){interruptDetection();return exclusive("染色設定を保存中",()=>storeAssignments(assignments,fieldId?alone?[fieldId]:stainedAlike(fieldId):undefined));},
+    /** How many images have the stains of this one, itself among them. */
+    stainedAlike(fieldId:string){return registered.has(fieldId)?stainedAlike(fieldId).length:1;},
     saveFieldLink(fieldId:string,kind:"analysis"|"reference",referenceFor:string|null=null){return exclusive("画像の対応を保存中",async()=>{await checkCurrent();const links=await adapter.getFieldLinks(workspace());await adapter.saveFieldLink(workspace(),fieldId,{version:links.version,selection_version:adapter.selection()?.version??0,kind,reference_for_field_id:referenceFor});await refresh(workspace());});},
     currentResult(field:string,target:ReviewTarget){
       const saved=currentTargets.get(field)?.[target];
