@@ -18,7 +18,10 @@ cases apart. After it, the image does. So this protocol
 Under 1.3.0 the copy no longer ends at what one run of the detector holds: where nuclei are narrower than 15 px in the
 finest copy of 1.2.0, the detector also looks at an enlarged one, in tiles if need be (field_tiles.py), and a field
 beyond 4,096 px is searched in windows of it and then detected as a whole at the size found there
-(``detect_sized_field``). For every other image the two protocols are the same.
+(``detect_sized_field``). And it does not count objects that are far wider than most of the same detection
+(``_without_outsized``), nor takes the wide objects of one copy for the whole nuclei of another that lie beside them
+(``_misses``): under 1.2.0 a bright band of tissue in the field set the size, and hundreds of small nuclei were lost. For every
+other image the two protocols are the same.
 
 Nothing here looks at where an image comes from, and measurements use the original pixels as before. The methods that
 were compared, the images and the results, failures included: docs/public-nuclear-size-validation.md.
@@ -78,7 +81,8 @@ MINIMUM_SHORT_SIDE = 16  # px of a detection copy: with fewer there is nothing t
 SMALL_DIAMETER_PX = 15  # nuclei narrower than this in the finest copy of one run ask for a larger one ...
 ENLARGED_DIAMETER_PX = 20  # ... in which they have the least width that StarDist finds well ...
 LARGEST_ENLARGEMENT = 3  # ... at nine times the work at most: four times found hardly more
-OUTSIZED = 8  # an object so many times wider than the nuclei around it is none: a band, a fold, a glow
+LEAST_FOUND_PX = 5  # the smallest objects that StarDist finds on any copy: 4 to 6 px in 330 detections of 165 images
+OUTSIZED = TARGET_DIAMETER_PX / LEAST_FOUND_PX  # so beside whole nuclei of 40 px there is nothing so many times smaller
 
 # The windows in which the size is looked for in a field beyond one run.
 WINDOWS, WINDOW_PX = 3, 2048
@@ -109,15 +113,19 @@ def _typical_diameter(labels: np.ndarray, least: int = 1) -> tuple[float, int]:
     return 2.0 * math.sqrt(typical / math.pi), int(areas.size)
 
 
-def _outsized(labels: np.ndarray) -> np.ndarray:
-    """The numbers of the objects that are far wider than the nuclei among which they lie."""
-    width = np.sqrt(np.bincount(labels.ravel()).astype(np.float64) * 4.0 / math.pi)
+def _without_outsized(labels: np.ndarray) -> tuple[np.ndarray, int, float]:
+    """The labels without objects that are no nuclei, because most objects of the same detection are so much smaller: a band
+    of bright tissue, a fold, the glow of an edge. And how many those were, and the usual width of the objects.
+
+    A copy that shows whole nuclei as wide as the detector finds them best shows nothing that is ``OUTSIZED`` times smaller.
+    So either the wide objects are not nuclei, or the copy is too fine for them, and a coarser one shows them alone.
+    """
+    width = 2.0 * np.sqrt(np.bincount(labels.ravel()) / math.pi)
     width[0] = 0.0
     ordered = np.sort(width[width > 0])
-    if not ordered.size:
-        return np.zeros(0, np.int64)
-    usual = ordered[np.searchsorted(np.cumsum(ordered), ordered.sum() / 2.0)]
-    return np.nonzero(width > OUTSIZED * usual)[0]
+    usual = float(ordered[ordered.size // 2]) if ordered.size else 0.0
+    outsized = width > OUTSIZED * usual
+    return (np.where(outsized[labels], 0, labels) if outsized.any() else labels), int(outsized.sum()), usual
 
 
 def _separated_diameter(image: np.ndarray) -> float | None:
@@ -238,6 +246,7 @@ class _Look:
     reason: str  # why this size was looked at
     structure: _Structure
     judged: np.ndarray  # the labels without outsized objects
+    outsized: int  # how many those are
     opened: dict[float, float] = field(default_factory=dict)
 
     def left_open(self, sigma: float) -> float:
@@ -245,6 +254,11 @@ class _Look:
         if sigma not in self.opened:
             self.opened[sigma] = self.structure.left_open(self.judged[self.structure.places], sigma)
         return self.opened[sigma]
+
+    @property
+    def on_the_copy(self) -> float:
+        """How wide the detector saw the nuclei: their typical diameter in pixels of the detection copy."""
+        return self.diameter * self.copy / max(self.labels.shape)
 
     @property
     def explained(self) -> float:
@@ -288,16 +302,28 @@ def _is_nothing(look: _Look, looks: list[_Look]) -> bool:
     return look.explained < EXPLAINED_MOSTLY or not max(looks, key=lambda other: other.copy).nuclei
 
 
-def _choose(looks: list[_Look], length: int) -> _Look:
+def _misses(look: _Look, other: _Look) -> bool:
+    """Whether most of the nuclei of another detection lie beside those of this one. Whole nuclei cover their pieces."""
+    size = np.bincount(other.judged.ravel())
+    covered = np.bincount(other.judged[look.judged > 0], minlength=size.size)
+    there = size > 0
+    there[0] = False
+    return 2 * int((there & (2 * covered < size)).sum()) > int(there.sum())
+
+
+def _choose(looks: list[_Look], protocol: str) -> _Look:
     """The detection that explains the image best; among equal ones the one with whole nuclei, not with their pieces."""
     shares = _shares(looks)
     best = max(shares)
     equal = [look for look, share in zip(looks, shares, strict=True) if look.nuclei and share >= EXPLAINED_EQUALLY * best]
     if best <= 0 or not equal:
         return min(looks, key=lambda look: (look.nuclei, -look.copy))
+    if protocol != PROTOCOL_1_2:  # fewer nuclei are the whole ones only where they cover the others
+        first = looks[shares.index(best)]
+        equal = [look for look in equal if not _misses(look, first)]
     fewest = min(look.nuclei for look in equal)
     return min((look for look in equal if look.nuclei <= SAME_NUMBER * fewest),
-               key=lambda look: abs(math.log(look.diameter * look.copy / length / TARGET_DIAMETER_PX)))
+               key=lambda look: abs(math.log(look.on_the_copy / TARGET_DIAMETER_PX)))
 
 
 def _coarsest(shape: tuple[int, ...]) -> int:
@@ -335,26 +361,30 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
     structure = _Structure(image)
     looks: list[_Look] = []
 
-    def look(size: float, expected: float | None = None, *, reason: str, enlarged: bool = False) -> bool:
-        """One more detection; False if there were enough, or one at about this size already."""
+    allowed = MAXIMUM_LOOKS
+
+    def look(size: float, expected: float | None = None, *, reason: str, enlarged: bool = False, more: bool = False) -> bool:
+        """One more detection; False if there were enough, or one at about this size already. ``more``: beyond the three."""
+        nonlocal allowed
         size = round(size) if enlarged else min(finest, max(coarsest, round(size)))
-        enough = MAXIMUM_LOOKS + (enlarged or any(old.copy > finest for old in looks))
-        if len(looks) == enough or any(max(size, old.copy) <= SAME_SIZE * min(size, old.copy) for old in looks):
+        if (len(looks) == allowed + (enlarged or more)
+                or any(max(size, old.copy) <= SAME_SIZE * min(size, old.copy) for old in looks)):
             return False
+        allowed += enlarged or more
         side = None if size == finest else int(size)
         labels, engine = detect(side, len(looks))
         copy = max(nuclear_detection_shape(image.shape, detection_max_side=side, in_tiles=enlarged))
-        judged = labels
-        if protocol != PROTOCOL_1_2 and (outsized := _outsized(labels)).size:
-            judged = np.where(np.isin(labels, outsized), 0, labels)
+        judged, outsized, usual = (labels, 0, 0.0) if protocol == PROTOCOL_1_2 else _without_outsized(labels)
         diameter, nuclei = _typical_diameter(judged)
-        looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure, judged))
+        if outsized:  # clumps of any size may lie between: their area does not tell the size of the nuclei
+            diameter = usual
+        looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure, judged, outsized))
         return True
 
     def in_pieces(found: _Look) -> bool:
         return found.expected is not None and found.diameter < SMALLER_THAN_EXPECTED * found.expected
 
-    def look_enlarged(best: _Look, *, certain: bool) -> None:
+    def look_enlarged(best: _Look, *, certain: bool, last: bool = False) -> None:
         """Small nuclei: the detector found them, or it explains little and the image suggests them. ``certain``: they are
         not the pieces of larger ones, which a coarser copy shows whole."""
         if protocol == PROTOCOL_1_2 or any(old.copy > finest for old in looks):
@@ -364,6 +394,8 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
             small = [best.diameter] if certain or small else []
         elif best.explained >= EXPLAINED_WELL:
             small = []
+        elif last:  # small nuclei beside something wide, which sets the estimates and what a coarse copy shows
+            small += [old.diameter for old in looks if old.outsized and _enlarged_side(image.shape, old.diameter)]
         if small and (side := _enlarged_side(image.shape, min(small))):
             look(side, min(small), reason="enlarged", enlarged=True)
 
@@ -380,18 +412,21 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
     else:
         if not looks:
             look(finest, reason="finest")
-        best = _choose(looks, length)
+        best = _choose(looks, protocol)
         look_enlarged(best, certain=not in_pieces(best))
-        best = _choose(looks, length)
+        best = _choose(looks, protocol)
         if best.explained < EXPLAINED_WELL or best.diameter > WIDE * length:
             look(finest, reason="finest")
-            best = _choose(looks, length)
+            best = _choose(looks, protocol)
             if best.explained < EXPLAINED_WELL:
                 look(min(old.copy for old in looks) / COARSER, reason="coarser")
         elif in_pieces(best):
             look(best.copy / COARSER, reason="coarser")
-        look_enlarged(_choose(looks, length), certain=True)
-        kept = _choose(looks, length)
+            best = _choose(looks, protocol)
+            if protocol != PROTOCOL_1_2 and best.nuclei and best.on_the_copy < SMALL_DIAMETER_PX:
+                look(finest, reason="finest", more=True)  # not pieces, but nuclei on a copy made for something wide
+        look_enlarged(_choose(looks, protocol), certain=True, last=True)
+        kept = _choose(looks, protocol)
     nothing = _is_nothing(kept, looks)
     if nothing:  # one that found none, if there is one: objects that explain nothing are not nuclei
         kept = max(looks, key=lambda old: (-old.nuclei, old.copy))
@@ -403,8 +438,9 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
         diameter_px=None if nothing else kept.expected or kept.diameter,
         detection_max_side_px=kept.side, kept=looks.index(kept), kept_because=because,
         looks=[{"reason": old.reason, "looked_for_diameter_px": old.expected, "detection_max_side_px": old.side,
-                "detection_long_side_px": old.copy, "nuclei": old.nuclei, "typical_diameter_px": old.diameter or None,
-                "explained_share": round(share, 4)} for old, share in zip(looks, shares, strict=True)])
+                "detection_long_side_px": old.copy, "nuclei": old.nuclei + old.outsized,
+                "typical_diameter_px": old.diameter or None, "explained_share": round(share, 4),
+                **({"outsized": old.outsized} if old.outsized else {})} for old, share in zip(looks, shares, strict=True)])
     return np.zeros_like(kept.labels) if nothing else kept.labels, kept.engine, record
 
 

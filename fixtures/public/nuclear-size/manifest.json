@@ -2288,7 +2288,7 @@
  "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out. An independent review (2026-12-25) then found that wide nuclei were cut into pieces, and the method was repaired on the development images of round 3. Round 3 holds images of sources that no version had been run on. Sources and images were drawn by name; the copy whose detection serves as the reference was chosen by eye; all of it was written here before any method was run (method: commit d41f7f469). After that run the method was changed on development images only: what counts where the finest copy shows nothing (commit 622bf83e9), the mean over the backgrounds, because embryos of BBBC038 had become one nucleus again, and nuclei nearly as wide as the field, which had passed for an uneven background (commit 23c8f23b4). Run again, none of the 207 results changed. Of the sources drawn for it, four were left out before that: two of laboratories that had served the development (10617532, 17586449), one whose outlines do not divide nuclei that touch (13306714), and of 20721416 the phase-contrast image.",
  "test_crops": {
   "what": "Small crops for the tests (tests/test_nuclear_detection.py), pixel values unchanged. detections.npz: what Fiji/StarDist found in each on the copies that the search asks for (key: crop/long side of the copy), and the published outlines (crop/drawn).",
-  "detections_sha256": "8906f9ef43f30aed507dd814fb494405e96585ec41be1f2b6d306bd83facfa8c",
+  "detections_sha256": "6561fd92749de74883f03127d9c21f98c0fd1050a6af0b113c987d9e22f415a2",
   "chromocentres-48h.tif": {
    "source": "s-biad1495",
    "file": "YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_002.tif",
@@ -2418,6 +2418,19 @@
    ],
    "sha256": "2114139eb02d9d6089968e220c9507a2fb665f104dd92dda6921949cc635ea86",
    "pixels_sha256": "2fadc23bb95c4c59d17dc7250f42824c2788dd3b594867764dc992ddddf693e8"
+  },
+  "muscle-band.tif": {
+   "source": "mouse-muscle",
+   "file": "Sample_24L008227_V13F27_405_Scene03.ome.tiff",
+   "channel": 2,
+   "window": [
+    10320,
+    10350,
+    600,
+    1000
+   ],
+   "sha256": "fe6186ea510861582bd43862cc9af07b76d4a56ef52679306d8e917989630f74",
+   "pixels_sha256": "6158333ba3caa3ae1a5ced8605970b665b000e479031fe3f220520e70f109718"
   }
  }
 }

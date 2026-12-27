@@ -24,6 +24,7 @@ from .masks import polygon_mask, validate_label_array
 from .nuclear_detection import (
     ENLARGED_DIAMETER_PX,
     LARGEST_ENLARGEMENT,
+    OUTSIZED,
     PROTOCOL_1_2,
     SMALL_DIAMETER_PX,
     WINDOW_PX,
@@ -203,12 +204,15 @@ KEPT_REASONS = {"only_detection": "the only detection", "explains_most": "it exp
 
 
 def _sized_methods(protocol):
-    small, most, windows = "small images are not enlarged", "three detections at most", ""
+    small, most, windows, wide, beside = "small images are not enlarged", "three detections at most", "", "", ""
     if protocol != PROTOCOL_1_2:
         small = (f"nuclei narrower than {SMALL_DIAMETER_PX} px in the finest copy that one run of the detector takes were also "
                  f"looked for in a copy in which they are about {ENLARGED_DIAMETER_PX} px wide, enlarged {LARGEST_ENLARGEMENT} "
                  "times at most")
         most += ", besides that of an enlarged copy"
+        wide = (f" Objects more than {OUTSIZED:g} times wider than the median of their detection (bands of tissue, folds) counted "
+                "neither in the typical diameter, which is then that median, nor in the share.")
+        beside = ", covered at least half of the nuclei of that best one"
         windows = (f" A field with a side of more than 4096 px was searched in this way in up to {WINDOWS} windows of "
                    f"{WINDOW_PX} px, those with the strongest contrast between neighbouring pixels; the whole field was then "
                    "detected once, at the scale of the window whose nuclei had the middle size.")
@@ -225,11 +229,11 @@ def _sized_methods(protocol):
             "differences from a model (the mean brightness of every nucleus, and between them a background smoothed with a "
             "Gaussian of twice their typical diameter) divided by the squared differences from that background without "
             "nuclei. Brightness beyond 1.5 times that of the usual nucleus above the background did not count, so that a few "
-            "bright spots do not decide. Where the nuclei explained less than 0.65, were typically wider than a quarter of "
+            f"bright spots do not decide.{wide} Where the nuclei explained less than 0.65, were typically wider than a quarter of "
             "the field's long side, or were narrower than 0.6 of the diameter looked for, detection was repeated on the "
             f"finest copy or on one three times coarser, {most}. The one that explained most was kept, each "
             "judged against the backgrounds that belong to all of them (root mean square of the unexplained parts); of those "
-            "that explained at least 0.9 as much as the best and had no more than 1.5 times the fewest nuclei, the one with "
+            f"that explained at least 0.9 as much as the best{beside} and had no more than 1.5 times the fewest nuclei, the one with "
             f"nuclei nearest to {TARGET_DIAMETER_PX} px on its copy. With a given diameter, the detection whose nuclei are "
             "nearest to it was kept. Nuclei that explained no more than an uneven background would, and less than half on "
             f"their own terms, were discarded.{windows} StarDist segments nuclei of "
@@ -278,7 +282,8 @@ def _sized_field(fid, scale):
     for number, look in enumerate(looks, start=1):
         wanted = (f"for {look['looked_for_diameter_px']:.1f} px" if look["looked_for_diameter_px"] is not None
                   else COPY_REASONS.get(look.get("reason"), "at another size"))
-        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}, typical diameter {look['typical_diameter_px']:.1f} px"
+        apart = f", {look['outsized']} of them too wide for nuclei" if look.get("outsized") else ""
+        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}{apart}, typical diameter {look['typical_diameter_px']:.1f} px"
                  + (f", explaining {look['explained_share']:.2f}" if look["explained_share"] is not None else "")
                  if look["nuclei"] else "no objects")
         lines.append(f"Detection {number} {wanted}, copy with a long side of {look['detection_long_side_px']} px: {found}")
