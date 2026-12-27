@@ -476,8 +476,7 @@ def test_the_label_images_are_read_and_joined_while_their_memory_is_taken(tmp_pa
         happened.append("given back")
 
     def loaded(path, **options):
-        if "mmap_mode" not in options:
-            happened.append("read")
+        happened.append("read")  # before "taken" too: how large the images are
         return load(path, **options)
 
     monkeypatch.setattr(LocalFiles, "taking", taking)
@@ -491,4 +490,4 @@ def test_the_label_images_are_read_and_joined_while_their_memory_is_taken(tmp_pa
 
     assert after(0)[:5] == ["taken", "read", "read", "joined", "given back"] and after(1) == ["taken", "read", "joined", "given back"]
     size = 1024**2
-    assert len(taken) == 2 and (taken[0] - size) == 6 * (taken[1] - size) > 0
+    assert len(taken) == 2 and (taken[0] - size) == 2 * (taken[1] - size) > 0

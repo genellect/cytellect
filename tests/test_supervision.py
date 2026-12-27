@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import psutil
 import pytest
+from cytellect_api.cloud.outputs import KINDS
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, attempts, jobs, revisions, uid, workspaces
 from cytellect_worker.child import lease_is_live
@@ -240,6 +241,18 @@ def written(folder, *names):
         (folder / name).write_bytes(b"0" * 100)
 
 
+def results(folder, kind):
+    """The files without which a job of this kind has no result (cytellect_api/cloud/outputs.py), as small as they can be."""
+    names = {f"output/{name}" for name in KINDS[kind].needed}
+    for name in names:
+        if name.endswith(".json"):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text("{}")
+        else:
+            written(folder, name)
+    return names
+
+
 def remaining(folder):
     return {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
 
@@ -284,33 +297,38 @@ def test_the_labels_that_a_model_gave_stay_with_a_result(tmp_path):
 def test_a_result_that_came_too_late_is_removed_and_a_published_one_stays(tmp_path, monkeypatch, published):
     """The computer slept, or the workspace was deleted meanwhile: the job was done, and nobody took it."""
     store, settings, job = queued(tmp_path)
+    needed = set()
     original, attempt, finish = subprocess.Popen, store.safe_path("runs", job["lease"]), store.finish
     code = "import json,pathlib,sys; (pathlib.Path(sys.argv[1]).parent/'status.json').write_text(json.dumps({'error':None}))"
 
     def launch(args, **kwargs):
         written(attempt, *EXPORT)
+        needed.update(results(attempt, "export"))
         return original([sys.executable, "-c", code, args[-2]], **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", launch)
     monkeypatch.setattr(store, "finish", lambda *args: finish(*args) if published else False)
     assert execute(store, settings, of_kind(store, job, "export")) == published
-    assert remaining(attempt) - {"status.json"} == (set(EXPORT) - {"request.json"} if published else set())
+    assert remaining(attempt) - {"status.json"} == (set(EXPORT) - {"request.json"} | needed if published else set())
 
 
 def test_a_result_that_the_database_refused_as_outdated_is_removed(tmp_path, monkeypatch):
     """The choice of images was changed while the statistics ran: the job is saved as failed, though its process succeeded."""
     store, settings, job = queued(tmp_path)
+    needed = set()
     original, attempt, finish = subprocess.Popen, store.safe_path("runs", job["lease"]), store.finish
     code = "import json,pathlib,sys; (pathlib.Path(sys.argv[1]).parent/'status.json').write_text(json.dumps({'error':None}))"
 
     def launch(args, **kwargs):
         written(attempt, "output/figure.svg")
+        needed.update(results(attempt, "statistics"))
         return original([sys.executable, "-c", code, args[-2]], **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", launch)
     monkeypatch.setattr(store, "finish", lambda job, *_: finish(job, None, "workspace_selection_changed"))
     assert execute(store, settings, of_kind(store, job, "statistics"))
-    assert store.one(jobs, id=job["id"])["error"] == "workspace_selection_changed" and remaining(attempt) == {"status.json"}
+    assert store.one(jobs, id=job["id"])["error"] == "workspace_selection_changed"
+    assert needed and remaining(attempt) == {"status.json"}
 
 
 @pytest.mark.parametrize("kind,files,left", [("analysis", RUN, RECORD), ("export", EXPORT, set())])
@@ -318,12 +336,13 @@ def test_a_result_that_the_database_refused_as_outdated_is_removed(tmp_path, mon
 def test_a_job_whose_end_could_not_be_saved_leaves_a_mark_without_its_settings(tmp_path, monkeypatch, kind, files, left, saved):
     """The job succeeded and the database was away. ``saved``: it had saved the end, and only its answer was lost."""
     store, settings, job = queued(tmp_path)
-    job = of_kind(store, job, kind)
+    job, needed = of_kind(store, job, kind), set()
     original, attempt, finish, transaction = subprocess.Popen, store.safe_path("runs", job["lease"]), store.finish, store.transaction
     code = "import json,pathlib,sys; (pathlib.Path(sys.argv[1]).parent/'status.json').write_text(json.dumps({'error':None}))"
 
     def launch(args, **kwargs):
         written(attempt, *(name for name in files if name != "request.json"))
+        needed.update(results(attempt, kind))
         return original([sys.executable, "-c", code, args[-2]], **kwargs)
 
     def away(*args):
@@ -339,7 +358,7 @@ def test_a_job_whose_end_could_not_be_saved_leaves_a_mark_without_its_settings(t
     monkeypatch.setattr(store, "finish", lost)
     assert not execute(store, settings, job)
     monkeypatch.setattr(store, "transaction", transaction)
-    everything = set(files) - {"request.json"} | {"status.json"}
+    everything = set(files) - {"request.json"} | {"status.json"} | needed
     assert remaining(attempt) == everything | {END_NOT_SAVED} and not (attempt / END_NOT_SAVED).read_bytes()
     if not saved:
         forget_stopped_runs(store)  # the lease has not ended
@@ -347,7 +366,8 @@ def test_a_job_whose_end_could_not_be_saved_leaves_a_mark_without_its_settings(t
     with store.transaction() as conn:
         conn.execute(update(jobs).values(lease_until=time.time() - 1))
     cleanup(store)
-    assert remaining(attempt) - {"status.json"} == ({name for name in files if name.startswith("output")} if saved else left)
+    assert remaining(attempt) - {"status.json"} == (
+        {name for name in files if name.startswith("output")} | needed if saved else left | (needed if kind == "analysis" else set()))
 
 
 @pytest.mark.parametrize("kind,files,left", [("analysis", RUN, RECORD), ("export", EXPORT, set())])
