@@ -14,6 +14,7 @@ interface KnownStain { stain: string; role: ChannelRole }
 const STAINS: Record<string, KnownStain> = {
   dapi: { stain: "DAPI", role: "nuclear" },
   hoechst: { stain: "Hoechst", role: "nuclear" },
+  ヘキスト: { stain: "Hoechst", role: "nuclear" },
   draq: { stain: "DRAQ", role: "nuclear" },
   draq5: { stain: "DRAQ5", role: "nuclear" },
   draq7: { stain: "DRAQ7", role: "nuclear" },

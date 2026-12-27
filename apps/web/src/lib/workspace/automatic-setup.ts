@@ -127,7 +127,7 @@ function mostly<T>(all: readonly T[]): T | undefined {
  * Every image keeps the names of its own file: DAPI, dapi and Hoechst are compared by what they show. */
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   const usable = fields.filter(field => !field.excluded && !field.reference && !field.bright && field.channels.length);
-  const ready = new Map<string, SetupField[]>(), kinds = new Map<string, {item: NuclearItem; ids: string[]; seen: string[]}>(), known = new Map<string, NuclearItem | null>();
+  const ready = new Map<string, SetupField[]>(), kinds = new Map<string, {item: NuclearItem; images: SetupField[]}>(), known = new Map<string, NuclearItem | null>();
   const said = patterns(usable), patternOfField = (field: SetupField) => said.get(field.id) ?? "";
   for (const field of usable) if (settled(field)) {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
   for (const field of usable) if (!settled(field)) {
@@ -135,11 +135,32 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
     if (!known.has(like)) known.set(like, nuclearItem(field, (ready.get(configuration(field)) ?? []).filter(before => nameOf(field.channels[0]) || patternOfField(before) === patternOfField(field))));
     const item = known.get(like);if (!item) continue;
     const kind = JSON.stringify([field.taken, field.channels.some(nameOf) ? "" : patternOfField(field), item.channels, item.proposed, item.basis]), found = kinds.get(kind);
-    const seen = field.nuclei && !item.proposed ? [field.nuclei] : [];
-    if (found) {found.ids.push(field.id);found.seen.push(...seen);} else kinds.set(kind, {item: {...item, fieldId: field.id}, ids: [field.id], seen});
+    if (found) found.images.push(field); else kinds.set(kind, {item, images: [field]});
   }
-  // No name and no image before it says it: then the pixels do, of all images of a kind together. One of them may be wrong.
-  return [...kinds.values()].map(({item, ids, seen}) => {const proposed = item.proposed || mostly(seen) || "";return {...item, fieldIds: ids, fields: ids.length, proposed, basis: item.proposed ? item.basis : proposed && "画像"};});
+  // No name and no image before it says it: then the pixels do.
+  return [...kinds.values()].flatMap(({item, images}) => (item.proposed ? [{proposed: item.proposed, images}] : byTheirPixels(images)).map(({proposed, images}) =>
+    ({...item, fieldId: images[0].id, fieldIds: images.map(({id}) => id), fields: images.length, proposed, basis: item.proposed ? item.basis : proposed && "画像"})));
+}
+
+/** The one colour that these images say shows the nuclei, where nearly all that tell anything say so: one of them may be wrong, five of six are not. */
+function agreed(images: readonly SetupField[]): string | undefined {
+  const told = images.flatMap(({nuclei}) => nuclei ?? []), most = mostly(told);
+  return most !== undefined && told.filter(value => value === most).length * 6 >= told.length * 5 ? most : undefined;
+}
+/** Images of one kind by the colour that shows their nuclei, "" where the pixels do not tell. All together are asked first. Where they do not
+ * agree, or the images of one folder say another colour than the others (two colours can be swapped on one day), each folder is asked, then each
+ * image; an image that says nothing itself is then one for the researcher. */
+function byTheirPixels(images: readonly SetupField[]): Array<{proposed: string; images: SetupField[]}> {
+  const folders = new Map<string, SetupField[]>(), all = agreed(images);
+  for (const image of images) {const folder = image.paths[0]?.split(/[\\/]/).slice(0, -1).join("/") ?? "";folders.set(folder, [...folders.get(folder) ?? [], image]);}
+  const others = [...folders.values()].some(own => {const told = own.filter(({nuclei}) => nuclei);return told.length > 1 && told.every(({nuclei}) => nuclei !== all);});
+  if (all !== undefined && !others || images.every(({nuclei}) => !nuclei)) return [{proposed: all ?? "", images: [...images]}];
+  const found = new Map<string, {proposed: string; images: SetupField[]}>();
+  for (const [folder, own] of folders) {
+    const theirs = own.filter(({nuclei}) => nuclei).length > 1 ? agreed(own) : undefined;
+    for (const image of own) {const proposed = theirs ?? image.nuclei ?? "", key = proposed || `?${folder}`, part = found.get(key);if (part) part.images.push(image); else found.set(key, {proposed, images: [image]});}
+  }
+  return [...found.values()];
 }
 /** `ready`: the images before it with the same channels. Null: there is nothing to save or to ask. */
 function nuclearItem(field: SetupField, ready: readonly SetupField[]): NuclearItem | null {

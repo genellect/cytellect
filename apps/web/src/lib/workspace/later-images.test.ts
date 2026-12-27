@@ -1,3 +1,4 @@
+import {ApiError} from "../api";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
@@ -126,6 +127,17 @@ describe("outlines that wait to be used", () => {
     await runtime.detectNuclei(["f2-again"]);expect(adapter.startWorkspaceRun.mock.calls.map(([, body]) => body.field_ids)).toEqual([["f1", "f2"], ["f1", "f2-again"]]);
     expect(runtime.adoption("nuclei")).toEqual({fields: ["f1", "f2-again"], state: "ready", blocking: []});
     await runtime.acceptRun("nuclei");expect(adapter.acceptWorkspaceRun.mock.calls).toEqual([["w", "run-of-f1+f2-again"]]);
+  });
+  it("are used after what was changed elsewhere is read: once, by itself, and without a code on the screen", async () => {
+    const {runtime, adapter} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");
+    const reads = adapter.restore.mock.calls.length;
+    adapter.acceptWorkspaceRun.mockRejectedValueOnce(new ApiError("channel_assignments_changed", 409) as never);
+    await runtime.acceptRun("nucleoli");
+    expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(2);expect(adapter.restore.mock.calls.length).toBeGreaterThan(reads);expect(runtime.getSnapshot().error).toBe("");
+    await runtime.preview("f1", "nucleoli");adapter.acceptWorkspaceRun.mockReset();
+    adapter.acceptWorkspaceRun.mockRejectedValue(new ApiError("channel_assignments_changed", 409) as never);
+    await expect(runtime.acceptRun("nucleoli")).rejects.toThrow("もう一度操作してください");
+    expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(2);expect(runtime.getSnapshot().error).not.toContain("channel_assignments");
   });
   it("go when the stains of their own image become others", async () => {
     const {runtime} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");
