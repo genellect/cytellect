@@ -74,7 +74,7 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
       return await world.pass() || read;
     },
     /** `workspace`: the one that the images are added to. */
-    window(workspace: () => string = () => "w"): Window {
+    window(workspace: () => string | Promise<string> = () => "w"): Window {
       const number = windows.length + 1;
       const claims: Claims = {
         take: async id => {const by = holders.get(id);if (by !== undefined && by !== number) return false;holders.set(id, number);return true;},

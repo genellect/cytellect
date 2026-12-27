@@ -136,8 +136,9 @@ test.describe("real files against the real API", () => {
     const own = (await design(page))!, control = own.groups.find(({id}) => id === own.control_group_id)!, treated = own.groups.find(({id}) => id !== own.control_group_id)!;
     const cell = (label:string) => page.getByRole("cell").filter({hasText:label}).first();
     const addTo = async (label:string, payloads:Payload[]) => {
-      const chooser = page.waitForEvent("filechooser");
-      await cell(label).getByRole("button", {name:"画像を追加", exact:true}).click();
+      // The table waits for the detection of the images before, which starts Fiji.
+      const add = cell(label).getByRole("button", {name:"画像を追加", exact:true});await expect(add).toBeEnabled({timeout:120000});
+      const chooser = page.waitForEvent("filechooser");await add.click();
       await (await chooser).setFiles(payloads);
     };
     await addTo(control.label, [input.a9, input.f9620, input.cut]);

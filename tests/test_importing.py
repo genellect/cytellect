@@ -581,7 +581,7 @@ def test_the_same_file_twice_is_one_field_also_from_another_import(root):
 def test_files_without_a_picture_say_why(root):
     write_colours(root, ["whole.tif"], shape=(80, 80))
     content = (root / "whole.tif").read_bytes()
-    for name, bytes_ in {"notes.txt": b"stained on Monday", "メモ.txt": "月曜に染色".encode("cp932"), "table.csv": b"a,b\n1,2\n", "paper.pdf": b"%PDF-1.7", "empty.czi": b"",
+    for name, bytes_ in {"notes.txt": b"stained on Monday", "メモ.txt": "月曜に染色".encode("cp932"), "table.csv": b"a,b\n1,2\n", "paper.pdf": b"%PDF-1.7", "empty.czi": b"", "撮影メモ.txt": b"", "empty.csv": b"", "metadata.txt": b"", "no ending": b"",
                          "part.tif": content[:len(content) // 2], "Image1.oif": "\ufeff[Version Info]".encode("utf-16-le"), ".DS_Store": b"\0\0\0\1Bud1", "._whole.tif": b"\0\5\x16\7",
                          "old.7z": b"7z\xbc\xaf'\x1c", "scan.zarr/0/.zarray": b"{}", "scan.zarr/.zgroup": b"{}", "slides/_Image_01_/stack1/frame_t_0.ets": b"SIS\0" + bytes(40)}.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -589,6 +589,7 @@ def test_files_without_a_picture_say_why(root):
     read = Import(root)
     assert list(read.fields) == ["whole"]
     assert read.without == {"notes.txt": "not_an_image", "メモ.txt": "not_an_image", "table.csv": "not_an_image", "paper.pdf": "not_an_image", "empty.czi": "empty",
+                            "撮影メモ.txt": "not_an_image", "empty.csv": "not_an_image", "metadata.txt": "empty", "no ending": "empty",
                             "part.tif": "cut_off", "Image1.oif": "companions_missing", "old.7z": "archive", "scan.zarr": "format_not_read_yet",
                             "slides/_Image_01_/stack1/frame_t_0.ets": "part_of_another"}
     needs = {one["path"]: one["needs"] for event in read.events for one in event.get("without", ()) if one.get("needs")}

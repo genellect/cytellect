@@ -4,7 +4,7 @@ vi.mock("../showcase", () => ({showcaseActive: () => calls.demo}));
 vi.mock("../api", () => ({API: "http://localhost:8000", CLOUD_MODE: false, get API_CONFIGURED() {return !calls.demo;}, request: calls.request, post: calls.post,
   fetchBlob: vi.fn(), fetchPrivateResponse: calls.preview, errorCodeMessage: (value: string) => value,
   ApiError: class extends Error {constructor(public code: string, public status: number) {super(code);}}}));
-import {loadReviewPreview, readListImage, releaseReviewPreview} from "./review-preview";
+import {channelsOfAll, listChannel, loadReviewPreview, readListImage, releaseReviewPreview} from "./review-preview";
 
 const nuclear = {id: "region-2d", version: "1.7.0", source: "stardist_nuclear", defining_channel_id: "c4", region_set_id: "nuclei", label: "Nuclei"};
 const revisions = [
@@ -68,7 +68,7 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(calls.request.mock.calls.some(([path])=>String(path).includes("/n1/region-"))).toBe(false);
   });
   it("asks for the small image of a list, which the recording does not have", async () => {
-    expect(await readListImage("f 1", "c4")).toBe("blob:test-preview");
+    expect(await readListImage("f 1", "c4")).toEqual({url: "blob:test-preview", blank: false});
     expect(calls.preview.mock.calls).toEqual([[`/v1/region-fields/f%201/preview?channel_id=c4&gain=1${demo ? "" : "&size=small"}`]]);
   });
   it("loads newest live workspace and only adopted biological masks without inferring a cell or c4 stain", async () => {
@@ -166,5 +166,32 @@ describe("a workspace of many fields", () => {
     (fixtures["/v1/workspaces/latest/adopted-results"] as Array<{failure: string | null}>)[3].failure = "region_field_analysis_failed";
     const data = await loadReviewPreview("latest", undefined, {shown: new Set(["f7"])});
     expect(data.fields.find(field => field.id === "f4")).toMatchObject({results: {}, error: "採用した領域または測定値を読み込めません。"});
+  });
+});
+
+describe("the colours of a set of images", () => {
+  const image = (nuclear: string, channels: Record<string, string>) => ({channels: Object.entries(channels).map(([id, label]) => ({id, label, stain: null, role: id === nuclear ? "nuclear" as const : "measure" as const}))});
+  it("are called as most of the images call them", () => {
+    expect(channelsOfAll([image("dapi", {dapi: "DAPI", edu: "NPM1"}), image("dapi", {dapi: "DAPI", edu: "EdU"}), image("dapi", {dapi: "Hoechst", edu: "EdU"})]).map(({id, label}) => [id, label])).toEqual([["dapi", "DAPI"], ["edu", "EdU"]]);
+  });
+  it("hold the nuclei once, unless an ID of theirs is another colour elsewhere", () => {
+    const days = [image("ch1", {ch1: "CH1", ch2: "CH2"}), image("dapi", {edu: "EdU", dapi: "DAPI"}), image("dapi", {edu: "EdU", dapi: "DAPI"})];
+    expect(channelsOfAll(days).map(({id}) => id)).toEqual(["ch2", "edu", "dapi"]);
+    expect(channelsOfAll([...days, image("dapi", {dapi: "DAPI", ch1: "CH1"})]).map(({id}) => id)).toEqual(["ch1", "ch2", "edu", "dapi"]);
+  });
+});
+
+describe("the channel that a list shows", () => {
+  const channel = (id: string, role: "nuclear" | "measure" | null = null) => ({id, label: id, stain: null, role}), three = ["red", "green", "blue"].map(id => channel(id));
+  const read = (more: object) => ({lines: [], note: null, how: {colours: [], ...more} as never});
+  it("is the nuclei, wherever they are known from", () => {
+    expect(listChannel({channels: three, nuclearChannelId: "blue"})).toBe("blue");
+    expect(listChannel({channels: [channel("edu", "measure"), channel("dapi", "nuclear")]})).toBe("dapi");
+    expect(listChannel({channels: three, read: read({nuclei: "green"})})).toBe("green");
+  });
+  it("is else the first stain that shows anything, and no light through the sample", () => {
+    expect(listChannel({channels: three, blank: ["red", "green"]})).toBe("blue");expect(listChannel({channels: three, blank: ["red", "green", "blue"]})).toBe("red");
+    expect(listChannel({channels: three, read: read({colours: [{channel_id: "red", transmitted: true}]})})).toBe("green");
+    expect(listChannel({channels: [channel("td")], read: read({colours: [{channel_id: "td", transmitted: true}]})})).toBe("td");
   });
 });

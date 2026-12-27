@@ -21,7 +21,7 @@ export function importService(find: (path: string, content: string) => Found = (
   const core = createImportService<Image>({named, find: files => {
     const found = find(files[0].path, new TextDecoder().decode(files[0].content));
     if ("without" in found) return found;
-    if ("aside" in found) return {...found, form: "one plane"};
+    if ("aside" in found) return {...found, form: "one plane", image: {channels: [{channel_id: "c1", label: "DAPI", stain: "DAPI", identity_source: "ome_metadata"}]}};
     const {name, ...image} = found;
     return {image, name, form: image.planes ? `${image.planes} planes` : "one plane"};
   }});

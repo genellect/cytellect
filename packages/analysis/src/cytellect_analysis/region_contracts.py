@@ -22,6 +22,8 @@ from pydantic import (
 from .acquisition_record import AcquisitionRecord
 from .cellpose_engine import CellposeDetectorSpec
 from .compartment_engine import NucleolarDetector, NucleolarDetectorSpec
+from .compartment_review import recipe_of_field
+from .one_colour import nuclear_channel
 from .plan_adoption import PlanResolution
 from .reading_contracts import FieldReading
 from .region_measurement_v2 import (
@@ -532,6 +534,8 @@ class RegionReport(RegionModel):
     field_failures: list[RegionFieldFailure]
     excluded_failed_fields: list[RegionExcludedFailure]
     exclusions: list[RegionExclusion]
+    # In a set of images: the channel that shows the nuclei of a field, where it has another ID there than the recipe names.
+    nuclear_channels: dict[Id, Id] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def complete_outcomes(self):
@@ -552,6 +556,8 @@ class RegionReportV2(RegionModel):
     field_failures: list[RegionFieldFailure]
     excluded_failed_fields: list[RegionExcludedFailure]
     exclusions: list[RegionExclusion]
+    # In a set of images: the channel that shows the nuclei of a field, where it has another ID there than the recipe names.
+    nuclear_channels: dict[Id, Id] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def complete_outcomes(self):
@@ -600,6 +606,9 @@ def validate_region_report_policy(report: RegionReportType, config: Mapping) -> 
 
 
 def _validate_report_outcomes(report: RegionReport | RegionReportV2) -> None:
+    others, recipe = report.nuclear_channels, report.recipe.model_dump(mode="json")
+    if others and nuclear_channel(recipe) is None:
+        raise ValueError("region_report_nuclear_channels_invalid")
     failed = [item.field_id for item in report.field_failures]
     excluded = [item.field_id for item in report.excluded_failed_fields]
     if len(failed) != len(set(failed)) or len(excluded) != len(set(excluded)):
@@ -622,7 +631,7 @@ def _validate_report_outcomes(report: RegionReport | RegionReportV2) -> None:
                 or table.region_set.region_set_id != report.recipe.region_set_id
                 or table.region_set.label != report.recipe.label
                 or table.region_set.source != report.recipe.source
-                or table.region_set.defining_channel_id != report.recipe.defining_channel_id
+                or table.region_set.defining_channel_id != recipe_of_field(recipe, others.get(fid)).get("defining_channel_id")
                 or table.region_set.mask_revision_id != mask.mask_revision_id
                 or table.mask_sha256 != mask.mask_sha256 or list(table.shape_yx) != mask.shape):
             raise ValueError("region_report_table_mask_mismatch")

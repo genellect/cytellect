@@ -10,7 +10,10 @@ import tifffile
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from open_files import answers_close_files  # noqa: F401
 from test_api_worker import HEADERS, authenticated
+
+pytestmark = pytest.mark.usefixtures("answers_close_files")
 
 
 def tiff_bytes(array):

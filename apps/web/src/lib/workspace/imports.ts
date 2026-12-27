@@ -342,7 +342,8 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     signal.addEventListener("abort", stop, {once: true});
     void claims.take(own.view!.id);
     own.theirs = false;enter(own, "sending");
-    const waiting = [...own.todo];
+    // Small ones first: many images are there soon, and one that finds no room ends when the others have arrived.
+    const waiting = [...own.todo].sort((one, other) => (own.files.get(one)?.size ?? 0) - (own.files.get(other)?.size ?? 0));
     await Promise.all(Array.from({length: AT_ONCE}, async () => {
       for (let number = waiting.shift(); number !== undefined && !broken.signal.aborted; number = waiting.shift()) {
         // (One may be taken out before its turn, or while it is sent: then it is not missed.)
@@ -398,7 +399,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       const made = await within(workspace(folderOf([...own.files.values()].map(intakePath))), signal);
       own.workspace = made;
       // The workspace that was made for these files is the one that is open now.
-      if (opened === null) opened = made;
+      if (opened === null) {opened = made;listed = false;}
       publish();
     }
     if (!own.asked) {
@@ -654,6 +655,8 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     async open(id: string | null, shown: ReadonlySet<string> = new Set()) {
       if (id === opened && listed) return;
       opened = id;listed = id === null;trouble = "";
+      // Chosen while the workspace was on its way: they are for this one.
+      for (const own of owns) own.workspace ??= id;
       // What this page still sends goes on, and what it can send once more is kept.
       owns = owns.filter(own => own.workspace === id || !!own.walk || holds(own));
       publish();

@@ -31,7 +31,8 @@ interface Props {
   open?: boolean;
 }
 const MOST = 6;
-const names = (files: readonly string[]) => files.length > MOST ? `${files.slice(0, MOST).join("、")} ほか ${files.length - MOST} 個` : files.join("、");
+/** In the order of their numbers, whatever order they were read in. */
+const names = (given: readonly string[]) => {const files = [...given].sort((one, other) => one.localeCompare(other, "ja", {numeric: true}));return files.length > MOST ? `${files.slice(0, MOST).join("、")} ほか ${files.length - MOST} 個` : files.join("、");};
 const wordsOf = (code: string) => {const words = errorCodeMessage(code);return words === code ? errorCodeMessage("import_failed") : words;};
 
 /** Forgets files that gave no image. Those of the researcher stay where they are, so nothing is asked before. The line goes with its button:

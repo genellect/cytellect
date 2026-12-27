@@ -21,8 +21,8 @@ export interface ReviewChannel {
 }
 /** What a colour is called: by its stain, else as its file calls it (AF647, Cy3), else by its ID. */
 export const channelName = ({id, label, stain}: {id: string; label?: string; stain?: string | null}): string => stain || label || id;
-/** The same with the ID, where one of several is chosen. */
-export const channelChoice = (channel: Parameters<typeof channelName>[0]): string => {const name = channelName(channel);return name === channel.id ? name : `${name} · ${channel.id}`;};
+/** The same with the ID, where one of several is chosen and the ID says more than the name: "DNA · c2", and "DAPI" for dapi. */
+export const channelChoice = (channel: Parameters<typeof channelName>[0]): string => {const name = channelName(channel), plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s_-]/g, "");return plain(name) === plain(channel.id) ? name : `${name} · ${channel.id}`;};
 export interface ReviewField {
   id: string;
   label: string;
@@ -47,6 +47,8 @@ export interface ReviewField {
   previewDisplay?: Record<string, DisplayReceipt>;
   /** Small images of its channels, for the lists of fields (`listImage`). */
   listImages?: Record<string, string>;
+  /** Channels whose small image has one brightness everywhere: a colour of a picture that holds nothing. */
+  blank?: readonly string[];
   results: Partial<Record<ReviewTarget, SavedResult>>;
   error?: string;
   exclusionReason?: string;
@@ -100,6 +102,20 @@ export async function newestWorkspaceId(): Promise<string | undefined> {
     .sort((left, right) => right.created - left.created)[0]?.id;
 }
 
+/** The colours of a set of images as its results name them. One ID is called as most of the images call it, whichever is on the screen; and
+ * of several IDs that show nothing but the nuclei, the most common one stands for all (one_colour.py). */
+export function channelsOfAll(fields: ReadonlyArray<Pick<ReviewField, "channels" | "nuclearChannelId">>): ReviewChannel[] {
+  const all = new Map<string, {channels: ReviewChannel[]; nuclear: number}>();
+  for (const {channels, nuclearChannelId} of fields) for (const channel of channels) {
+    const own = all.get(channel.id) ?? {channels: [], nuclear: 0};
+    own.channels.push(channel);own.nuclear += Number((nuclearChannelId ?? channels.find(({role}) => role === "nuclear")?.id) === channel.id);all.set(channel.id, own);
+  }
+  const most = <T>(values: readonly T[], of: (value: T) => string) => {const counts = new Map<string, number>();for (const value of values) counts.set(of(value), (counts.get(of(value)) ?? 0) + 1);
+    return values.reduce((best, value) => counts.get(of(value))! > counts.get(of(best))! ? value : best);};
+  const nuclei = [...all].filter(([, {channels, nuclear}]) => nuclear === channels.length).sort(([, one], [, other]) => other.nuclear - one.nuclear).slice(1).map(([id]) => id);
+  return [...all].filter(([id]) => !nuclei.includes(id)).map(([, {channels}]) => most(channels, channelName));
+}
+
 /** A registered image as the workspace lists it: its name, its channels and its pixel size. Its pixels and its results are
  * read apart. `position`: its place in the order of registration, which names a field without a name. */
 export function reviewField(input: ImportedField, position: number, assignments: ChannelAssignments, link?: FieldLinks["entries"][number]): ReviewField {
@@ -150,10 +166,21 @@ export const unreadRows = (result: SavedResult | undefined, error: string | unde
 /** A field's image in a list: its small one, else the one it is open with. */
 export const listImage = (field: Pick<ReviewField, "previews" | "listImages">, channel: string | undefined) =>
   channel === undefined ? undefined : field.listImages?.[channel] ?? field.previews[channel];
-/** Reads the small image of a channel; the recorded demo has the whole one alone. */
-export async function readListImage(field: string, channel: string): Promise<string> {
+/** The channel that a list shows of a field: the nuclei where they are known, else the first stain that shows anything. */
+export function listChannel(field: Pick<ReviewField, "channels" | "nuclearChannelId" | "read" | "blank">): string | undefined {
+  const known = field.nuclearChannelId || field.channels.find(channel => channel.role === "nuclear")?.id || field.read?.how.nuclei;
+  if (known) return known;
+  const light = throughTheSample(field), order = [...field.channels.filter(({id}) => !light.has(id)), ...field.channels.filter(({id}) => light.has(id))];
+  return (order.find(({id}) => !field.blank?.includes(id)) ?? order[0])?.id;
+}
+/** The channels in light through the sample (bright field, DIC), as the file records them: pictures to look at, and no stain. */
+export const throughTheSample = (field: Pick<ReviewField, "read">): ReadonlySet<string> => new Set(field.read?.how.colours.flatMap(colour => colour.transmitted ? [colour.channel_id] : []));
+/** Reads the small image of a channel, and whether it has one brightness everywhere; the recorded demo has the whole one alone. */
+export async function readListImage(field: string, channel: string): Promise<{url: string; blank: boolean}> {
   const response = await fetchPrivateResponse(`/v1/region-fields/${encodeURIComponent(field)}/preview?channel_id=${encodeURIComponent(channel)}&gain=1${recorded() ? "" : "&size=small"}`);
-  return URL.createObjectURL(await response.blob());
+  let shown: {percentile_low_value?: number; percentile_high_value?: number} | undefined;
+  try {shown = (JSON.parse(response.headers.get(PREVIEW_DISPLAY_HEADER) ?? "{}") as {planes?: Array<typeof shown>}).planes?.[0];} catch {/* An image without its range is shown all the same. */}
+  return {url: URL.createObjectURL(await response.blob()), blank: shown?.percentile_low_value !== undefined && shown.percentile_low_value === shown.percentile_high_value};
 }
 
 /** Reads a saved workspace. Every field is listed at once with what is known of its results; the images and the regions
@@ -213,6 +240,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       // The images already shown are kept, whichever field they are of.
       for (const {id} of previous ? field.channels : []) if (hasPreview(previous!, id)) {field.previews[id] = previous!.previews[id]; field.previewDisplay![id] = previous!.previewDisplay![id];}
       if (previous?.listImages) field.listImages = previous.listImages;
+      if (previous?.blank) field.blank = previous.blank;
       const previews = onScreen(field.id) ? readPreviews(field) : Promise.resolve(true);
       data.fields.push(field);
       await Promise.all(results);

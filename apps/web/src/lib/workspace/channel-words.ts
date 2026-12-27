@@ -44,6 +44,11 @@ const WORDS: Array<[WordKind, RegExp]> = [
 /** Kinds of light that are called so by no sample: what else stands in their place is another image, too. */
 const PLAIN_LIGHT = /^(?:bf|brightfield|brightfld|dic|nomarski|phasecontr(?:ast)?|transmittedlight|tpmt|darkfield|明視野|位相差|微分\u5e72\u6e09|透過光)$/;
 export const isPlainLight = (text: string) => PLAIN_LIGHT.test(plain(text));
+/** Words for the nuclei, as a picture of them is called, and for what an antibody shows. Beside each other they are two colours of one
+ * field: nobody treats cells with nuclei. */
+const NUCLEI = /^(?:nuc|nuclei|nucleus|nuclear|nuclearstain|核|核染色|細胞核)$/, ANTIBODY = /^(?:ab|abs|antibody|antibodies|抗体|抗体染色|[一二1-2]次抗体|免疫染色)$/;
+export const isNuclei = (text: string) => NUCLEI.test(plain(text));
+export const isAntibody = (text: string) => ANTIBODY.test(plain(text));
 const WAVELENGTH = new RegExp(`^(?:${WAVELENGTHS})$`);
 const plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s_.-]+/g, "");
 

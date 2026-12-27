@@ -13,7 +13,7 @@ from cytellect_analysis.display_contracts import (
     OriginalRgbPreviewMetadata,
     RegionPreviewDisplayMetadata,
 )
-from cytellect_analysis.field_bands import BAND_PIXELS
+from cytellect_analysis.field_bands import BAND_PIXELS, closing_files
 from cytellect_analysis.gfp_gate import (
     apply_control_gate,
     apply_exploratory_gate,
@@ -21,6 +21,7 @@ from cytellect_analysis.gfp_gate import (
     exploratory_thresholds,
 )
 from cytellect_analysis.images import (
+    LIST_RANGE,
     REDUCED_SIDES,
     beside_pixels,
     open_tiff,
@@ -174,6 +175,7 @@ class GfpGateRequest(BaseModel):
 PREVIEW_RENDERER = "grayscale-png/2"
 
 
+@closing_files()
 def drawing(path):
     """How many bytes of memory a preview of this plane takes at most while it is drawn (tests/test_preview_display.py measures it):
     more for each pixel where its values are not looked up in a table, and of a large plane one band of rows at a time."""
@@ -197,6 +199,7 @@ def drawing_original(series):
     return rgb.shape, output.getvalue()
 
 
+@closing_files()
 def outlines(store, path):
     """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
     they have about as many corners as can be seen there; the regions themselves are the label image. How much memory they take
@@ -431,6 +434,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     return Response(png, media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
+        if size == "small" and (low, high) == (0, 100):
+            low, high = LIST_RANGE
         shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
         if not store.files.field_has(f["workspace_id"], fid, f"{shown}-{channel_id}.npy"):
             raise HTTPException(404, "field_not_found")  # read in another way since, and no result was made with it
@@ -439,6 +444,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         key = hashlib.sha256(json.dumps([PREVIEW_RENDERER, *(["outline"] if shown == "outline" else []), channel_id, low, high, gain, path.stat().st_size,
                                          path.stat().st_mtime_ns, *([size] if size != "full" else [])]).encode("ascii")).hexdigest()[:32]
 
+        @closing_files()
         def draw():
             pixels = np.load(path, allow_pickle=False, mmap_mode="r")
             png, display = render_preview_with_display(

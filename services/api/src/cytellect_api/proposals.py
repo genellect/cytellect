@@ -24,6 +24,7 @@ from typing import Annotated, Literal, TypeVar
 
 import numpy as np
 from cytellect_analysis.acquisition_record import acquisition_dates
+from cytellect_analysis.field_bands import closing_files
 from cytellect_analysis.images import render_preview_with_display
 from cytellect_analysis.plane_pictures import reduction
 from cytellect_analysis.proposal_contracts import (
@@ -725,6 +726,7 @@ def _block_mean(pixels: np.ndarray, side: int) -> np.ndarray:
     return np.stack(means)
 
 
+@closing_files()
 def representative_previews(store, wid: str, links: list[ProposalChannelLink], field_id: str | None = None) -> list[dict]:
     """Display-scaled PNG previews (at most 512 px a side, one per channel) of one representative field.
 

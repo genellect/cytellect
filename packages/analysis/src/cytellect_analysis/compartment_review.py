@@ -20,6 +20,12 @@ def comparable_region_recipe(recipe: dict) -> dict:
     """Compare detector settings for cohorts. What belongs to one field is pinned or recorded for that field: its
     parents, and how the size of its detection copy was chosen (nuclear recipes 1.7.0 and 1.9.0)."""
     value = deepcopy(recipe)
+    # The nuclei are what each image shows them with, whatever ID that has there (one_colour.py).
+    if value.get("source") == "stardist_nuclear":
+        value.pop("defining_channel_id", None)
+        value.pop("nuclear_role_source", None)
+    elif value.get("nuclear_channel_id") is not None and value.pop("nuclear_channel_id") == value.get("defining_channel_id"):
+        value["defining_channel_id"] = None
     if value.get("detection_scale") is not None:
         for key in ("version", "detection_scale", "nucleus_diameter_px"):
             value.pop(key, None)
@@ -27,6 +33,21 @@ def comparable_region_recipe(recipe: dict) -> dict:
         value.pop("nuclear_revision_id", None)
         value.pop("nucleolar_revision_id", None)
     return value
+
+
+def recipe_of_field(recipe: dict, channel_id: str | None) -> dict:
+    """The recipe as it is for a field whose nuclei have another channel than the one that it names."""
+    if channel_id is None:
+        return recipe
+    if recipe.get("source") == "stardist_nuclear":
+        return {**recipe, "defining_channel_id": channel_id}
+    same = recipe.get("defining_channel_id") == recipe.get("nuclear_channel_id")
+    return {**recipe, "nuclear_channel_id": channel_id, **({"defining_channel_id": channel_id} if same else {})}
+
+
+def recipe_in(recipe, channel_id: str | None):
+    """The same of a recipe that was read (region_contracts.py)."""
+    return recipe if channel_id is None else type(recipe).model_validate(recipe_of_field(recipe.model_dump(mode="json"), channel_id))
 
 
 def _selected(config: dict, report: dict, field_ids) -> list[str]:

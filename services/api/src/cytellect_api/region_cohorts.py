@@ -7,10 +7,14 @@ from copy import deepcopy
 from typing import Annotated, Literal
 
 from cytellect_analysis.colour_identity import alike
-from cytellect_analysis.compartment_review import assert_complete_compartments, comparable_region_recipe
-from cytellect_analysis.descriptive import nuclear_channel
+from cytellect_analysis.compartment_review import (
+    assert_complete_compartments,
+    comparable_region_recipe,
+    recipe_of_field,
+)
 from cytellect_analysis.experiment_strata import CohortStratum, check_cohort_stratum, design_sha256
 from cytellect_analysis.images import sha256
+from cytellect_analysis.one_colour import nuclear_channel, own_channel
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldMetadata,
@@ -26,7 +30,7 @@ from sqlalchemy import Text, cast, select, update
 
 from .acquisition import read_missing_records
 from .analysis_spec import saved_experiment
-from .channel_assignments import apply_channel_assignments, effective_assignments
+from .channel_assignments import apply_channel_assignments
 from .db import (
     fields,
     jobs,
@@ -71,41 +75,29 @@ class RegionCohortRequest(RegionModel):
 
 
 def image_identity(info):
-    """Confirmation evidence, the pixel size and the record read from the file may evolve; pixels may not."""
+    """Confirmation evidence, the pixel size and the record read from the file may evolve; pixels may not. What a channel without a stain is
+    called says nothing of its pixels, and results of an earlier version call it by its ID."""
     return {**image_content(info), "channels": [{key: value for key, value in channel.items()
-                                  if key not in ("identity_source", "identity_confirmed")}
+                                  if key not in ("identity_source", "identity_confirmed") and not (key == "label" and channel.get("stain") is None)}
                                  for channel in info["channels"]]}
 
 
-class Meanings:
-    """What the channels are in the images of a set. They are compared by what they show, not by what each was stained with: DAPI in one
-    image and Hoechst in another show the nuclei. A channel without a name, or one that only some images have, contradicts nothing."""
+class Definitions:
+    """What makes the regions of a set one definition. The nuclei are what each image shows them with: DAPI in one and Hoechst in another,
+    whatever ID that has there. Regions that another stain defines (nucleoli by NCL) need the same stain in every image. What the other
+    colours are is asked where they are read (one_colour.py): a result holds the images that have its stain."""
 
     def __init__(self):
-        self.modes = set()
-        self.channels = {}  # by ID: whether it shows the nuclei, as each image says, and what it is called
+        self.modes, self.stains = set(), []
 
     def fit(self, config, fid) -> bool:
         """Whether an image fits those before it. It counts from then on."""
         info, recipe = config["field_snapshot"][fid]["image_info"], config["recipe"]
-        assigned = effective_assignments(config.get("channel_assignments", {"version": 0, "assignments": []}), fid)["assignments"]
-        roles = {item["channel_id"]: item["role"] for item in assigned}
         self.modes.add(info.get("input_mode", "native"))
-        shown, fits = nuclear_channel(recipe), len(self.modes) == 1
-        for channel in info["channels"]:
-            name = channel["channel_id"]
-            role = "nuclear" if name == shown else roles.get(name)
-            if role == "unused":
-                continue
-            known, named = self.channels.setdefault(name, (set(), []))
-            if role is not None:
-                known.add(role == "nuclear")
-            told = {key: channel.get(key) for key in ("channel_id", "label", "stain")}
-            if told not in named:
-                named.append(told)
-                fits = fits and alike(named, nuclear=known == {True})
-            fits = fits and len(known) < 2
-        return fits
+        defining = recipe.get("defining_channel_id")
+        if defining is not None and defining != nuclear_channel(recipe):
+            self.stains += [channel for channel in info["channels"] if channel["channel_id"] == defining]
+        return len(self.modes) == 1 and alike(self.stains)
 
 
 def register_region_cohort_routes(api, store, owner, workspace, revision, queue):
@@ -152,8 +144,9 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         snapshot, pins, source_records, backgrounds = {}, {}, {}, {}
         exclusions: list[dict] = []
         recipes: dict[str, dict] = {}
+        nuclei: dict[str, str | None] = {}  # the channel that shows them
         recipe = policy = None
-        meanings = Meanings()
+        definitions = Definitions()
         with store.read() as conn:
             known = rows_by_id(conn, revisions, [source.revision_id for source in body.sources])
         for source in sorted(body.sources, key=lambda item: item.field_id):
@@ -170,8 +163,10 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             # A source can be such a set itself: then its recipe names the way of most of its fields, and this one's stands beside it.
             way = (config.get("nuclear_scales") or {}).get(fid)
             recipes[fid] = nuclear_recipe_of_way(config["recipe"], way) if way else config["recipe"]
+            shown = own_channel(config, fid, nuclear_channel(config["recipe"]))
+            nuclei[fid], recipes[fid] = shown, recipe_of_field(recipes[fid], shown)
             recipe, policy = recipes[fid], config.get("measurement")
-            if not meanings.fit(config, fid):
+            if not definitions.fit(config, fid):
                 raise HTTPException(409, "cohort_channel_identity_mismatch")
             try:
                 report_file = result_file(store, saved, "measurements.json")
@@ -217,6 +212,14 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         if len(counts) > 1:
             common = max(counts, key=lambda way: (counts[way], way))
             recipe = next(recipes[fid] for fid in ways if ways[fid] == common)
+        # Its recipe names the channel that shows the nuclei in most of the images, and the set those of the others.
+        shown_by = Counter(nuclei[fid] for fid in sorted(nuclei))
+        most = max(shown_by, key=lambda channel: (shown_by[channel], channel or "")) if shown_by else None
+        if recipe and most is not None:
+            recipe = recipe_of_field(recipe, most)
+            roles = {value.get("nuclear_role_source") for value in recipes.values()}
+            if len(roles) > 1:
+                recipe = {**recipe, "nuclear_role_source": "user_selected_role"}
         if recipe and recipe.get("nucleus_diameter_px") is not None:
             recipe = {**recipe, "nucleus_diameter_px": None}  # Given for a field; its provenance keeps it.
         request = RegionAnalysisRequest.model_validate({"field_ids": sorted(ids), "recipe": recipe, "measurement": policy,
@@ -226,6 +229,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                   "cohort_version": "1.0.0" if policy == {"version": "1.1.0", "mode": "raw_intensity"} else "1.1.0"}
         if len(counts) > 1:
             config["nuclear_scales"] = ways
+        if len(shown_by) > 1:
+            config["nuclear_channels"] = {fid: channel for fid, channel in nuclei.items() if channel != most}
         if adoption:
             config["workspace_selection"] = adoption
         if body.compartment_missing is not None:

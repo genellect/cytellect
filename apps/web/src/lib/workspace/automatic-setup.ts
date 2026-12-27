@@ -11,6 +11,7 @@
 import {applySuggestions, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
 import type {ChannelAssignment} from "./api-adapter";
 import {emptyDesign, type ExperimentDesign} from "./experiment-design";
+import {isAntibody, isNuclei, wordKind} from "./channel-words";
 import {stainOf} from "./grouping";
 import type {ReviewField} from "./review-preview";
 
@@ -22,6 +23,11 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
   nuclearChannelId?: string; excluded?: boolean; reference?: boolean;
   /** How it was taken: images with another value may hold their colours in another order. `frame`: more of it, where the file says little. */
   taken?: string; frame?: string;
+  /** What the name of its file says of its colours (`patternOf`). A picture of nuclei and one of an antibody hold one unnamed colour each,
+   * and as pictures of red, green and blue the same three: no answer for the one is true of the other. */
+  pattern?: string;
+  /** Of an image of one colour: the words of its name. */
+  words?: string[];
   /** The channel that shows the nuclei by its pixels, where no name says it (nuclear_colour.py). */
   nuclei?: string;
   /** A colour picture on a bright ground (a photograph, DAB, H&E): none of its colours shows nuclei as light. */
@@ -57,20 +63,47 @@ export interface GroupingItem {
 }
 
 /** How an image was taken, as far as its file says it: its form (the kind of file and the colours in it) and its pixels. */
-export function takenAs({read, pixelSizeUm, width, height}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height">): Pick<SetupField, "taken" | "frame" | "nuclei" | "bright"> {
+export function takenAs({read, pixelSizeUm, width, height, channels, paths}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height"> & Partial<Pick<ReviewField, "channels" | "paths">>): Pick<SetupField, "taken" | "frame" | "nuclei" | "bright" | "pattern"> {
   const pixels = pixelSizeUm ? [pixelSizeUm.x, pixelSizeUm.y].map(size => Number(size.toPrecision(3))) : null;
-  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(read?.how.bright_ground ? {bright: true} : {})};
+  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(read?.how.bright_ground ? {bright: true} : {}),
+    ...(paths?.length ? {pattern: patternOf(paths), ...(channels?.length === 1 ? {words: wordsIn(paths[0])} : {})} : {})};
+}
+
+const wordsIn = (path: string) => path.split(/[\\/]/).at(-1)!.replace(/(?:\.[a-z][a-z\d]{1,4}){1,2}$/i, "").normalize("NFKC")
+  .replace(/(\d)(?=\p{L}{2})|(\p{Ll})(?=\p{Lu}{2})/gu, "$& ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const saysColour = (word: string) => /^(?:c|ch|w|channel)0*\d+$/i.test(word) || !!wordKind(word) || !!stainOf(word) || isNuclei(word) || isAntibody(word);
+/** The words of the names of an image's files that say its colour (c1, DAPI, 核); "" when none does. */
+export const patternOf = (paths: readonly string[]): string => [...new Set(paths.map(path => wordsIn(path).filter(saysColour).map(word => word.replace(/(?<=\D)0+(?=\d)/, "")).join(" ").toLowerCase()))].sort().join(" | ");
+/** An image of a field has this many colours in files of their own at most, as far as names that nobody knows can tell. */
+const COLOURS = 4;
+/** What the names of these images say of their colours. Where one says nothing, and the images come in sets whose names differ in one
+ * word alone (1_Ki67, 1_X, 2_Ki67, 2_X), that word may be the colour: it is what parts them, too. */
+function patterns(fields: readonly SetupField[]): Map<string, string> {
+  const own = new Map(fields.map(field => [field.id, field.pattern ?? ""])), sets = new Map<string, Map<string, string[]>>();
+  for (const {id, pattern, words} of fields) if (!pattern) words?.forEach((word, at) => {
+    if (/^\d+$/.test(word)) return;
+    const rest = JSON.stringify([at, words.with(at, "")]), set = sets.get(rest) ?? new Map<string, string[]>(), key = word.toLowerCase();
+    set.set(key, [...set.get(key) ?? [], id]);sets.set(rest, set);
+  });
+  const alike = new Map<string, Array<Map<string, string[]>>>();
+  for (const set of sets.values()) if (set.size > 1 && set.size <= COLOURS) {const names = [...set.keys()].sort().join("\u0000");alike.set(names, [...alike.get(names) ?? [], set]);}
+  for (const same of alike.values()) if (same.length > 1) for (const set of same) for (const [word, ids] of set) for (const id of ids) own.set(id, word);
+  return own;
 }
 
 const channelLabel = (channel: SetupChannel) => channel.stain || channel.label || channel.id;
 const configuration = (field: SetupField) => field.channels.map(channel => channel.id).sort().join("\u0000");
-/** A recorded stain name known as a nuclear stain; spaces, hyphens and underscores in the name are ignored. */
+/** Whether a name says that a channel shows the nuclei: a stain known for it (spaces, hyphens and underscores are ignored), or a file
+ * that is called so (nuclei, 核). */
 export function nuclearStain(channel: SetupChannel): boolean {
+  if (!channel.stain && calledSo(channel)) return isNuclei(channel.label);
   if (!channel.stain || channel.stainSource === "unresolved") return false;
   return stainOf(channel.stain.replace(/[\s_-]/g, ""))?.role === "nuclear";
 }
 
-const nameOf = (channel: SetupChannel | undefined) => channel && channel.stainSource !== "unresolved" ? channel.stain || null : null;
+/** Whether a channel without a stain has a name in its file (EdU, 抗体) and no number alone (c1, CH2). */
+const calledSo = ({id, label, stainSource}: SetupChannel) => (stainSource === "filename" || label !== id && stainSource !== "unresolved") && !/^(?:c|chs?|cam|channel|track)?[\s_-]*\d+$/i.test(label) && !/^(?:red|green|blue|gr[ae]y|透過光)$/i.test(label);
+const nameOf = (channel: SetupChannel | undefined) => channel && channel.stainSource !== "unresolved" ? channel.stain || (calledSo(channel) ? channel.label : null) : null;
 const folded = (name: string) => name.normalize("NFKC").replace(/[\s_-]/g, "").toLowerCase();
 const settled = (field: SetupField) => field.channels.some(channel => channel.role) || !!field.nuclearChannelId;
 const nuclearOf = (field: SetupField | undefined) => field?.nuclearChannelId ?? field?.channels.find(channel => channel.role === "nuclear")?.id;
@@ -90,20 +123,18 @@ function mostly<T>(all: readonly T[]): T | undefined {
 /** The images that have no stain roles yet, each kind with the channel that shows its nuclei. It is decided for each image: the names in its
  * own file come first; what was chosen for images before it, with the same channels, is taken only for a colour that has no name, and only
  * where more than its number says that it is the same: its wavelength, or an image that was taken in the same way. Where neither
- * says it, the pixels may; where the names and those before say different things, or the pixels do not tell, the researcher is asked. A stain is written as in the images before, or they could not be compared. */
+ * says it, the pixels may; where the names and those before say different things, or the pixels do not tell, the researcher is asked.
+ * Every image keeps the names of its own file: DAPI, dapi and Hoechst are compared by what they show. */
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   const usable = fields.filter(field => !field.excluded && !field.reference && !field.bright && field.channels.length);
-  const ready = new Map<string, SetupField[]>(), written = new Map<string, SetupChannel[]>(), kinds = new Map<string, {item: NuclearItem; ids: string[]; seen: string[]}>(), known = new Map<string, NuclearItem | null>();
+  const ready = new Map<string, SetupField[]>(), kinds = new Map<string, {item: NuclearItem; ids: string[]; seen: string[]}>(), known = new Map<string, NuclearItem | null>();
+  const said = patterns(usable), patternOfField = (field: SetupField) => said.get(field.id) ?? "";
   for (const field of usable) if (settled(field)) {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
-  for (const field of [...usable.filter(settled), ...usable.filter(field => !settled(field))]) for (const channel of field.channels) {
-    const all = written.get(channel.id) ?? [];
-    if (nameOf(channel) && !all.some(other => sameStain(channel, other))) written.set(channel.id, [...all, channel]);
-  }
   for (const field of usable) if (!settled(field)) {
-    const like = JSON.stringify([field.taken, field.frame, field.channels.map(channel => [channel.id, nameOf(channel), channel.matched]).sort()]);
-    if (!known.has(like)) known.set(like, nuclearItem(field, ready.get(configuration(field)) ?? [], written));
+    const like = JSON.stringify([field.taken, field.frame, patternOfField(field), field.channels.map(channel => [channel.id, nameOf(channel), channel.matched]).sort()]);
+    if (!known.has(like)) known.set(like, nuclearItem(field, (ready.get(configuration(field)) ?? []).filter(before => nameOf(field.channels[0]) || patternOfField(before) === patternOfField(field))));
     const item = known.get(like);if (!item) continue;
-    const kind = JSON.stringify([field.taken, item.channels, item.proposed, item.basis]), found = kinds.get(kind);
+    const kind = JSON.stringify([field.taken, field.channels.some(nameOf) ? "" : patternOfField(field), item.channels, item.proposed, item.basis]), found = kinds.get(kind);
     const seen = field.nuclei && !item.proposed ? [field.nuclei] : [];
     if (found) {found.ids.push(field.id);found.seen.push(...seen);} else kinds.set(kind, {item: {...item, fieldId: field.id}, ids: [field.id], seen});
   }
@@ -111,8 +142,8 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   return [...kinds.values()].map(({item, ids, seen}) => {const proposed = item.proposed || mostly(seen) || "";return {...item, fieldIds: ids, fields: ids.length, proposed, basis: item.proposed ? item.basis : proposed && "画像"};});
 }
 /** `ready`: the images before it with the same channels. Null: there is nothing to save or to ask. */
-function nuclearItem(field: SetupField, ready: readonly SetupField[], written: ReadonlyMap<string, readonly SetupChannel[]>): NuclearItem | null {
-  const known = field.channels.filter(nuclearStain), name = (channel: SetupChannel) => nameOf(written.get(channel.id)?.find(other => sameStain(channel, other))) ?? nameOf(channel);
+function nuclearItem(field: SetupField, ready: readonly SetupField[]): NuclearItem | null {
+  const known = field.channels.filter(nuclearStain);
   const alike = ready.filter(before => before.taken === field.taken && before.frame === field.frame), theirs = (id: string, from = ready) => {
     const before = from.flatMap(({channels}) => channels.find(channel => channel.id === id) ?? []);
     return {role: mostly(before.map(({role}) => role)), stain: mostly(before.map(nameOf))};
@@ -125,7 +156,7 @@ function nuclearItem(field: SetupField, ready: readonly SetupField[], written: R
   const own = field.channels.find(channel => channel.id === chosen), taken = own && (nameOf(own) ? same(own) || known.includes(own) : lentTo(own)?.role === "nuclear" || alike.some(before => before.nuclearChannelId === own.id)) ? own : undefined;
   const proposed = known.length === 1 ? (!taken || taken === known[0] ? known[0] : undefined) : taken && (!known.length || known.includes(taken)) ? taken : undefined;
   const channels = field.channels.map(channel => {
-    const other = lentTo(channel), lent = other && !(other.role === "nuclear" && channel !== proposed) ? other.stain ?? null : null, stain = name(channel) ?? lent;
+    const other = lentTo(channel), lent = other && !(other.role === "nuclear" && channel !== proposed) ? other.stain ?? null : null, stain = channel.stainSource === "unresolved" ? lent : channel.stain ?? lent;
     return {id: channel.id, label: stain || channelLabel(channel), stain, unused: nameOf(channel) ? same(channel) && theirs(channel.id).role === "unused" : other?.role === "unused"};
   });
   return {fieldId: field.id, fieldIds: [], fields: 0, channels, proposed: proposed?.id ?? "", basis: !proposed ? "" : known.includes(proposed) ? SOURCES[proposed.stainSource ?? ""] ?? "記録された染色名" : "前の画像"};

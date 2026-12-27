@@ -371,6 +371,8 @@ export const messages:Record<string,string> = {
  region_analysis_required:"この操作には領域・輝度解析の解析版が必要です。",
  descriptive_source_mismatch:"選択した測定値が解析版の種類と一致しません。採用中の版で測定値を選び直してください。",
  descriptive_unresolved_field_failures:"失敗した視野を再処理するか、理由付きで除外してから図を作成してください。",
+ cohort_recipe_mismatch:"輪郭を検出した設定が、視野によって違います。全視野を測定し直すと比べられます。",
+ cohort_channel_identity_mismatch:"輪郭を決める染色（核小体の染色など）が、視野によって違います。染色対応で確かめてください。",
  descriptive_channel_identity_mismatch:"視野間でチャンネルの意味が一致しません。登録時の標識名と染色を確認してください。",
  descriptive_calibration_mismatch:"画像の校正情報と測定結果が一致しません。原画像から再測定してください。",
  field_summary_nuclear_source_required:"核数には核の領域が必要です。領域を「核」にして計算してください。",

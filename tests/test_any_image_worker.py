@@ -1,6 +1,7 @@
 """The worker on images of any type, number of colours, size and label numbers. Numbers made to check arithmetic."""
 import copy
 import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -113,8 +114,22 @@ def test_a_threshold_is_given_in_values_of_the_image(tmp_path, monkeypatch):
     np.testing.assert_array_equal(labels > 0, plane > 1.0)
 
 
+def as_windows_deletes(monkeypatch):
+    """Windows deletes no file that is open; here a file that is mapped into the memory of this process is refused, too."""
+    if sys.platform == "linux":
+        unlink = Path.unlink
+
+        def refusing(path, missing_ok=False):
+            if str(path.resolve()) in Path("/proc/self/maps").read_text():
+                raise PermissionError(path)
+            unlink(path, missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", refusing)
+
+
 def test_a_field_of_many_bands_gives_the_files_of_the_field_in_one_piece(tmp_path, monkeypatch):
     """With small bands every plane of the run lies on disk; what is saved does not change by a byte."""
+    as_windows_deletes(monkeypatch)
     saved = []
     for rid, pixels, rows in (("whole", None, 200_000), ("rows", None, 1), ("bands", 24, 200_000)):
         store, settings, config = nuclear_fields(tmp_path / rid)

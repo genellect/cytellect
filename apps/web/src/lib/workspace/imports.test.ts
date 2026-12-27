@@ -36,6 +36,12 @@ describe("images on their way", () => {
     // In pieces, each file from its beginning, and nothing twice.
     expect(asked("PUT").sort()).toEqual(["PUT /imports/i1/files/0?offset=0", "PUT /imports/i1/files/0?offset=4", "PUT /imports/i1/files/1?offset=0", "PUT /imports/i1/files/1?offset=4", "PUT /imports/i1/files/2?offset=0"]);
   });
+  it("travel in the order of their sizes: many small ones are there before a large one ends", async () => {
+    const {world, imports, asked, choose} = await opened();
+    void imports.add(choose(...Array.from({length: 9}, (_, at): [string, string] => [`${at}.tif`, `image ${at}${"x".repeat(at === 0 ? 40 : 0)}`])));await world.rest();
+    const first = asked("PUT").filter(line => line.endsWith("offset=0"));
+    expect(first).toHaveLength(9);expect(first.at(-1)).toContain("/files/0?");
+  });
   it("go with what their names say, and with what the names leave open", async () => {
     const world = createWorld(), window = world.window(), sent: string[] = [], plan = {fields: [{name: "WT", files: [{path: "WT_c1.tif", colour: "c1"}, {path: "WT_c2.tif", colour: "c2"}], sure: false}]};
     const imports = createImports({workspace: async () => "w", onFields: () => {}, plan: () => plan,
@@ -44,6 +50,19 @@ describe("images on their way", () => {
     void imports.open("w");await imports.add(["WT_c1.tif", "WT_c2.tif"].map(name => new File([`image ${name}`], name)));
     expect(JSON.parse(sent[0]).plan).toEqual(plan);
     expect(imports.getSnapshot().items).toMatchObject([{stage: "done", view: {fields: [{name: "WT"}]}}]);window.imports.dispose();
+  });
+  it.each(["the screen", "the import"])("belong to the workspace that is just being opened, also when %s knows it first", async first => {
+    const {world, choose, window: earlier} = await opened();
+    void earlier.imports.add(choose(["broken.tif", "broken"]));await world.rest();world.close(earlier);
+    let told!: (id: string) => void;
+    const known = new Promise<string>(done => {told = done;}), {imports, state} = world.window(() => known), apart: unknown[] = [];
+    imports.subscribe(() => apart.push(state().apart));
+    void imports.open(null);void imports.add(choose(["a.tif", "image 1"]));await world.settle();
+    if (first === "the screen") {void imports.open("w");await world.settle();told("w");} else {told("w");await world.settle();void imports.open("w");}
+    await world.rest();
+    expect(apart.filter(Boolean)).toEqual([]);
+    // What was said of the earlier files is there too.
+    expect(state().items.map(({view}) => [view!.fields.length, view!.without_picture.length])).toEqual([[0, 1], [1, 0]]);
   });
   it("are named when there is nothing to send at all", async () => {
     const {world, window, imports, item, asked, choose} = await opened(), named = vi.fn();

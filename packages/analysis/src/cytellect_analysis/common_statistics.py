@@ -4,11 +4,11 @@ from types import SimpleNamespace
 import pandas as pd
 
 from .channel_selection import SAFE_ERROR_CODES as CHANNEL_GATE_ERRORS
-from .colour_identity import of_all
 from .common_statistics_contracts import (
     RegionAssociationRequest,
     RegionAssociationResult,
     RegionComparisonRequestV2,
+    RegionComparisonRequestV3,
     RegionComparisonResultV2,
 )
 from .common_unit_inference import (
@@ -26,6 +26,7 @@ from .field_summary_source import exploratory_positivity, prepare_field_summary_
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
 from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings
 from .nuclear_features import reads_no_stain
+from .one_colour import channels_read, colour_read, ids_of, of_fields, other_stains, without
 from .region_comparison import SAFE_ERROR_CODES as COMPARISON_ERRORS
 from .region_comparison import _acquisition, _design_ledger, _source, merge_acquisition, source_fingerprint
 from .saturation import by_condition, warnings_of
@@ -53,13 +54,14 @@ SAFE_ERROR_CODES = COMPARISON_ERRORS | COMPARTMENT_ERRORS | GFP_GATE_ERRORS | CH
 })
 
 
-def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
+def _observed(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
+    """The observations of a selection, its sources and the record of its gate, before anything is left out or summarised."""
     compartment = request.selection.source == "compartment-summary"
     per_field = request.selection.source == "field-summary"
     gate_record = None
     if compartment:
         snapshot, observations, sources, unit, failed = compartment_comparison_source(
-            report, config, request.selection, summaries, shapes)
+            report, config, request.selection, summaries, shapes, without_pixel_size=request.version == "3.0.0")
     elif per_field:
         area = RegionSelection(source="region", region_set_id=request.selection.region_set_id, channel_id=None,
                                metric="area_px")
@@ -71,6 +73,12 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
     if not per_field and gate_of(request.selection) is not None:
         observations, gate_record = gate_source_observations(
             report, config.get("recipe"), snapshot, request.selection, observations, failed, summaries, nuclear)
+    return snapshot, observations, sources, unit, failed, gate_record
+
+
+def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
+    compartment, per_field = (request.selection.source == source for source in ("compartment-summary", "field-summary"))
+    snapshot, observations, sources, unit, failed, gate_record = _observed(report, config, request, summaries, nuclear, shapes, features)
     ledger, unit_ledger, pairs, selected, observation_ledger, missing, counts = _design_ledger(
         snapshot, observations, report, request,
         control_fields=None if gate_record is None else gate_record["control_field_ids"],
@@ -87,14 +95,13 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         acquisition = merge_acquisition(acquisition, {"settings": None, "test_withheld": ["acquisition_value_types_differ"]})
         warnings = [*acquisition["test_withheld"], *(code for code in warnings if code not in acquisition["test_withheld"])]
     saturation = ([] if reads_no_stain(request.selection.metric) or per_field
-                  else by_condition(selected, report["field_tables"], request.selection.channel_id))
+                  else by_condition(selected, report["field_tables"], ids_of(report, request.selection.channel_id)))
     warnings.extend(warnings_of(saturation))
     fields, samples, units = aggregate_unit_observations(pd.DataFrame(selected), "value")
-    channel = (of_all(p["channel"] for source in sources for p in source["channel_provenance"] if p["channel"]["channel_id"] == request.selection.channel_id)
-               if getattr(request.selection, "channel_id", None) is not None else None)
+    channel = colour_read(sources, getattr(request.selection, "channel_id", None))
     if per_field and gate_record is not None:
         judged = getattr(request.selection.positivity, "channel_id", None) or getattr(request.selection.positivity, "gfp_channel_id", None)
-        channel = of_all(p["channel"] for source in sources for p in source["channel_provenance"] if p["channel"]["channel_id"] == judged)
+        channel = colour_read(sources, judged)
     if missing:
         warnings.append("missing_outcomes_excluded_not_assumed_missing_at_random")
     if failed:
@@ -132,13 +139,36 @@ def _counts(prepared, conditions, paired=False):
     return counts
 
 
+def _of_one_colour(calculate, report, config, selections, by_field, features):
+    """The result of the images whose colours are those that the selections read, and which the others are (one_colour.py). It stays a
+    result of the whole analysis."""
+    aside = other_stains(report, config.get("field_snapshot", {}), channels_read(*selections))
+    if not aside:
+        return calculate(report, config, *by_field, features)
+    held, own = without(aside, report, config)
+    fields = own["field_snapshot"]
+    result = calculate(held, own, *(of_fields(values, fields) for values in by_field),
+                       features and {key: of_fields(values, fields) for key, values in features.items()})
+    return {**result, "source_fingerprint": source_fingerprint(report, config), "other_stains": aside}
+
+
 def analyze_region_comparison(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
     """``summaries`` (field -> compartment-summary.json) is required only for a
     compartment-summary selection; region selections ignore it. ``shapes`` (field ->
     nucleus -> nucleolar shape) is required only for nucleolar eccentricity. ``nuclear`` is the
     bound adopted nuclear source for a GFP nucleus filter on a nucleoplasm revision
     (a nuclear revision is its own source)."""
-    request = RegionComparisonRequestV2.model_validate(request)
+    third = (request.get("version") if isinstance(request, dict) else request.version) == "3.0.0"
+    request = (RegionComparisonRequestV3 if third else RegionComparisonRequestV2).model_validate(request)
+    return _of_one_colour(lambda held, own, summaries, shapes, features: _compared(held, own, request, summaries, nuclear, shapes, features),
+                          report, config, [request.selection], [summaries, shapes], features)
+
+
+def _compared(report, config, request, summaries, nuclear, shapes, features):
+    if request.version == "3.0.0":
+        from .experiment_comparison_result import analyze_experiment_comparison
+
+        return analyze_experiment_comparison(report, config, request, _observed(report, config, request, summaries, nuclear, shapes, features))
     if request.test != "none" and exploratory_positivity(request.selection):
         # A threshold not fixed by a negative control can be moved after seeing the values:
         # the positive count and fraction are described (test "none"), never tested.
@@ -199,6 +229,11 @@ def analyze_region_comparison(report, config, request, summaries=None, nuclear=N
 
 def analyze_region_association(report, config, request, *, nuclear=None, features=None):
     request = RegionAssociationRequest.model_validate(request)
+    return _of_one_colour(lambda held, own, features: _associated(held, own, request, nuclear, features),
+                          report, config, [request.x_selection, request.y_selection], [], features)
+
+
+def _associated(report, config, request, nuclear, features):
     if confirmed_policy(config) is not None:
         # Its result has no place for the missing-nucleoli ledger; the policy is for comparisons and descriptions.
         raise ValueError("compartment_missing_association_unsupported")

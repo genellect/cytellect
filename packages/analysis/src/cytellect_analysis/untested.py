@@ -16,7 +16,9 @@ RECORDS = {"acquisition_settings_differ": "the image files record different acqu
             "acquisition_dates_disjoint": "the compared groups were imaged on different days",
             "acquisition_pair_dates_differ": "the groups of a run were imaged on different days",
             "acquisition_pixel_sizes_differ": "the pixel size differs between images",
-            "acquisition_value_types_differ": "the images hold different types of numbers, whose scales can differ"}
+            "acquisition_value_types_differ": "the images hold different types of numbers, whose scales can differ",
+            "acquisition_nuclear_stains_differ": "the nuclei of the images were stained with different dyes, whose brightness cannot be compared",
+            "acquisition_storage_differs": "the images hold different types of numbers, whose scales can differ"}
 
 
 def untested_table_reason(result: dict[str, Any]) -> str:

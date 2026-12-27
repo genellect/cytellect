@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "63e2900b8afb93e49001add08e3234b30f431dc6177082f46ae7cf0aa3819372",
+    "sha256": "40c1640eaefdb518948e168977fa2fe7e05b861c45c4b3d432b7befbe264247a",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "2acaee34e7f2fca794513a283e02f6175d4d7a2c1597878129d7e9209de44ac4",
+    "sha256": "21d4c85700431f11d0f7566e8ededf544e86067809efab4ed85f2740eefbd01d",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1882,7 +1882,7 @@
     "license": "CC0-1.0"
   },
   "fixtures/public/nuclear-size/detections.npz": {
-    "sha256": "8906f9ef43f30aed507dd814fb494405e96585ec41be1f2b6d306bd83facfa8c",
+    "sha256": "6561fd92749de74883f03127d9c21f98c0fd1050a6af0b113c987d9e22f415a2",
     "source": "Outlines that Fiji/StarDist found in the adjacent crops, and those that S-BSST265 publishes; adjacent manifest.json (test_crops)",
     "license": "CC-BY-4.0"
   },
@@ -1925,5 +1925,10 @@
     "sha256": "273ac2346a0e665af7dd1b701b9d5b261022ff4cca29301f3e71de82d3afd5c7",
     "source": "https://idr.openmicroscopy.org/search/?query=Name:idr0010 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
     "license": "CC-BY-4.0"
+  },
+  "fixtures/public/nuclear-size/muscle-band.tif": {
+    "sha256": "fe6186ea510861582bd43862cc9af07b76d4a56ef52679306d8e917989630f74",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3664 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
   }
 }

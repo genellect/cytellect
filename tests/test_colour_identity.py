@@ -1,7 +1,16 @@
 """The same stain has one id in every field of a workspace, whatever the order of the colours in the files; two stains never
 share one; and where only the order can say it, the field says that it was so."""
 import pytest
-from cytellect_analysis.colour_identity import Colour, KnownColours, alike, of_all, related, stain_of
+from cytellect_analysis.colour_identity import (
+    Colour,
+    KnownColours,
+    alike,
+    name_in,
+    of_all,
+    related,
+    same_name,
+    stain_of,
+)
 
 
 def named(*names):
@@ -246,3 +255,21 @@ def test_whether_the_colours_of_several_images_can_be_one():
     said = [{"channel_id": "c", "label": "c", "stain": None}, {"channel_id": "c", "label": "DAPI", "stain": "DAPI"}, {"channel_id": "c", "label": "dapi", "stain": "dapi"}]
     assert of_all(said)["stain"] in ("DAPI", "dapi")
     assert of_all([*said, {"channel_id": "c", "label": "Hoechst", "stain": "Hoechst"}])["stain"] == "dapi or Hoechst"
+
+
+@pytest.mark.parametrize("one,other,same", [
+    ("NPM1", "npm1", True), ("Ki67", "Ki-67", True), ("EGFP", "GFP", True), ("488", "Alexa 488", True), ("Green", "GFP", True), ("DAPI", "Hoechst 33342", True),
+    ("488", "568", False), ("Red", "GFP", False), ("EdU", "NPM1", False), ("C3", "NPM1", False), ("CD8", "CD4", False), ("p53", "p21", False), ("Red", "NPM1", False),
+    ("\u03b1-tubulin", "\u03b2-tubulin", False), ("+", "-", False), ("\u6297\u4f531", "\u6297\u4f532", False), ("Live", "Dead", False), ("NPM1", "Alexa 488 NPM1", False)])
+def test_two_names_are_one_stain_only_where_they_say_the_same(one, other, same):
+    assert same_name(one, other) == same_name(other, one) == same
+    assert alike([{"channel_id": "c2", "label": name, "stain": name} for name in (one, other)]) == same
+
+
+def test_a_name_is_what_somebody_wrote_and_no_number():
+    def of(label, stain=None, source="ome_metadata", name="c2"):
+        return name_in({"channel_id": name, "label": label, "stain": stain, "identity_source": source})
+    assert [of(label) for label in ("c2", "CH2", "C3", "ch1sk1fk1fl1", "Cam1")] == [None] * 5 and of("CH1", "CH1") is None
+    assert (of("EdU"), of("488"), of("Green"), of("c2", "C3")) == ("EdU", "488", "Green", "C3")
+    # An ID that was made of the name in the file says it, too; one that stands for nothing does not.
+    assert of("edu", source="filename", name="edu") == "edu" and of("edu", source="unresolved", name="edu") is None

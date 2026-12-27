@@ -1,4 +1,4 @@
-import type {ReviewField} from "@/lib/workspace/review-preview";
+import {throughTheSample, type ReviewField} from "@/lib/workspace/review-preview";
 
 const NUCLEAR = "#3f86ff";
 /** One colour per other stain, in channel order. */
@@ -12,12 +12,14 @@ const shownNuclear = (field: Pick<ReviewField, "channels" | "nuclearChannelId">)
  * The colour merge (重ねて表示) of a field's grayscale previews, display only: the nuclear stain of the adopted
  * nuclei (else the channel assigned to nuclear detection) is blue, and every other stain keeps the colour of its
  * channel position, so assigning the nuclear stain does not recolour the others.
+ * Light through the sample (bright field, DIC) is bright nearly everywhere and would cover the stains: it is left out beside
+ * them, and grey where it is alone.
  * A channel assigned 「使用しない」 and a preview not yet loaded are left out; measurements never use these colours.
  */
-export function compositeLayers(field: Pick<ReviewField, "channels" | "previews" | "nuclearChannelId">, only?: readonly string[] | null): Array<{channel: string; src: string; color: string}> {
-  const nuclear = shownNuclear(field);
-  const all = field.channels.map((channel, index) => ({channel, index})).filter(({channel}) => channel.role !== "unused" && field.previews[channel.id])
-    .map(({channel, index}) => ({channel: channel.id, src: field.previews[channel.id], color: channel.id === nuclear ? NUCLEAR : STAINS[index % STAINS.length]}));
+export function compositeLayers(field: Pick<ReviewField, "channels" | "previews" | "nuclearChannelId" | "read">, only?: readonly string[] | null): Array<{channel: string; src: string; color: string}> {
+  const nuclear = shownNuclear(field), light = throughTheSample(field), stains = field.channels.some(({id}) => !light.has(id));
+  const all = field.channels.map((channel, index) => ({channel, index})).filter(({channel}) => channel.role !== "unused" && field.previews[channel.id] && !(stains && light.has(channel.id)))
+    .map(({channel, index}) => ({channel: channel.id, src: field.previews[channel.id], color: channel.id === nuclear ? NUCLEAR : light.has(channel.id) ? "#ffffff" : STAINS[index % STAINS.length]}));
   // The stains chosen to merge (重ねる染色, #317 D5), each in its own colour; every stain when none of them is present.
   const chosen = only ? all.filter(layer => only.includes(layer.channel)) : all;
   return chosen.length ? chosen : all;
@@ -31,12 +33,12 @@ export function compositeLayers(field: Pick<ReviewField, "channels" | "previews"
  * stain only. Without a requested measure: the nuclear stain and the first other stain in use (null with fewer than two).
  * Roles and measurements are not changed.
  */
-export function overlayChannels(field: Pick<ReviewField, "channels" | "nuclearChannelId">, request: {metric: string; region_set_id: string; channel_id: string | null} | null | undefined, nucleolarMarker?: string | null): string[] | null {
+export function overlayChannels(field: Pick<ReviewField, "channels" | "nuclearChannelId" | "read">, request: {metric: string; region_set_id: string; channel_id: string | null} | null | undefined, nucleolarMarker?: string | null): string[] | null {
   const nuclear = shownNuclear(field);
   // Without a requested measure (#326 U07): the nuclear stain and one other stain, the first in channel order that is not
   // set aside, not every stain (three or more stains brightened the background); 重ねる染色 adds the others.
   if (!request) {
-    const other = field.channels.find(channel => channel.id !== nuclear && channel.role !== "unused")?.id;
+    const light = throughTheSample(field), other = field.channels.find(channel => channel.id !== nuclear && channel.role !== "unused" && !light.has(channel.id))?.id;
     const ids = [nuclear, other].filter((id): id is string => !!id);
     return ids.length > 1 ? ids : null;
   }

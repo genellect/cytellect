@@ -5,14 +5,15 @@ import type {Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {automaticBackground, createApiAdapter, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
+import {recorded, automaticBackground, createApiAdapter, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
 import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
-import {PREVIEW_FAILED, RESULTS_FAILED, hasPreview, heldImages, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
+import {patternOf} from "./automatic-setup";
+import {PREVIEW_FAILED, RESULTS_FAILED, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
@@ -238,11 +239,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   const intentOf=(id:string)=>answers.get(id)?.draft.intent??null;
   /** The images that a field's stains are saved for with it: those with the same channels whose stains are the same now, or, where
-   * nothing is saved yet, are called the same by their own files. */
+   * nothing is saved yet, are called the same by their own files. (Colours without a stain are what the name of the file says.) */
   function stainedAlike(fieldId:string):string[]{
     const selected=registered.get(fieldId);if(!selected)throw new Error("登録した画像が見つかりません。");
     const kind=(field:ImportedField)=>{const saved=effectiveChannelAssignments(state.assignments,field.id),own=field.image_info.channels;
-      return fingerprint({mode:field.image_info.input_mode??"native",channels:own.map(channel=>channel.channel_id).sort(),stains:(saved.length?saved.map(value=>[value.channel_id,value.stain,value.role]):own.map(channel=>[channel.channel_id,channel.stain??null])).map(value=>value.join("\u0000")).sort()});};
+      const paths=own.some(channel=>channel.stain)?undefined:field.image_info.reading?.sources.map(source=>source.path);
+      return fingerprint({mode:field.image_info.input_mode??"native",...(paths?{pattern:patternOf(paths)}:{}),channels:own.map(channel=>channel.channel_id).sort(),stains:(saved.length?saved.map(value=>[value.channel_id,value.stain,value.role]):own.map(channel=>[channel.channel_id,channel.stain??null])).map(value=>value.join("\u0000")).sort()});};
     const alike=kind(selected);return [...registered.values()].filter(field=>kind(field)===alike).map(field=>field.id);
   }
   /** Saves the stains of these images and of no other. Only what depended on stains that are others now is given up: the settings of
@@ -623,8 +625,6 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let lost:ReadonlySet<string>=new Set();
   // How often the pixel size was changed: what was asked for before holds areas of the earlier size.
   let sizes=0;
-  /** The image a card shows: the nuclear stain, else the first channel. */
-  const cardChannel=(field:ReviewField)=>field.nuclearChannelId||field.channels[0]?.id;
   /** The results a field holds without their regions, adopted and candidates. */
   const partialOf=(id:string)=>[...Object.values(currentTargets.get(id)??{}),...Object.values(candidateStore.get(id)??{})].filter(value=>!!value&&isPartial(value.result)) as TargetResult[];
   /** Changes a field's results wherever the workspace holds them. */
@@ -641,7 +641,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const left=new Set(seen.slice(0,Math.max(0,seen.length-FIELDS_KEPT)).filter(id=>!displayed.has(id)&&!cards.has(id)));if(!left.size)return;
     seen=seen.filter(id=>!left.has(id));for(const id of left)changeResults(id,withoutRegions);
     const urls=[...left].flatMap(id=>{const field=fieldOf(id);return field?heldImages(field):[];});
-    changeFields(left,field=>({...field,previews:{},previewDisplay:{},listImages:undefined,results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
+    changeFields(left,field=>({...field,previews:{},previewDisplay:{},listImages:undefined,blank:undefined,results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
     for(const url of urls)URL.revokeObjectURL(url);
   }
   /** Reads the images of a field on screen and the regions of its results. */
@@ -676,17 +676,17 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let cardsRead=0;
   /** Reads the small image of a card. */
   async function readCard(id:string,channel:string){
-    const key=`${id}\u0000card`;reading.add(key);let url="";
-    try{url=await readListImage(id,channel);}catch{unread.add(key);}
+    const key=`${id}\u0000card`;reading.add(key);let url="",blank=false;
+    try{({url,blank}=await readListImage(id,channel));}catch{unread.add(key);}
     reading.delete(key);const now=fieldOf(id);
     if(url&&(closed||!now||now.listImages?.[channel])){URL.revokeObjectURL(url);return;}
-    if(!closed&&now)changeFields(new Set([id]),value=>({...value,...(url?{listImages:{...value.listImages,[channel]:url}}:{}),
+    if(!closed&&now)changeFields(new Set([id]),value=>({...value,...(url?{listImages:{...value.listImages,[channel]:url}}:{}),...(blank?{blank:[...value.blank??[],channel]}:{}),
       error:withReason(value.error,PREVIEW_FAILED,!url||unread.has(`${id}\u0000screen`)&&!value.channels.every(item=>hasPreview(value,item.id)))}));
   }
   /** Reads the images of the cards in view, a few at a time; a card that left the view before its turn is passed over. */
   function readCards(){
     for(const id of cards){if(cardsRead>=CARDS_AT_ONCE)return;
-      const field=fieldOf(id),channel=field&&cardChannel(field);if(!field||!channel||listImage(field,channel)||reading.has(`${id}\u0000card`)||unread.has(`${id}\u0000card`))continue;
+      const field=fieldOf(id),channel=field&&listChannel(field);if(!field||!channel||(recorded()?listImage(field,channel):field.listImages?.[channel])||reading.has(`${id}\u0000card`)||unread.has(`${id}\u0000card`))continue;
       cardsRead++;void readCard(id,channel).finally(()=>{cardsRead--;readCards();});}
   }
   type RunStep=WorkspaceRun["steps"][number];
@@ -1127,8 +1127,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Declares the primary measure (#257 RP-04), or removes the declaration with null; the server records the time. */
     savePrimaryOutcome(primary:PrimaryOutcome|null){return exclusive("主要指標を保存中",async()=>{await checkCurrent();const spec:Record<string,unknown>={...currentSpecification(specification.spec?.target??state.activeTarget)};if(primary)spec.primary_outcome=primary;else delete spec.primary_outcome;specification=await writeSpecification(workspace(),{version:specification.version,spec:spec as typeof specification.spec});specificationDirty=false;publish({});});},
-    /** For an image and those that are stained alike, or for it alone; without one, for all. */
-    saveAssignments(assignments:ChannelAssignment[],fieldId?:string,alone=false){interruptDetection();return exclusive("染色設定を保存中",()=>storeAssignments(assignments,fieldId?alone?[fieldId]:stainedAlike(fieldId):undefined));},
+    /** For an image and those that are stained alike, or for it alone; for the images that are named; without any, for all. */
+    saveAssignments(assignments:ChannelAssignment[],of?:string|string[],alone=false){interruptDetection();return exclusive("染色設定を保存中",()=>storeAssignments(assignments,typeof of==="string"?alone?[of]:stainedAlike(of):of));},
     /** How many images have the stains of this one, itself among them. */
     stainedAlike(fieldId:string){return registered.has(fieldId)?stainedAlike(fieldId).length:1;},
     saveFieldLink(fieldId:string,kind:"analysis"|"reference",referenceFor:string|null=null){return exclusive("画像の対応を保存中",async()=>{await checkCurrent();const links=await adapter.getFieldLinks(workspace());await adapter.saveFieldLink(workspace(),fieldId,{version:links.version,selection_version:adapter.selection()?.version??0,kind,reference_for_field_id:referenceFor});await refresh(workspace());});},
