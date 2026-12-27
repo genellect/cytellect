@@ -221,7 +221,8 @@ def test_heights_whose_numbers_lie_far_apart_are_the_ones_that_there_are(root):
 
 def test_a_copy_has_the_very_type_that_was_announced(tmp_path, monkeypatch):
     """A system may have two types for the same numbers: C int and C long on Windows, C long and C long long here."""
-    one, other = np.dtype("l"), np.dtype("q")
+    one = np.dtype("l")
+    other = next(kind for kind in map(np.dtype, "iq") if kind == one)
     assert one == other and one.char != other.char
     monkeypatch.setattr(importing.readers, "_document", lambda *_: b"")
     plane = numbers(12, 14, kind=one)
