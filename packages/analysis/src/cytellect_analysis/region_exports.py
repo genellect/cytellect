@@ -265,6 +265,8 @@ def _sized_field(fid, scale):
     looks, kept = scale["looks"], scale["looks"][scale["kept"]]
     if "windows" in scale:  # A field beyond one run: each window was searched like a field, and says so in its provenance.
         nuclei = f"{kept['nuclei']} nuclei" if kept["nuclei"] != 1 else "1 nucleus"
+        if kept.get("noise"):
+            nuclei = f"{kept['noise']} objects, of which the usual one is no more than the noise of the image. No nuclei is the result"
         size = "no nuclei found in them" if kept["looked_for_diameter_px"] is None else f"nucleus diameter {kept['looked_for_diameter_px']:.1f} px"
         return (begin + f"{size}, looked for in {len(scale['windows'])} window{'' if len(scale['windows']) == 1 else 's'} "
                 f"({sum(len(window['looks']) for window in scale['windows'])} detections); the whole field was detected once, on a "
@@ -283,14 +285,16 @@ def _sized_field(fid, scale):
         wanted = (f"for {look['looked_for_diameter_px']:.1f} px" if look["looked_for_diameter_px"] is not None
                   else COPY_REASONS.get(look.get("reason"), "at another size"))
         apart = f", {look['outsized']} of them too wide for nuclei" if look.get("outsized") else ""
-        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}{apart}, typical diameter {look['typical_diameter_px']:.1f} px"
+        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}, of which the usual one is no more than the noise of the image"
+                 if look.get("noise") else
+                 f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}{apart}, typical diameter {look['typical_diameter_px']:.1f} px"
                  + (f", explaining {look['explained_share']:.2f}" if look["explained_share"] is not None else "")
                  if look["nuclei"] else "no objects")
         lines.append(f"Detection {number} {wanted}, copy with a long side of {look['detection_long_side_px']} px: {found}")
     because = scale.get("kept_because")
     if because == "nothing_explained":
         lines.append("What was found explains no more than an uneven background and was discarded"
-                     if any(look["nuclei"] for look in looks) else "No nuclei is the result")
+                     if any(look["nuclei"] - look.get("noise", 0) for look in looks) else "No nuclei is the result")
     else:
         lines.append(f"Detection {scale['kept'] + 1} was kept" + (f": {KEPT_REASONS[because]}" if because in KEPT_REASONS else ""))
     return ". ".join(lines) + "."

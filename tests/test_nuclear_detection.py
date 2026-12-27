@@ -29,6 +29,7 @@ from cytellect_analysis.nuclear_detection import (
     explained_share,
     windows_with_structure,
 )
+from cytellect_analysis.nuclear_noise import Noise, contrasts, is_noise, noise_of
 from cytellect_analysis.nuclear_scale import (
     TARGET_DIAMETER_PX,
     automatic_detection_max_side,
@@ -96,7 +97,7 @@ class Recorded:
         self.found, self.asked = {int(side): labels for side, labels in found.items()}, []
 
     def on(self, side):
-        copy = max(nuclear_detection_shape(self.image.shape, detection_max_side=side))
+        copy = max(nuclear_detection_shape(self.image.shape, detection_max_side=side, in_tiles=max(self.found) > max(self.image.shape)))
         nearest = min(self.found, key=lambda known: abs(known - copy))
         assert abs(nearest - copy) <= 0.03 * copy, f"no detection was recorded on a copy of {copy} px"
         return self.found[nearest]
@@ -307,6 +308,43 @@ def test_a_noisy_plane_keeps_its_nuclei_and_an_empty_one_has_none():
         labels, _, record = detect_sized_nuclei(crop.image, crop)
         assert count(crop.of_one_estimate()) == 1 and count(labels) == 0 and record["kept_because"] == "nothing_explained"
     assert record["looks"][0]["nuclei"] == 1
+
+
+@pytest.mark.parametrize("name,before", [("jpeg-blocks", 41), ("counted-photons", 2470)])
+def test_an_empty_field_has_no_nuclei_whatever_its_noise_looks_like(name, before):
+    """Two public 8-bit fields without a nucleus: the blocks of a JPEG, no more than 2 of 255 above the ground, and single photons.
+    The detector stretches both to full brightness, and an enlarged copy shows a pixel as wide as a nucleus."""
+    crop = Recorded(name)
+    labels, _, record = detect_sized_nuclei(crop.image, crop)
+    enlarged = next(look for look in record["looks"] if look["reason"] == "enlarged")
+    assert enlarged["nuclei"] == enlarged["noise"] == before and enlarged["explained_share"] == 0
+    assert not labels.any() and record["diameter_px"] is None and record["kept_because"] == "nothing_explained"
+    assert "is no more than the noise of the image" in field_line(record) and "no nuclei found" in field_line(record)
+    # The same in a field that is searched in windows and then detected as a whole.
+    labels, _, record = detect_sized_field(crop.image, lambda part, side, number: (crop.found[max(crop.found)], {}), diameter_px=5.0)
+    assert not labels.any() and record["kept_because"] == "nothing_explained" and record["looks"][0]["noise"] == before
+    assert field_line({**record, "windows": []}).endswith(f"{before} objects, of which the usual one is no more than the noise of the image. No nuclei is the result.")
+
+
+@pytest.mark.parametrize("name", ["touching-wide-nuclei", "wide-nuclei", "noisy-plane-12", "noisy-plane-10", "one-small-nucleus", "very-wide-nucleus"])
+def test_dim_nuclei_are_not_taken_for_noise(name):
+    """How bright they are does not matter, only the noise beside them: the drawn nuclei of public crops, also with as few as one or
+    two steps of brightness, with 12 bits moved up to 16, on an offset, and as fractions."""
+    crop = Recorded(name)
+    image, drawn = crop.image, crop.drawn if crop.drawn is not None else detect_sized_nuclei(crop.image, crop)[0].astype(np.int64)
+    above = float(np.median(contrasts(image, drawn)[0]))
+    ways = {"as it is": image, "12 bits in 16": image.astype(np.uint32) * 16, "offset": image.astype(np.uint32) + 5000, "fractions": image.astype(np.float32) / float(image.max())}
+    if noise_of(image).pixel < above / 4:  # what is left of planes that are mostly noise says nothing
+        dark = float(np.percentile(image, 5))
+        ways |= {f"{steps} steps": np.clip((image.astype(float) - dark) / above * steps, 0, 255).round().astype(np.uint8) for steps in (1, 2, 3)}
+    assert [way for way, seen in ways.items() if is_noise(seen, drawn, noise_of(seen))] == []
+
+
+def test_the_blocks_of_a_jpeg_are_seen_only_where_they_are():
+    assert noise_of(Recorded("jpeg-blocks").image) == Noise(pytest.approx(1, abs=.01), 2)
+    assert all(noise_of(Recorded(name).image).block == 0 for name in ("wide-nuclei", "noisy-plane-12", "empty-plane-6", "counted-photons"))
+    # A plane of one value, and one that is too small to tell its noise.
+    assert noise_of(np.zeros((40, 40), np.uint16)) == noise_of(np.arange(144, dtype=np.uint8).reshape(12, 12)) == Noise(0, 0)
 
 
 def test_a_glow_that_only_a_coarse_copy_shows_is_no_nucleus():
@@ -904,6 +942,14 @@ def test_real_detections_of_a_field_without_nuclei_and_of_one_under_a_bright_bac
     labels, _, _ = fiji(image, "background")
     areas = np.bincount(labels.ravel())[1:]
     assert count(labels) >= 5 and areas.max() < 0.05 * image.size
+
+
+@pytest.mark.fiji
+@pytest.mark.parametrize("name,seen", [("jpeg-blocks", 41), ("counted-photons", 2470)])
+def test_the_detector_outlines_the_noise_of_an_empty_field_and_none_of_it_is_kept(fiji, name, seen):
+    labels, _, record = fiji(Recorded(name).image, name)
+    assert max(look["nuclei"] for look in record["looks"]) == pytest.approx(seen, rel=0.05)
+    assert not labels.any() and record["kept_because"] == "nothing_explained"
 
 
 @pytest.mark.fiji

@@ -527,6 +527,21 @@ detection (`outsized`) and the Methods text say how many.
 Where the tissue lies beside a background with a texture of its own, more of that texture can be taken for nuclei than before
 ([validation](public-nuclear-size-validation.md#明るい帯のとなりの小さな核)).
 
+**A field without nuclei** (2026-12-27, `nuclear_noise.py`). The detector stretches every image to its own darkest and brightest pixels, so
+it outlines the noise of an empty field. A detection counts as noise, and none of its objects as a nucleus, when the usual object (the
+median) does not stand out from what the image itself is uncertain by, and those that do so five times as clearly cover less than half
+of what was found:
+
+- An object stands above its surroundings by `c`, the difference of the means, and has `A` pixels. It stands out when
+  `c × √A` is at least 10 times the noise of a pixel: the root of the squares of the noise (Immerkaer 1996, times √(π/2)) and of one step
+  of its numbers, the smallest difference between two values that occur.
+- Where the blocks of a JPEG show (neighbours differ more than 1.5 times as much across lines 8 px apart as elsewhere, in both
+  directions), it also has to be at least 3 × 8 times the usual difference across these lines.
+
+There is no brightness in this, so the type of the numbers, a factor and an offset change nothing. An image of less than 32 px a side does not
+tell its noise and is not judged. The record of a detection names the objects (`noise`), Methods say it, and the field has 0 nuclei: it
+stays an image of its experiment. What this was set on, and what it cannot tell: [validation](public-nuclear-size-validation.md#核のない視野の雑音).
+
 **Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
 taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
 with less than half of the first one's contrast is left out). Each is searched like a field of its own. The window whose
