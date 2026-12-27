@@ -31,6 +31,7 @@ from cytellect_analysis.images import (
 )
 from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
+from cytellect_analysis.one_colour import known_id
 from cytellect_analysis.pixel_size import field_pixel_size
 from cytellect_analysis.plane_pictures import drawn_as_before, reduction
 from cytellect_analysis.region_contracts import (
@@ -136,8 +137,7 @@ def require_gfp_gate_source(rev, selection):
     snapshot = rev["config"].get("field_snapshot", {})
     if set(gate.control_field_ids) - set(snapshot):
         raise HTTPException(422, "gfp_gate_unknown_control_field")
-    if any(all(channel.get("channel_id") != gate.gfp_channel_id for channel in field["image_info"].get("channels", []))
-           for field in snapshot.values()):
+    if not any(known_id(gate.gfp_channel_id, field["image_info"].get("channels", [])) for field in snapshot.values()):
         raise HTTPException(422, "gfp_gate_channel_unknown")
 
 

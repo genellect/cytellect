@@ -169,7 +169,9 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
         images = [Image(row["id"], row["image_info"]["channels"], named[row["id"]] or nuclear_channel(recipes.get(adopted.get(row["id"]) or "")),
                         row["image_info"].get("input_mode", "native"), bool((entries.get(row["id"]) or {}).get("exclusion_reason"))) for row in rows]
         found = []
-        for channel_id, colour in offered(images):
+        unused = {(row["id"], channel["channel_id"]) for row in rows for channel in row["image_info"]["channels"] if channel.get("assignment_role") == "unused"}
+        # What the researcher uses in no image comes last.
+        for channel_id, colour in sorted(offered(images), key=lambda one: {*one[1].ids.items()} <= unused):
             named_as = of_all(colour.channels)
             found.append({"channel_id": channel_id, "label": named_as["label"], "stain": named_as.get("stain"), "nuclear": colour.nuclear, "ids": colour.ids})
         return found

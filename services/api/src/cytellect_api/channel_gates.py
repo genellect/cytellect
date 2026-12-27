@@ -7,7 +7,7 @@ from cytellect_analysis.channel_gate_contracts import ChannelGateRequest, Channe
 from cytellect_analysis.channel_selection import apply_channel_gate, channel_filter
 from cytellect_analysis.gfp_selection import binding_kind
 from cytellect_analysis.images import sha256
-from cytellect_analysis.one_colour import Image, asked_for, colours_of, common_nuclear, nuclei_in
+from cytellect_analysis.one_colour import Image, asked_for, colours_of, common_nuclear, known_id, nuclei_in
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from fastapi import Depends, HTTPException
 from sqlalchemy import select
@@ -39,7 +39,7 @@ def require_gate_source(rev, selection):
     snapshot = rev["config"].get("field_snapshot", {})
     if set(gate.control_field_ids) - set(snapshot):
         raise HTTPException(422, "channel_gate_unknown_control_field")
-    if all(channel.get("channel_id") != gate.channel_id for field in snapshot.values() for channel in field["image_info"].get("channels", [])):
+    if not any(known_id(gate.channel_id, field["image_info"].get("channels", [])) for field in snapshot.values()):
         raise HTTPException(422, "channel_gate_channel_unknown")
 
 

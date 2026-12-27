@@ -118,6 +118,10 @@ colour of every image belongs to exactly one class, so the answer does not depen
 
 - A request names a channel ID. It stands for the nuclei where it shows them in most images, else for the class that most images have under that ID;
   of equal numbers the first in the order of the images on the screen (`image_order`). Images that were left out decide nothing.
+  Where one ID holds several stains, each rarer one with a name is asked for by the ID and a mark of its name (`ch2--` and ten signs), so the
+  list on the screen offers all of them; rows and exports keep the plain ID.
+- `GFP` alone beside `GFP-NPM1` is one colour by this rule: an empty-vector control is compared with the fusion in one channel, which is what
+  it is made for.
 - Images that do not have the class are left out of that result alone, and the result names them (`other_stains`).
 - The nuclei can have another ID in some images. They are compared by their role and by the way they were detected (the recipe without that ID). A
   joined revision names one ID in its recipe and the others by field in `nuclear_channels`; every table, saved row and exported file keeps the ID of

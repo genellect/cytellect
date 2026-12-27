@@ -13,6 +13,7 @@ from cytellect_analysis.one_colour import (
     asked_for,
     colours_of,
     common_nuclear,
+    known_id,
     name_of,
     of_all,
     offered,
@@ -88,6 +89,30 @@ def test_equal_numbers_are_decided_by_the_order_on_the_screen_and_images_left_ou
         return asked_for(colours_of(images), images, "c2", common_nuclear(images)).name
     assert shown("EdU", "NPM1") == "EdU" and shown("NPM1", "EdU") == "NPM1" and shown("NPM1", "EdU", "EdU") == "EdU"
     assert shown("NPM1", "EdU", "EdU", out=("1",)) == "NPM1"
+
+
+def test_every_named_stain_can_be_asked_for_also_where_one_place_holds_two():
+    """Two antibodies that were named by hand in one place."""
+    images = [image(str(n), ("ch1", None), ("ch2", name), nuclear="ch1") for n, name in enumerate(("NPM1", "NPM1", "NPM1", "FBL", "FBL"))]
+    found, colours, common = offered(images), colours_of(images), common_nuclear(images)
+    assert [colour.name for _, colour in found] == [None, "NPM1", "FBL"] and [cid for cid, _ in found[:2]] == ["ch1", "ch2"] and len({cid for cid, _ in found}) == 3
+    assert [asked_for(colours, images, cid, common).name for cid, _ in found] == [None, "NPM1", "FBL"]
+    # The ID holds the name, and stays when more images come.
+    more = [*images, *(image(f"x{n}", ("ch1", None), ("ch2", "FBL"), nuclear="ch1") for n in range(3))]
+    assert asked_for(colours_of(more), more, found[2][0], "ch1").name == "FBL" and known_id(found[2][0], images[0].channels) and not known_id("ch3--x", images[0].channels)
+
+
+@pytest.mark.parametrize("version", ["2.1.0", "3.0.0"])
+def test_the_rarer_of_two_stains_in_one_place_has_its_own_result(version):
+    stains = {f"{group}{n}": "FBL" if n > 1 else "NPM1" for group in VALUES for n in range(4)}
+    report, config, asked = saved(VALUES, stains=stains)
+    images = [Image(fid, own["image_info"]["channels"], "dna") for fid, own in config["field_snapshot"].items()]
+    for cid, colour in offered(images):
+        if not colour.nuclear:
+            _, result = compared(report, config, asked, cid, version)
+            held = {fid for fid, name in stains.items() if name == colour.name}
+            assert {row["field_id"] for row in result["plot_data"]} == held and {row["channel_id"] for row in result["plot_data"]} == {"actin"} and result["channel"]["stain"] == colour.name
+            assert [item["stain"] for item in result["other_stains"]] == [{"FBL": "NPM1", "NPM1": "FBL"}[colour.name]]
 
 
 SPELT = {"NPM1": ["NPM1", "npm1", "B23"], "EdU": ["EdU", "edu", "Ed-U"], "488": ["488", "488 nm"], "NPM1-488": ["NPM1-488", "npm1 (488)", "488 anti-NPM1"], "Green": ["Green", "green"],

@@ -192,6 +192,9 @@ def _measurement(result, version="1.0.0"):
             named = of_all(identities)
             label, stain = named["label"], named.get("stain")
             own = Counter(field["measured_channel_id"] for field in fields if field.get("measured_channel_id"))
+            if len(own) and sum(own.values()) == len(fields):  # asked for by its name
+                channel_id = own.most_common(1)[0][0]
+                del own[channel_id]
             others = "".join(f", in {count} image{'' if count == 1 else 's'} {cid}" for cid, count in sorted(own.items()))
             lines.append(f"Measured channel: {label}; stain: {stain or 'not recorded'}; recorded channel ID: {channel_id}{others}.")
         automatic = "automatic_background" in modes

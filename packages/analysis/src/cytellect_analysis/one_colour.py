@@ -10,6 +10,7 @@ every saved row keeps the ID of its own image. (The IDs themselves are given whe
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -21,6 +22,7 @@ from typing import Any
 from .colour_identity import DNA, LINE, SEEN, SHADE, name_in, plain, words_of
 from .older_results import said_now
 
+BY_NAME = "--"  # between a channel ID and what tells a colour by its name
 READ, GATED = "colours_read", "gate_scope"  # what a report carries while a result is calculated from it
 # Two names of one target, as far as the screens know them (grouping.ts), and what is written beside a target.
 SYNONYMS = {"nucleolin": "ncl", "c23": "ncl", "b23": "npm1", "nucleophosmin": "npm1", "fibrillarin": "fbl", "ubtf": "ubf"}
@@ -89,6 +91,14 @@ class Colour:
     nuclear: bool
     ids: dict[str, str] = field(default_factory=dict)
     channels: list[Mapping[str, Any]] = field(default_factory=list)
+    said: Name | None = None  # its name, where that alone makes it one colour
+
+    def asked_by(self, channel_id: str) -> str | None:
+        """The ID that stands for this colour alone, where several colours have one channel ID."""
+        if self.said is None:
+            return None
+        parts = (self.said.target, *sorted(self.said.dyes), *sorted(self.said.lines), self.said.shade, self.said.text)
+        return f"{channel_id[:60]}{BY_NAME}{hashlib.sha256(chr(0).join(parts).encode()).hexdigest()[:10]}"
 
     @property
     def name(self) -> str | None:
@@ -164,7 +174,7 @@ def colours_of(images: Sequence[Image]) -> list[Colour]:
             if name is None and len(there[place]) == 1 and not there[place] & (taken[place] | double | {*own[image.id].values()}):
                 name = next((one for one in there[place] if len(spots[places(image), one]) == 1), name)
             key = "nuclei" if cid == shown[image.id] else (name, place) if name is None or name in double else name
-            colour = found.setdefault(key, Colour(key == "nuclei"))
+            colour = found.setdefault(key, Colour(key == "nuclei", said=key if isinstance(key, Name) else None))
             colour.ids[image.id] = cid
             colour.channels.append(channel)
     return [*found.values()]
@@ -185,10 +195,17 @@ def asked_for(colours: Sequence[Colour], images: Sequence[Image], channel_id: st
     def under(colour: Colour) -> int:
         return sum(own == channel_id and fid not in left_out for fid, own in colour.ids.items())
     holding = [colour for colour in colours if channel_id in colour.ids.values()]
+    if not holding:
+        return next((colour for colour in colours if any(colour.asked_by(own) == channel_id for own in colour.ids.values())), None)
     if common is not None:  # (The first one of the greatest is taken.)
         holding.sort(key=lambda colour: colour.nuclear != (channel_id == common))
         holding = [colour for colour in holding if colour.nuclear == holding[0].nuclear]
     return max(holding, key=under, default=None)
+
+
+def known_id(channel_id: str, channels: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether an ID can stand for one of these channels, by itself or with a name."""
+    return any(channel_id == own or channel_id.startswith(f"{own[:60]}{BY_NAME}") for own in (channel.get("channel_id") or "" for channel in channels))
 
 
 def offered(images: Sequence[Image]) -> list[tuple[str, Colour]]:
@@ -197,7 +214,7 @@ def offered(images: Sequence[Image]) -> list[tuple[str, Colour]]:
     found = []
     for colour in colours:
         ids = Counter(colour.ids.values())
-        own = next((cid for cid, _ in ids.most_common() if asked_for(colours, images, cid, common) is colour), None)
+        own = next((cid for cid, _ in ids.most_common() if asked_for(colours, images, cid, common) is colour), None) or colour.asked_by(ids.most_common(1)[0][0])
         if own is not None:
             found.append((own, colour))
     return found
@@ -252,9 +269,10 @@ def _read(report: Mapping[str, Any], snapshot: Mapping[str, Mapping[str, Any]] |
     if colour is None:
         return Read({image.id: None for image in images})
     others = defaultdict[Any, list[str]](list)
+    under = {channel_id} if channel_id in colour.ids.values() else {*colour.ids.values()}
     for image in images:
         if image.id not in colour.ids:
-            instead = next((other for other in colours if not other.nuclear and other.ids.get(image.id) == channel_id), None)
+            instead = next((other for other in colours if not other.nuclear and other.ids.get(image.id) in under), None)
             called = instead.name if instead else None
             unnamed = called is None and not colour.nuclear and any(other.name is None and not other.nuclear and image.id in other.ids for other in colours)
             others[called, unnamed].append(image.id)
