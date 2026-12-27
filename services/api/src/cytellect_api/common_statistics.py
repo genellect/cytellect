@@ -13,6 +13,7 @@ from pydantic import Field, TypeAdapter
 
 from .analysis_spec import require_source_strata
 from .channel_gates import require_gate_source
+from .files import STORAGE_FAULTS
 from .regions import is_region, require_compartment_revision
 from .request_body import Checked
 from .results import result_file
@@ -64,6 +65,8 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
                 assert_reviewed_compartments(config, report, read_json(result_file(store, rev, "provenance.json")))
                 if confirmed_policy(config) is not None and body.mode != "region-experimental-unit":
                     raise ValueError("compartment_missing_association_unsupported")
+            except STORAGE_FAULTS:
+                raise
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from None
         accepted = {

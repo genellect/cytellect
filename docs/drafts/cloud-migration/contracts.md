@@ -177,6 +177,7 @@ class Files(Protocol):
     def work(self, *parts: str) -> Path: ...                     # 公開しない作業場所
     def free(self) -> int | None: ...                            # あと何バイト書けるか。答えられない時は None（cloud）
     def send(self, *parts: str, media_type: str, filename: str) -> Response: ...
+    def expired(self, result_dir: str) -> bool: ...              # 期限の過ぎた書き出しか。local ではいつも False
     def draft(self, wid: str, kind: Literal["fields", "tables"], item: str,
               received: Mapping[str, str] | None = None) -> ContextManager[Draft]: ...   # received は cloud だけ（送られた元画像の名前）
     def publish_run(self, job: Mapping, output: Path) -> str: ...  # result_dir に入れる値
@@ -199,7 +200,9 @@ class Draft:
 - 返したパスを誰かが持っている間、そのファイルは消えない。`cloud` では、使い終わったものから消える。パスを文字列に替えて使う時は、パスも持っておく。
 - `taking` には、その間に使うメモリーの上限をバイトで伝える。前もって分からない時は `None`（`cloud` では 1 つずつ行う）。中では、ファイルを求めない。`local` では何もしない。
 - `cloud` は、必要な時に保管先から取り、ハッシュ値を確かめて手元に置く。登録した TIFF の配列（`channel-<id>.npy`、`labels.npy`）は保管せず、元の画像から作り直し、`image_info` のハッシュ値と一致することを確かめる。取り込みの面は、いつも保管する（[§5.1](#51-名前)）。
-- 保管したファイルが記録と違う時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どちらも `cloud` だけで起きる。
+- 保管先が答えない時は `StorageError`（`OSError` の子）。保管したファイルが記録と違う時と、記録にあるのに保管先にない時は `StoredFileDamaged`（`ValueError("stored_file_damaged")` の子）。元画像は記録のとおりで、いまの版ではそこから同じ配列を作れない時は `ReaderChanged`（`ValueError("image_reader_changed")` の子。[§5.1](#51-名前)）。どれも `cloud` だけで起き、答えは決まっている（[§8.3](#83-新しいエラーコード)）。
+- `OSError` か `ValueError` をまとめて別の答えに替える所は、その前で、上の 3 つ（`files.STORAGE_FAULTS`）をそのまま通す。「結果がない」「結果が正しくない」「画像が読めない」と、間違って答えないため。
+- `cloud` の `send` は、`.zip` を送らない。ブラウザーが、保管先から直接受け取る（`GET /v1/jobs/{jid}/files/{name}/link`、K5-2）。
 - 書き込みの取引の中で呼ばない（§3.2）。
 
 ## 5. オブジェクト（K5）
@@ -325,7 +328,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
 - `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。API は、その時は新しい台を起こさない。
 - `absent` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
-- `outputs` は、§6.6 の一覧にない名前、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。
+- `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
 - `outcome` は、`revisions.outcome` に入れる。
 - `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
 - 断る時：票の署名か期限が違う 401 `ticket_invalid`、別の試行に替わった 409 `ticket_superseded`。台は、どちらでも何も計算せずに終わる。
@@ -339,7 +342,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ### 6.6 残すファイル
 
 - 後で読むファイルだけを残す。仕事の種類ごとの一覧は K5-2 の表が正本で、`api/cloud/outputs.py` に 1 つだけ置き、台と API の両方が使う。
-- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、展開したままの書き出し（この 2 つは、F6 から PC 版でも残さない）、`channel-<id>.npy`、`request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイル。
+- 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、ZIP に入れたファイルの、展開したままの写し（この 2 つは、F6 から PC 版でも残さない）。結果のフォルダーの外にある `request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイルも送らない。
+- 一覧には、残すものと残さないものの両方を書く。どちらにもないファイルを作った仕事は、失敗する（`output_not_allowed`）。新しいファイルが、Web サービスだけで黙って消えないように。
 - 書き出し、論文用のまとめ、まとめてのダウンロードは、いつでも作り直せるので、14 日で期限切れにする。
 
 ### 6.7 GPU の工程
@@ -469,7 +473,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |
 
-`disk_full` は、ディスクに置く形だけの失敗（[要件](../../requirements.md#limits-that-stay-i07) I07）。`cloud` では `Files.free` が None を返すので起きない。
+`disk_full` は、ディスクに置く形だけの失敗（[要件](../../requirements.md#limits-that-stay-i07) I07）。`cloud` では、台のディスクが足りなくなっても、研究者に消せるものはないので、ふつうの失敗にする（`capacity.py`）。
 
 ログインの失敗（`account_*`）と、メンバー、招待、Google のログインの失敗は、W09-1、W11、W29 に書いた。
 

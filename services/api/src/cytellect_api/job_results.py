@@ -26,6 +26,8 @@ def register_job_result_routes(api, store, owner, job_record):
         job = job_record(jid, who)
         if job["state"] != "succeeded" or not job["result_dir"]:
             raise HTTPException(409, "job_not_ready")
+        if store.files.expired(job["result_dir"]):
+            raise HTTPException(410, "export_expired")
         if not store.files.has(job["result_dir"], "result.json"):
             return {"files": ["analysis.zip"]}
         return read(store.files, job["result_dir"])

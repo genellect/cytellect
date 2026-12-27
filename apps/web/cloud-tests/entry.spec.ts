@@ -1,6 +1,6 @@
 /** The entry screens of the Web service on the real entry, relay and API (scripts/cloud_stack.py), with a stand-in for Google. */
 import { readFileSync } from "node:fs";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import axe from "axe-core";
 
 /** Two people of one laboratory, one of another, and one who has a Google account and no laboratory. */
@@ -9,23 +9,18 @@ const YAMADA = "yamada@example.ac.jp", SATO = "sato@example.ac.jp", SUZUKI = "su
 const read = (name: string) => ({ name, bytes: readFileSync(`../../fixtures/public/bbbc013/${name}`).toString("base64") });
 const IMAGES = ["A01-dapi.tif", "A01-gfp.tif"].map(read), TWO_FIELDS = [...IMAGES, ...["A12-dapi.tif", "A12-gfp.tif"].map(read)];
 
-/** From now on, whoever goes to Google in this browser comes back as `who`. The way there is replaced once, before a second tab is there. */
-const coming = new WeakMap<BrowserContext, string>();
-async function googleIs(context: BrowserContext, who: string) {
-  const first = !coming.has(context);
-  coming.set(context, who);
-  if (first) await context.route("**/v1/auth/web/google/start**", route => {
-    const asked = new URL(route.request().url()), next = asked.searchParams.get("next")!;
-    return route.fulfill({ status: 302, headers: { location: `http://localhost:${Number(asked.port) + 2}/?${new URLSearchParams({ as: coming.get(context)!, next })}` } });
-  });
-}
 const button = (page: Page) => page.getByRole("link", { name: "Google でログイン" });
+/** Chooses an account on the page that stands in for Google. */
+async function choose(page: Page, who: string) {
+  await page.bringToFront();
+  await page.getByRole("link", { name: who }).click();
+}
 /** From the sign-in through Google as `who`. */
 async function enter(page: Page, who: string) {
   // The browser draws only the tab in front, and nothing is pressed in one that is not drawn.
   await page.bringToFront();
-  await googleIs(page.context(), who);
   await button(page).click();
+  await choose(page, who);
 }
 /** The tab of a sign-in beside a waiting screen has done its work and is gone. When it stays, the failure says what it shows. */
 async function closes(tab: Page) {
@@ -102,10 +97,10 @@ test("a researcher signs in with Google by keyboard alone, comes back to where t
   await expect(page.locator("input")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "お問い合わせ" })).toHaveAttribute("href", "https://yuto-matsui.com/contact/");
   await expectAccessible(page);
-  await googleIs(context, YAMADA);
   await page.keyboard.press("Tab");
   await expect(button(page)).toBeFocused();
   await page.keyboard.press("Enter");
+  await page.getByRole("link", { name: YAMADA }).press("Enter");
   await expect(page).toHaveURL(/\/workspace\/\?id=abc$/);
 
   await page.goto("/account/?next=%2Fworkspace%2F");
@@ -138,9 +133,9 @@ test("the light stays below the text and its names apart, also in a low or a nar
 });
 
 test("an account without a laboratory is told so, and leaves no address behind", async ({ page, context }) => {
-  await googleIs(context, TANAKA);
   await page.goto("/login/?next=%2Faccount%2F");
   await button(page).click();
+  await choose(page, TANAKA);
   await expect(page.getByRole("heading", { name: "ログインできません" })).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: TANAKA })).toHaveText(`${TANAKA}このアカウントは登録されていません。`);
   await expect(page).toHaveURL(/\/login\/\?next=%2Faccount%2F$/);
@@ -148,8 +143,8 @@ test("an account without a laboratory is told so, and leaves no address behind",
   expect(await context.cookies()).toEqual([]);
   await expectAccessible(page);
   // With another account it goes on to where they were going.
-  await googleIs(context, SUZUKI);
   await button(page).click();
+  await choose(page, SUZUKI);
   await expect(page).toHaveURL(/\/account\/$/);
   await expect(page.getByText("鈴木研究室")).toBeVisible();
 });
@@ -489,4 +484,33 @@ test("a card that could not be read says nothing untrue and is read again; a wid
   expect(Math.max(...off)).toBeLessThan(2);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(async () => (await size("wide")).width).toBe((await size("usual")).width);
+});
+
+test("a sign-in over another one ends the session before it, also when both were begun side by side", async ({ page, context }) => {
+  // Google is on another site: on the way back the browser keeps the session's own cookie to itself.
+  const session = async () => (await context.cookies()).find(cookie => cookie.name.endsWith("-session"))!.value;
+  const opens = async (value: string) => (await fetch(new URL("/v1/auth/web/me", page.url()), { headers: { cookie: `__Host-cytellect-session=${value}` } })).status;
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await tab.bringToFront();
+    await tab.goto("/login/?next=%2Faccount%2F");
+    await button(tab).click();
+    await expect(tab.getByRole("link", { name: YAMADA })).toBeVisible();
+  }
+  expect(new URL(page.url()).hostname).toBe("127.0.0.1");
+  await choose(page, YAMADA);
+  await expect(page.getByText("山田研究室")).toBeVisible();
+  const first = await session();
+  expect(await opens(first)).toBe(200);
+  // The one begun beside it works too, and takes the place of the first.
+  await choose(other, SUZUKI);
+  await expect(other.getByText("鈴木研究室")).toBeVisible();
+  await expect.poll(() => opens(first)).toBe(401);
+  const second = await session();
+  expect(await opens(second)).toBe(200);
+  // Whoever is turned away signs nobody out.
+  await other.goto("/v1/auth/web/google/start?next=%2Faccount%2F");
+  await choose(other, TANAKA);
+  await expect(other).toHaveURL(/:\d+\/(login|account)\//);
+  expect([await session(), await opens(second)]).toEqual([second, 200]);
 });

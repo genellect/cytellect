@@ -258,6 +258,20 @@ export class D1AuthStore {
     return this.db.prepare(`SELECT ${MEMBER_COLUMNS} FROM users u ${MAY_USE_WEB} AND u.email = ?`).bind(email).first<LabMember>();
   }
 
+  /** The person who signs in with this Google account, and their lab; null for anyone who may not use the Web service. */
+  identityMember(subject: string) {
+    return this.db.prepare(`SELECT ${MEMBER_COLUMNS} FROM user_identities i JOIN users u ON u.id = i.user_id ${MAY_USE_WEB} AND i.provider = 'google' AND i.subject = ?`)
+      .bind(subject).first<LabMember>();
+  }
+
+  /** Ties a new Google account to the person with this address who may use the Web service and has none yet; nothing for anyone else. */
+  async linkIdentity(subject: string, email: string, now: number) {
+    await this.db.prepare(
+      `INSERT INTO user_identities (provider, subject, user_id, created_at) SELECT 'google', ?, u.id, ? FROM users u ${MAY_USE_WEB} AND u.email = ? `
+      + "ON CONFLICT DO NOTHING",
+    ).bind(subject, now, email).run();
+  }
+
   async addWebSession(hash: string, userId: string, now: number, expiresAt: number) {
     await this.db.prepare("INSERT INTO web_sessions (hash, user_id, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?)")
       .bind(hash, userId, now, now, expiresAt).run();
@@ -356,6 +370,7 @@ export class D1AuthStore {
         + "AND o.user_id <> lab_members.user_id AND o.role = 'owner' AND o.removed_at IS NULL AND u.state <> 'revoked'))",
       ).bind(now, lab, email),
       this.endSessions(email),
+      this.unlinkIdentity(email),
       this.db.prepare(
         "UPDATE users SET web_requested_at = NULL, web_requested_lab = NULL, web_notified_at = NULL WHERE email = ? "
         + "AND id IN (SELECT user_id FROM lab_members WHERE lab_id = ? AND removed_at = ?)",
@@ -365,6 +380,11 @@ export class D1AuthStore {
     // Only selects the reason; the statement above decided.
     return await this.db.prepare(`SELECT 1 FROM lab_members WHERE lab_id = ? AND user_id = ${USER_ID} AND removed_at IS NULL`)
       .bind(lab, email).first() ? "last_owner" : "member_not_found";
+  }
+
+  /** Unties the Google account of a person who is in no lab: whoever is registered again signs in with the account of that day. */
+  private unlinkIdentity(email: string) {
+    return this.db.prepare(`DELETE FROM user_identities WHERE user_id = ${USER_ID} AND ${inNoLab("user_identities.user_id")}`).bind(email);
   }
 
   /** Ends the browser sessions of a person who is in no lab. */

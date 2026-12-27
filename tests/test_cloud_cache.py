@@ -288,7 +288,8 @@ def test_whoever_has_a_file_and_needs_another_does_not_wait_for_those_who_wait_f
     with ThreadPoolExecutor(12) as threads:
         for done in [threads.submit(walk, start) for start in range(12)]:
             done.result(100)
-    assert idle(cache) and size(folder) <= 1000
+    # Where the last to end was the one who went beyond, whoever comes next makes the room again.
+    assert idle(cache) and cache.get(folder / "next", file(folder / "next", 10)).is_file() and size(folder) <= 1000
 
     # Another one brings the file, who came last and has nothing himself.
     kept = cache.get(folder / "large", file(folder / "large", 600))
@@ -530,3 +531,51 @@ def test_a_picture_is_kept_when_there_is_room_and_drawn_again_when_there_was_non
     # One that is larger than the whole folder is never kept.
     small = Cache(folder.with_name("small"), 71)
     assert small.again([small._folder / "k.json", small._folder / "k.png"], draw, 77) == [b"{}", b"picture" * 10] and there(small._folder) == []
+
+
+# What comes and goes without being asked for
+
+def test_files_that_were_written_here_are_moved_into_the_folder_when_there_is_room(folder, tmp_path):
+    cache, own = Cache(folder, 1000), tmp_path / "own"
+    own.mkdir()
+
+    def written(**sizes):
+        for name, length in sizes.items():
+            (own / name).write_bytes(name.encode() * length)
+        return {folder / "f" / name: own / name for name in sizes}
+
+    cache.take(written(a=300, b=400))
+    assert there(folder) == ["f/a", "f/b"] and list(own.iterdir()) == [] and size(folder) == cache._size == 700
+    # The same time for all, however they came, and one that a file in a ZIP can have.
+    cache.get(folder / "c", file(folder / "c", 10))
+    assert {path.stat().st_mtime for path in folder.rglob("*") if path.is_file()} == {module.SAME_TIME} and time.gmtime(module.SAME_TIME).tm_year == 1980
+    needed = cache.get(folder / "f/a", Work({folder / "f/a": 300}, 0, None))
+    cache.take(written(d=800))  # Nobody waits for that.
+    assert there(folder) == ["c", "f/a", "f/b"] and (own / "d").is_file() and needed.read_bytes() == b"a" * 300
+    del needed
+    cache.take(written(d=800))
+    assert there(folder) == ["f/d"] and idle(cache)
+
+
+def test_a_folder_is_deleted_with_what_somebody_needs_and_what_is_coming(folder):
+    cache, begun, go = Cache(folder, 1000), threading.Event(), threading.Event()
+    needed = cache.get(folder / "w1/x/a", file(folder / "w1/x/a", 300))
+    cache.get(folder / "w10/a", file(folder / "w10/a", 300))
+
+    def write(targets):
+        begun.set()
+        assert go.wait(100)
+        targets[folder / "w1/b"].write_bytes(bytes(300))
+
+    with ThreadPoolExecutor(1) as threads:
+        asked = threads.submit(cache.get, folder / "w1/b", Work({folder / "w1/b": 300}, 0, write))
+        assert begun.wait(100)
+        cache.forget(folder / "w1")
+        go.set()
+        with pytest.raises(FileNotFoundError):
+            asked.result(100)
+        del asked
+    cache.forget(folder / "w2")
+    assert there(folder) == ["w10/a"] and [path.name for path in folder.iterdir()] == ["w10"] and cache._size == 300
+    del needed
+    assert idle(cache) and cache.get(folder / "b", file(folder / "b", 700)).is_file() and there(folder) == ["b", "w10/a"]

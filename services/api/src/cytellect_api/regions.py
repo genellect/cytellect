@@ -21,6 +21,7 @@ from cytellect_analysis.gfp_gate import (
 )
 from cytellect_analysis.images import (
     REDUCED_SIDES,
+    beside_pixels,
     open_tiff,
     read_pixels,
     render_preview_with_display,
@@ -53,6 +54,7 @@ from sqlalchemy import select, update
 from .acquisition import current_report, file_calibration, read_missing_records
 from .capacity import check_room, ended_by_full_disk, require_disk
 from .db import CommitUnanswered, fields, next_position, uid, workspaces
+from .files import STORAGE_FAULTS
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .region_enqueue import enqueue_region, validate_region_request
@@ -178,6 +180,20 @@ def drawing(path):
     if drawn_as_before(plane):
         return plane.size * 13 + 1024**2
     return min(plane.size, BAND_PIXELS) * 32 + 1024**2
+
+
+def drawing_colours(series):
+    """How many bytes of memory drawing_original() takes at most (tests/test_region_original_preview.py measures it): a file in tiles is
+    there as it was read, unpacked and put together at the same time."""
+    return 4 * math.prod(series.shape) + beside_pixels(series) + 1024**2
+
+
+def drawing_original(series):
+    """The pixels of an RGB original as they are, as (rows, columns, colours), and their PNG."""
+    rgb = np.moveaxis(read_pixels(series), series.axes.index("S"), -1)
+    output = io.BytesIO()
+    Image.fromarray(rgb).save(output, format="PNG")
+    return rgb.shape, output.getvalue()
 
 
 def outlines(store, path):
@@ -331,7 +347,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                    "calibration": spec.calibration or file_calibration(recorded),
                                    "calibration_proposal": recorded, "input_mode": spec.input_mode})
             require_disk(store)
-            draft.publish()
+            storage = draft.publish()
             with store.transaction() as conn:
                 touch(conn, wid)
                 # Decode outside the write lock, then recheck within the same
@@ -349,12 +365,12 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                              metadata=spec.metadata.model_dump(mode="json"),
                              image_info=info.model_dump(mode="json"), synthetic=False,
                              client_upload_id=spec.client_upload_id, upload_fingerprint=fingerprint,
-                             display_name=spec.display_name, position=next_position(conn, wid)))
+                             display_name=spec.display_name, position=next_position(conn, wid), storage=storage))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
                 result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             draft.keep()
             return result
-        except (CommitUnanswered, HTTPException):
+        except (CommitUnanswered, HTTPException, *STORAGE_FAULTS):
             raise
         except RegionReadError as exc:
             raise HTTPException(422, exc.code) from None
@@ -403,16 +419,15 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                         # Premultiplied/unspecified alpha cannot be represented as
                         # unchanged straight-alpha PNG samples without guessing.
                         raise HTTPException(422, "unsupported_original_rgb_alpha")
-                    rgb = np.moveaxis(read_pixels(series), series.axes.index("S"), -1)
-                    output = io.BytesIO()
-                    Image.fromarray(rgb).save(output, format="PNG")
+                    with store.files.taking(drawing_colours(series)):
+                        shape, png = drawing_original(series)
                     original_display = OriginalRgbPreviewMetadata(
                         field_id=fid, requested_channel=channel_id,
                         source_axes="YXS" if series.axes == "YXS" else "SYX", source_shape=series.shape,
-                        rendered_shape=rgb.shape, color_mode="RGBA" if rgb.shape[2] == 4 else "RGB",
-                        alpha_preserved=rgb.shape[2] == 4, source_file_sha256=recorded.sha256,
+                        rendered_shape=shape, color_mode="RGBA" if shape[2] == 4 else "RGB",
+                        alpha_preserved=shape[2] == 4, source_file_sha256=recorded.sha256,
                     )
-                    return Response(output.getvalue(), media_type="image/png", headers={
+                    return Response(png, media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
         shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"

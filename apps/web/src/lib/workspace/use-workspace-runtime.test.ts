@@ -819,6 +819,49 @@ describe("the kind of request (#284 W7)",()=>{
     await expect(runtime.applySetup({stains:[{fieldIds:["gone"],assignments:settled}],design:null})).rejects.toThrow();
     expect(saved).toHaveLength(1);
   });
+  it("shows the results as soon as the images are read, also while a run of before goes on",async()=>{
+    const {runtime,adapter,recipe}=fixture();let end:()=>void=()=>undefined;const ended=new Promise<void>(resolve=>{end=resolve;});
+    const run=(state:"running"|"cancelled")=>({id:"run",workspace_id:"w",spec_version:0,target:"nuclei",state,created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state,revision_id:null,job_id:null,recipe,error:null}]});
+    Object.assign(adapter,{currentRun:vi.fn(async()=>run("running")),waitWorkspaceRun:vi.fn(async()=>{await ended;return run("cancelled");}),startWorkspaceRun:vi.fn()});
+    const opening=runtime.load("w");await vi.waitFor(()=>expect((adapter as unknown as {waitWorkspaceRun:{mock:{calls:unknown[]}}}).waitWorkspaceRun.mock.calls).toHaveLength(1));
+    expect(runtime.getSnapshot()).toMatchObject({loading:false,busy:true});expect(runtime.currentResult("f1","nuclei")?.revision).toBe("corrected");
+    end();await opening;expect(runtime.getSnapshot()).toMatchObject({loading:false,busy:false});
+  });
+  it("leaves the opening to the last one that started: one left behind reports nothing, not even its end",async()=>{
+    const {runtime,loadPreview}=fixture(),read=loadPreview.getMockImplementation()!,open:Array<()=>void>=[];
+    loadPreview.mockImplementation(async()=>{await new Promise<void>(resolve=>{open.push(resolve);});return read();});
+    const seen:Array<[boolean,string]>=[];
+    const first=runtime.load("w");await vi.waitFor(()=>expect(open).toHaveLength(1));
+    runtime.dispose();const second=runtime.load("w");await vi.waitFor(()=>expect(open).toHaveLength(2));
+    const stop=runtime.subscribe(()=>{const {loading,error}=runtime.getSnapshot();seen.push([loading,error]);});
+    open[0]();await first;
+    expect(runtime.getSnapshot()).toMatchObject({loading:true,busy:true,error:""});expect(seen.every(([loading,error])=>loading&&!error)).toBe(true);
+    open[1]();for(const next of open.slice(2))next();await second;stop();
+    expect(runtime.getSnapshot()).toMatchObject({loading:false,busy:false,error:"",data:{workspaceId:"w"}});
+  });
+  it("says nothing of a run of before for an opening that was left while it asked for it",async()=>{
+    const {runtime,adapter,recipe}=fixture(),asked:Array<(run:unknown)=>void>=[];
+    Object.assign(adapter,{currentRun:vi.fn(()=>new Promise(resolve=>{asked.push(resolve);})),waitWorkspaceRun:vi.fn(async()=>new Promise(()=>undefined)),startWorkspaceRun:vi.fn()});
+    const first=runtime.load("w");await vi.waitFor(()=>expect(asked).toHaveLength(1));
+    const second=runtime.load("w");await vi.waitFor(()=>expect(asked).toHaveLength(2));
+    asked[0]({id:"run",workspace_id:"w",spec_version:0,target:"nuclei",state:"running",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"running",revision_id:null,job_id:null,recipe,error:null}]});
+    await first;expect(runtime.getSnapshot()).toMatchObject({loading:true,busy:true});
+    asked[1](null);await second;expect(runtime.getSnapshot()).toMatchObject({loading:false,busy:false});
+  });
+  it("reads the workspace again when another tab changed it, and only then",async()=>{
+    const {runtime,adapter,loadPreview,assignments}=fixture();
+    expect(await runtime.lookAgain()).toBe(false);
+    await runtime.load("w");const read=()=>loadPreview.mock.calls.length,before=read();
+    expect(await runtime.lookAgain()).toBe(false);expect(read()).toBe(before);
+    adapter.isSelectionCurrent.mockResolvedValueOnce(false);
+    expect(await runtime.lookAgain()).toBe(true);expect(read()).toBe(before+1);
+    adapter.getChannelAssignments.mockResolvedValueOnce({...assignments,version:2});
+    expect(await runtime.lookAgain()).toBe(true);expect(read()).toBe(before+2);
+    // Another operation started meanwhile is not interrupted; the next look finds the change.
+    let answer:(value:boolean)=>void=()=>undefined;adapter.isSelectionCurrent.mockImplementationOnce(()=>new Promise(resolve=>{answer=resolve;}));
+    const looking=runtime.lookAgain(),running=runtime.saveSettings();
+    answer(false);expect(await looking).toBe(false);await running;
+  });
   it("waits for the researcher's choice when an answer names several nuclear stains",async()=>{
     const context=fixture();let role:"nuclear"|null=null;
     const channels=()=>[{id:"c4",label:"DRAQ",stain:"DRAQ",role},{id:"c5",label:"DAPI",stain:"DAPI",role:role?"measure" as const:null}];

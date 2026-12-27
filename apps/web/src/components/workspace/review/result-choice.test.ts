@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {automaticOperation,backgroundFingerprint,changedInputs,changedSources,distinctResults,excludedRegions,fieldAssignment,resultKind,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,gateKey,measureLabel,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,sameSources,type ResultCondition,type SavedResultLike,testWithheld} from "./result-choice";
+import {automaticOperation,backgroundFingerprint,changedInputs,UNPLACED,changedSources,otherImages,distinctResults,excludedRegions,fieldAssignment,resultKind,sameMethod,savedMethod,choiceFilter,conditionChannel,conditionKey,gateKey,measureLabel,recordedGateMatches,savedCondition,savedFor,savedMeasureLabel,sameSources,type ResultCondition,type SavedResultLike,testWithheld} from "./result-choice";
 
 const npm1={channel_id:"npm1",label:"NPM1",stain:"NPM1"};
 const sources=[{field:"f1",mask:"m1",protocol:"4.0.0",mode:"automatic_background"},{field:"f2",mask:"m2",protocol:"4.0.0",mode:"automatic_background"}];
@@ -119,6 +119,20 @@ describe("saved result for the chosen condition (#257 D-1)",()=>{
     expect(changedSources(fieldsOf(),sources.map(source=>({...source,mask:""})))).toBe(false);
     expect(changedSources(undefined,sources)).toBe(false);
   });
+  it("finds other images than those of the result: one added, left out, or without its measurement any more",()=>{
+    const measured={},f=(fieldId:string,rest={})=>({fieldId,result:measured,...rest}),two=["f1","f2"];
+    expect(otherImages(two,[f("f2"),f("f1"),f("f3",{excluded:true})])).toBe(false);
+    expect(otherImages(two,[f("f1"),f("f2"),f("f3")])).toBe(true);
+    // Added and not measured yet: the earlier p value is already not that of the present images.
+    expect(otherImages(two,[f("f1"),f("f2"),{fieldId:"f3"}])).toBe(true);
+    expect(otherImages(two,[f("f1")])).toBe(true);
+    expect(otherImages(two,[f("f1"),f("f2",{excluded:true})])).toBe(true);
+    expect(otherImages(two,[f("f1"),{fieldId:"f2"}])).toBe(true);
+    // A measurement that could not be read, a control that only sets a threshold and a result without its images say nothing.
+    expect(otherImages(two,[f("f1"),{fieldId:"f2",unread:true}])).toBe(false);
+    expect(otherImages(two,[f("f1"),f("f2"),f("control")],["control"])).toBe(false);
+    expect(otherImages([],[f("f1")])).toBe(false);
+  });
   it("reads an association's fields from its axes",()=>{
     const association:SavedResultLike={spec:{x_selection:{region_set_id:"nucleoli",metric:"area_px",channel_id:null},y_selection:{region_set_id:"nucleoli",metric:"mean",channel_id:"npm1"}},
       x_source:{source_fields:fieldsOf()},y_source:{source_fields:fieldsOf()}};
@@ -187,6 +201,12 @@ describe("a saved result answers only the exclusions, assignment and pairs now c
     expect(changedInputs("comparison",saved.result,now(undefined,{...assignment,f2:{...assignment.f2,pair:"Rep9"}}),pairs)).toBe(true);
     // Spacing and an empty entry are recorded as the cohort stores them.
     expect(changedInputs("comparison",saved.result,now(undefined,{...assignment,f1:{...assignment.f1,condition:" Untreated ",pair:"Rep1"}}),pairs)).toBe(false);
+  });
+  it("does not open a comparison as current once a field was taken out of its group, or an unplaced one was placed",()=>{
+    const saved=comparison(),without={...saved,source_fields:saved.source_fields!.map(field=>field.field_id==="f2"?{...field,metadata:{condition:null,experimental_unit:null}}:field)};
+    expect(changedInputs("comparison",saved,now().map(source=>source.field==="f2"?{...source,assignment:UNPLACED}:source),pairs)).toBe(true);
+    expect(changedInputs("comparison",without,now(),pairs)).toBe(true);
+    expect(changedInputs("comparison",without,now().map(source=>source.field==="f2"?{...source,assignment:UNPLACED}:source),pairs)).toBe(false);
   });
   it("does not open a comparison as current once other pairs of groups are compared",()=>{
     const saved=entry(comparison());

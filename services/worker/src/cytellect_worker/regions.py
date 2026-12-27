@@ -63,6 +63,7 @@ from cytellect_analysis.saved_report import read_report
 from cytellect_analysis.signal_engine import detect_positive_regions
 from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.db import jobs, revisions
+from cytellect_api.files import STORAGE_FAULTS
 from cytellect_api.mask_dependencies import can_rebind_compartment
 from cytellect_api.observations import saved_without_observations
 from cytellect_api.storage import read_json, write_json
@@ -689,6 +690,8 @@ def run_region_analysis(store, settings, job, output):
             field_tables[fid] = write_table(table_files[fid], table)
             outcomes[fid] = table.status
             del table
+        except STORAGE_FAULTS:
+            raise  # It says nothing about this field: the job ends, and none of the others is saved without it.
         except Exception as exc:
             if ended_by_full_disk(store, exc):
                 raise  # Not this field's failure: the job ends as `disk_full`.

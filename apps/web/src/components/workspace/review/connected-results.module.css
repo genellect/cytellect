@@ -12,6 +12,7 @@
 .figureParts{display:flex;gap:3px}.figureParts button{padding:6px;flex:1;font-size:14px}.figureParts button[aria-pressed=true]{background:#eaf1fb;border-color:#2468cc}.editableFigure{background:white;cursor:pointer;outline:1px solid transparent}.editableFigure:focus-visible{outline:2px solid #2468cc}.editableFigure svg{width:100%;height:auto;display:block}.editableFigure svg *{stroke-linejoin:round;stroke-linecap:butt}.editableFigure [data-figure-id^="matplotlib.axis_"]:hover{opacity:.65}.figureHistory{max-width:300px;margin-bottom:16px}
 
 .plain{border:0;margin:0;padding:0;min-width:0;display:contents}
+.earlier p{margin:0}.earlier[data-shown]{display:flex;gap:10px;margin:0 0 10px;padding-left:10px;border-left:3px solid #8a94a3;font-size:14px;line-height:1.5;color:#3f4a59}
 .demoNote{margin:0;font-size:12px;line-height:1.5;color:#66717f}
 .figureHint{margin:-4px 0 0;font-size:12px;line-height:1.5;color:#66717f}
 /* The field to open stays in view while a wide saved table scrolls (N-06). */

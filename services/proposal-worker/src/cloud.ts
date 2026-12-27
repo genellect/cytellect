@@ -53,7 +53,8 @@ export interface CloudContext {
   accessFetcher?: typeof fetch;
 }
 
-const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
 export const AUTH = {
   codeTtl: 10 * MINUTE,
   codeResend: 60 * SECOND,
@@ -78,6 +79,8 @@ export const RATE = {
   codeEmail: ["code-email", 6, HOUR],
   codeSendDay: ["code-send-day", 10, DAY],
   verifyIp: ["verify-ip", 30, HOUR],
+  /** Sign-ins with Google. A whole institute can stand behind one address. */
+  googleIp: ["google-ip", 120, HOUR],
   requestIp: ["request-ip", 240, HOUR],
   deviceIp: ["device-ip", 10, HOUR],
   adminIp: ["admin-ip", 10, HOUR],

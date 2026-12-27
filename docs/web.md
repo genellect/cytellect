@@ -365,6 +365,13 @@ review route `/workspace-review` (the workspace without its session gate) redire
   neither, never adopting; while outlines can be adopted it waits for them, as measuring other fields first would change
   what their run was made from. Groups and runs typed in 統計 without a design are compared the same way. The demo keeps
   the screen and the requests of its recording.
+- Production only, a result belongs to the images it was calculated from. Once an image is added or left out, a group, run or
+  pair changes, or an outline or a measurement does, the earlier result stays in view, marked
+  「変更する前の結果です」 (「変更する前の図です」 in グラフ), and that of the present images is calculated and
+  takes its place as soon as every image is measured. Nothing is asked, and no earlier result is deleted: it stays under
+  保存した図 and 保存した比較 and is drawn, copied and saved from its own record, with its own images and groups. The same
+  holds when an analysis is opened again. A tab that the researcher comes back to reads the workspace again when another tab
+  changed it.
 - Demo only: the AI composer also offers the recorded instructions (`snapshot/proposal-examples.json`)
   as examples. The header shows a デモ badge with the image source and limits (`snapshot/dataset.json`)
   and a ダウンロード link. Image, folder, drag-and-drop and CSV intake open a dialog that points to the
@@ -576,7 +583,9 @@ not advertise a download until a concrete release artifact is available.
 sign-in and the account ([below](#entry-screens-of-the-web-service)). The landing page, the demo, the planner, the download
 page, the privacy policy and `/legacy` are not in it. The screens call `/v1`
 on the address that serves them and none of the PC edition's own routes (`/v1/local/*`); they show no PC account,
-update or connection notice, no demo and no download. A run is read once a second (the other builds: every half
+update or connection notice, no demo and no download of the PC edition. A ZIP that a job has made is saved from the
+object storage: the screen asks for its address (`/v1/jobs/{jid}/files/{name}/link`) and opens it, and where a file cannot
+be saved it says why (the 14 days of an export are over, the storage does not answer now). A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
 
 The Web service has its own texts where those of the other builds speak of the PC, its administrator, an invitation
@@ -655,8 +664,7 @@ version is placed then loads the next screen whole, and needs files of its own v
 The screens know one thing about how people sign in: `signInAddress(next)` in `lib/web-account.ts`, the address that the button
 opens. The service returns to `next`, if that is `/workspace/` or `/account/` with its query or `/login/?done`, and otherwise to `/`. Whoever does
 not get in returns to `/login/` with the reason behind a `#`, which reaches no server and no log and which the screen takes out
-of the address at once. The service's side of it comes with unit W29 of the
-[plan](drafts/cloud-migration/plan.md).
+of the address at once. The entry and the relay do the rest ([Web sign-in](proposal-deployment.md#web-sign-in)).
 
 A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it
 was opened for:
@@ -684,7 +692,7 @@ To work on these screens with everything behind them:
 
 ```sh
 pnpm --filter @cytellect/web build:cloud
-uv run python scripts/cloud_stack.py      # http://localhost:8970; sign in at http://localhost:8972, which stands in for Google
+uv run python scripts/cloud_stack.py      # http://localhost:8970; a page on 8972 stands in for Google
 pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
 ```
 

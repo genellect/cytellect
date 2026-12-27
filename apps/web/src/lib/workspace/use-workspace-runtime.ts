@@ -221,7 +221,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // Images that an import has registered (takeFields): asked for again while they are read, read now, and the engine's last call.
   let fieldsWanted=false,taking:Promise<void>|null=null,fetching:Promise<unknown>|null=null,warmedAt=0;
   const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-  let closed=false,epoch=0,stopped=false,activeRunId:string|null=null,opened:string|undefined;
+  let closed=false,epoch=0,loads=0,stopped=false,activeRunId:string|null=null,opened:string|undefined;
   const runRequests=new Map<string,string>();
   let currentTargets=new Map<string,RuntimeTargets>(),registered=new Map<string,ImportedField>();
   // Answers received in this session, by message: only these can be applied (a reload shows the text; applying it
@@ -747,11 +747,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       return {...field,error:[...new Set([...existing,...failures])].join("\n")||undefined};
     })}});}else publish({});
   }
-  async function recoverRun(){
+  /** `left`: the opening that asks for it was left; the one after it recovers the run. */
+  async function recoverRun(left=()=>false){
     if(!state.data?.workspaceId||!("currentRun" in adapter))return;
     // The newest run of these settings. When it was adopted (for example the run of the fields that succeeded after
     // another failed), nothing is recovered: an older, failed run's candidates are not shown over adopted results.
     const latest=await adapter.currentRun(workspace(),specification.version);
+    if(left())return;
     publish({looked:new Set(latest?.steps.map(step=>step.field_id))});
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
     activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
@@ -949,17 +951,32 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const runtime={
     adapter,subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},getSnapshot:()=>state,
     async load(id?:string){closed=false;opened=id;warmedAt=0;
+      // Another opening may start, or the screen may close, while this one reads: only the last one goes on and reports. One
+      // left behind has no workspace to work on, and would say that the opening was over: what waits for it would start.
+      const own=++loads,left=()=>closed||own!==loads;
       // Another workspace: the answers held for the previous one are neither applied nor continued here.
       if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;}
       publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[],looked:null}:{})});
       if(savingMeasure)await measureSaved();
       // What is shown first loads first: a two-group design opens side by side on the first run's field
       // of each group (V-01), both together; any other design on its first field. The others follow.
-      try{const design=await openingDesign(id),pair=openingPair(design),opening=pair.length>1?pair:undefined;await refresh(id,true,opening?undefined:1,opening,design);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
+      try{const design=await openingDesign(id),pair=openingPair(design),opening=pair.length>1?pair:undefined;await refresh(id,true,opening?undefined:1,opening,design);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
+      if(left())return;
       try{
-        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();await recoverRun();}catch(error){publish({error:message(error)});throw error;}finally{publish({busy:false,loading:false,operation:""});saveDeferredRequest();}},
+        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());if(left())return;}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();await recoverRun(left);}catch(error){if(left())return;publish({error:message(error)});throw error;}finally{if(!left()){publish({busy:false,loading:false,operation:""});saveDeferredRequest();}}},
     /** Reads the saved state again; if the first reading failed, that one. */
     reload(){return state.data?exclusive("保存結果を再読み込み中",reloadSaved):runtime.load(opened);},
+    /** Reads the workspace again when another tab changed its images, stains or settings since; says whether it did. It never
+     * interrupts: with an operation running, the next look finds the change. */
+    async lookAgain():Promise<boolean>{
+      const id=state.data?.workspaceId,free=()=>!state.busy&&!savingMeasure&&!closed&&state.data?.workspaceId===id;
+      if(!id||!free())return false;
+      const version=state.assignments.version,saved=specification.version;
+      const [same,assignments,recorded]=await Promise.all([adapter.isSelectionCurrent(id),adapter.getChannelAssignments(id),readSpecification(id)]);
+      // What this tab saved meanwhile is no change of another one.
+      if(!free()||state.assignments.version!==version||specification.version!==saved||same&&assignments.version===version&&recorded.version===saved)return false;
+      await exclusive("保存結果を再読み込み中",reloadSaved);return true;
+    },
     /** The local service answers again (#284 W9): re-read the rows and fields. A row whose upload reached the API shows as
      * registered (the API joins it by the row's ID), a row still "pending" keeps its names, and recorded targets are placed.
      * Nothing is sent again here; sending a row again uses the same row ID, so the API returns the same field. */
@@ -1076,7 +1093,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       })().finally(()=>{taking=null;publish({arriving:false});});
     },
     ensureWorkspace(title?:string){return exclusive("ワークスペースを準備中",async()=>{if(state.data?.workspaceId)return state.data.workspaceId;const created=await adapter.create(title||dependencies.title);replaceData({...emptyData(),workspaceId:created.id,title:created.title});return created.id;});},
-    saveResultDraft(draft:{statistics?:unknown;figure?:unknown;additional_analyses?:unknown[];figure_proposals?:unknown[]}){return exclusive("統計・図の条件を保存中",async()=>{await checkCurrent();const spec={...currentSpecification(specification.spec?.target??state.activeTarget),...draft};specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;publish({});});},
+    saveResultDraft(draft:{statistics?:unknown;figure?:unknown;additional_analyses?:unknown[];figure_proposals?:unknown[]}){return exclusive("統計・図の条件を保存中",async()=>{await checkCurrent();const spec={...currentSpecification(specification.spec?.target??state.activeTarget),...draft};specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;publish({});return specification.spec;});},
     saveBackgrounds(backgrounds:Record<string,Record<string,{polygon:Point[];confirmed:true}>>,confirmed_channel_ids:string[]){return exclusive("背景領域を保存中",async()=>{await checkCurrent();publish({settings:{...state.settings,background:"confirmed_roi"}});specificationDirty=true;specification={...specification,spec:{...(specification.spec??{channel_assignment_version:state.assignments.version,target:state.activeTarget,settings:state.settings,processing:state.processing,measurement:null}),backgrounds,confirmed_channel_ids}};await persistSpecification(state.activeTarget);publish({});});},
     saveSelection(selection:unknown){return exclusive("対象選択を保存中",async()=>{await checkCurrent();await persistSpecification(specification.spec?.target??state.activeTarget);specification=await writeSpecification(workspace(),{version:specification.version,spec:{...specification.spec!,selection}});publish({});});},
     resultRecipe(field:string,target:ReviewTarget){return currentTargets.get(field)?.[target]?.recipe;},
