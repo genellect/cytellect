@@ -46,14 +46,16 @@ from .json_files import write_text_json
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
+from .older_results import as_before, latest_time_of
 from .regions import RegionModel
 from .saturation import methods_lines as saturation_lines
 from .untested import runs_independent, untested_reason
 
 # 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 2.1.0: the scale bar stands under the images, in
-# black, not on them (#347). The earlier versions replay saved figures.
-FIGURE_VERSION = "2.1.0"
-PUBLICATION_VERSIONS = ("2.0.0", "2.1.0")
+# black, not on them (#347). 2.2.0: the legend says what the figure shows and what was tested before it speaks of saturated pixels, and
+# names the groups in the order of the figure. The earlier versions replay saved figures.
+FIGURE_VERSION = "2.2.0"
+PUBLICATION_VERSIONS = ("2.0.0", "2.1.0", "2.2.0")
 FIGURE_VERSIONS = ("1.0.0", "1.0.1", *PUBLICATION_VERSIONS)
 # Every format a saved figure is drawn in, and the one the workspace shows first (SP-08): SVG, PDF and PNG are
 # drawn from one figure, so a format drawn later is the same drawing.
@@ -180,7 +182,7 @@ def pixel_area_words(source):
     return words.get(str(next(iter(origins))), "confirmed XY pixel area") if len(origins) == 1 else "the XY pixel area of each field"
 
 
-def common_statistics_methods(result):
+def common_statistics_methods(result, order=()):
     spec = result["spec"]
     association = result["analysis_kind"] == "region-association"
     pooled = over_units(result)
@@ -235,7 +237,7 @@ def common_statistics_methods(result):
         lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
         said = pooled and any(item["code"] == "threshold_types_differ" for item in source["acquisition"]["differences"])
         lines.extend(recorded_gate_lines(source.get("selection"), types=not said))
-        lines.extend(saturation_lines(source.get("selection")))
+        lines.extend(saturation_lines(source.get("selection"), order))
         if not pooled:
             lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                          f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
@@ -416,7 +418,8 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     if validated:
         canonical["spec"] = dict(canonical["spec"])  # The drawing may replace its plot; the caller's stays.
     else:
-        canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
+        with as_before(latest_time_of(result)):
+            canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     spec, rows = canonical["spec"], canonical["unit_summary"]
@@ -796,7 +799,8 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
             filename = f"{name}.csv"
             write_csv(output / filename, values)
             csv_files.append(filename)
-    methods = common_statistics_methods(canonical)
+    notes_last = figure_version not in ("2.0.0", "2.1.0")
+    methods = common_statistics_methods(canonical, order if notes_last else ())
     panels = []
     if image_figure is not None:
         from .figure_images import legend_sentence
@@ -809,8 +813,8 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
         import numpy as np
 
         np.savez_compressed(output / "figure-images.npz", allow_pickle=False, **arrays)
-    legend, gaps = (association_legend(canonical, order, drawn) if association
-                    else comparison_legend(canonical, order, drawn, presentation, panels))
+    legend, gaps = (association_legend(canonical, order, drawn, notes_last=notes_last) if association
+                    else comparison_legend(canonical, order, drawn, panels, notes_last=notes_last))
     (output / "methods.md").write_text(methods, encoding="utf-8")
     (output / "figure-legend.md").write_text(legend, encoding="utf-8")
     (output / "figure-caption.md").write_text("# Figure legend\n\n" + legend + "\n" + methods, encoding="utf-8")

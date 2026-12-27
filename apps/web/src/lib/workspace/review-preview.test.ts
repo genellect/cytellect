@@ -152,6 +152,13 @@ describe("a workspace of many fields", () => {
     // However many fields there are, the workspace is read with the same requests.
     expect(calls.request).toHaveBeenCalledTimes(8);
   });
+  it("reads neither pictures nor regions for a screen that loads its pictures itself, but the regions of those in view", async () => {
+    const data = await loadReviewPreview("latest", undefined, {pictures: false});
+    expect(data.fields).toHaveLength(150);expect(read()).toEqual([]);expect(calls.preview).not.toHaveBeenCalled();
+    expect(data.fields[98].results.nuclei).toMatchObject({revision: "n-f99", summary: {regions: 98}});
+    await loadReviewPreview("latest", undefined, {pictures: false, shown: new Set(["f7"])});
+    expect(read()).toEqual(["/v1/revisions/n-f7/region-result?field_id=f7"]);expect(calls.preview).not.toHaveBeenCalled();
+  });
   it("opens on the field the list shows first, by its name", async () => {
     await loadReviewPreview("latest");
     expect(read()).toEqual(["/v1/revisions/n-f150/region-result?field_id=f150"]);

@@ -15353,13 +15353,21 @@
           "p_value": {
             "type": "number",
             "title": "P Value"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conditions"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "method",
-          "p_value"
+          "p_value",
+          "conditions"
         ],
         "title": "LiveOmnibus"
       },

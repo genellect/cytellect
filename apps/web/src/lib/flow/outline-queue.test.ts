@@ -166,3 +166,23 @@ it("keeps what is unsaved in the tab until it is saved, and does without where n
   draftsOf("w", storage).keep([]);expect(all.size).toBe(0);
   const none = draftsOf("w", {getItem: () => {throw new Error();}, setItem: () => {throw new Error();}} as unknown as Storage);none.keep(left);expect(none.left()).toEqual([]);
 });
+
+it("saves the corrections of an image that has left the view, whose outlines were given back meanwhile", async () => {
+  const away = (revision: string) => ({...made(revision, []), summary: {regions: 5, channels: [], saturated: []}}) as SavedResult, asked: EditPlan[] = [];
+  let count = 0, now = away("r0"), answer = () => {};
+  const queue = createOutlineQueue({wait: async () => {}, name: () => `r${++count}`, save: async (_field, plan, sent) => {
+    const own = plan(now)!;asked.push(own);sent();
+    await new Promise<void>(resolve => {answer = resolve;});
+    return {saved: now = away(own.revision)};
+  }});
+  const step = (id: number): OutlineStep => ({key: `k${id}`, operation: "delete", ids: [id], polygon: []}), seen = (result: SavedResult) => queue.shown("f", result).map(({id}) => id);
+  queue.correct("f", made("r0", [1, 2, 3, 4, 5]), step(2));await settled();
+  queue.correct("f", made("r0", [1, 2, 3, 4, 5]), step(4));
+  expect(seen(away("r0"))).toEqual([1, 3, 5]);
+  answer();await settled();
+  expect(asked.map(({steps}) => steps.map(({ids}) => ids))).toEqual([[[2]], [[4]]]);
+  // It comes back into view while the second is saved: what was seen stays.
+  expect(seen(away("r1"))).toEqual([1, 3, 5]);expect(seen(made("r1", [1, 3, 4, 5]))).toEqual([1, 3, 5]);
+  answer();await settled();
+  expect(queue.getSnapshot()).toMatchObject({unsaved: 0, notes: []});expect(seen(made("r2", [1, 3, 5]))).toEqual([1, 3, 5]);
+});

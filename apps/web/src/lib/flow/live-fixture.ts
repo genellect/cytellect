@@ -25,7 +25,7 @@ export function liveOf(cells: Cells, {matched = false, control = null, tested = 
     measured_in: "a.u.", images, units, points, means, changes,
     counts: conditions.map(condition => {const own = units.filter(unit => unit.condition === condition);return {condition, observations: own.reduce((sum, unit) => sum + unit.observations, 0), selected_fields: own.reduce((sum, unit) => sum + unit.images, 0), experimental_units: own.length, cut_observations: 0};}),
     comparisons: tested ? changes.map((row, index) => ({...row, n_a: 3, n_b: 3, change: {...row.change, low: row.change.value - 1, high: row.change.value + 1}, p_value: (index + 1) / 100, p_holm: (index + 1) / 100})) : [],
-    omnibus: tested && conditions.length > 2 ? {method: "one-way ANOVA", p_value: .004} : null, left_out: [], saturated_observations: 0, saturated_fields: 0, brightness: null, without_other_settings: null, positive: null, legend: ["Test: made up"],
+    omnibus: tested && conditions.length > 2 ? {method: "one-way ANOVA", p_value: .004, conditions} : null, left_out: [], saturated_observations: 0, saturated_fields: 0, brightness: null, without_other_settings: null, positive: null, legend: ["Test: made up"],
     p_value: {shown: tested, reason: tested ? null : "units_needed", from_two: false}, notes: [], ...more};
 }
 

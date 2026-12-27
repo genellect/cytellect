@@ -76,7 +76,9 @@
 .nothing{min-height:300px;display:grid;place-items:center;color:#4a5565}
 .words{text-wrap:pretty;border-top:1px solid #e6e9ee;margin-top:10px;padding-top:12px;display:flex;flex-direction:column;gap:6px;color:#4a5565;font-size:14px}
 .headline{color:#1c2330;font-size:16px;font-weight:650}
-.changes{border-collapse:collapse;font-size:14px;color:#1c2330;align-self:flex-start}
+/* As wide as the panel, so that the caption stands in one line; the last column takes what is left. */
+.changes{border-collapse:collapse;font-size:14px;color:#1c2330;width:100%}
+.changes :is(th,td):not(:last-child){width:1%;white-space:nowrap}
 .changes caption{text-align:left;color:#4a5565;font-size:13px}
 .changes th{text-align:left;font-weight:600}
 .changes :is(th,td){padding:2px 18px 2px 0}

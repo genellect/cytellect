@@ -34,7 +34,7 @@ from .nuclear_detection import (
 from .nuclear_detection import PROTOCOL as SIZED_PROTOCOL
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
-from .older_results import as_before
+from .older_results import as_before, times_of
 from .plan_adoption import planning_methods, validate_revision_plan
 from .region_contracts import (
     AdoptedNuclearRecipe,
@@ -604,13 +604,14 @@ def _descriptive_shapes(result, dependencies, config):
 
 def _recompute_statistics(report, config, result, dependencies=None, provenance=None, features=None):
     """A saved result, calculated again: by the rules of today, or by those of its time if it was saved before (older_results.py)."""
-    calculated = _calculate_statistics(report, config, result, dependencies, provenance, features)
-    if not _matches(result, calculated):
-        with as_before():
-            older = _calculate_statistics(report, config, result, dependencies, provenance, features)
-        if _matches(result, older):
-            return older
-    return calculated
+    first = None
+    for time in times_of(result):
+        with as_before(time):
+            calculated = _calculate_statistics(report, config, result, dependencies, provenance, features)
+        if _matches(result, calculated):
+            return calculated
+        first = first or calculated
+    return first
 
 
 def _matches(saved, calculated) -> bool:

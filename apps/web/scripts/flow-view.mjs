@@ -17,14 +17,14 @@ const LINES = [
   ["missing", /画像 (\d+) 枚は、入っていない$|：測れたものがない$/],
   ["uncounted", /平均と n に入れていない（薄い点）$/],
   ["outline", /^輪郭を見てほしい画像 (\d+) 枚/],
-  ["n", /^1 回の実験とみて|^1 匹ずつなので|あと \d+ [回匹]で p 値が出る$|^p 値のない群：/],
+  ["n", /^1 回の実験とみて|^1 匹ずつなので|あと \d+ [回匹]で p 値が出る$|^p 値のない群：|なので p 値なし/],
   ["exposure", /撮影の設定が違|撮影の設定によるかもしれない|露光が違う|数値の形式が違/],
   ["dates", /別の日に撮っている$/],
   ["pixels", /(?:画素の大きさ|写っている広さ)が違う/],
   ["exported", /^書き出した画像/],
   ["saturation", /飽和/],
   ["caution", /撮り方の記録がファイルにない/],
-  ["value", /^平均 |^群の間の差：|^大きい点：|値か変化が同じなので、p 値は出ない$|核の明るさが、陽性と陰性の 2 つに分かれない|枚の(?:合計|平均|最大)$|読み方が違う$|^背景を引いた値$|^記録のままの値|^比べる組を選ぶと p 値が出る$|^差は、|を通して比べた$|^(?:一部の画像は、)?そのままでは比べられない/],
+  ["value", /^平均 |の間の差：|^大きい点：|値か変化が同じなので、p 値は出ない$|核の明るさが、陽性と陰性の 2 つに分かれない|枚の(?:合計|平均|最大)$|読み方が違う$|^背景を引いた値$|^記録のままの値|^比べる組を選ぶと p 値が出る$|^差は、|を通して比べた$|^(?:一部の画像は、)?そのままでは比べられない/],
 ];
 /** Which images a line means that only says how many: those of which this is true in the API's records. */
 const MEANT = [
@@ -38,7 +38,7 @@ function lineOf(text, {asked, answer, live, images}) {
   const [about, count] = LINES.flatMap(([kind, own]) => {const hit = text.match(own);return hit ? [[kind, Number(hit[1]) || null]] : [];})[0] ?? ["unknown", null];
   const said = code => live?.notes.find(note => note.code === code) ?? {};
   if (about === "n") {
-    const lacks = Number(text.match(/あと (\d+) /)?.[1] ?? 0), untested = text.startsWith("p 値のない群");
+    const lacks = Number(text.match(/あと (\d+) /)?.[1] ?? 0), untested = /^p 値のない群|なので p 値なし/.test(text);
     // It speaks of the groups that it names, by their images; of all where it names none.
     const {conditions = []} = said(untested ? "groups_not_tested" : "units_needed"), all = new Set(live?.units.map(({condition}) => condition)).size;
     const fields = lacks || untested ? conditions.length && conditions.length < all ? placesIn(live).filter(({condition}) => conditions.includes(condition)).flatMap(unit => unit.fields) : null : null;
@@ -220,10 +220,10 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
     async figure() {
       const revision = new Map(shown.asked.images.map(image => [image.field_id, image.revision_id])), tables = {};
       for (const [field, own] of revision) tables[field] = (await read(`/v1/revisions/${own}/region-result?field_id=${field}`))?.report?.field_tables?.[field];
-      // Every visible line of text beside it, but for controls, tables, folded parts, what is drawn, and the words of progress.
+      // Every visible line of text beside it, but for controls, tables (unless they say why there is no p value), folded parts, what is drawn, and the words of progress.
       const lines = await figure.evaluate(root => {
         const no = "button, input, table, svg, h2, h3, summary, details:not([open]), [role=img], [role=status], [role=menu], [aria-label='陽性の境目']";
-        return [...new Set([...root.querySelectorAll("*")].filter(line => line.getClientRects().length && !line.closest(no) && [...line.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim()))
+        return [...new Set([...root.querySelectorAll("*")].filter(line => line.getClientRects().length && (!line.closest(no) || line.closest("table") && /なので p 値なし/.test(line.textContent) && !line.querySelector("*")) && [...line.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim()))
           .map(line => [...line.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join("").trim()))];
       });
       return figureOf(shown, tables, (await screen.fields()).filter(({id}) => !out.has(id)), lines);

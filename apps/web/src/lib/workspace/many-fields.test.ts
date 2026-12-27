@@ -7,7 +7,7 @@ import {createApiAdapter, type SelectionEntry, type WorkspaceRun} from "./api-ad
 import {applySuggestions, suggestAssignments} from "./assignment-suggestions";
 import {emptyDesign} from "./experiment-design";
 import {shortFieldNames} from "./field-names";
-import {PREVIEW_FAILED, RESULTS_FAILED, listImage, unreadRows} from "./review-preview";
+import {loadReviewPreview, PREVIEW_FAILED, RESULTS_FAILED, listImage, unreadRows} from "./review-preview";
 import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe} from "./use-workspace-runtime";
 
 const FIELDS = 300, ids = Array.from({length: FIELDS}, (_, index) => `f${String(index).padStart(3, "0")}`);
@@ -86,6 +86,16 @@ describe("a workspace of 300 fields (I07)", () => {
     expect(runtime.currentResult("f200", "nuclei")!.summary).toBeUndefined();
     runtime.showFields(["f000"]);runtime.showFields(["f200"]);await settled();
     expect(asked("/region-result")).toHaveLength(2);expect(images()).toHaveLength(2);
+  });
+  it("reads the regions alone of what is in view, for a screen that loads its pictures itself", async () => {
+    server({adopted: true});
+    const runtime = createWorkspaceRuntime({adapter: createApiAdapter({wait: async () => {}}), pictures: false, loadPreview: (id, fields, options) => loadReviewPreview(id, fields, {...options, pictures: false})});
+    await runtime.load("w");await settled();
+    expect(asked("/region-result")).toEqual([]);
+    runtime.showFields(["f200", "f201"]);await settled();
+    expect(asked("/region-result")).toHaveLength(2);expect(images()).toEqual([]);
+    await vi.waitFor(() => expect(runtime.currentResult("f201", "nuclei")).toMatchObject({masks: {regions: [{id: 1}]}}));
+    expect(runtime.currentResult("f000", "nuclei")!.summary).toBeDefined();
   });
   it("reads the images of the cards in view alone, a few at a time, and of none that was scrolled past", async () => {
     server({adopted: true});const runtime = await open();let under = 0, most = 0;

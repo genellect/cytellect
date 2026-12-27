@@ -20,18 +20,25 @@ export interface ThumbnailProps {
   size: number;
   /** ``wait``: its nuclei are not found yet. ``failed``: they could not be. */
   state?: "wait" | "failed" | null;
+  /** It comes near the part of the page that is seen, or leaves it. The same function every time. */
+  onNear?: (field: string, near: boolean) => void;
 }
 
 interface Stained extends Omit<PictureLayer, "slope" | "offset"> {range: PlaneRange | null; scale: string}
 /** One image of many: its stains and the outlines of its nuclei, drawn when it comes into view. A stain is shown on one scale of
  * brightness in all images, but for one that stands ``alone``. */
-export const Thumbnail = memo(function Thumbnail({field, width, height, stains, contours, positive = null, alone = false, size, state = null}: ThumbnailProps) {
+export const Thumbnail = memo(function Thumbnail({field, width, height, stains, contours, positive = null, alone = false, size, state = null, onNear}: ThumbnailProps) {
   const canvas = useRef<HTMLCanvasElement>(null), [near, setNear] = useState(false), [shown, setShown] = useState<readonly Stained[] | null>(null), [lost, setLost] = useState(false);
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {rootMargin: "300px"});
     observer.observe(canvas.current!);
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    if (!near || !onNear) return;
+    onNear(field, true);
+    return () => onNear(field, false);
+  }, [near, field, onNear]);
   const key = stains.map(({id, color}) => `${id} ${color}`).join("\n");
   useEffect(() => {
     if (!near) return;

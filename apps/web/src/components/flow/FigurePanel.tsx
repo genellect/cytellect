@@ -51,7 +51,7 @@ function Lines({lines, onAction}: {lines: readonly Line[]; onAction: FigureProps
 }
 
 /** While images are still measured, the points and means that there are: a p value of a part would only change again. */
-const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, notes: [], legend: []});
+const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, notes: [], legend: [], left_out: [], changes: live.spec.conditions.length > 2 && !live.spec.contrasts?.length ? [] : live.changes});
 
 /** What came out: the figure of one measure, its words, and the other measures as small figures to choose from. */
 export function FigurePanel({measures, offered, answers, groups, runs, height, missing, measured, waiting, asking, pending, part, out, error, selected, imageName, onImage, onMeasure, onAction, onKeep, note, shift, onShift, pairs, before = null}: FigureProps) {
@@ -75,7 +75,7 @@ export function FigurePanel({measures, offered, answers, groups, runs, height, m
     {/* What stands below an earlier figure is about that one, and there is nothing to be done with it. */}
     {words && <div className={styles.words}>
       {words.headline && <p className={styles.headline}>{words.headline}</p>}
-      {words.changes.length > 0 && <table className={styles.changes}><caption>{words.against ? `${words.against} との比較` : "比べた組"}</caption><tbody>
+      {words.changes.length > 0 && <table className={styles.changes}><caption>{words.against ? `${words.against} との比較` : "比べた組"}{words.untested && `（${words.untested}）`}</caption><tbody>
         {words.changes.map(({name, text, p}) => <tr key={name}><th scope="row">{name}</th><td>{text}</td><td>{p}</td></tr>)}</tbody></table>}
       {pairs && !partial && !before && (choosing ? <div className={styles.pairs} role="group" aria-label="比べる組" onKeyDown={event => {if (event.key === "Escape") {event.stopPropagation();setPicking(null);}}}>
         <p role="status">{choosing.first ? `「${groups.find(({condition}) => condition === choosing.first)?.label ?? choosing.first}」と比べる群を押す` : "図の群を 2 つ押すと、その組を比べる。もう一度押すと、比べない"}</p>

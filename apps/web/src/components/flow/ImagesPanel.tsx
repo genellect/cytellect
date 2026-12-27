@@ -23,6 +23,8 @@ interface Props {
   /** On a screen that is touched: a tap chooses an image instead of opening it. */
   choosing: boolean;
   onOpen: (field: string) => void;
+  /** An image comes near the part of the page that is seen, or leaves it. */
+  onNear: (field: string, near: boolean) => void;
   /** The images ticked for a change of their group or run. */
   onSelect: (selected: ReadonlySet<string>) => void;
   onChange: (next: Experiment) => void;
@@ -80,7 +82,7 @@ function useDrop(onDrop: (images: string[], to: Move) => void) {
 const Tick = ({checked, label, title, onTick, ...rest}: {checked: boolean; label: string; title: string; onTick: (on: boolean, through: boolean) => void; tabIndex?: number}) => <label className={styles.tick} data-on={checked || undefined} title={title}>
   <input type="checkbox" checked={checked} aria-label={label} onChange={event => onTick(event.target.checked, (event.nativeEvent as MouseEvent).shiftKey)} {...rest}/></label>;
 
-export function ImagesPanel({experiment, fields, view, stains, sources, height, opened, selected, choosing, onOpen, onSelect, onChange, beside: helps}: Props) {
+export function ImagesPanel({experiment, fields, view, stains, sources, height, opened, selected, choosing, onOpen, onNear, onSelect, onChange, beside: helps}: Props) {
   const byId = useMemo(() => new Map(fields.map(field => [field.id, field])), [fields]), grid = useMemo(() => gridOf(experiment, fields.map(({id}) => id)), [experiment, fields]);
   const [element, width] = useWidth(), units = experiment.units ?? [], place = new Map(units.map(({id}, index) => [id, index]));
   const {size, across} = pictureSize(grid, width, height, fields[0] ? fields[0].height / Math.max(fields[0].width, 1) : 1), cell = {width: across * (size + GAP) - GAP}, animal = experiment.unit === "animal", unitWord = animal ? "個体" : "実験回";
@@ -114,7 +116,7 @@ export function ImagesPanel({experiment, fields, view, stains, sources, height, 
       <button type="button" className={styles.open} data-picture="" tabIndex={-1} aria-describedby={help} aria-pressed={choosing ? ticked : opened === id} data-opened={opened === id || undefined} aria-label={`${name}、${field.label}${own.count === null ? "" : `、核 ${own.count} 個`}${ticked ? "、選択中" : ""}`} title={field.label}
         onFocus={event => stop(event.currentTarget)} onKeyDown={event => keys(event, id)}
         onClick={event => choosing || event.shiftKey || event.metaKey || event.ctrlKey ? tickOne(id, event.shiftKey) : onOpen(id)}>
-        <Thumbnail field={id} width={field.width} height={field.height} stains={stains} contours={own.outlines} positive={own.positive} size={size} state={own.state}/>
+        <Thumbnail field={id} width={field.width} height={field.height} stains={stains} contours={own.outlines} positive={own.positive} size={size} state={own.state} onNear={onNear}/>
       </button>
       <Tick checked={ticked} label={`${field.label} を選ぶ`} title="Shift を押しながら選ぶと、間の画像も選ぶ" tabIndex={-1} onTick={(_, through) => tickOne(id, through)}/>
     </span>;

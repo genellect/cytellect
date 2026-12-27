@@ -17,7 +17,7 @@ planes, which their largest values show.
 """
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from statistics import median
 from typing import TYPE_CHECKING, Any
@@ -232,9 +232,11 @@ def warnings_of(counts: Collection[Mapping[str, Any]]) -> list[str]:
     return [code for code, key in ((SATURATED, "saturated"), (UNKNOWN, "unknown")) if any(count[key] for count in counts)]
 
 
-def methods_lines(selection: Mapping[str, Any] | None) -> list[str]:
-    """What a figure's Methods and legend say about the saturated regions of a saved result; nothing where it has none."""
-    counts = (selection or {}).get("saturation") or []
+def methods_lines(selection: Mapping[str, Any] | None, order: Sequence[str] = ()) -> list[str]:
+    """What a figure's Methods and legend say about the saturated regions of a saved result; nothing where it has none. ``order``: that of
+    the groups in the figure; a result holds them in the order in which its images came."""
+    place = {group: index for index, group in enumerate(order)}
+    counts = sorted((selection or {}).get("saturation") or [], key=lambda count: place.get(count["condition"], len(place)))
 
     def said(key: str) -> str:
         return ", ".join(f"{count[key]:,} of {count['regions']:,} regions ({count[key] / count['regions']:.1%})"

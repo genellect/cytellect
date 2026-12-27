@@ -5351,6 +5351,8 @@ export interface components {
             method: string;
             /** P Value */
             p_value: number;
+            /** Conditions */
+            conditions: string[];
         };
         /**
          * LivePoints

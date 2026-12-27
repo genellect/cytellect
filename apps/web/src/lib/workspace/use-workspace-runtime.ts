@@ -159,6 +159,8 @@ type Dependencies = {
   followBeside?:boolean;
   /** What was changed elsewhere (another window) is read again and the action goes on with it, instead of being refused. */
   rereads?:boolean;
+  /** False: the screen loads the pictures itself, and of the fields on it only the regions are read. */
+  pictures?:boolean;
   adapter?:Adapter; /** The name a new workspace gets. */ title?:string; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
   readSpecification?:(workspace:string)=>Promise<RuntimeSpecification>; writeSpecification?:(workspace:string,value:RuntimeSpecification)=>Promise<RuntimeSpecification>};
 const emptyData = (): ReviewData => ({workspaceId:"",title:"画像解析",fields:[],channels:[]});
@@ -724,10 +726,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Reads the images of a field on screen and the regions of its results. */
   async function readField(id:string){
     const field=fieldOf(id),key=`${id}\u0000screen`,revisions=partialOf(id);
-    if(!field||reading.has(key)||unread.has(key)||!revisions.length&&field.channels.every(channel=>hasPreview(field,channel.id)))return;
+    if(!field||reading.has(key)||unread.has(key)||!revisions.length&&(dependencies.pictures===false||field.channels.every(channel=>hasPreview(field,channel.id))))return;
     reading.add(key);const images={id,channels:field.channels,previews:{...field.previews},previewDisplay:{...field.previewDisplay}},kept=new Set(Object.values(field.previews));
     const results=new Map<string,SavedResult>(),size=sizes;let failed=false;
-    const [complete]=await Promise.all([readPreviews(images),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{failed=true;}})]);
+    const [complete]=await Promise.all([dependencies.pictures===false?true:readPreviews(images),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{failed=true;}})]);
     // Read before the pixel size changed: whatever became of it, it is read again (`readWhole`).
     const early=size!==sizes;if(early){results.clear();failed=false;}
     reading.delete(key);if(!early&&(!complete||failed))unread.add(key);

@@ -23,6 +23,7 @@ from .descriptive_contracts import (
 )
 from .experiment_strata import StratumRecord
 from .group_comparison_contracts import ComparisonEstimates, ComparisonSelection
+from .older_results import brightness_decided
 from .positive_nuclei_contracts import PositiveDecision
 from .region_comparison_contracts import (
     AcquisitionRecords,
@@ -200,7 +201,7 @@ class RegionComparisonRequestV3(RegionModel):
             raise ValueError("region_comparison_condition_scope_mismatch")
         if any(not value.strip() or any(ord(char) < 32 for char in value) for value in self.conditions):
             raise ValueError("region_comparison_invalid_text")
-        if self.selection.metric.endswith("_corrected"):
+        if self.selection.metric.endswith("_corrected") and brightness_decided():
             # Whether the background is subtracted follows from all compared images (brightness.py), not from the request.
             raise ValueError("comparison_brightness_named_by_its_measure")
         if self.plot.group_order and (set(self.plot.group_order) != groups or len(self.plot.group_order) != len(groups)):

@@ -1220,6 +1220,7 @@
     "apps/web/src/lib/flow/table-words.ts",
     "apps/web/src/lib/flow/table.ts",
     "apps/web/src/lib/flow/use-actions.ts",
+    "apps/web/src/lib/flow/use-in-view.ts",
     "apps/web/src/lib/flow/use-live.ts",
     "apps/web/src/lib/flow/use-media.ts",
     "apps/web/src/lib/flow/use-more.ts",
@@ -1328,6 +1329,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "60b86a96f095a28031e56a5cae44e88597000bd2122f19cc44dee394417e74be",
+  "sources_sha256": "383c7b188d1823c873d89ebdd0c4eaa34d3f5433d2b86c9fd1d1a6f7d46eb890",
   "output_sha256": "932ff8310f5a876199534261a2f922d474fe2f386e05b52faa7d90add6fda6b8"
 }

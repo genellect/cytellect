@@ -10,7 +10,7 @@ import hashlib
 import json
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from functools import cache
 from typing import Annotated, Any, Literal
@@ -167,6 +167,8 @@ class LiveDifference(LiveChange):
 class LiveOmnibus(RegionModel):
     method: str
     p_value: float
+    # The groups that it compares: not those with too few experiments.
+    conditions: list[str]
 
 
 class LiveLeftOut(RegionModel):
@@ -236,8 +238,8 @@ class LiveComparison(RegionModel):
     p_value: PValueState
     # What the screen says beside the figure, in its own words.
     notes: list[ComparisonNote]
-    # The sentences of the legend about saturated cells, the differences, the tests, how the images were taken, and what the researcher left out
-    # and corrected, as a saved figure has them.
+    # The legend for a paper, sentence by sentence: what the figure shows, n, the differences and tests, then how the images were taken, what
+    # the researcher left out and corrected, and saturated cells. As a saved figure has it.
     legend: list[str]
     # What the differences would be without the runs that are drawn hollow; None when there are none.
     without_other_settings: WithoutOtherSettings | None
@@ -276,8 +278,7 @@ def _positive(judged, nuclei, place: dict[str, int]) -> dict[str, Any]:
 
 
 def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
-    from cytellect_analysis.experiment_comparison_text import acquisition_sentences, test_annotations
-    from cytellect_analysis.saturation import methods_lines as saturation_lines
+    from cytellect_analysis.figure_legend import screen_legend
 
     images = sorted({row["field_id"] for row in value["plot_data"]})
     place = {fid: index for index, fid in enumerate(images)}
@@ -294,8 +295,7 @@ def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
-        "p_value": value["p_value"], "notes": value["notes"], "legend": [
-            *saturation_lines(value["selection"]), *test_annotations(value, value["spec"]["conditions"], "value").legend, *acquisition_sentences(value)],
+        "p_value": value["p_value"], "notes": value["notes"], "legend": screen_legend(value),
         "without_other_settings": value["without_other_settings"], "brightness": _part(LiveBrightness, value["brightness"]) if value["brightness"] else None,
         "positive": None if judged is None else _positive(judged, nuclei, place)})
 
@@ -372,7 +372,7 @@ def register_live_comparison_routes(api, store, owner, workspace):
         reports: dict[str, dict] = {}
         history: dict[str, dict] = {}
         found: dict[str, tuple[LiveImage, dict, dict]] = {}
-        missing = []
+        missing, shared = [], Counter(image.revision_id for image in images)
         for image in sorted(images, key=lambda item: item.field_id):
             fid, result = image.field_id, results[image.revision_id]
             if not is_region(result) or fid not in result["config"].get("field_snapshot", {}) or fid not in registered:
@@ -381,14 +381,17 @@ def register_live_comparison_routes(api, store, owner, workspace):
                 missing.append(fid)
                 continue
             def saved_report(result=result):
-                if result["id"] not in reports:
-                    try:
-                        reports[result["id"]] = read_json(store.files.get(result["result_dir"], "measurements.json"))
-                    except STORAGE_FAULTS:
-                        raise
-                    except (OSError, ValueError):
-                        reports[result["id"]] = {"field_tables": {}}  # its file is gone or broken: an image without a result
-                return reports[result["id"]]
+                if result["id"] in reports:
+                    return reports[result["id"]]
+                try:
+                    report = read_json(store.files.get(result["result_dir"], "measurements.json"))
+                except STORAGE_FAULTS:
+                    raise
+                except (OSError, ValueError):
+                    report = {"field_tables": {}}  # its file is gone or broken: an image without a result
+                if shared[result["id"]] > 1:  # else nobody asks for it again, and a thousand of them fill the memory
+                    reports[result["id"]] = report
+                return report
 
             def saved_history(result=result):
                 if result["id"] not in history:

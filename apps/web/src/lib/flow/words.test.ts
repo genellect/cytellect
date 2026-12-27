@@ -38,9 +38,26 @@ describe("what came out", () => {
     const words = wordsOf(liveOf(cells({DMSO: [100, 100, 100], A: [124, 124, 124], B: [94, 94, 94]}), {matched: true, control: "DMSO"}));
     expect(words).toMatchObject({headline: "群の間の差：p = 0.004", against: "DMSO", changes: [{name: "A", text: "+24%", p: "p = 0.01"}, {name: "B", text: "−6%", p: "p = 0.02"}]});
   });
+  it("names the groups that are tested together where others are shown, and gives every difference its size, with the reason for no p value once beside them", () => {
+    const four = {DMSO: [100, 100], "0.1uM": [113, 113, 113], "1uM": [92, 92, 92], "10uM": [2, 2, 2]}, live = liveOf(cells(four), {matched: true, control: "DMSO"});
+    const lacks = (names: string[], units = 2) => ({left_out: names.map(condition => ({condition, units, needed: 3 - units})), notes: [note("groups_not_tested", {conditions: names})]});
+    const omnibus = {method: "block ANOVA", p_value: .03, conditions: ["0.1uM", "1uM", "10uM"]}, words = wordsOf({...live, ...lacks(["DMSO"]), comparisons: [], omnibus});
+    expect(words).toMatchObject({headline: "0.1uM・1uM・10uM の間の差：p = 0.03", against: "DMSO", untested: "DMSO は 2 回なので p 値なし",
+      changes: [{name: "0.1uM", text: "+13%", p: null}, {name: "1uM", text: "−8%", p: null}, {name: "10uM", text: "−98%", p: null}], lines: [], more: []});
+    // One treated group alone lacks runs: the reason stands in its row.
+    const one = wordsOf({...live, ...lacks(["1uM"], 1), comparisons: live.comparisons.filter(row => row.group_a !== "1uM"), omnibus: {...omnibus, conditions: ["DMSO", "0.1uM", "10uM"]}});
+    expect(one).toMatchObject({headline: "DMSO・0.1uM・10uM の間の差：p = 0.03", untested: null, changes: [{p: "p = 0.01"}, {name: "1uM", text: "−8%", p: "1uM は 1 回なので p 値なし"}, {p: "p = 0.03"}], lines: []});
+    // Nothing is tested: the sizes are there all the same.
+    const all = wordsOf({...live, ...lacks(Object.keys(four)), notes: [note("units_needed", {conditions: Object.keys(four), needed: 1})], comparisons: [], omnibus: null});
+    expect(all).toMatchObject({headline: "", untested: "どの群も 2 回なので p 値なし", lines: [{text: "あと 1 回で p 値が出る"}]});
+    // A single run of everything is said in its own line.
+    expect(wordsOf({...live, ...lacks(Object.keys(four), 1), notes: [note("one_unit")], comparisons: [], omnibus: null})).toMatchObject({untested: null, changes: [{p: null}, {p: null}, {p: null}], lines: [{action: "divide"}]});
+    const many = liveOf(cells(Object.fromEntries(["DMSO", "a", "b", "c", "d", "e"].map((name, index) => [name, [index + 1, index + 1, index + 1]]))), {control: "DMSO"});
+    expect(wordsOf({...many, omnibus: {...omnibus, conditions: ["a", "b", "c", "d", "e"]}}).headline).toBe("DMSO を除く群の間の差：p = 0.03");
+  });
   it("names both groups when they are not all compared with one", () => {
     const live = liveOf(cells({a: [1, 1, 1], b: [2, 2, 2], c: [3, 3, 3]}), {control: "a"});
-    live.comparisons[1] = {...live.comparisons[1], group_b: "b", mean_b: 2, change: {kind: "percent", value: 50}};
+    live.changes[1] = live.comparisons[1] = {...live.comparisons[1], group_b: "b", mean_b: 2, change: {kind: "percent", value: 50}};
     expect(wordsOf(live)).toMatchObject({against: null, changes: [{name: "a → b"}, {name: "b → c", text: "+50%"}]});
   });
   it("says the change also without a test, and nothing for one group", () => {
@@ -74,13 +91,13 @@ describe("the lines beside the figure", () => {
   it("says what to do where no pair was chosen, and nothing where all groups are tested together", () => {
     const none = liveOf(cells({a: [1, 2, 3], b: [2, 3, 4], c: [3, 4, 5]}), {chosen: [], tested: false, more: {p_value: {shown: false, reason: "none_chosen", from_two: false}}});
     expect(wordsOf(none)).toMatchObject({headline: "", changes: [], lines: [{text: "比べる組を選ぶと p 値が出る", action: null}]});
-    expect(wordsOf({...none, omnibus: {method: "one-way ANOVA", p_value: .004}, p_value: {shown: true, reason: null, from_two: false}})).toMatchObject({headline: "群の間の差：p = 0.004", lines: []});
+    expect(wordsOf({...none, omnibus: {method: "one-way ANOVA", p_value: .004, conditions: ["a", "b", "c"]}, p_value: {shown: true, reason: null, from_two: false}})).toMatchObject({headline: "群の間の差：p = 0.004", lines: []});
   });
   it("says once that a difference is that within the runs, where the lines of the figure stand otherwise", () => {
     const live = liveOf(cells({DMSO: [100, 100, 100], A: [124, 124, 124], B: [94, 94, 94]}), {matched: true, control: "DMSO"});
     expect(wordsOf(live).lines).toEqual([]);
     // Another pair rests on other runs, or the size is a mean of ratios: it is not that of the two lines.
-    live.comparisons = live.comparisons.map((row, index) => index ? row : {...row, change: {kind: "percent", value: 10}});
+    live.changes = live.comparisons = live.comparisons.map((row, index) => index ? row : {...row, change: {kind: "percent", value: 10}});
     expect(wordsOf(live)).toMatchObject({changes: [{name: "A", text: "+10%"}, {name: "B"}], lines: [{text: "差は、両方の群がある回の中で比べた値", action: null}]});
     live.spec = {...live.spec, unit: "animal"};
     expect(wordsOf(live).lines[0].text).toBe("差は、両方の群がある個体の中で比べた値");

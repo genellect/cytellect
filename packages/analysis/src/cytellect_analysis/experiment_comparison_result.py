@@ -67,6 +67,7 @@ from .field_summary_source import field_inputs
 from .gfp_selection import gate_record_key, gate_warnings, threshold_types
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
+from .older_results import brightness_decided, means_of_one_scale, types_of_images
 from .region_source import source_fingerprint
 from .saturation import counted_by_condition, saturated_regions
 
@@ -290,12 +291,15 @@ def _how_taken(record, found, taken) -> list[dict[str, Any]]:
     record["differences"], record["shifts"] = found["taken"], found["shifts"]
     record["units_with_other_settings"] = sorted({name for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for name in item["units"]})
     record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in {own.state for own in found["differences"].values()} | {found["omnibus_state"]}]
+    pairs = [[*own.own.first, *own.own.second] for own in found["differences"].values() if own.own.why is None]
+    if not types_of_images():
+        if not all(map(taken.on_one_scale, pairs)):
+            record["types_differ_between_units"] = True
     # A mean of values on different scales says nothing: these groups are drawn without one.
-    if apart := [group for group, own in found["shown"].items() if not taken.on_one_scale(own)]:
+    elif apart := [group for group, own in found["shown"].items() if not taken.on_one_scale(own)]:
         record["without_mean"] = apart
-        compared = [[*own.own.first, *own.own.second] for own in found["differences"].values() if own.own.why is None]
         record["types_differ_between_units"] = found["kind"] == "paired" and any(not taken.on_one_scale(own) for own in (
-            *compared, *([[unit for unit in found["tested"]]] if found["omnibus"] else [])))
+            *pairs, *([[unit for unit in found["tested"]]] if found["omnibus"] else [])))
     notes: dict[str, dict[str, Any]] = {}
     for item in record["differences"]:
         note = notes.setdefault(item["code"], {"code": item["code"], "conditions": [], "units": []})
@@ -386,7 +390,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
         observations, sources = positives.observations(source.nuclei, judged, source.snapshot, source.fields, selection_asked, source.excluded)
     images, unit_ledger, selected, ledger, missing, selection_counts = _ledgers(source, observations, sources, request, metric)
     stain = _stain_of(request.selection, gate)
-    if brightnesses.is_brightness(metric) and stain is not None:
+    if brightnesses.is_brightness(metric) and stain is not None and brightness_decided():
         decision = brightnesses.decide(sources, stain, _places(selected))
         for rows in (ledger, selected):
             brightnesses.compare_as(decision, rows, source.pixels)
@@ -422,7 +426,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
     changes = _changes(found, metric, taken)
     # The runs that are named because their groups were taken with other settings; the differences are calculated anew without them.
     others = {(group, name) for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for group in (*item["conditions"], *item["others"]) for name in item["units"]}
-    hollow, without = {(unit.group, unit.unit) for unit in units if (unit.group, unit.block) in others}, None
+    hollow, without = {(unit.group, unit.unit) for unit in units if (unit.group, unit.block) in others and brightness_decided()}, None
     if hollow:
         kept_units = [unit for unit in units if (unit.group, unit.unit) not in hollow]
         without = {"units": acquisition["units_with_other_settings"], "changes": [*_changes(compared_units(kept_units), metric, taken).values()] if kept_units else []}
@@ -451,7 +455,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
         if unit.block is not None and unit.group in found["joined"]:
             blocks[unit.block][unit.group] = unit.unit
     unresolved = compartment_missing_summary(source.config, request.conditions)
-    return RegionComparisonResultV3.model_validate({
+    result = RegionComparisonResultV3.model_validate({
         "inference_version": VERSION, "revision_id": source.revision_id, "source_fingerprint": source.fingerprint,
         "spec": spec.model_dump(mode="json"), "metric": metric, "unit": unit_name, "region": sources[0]["region_set"], "channel": channel,
         "source_fields": sources, "source_field_ledger": images, "observation_ledger": ledger if nuclei else [], "plot_data": selected,
@@ -484,11 +488,21 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
         "compartment_missing": None if unresolved is None else CompartmentMissingSummary.model_validate(unresolved).model_dump(mode="json"),
         "stratum": source.config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
         "p_value": p_value, "notes": [*lines, *notes]}).model_dump(mode="json")
+    return result if brightness_decided() else _without_brightness(result)
+
+
+def _without_brightness(result: dict[str, Any]) -> dict[str, Any]:
+    """The result as it was saved before its brightness was decided (older_results.py)."""
+    for row in result["unit_summary"]:
+        row.pop("other_settings", None)
+    for note in result["notes"]:
+        note.pop("limit_from", None)
+    return {name: value for name, value in result.items() if name not in ("brightness", "positive", "nucleus_ledger", "without_other_settings")}
 
 
 def _means(taken: Taken, **values) -> dict[str, Any]:
     """The mean of these values under each name. There is none of brightnesses on different scales, and then the reason is with them."""
-    found = {name: mean(unit.value for unit in own) if taken.on_one_scale(own) else None for name, own in values.items()}
+    found = {name: mean(unit.value for unit in own) if taken.on_one_scale(own) or not means_of_one_scale() else None for name, own in values.items()}
     return {**found, **({"mean_missing_reason": "values_on_different_scales"} if None in found.values() else {})}
 
 

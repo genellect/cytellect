@@ -1,3 +1,4 @@
+import {isPartial} from "../workspace/result-regions";
 import type {SavedResult} from "../workspace/api-adapter";
 import type {EditOutcome, EditPlan} from "../workspace/use-workspace-runtime";
 import {corrected, withoutStep, type Contour, type Outlines, type OutlineStep} from "./outline-steps";
@@ -49,6 +50,8 @@ const HELD = 8;
 const DONE = {delete: "消した核", add: "描いた輪郭", replace: "描き直した輪郭", split: "分けた核", merge: "つないだ核"} as const;
 
 export const outlinesOf = ({masks, rows}: SavedResult): Outlines => ({contours: masks.regions, ids: [...new Set([...masks.regions.map(({id}) => id), ...rows.map(({region_id}) => Number(region_id))])]});
+/** Of an image that is not in view only the number of its regions is known: what was held of it stays. */
+const outlinesIn = (result: SavedResult, held: Outlines | null) => isPartial(result) ? held : outlinesOf(result);
 const leads = (keys: readonly string[], steps: readonly OutlineStep[]) => keys.length <= steps.length && keys.every((key, at) => steps[at].key === key);
 /** One short reason, where there is one that helps. */
 const reasonOf = (text: string) => {const [first] = text.replace(/^編集を保存できませんでした。/, "").split("。");return !first || first.startsWith("もう一度保存") ? "" : `${first}。`;};
@@ -94,7 +97,7 @@ export function createOutlineQueue({wait = ms => new Promise(resolve => setTimeo
     const outcome = await save(field, result => {
       const known = line.saved.find(({revision}) => revision === result.revision);
       if (!known || sure(known) && result.revision !== line.at) return null;
-      settled(line, known);line.at = result.revision;known.outlines ??= outlinesOf(result);
+      settled(line, known);line.at = result.revision;known.outlines ??= outlinesIn(result, null);
       if (!left(line)) return {...planOf(line, known), over: []};
       own = nextOf(line);return planOf(line, own);
     }, () => {goes(line, own!);publish();});
@@ -103,7 +106,7 @@ export function createOutlineQueue({wait = ms => new Promise(resolve => setTimeo
     if (sent?.asked) sent.asked.out = false;
     if ("saved" in outcome) {
       const {revision} = outcome.saved, known = line.saved.find(own => own.revision === revision)!, wanted = !line.wish || line.wish === revision;
-      settled(line, known);known.outlines = outlinesOf(outcome.saved);
+      settled(line, known);known.outlines = outlinesIn(outcome.saved, known.outlines);
       // Something that was asked for after it counts instead, or what another window has done: the next turn sees that.
       if (outcome.unused) {publish({offline: false});return wanted ? 1 : 0;}
       line.at = revision;together = Math.min(TOGETHER, together * 2);
@@ -148,9 +151,9 @@ export function createOutlineQueue({wait = ms => new Promise(resolve => setTimeo
       if (!line || !known || !left(line)) return result.masks.regions;
       const before = drawn.get(field);
       if (before?.of === line && before.steps === line.steps && before.revision === result.revision) return before.contours;
-      known.outlines ??= outlinesOf(result);
+      known.outlines ??= outlinesIn(result, null);
       const from = best(line, ({outlines}) => !!outlines), contours = from ? corrected(from.outlines!, line.steps.slice(from.keys.length)) : result.masks.regions;
-      drawn.set(field, {of: line, steps: line.steps, revision: result.revision, contours});
+      if (from) drawn.set(field, {of: line, steps: line.steps, revision: result.revision, contours});
       return contours;
     },
     /** A correction of the outlines that are seen now. */

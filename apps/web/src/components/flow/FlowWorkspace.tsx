@@ -24,6 +24,7 @@ import type {OutlineStep} from "@/lib/flow/outline-steps";
 import {keepFigure} from "@/lib/flow/save-figure";
 import {useActions} from "@/lib/flow/use-actions";
 import {useFollowing, useLive, type LiveRequest} from "@/lib/flow/use-live";
+import {useInView} from "@/lib/flow/use-in-view";
 import {useMedia} from "@/lib/flow/use-media";
 import {useMore} from "@/lib/flow/use-more";
 import {useTable} from "@/lib/flow/use-table";
@@ -31,6 +32,7 @@ import {leftOut, type Line} from "@/lib/flow/words";
 import {automaticSetup, undecidedNuclei, type SetupField} from "@/lib/workspace/automatic-setup";
 import {planOf} from "@/lib/workspace/import-plan";
 import {underWay} from "@/lib/workspace/imports";
+import {isPartial, regionCount} from "@/lib/workspace/result-regions";
 import {loadReviewPreview, renameWorkspace, type ReviewData} from "@/lib/workspace/review-preview";
 import {useImports} from "@/lib/workspace/use-imports";
 import {NEW_WORKSPACE, useWorkspaceRuntime, type ExperimentKept} from "@/lib/workspace/use-workspace-runtime";
@@ -52,7 +54,7 @@ import styles from "./flow.module.css";
 const NUCLEAR = "#3f86ff", COLOURS = ["#4fd36a", "#ff4fb3", "#ffc23d", "#3fd9e6"];
 /** The images of this screen are loaded when they come into view (pictures.ts), not with the workspace, and a detection
  * that was under way goes on beside them. */
-const WITHOUT_PICTURES = {followBeside: true, rereads: true, loadPreview: ((id, fields, options) => loadReviewPreview(id, fields, {...options, pictures: false})) as typeof loadReviewPreview};
+const WITHOUT_PICTURES = {followBeside: true, rereads: true, pictures: false, loadPreview: ((id, fields, options) => loadReviewPreview(id, fields, {...options, pictures: false})) as typeof loadReviewPreview};
 
 /** The image that stands now where `own` stood: read in another way it is another one for the service. */
 function successor(fields: ReadonlyArray<{field_id: string; replaces?: string[]}>, own: string): string {
@@ -118,6 +120,7 @@ export function FlowWorkspace() {
   // The experiment of the workspace that is open: what was saved, until the screen has it nothing is placed or saved anew.
   const [keeper] = useState(createKeeper), held = useSyncExternalStore(keeper.subscribe, keeper.getSnapshot, keeper.getSnapshot), known = !!r.workspaceId && held.workspace === r.workspaceId;
   const [movesSeen, setMovesSeen] = useState(0), [opened, setOpened] = useState<string | null>(null), [region, setRegion] = useState<number | null>(null), [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const near = useInView(r.showFields, opened);
   // The slider of the positive nuclei while it moves, and until the figure has what it says.
   const [slid, setSlid] = useState<{channel: string; shift: number; moving: boolean} | null>(null);
   const [looked, setLooked] = useState<ReadonlySet<string> | null>(null);
@@ -304,7 +307,7 @@ export function FlowWorkspace() {
   const runs = (experiment.units ?? []).map(({label}) => label), field = fields.find(({id: own}) => own === opened) ?? null, result = field ? results.get(field.id) : undefined;
   const help = useUngrouped({images: mine, open: known && !coming && grid.loose.length > 0, pasted, groupOf: own => labels.get(experiment.fields?.[own]?.group_id ?? "") ?? "", selected, onSelect: setSelected});
   const placeOf = (own: string) => {const at = experiment.fields?.[own];return [at?.level_id ? levels.get(at.level_id) : "", at?.group_id ? labels.get(at.group_id) : "群が不明", at?.unit_id ? experiment.units?.find(unit => unit.id === at.unit_id)?.label : ""].filter(Boolean).join(" ・ ");};
-  const view = (own: string): ImageView => {const known = results.get(own);const drawn = known && outlines.shown(own, known);return {outlines: drawn, positive: known ? positiveIn(own) : null, count: drawn ? new Set(drawn.map(({id: at}) => at)).size : null, state: known ? null : unmeasured.some(({id: at}) => at === own) ? "failed" : "wait"};};
+  const view = (own: string): ImageView => {const known = results.get(own);const drawn = known && outlines.shown(own, known), unread = known && isPartial(known) && !drawn?.length;return {outlines: unread ? undefined : drawn, positive: known ? positiveIn(own) : null, count: unread ? regionCount(known) : drawn ? new Set(drawn.map(({id: at}) => at)).size : null, state: known ? null : unmeasured.some(({id: at}) => at === own) ? "failed" : "wait"};};
   const targets = useMemo(() => selected.size ? [...selected] : opened ? [opened] : [], [selected, opened]);
   const leaveOut = (images: readonly string[], out: boolean) => soon(() => r.excludeFields(images, out ? "研究者が外した" : null).then(() => backTo(images[0])));
   const leave = (images: readonly string[], out = true) => {remember(() => leaveOut(images.map(nowOf), !out));leaveOut(images, out);};
@@ -314,7 +317,7 @@ export function FlowWorkspace() {
   /** A correction of the outlines of an image: seen at once, saved behind it, and taken back like every other step. */
   const correct = async (own: string, operation: OutlineStep["operation"], ids: readonly number[], polygon: readonly Point[] = []) => {
     const known = r.currentResult(own, "nuclei"), shown = new Set(known && outlines.shown(own, known).map(({id: at}) => at));
-    if (!known || ids.some(at => !shown.has(at))) throw new Error("この画像の輪郭は、いま作り直している");
+    if (!known || isPartial(known) || ids.some(at => !shown.has(at))) throw new Error("この画像の輪郭は、いま作り直している");
     const key = crypto.randomUUID(), undo = () => outlines.undo(own, key, r.currentResult(own, "nuclei")?.revision);
     outlines.correct(own, known, {key, operation, ids, polygon});
     // After other steps that are taken back just now it is this one's turn when they are done.
@@ -419,14 +422,14 @@ export function FlowWorkspace() {
           {help.above}
           <div className={styles.all} ref={all}>
           {/* Where they stand is known when the saved experiment is read; before that they would only jump. */}
-          {known && <ImagesPanel sources={sources} experiment={experiment} fields={used} view={view} stains={shownStains} height={Math.max(260, height - (offer ? 128 : 84) - (noted ? 56 : 0) - help.height)} opened={opened} selected={selected} choosing={choosing} onOpen={own => show(own)} onSelect={setSelected} onChange={change} beside={help.beside}/>}
+          {known && <ImagesPanel onNear={near} sources={sources} experiment={experiment} fields={used} view={view} stains={shownStains} height={Math.max(260, height - (offer ? 128 : 84) - (noted ? 56 : 0) - help.height)} opened={opened} selected={selected} choosing={choosing} onOpen={own => show(own)} onSelect={setSelected} onChange={change} beside={help.beside}/>}
           {report}
           {out.length > 0 && <details className={styles.out} ref={outList} open={outOpen} onToggle={event => setOutOpen(event.currentTarget.open)}><summary>外した画像 {out.length} 枚</summary>{runsOut.map(({run, images: own}) => <Fragment key={run ?? ""}>
             {own.length > 1 && <h2>{run ?? "実験回が不明"}<button type="button" className={styles.button} onClick={() => leave(own.map(({id: at}) => at), false)}>{own.length} 枚とも戻す</button></h2>}
             <ul>{own.map(({id: own, label, width, height: tall}) => <li key={own}><Thumbnail field={own} width={width} height={tall} stains={shownStains} size={64}/><span title={label}>{label}</span>
             <button type="button" className={styles.button} aria-label={`戻す：${label}`} onClick={() => leave([own], false)}>戻す</button></li>)}</ul></Fragment>)}</details>}
           </div>
-          {field && <OpenedImage field={field} result={result} contours={result && outlines.shown(field.id, result)} mark={result && outlines.base(field.id, result)} stains={shownStains} place={placeOf(field.id)} positive={result ? positiveIn(field.id) : null} region={region} onRegion={setRegion} editable={adopted}
+          {field && <OpenedImage field={field} result={result} contours={result && !(isPartial(result) && !outlines.shown(field.id, result).length) ? outlines.shown(field.id, result) : undefined} mark={result && outlines.base(field.id, result)} stains={shownStains} place={placeOf(field.id)} positive={result ? positiveIn(field.id) : null} region={region} onRegion={setRegion} editable={adopted && !isPartial(result)}
             at={at + 1} of={order.length} onStep={step => show(order[at + step] ?? field.id)} onClose={() => {show(null);backTo(field.id, true);}}
             onEdit={(operation, polygon, at, merged) => correct(field.id, operation, operation === "add" ? [] : operation === "merge" ? merged ?? [] : [at!], operation === "merge" ? [] : polygon)}
             onDelete={at => {setRegion(null);return correct(field.id, "delete", [at]);}}>

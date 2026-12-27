@@ -157,8 +157,8 @@ export async function readListImage(field: string, channel: string): Promise<str
  * them, or `fieldIds`, or the first `limit`.
  * `reuse`: data already shown for this workspace; the images found there are kept (a field's image never changes).
  * `read`: how a result is read with its regions (the workspace keeps those it has read, #317 A4); by default it is read
- * again. `pictures` false: without the channel previews, and with every result whole, for a screen that shows all images
- * beside each other and loads its pictures when they come into view. */
+ * again. `pictures` false: without the channel previews, for a screen that shows all images beside each other, loads its pictures
+ * when they come into view, and says then which are `shown`. */
 export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null; pictures?: boolean; adapter?: Pick<ReturnType<typeof createApiAdapter>, "restore" | "getChannelAssignments" | "getFieldLinks" | "readResult">;
   shown?: ReadonlySet<string>; design?: ExperimentDesign | null; read?: (revision: string, field: string, recipe?: Recipe) => Promise<SavedResult>} = {}): Promise<ReviewData> {
   await ensureSession();
@@ -183,7 +183,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
   const inputs = [...saved.fields.entries()].filter(([, input]) => !!summaries || !fieldIds || fieldIds.includes(input.id)).slice(0, summaries ? undefined : options.limit);
   const listed = inputs.map(([position, input]) => reviewField(input, position, assignments, linkOf.get(input.id)));
   const first = summaries && !options.shown?.size && !fieldIds ? orderedFields(listed, options.design)[0]?.id : undefined;
-  const onScreen = (id: string) => !summaries || options.pictures === false || (options.shown?.size ? options.shown.has(id) : fieldIds ? fieldIds.includes(id) : id === first);
+  const onScreen = (id: string) => !summaries || (options.pictures === false ? !!options.shown?.has(id) : options.shown?.size ? options.shown.has(id) : fieldIds ? fieldIds.includes(id) : id === first);
   async function loadField(field: ReviewField) {
       const errors: string[] = [];
       const entry = entryOf.get(field.id), previous = reused.get(field.id);

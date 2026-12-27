@@ -57,7 +57,7 @@ def test_publication_figure_from_a_saved_demo_comparison(tmp_path):
     # As the 「グラフ」 view opens a saved comparison: the run hierarchy with the opening presentation.
     result["spec"]["plot"].update(kind="superplot", presentation=OPENING)
     manifest = render_common_statistics(result, tmp_path)
-    assert manifest["common_statistics_figure_version"] == FIGURE_VERSION == "2.1.0"
+    assert manifest["common_statistics_figure_version"] == FIGURE_VERSION == "2.2.0"
     assert manifest["font"] == "Liberation Sans"
     # A two-group panel is drawn at its printed size (each group as wide as its longest word), not a column wide.
     assert 36 <= manifest["style"]["width_mm"] <= 70

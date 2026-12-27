@@ -79,8 +79,11 @@ def same(answer, saved):
         assert answer[key] == saved[key], key
     assert (answer["omnibus"] is None) == (saved["omnibus"] is None)
     # What stands beside the figure is that of the saved one, and nothing of it twice.
-    legend = [*saturation_lines(saved["selection"]), *annotations(saved, saved["spec"]["conditions"], "value").legend, *acquisition_sentences(saved)]
-    assert answer["legend"] == legend and len(set(legend)) == len(legend)
+    legend, order = answer["legend"], saved["spec"]["conditions"]
+    assert len(set(legend)) == len(legend) and legend[1].startswith("We quantified ") and any(sentence.startswith("n = ") for sentence in legend[:4])
+    rest = [sentence.rstrip(".") for sentence in (*annotations(saved, order, "value").legend, *acquisition_sentences(saved), *saturation_lines(saved["selection"], order))]
+    assert [sentence.rstrip(".") for sentence in legend if sentence.rstrip(".") in rest] == rest
+    assert [row["condition"] for row in saved["counts"]] == order and (answer["omnibus"] or {}).get("conditions") == (saved["omnibus"] or {}).get("conditions")
     assert len({note["code"] for note in answer["notes"]}) == len(answer["notes"])
 
 
@@ -160,7 +163,9 @@ def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_fact
             row, = csv.DictReader(file)
         assert (row["mean_a"], row["mean_b"], row["mean_missing_reason"]) == ("", "", "values_on_different_scales") and float(row["p_value"]) < .05
     figure = app.state.store.files.get(job["result_dir"], "figure-legend.md").read_text(encoding="utf-8")
-    assert [figure.count(sentence.rstrip(".")) for sentence in answer["legend"]] == [1] * len(answer["legend"])
+    # The saved figure says the same, its error bars beside.
+    told = answer["legend"][1:]
+    assert [figure.count(sentence.rstrip(".")) for sentence in told] == [1] * len(told) and figure.startswith(f"**{answer['legend'][0]}**")
     # Nothing stays open after an error either: with a result that is not there, and with a measure that has no value.
     live(own, design=design, results=images("nothing", fids), status=404)
     assert isinstance(live(own, measure(selection={**SELECTION, "metric": "area_um2", "channel_id": None}), design=design, results=images(result, fids))["comparisons"][0], str)

@@ -25,6 +25,8 @@ export interface FigureWords {
   headline: string;
   /** With more than two groups: every group against the one it is compared with. */
   against: string | null; changes: Change[];
+  /** Why none of them has a p value, where one reason holds for all: 「DMSO は 2 回なので p 値なし」. */
+  untested: string | null;
   points: string;
   lines: Line[]; more: Line[];
 }
@@ -87,24 +89,36 @@ export function wordsOf(live: Live, {loose = [], runless = [], unmeasured = [], 
   /** Both means with the change. Values on different scales have no mean: then the change within the experiments alone, where there is one. */
   const between = (from: number | null, to: number | null, size: string | null) => from === null || to === null ? size ? `差 ${size}` : ""
     : `平均 ${amount(from, fraction)} → ${amount(to, fraction)}${inBrackets(size)}`;
-  let headline = "", against: string | null = null, changes: Change[] = [];
+  /** The groups that have too few runs for a p value, with their number. */
+  const few = new Map(live.left_out.map(row => [row.condition, row.units])), told = new Set<string>();
+  const why = (names: readonly string[]) => {for (const name of names) told.add(name);return `${list(names)} は ${[...new Set(names.map(name => few.get(name)))].join("、")} ${times}なので p 値なし`;};
+  let headline = "", against: string | null = null, changes: Change[] = [], untested: string | null = null, shown: readonly Difference[] = rows;
   if (rows.length === 1 && groups.length === 2) {
     const row = rows[0];
     headline = `${between(row.mean_b, row.mean_a, change(row))}、${formatP(row.p_value)}`;
-  } else if (rows.length) {
-    if (live.omnibus) headline = `群の間の差：${formatP(live.omnibus.p_value)}`;
-    against = new Set(rows.map(row => row.group_b)).size === 1 ? rows[0].group_b : null;
-    changes = rows.map(row => ({name: against === null ? `${row.group_b} → ${row.group_a}` : row.group_a, text: change(row, false) ?? "", p: formatP(row.p_holm)}));
-  } else if (live.changes.length && live.spec.contrasts?.length && groups.length > 2) {
-    // The pairs that were chosen, without a p value.
-    against = new Set(live.changes.map(row => row.group_b)).size === 1 ? live.changes[0].group_b : null;
-    changes = live.changes.map(row => ({name: against === null ? `${row.group_b} → ${row.group_a}` : row.group_a, text: change(row, false) ?? "", p: null}));
   } else if (groups.length === 2) {
     // The control may have no value yet, or none at all.
     const control = groups.find(name => name === live.spec.control) ?? groups[0], other = groups.find(name => name !== control)!, of = (name: string) => means.find(({condition}) => condition === name)!.mean;
     const own = live.changes.find(row => row.group_a === other && row.group_b === control);
     headline = between(of(control), of(other), own ? change(own) : null);
-  } else if (live.omnibus) headline = `群の間の差：${formatP(live.omnibus.p_value)}`;
+  } else {
+    if (live.omnibus) {
+      // The groups that it compares, unless these are all that are shown.
+      const own = groups.filter(name => live.omnibus!.conditions.includes(name)), out = groups.filter(name => !own.includes(name));
+      headline = `${!out.length ? "群" : own.length <= 4 ? `${own.join("・")} ` : `${list(out)} を除く群`}の間の差：${formatP(live.omnibus.p_value)}`;
+    }
+    // Every wanted difference has its size, also where there is no p value: the reason stands beside it.
+    shown = live.changes;
+    against = shown.length && new Set(shown.map(row => row.group_b)).size === 1 ? shown[0].group_b : null;
+    const missing = new Map(shown.filter(row => !rows.some(own => own.group_a === row.group_a && own.group_b === row.group_b)).map(row => [row, [row.group_b, row.group_a].filter(name => few.has(name))]));
+    const lone = live.notes.some(({code}) => code === "one_unit"), causes = [...missing.values()], common = causes.length && !lone ? causes[0].filter(name => causes.every(names => names.includes(name))) : [];
+    if (missing.size === shown.length && common.length) untested = groups.every(name => few.has(name)) && new Set(few.values()).size === 1 ? `どの群も ${few.get(common[0])} ${times}なので p 値なし` : why(common);
+    changes = shown.map(row => {
+      const tested = rows.find(own => own.group_a === row.group_a && own.group_b === row.group_b), names = missing.get(row) ?? [];
+      return {name: against === null ? `${row.group_b} → ${row.group_a}` : row.group_a, text: change(row, false) ?? "",
+        p: tested ? formatP(tested.p_holm) : untested || lone ? null : names.length ? why(names) : rows.length ? "p 値なし" : null};
+    });
+  }
 
   const value = metric === "positive_fraction" ? "陽性の割合" : "平均";
   const points = `大きい点：1 ${one}の${value}（${numberOf(live)}）。小さい点：${perImage ? "画像 1 枚" : `${SMALL[live.spec.selection.region_set_id ?? "nuclei"] ?? "領域"} 1 個`}`;
@@ -148,7 +162,7 @@ export function wordsOf(live: Live, {loose = [], runless = [], unmeasured = [], 
     }
     else if (note.code === "without_pixel_size") say(`画素の大きさが分からない画像 ${note.fields ?? 0} 枚は、入っていない`);
     else if (note.code === "images_without_unit") say(`${animal ? "どの個体か" : "実験回の"}分からない画像 ${note.fields ?? 0} 枚は、入っていない`, "divide", runless);
-    else if (note.code === "groups_not_tested") say(`p 値のない群：${list(conditions)}（${times}数が足りない）`);
+    else if (note.code === "groups_not_tested") {const others = conditions.filter(name => !told.has(name));if (others.length || !conditions.length) say(`p 値のない群：${list(others)}（${times}数が足りない）`);}
     else if (note.code === "no_variation") say(`${of(conditions)}どの${animal ? "個体" : "回"}も値か変化が同じなので、p 値は出ない`);
     else if (note.code === "units_not_compared") say(`${list(units)}（${list(conditions)}）：比べる群の値が同じ${animal ? "個体" : "回"}にないので、平均と n に入れていない（薄い点）`);
     else if (note.code === "units_without_value") say(`${list(units)}（${list(conditions)}）：測れたものがない`);
@@ -165,8 +179,8 @@ export function wordsOf(live: Live, {loose = [], runless = [], unmeasured = [], 
     if (a === null || b === null) return row;
     return {...row, change: kind ? {kind, value: kind === "percent" ? 100 * (a / b - 1) : kind === "times" ? a / b : kind === "points" ? 100 * (a - b) : a - b} : null};
   };
-  if ((changes.length || rows.length === 1) && rows.some(row => !row.through.length && row.change && change(row, false) !== change(read(row))))
+  if ((changes.length || rows.length === 1) && shown.some(row => !row.through.length && row.change && change(row, false) !== change(read(row))))
     say(live.spec.design?.kind === "paired" ? `差は、両方の群がある${each}の中で比べた値` : "差は、対数などの目盛りで比べた値");
-  return {headline, against, changes, points, lines: lines.slice(0, 2), more: lines.slice(2)};
+  return {headline, against, changes, untested, points, lines: lines.slice(0, 2), more: lines.slice(2)};
 }
 const SMALL: Record<string, string> = {nuclei: "核", nucleoli: "核小体", nucleoplasm: "核", cell: "細胞"};

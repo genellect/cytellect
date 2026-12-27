@@ -165,8 +165,9 @@ class PublishedDrawings:
 def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
     from cytellect_analysis.common_statistics_figures import PUBLICATION_VERSIONS
 
-    if item["figure"].get("common_statistics_figure_version") not in PUBLICATION_VERSIONS:
+    if (version := item["figure"].get("common_statistics_figure_version")) not in PUBLICATION_VERSIONS:
         return None
+    notes_last = version not in ("2.0.0", "2.1.0")
     import matplotlib
 
     matplotlib.use("Agg")
@@ -175,6 +176,7 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
     from cytellect_analysis.figure_images import image_channels, recorded_legend_sentence
     from cytellect_analysis.figure_legend import association_legend, comparison_legend
     from cytellect_analysis.figure_style import rc
+    from cytellect_analysis.older_results import as_before, latest_time_of
     from cytellect_analysis.publication_figure import draw_association, draw_comparison
     from pydantic import TypeAdapter
 
@@ -182,7 +184,8 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
     canonical.pop("figure", None)
     canonical.pop("source_job_id", None)
     canonical["spec"]["plot"] = item["plot"]
-    canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
+    with as_before(latest_time_of(result)):
+        canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
     plot: dict = canonical["spec"]["plot"]
     order = plot.get("group_order") or canonical["spec"]["conditions"]
     presentation = item["figure"]["presentation"]
@@ -191,13 +194,13 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
         figure, axes = plt.subplots(figsize=(style["width_inches"], style["height_inches"]))
         try:
             if canonical["analysis_kind"] == "region-association":
-                return association_legend(canonical, order, draw_association(figure, axes, canonical, plot, order))
+                return association_legend(canonical, order, draw_association(figure, axes, canonical, plot, order), notes_last=notes_last)
             drawn = draw_comparison(figure, axes, canonical, plot, presentation, order)
             panels = None
             if images := item["figure"].get("images"):
                 _, _, names = image_channels(canonical)
                 panels = ["a, " + recorded_legend_sentence(images, names), "b,"]
-            return comparison_legend(canonical, order, drawn, presentation, panels)
+            return comparison_legend(canonical, order, drawn, panels, notes_last=notes_last)
         finally:
             plt.close(figure)
 

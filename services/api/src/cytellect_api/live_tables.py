@@ -14,9 +14,9 @@ from cytellect_analysis.recalibration import recalibrated_report
 
 
 class LiveTables:
-    """Those that were used last, up to a number of rows (one for each region and colour), of about 3 KB each. Of an experiment with
-    more, every answer reads again what does not fit."""
-    MOST_ROWS = 100_000
+    """Those that were used last, up to a number of rows (one for each region and colour), of about 1.2 KB each: 1,000 images of 150
+    nuclei in two colours. Of an experiment with more, every answer reads again what does not fit."""
+    MOST_ROWS = 300_000
 
     def __init__(self) -> None:
         self._held: OrderedDict[tuple, dict[str, Any]] = OrderedDict()

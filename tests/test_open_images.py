@@ -1509,11 +1509,12 @@ def test_a_file_with_a_japanese_name(general, tmp_path, monkeypatch):
 
 @needs_fiji
 def test_the_general_reader_ends_with_the_process_that_asked(general, tmp_path):
-    """Also when that one was stopped in the middle of a question, as at a time limit: then nobody else would end it."""
+    """Also when that one was stopped in the middle of a question, as at a time limit: then nobody else would end it. It asks the same
+    again and again: a fast computer answers once within the five seconds."""
     nikon(tmp_path / "long.nd2", numbers(1500, 2000, 6, kind=np.uint8, top=256))
     code = ("import sys; from pathlib import Path; from cytellect_analysis import open_images as reading; reader = reading.general_reader();"
             "print(reader._process.pid, reader.scratch, flush=True); path = Path(sys.argv[1]);"
-            "reader.ask(file=1, open=str(path), folder=str(path.parent), looped=True)")
+            "question = dict(open=str(path), folder=str(path.parent), looped=True)\nwhile True: reader.ask(file=1, **question)")
     asking = subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "long.nd2")], stdout=subprocess.PIPE, text=True)
     pid, scratch = asking.stdout.readline().split()
     java = psutil.Process(int(pid))

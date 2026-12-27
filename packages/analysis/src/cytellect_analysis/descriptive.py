@@ -284,7 +284,7 @@ class ReportOfSeveral(dict):
 
 class CheckedTable(dict):
     """A measured table that several reports hold, one after the other: a saved table never changes. What was read and checked of it
-    is kept with it, for as long as whoever holds it keeps it. It may not be changed."""
+    is kept with it, for as long as whoever holds it keeps it. Nobody else may change it."""
 
     def __init__(self, table):
         super().__init__(table)
@@ -298,6 +298,18 @@ def _kept_with(value, key, read):
     if key not in value.checked:
         value.checked[key] = read()
     return value.checked[key]
+
+
+def _parts_of(table):
+    """The parts of a table, read strictly. One that keeps them holds each of its rows once: those that were read are its rows from
+    then on, for as they were saved they take more memory than all that is made of them."""
+    if not isinstance(table, CheckedTable):
+        return table_parts(table)
+    if "table" not in table.checked:
+        parts = list(table_parts(table))
+        table["rows"] = [vars(row) for part in parts for row in part.rows]
+        table.checked["table"] = parts
+    return table.checked["table"]
 
 
 def _checked_rows(table, channel_ids):
@@ -340,7 +352,7 @@ def _checked_regions(report, field_snapshot, region_set_id, only=None):
     fields: list[dict[str, Any]] = []
     regions, channel_maps, definitions = {}, {}, set()
     for fid, number, table in ((fid, number, part) for fid in sorted(tables) for number, part in enumerate(
-            _kept_with(tables[fid], "table", lambda value=tables[fid]: list(table_parts(value))) if isinstance(tables[fid], CheckedTable) else table_parts(tables[fid]))):
+            _parts_of(tables[fid]))):
         if (table.protocol_version != measurement_protocol(measurement)
                 or getattr(table, "measurement", None) != measurement):
             raise ValueError("region_measurement_protocol_mismatch")

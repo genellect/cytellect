@@ -261,8 +261,9 @@ test("an image whose nuclei are not found says so where it stands, and holds not
 
 test("a p value of two runs is given when it is asked for, and stays",async({page,context})=>{
   const saved=await service(context,page,false,"",NAMES,true);await page.goto("/workspace?view=flow&id=w");
-  const own=figure(page),rows=own.locator("table th");
-  await expect(own.getByText("あと 1 回で p 値が出る")).toBeVisible();await expect(rows).toHaveCount(0);
+  const own=figure(page),rows=own.locator("table").getByText(/^p [=<]/);
+  // The sizes of the differences are there before.
+  await expect(own.getByText("あと 1 回で p 値が出る")).toBeVisible();await expect(own.locator("table th")).toHaveCount(2);await expect(rows).toHaveCount(0);
   await own.getByRole("button",{name:"いま出す"}).click();await expect(rows).toHaveCount(2);await expect(own.getByText("あと 1 回で p 値が出る")).toHaveCount(0);
   await expect.poll(()=>saved.experiment()?.p_from).toBe(2);
   await page.reload();await expect(rows).toHaveCount(2);
