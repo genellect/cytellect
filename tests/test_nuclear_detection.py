@@ -337,7 +337,8 @@ def test_an_embryo_is_not_one_nucleus_however_well_its_outline_explains_the_imag
     assert [look["nuclei"] for look in record["looks"]] == [1, 1, 324] and count(crop.of_one_estimate()) == 1
     assert explained_share(crop.image, crop.of_one_estimate(), record["component_diameter_px"]) > 0.8
     assert record["kept"] == 2 and matched(crop.drawn, labels) >= 0.95 * count(crop.drawn)
-    # Its nuclei are narrower than 15 px: 1.3.0 looks at an enlarged copy too, and keeps them all the same.
+    # Its nuclei are narrower than 15 px: 1.3.0 asks for an enlarged copy too (the recording has none: it answers with
+    # the finest one), and keeps them all the same.
     labels, _, record = detect_sized_nuclei(crop.image, crop)
     assert [look["reason"] for look in record["looks"]].count("enlarged") == 1
     assert matched(crop.drawn, labels) >= 0.95 * count(crop.drawn)
@@ -859,10 +860,17 @@ def test_real_detections_of_a_field_without_nuclei_and_of_one_under_a_bright_bac
                                   "noisy-plane-12", "noisy-plane-10", "empty-plane-6", "empty-plane-3",
                                   "glow-without-nuclei"])
 def test_real_detections_of_the_small_crops_end_as_the_recorded_ones(fiji, name):
-    """What the fast tests take from fixtures/public/nuclear-size/detections.npz is what the detector finds today."""
+    """What the fast tests take from fixtures/public/nuclear-size/detections.npz is what the detector finds today. The recording
+    has the copies that 1.2.0 asks for. 1.3.0 gives the same nuclei, and where it takes an enlarged copy as many of the drawn ones."""
     crop = Recorded(name)
-    expected, _, recorded = detect_sized_nuclei(crop.image, crop)
-    labels, _, record = fiji(crop.image, name)
+    expected, _, recorded = detect_sized_nuclei(crop.image, crop, protocol=PROTOCOL_1_2)
+    labels, _, record = fiji(crop.image, name, protocol=PROTOCOL_1_2)
     assert [look["detection_long_side_px"] for look in record["looks"]] == [look["detection_long_side_px"] for look in recorded["looks"]]
     assert record["kept"] == recorded["kept"] and count(labels) == pytest.approx(count(expected), rel=0.05)
     assert matched(expected, labels) >= 0.95 * count(expected)
+    present, _, record = fiji(crop.image, f"{name}-1.3.0")
+    if record["looks"][record["kept"]]["reason"] == "enlarged":
+        assert name in ("embryo", "one-small-nucleus")
+        assert matched(crop.drawn, present) >= 0.95 * matched(crop.drawn, labels)
+    else:
+        assert count(present) == count(labels) and matched(labels, present) >= 0.95 * count(labels)
