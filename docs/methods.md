@@ -1430,9 +1430,9 @@ Methods say how the threshold was set.
 
 **What the researcher left out and corrected** is in `record`: the images left out, by their experiment, by their group where the
 experiment is not known, and by their number alone where neither is; the images with outlines corrected by hand; and the detector of the
-nuclei. Methods always say it, the legend when images were left out. That there was nothing is said only where it is known: a set of
+nuclei. Methods always say it, the legend where there was something. That there was nothing is said only where it is known: a set of
 results is made of every image of the workspace that was not left out, and any other analysis can hold a part of the images for a reason
-that it does not record (`left_out_complete`). The live comparison is told by the request which images are left out (`left_out`).
+that it does not record (`left_out_complete`; absent in results that were saved before 2026-12-27, which are calculated again in their own form). The live comparison is told by the request which images are left out (`left_out`).
 
 **The figure** is always the publication figure and is always drawn, at every width that is offered: a unit that lacks a group, a
 group without any value and units that hold nothing in common keep their places. The names of the groups are broken over lines,

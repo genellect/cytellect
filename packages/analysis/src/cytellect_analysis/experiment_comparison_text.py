@@ -358,7 +358,7 @@ def by_hand(result: dict[str, Any], *, always: bool = False) -> list[str]:
     whole, part = ([own for own in known if bool(own["kept"]) == kept] for kept in (False, True))
     names = [f"{own['unit']}, {own['images']} image{'' if own['images'] == 1 else 's'}" for own in whole]
     told = [f"{_count(len(whole), one, several)} ({'; '.join(names)}) {'was' if len(whole) == 1 else 'were'} left out by the researcher"] if whole else []
-    for places in ([(own["unit"], own["images"]) for own in part], [(own["condition"], own["images"]) for own in record["left_out"] if own["unit"] is None and own["condition"]]):
+    for places in ([(own["unit"], own["images"]) for own in part], [(own["condition"], own["images"]) for own in record["left_out"] if own["unit"] is None and own.get("condition")]):
         if images := sum(count for _, count in places):
             told.append(f"{_count(images, 'image', 'images')} of {_listed(name for name, _ in places)} {'was' if images == 1 else 'were'} left out by the researcher")
     if images := sum(own["images"] for own in record["left_out"] if own["unit"] is None and not own.get("condition")):
@@ -370,7 +370,7 @@ def by_hand(result: dict[str, Any], *, always: bool = False) -> list[str]:
         told.append(f"outlines were corrected by hand in {record['corrected']} of {record['images']} images")
     elif record["corrected"] == 0 and always:
         told.append("no outline was corrected by hand")
-    return [_capital("; ".join(told))] if told and (always or record["left_out"]) else []
+    return [_capital("; ".join(told))] if told and (always or record["left_out"] or record["corrected"]) else []
 
 
 def acquisition_sentences(result: dict[str, Any]) -> list[str]:

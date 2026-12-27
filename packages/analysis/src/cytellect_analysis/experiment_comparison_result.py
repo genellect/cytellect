@@ -417,17 +417,26 @@ def _left_out(result, config) -> dict[str, Any]:
             "left_out_complete": not elsewhere and ("cohort_sources" in config or config.get("left_out") is not None)}
 
 
-def corrected_by_hand(report, provenance, shown: set[str]) -> int | None:
-    """In how many of the images shown the researcher corrected outlines; None where the history of one is not known."""
+def corrected_by_hand(report, provenance, shown: set[str]) -> tuple[int, bool]:
+    """In how many of the images shown the researcher corrected outlines, and whether the history of all of them is known."""
     from .mask_corrections import mask_correction_summary
 
     rows = [row for row in mask_correction_summary(report, provenance)["fields"] if row["field_id"] in shown]
-    return None if any(row["status"] == "not_recorded" for row in rows) else sum(bool(row["edit_revision_ids"]) for row in rows)
+    return sum(bool(row["edit_revision_ids"]) for row in rows), all(row["status"] != "not_recorded" for row in rows)
 
 
-def with_record(result, report, config, provenance):
+def _left_out_earlier(result, config) -> dict[str, Any]:
+    """As results that were saved before 2026-12-27 have it: images without an experiment were not counted, and nothing said so."""
+    units: dict[str, Counter[str]] = defaultdict(Counter)
+    for row in [*result["source_field_ledger"], *({**row, "explicitly_excluded": True} for row in config.get("left_out") or [])]:
+        if row["condition"] in result["spec"]["conditions"] and (unit := row["pair"] or row["experimental_unit"]):
+            units[unit]["images" if row["explicitly_excluded"] else "kept"] += 1
+    return {"left_out": [{"unit": unit, "images": own["images"], "kept": own["kept"]} for unit, own in sorted(units.items()) if own["images"]]}
+
+
+def with_record(result, report, config, provenance, saved: Mapping[str, Any] | None = None):
     """Adds what the saved analysis knows about how the values came about: what the researcher left out and corrected by hand,
-    and how the nuclei were found."""
+    and how the nuclei were found. ``saved``: the record of a saved result that is calculated again, whose form it gets."""
     from .nuclear_scale import TARGET_DIAMETER_PX
 
     shown = {row["field_id"] for row in result["source_field_ledger"] if row["status"] == "selected"}
@@ -435,8 +444,9 @@ def with_record(result, report, config, provenance):
     versions = {found[1] for engine in engines for part in engine.get("artifacts", []) if (found := re.search(r"StarDist_-(.+)\.jar$", part["path"]))}
     stain = next((item["stain"] or item["label"] for item in config["field_snapshot"][min(shown)]["image_info"]["channels"]
                   if item["channel_id"] == recipe.get("defining_channel_id")), None)
+    earlier, (corrected, known) = saved is not None and "left_out_complete" not in saved, corrected_by_hand(report, provenance, shown)
     result["record"] = ComparisonRecord.model_validate({
-        **_left_out(result, config), "corrected": corrected_by_hand(report, provenance, shown), "images": len(shown),
+        **(_left_out_earlier if earlier else _left_out)(result, config), "corrected": corrected if known or earlier else None, "images": len(shown),
         "detector": {"model": recipe["detector"]["model"], "versions": sorted(versions), "stain": stain,
                      "diameter_px": TARGET_DIAMETER_PX if recipe.get("detection_scale") else None}
         if recipe.get("source") == "stardist_nuclear" and stain else None}).model_dump(mode="json")

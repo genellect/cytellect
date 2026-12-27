@@ -127,7 +127,7 @@ def test_random_experiments_have_the_same_answer_at_once_and_saved(tmp_path_fact
 
 
 def told(design, fids, away, corrected, shown):
-    """What the legend says about the images left out, counted here from the design alone; empty where none was."""
+    """What the legend says about the images left out and the outlines corrected, counted here from the design alone; empty where there was nothing."""
     number, animal = ["no", "one", "two", "three", "four", "five"], design["unit"] == "animal"
     grouped = any(own["group_id"] for own in design["fields"].values())
     label = {own["id"]: own["label"] for own in design["units"]}
@@ -146,7 +146,7 @@ def told(design, fids, away, corrected, shown):
             left(count, f"image{'' if count == 1 else 's'} of {named(names)}")
     if rest := len(away) - sum(units.values()) - sum(groups.values()):
         left(rest, f"{'further ' if parts else ''}image{'' if rest == 1 else 's'}")
-    if parts and corrected:
+    if corrected:
         parts.append(f"outlines were corrected by hand in {corrected} of {shown} images")
     return "; ".join(parts)[:1].upper() + "; ".join(parts)[1:]
 
@@ -208,9 +208,9 @@ def test_images_left_out_are_named_and_counted_at_once_and_saved(tmp_path_factor
         corrected, shown = saved["record"]["corrected"], saved["record"]["images"]
         assert corrected == (fids[1] in answer["images"]) and saved["record"]["left_out_complete"]
         sentence, where = told(design, fids, away, corrected, shown), (number, knows, runs, away)
-        assert [own for own in answer["legend"] if "left out by the researcher" in own] == ([f"{sentence}."] if sentence else []), where
+        assert [own for own in answer["legend"] if "left out by the researcher" in own or "corrected by hand" in own] == ([f"{sentence}."] if sentence else []), where
         text = methods(saved, [])
-        assert ("No image was left out" in text) == (not away) and (not sentence or sentence in text), where
+        assert ("No image was left out" in text) == (not away) and sentence[1:] in text and text.count("corrected by hand") == 1, where
         assert "All images were left" not in text and " of All images" not in sentence
         seen.update([f"{len(away)} away", *(word for word in ("experiment", "animal", "of A", "further", "corrected") if word in sentence)])
     assert {"0 away", "1 away", "2 away", "3 away", "experiment", "animal", "of A", "further", "corrected"} <= seen.keys(), seen

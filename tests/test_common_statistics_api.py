@@ -112,7 +112,10 @@ def test_what_the_researcher_left_out_and_corrected_is_saved_said_and_replayed(t
     jid = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=units_request()).json()["job_id"]
     process_one(app.state.store, settings)
     value = client.get(f"/v1/jobs/{jid}/common-statistics").json()
-    assert value["record"] == {"left_out": [{"unit": "culture-3", "images": 1, "kept": 0}], "corrected": 1, "images": 7, "detector": None}
+    # Named by its experiment, which can hold images of several groups. The comparison is made of one analysis and not of a set of
+    # results: that knows what was left out of it, and not whether the workspace holds further images, so these need not be all.
+    left_out = {"unit": "culture-3", "images": 1, "kept": 0}
+    assert value["record"] == {"left_out": [left_out], "left_out_complete": False, "corrected": 1, "images": 7, "detector": None}
     assert [row["experimental_units"] for row in value["counts"]] == [3, 4]
     said = "One experiment (culture-3, 1 image) was left out by the researcher; outlines were corrected by hand in 1 of 7 images."
     for name in ("methods.md", "figure-caption.md"):
@@ -125,12 +128,24 @@ def test_what_the_researcher_left_out_and_corrected_is_saved_said_and_replayed(t
     assert replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")["matched_saved_comparisons"]
     saved = next(bundle.glob("statistics/*/result.json"))
     assert json.loads(saved.read_text(encoding="utf-8")) == value
-    # The same bundle with a record that says nothing was left out, and with hashes that fit it.
-    saved.write_text(json.dumps({**value, "record": {**value["record"], "left_out": []}}), encoding="utf-8")
-    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
-    manifest["files"][saved.relative_to(bundle).as_posix()] = hashlib.sha256(saved.read_bytes()).hexdigest()
-    (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    assert not replay_region_bundle(bundle, bundle / "raw", tmp_path / "again")["matched_saved_comparisons"]
+
+    def replayed(record, name):
+        """The same bundle with another record, and with hashes that fit it."""
+        saved.write_text(json.dumps({**value, "record": record}), encoding="utf-8")
+        manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+        manifest["files"][saved.relative_to(bundle).as_posix()] = hashlib.sha256(saved.read_bytes()).hexdigest()
+        (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return replay_region_bundle(bundle, bundle / "raw", tmp_path / name)["matched_saved_comparisons"]
+    assert not replayed({**value["record"], "left_out": []}, "again")
+    # As it was saved before the record told whether these are all.
+    earlier = {key: own for key, own in value["record"].items() if key != "left_out_complete"}
+    assert replayed(earlier, "earlier") and not replayed({**earlier, "left_out": []}, "changed")
+    folder, result = app.state.store.safe_path(app.state.store.one(jobs, id=jid)["result_dir"]), {**value, "record": earlier}
+    (folder / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    assert "left_out_complete" not in client.get(f"/v1/jobs/{jid}/common-statistics").json()["record"]
+    again = client.post(f"/v1/revisions/{rid}/export?include_raw=false", headers=HEADERS).json()["job_id"]
+    process_one(app.state.store, settings)
+    assert client.get(f"/v1/jobs/{again}").json()["error"] is None
 
 
 @pytest.mark.parametrize("kind", ["box", "superplot"])

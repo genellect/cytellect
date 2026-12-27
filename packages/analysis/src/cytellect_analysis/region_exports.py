@@ -556,7 +556,7 @@ def _recompute_statistics(report, config, result, dependencies=None, provenance=
 
         if provenance is None:
             raise ValueError("region_export_statistics_source_mismatch")
-        with_record(calculated, report, config, provenance)
+        with_record(calculated, report, config, provenance, result["record"])
     if set(result) - (set(calculated) | {"figure"}):
         raise ValueError("region_export_statistics_unrecognized_fields")
     return calculated

@@ -1485,7 +1485,7 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
         if fid in ("drug0", "drug2") else [])]} for fid in fields}}
     result = with_record(calculated, report, {**config, "recipe": detected}, provenance)
     assert result["record"] == {
-        "left_out": [{"unit": unit, "condition": None, "images": images, "kept": kept} for unit, images, kept in (("p1", 1, 2), ("p2", 2, 0), ("p9", 1, 0))], "left_out_complete": False,
+        "left_out": [{"unit": unit, "images": images, "kept": kept} for unit, images, kept in (("p1", 1, 2), ("p2", 2, 0), ("p9", 1, 0))], "left_out_complete": False,
         "corrected": 1, "images": 6, "detector": {"model": "Versatile (fluorescent nuclei)", "versions": ["0.3.0-scijava"], "stain": "Hoechst", "diameter_px": TARGET_DIAMETER_PX}}
     RegionComparisonResultV3.model_validate(result)
     sentence = ("Two experiments (p2, 2 images; p9, 1 image) were left out by the researcher; one image of p1 was left out by the researcher; "
@@ -1510,6 +1510,10 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
     assert said(cohort_sources={}, workspace_selection=away) == ["Two images were left out by the researcher; no outline was corrected by hand"]
     assert said() == ["No outline was corrected by hand"]
     assert said(cohort_sources={}, left_out=[{"field_id": "gone1", "condition": "another", "experimental_unit": None, "pair": None}]) == ["No outline was corrected by hand"]
+    # A corrected outline is told in the legend too, also where no image was left out.
+    corrected = with_record(calculated, report, config, provenance)
+    corrected["record"].update(left_out=[], corrected=1)
+    assert experiment_comparison_text.by_hand(corrected) == [f"Outlines were corrected by hand in 1 of {corrected['record']['images']} images"]
     provenance["fields"]["DMSO0"]["history"] = []
     assert said(cohort_sources={}) == ["No image was left out by the researcher"]
     assert said() == []

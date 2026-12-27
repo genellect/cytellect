@@ -3213,11 +3213,8 @@ export interface components {
         ComparisonRecord: {
             /** Left Out */
             left_out: components["schemas"]["LeftOutUnit"][];
-            /**
-             * Left Out Complete
-             * @default false
-             */
-            left_out_complete: boolean;
+            /** Left Out Complete */
+            left_out_complete?: boolean | null;
             /** Corrected */
             corrected: number | null;
             /** Images */
@@ -4859,8 +4856,9 @@ export interface components {
         };
         /**
          * LeftOutUnit
-         * @description An experiment (or animal) of which the researcher left images out, and how many of its images are compared. ``unit`` None:
-         *     images whose experiment is not known, of a group; both None: what they belong to is not known either.
+         * @description An experiment (or animal) of which the researcher left images out, and how many of its images are compared. It can hold
+         *     several groups, so its group is not named. ``unit`` None: images of a group (``condition``) whose experiment is not known;
+         *     without either, images of which nothing is known.
          */
         LeftOutUnit: {
             /** Unit */

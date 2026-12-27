@@ -301,4 +301,4 @@ def test_an_image_that_the_researcher_left_out_is_named_with_its_place(tmp_path)
     process_one(app.state.store, settings)
     assert client.get(f"/v1/jobs/{response.json()['job_id']}").json()["error"] is None
     result = client.get(f"/v1/jobs/{response.json()['job_id']}/common-statistics").json()
-    assert result["record"]["left_out"] == [{"unit": "Rep1", "condition": None, "images": 1, "kept": 1}] and result["record"]["left_out_complete"]
+    assert result["record"]["left_out"] == [{"unit": "Rep1", "images": 1, "kept": 1}] and result["record"]["left_out_complete"]
