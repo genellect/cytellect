@@ -6,8 +6,7 @@
  *
  * Some characters are written as escapes: the bundled font covers the words of the screen, and these are only compared.
  */
-import {controlGroup} from "./automatic-setup";
-import {ACQUISITION, CHANNEL_MARKER, OTHER_MARKER, isProcessing} from "./channel-words";
+import {ACQUISITION, CHANNEL_MARKER, OTHER_MARKER, controlGroup, isAntibody, isNuclei, isProcessing} from "./channel-words";
 import {tokens, type Token} from "./name-parts";
 
 /** `image` counts what lies below a run or an animal (a field, a section, a well); `mark` is a letter with a number, or a
@@ -165,8 +164,9 @@ const meant = (text: string) => {const word = spelt(text);return word.length > 5
 export const wordsOf = (label: string) => tokens(label.replace(/wild[ _-]?type/gi, "wildtype").replace(/(?<=\p{Ll})(?=\p{Lu})/gu, " ")).filter(({kind}) => kind !== "between").map(({text}) => meant(text) ?? text).join(" ");
 export const isControl = (text: string) => controlGroup([text]) !== null || controlGroup([wordsOf(text)]) !== null;
 
-/** Whether a text says nothing but a colour (w1GFP, A488, BLUE), as the plan knows them. */
+/** Whether a text says nothing but a colour (w1GFP, A488, BLUE, \u6838, 2nd Ab), as the plan knows them. */
 export function isColour(text: string): boolean {
+  if (isNuclei(text) || isAntibody(text)) return true;
   const own = tokens(text).filter(({kind}) => kind !== "between"), words = own.slice(own.length > 2 && CHANNEL_MARKER.test(own[0].text) && own[1].kind === "number" ? 2 : 0);
   return words.length > 0 && words.every(({says}) => says !== null && says !== "structure");
 }
@@ -182,10 +182,12 @@ function signOf(text: string, at: number, cut: readonly Token[]): {key: string; 
   const sex = text.search(/[\u2640\u2642]/);
   if (sex >= 0) return {key: text[sex], from: sex, to: sex + 1};
   const signs = text.replace(/[^+-]/g, ""), double = /^[_ ]?-[_:;/ ]?-/.test(text);
-  const before = wordy(cut[at + 1]) && (at === 0 ? /^-$|[_ (]-$/ : /[_ (]-$/).test(text), behind = wordy(cut[at - 1]) && (at === cut.length - 1 || /^-[_ )]/.test(text));
+  const before = wordy(cut[at + 1]) && (at === 0 ? /^-$|[_ (]-$/ : /[_ (]-$/).test(text), behind = wordy(cut[at - 1]) && (at === cut.length - 1 || /^-[_ )]|^[([]-[)\]]/.test(text));
   if (!signs || !signs.includes("+") && !double && !before && !behind) return null;
   // The hyphen that parts a sign from the next word is none (+/+-3).
-  return {key: signs.length > 2 ? signs.replace(/^-(?=\+)|(?<=\+)-$/g, "") : signs, from: text.search(/[+-]/), to: text.search(/[+-][^+-]*$/) + 1};
+  const key = signs.length > 2 ? signs.replace(/^-(?=\+)|(?<=\+)-$/g, "") : signs, [, whole = ""] = /^([([][+-]+[)\]])/.exec(text) ?? [];
+  // Brackets around a sign are written with it: Dox(+), Dox(-).
+  return whole ? {key, from: 0, to: whole.length} : {key, from: text.search(/[+-]/), to: text.search(/[+-][^+-]*$/) + 1};
 }
 
 /** Words that say something else than what they count: they take the place of no group. */
@@ -210,14 +212,14 @@ export function shownBy(levels: ReadonlyArray<readonly string[]>): ReadonlySet<s
     for (const cut of cuts) {
       const texts = cut.map(token => digits(token) ? "0" : token.text === "FISH" ? token.text : fold(token.text)), onto = (at: number) => at > 0 && !!cut[at] && cut[at].kind !== "between" && cut[at - 1].kind !== "between" && cut[at].start === cut[at - 1].end;
       const add = (side: "before" | "behind", at: number, number: string) => {
-        const place = `${texts.slice(0, at).join("")}\0${texts.slice(at + 1).join("")}`, here = places[side].get(place) ?? new Map<string, Set<string>>();
+        const own = side === "before" ? texts : texts.map((text, index) => index > at && index < at + 3 && cut[index].text === number ? "0" : text), place = `${own.slice(0, at).join("")}\0${own.slice(at + 1).join("")}`, here = places[side].get(place) ?? new Map<string, Set<string>>();
         places[side].set(place, here);here.set(texts[at], (here.get(texts[at]) ?? new Set()).add(number));
       };
       cut.forEach((token, at) => {
         if (!wordy(token) || initial(token.text)) return;
         if (onto(at) && digits(cut[at - 1]) && !(onto(at - 1) && counts(cut[at - 2].text) === null) && !unitIn(token.text) && !AFTER.some(([, pattern]) => pattern.test(token.text))) add("before", at, cut[at - 1].text);
         const next = cut[at + 1]?.kind === "between" && /^[ _.#-]{1,2}$/.test(cut[at + 1].text) ? at + 2 : at + 1;
-        if (living && digits(cut[next])) add("behind", at, cut[next].text);
+        if (living && (digits(cut[next]) || wordy(cut[next]) && /^[A-Z]$/.test(cut[next].text))) add("behind", at, cut[next].text);
       });
     }
     const turns = (here: ReadonlyMap<string, ReadonlySet<string>>, word: string) => [...here].flatMap(([other, numbers]) => other !== word && [...numbers].filter(number => here.get(word)!.has(number)).length > 1 ? [other] : []);
@@ -295,6 +297,8 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     return !!own && onto(index) && digits(cut[index - 1]) && (open(index) || digits(cut[index + 1])) && (SIDE.test(own) || named.has(`0${own}`) && (initial(own) || !onto(index - 1) || counts(word(index - 2)) !== null));
   };
 
+  /** A letter written on to a word whose letters count persons or animals (\u60a3\u8005A, \u5065\u5e38A). */
+  const person = (index: number) => /^[A-Z]$/.test(word(index)) && onto(index) && open(index) && named.has(`#${fold(word(index - 1))}`);
   /* Rules for a stretch that begins with a number. Each returns where the next one begins, or null. */
   type Rule = (index: number) => number | null;
   /** 0.5, 2,5 uM, and 0_5uM or 1p5h as some write it: the last piece of a number, and its value. */
@@ -373,8 +377,12 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     for (let from = index; from < at; from += 2) add(software ? "image" : "mark", start(from), end(from + 1), {name: plate && from === index ? "well" : fold(word(from)), value: number(from + 1), ...software && !(plate && from === index) ? {} : {key: `${fold(word(from))}${number(from + 1)}`}});
     return at;
   };
-  /** A letter of the plate and a number of two digits: A01, H012. */
+  /** A letter of the plate and a number of two digits: A01, H012, `WellA01`, and `B - 02` as an InCell writes it, but not
+   * the letter that belongs to a word before it (drug A - 01). */
   const well: Rule = index => {
+    if (/^[A-P]$/.test(word(index)) && !/\s/.test(even[start(index) - 1] ?? "") && open(index) && !onto(index) && gap(index, index + 2) === " - " && /^\d\d$/.test(cut[index + 2].text) && open(index + 2)) {add("image", start(index), end(index + 2), {name: "well", value: number(index + 2)});return index + 3;}
+    const called = /^well[A-P]$/i.test(word(index)) && digits(cut[index + 1]) && onto(index + 1) && /^\d\d?$/.test(cut[index + 1].text) && open(index + 1);
+    if (called) {add("image", start(index), end(index + 1), {name: "well", value: number(index + 1)});return index + 2;}
     if (!/^[A-P]$/.test(word(index)) || !digits(cut[index + 1]) || !onto(index + 1) || !/^0\d\d?$/.test(cut[index + 1].text) || !open(index + 1)) return null;
     add("image", start(index), end(index + 1), {name: "well", value: number(index + 1)});return index + 2;
   };
@@ -397,8 +405,8 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     // The number of `mouse 12w` and `exp 200ms` belongs to its unit, and `T_1` is the first of the treated: a single letter
     // counts only what is written on to it (z3, t=5). Times are read as such (t0, T24).
     const mine = digits(cut[at]) && (!unit || initial(unit) && !/^[hdwx]$/i.test(unit)) && (own.length > 1 || /^=?$/.test(space)) && !(!named.has("t") && /^tp?$/i.test(whole) && space === "" && /^(?:0|[1-9]\d?)$/.test(cut[at].text));
-    // Rep A, Mouse X, and fish numbered like wells (Fish-A1).
-    const lettered = space && (says === "run" && /^[A-H]$/.test(word(at)) || says === "animal" && /^[A-Z]$/.test(word(at))) && (open(at) || digits(cut[at + 1]) && open(at + 1));
+    // Rep A, Mouse X, \u60a3\u8005A, and fish numbered like wells (Fish-A1).
+    const lettered = (space || /\p{Lo}$/u.test(own) && open(at)) && (says === "run" && /^[A-H]$/.test(word(at)) || says === "animal" && /^[A-Z]$/.test(word(at))) && (open(at) || digits(cut[at + 1]) && open(at + 1));
     if (!mine && !lettered) return null;
     if (ending) add("word", start(index), split);
     if (lettered) {
@@ -433,7 +441,7 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     if (/^tp$/.test(text) && count && open(at)) {add("mark", start(index), end(at), {name: "t", value: number(at), key: `t${number(at)}`});return at + 1;}
     if (!initial(text)) return null;
     // A letter alone counts like a number (A, B, C), until the others show that it does not.
-    if (!count && !onto(index) && open(index) && /^[a-z]$/.test(text)) {add("number", start(index), end(index), {name: "letter", value: text.charCodeAt(0) - 96, key: text});return index + 1;}
+    if (!count && (!onto(index) || person(index)) && open(index) && /^[a-z]$/.test(text)) {add("number", start(index), end(index), {name: "letter", value: text.charCodeAt(0) - 96, key: text});return index + 1;}
     // Embryonic days with their half; a whole number may count other things (E14).
     if (word(index) === "E" && count && cut[at + 1]?.text === "." && cut[at + 2]?.text === "5") {const value = Number(`${number(at)}.5`);add("amount", start(index), end(at + 2), {name: "e", value, key: `e${value}`});return at + 3;}
     if (count && open(at)) {add("mark", start(index), end(at), {name: text, value: number(at), key: `${text}${number(at)}`});return at + 1;}
@@ -451,7 +459,7 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
   /** Letters and digits written in one piece are one word up to its last letter (MYO10WT, H3K9me3, Cdk6A). */
   const name = (index: number): number => {
     let last = index;
-    for (let at = index + 1; at < cut.length && onto(at) && !channel(at) && !apart(at); at++) if (wordy(cut[at]) && !(at - 1 > index && digits(cut[at - 1]) && !initial(word(at)) && unitOf(word(at)))) last = at;
+    for (let at = index + 1; at < cut.length && onto(at) && !channel(at) && !apart(at) && !person(at); at++) if (wordy(cut[at]) && !(at - 1 > index && digits(cut[at - 1]) && !initial(word(at)) && unitOf(word(at)))) last = at;
     add("word", start(index), end(last));return last + 1;
   };
 

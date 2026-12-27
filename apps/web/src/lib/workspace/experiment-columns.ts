@@ -141,7 +141,8 @@ export interface Column {level: number; at: number; kind: Kind; marks: Array<Mar
 type Lines = Map<string, Mark[]>;
 
 /** Two neighbouring words that stand the other way round in the fewer of the names (ADAR_dsRNA, dsRNA_ADAR) are put in the
- * order of the others. Returns the names that were changed, with the two words as they are written there. */
+ * order of the others, unless that would put them in no order that another name has: `gfp A rfp B` and `gfp B rfp A` say two things.
+ * Returns the names that were changed, with the two words as they are written there. */
 function turn(lines: Lines, own: readonly string[]): Map<string, string> {
   const pairs = new Map<string, number>(), changed = new Map<string, string>(), pair = (a: Mark, b: Mark) => `${a.key}|${b.key}`;
   /** Words that stand twice in a name have a place each (SRRM2_FL Srrm2). */
@@ -151,8 +152,15 @@ function turn(lines: Lines, own: readonly string[]): Map<string, string> {
   };
   const near = new Map([...lines].map(([name, marks]) => [name, neighbours(marks)]));
   for (const name of own) for (const [a, b] of near.get(name) ?? []) pairs.set(pair(a, b), (pairs.get(pair(a, b)) ?? 0) + 1);
+  const spoken = new Map([...lines].map(([name, marks]) => [name, marks.filter(isWord).map(({key}) => key)])), holding = new Map<string, string[]>();
+  for (const [name, all] of near) for (const [a, b] of all) holding.set(pair(a, b), [...holding.get(pair(a, b)) ?? [], name]);
+  /** Whether a name with the words the other way round has them in the order that this one would get, with all else that both say. */
+  const fits = (name: string, a: Mark, b: Mark) => {
+    const own = spoken.get(name)!.map(key => key === a.key ? b.key : key === b.key ? a.key : key);
+    return holding.get(pair(b, a))!.some(other => {const words = spoken.get(other)!, both = (all: readonly string[], beside: readonly string[]) => all.filter(key => beside.includes(key)).join("|");return both(own, words) === both(words, own);});
+  };
   for (const [name, marks] of lines) {
-    const found = near.get(name)!.find(([a, b]) => {const here = pairs.get(pair(a, b))!, other = pairs.get(pair(b, a)) ?? 0;return a.key !== b.key && (other > here || other === here && b.key < a.key);});
+    const found = near.get(name)!.find(([a, b]) => {const here = pairs.get(pair(a, b))!, other = pairs.get(pair(b, a)) ?? 0;return a.key !== b.key && (other > here || other === here && b.key < a.key) && other > 0 && fits(name, a, b);});
     if (!found) continue;
     const [a, b] = found;
     lines.set(name, marks.map(mark => mark === a ? b : mark === b ? a : mark));changed.set(name, name.slice(a.start, b.end));
@@ -184,16 +192,18 @@ const DONE = /^(?:c|d|t)?(?:ko|kd)$|^(?:wt|oe|null|mut(?:ants?)?|rnai|si|sh|sirn
 /** With these words a number is that of a sample. */
 const SAMPLE = /^(?:pat|sub|subj|id|cage|tube|tag|ear)$/;
 /** Numbers written on to a word that belong to a name (ATG7, ATG13; yAT2487, yAT3110; PEGDA500, PEGDA700): they do not
- * count, are few, have no zeros before them, and each has several images. Those of samples are many, or CSL021 and WT710. */
+ * count, are few, have no zeros before them, and each has several images. Those of samples are many, or CSL021 and WT710. Where one name
+ * has a word with two numbers (gfp PATZ1 rfp PATZ2) they tell two things apart, also when they count. */
 function called(lines: Lines, own: readonly string[], level: number): void {
   const number = (marks: readonly Mark[], at: number) => at > 0 && marks[at].says === "number" && marks[at].glued && /^\d+$/.test(marks[at].key) && marks[at - 1].says === "word" && /^\D{2,}$/.test(marks[at - 1].key) && !DONE.test(marks[at - 1].key) && !SAMPLE.test(marks[at - 1].key) && !isControl(marks[at - 1].text);
-  const stems = new Map<string, {values: Map<string, number>; texts: string[]; genes: boolean}>(), names = level === STEM ? [...lines.keys()] : own;
+  const stems = new Map<string, {values: Map<string, number>; texts: string[]; genes: boolean; two: boolean}>(), names = level === STEM ? [...lines.keys()] : own;
   for (const name of names) lines.get(name)?.forEach((mark, at, marks) => {
     if (!number(marks, at)) return;
-    const stem = stems.get(marks[at - 1].key) ?? {values: new Map<string, number>(), texts: [], genes: true}, behind = marks[at + 1];
+    const stem = stems.get(marks[at - 1].key) ?? {values: new Map<string, number>(), texts: [], genes: true, two: false}, behind = marks[at + 1];
+    stem.two ||= marks.some((other, index) => number(marks, index) && marks[index - 1].key === marks[at - 1].key && other.key !== mark.key);
     stem.values.set(mark.key, (stem.values.get(mark.key) ?? 0) + 1);stem.texts.push(mark.text.normalize("NFKC"));stem.genes &&= behind?.says === "word" && DONE.test(behind.key);stems.set(marks[at - 1].key, stem);
   });
-  const told = new Set([...stems].filter(([, {values, texts, genes}]) => values.size > 1 && (genes || values.size <= MOST && !counting([...values.keys()].map(Number)) && !texts.some(text => /^0/.test(text)) && [...values.values()].every(count => count > 1))).map(([stem]) => stem));
+  const told = new Set([...stems].filter(([, {values, texts, genes, two}]) => values.size > 1 && (genes || values.size <= MOST && (two || !counting([...values.keys()].map(Number))) && !texts.some(text => /^0/.test(text)) && [...values.values()].every(count => count > 1))).map(([stem]) => stem));
   for (const [name, marks] of told.size ? lines : []) lines.set(name, marks.flatMap((mark, at): Mark[] => {
     if (number(marks, at) && told.has(marks[at - 1].key)) return [];
     const next = marks[at + 1];
@@ -285,11 +295,26 @@ function laid(lines: Lines, own: readonly string[], level: number): Column[] {
   return laidOver.length ? placed(laidOver.reduce(joined).flatMap(parted)).map((column, at) => ({...column, at})) : [];
 }
 
+/** Whether all names have a letter at both places, never the same one, and have them the other way round as well. */
+function changePlaces(a: Column, b: Column): boolean {
+  const pairs = new Set<string>();
+  for (const [field, own] of a.marks.entries()) {
+    const other = b.marks[field];
+    if (own?.name !== "letter" || other?.name !== "letter" || own.key === other.key) return false;
+    pairs.add(`${own.key} ${other.key}`);
+  }
+  return [...pairs].every(pair => pairs.has(pair.split(" ").reverse().join(" ")));
+}
 /** Whether numbers or letters are the name of a condition, not a count. */
 function named(column: Column, columns: readonly Column[], lines: ReadonlyArray<readonly Mark[] | undefined>): boolean {
   const marks = column.marks.filter(mark => mark !== null);
   if (marks.some(isCount)) return false;
   const letters = [...new Set(marks.filter(({name}) => name === "letter").map(({value}) => value))].sort((a, b) => a - b);
+  // Two letters that change places behind their words are what each word stands beside: gfp A rfp B, gfp B rfp A.
+  if (letters.length > 1 && columns.some(other => other !== column && changePlaces(column, other))) return true;
+  // Two rows of a plate, one below the other, with the columns behind them: B_02, B_03, C_02, C_03.
+  const behind = columns[column.at + 1];
+  if (letters.length === 2 && letters[1] - letters[0] === 1 && letters[1] <= 16 && behind?.kind === "number" && column.marks.every((mark, field) => mark && isNumber(behind.marks[field]))) return false;
   // Letters that are not A, B, C are initials (C and T); cells kept flat and in three dimensions are 2D and 3D.
   if (letters.length > 1 && !(letters[0] === 1 && letters.at(-1) === letters.length || letters.length > 2 && letters.at(-1)! - letters[0] < letters.length + 1)) return true;
   if (distinct(column.ids.filter(Boolean)) === 2 && marks.every(({key}) => /^[23]d$/.test(key))) return true;

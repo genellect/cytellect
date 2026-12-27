@@ -37,6 +37,21 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     // A folder name the design cannot hold as a label is not shortened into a suggestion.
     expect(suggestAssignments(null, [{id: "y", label: "y", paths: ["Rep1/" + "長".repeat(30) + "/y.tif"]}])).toEqual([]);
   });
+  it("takes the groups from the one reading of the names: a colour, a run, an animal or a place is none, wherever it stands", () => {
+    const of = (design: ReturnType<typeof emptyDesign> | null, ...paths: string[]) => suggestAssignments(design, paths.map(path => ({id: path, label: path, paths: [path]}))).map(({runLabel, groupLabel}) => `${runLabel}: ${groupLabel}`), pair = addRun(emptyDesign("pair"), {label: "R"});
+    // The folder of a stain, of a run and of a position used to be a group, and that of a group a run.
+    expect(of(pair, "DAPI/WT_1.tif", "DAPI/KO_1.tif")).toEqual(["R: WT", "R: KO"]);
+    expect(of(null, "WT/Rep1/1.tif", "KO/Rep1/1.tif", "WT/Rep2/1.tif", "KO/Rep2/1.tif")).toEqual(["Rep1: WT", "Rep1: KO", "Rep2: WT", "Rep2: KO"]);
+    expect(of(null, ...["N=1", "N=2"].flatMap(run => ["対照", "薬"].map(group => `${run}/${group}/XY01/1.tif`)))).toEqual(["N=1: 対照", "N=1: 薬", "N=2: 対照", "N=2: 薬"]);
+    expect(of(pair, "control_1.tif", "NCL_1.tif")).toEqual(["R: control", "R: NCL"]);
+    // Two animals of one name in two groups are two.
+    expect(of(null, ...["WT", "KO"].flatMap(group => [1, 2].map(at => `${group}/mouse${at}/1.tif`)))).toEqual(["mouse1 WT: WT", "mouse2 WT: WT", "mouse1 KO: KO", "mouse2 KO: KO"]);
+    // What can mean several things is left to the researcher.
+    expect(of(pair, "P1/1.tif", "P2/1.tif")).toEqual([]);
+    // Images added later are read beside those that are there.
+    const names = ["WT_1.tif", "KO_1.tif", "WT_2.tif"].map(path => ({id: path, label: path, paths: [path]}));
+    expect(suggestAssignments(pair, names.slice(2), names)).toEqual([{fieldId: "WT_2.tif", runLabel: "R", groupLabel: "WT"}]);
+  });
   it("names the design's only, still empty run after the folders instead of adding another", () => {
     const {design} = applySuggestions(addRun(emptyDesign("pair"), {label: "2026-11-26"}), suggestAssignments(null, ds6a), "未処理");
     expect(design.runs?.map(run => run.label)).toEqual(["Rep1"]);
@@ -108,8 +123,8 @@ describe("applying never changes what the researcher set (#284 W6, independent r
 
 describe("suggestions from an AI answer (#284 W7)", () => {
   it("files picked one by one: the AI's suggestions split them, marked as the AI's, and applying places one field per group", () => {
-    // Names only (no folders): the rules suggest nothing for a two-screen design, the answer to 「未処理と ActD に分けて」 does.
-    const picked = [{id: "a", label: "視野01-未処理", paths: ["視野01-未処理-Hoechst.tif"]}, {id: "b", label: "視野01-ActD", paths: ["視野01-ActD-Hoechst.tif"]}];
+    // Names that only count the images: the rules suggest nothing for a two-screen design, the answer to 「未処理と ActD に分けて」 does.
+    const picked = [{id: "a", label: "視野01", paths: ["視野01-Hoechst.tif"]}, {id: "b", label: "視野02", paths: ["視野02-Hoechst.tif"]}];
     const design = addRun(emptyDesign("pair"), {label: "2026-11-26"});
     const rules = suggestAssignments(design, picked);
     expect(rules).toEqual([]);

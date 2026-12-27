@@ -126,7 +126,7 @@ describe("the studies of the second evaluation, read once after the rules were f
       "12CHD | 14BD | NoDiol × NoRNA | polyU_RNA; one run"],
     ["zenodo.13880486, a replicate a day", "{230607, BR1|240713, BR2}, Y1288, SC, 12h, {control|IAA}, {1|2|3}.czi", "control* | IAA; 2 runs across groups: 230607, 240713"],
     ["S-BIAD1266, N is the culture and n the cell", ["N1_{miR153|miRCon}_{Sham|iLTP}_n{1|2|3}", "N2_{miR153|miRCon}_{Sham|iLTP}_n{13|14|15}", "N3_{miR153|miRCon}_{Sham|iLTP}_n{25|26|27}"].map(name => `Fig.5D-E_${name}.Project Maximum Z_XYc<488|561|640>.tif`),
-      "Sham* | iLTP × miR153 | miRCon; one run; unread mark: N1 N2 N3; unread mark: n1 n2 n3 n13 n14 n15 n25 n26 n27; offered as 3 runs: N1 N2 N3"],
+      "Sham* | iLTP × miR153 | miRCon; 3 runs across groups: N1, N2, N3; unread mark: n1 n2 n3 n13 n14 n15 n25 n26 n27"],
     ["zenodo.22667171, four days", ["220618/{WT_dazl_cyclinB1_1|d6_dazl_cyclinB1_1|d6+11_dazl_cyclinB1_1}", "220904/{WT_dazl_cyclinB1_12|d6_dazl_cyclinB1_6|d6+11_dazl_cyclinB1_14}", "230114/{WT_dazl_cyclinB1_22|d6_dazl_cyclinB1_16|d6+11_dazl_cyclinB1_27}"].map(name => `oocyte_zstacks_${name}.tif`),
       "WT* | d6 | +11; 3 runs across groups: 220618, 220904, 230114"],
     ["S-BIAD491, a numbered folder for each field and a file for each plane", "{Whi5mRNA|control}/{01tif_files/01|03tif_files/03|04tif_files/04}_h0b0t0z<0|1|2>c0x0-512y0-512.tif", "control* | Whi5mRNA; one run; unread mark: 01 03 04"],
@@ -343,8 +343,8 @@ describe("what the plan reads as a colour, a height or a time is no group and no
   ]));
   it("colours that the plan does not decide are told, or kept apart, and never are the groups beside others", () => check([
     ["S-BIAD1246, a channel written on to a number", ["{con|pal}{1|2}c{1|2|3}.tif", "pal_pk27c3 ({1|2|3}).tif"], "con* | pal | pal_pk27; one run; unread mark: c1 c2 c3"],
-    ["zenodo.20747680", ["{yAT2487-24h-2|yAT2487-expo-6|yAT3110-expo-4}_{w1GFP-Cam-c-Mos|w2Trans-Cam-C-Mos}.TIF", "yAT2487-7days-4_{w1Trans-Cam-C-Mos|w2GFP-Cam-c-Mos}.TIF"], "yAT2487-24h-2 | yAT2487-7days-4 | yAT2487-expo-6 | yAT3110-expo-4 × w1Trans | w2GFP | w1GFP | w2Trans; one run"],
-    ["zenodo.5059552", ["Control_A488", "Control_A647", "shTRF1_A488", "shTRF1_A647"].flatMap(name => ["WF1", "WF2"].map(field => `HeLaL_${name.split("_")[0]}/HeLaL_${name}_${field}/HeLaL_${name}_${field}_MMStack_Pos0.ome.tif`)), "Control* | shTRF1 × A488 | A647; one run; unread mark: 1 2"],
+    ["zenodo.20747680", ["{yAT2487-24h-2|yAT2487-expo-6|yAT3110-expo-4}_{w1GFP-Cam-c-Mos|w2Trans-Cam-C-Mos}.TIF", "yAT2487-7days-4_{w1Trans-Cam-C-Mos|w2GFP-Cam-c-Mos}.TIF"], "yAT2487-24h-2 | yAT2487-7days-4 | yAT2487-expo-6 | yAT3110-expo-4; one run; unread word: w1GFP w1Trans w2GFP w2Trans"],
+    ["zenodo.5059552", ["Control_A488", "Control_A647", "shTRF1_A488", "shTRF1_A647"].flatMap(name => ["WF1", "WF2"].map(field => `HeLaL_${name.split("_")[0]}/HeLaL_${name}_${field}/HeLaL_${name}_${field}_MMStack_Pos0.ome.tif`)), "Control* | shTRF1; one run; unread mark: 1 2; unread word: A488 A647"],
   ]));
 });
 describe("names as people write them every day, here in Japan", () => {
@@ -366,11 +366,49 @@ describe("names as people write them every day, here in Japan", () => {
     ["doses without a unit do not count", "{1|5|10}{PTX|DTX}_{1|2}.tif", "1DTX | 1PTX | 5DTX | 5PTX | 10DTX | 10PTX; one run"], ["a unit that the words begin with", "{1|2}h{ctrl|drug}_{1|2}.tif", "1hctrl | 1hdrug | 2hctrl | 2hdrug; one run"],
     ["letters that count", "{1a|1b|2a|2b}_{WT|KO}.tif", "WT* | KO; one run; unread mark: 1a 1b 2a 2b"],
   ]));
+  it("the rows of a plate are no groups, however few they are and whatever stands between them and their columns", () => {
+    // As an InCell writes them: two rows, two rows with a gap, and beside groups that the folders tell.
+    expect(told("{B|C} - {02|03}(fld {1|2} wv <UV - DAPI|Blue - FITC>).tif")).toBe("no groups; one run; unread place: B - 02 B - 03 C - 02 C - 03");
+    expect(told("230622/{C|E} - {02|11}(fld 1).tif")).toBe("no groups; one run; unread place: C - 02 C - 11 E - 02 E - 11");
+    expect(told("{WT|KO}/{B|C} - {02|03}(fld 1).tif")).toMatch(/^WT\* \| KO; one run/);
+    for (const names of ["{B|C}-{02|03}_f{1|2}.tif", "{B|C}_{02|03}.tif", "{B|C} {2|3}.tif"]) expect(told(names), names).toMatch(/^no groups; one run; unread mark: /);
+    // Letters that stand apart are initials, and one behind a word belongs to it.
+    expect(told("{C|P}_{01|02|03}.tif")).toMatch(/^C \| P;/);expect(told("{ctrl|drug A|drug B} - {01|02}.tif")).toMatch(/^ctrl\* \| drug A \| drug B;/);
+  });
   it("a word for a person that takes turns with another word is a group, and its numbers are told and offered as persons", () => check([
     ["one image each", `{${normal}|${patient}}{1|2|3}.tif`, `${normal}* | ${patient}; one run; unread mark: 1 2 3`], ["several images each", `{${normal}|${patient}}{1|2|3}_{1|2}.tif`, `${normal}* | ${patient}; one run; unread mark: 1 2 3; offered as 6 animals: 1 2 3`],
     ["folders", "{control|patient} {1|2|3}/{a|b}.tif", "control* | patient; one run; unread mark: 1 2 3; offered as 6 animals: 1 2 3"],
     ["FISH is a method", "{FISH|IF}_{1|2|3}.tif", "FISH | IF; one run"], ["two words for animals", "{mouse|rat}{1|2}.tif", "no groups; 4 animals: mouse1, mouse2, rat1, rat2"], ["the persons of all images", `${patient}{1|2|3}_{${control}|${drug}}.tif`, `${control}* | ${drug}; 3 animals across groups: ${patient}1, ${patient}2, ${patient}3`],
     ["one number in common is not enough", `{${normal}1|${patient}1|${patient}2}_{1|2}.tif`, `no groups; one run; unread word: ${normal}; unread unit: ${patient}1 ${patient}2; unread mark: 1`],
+  ]));
+});
+describe("one reading for the colours, the places, the groups, the runs and the animals", () => {
+  it("a word is one thing: what the plan takes for a colour, or knows for one, is no group, no level, no run and no animal", () => {
+    for (const names of ["{WT|KO}_{1|2}_<DAPI|GFP>.tif", "<DAPI|GFP>/{WT|KO}_{1|2}.tif", "{WT|KO}{1|2}/<核|抗体>.tif", "{WT|KO}_{1|2}_<核|53BP1>.tif", "{対照|薬}{1|2}_<青|緑>.tif", "{WT|KO}/{1|2}/<核染色|GFAP|Iba1>.tif", "{control|drug}_N={1|2}_{1|2}_<DAPI|γH2AX>.tif", "{WT|KO}/A488_{1|2}.tif"]) {
+      const paths = pathsOf(names), colours = new Set(planOf(paths).fields!.flatMap(({files}) => files.flatMap(({colour}) => colour ?? []))), {groups, second, fields} = read(names);
+      expect(colours.size, names).toBeGreaterThan(0);expect(groups, names).toHaveLength(2);expect(second, names).toEqual([]);
+      for (const text of [...groups, ...[...fields.values()].flatMap(({unit}) => unit ? [unit.label] : [])]) for (const word of text.split(/[\s_]+/)) expect(colours.has(word), `${names}: ${word}`).toBe(false);
+    }
+  });
+  it("and a stain in the place of a control is the sample, not its colour", () => {
+    for (const [names, groups] of [["{control|NCL}_{1|2}.tif", ["control", "NCL"]], ["{空ベクター|NCL|KRAS}_{1|2}.tif", ["空ベクター", "KRAS", "NCL"]], ["{WT|GFP}_{1|2}.tif", ["WT", "GFP"]]] as const) {
+      expect(read(names).groups, names).toEqual(groups);
+      expect(planOf(pathsOf(names)).fields, names).toEqual([]);
+    }
+  });
+  it("the usual names of Japanese laboratories", () => check([
+    ["dates", "{240512|240519|240526}/{control|siRNA}_{1|2}.tif", "control* | siRNA; 3 runs across groups: 240512, 240519, 240526"],
+    ["N=1, whatever stands behind it", "{コントロール|処理}_N={1|2|3}.tif", "コントロール* | 処理; 3 runs across groups: N=1, N=2, N=3"],
+    ["n1 that holds images", "{コントロール|処理}_n{1|2|3}_{1|2}.tif", "コントロール* | 処理; 3 runs across groups: n1, n2, n3"],
+    ["n1 may count the images", "{コントロール|処理}_n{1|2|3}.tif", "コントロール* | 処理; one run; unread mark: n1 n2 n3"],
+    ["an n of a wild type and a knockout may be an animal", "{WT|KO}_N={1|2|3}_{1|2}.tif", "WT* | KO; one run; unread mark: N=1 N=2 N=3; offered as 3 runs: N=1 N=2 N=3"],
+    ["but not one that holds both", "N={1|2|3}/{WT|KO}/{1|2}.tif", "WT* | KO; 3 runs across groups: N=1, N=2, N=3"],
+    ["two siRNAs", "{1回目|2回目}_{siCtrl|siYAP#1|siYAP#2}_{1|2}.tif", "siCtrl* | siYAP#1 | siYAP#2; 2 runs across groups: 1回目, 2回目"],
+    ["persons by a letter", "{患者A|患者B|患者C}_{腫瘍部|正常部}_{1|2}.tif", "正常部 | 腫瘍部; 3 animals across groups: 患者A, 患者B, 患者C"],
+    ["persons of two groups by a letter", "{患者|健常}{A|B|C}_{1|2}.tif", "健常* | 患者; one run; unread mark: A B C; offered as 6 animals: A B C"],
+    ["wells", "{B02_DMSO|C02_Noc}_{1|2}.tif", "DMSO* | Noc; one run"],
+    ["signs in brackets", "Dox({-|+})_{1|2}.tif", "Dox(-) | Dox(+); one run"], ["signs in front", "HeLa_{+|-}Dox_{1|2}.tif", "-Dox | +Dox; one run"],
+    ["a negative control beside a positive one", "{陰性対照|陽性対照|化合物A}_{1|2}.tif", "陰性対照* | 化合物A | 陽性対照; one run"],
   ]));
 });
 describe("folders that a microscope makes for every position", () => {

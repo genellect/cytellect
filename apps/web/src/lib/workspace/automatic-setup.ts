@@ -4,13 +4,13 @@
  * holds anything back (its images cannot be detected without it).
  *  - The nuclear stain is taken only from a recorded stain name known as a nuclear stain (DAPI, Hoechst, DRAQ: the
  *    import grouping's table, `stainOf`). Channel numbers, colours and order never decide one (U02).
- *  - Runs and groups come from the folder names (`suggestAssignments`, `applySuggestions`). They arrange the images and
+ *  - Runs and groups come from the names of folders and files (`suggestAssignments`, `applySuggestions`). They arrange the images and
  *    the descriptions; they never say that runs are independent (E-05).
  *  - The control group is taken only from a name that means one (Untreated, DMSO, WT, Control). Otherwise no group is
  *    called the control and the groups are shown in their order. */
 import {applySuggestions, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
 import type {ChannelAssignment} from "./api-adapter";
-import {isControlWord, isState} from "./channel-words";
+import {controlGroup} from "./channel-words";
 import {emptyDesign, type ExperimentDesign} from "./experiment-design";
 import {isAntibody, isNuclei, wordKind} from "./channel-words";
 import {stainOf} from "./grouping";
@@ -201,7 +201,8 @@ function baseDesign(design: ExperimentDesign | null, suggestions: readonly Sugge
 export function groupingItem(design: ExperimentDesign | null, fields: readonly SetupField[]): GroupingItem | null {
   const assigned = new Set(Object.keys(design?.fields ?? {}));
   const open: FieldPaths[] = fields.filter(field => !field.reference && !assigned.has(field.id)).map(field => ({id: field.id, label: field.label, paths: field.paths}));
-  const suggestions = suggestAssignments(design, open);
+  // All names are read together: one more image is told by what it has in common with the others.
+  const suggestions = suggestAssignments(design, open, fields);
   const base = suggestions.length ? baseDesign(design, suggestions) : null;
   if (!base) return null;
   const choice = planSuggestions(base, suggestions).controlChoice;
@@ -209,27 +210,6 @@ export function groupingItem(design: ExperimentDesign | null, fields: readonly S
   const trial = applySuggestions(base, suggestions, choice?.[0] ?? "");
   if (trial.left.length === suggestions.length) return null;
   return {suggestions, groups: suggestedGroups(suggestions), runs: new Set(suggestions.map(value => value.runLabel)).size, fields: suggestions.length, controlChoice: choice};
-}
-
-/** Labels that mean a control group as a whole: these count only alone, as they are also initials and pieces of other things (NT, NC;
- * SPT5-CTR). A word that means a control (channel-words.ts) counts as one word of the label as well. */
-const CONTROL_LABELS = new Set(["nt", "nc", "con", "ctr", "cntrl", "cntl", "no treatment", "negative control"]);
-/** `non-treated`, `not treated` and `wild type` as one word. */
-const joined = (text: string) => text.replace(/(?<!\p{L})no[nt][\s_-]+(?=\p{L})/gu, "non").replace(/(?<!\p{L})wild[\s_-]+type(?!\p{L})/gu, "wildtype");
-
-/** The one group whose name means a control, or null when none or several do: then nothing is guessed. */
-export function controlGroup(labels: readonly string[]): string | null {
-  const folded = labels.map(label => {const text = joined(label.normalize("NFKC").trim().toLowerCase());return {label, text, words: text.split(/[^\p{L}\p{N}]+/u)};});
-  // Beside primed stem cells or memory T cells, naive ones are another kind of cell and no control.
-  const kinds = folded.some(({words}) => words.some(word => /^(?:primed|memory|effector)$/.test(word))), means = (word: string) => isControlWord(word) && !(kinds && /^na[i\u00ef]ve$/.test(word));
-  const whole = folded.filter(({text}) => means(text) || CONTROL_LABELS.has(text));
-  if (whole.length) return whole.length === 1 ? whole[0].label : null;
-  const named = folded.filter(({words}) => words.some(means) && !words.includes("positive"));
-  if (named.length !== 1) return null;
-  // The state of a sample is compared with the same sample: a naive lymph node is the control of the immunized one, and not of a liver or
-  // a lung. Where no other group has the sample (normal chow, high fat diet), the state is all there is to go by.
-  const [{label, words}] = named, sample = words.filter(word => /\p{L}/u.test(word) && !means(word)), others = folded.filter(own => own.label !== label), alike = others.filter(own => own.words.some(word => sample.includes(word)));
-  return words.every(word => !means(word) || isState(word)) && alike.length && alike.length * 2 < others.length ? null : label;
 }
 
 /** The design with the suggested runs and groups. Without a name that means a control, the groups keep their order and

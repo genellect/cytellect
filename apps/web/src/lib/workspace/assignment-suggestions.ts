@@ -1,27 +1,40 @@
-/** Run and group suggestions for unassigned fields (#284 W6). A suggestion is shown, never saved, until the researcher
- * applies it; it never decides a stain or a biological role. Rules, in order:
- *  1. A folder-relative path (a folder choice or a drop) with two folders above the file: run = outer, group = inner
- *     (Rep1/未処理/… → run Rep1, group 未処理). With one folder: group = that folder, run = the design's only run.
+/** Run and group suggestions for unassigned fields (#284 W6). A suggestion never decides a stain or a biological role. Rules, in order:
+ *  1. What the names of the folders and files tell together (experiment-reading.ts). It is the reading that also tells the colours apart,
+ *     so a folder called DAPI or a run is no group. Images whose names tell no run are of the design's only run, or of the one that they lie in.
  *  2. A design with one run and one group (1 画面): that run and group.
- *  Otherwise no suggestion: the row asks for its own choice. */
+ *  Otherwise no suggestion: a name that can mean several things is left open. */
 import {addRun, assignEach, labelProblem, renameGroup, updateRun, type ExperimentDesign, type FieldPlace} from "./experiment-design";
+import {readExperiment, sharedPlace, type ExperimentReading} from "./experiment-reading";
 
 export interface FieldPaths {id: string; label: string; paths: string[]}
 /** `source`: fixed rules (folders, a one-screen design) or an AI answer (#284 W7). Absent means the rules. */
 export interface Suggestion {fieldId: string; runLabel: string; groupLabel: string; source?: "rules" | "ai"}
 
-const folders = (path: string) => path.replaceAll("\\", "/").split("/").filter(Boolean).slice(0, -1);
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export function suggestAssignments(design: ExperimentDesign | null, fields: readonly FieldPaths[]): Suggestion[] {
+/** The screens ask for the same names again and again. */
+let last: {key: string; reading: ExperimentReading; shared: ReturnType<typeof sharedPlace>} | null = null;
+function readingOf(fields: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>) {
+  const named = fields.filter(({paths}) => paths.length).map(({id, paths}) => ({id, paths: paths.map(path => path.replaceAll("\\", "/"))})), key = JSON.stringify(named);
+  if (last?.key !== key) last = {key, reading: readExperiment(named), shared: sharedPlace(named)};
+  return last;
+}
+/** `among`: all images of the workspace, whose names are read together. */
+export function suggestAssignments(design: ExperimentDesign | null, fields: readonly FieldPaths[], among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">> = fields): Suggestion[] {
+  if (!fields.length) return [];
   const runs = design?.runs ?? [], groups = design?.groups ?? [];
   const result: Suggestion[] = [];
   // A folder name the design cannot hold as a label (too long, a separator) gives no suggestion: it is never shortened.
   const push = (value: Suggestion) => {if (!labelProblem(value.runLabel) && !labelProblem(value.groupLabel)) result.push(value);};
+  const {reading, shared} = readingOf(among), known = [...reading.fields.values()], group = (at: {group: number | null; second: number | null}) => [at.second === null ? "" : reading.second[at.second], at.group === null ? "" : reading.groups[at.group]].filter(Boolean).join(" ").replace(/ ?\u00b7 ?/g, " ");
+  // Animals are numbered anew in every group: two of one name are told apart by it.
+  const alike = new Map<string, Set<string>>();
+  for (const {unit} of known) if (unit) alike.set(unit.label, (alike.get(unit.label) ?? new Set()).add(unit.id));
+  const only = runs.length === 1 ? runs[0].label : null;
   for (const field of fields) {
-    const parts = field.paths.map(folders).find(value => value.length > 0);
-    if (parts && parts.length >= 2) push({fieldId: field.id, runLabel: parts.at(-2)!, groupLabel: parts.at(-1)!});
-    else if (parts && parts.length === 1 && runs.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: parts[0]});
+    const own = reading.fields.get(field.id), groupLabel = own && (own.group !== null || own.second !== null) ? group(own) : reading.groups.length ? null : shared.group;
+    const runLabel = own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : reading.units.kind === "single" ? only ?? shared.run : null;
+    if (groupLabel && runLabel) push({fieldId: field.id, runLabel, groupLabel});
     else if (runs.length === 1 && groups.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: groups[0].label});
   }
   return result;

@@ -1,6 +1,7 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
-import {automaticSetup, controlGroup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedByFolders, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
+import {automaticSetup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedByFolders, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
+import {controlGroup} from "./channel-words";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
 // runs in folders (Rep1/未処理/…).
@@ -192,7 +193,9 @@ describe("the runs and groups of the folders (#337, plan GD-01, GD-02)", () => {
   it("offers nothing when nothing would be placed, when every field is assigned, or for three groups", () => {
     const assigned = groupedDesign(null, groupingItem(null, fields())!)!;
     expect(groupingItem(assigned, fields())).toBeNull();
-    expect(groupingItem(null, fields().map(field => ({...field, paths: [field.paths[0].split("/").at(-1)!]})))).toBeNull();
+    // The names alone tell the same as the folders; names that only count tell nothing.
+    expect(groupingItem(null, fields().map(field => ({...field, paths: [field.paths[0].split("/").at(-1)!]})))).toMatchObject({groups: ["未処理", "ActD"], runs: 3, fields: 6});
+    expect(groupingItem(null, fields().map((field, at) => ({...field, paths: [`image_${at + 1}.tif`]})))).toBeNull();
     expect(groupingItem(null, [...fields(), {id: "x", label: "x", channels: channels(), paths: ["Rep1/CX/x.tif"]}])).toBeNull();
   });
 });
