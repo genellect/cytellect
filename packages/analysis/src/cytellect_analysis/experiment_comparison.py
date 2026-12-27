@@ -30,7 +30,7 @@ from scipy import stats
 
 from . import counting_error as counting
 from .common_unit_inference import compare_common_units, friedman_common_blocks, omnibus_common_units
-from .experiment_comparison_images import Taken, differences
+from .experiment_comparison_images import Taken, differences, shifts
 from .unit_inference import apply_holm
 
 VERSION = "1.0.0"
@@ -399,4 +399,5 @@ def compare_units(units: Sequence[Unit], groups: Sequence[str], *, contrasts: Se
         "shown": {group: [unit for unit in own if unit in counted] or own for group, own in figure.of.items()}, "tested": tested,
         "joined": [group for group, own in figure.runs.items() if within and figure.shared & own.keys()],
         "left_out": [{"condition": group, "units": count, "needed": least - count} for group in groups if (count := len(figure.of.get(group, ()))) < least],
-        "taken": differences(figure.taken, figure.of, figure.compared, wanted or [(group, present[0]) for group in present[1:]])}
+        "taken": differences(figure.taken, figure.of, figure.compared, wanted or [(group, present[0]) for group in present[1:]]),
+        "shifts": shifts(figure.taken, figure.compared, wanted or [(group, present[0]) for group in present[1:]])}

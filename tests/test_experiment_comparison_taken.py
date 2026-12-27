@@ -339,6 +339,9 @@ class Raw:
             found["not_recorded"].update((a, b, frozenset()) for a in self.groups if a not in self.known for b in self.groups if b in self.known)
         return {code: own for code, own in found.items() if own}
 
+    def on_average(self, value, group, other):
+        self.said["on average"].append((group, other, float(value)))
+
     def a_day(self, units):
         """Whether the two groups of these values have a day in common."""
         days = defaultdict(set)
@@ -486,6 +489,7 @@ class Raw:
 CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (rf"(?:[Ii]n {RUNS} )?[Nn]ot all images of {NAMES} were taken with the same settings of the microscope as those of {NAMES}(, so that a difference may come from the settings)?", Raw.partly),
     (rf"[Tt]he images of {NAMES} are not all stored with the same number of bits as those of {NAMES}", lambda raw, *own: raw.taken(STORAGE, *own)),
+    (rf"[Oo]n average ([\d.]+)% of the images of ({ONE}) were taken with other settings of the microscope than those of ({ONE})", Raw.on_average),
     (rf"{NAMES} (?:was|were) imaged on other days than {NAMES}", lambda raw, *own: raw.taken("days_differ", *own)),
     (rf"[Tt]he image files of {NAMES} record no settings of the microscope, those of {NAMES} do", lambda raw, *own: raw.taken("not_recorded", *own)),
     (rf"({ONE}) versus ({ONE}): {SIZE}(?: \(95% CI ([^ ]+) to ([^ ]+)\))?(.*)", Raw.difference),
@@ -552,6 +556,8 @@ def check_all(images, result):
         check(raw, sentence)
     said = {code: {(a, b, inside) for own, others, inside in raw.said[code] for a in own for b in others} for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded")}
     assert {code: own for code, own in said.items() if own} == raw.to_say()
+    shifts = {own[:2]: own[3] for own in raw.rules.shifts(raw.all or [(group, raw.groups[0]) for group in raw.groups[1:]])}
+    assert {(group, other): value for group, other, value in raw.said["on average"]} == {pair: pytest.approx(value, abs=.51 if value > 9.9 else .051) for pair, value in shifts.items()}
     assert {*raw.said["difference"]} == ({*raw.given} or {pair for pair, own in raw.all.items() if own.why is None and raw.together.groups is None})
     assert {*raw.said["other way"]} == raw.turned and {*raw.said["pale"]} == raw.pale and bool(raw.said["together"]) == (raw.together.groups is not None)
     # Every group with too few is named, and every wanted difference has its P value or its reason.
@@ -603,5 +609,5 @@ def test_every_sentence_is_true_of_the_raw_images(monkeypatch):
         except (AssertionError, pytest.fail.Exception, KeyError, AttributeError) as error:
             raise AssertionError("\n".join([f"experiment {number} of seed {SEED}: {error!r}", str(asked), *map(str, images), *told(result)[0]])) from error
     # Every kind of sentence was there to be judged.
-    assert all(seen[code] > 2 for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded", "pale", "other way", "through", "together",
+    assert all(seen[code] > 2 for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded", "pale", "other way", "through", "together", "on average",
                                            "lacking", "too few hold both", "difference", "first sentence", "none chosen", "by experiments", "by the scale")), seen

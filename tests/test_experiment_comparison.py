@@ -1015,6 +1015,42 @@ def test_settings_matter_beyond_a_tenth_of_the_exposure_or_a_quarter_of_the_imag
     assert traded[0] == [] and traded[1][0]["code"] == SETTINGS
 
 
+def test_what_differs_on_average_is_said_where_it_withholds_nothing(tmp_path):
+    """The drug was exposed 4% longer in every experiment: too little to withhold the P value, and in the direction of the difference."""
+    for percent, said in ((4, "On average the exposure time of drug was 4% longer than that of DMSO."), (-3, "On average the exposure time of drug was 3% shorter than that of DMSO."), (1, None)):
+        report, config, asked = measured({"DMSO": [10, 12, 9], "drug": [20, 25, 17]}, control="DMSO")
+        for fid, field in config["field_snapshot"].items():
+            field["image_info"]["acquisition"] = {"version": "acquisition-record/1.0.0", "channels": {"actin": {"exposure_ms": 100.0 + percent * fid.startswith("drug")}}}
+        result = analyze_region_comparison(report, config, asked)
+        legend, methods, _ = pictured(result, tmp_path / str(percent))
+        # The screen has no further line.
+        assert result["comparisons"] and result["notes"] == []
+        for text in (legend, methods):
+            assert ("On average" in text) == (said is not None) and (said is None or said in text)
+        # What does not depend on the brightness does not depend on the exposure.
+        size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
+        assert size["acquisition"]["shifts"] == []
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_other_settings_that_differ_on_average_are_said_once(shared):
+    """As independent, a third of the images of two of six values at twice the gain: 11% of all. In one experiment all of them are named already."""
+    def said(gains):
+        values = {"b": [100, 102, 98, 105, 97, 101], "a": [140, 145, 135, 142, 138, 144]}
+        units = table(values, shared)
+        images = {(unit.group, unit.unit): [f"{unit.unit} {index}" for index in range(3)] for unit in units}
+        way = {image: gains(int(unit.unit[1:]))[index] if unit.group == "a" else 1 for unit in units for index, image in enumerate(images[unit.group, unit.unit])}
+        found = compare_units(units, ["b", "a"], contrasts=[("a", "b")], scale="log", taken=Taken(images, {SETTINGS: [way]}))
+        assert found["comparisons"]
+        return found["shifts"], [item["code"] for item in found["taken"]]
+    shifts, named = said(lambda run: [2 if run < 2 else 1, 1, 1])
+    assert (shifts == [], named) == ((True, ["settings_differ_in_units"]) if shared else (False, []))
+    if not shared:
+        assert shifts == [{"condition": "a", "other": "b", "of": SETTINGS, "percent": pytest.approx(100 / 9, rel=1e-5)}]
+    shifts, named = said(lambda run: [2] * 3 if run == 0 else [1] * 3)
+    assert (shifts, named) == ([], ["settings_differ_in_units" if shared else "settings_differ_in_part"])
+
+
 def test_settings_that_differ_by_chance_make_values_spread_and_no_difference():
     """Twice the exposure in one group in two experiments, and in the other in two more: they are named, and compared. All in the same
     group, they are not."""
@@ -1126,8 +1162,9 @@ def test_a_p_value_of_chance_in_counting_says_so(tmp_path):
     for own in (result["comparisons"][0], result["omnibus"]):
         own["method_settings"]["chance_in_counting"] = "gives the P value"
     legend, methods, _ = pictured(result, tmp_path)
-    for text in (legend, methods):
+    for text in (legend,):
         assert "chance in counting the cells on the logarithms of the values (a versus DMSO); paired t test on the logarithms of the values (b versus DMSO)" in text
+    assert "paired t test on the logarithms of the values, but with the P value of chance in counting the cells, which is larger (a versus DMSO)" in methods.split("## Protocol")[0]
     assert "(chance in counting the cells)" in legend and "together were compared by the chance" not in methods
 
 
@@ -1556,6 +1593,9 @@ def test_random_experiments_are_compared_by_the_rules(monkeypatch):
             chance = found["omnibus"]["method"] == "chance in counting the cells"
             key, value = ("p_value", right.together.floor) if chance else ("statistic", right.together.statistic) if method == "rank" else ("p_value", right.together.p)
             assert (found["omnibus_test"], found["omnibus"][key]) == (right.together.test, pytest.approx(value, rel=1e-6, abs=1e-12)), where
+        shifts = rules.shifts([pair for pair in pairs if pair in right.differences] or [(name, next(iter(rules.of))) for name in [*rules.of][1:]])
+        assert {(item["condition"], item["other"], item["of"]): item["percent"] for item in found["shifts"]} == {own[:3]: pytest.approx(own[3], rel=1e-4) for own in shifts}, where
+        seen["shifts"] += bool(shifts)
         assert {group: {*own} for group, own in found["shown"].items()} == {group: {*own} for group, own in right.full.items()}, where
         seen["near zero"] += bool(rules.zero)
         seen["other bits"] += any(not own.within and own.why is None and rules.varying([STORAGE], rules.pictures([*own.first, *own.second])) for own in right.differences.values())
@@ -1571,4 +1611,4 @@ def test_random_experiments_are_compared_by_the_rules(monkeypatch):
             two = compare_units(units, names, contrasts=pairs, method=method, least=2, scale=scale, taken=Taken(images, ways, raw=raw, exposures=times))["differences"]
             assert all(two[pair].row and two[pair].row["p_value"] == own.row["p_value"] and two[pair].estimate == own.estimate for pair, own in found["differences"].items() if own.row), where
     assert all(seen[kind] > 9 for kind in ("within", "independent", "through", STORAGE, SETTINGS, PIXELS, "paired-t", "welch-t", "joined-welch-t", "wilcoxon", "mann-whitney-u",
-                                           "block-anova", "brown-forsythe", "kruskal-wallis", "friedman", "near zero", "other bits", "chance")), seen
+                                           "block-anova", "brown-forsythe", "kruskal-wallis", "friedman", "near zero", "other bits", "chance", "shifts")), seen

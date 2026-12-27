@@ -27,6 +27,8 @@ MATTERS = (STORAGE, SETTINGS, PIXELS)
 EXPOSURE, EXPOSURE_OF_ALL, MIXTURE = .05, .10, .15
 # From here on an experiment is named.
 NAMED_EXPOSURE, NAMED_MIXTURE = .10, .25
+# From here on legend and Methods name what differs on average over all experiments, also where it withholds nothing.
+SAID_EXPOSURE, SAID_MIXTURE = .02, .05
 # These are only said. Other days are often those of other experiments, which the values already are.
 DAYS, UNKNOWN = "days_differ", "not_recorded"
 
@@ -107,34 +109,58 @@ class Taken:
         return [name for name, longer, more in self._by_experiment(codes, first, second)
                 if abs(longer) > math.log1p(NAMED_EXPOSURE) + SAME or _part(more) > NAMED_MIXTURE + SAME]
 
-    def otherwise(self, codes: Collection[str], first: Sequence[Unit], second: Sequence[Unit], within: bool) -> int:
-        """Whether two groups were taken alike enough over all their values (0), or are if one experiment, or one independent value,
-        counts as taken alike (1), or not (2)."""
+    def _on_average(self, codes: Collection[str], first: Sequence[Unit], second: Sequence[Unit], within: bool) -> Callable[[Any], tuple[float, float]]:
+        """By how much the exposure time of the first group is longer over all values (as a logarithm), and which part of its images has
+        other settings: a function of what counts as taken alike, the place of an experiment, an independent value, or None."""
         if within:
             runs = self._by_experiment(codes, first, second)
-            def alike(aside: int | None = None) -> bool:
+
+            def over_runs(aside: Any) -> tuple[float, float]:
                 left = [(longer, more) for place, (_, longer, more) in enumerate(runs) if place != aside]
                 means = {kind: math.fsum(more.get(kind, 0.0) for _, more in left) / len(runs) for kind in {kind for _, more in left for kind in more}}
-                return abs(math.fsum(longer for longer, _ in left)) / len(runs) <= math.log1p(EXPOSURE) + SAME and _part(means) <= MIXTURE + SAME
-            return 0 if alike() else 1 if len(runs) > 1 and any(map(alike, range(len(runs)))) else 2
+                return math.fsum(longer for longer, _ in left) / len(runs), _part(means)
+            return over_runs
         read = self._read(codes, [[*first, *second]])
         times = [{unit: time for unit in side if (time := read[unit][0])} for side in (first, second)]
         mixtures = [{unit: read[unit][1] for unit in side if read[unit][1]} for side in (first, second)]
         kinds = {kind for side in mixtures for own in side.values() for kind in own}
 
-        def means(rows: Sequence[Mapping[Unit, float]], aside: Unit | None) -> tuple[float, float]:
+        def means(rows: Sequence[Mapping[Unit, float]], aside: Any) -> tuple[float, float]:
             """The means of both groups; a value that is set aside counts with that of the other group."""
             a, b = (math.fsum(own.values()) / len(own) for own in rows)
-            return (a + (b - rows[0][aside]) / len(rows[0]) if aside is not None and aside in rows[0] else a), (b + (a - rows[1][aside]) / len(rows[1]) if aside is not None and aside in rows[1] else b)
+            return (a + (b - rows[0][aside]) / len(rows[0]) if aside in rows[0] else a), (b + (a - rows[1][aside]) / len(rows[1]) if aside in rows[1] else b)
 
-        def similar(aside: Unit | None = None) -> bool:
-            if all(times):
-                a, b = means(times, aside)
-                if abs(math.log(a / b)) > math.log1p(EXPOSURE_OF_ALL) + SAME:
-                    return False
+        def over_values(aside: Any) -> tuple[float, float]:
+            a, b = means(times, aside) if all(times) else (1.0, 1.0)
             pairs = {kind: means([{unit: own.get(kind, 0.0) for unit, own in side.items()} for side in mixtures], aside) for kind in kinds} if all(mixtures) else {}
-            return _part({kind: a - b for kind, (a, b) in pairs.items()}) <= MIXTURE + SAME
-        return 0 if similar() else 1 if min(len(first), len(second)) > 1 and any(map(similar, (*first, *second))) else 2
+            return math.log(a / b), _part({kind: a - b for kind, (a, b) in pairs.items()})
+        return over_values
+
+    def otherwise(self, codes: Collection[str], first: Sequence[Unit], second: Sequence[Unit], within: bool) -> int:
+        """Whether two groups were taken alike enough over all their values (0), or are if one experiment, or one independent value,
+        counts as taken alike (1), or not (2)."""
+        shift = self._on_average(codes, first, second, within)
+
+        def alike(aside: Any) -> bool:
+            longer, part = shift(aside)
+            return abs(longer) <= math.log1p(EXPOSURE if within else EXPOSURE_OF_ALL) + SAME and part <= MIXTURE + SAME
+        single: Iterable[Any] = range(len(first)) if within else (*first, *second)
+        return 0 if alike(None) else 1 if min(len(first), len(second)) > 1 and any(map(alike, single)) else 2
+
+    def shifted(self, first: Sequence[Unit], second: Sequence[Unit], within: bool, why: str | None) -> list[dict[str, Any]]:
+        """What differs on average over all values, none set aside, in a direction: the exposure time in percent of that of the second
+        group, and the part of the images with other settings, in percent, where nothing else is said of these."""
+        found: list[dict[str, Any]] = []
+        for code in (SETTINGS, PIXELS):
+            if not self.matters(code):
+                continue
+            longer, part = self._on_average([code], first, second, within)(None)
+            if abs(longer) > math.log1p(SAID_EXPOSURE) + SAME:
+                found.append({"of": "exposure_ms", "percent": float(f"{100 * math.expm1(longer):.6g}")})
+            said = why == code or (self.apart([code], first, second) if within else self.otherwise([code], first, second, False))
+            if part > SAID_MIXTURE + SAME and not said:
+                found.append({"of": code, "percent": float(f"{100 * part:.6g}")})
+        return found
 
     def matters(self, code: str) -> bool:
         """Whether images differ in this respect at all."""
@@ -200,4 +226,17 @@ def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callab
         known = [group for group in groups if any(fid in images for unit in of[group] for fid in taken.images[group, unit.unit])]
         if known and (unknown := [group for group in groups if group not in known]):
             found.append({"code": UNKNOWN, "conditions": unknown, "others": known, "units": [], "of": code})
+    return found
+
+
+def shifts(taken: Taken, compared: Callable[[str, str], Compared], wanted: Iterable[tuple[str, str]]) -> list[dict[str, Any]]:
+    """What the legend and Methods say of settings that differ on average (``Taken.shifted``) for every ``wanted`` difference; for one
+    through a third group between each of the two and this one."""
+    found: list[dict[str, Any]] = []
+    for a, b in wanted:
+        own = compared(a, b)
+        pairs = [(a, b, own.first, own.second)] if not own.beside else [(group, side[0].group, values, side) for group, values, side in zip((a, b), (own.first, own.second), own.beside, strict=True)]
+        for group, other, first, second in pairs:
+            items = [{"condition": group, "other": other, **item} for item in taken.shifted(first, second, own.within, own.why)]
+            found += [item for item in items if item not in found]
     return found

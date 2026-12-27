@@ -130,6 +130,34 @@ class Rules:
         runs, longer, more = self.deviations(codes, own)
         return {run for run, time, part in zip(runs, longer, np.abs(more).sum(axis=1) / 2, strict=True) if abs(time) > np.log(1.1) + 1e-9 or part > .25 + 1e-9}
 
+    def shift(self, codes, own):
+        """What differs on average, no value left aside: the logarithm of the ratio of the exposure times, and the part of the images."""
+        if own.within:
+            _, longer, more = self.deviations(codes, own)
+            return float(longer.mean()), float(np.abs(more.mean(axis=0)).sum() / 2)
+        read = self.read(codes, [[*own.first, *own.second]])
+        times = [[read[unit][0] for unit in side if read[unit][0]] for side in (own.first, own.second)]
+        mixtures = [[read[unit][1] for unit in side if read[unit][1]] for side in (own.first, own.second)]
+        kinds = {kind for side in mixtures for row in side for kind in row}
+        part = sum(abs(np.mean([row.get(kind, 0) for row in mixtures[0]]) - np.mean([row.get(kind, 0) for row in mixtures[1]])) for kind in kinds) / 2 if all(mixtures) else 0.0
+        return float(np.log(np.mean(times[0]) / np.mean(times[1]))) if all(times) else 0.0, float(part)
+
+    def shifts(self, wanted):
+        """[group, other group, "exposure_ms" or the respect, percent] of every sentence about what differs on average."""
+        found = []
+        for a, b in wanted:
+            own = self.pair(a, b)
+            legs = [own] if not own.through else [SimpleNamespace(a=group, b=own.through, first=side, second=beside, within=True, why=None)
+                                                  for group, side, beside in zip((a, b), (own.first, own.second), own.beside, strict=True)]
+            for leg in legs:
+                for code in (code for code in OTHERS if self.ways.get(code) or code == "settings_differ"):
+                    longer, part = self.shift([code], leg)
+                    if abs(longer) > np.log(1.02) + 1e-9:
+                        found.append((leg.a, leg.b, "exposure_ms", 100 * float(np.exp(longer)) - 100))
+                    if part > .05 + 1e-9 and leg.why != code and not (self.apart([code], leg) if leg.within else self.aside([code], leg)):
+                        found.append((leg.a, leg.b, code, 100 * part))
+        return found
+
     def aside(self, codes, own):
         """Whether all was taken alike enough on average (0), or is with one run or independent value counted as alike (1), or not (2)."""
         if own.within:

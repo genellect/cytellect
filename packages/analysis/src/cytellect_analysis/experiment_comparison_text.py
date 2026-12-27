@@ -81,7 +81,7 @@ def _listed(names: Iterable[str], word: str = "and") -> str:
 
 def _capital(text: str) -> str:
     """A clause as a sentence of its own; the name of a group keeps its letters."""
-    return text[0].upper() + text[1:] if text.startswith(("the ", "in ", "not all ", "outlines ", *(f"{number} " for number in NUMBERS))) else text
+    return text[0].upper() + text[1:] if text.startswith(("the ", "in ", "on average ", "not all ", "outlines ", *(f"{number} " for number in NUMBERS))) else text
 
 
 def _pair(row: dict[str, Any]) -> str:
@@ -163,6 +163,17 @@ def _how_taken(result: dict[str, Any], codes: Iterable[str]) -> list[str]:
     return clauses
 
 
+def _on_average(result: dict[str, Any]) -> list[str]:
+    """What differs on average between the settings of two groups, also where they are compared."""
+    size = "with another area" if result["metric"] in PER_IMAGE else "with another pixel size"
+    found = []
+    for item in result["acquisition"].get("shifts", []):
+        percent = f"{abs(item['percent']):.{0 if abs(item['percent']) >= 9.95 else 1}f}".removesuffix(".0") + "%"
+        found.append(f"on average the exposure time of {item['condition']} was {percent} {'longer' if item['percent'] > 0 else 'shorter'} than that of {item['other']}" if item["of"] == "exposure_ms"
+                     else f"on average {percent} of the images of {item['condition']} were taken {'with other settings of the microscope' if item['of'] == 'settings_differ' else size} than those of {item['other']}")
+    return found
+
+
 def _untested(result: dict[str, Any]) -> list[str]:
     """Why single differences have no P value, a clause for each reason but the settings; the groups with too few first."""
     one, several, _ = words(result)
@@ -231,12 +242,15 @@ def _named(result: dict[str, Any], row: dict[str, Any], test: str) -> str:
     return "chance in counting the cells" if _by_counting(row) else TESTS[test].format(units=words(result)[1])
 
 
-def _tests(result: dict[str, Any]) -> list[str]:
-    """The names of the tests and the scale; with their differences, where there are several."""
+def _tests(result: dict[str, Any], *, calculated: bool = False) -> list[str]:
+    """The names of the tests and the scale; with their differences, where there are several. ``calculated``: also the test whose P
+    value is not given, because that of chance in counting the cells is larger."""
     told: dict[str, list[str]] = defaultdict(list)
     for row in result["comparisons"] or [{**result["omnibus"], "test": result["spec"]["omnibus"], "group_a": "", "group_b": ""}]:
-        told[_named(result, row, row["test"])
-             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") and not _by_counting(row) else f" on {SCALES[row['method_settings']['scale']]}")].append(_pair(row))
+        both = calculated and _by_counting(row)
+        told[(TESTS[row["test"]].format(units=words(result)[1]) if both else _named(result, row, row["test"]))
+             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") and (both or not _by_counting(row)) else f" on {SCALES[row['method_settings']['scale']]}")
+             + (", but with the P value of chance in counting the cells, which is larger" if both else "")].append(_pair(row))
     return [*told] if len(told) == 1 else [f"{name} ({_listed(own)})" for name, own in told.items()]
 
 
@@ -352,7 +366,7 @@ def acquisition_sentences(result: dict[str, Any]) -> list[str]:
     codes = ("settings_differ_in_units", "settings_differ_in_part", "pixel_sizes_differ_in_part", "days_differ", "not_recorded")
     # Where nothing is tested for another reason, no sentence about the tests has said that groups were taken differently.
     unsaid = tuple(APART) if result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
-    sentences = [f"{_capital(clause)}." for clause in _how_taken(result, (*unsaid, *codes))]
+    sentences = [f"{_capital(clause)}." for clause in (*_how_taken(result, (*unsaid, *codes)), *_on_average(result))]
     saturated, images = result["selection"].get("saturated_observations", 0), result["selection"].get("saturated_fields", 0)
     if saturated:
         sentences.append(f"In {saturated:,} of the cells shown ({images} image{'' if images == 1 else 's'}) some pixels had reached the upper limit of the camera or the file.")
@@ -379,7 +393,7 @@ def methods(result: dict[str, Any], sources: list[str]) -> str:
              f"For each {one} and group one value was calculated from all its cells together: {unit_value_words(result, 'cells')}. n is the number of "
              f"{'independent experiments' if spec['unit'] == 'run' else 'animals'} ({n}); cells and images were not treated as independent replicates."]
     if result["p_value"]["shown"]:
-        paper.append(f"The groups were compared {_way(result)} ({'; '.join(_tests(result))})"
+        paper.append(f"The groups were compared {_way(result)} ({'; '.join(_tests(result, calculated=True))})"
                      + ("; P values were adjusted for the number of comparisons (Holm), confidence intervals were not." if len(rows) > 1 else "."))
         if rows and omnibus:
             groups = "All groups" if len(omnibus["conditions"]) == len(spec["conditions"]) else _listed(omnibus["conditions"])

@@ -207,7 +207,7 @@ def _taken(sources, snapshot, selected, request) -> tuple[dict[str, Any], Taken]
 
 def _how_taken(record, found) -> list[dict[str, Any]]:
     """Completes the record with what was compared and what was not, and returns the lines that this gives."""
-    record["differences"] = found["taken"]
+    record["differences"], record["shifts"] = found["taken"], found["shifts"]
     record["units_with_other_settings"] = sorted({name for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for name in item["units"]})
     record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in {own.state for own in found["differences"].values()} | {found["omnibus_state"]}]
     notes: dict[str, dict[str, Any]] = {}

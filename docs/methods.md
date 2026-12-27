@@ -1292,7 +1292,7 @@ the two groups by a t test that everybody knows. Why no common spread is used is
   group has its own rate. P is not smaller than that of a difference which exceeds the first by so many of these standard errors
   (normal distribution), the larger P of the two counts, and the interval is not narrower than either on both sides. So P < 0.05 and an
   interval without "no change" still go together. All groups together have one rate (chi-squared). Methods name this rule; where counting
-  gives the P value, legend and Methods name it in place of the t test, with its own statistic
+  gives the P value, the legend names it in place of the t test, and Methods name both, with the statistic of counting
   (`method_settings.chance_in_counting`).
 - The researcher can ask for tests of ranks (`method: rank`: Wilcoxon, Mann–Whitney, Kruskal–Wallis, and Friedman over the units that
   hold all groups). With three units within experiments their P value is never below 0.25, with four 0.125; legend and Methods say
@@ -1346,6 +1346,10 @@ brightnesses of one image, nor for values that were divided by it (`Taken(exposu
 | with different numbers of bits within a unit | not compared (`storage_differs`) |
 | with different numbers of bits in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
+
+Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its
+direction, also for groups that are compared (`acquisition.shifts`): an exposure time that is more than 2% longer or shorter, and other
+settings in more than 5% of the images where no unit is named for them. It withholds nothing and adds no line on the screen.
 
 Nothing is left out by itself: the researcher can leave out the units that differ, and the P value comes back. A third group joins two
 others only through units that would not be named. How often P < 0.05 comes from the settings alone, and how often no P value is given (10,000
