@@ -58,6 +58,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     # The UI typeface subset. Its coverage of the UI text is checked by the always-run Python step,
     # its place in the Windows bundle by the always-run bundle test; the LP browser tests render it.
     ("apps/web/public/fonts/*", frozenset({"lp"})),
+    ("apps/web/cloud-tests/*", frozenset({"web"})),
     ("apps/web/*", frozenset({"web", "fiji"})),
     ("packages/contracts/*", frozenset({"web", "fiji"})),
     # `dev.py costs` reads the tables these make; its Python test applies all of them.
@@ -81,6 +82,8 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("scripts/check_local_web_bundle.py", PY_STACK),
     # The web job checks the web imports against this container's COPY lines.
     ("scripts/check_web_container_context.py", PY_STACK),
+    # The web job runs the browser tests of the Web service on it.
+    ("scripts/cloud_stack.py", frozenset({"python", "web"})),
     ("scripts/*", frozenset({"python", "fiji", "windows"})),
     # The web job compares the browser's judgement of an image with registration's.
     ("tests/test_browser_intake.py", PY_STACK),
@@ -105,7 +108,7 @@ def areas_for(path: str) -> frozenset[str]:
 REGISTRY = "fixtures/public/allowlist.json"
 WEB_SOURCE = "apps/web/src/"
 # Directories whose files can import a web source: the app, its browser tests and its scripts.
-WEB_IMPORTERS = ("apps/web/src", "apps/web/tests", "apps/web/scripts")
+WEB_IMPORTERS = ("apps/web/src", "apps/web/tests", "apps/web/cloud-tests", "apps/web/scripts")
 SOURCE_SUFFIXES = (".ts", ".tsx", ".css", ".js", ".mjs", ".cjs")
 IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']""")
 

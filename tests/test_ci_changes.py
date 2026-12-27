@@ -59,6 +59,14 @@ def test_the_comparison_with_the_browsers_judgement_runs_when_either_side_or_the
         assert "web" in areas_for(path), path
 
 
+def test_the_web_services_browser_tests_run_when_they_or_what_they_run_on_change():
+    # Only the web job runs apps/web/cloud-tests, on the screens, the entry, the relay and the API of scripts/cloud_stack.py.
+    assert areas_for("apps/web/cloud-tests/login.spec.ts") == {"web"}
+    for path in ["scripts/cloud_stack.py", "apps/web/playwright.cloud.config.ts", "services/app-worker/src/index.ts",
+                 "services/proposal-worker/src/web-sessions.ts", "services/api/src/cytellect_api/principal.py"]:
+        assert "web" in areas_for(path), path
+
+
 def test_landing_page_changes_select_only_the_landing_page_checks():
     for path in ["apps/web/src/components/PublicLanding.tsx", "apps/web/src/components/LandingFeatures.tsx",
                  "apps/web/src/components/HeroFilm.tsx", "apps/web/src/components/optical-landing.module.css",

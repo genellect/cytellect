@@ -1,6 +1,7 @@
 import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport} from "./showcase";
 import {reportConnection} from "./local-connection";
 import {cloudMessage} from "./cloud-messages";
+import {ACCOUNT_HEADER, noteAnswer, noteRefusal, openedFor} from "./web-session";
 import {refusalMessage} from "./workspace/intake-reasons";
 import type {components} from "./generated";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
@@ -85,9 +86,15 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  const headers = new Headers(options.headers);
  if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
+ if (openedFor()) headers.set(ACCOUNT_HEADER, openedFor());
  const send = () => fetch(API + path, {...options, headers, credentials: "include", cache: "no-store"});
  const result = showcase ? await showcaseTransport()!.fetch(path, {...options, headers}) : LOCAL_MODE ? await localExchange(send, path, (options.method || "GET").toUpperCase()) : await sent(send);
- if (!result.ok) throw new ApiError(await detailCode(result, "request_failed"), result.status, await detailReasons(result), await detailFields(result));
+ if (!result.ok) {
+   const code = await detailCode(result, "request_failed");
+   noteRefusal(result.status, code);
+   throw new ApiError(code, result.status, await detailReasons(result), await detailFields(result));
+ }
+ noteAnswer();
  if (result.status === 204) return undefined as T; // No content (e.g. the engine warm-up hint).
  return result.json() as Promise<T>;
 }
@@ -107,10 +114,16 @@ export async function fetchPrivateResponse(path: string, signal?: AbortSignal): 
  }
  if(!API_CONFIGURED) throw new ApiError("server_not_configured",503);
  assertLocalHost();
- const send = () => fetch(API + path, {credentials:"include",cache:"no-store",signal});
+ const headers = openedFor() ? {[ACCOUNT_HEADER]: openedFor()} : undefined;
+ const send = () => fetch(API + path, {credentials:"include",cache:"no-store",signal,headers});
  const result = LOCAL_MODE ? await localExchange(send, path) : await sent(send);
- // The Web service says why: the time of an export is over, or its storage does not answer now.
- if (!result.ok) throw new ApiError(CLOUD_MODE ? await detailCode(result, "artifact_unavailable") : "artifact_unavailable", result.status);
+ if (!result.ok) {
+  // The Web service says why: the time of an export is over, its storage does not answer now, or the session has ended.
+  const code = await detailCode(result, "artifact_unavailable");
+  noteRefusal(result.status, code);
+  throw new ApiError(CLOUD_MODE ? code : "artifact_unavailable", result.status);
+ }
+ noteAnswer();
  return result;
 }
 /** A ZIP that a job has made: in the Web service the browser takes it from the storage, whose answer names the file. */

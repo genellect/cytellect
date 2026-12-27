@@ -1,7 +1,7 @@
 import {workspaceNotExpired} from "../retention";
 /** Stage-one review: read saved inputs/adoptions only; never run or adopt an analysis. */
 import {effectiveChannelAssignments} from "./channel-assignments";
-import {ApiError, fetchPrivateResponse, post, request} from "../api";
+import {ApiError, CLOUD_MODE, fetchPrivateResponse, post, request} from "../api";
 import {PREVIEW_DISPLAY_HEADER, readPreviewDisplay, type DisplayReceipt} from "../preview-display";
 import type {Workspace} from "../types";
 import {createApiAdapter, recorded, type ChannelAssignments, type FieldLinks, type ImportedField, type Recipe, type SavedResult, type SavedWorkspace, type StainSource} from "./api-adapter";
@@ -79,8 +79,10 @@ export function releaseReviewPreview(data: ReviewData, kept?: ReviewData | null)
   for (const url of new Set(data.fields.flatMap(heldImages))) if (!shown.has(url)) URL.revokeObjectURL(url);
 }
 
-/** The newest workspace that is neither deleted nor expired, or undefined when there is none. */
+/** The newest workspace that is neither deleted nor expired, or undefined when there is none. The Web service opens an analysis
+ * only by its number: without one, a new analysis begins. */
 export async function newestWorkspaceId(): Promise<string | undefined> {
+  if (CLOUD_MODE) return undefined;
   await ensureSession();
   // API returns a bare, unsorted list; created is in WorkspaceView's response.
   const saved = await request<Array<Workspace & {created: number; deleted: boolean}>>("/v1/workspaces");
