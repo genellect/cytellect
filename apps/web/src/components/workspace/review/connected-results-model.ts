@@ -92,14 +92,14 @@ export function associationAxes(metric: string, channel: string|null, xChannel: 
  * off, so they are at least as bright as measured. It is said beside the choice and holds back no analysis. `unknown`: regions of
  * images whose files do not say where that limit lies. */
 export interface AtLimit {group: string; count: number; of: number; unknown: number}
-export function regionsAtLimit(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null): AtLimit[] {
+export function regionsAtLimit(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null, channelIn: (field: string, stain: string) => string | null = (_field, stain) => stain): AtLimit[] {
   const groups = new Map<string, AtLimit>();
   if (!channel || !metricUsesChannel(metric)) return [];
   for (const source of sources) {
-    const group = fields[source.field]?.condition?.trim(), excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
-    if (!group) continue;
+    const group = fields[source.field]?.condition?.trim(), measured = channelIn(source.field, channel), excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
+    if (!group || measured === null) continue;
     const own = groups.get(group) ?? {group, count: 0, of: 0, unknown: 0};
-    for (const row of source.result?.rows ?? []) if (row.channel_id === channel && !excluded.has(row.region_id)) {
+    for (const row of source.result?.rows ?? []) if (row.channel_id === measured && !excluded.has(row.region_id)) {
       own.of++;
       if ((row.storage_limit_fraction ?? 0) > 0 || (row.acquisition_saturation_fraction ?? 0) > 0) own.count++;
       else if (row.storage_limit_fraction == null && row.acquisition_saturation_fraction == null) own.unknown++;

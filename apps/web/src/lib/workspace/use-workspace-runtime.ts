@@ -469,14 +469,18 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Something of this workspace was changed elsewhere, or since the screen read it. */
   class Outdated extends Error {}
   const outdated=(error:unknown)=>error instanceof Outdated||error instanceof ApiError&&["channel_assignments_changed","workspace_selection_changed","analysis_spec_changed"].includes(error.code);
-  /** Candidates are taken over as the workspace is now. Where the screen has not read that yet, it reads it and goes on by itself, once: the
-   * images whose stains or results were changed are looked at again, and the service uses again what it found of the others. */
+  /** Candidates are taken over as the workspace is now. Where the screen has not read that yet, it reads it, and the images whose stains or
+   * results were changed are looked at again. It goes on by itself, once, where this gives the outlines that the researcher saw; other ones are
+   * shown first, and what was adopted elsewhere meanwhile stays. */
   async function upToDate(target:ReviewTarget,accept:()=>Promise<void>){
-    const of=[...candidateStore].flatMap(([id,values])=>values[target]&&!fieldOf(id)?.exclusionReason?[id]:[]);
+    const seen=new Map([...candidateStore].flatMap(([id,values])=>values[target]&&!fieldOf(id)?.exclusionReason?[[id,{found:{...values},used:currentTargets.get(id)?.[target]?.result.revision}] as const]:[]));
     try{return await accept();}catch(error){if(!outdated(error))throw error;}
     await adapter.isSelectionCurrent(workspace());await refresh(workspace());
-    try{await runInternal(target,of.filter(id=>!!fieldOf(id)&&!fieldOf(id)?.exclusionReason),true);return await accept();}
-    catch(error){throw outdated(error)?new Error("画像の染色か採用が、ほかの画面で変わりました。もう一度操作してください。"):error;}
+    const there=[...seen].filter(([id])=>!!fieldOf(id)&&!fieldOf(id)?.exclusionReason),again=there.filter(([id,{used}])=>currentTargets.get(id)?.[target]?.result.revision===used);
+    const same=(one:SavedResult,other:SavedResult|undefined)=>!!other&&(one.masks.metadata.mask_revision_id===other.masks.metadata.mask_revision_id||JSON.stringify(one.masks.regions)===JSON.stringify(other.masks.regions));
+    if(again.length)await runInternal(target,again.map(([id])=>id),true);
+    if(again.length<seen.size||again.some(([id,{found}])=>(Object.keys(found) as ReviewTarget[]).some(key=>!!found[key]&&!same(found[key].result,candidate(id,key)?.result))))throw new Error("ほかの画面での変更を読み込みました。輪郭を確かめてから、もう一度押してください。");
+    try{return await accept();}catch(error){throw outdated(error)?new Error("画像の染色か採用が、ほかの画面で変わりました。もう一度操作してください。"):error;}
   }
   async function checkCurrent(){const id=workspace();if(!await adapter.isSelectionCurrent(id))throw new Outdated("別の画面で採用状態が変わりました。再読み込みしてください。");if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Outdated("染色設定が変更されています。再読み込みしてください。");}
   function currentSpecification(target:ReviewTarget){
@@ -868,6 +872,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const failures:string[]=[];for(const field of fields){if(stopped||closed)break;try{await runField(field.id,target,preview);}catch(error){failures.push(`${field.label}：${message(error)}`);}}
     if(!preview)await refresh(workspace());if(failures.length)throw new Error(failures.join("\n"));
   }
+  /** What the list of all images calls the stain that an image shows in a channel (ConnectedWorkspace: the service's list). */
+  let nameInAll=(_field:string,channel:string)=>channel;
+  /** An answer names the channels of the image that it was made for. What it compares is asked of all images. */
+  function askedOfAll<T>(value:T,field:string|undefined):T{
+    if(!field||!value||typeof value!=="object")return value;
+    if(Array.isArray(value))return value.map(item=>askedOfAll(item,field)) as T;
+    return Object.fromEntries(Object.entries(value).map(([key,own])=>[key,key==="channel"&&typeof own==="string"?nameInAll(field,own):askedOfAll(own,field)])) as T;
+  }
   /** What an answer would set, without setting it. */
   function resolveProposal(proposal:ValidatedProposal,fieldId?:string){
     const channels=definitions(fieldId);try{const nucleus=nuclearChannel(fieldId),index=channels.findIndex(value=>value.token===nucleus.token);if(index>=0)channels[index]=nucleus;}catch{}
@@ -881,7 +893,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const child=processing?.nucleoli;if(child?.detector.engine==="cytellect-nucleolar-v2")settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:child.detector.source,marker:child.detector.source==="marker"?child.channel:"",relative:child.detector.relative_threshold},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarRim:child.detector.rim_exclusion_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};else if(child&&isCellposeDetector(child.detector))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:"cellpose"},nucleolarSigma:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null};else if(child&&(child.detector.engine==="cytellect-ncl-objects"||child.detector.engine==="fiji-nucleolar-compartments"))settings={...settings,nucleolarDefinition:{...settings.nucleolarDefinition,source:"ncl",marker:child.channel,algorithm:child.detector.engine==="cytellect-ncl-objects"?"objects":"legacy"},nucleolarSigma:child.detector.smoothing_sigma_px,nucleolarMinimumArea:child.detector.minimum_area_px,nucleolarMaximumArea:child.detector.maximum_area_px};
     if(processing?.cells)settings={...settings,cellDefinition:{source:"cellpose",channel:processing.cells.channel}};
     settings=visibleNucleolarSettings(settings,processing);
-    const draft=proposal.draft as ValidatedProposal["draft"] & {background?:{mode:RuntimeSettings["background"]}|null;gfp_selection?:{channel:string;unit:"nucleus"|"cell_roi";method:"manual"|"batch_otsu"|"negative_control";threshold:number|null;values:"raw"|"corrected";keep:"positive"|"negative";percentile:number}|null}, metrics=hasImages?draft.metrics:draft.metrics.filter(value=>value.channel===null), first=metrics[0], firstFigure=draft.figures.find(value=>hasImages||value.channel===null);
+    const said=proposal.draft as ValidatedProposal["draft"] & {background?:{mode:RuntimeSettings["background"]}|null;gfp_selection?:{channel:string;unit:"nucleus"|"cell_roi";method:"manual"|"batch_otsu"|"negative_control";threshold:number|null;values:"raw"|"corrected";keep:"positive"|"negative";percentile:number}|null};
+    const draft={...said,metrics:askedOfAll(said.metrics,selectedField),statistics:askedOfAll(said.statistics,selectedField),figures:askedOfAll(said.figures,selectedField),additional_analyses:askedOfAll(said.additional_analyses,selectedField),gfp_selection:askedOfAll(said.gfp_selection,selectedField)},metrics=hasImages?draft.metrics:draft.metrics.filter(value=>value.channel===null), first=metrics[0], firstFigure=draft.figures.find(value=>hasImages||value.channel===null);
     const metricMap:Record<string,string>={area:"area_px",mean_raw:"mean",integral_raw:"integrated",integral_corrected:"integrated_corrected"};
     const metric=first?(metricMap[first.metric]??first.metric):null;
     if(draft.background)settings={...settings,background:draft.background.mode};
@@ -1126,6 +1139,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** The measure on screen is being saved: what calculates by itself with the saved settings waits for it. */
     get saving(){return savingMeasure!==null;},
     /** The measure the image screen shows (#317 B6): the one asked for last, saved with the analysis settings. */
+    namesInAll(name:(field:string,channel:string)=>string){nameInAll=name;},
     requestedMetric():RequestedMetric|null{return requestedChoice!==undefined?requestedChoice:specification.spec?.requested_metric??null;},
     /** Records the measure the researcher chose as the one the image shows (#317 B6, GD-05). It is display state, apart
      * from the primary-measure declaration, and keeps every candidate adoptable. Saved now when nothing else runs,

@@ -139,6 +139,17 @@ describe("outlines that wait to be used", () => {
     await expect(runtime.acceptRun("nucleoli")).rejects.toThrow("もう一度操作してください");
     expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(2);expect(runtime.getSnapshot().error).not.toContain("channel_assignments");
   });
+  it("are not used when what is found now is not what the screen showed: that is shown first", async () => {
+    const {runtime, adapter} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");
+    adapter.acceptWorkspaceRun.mockRejectedValueOnce(new ApiError("channel_assignments_changed", 409) as never);
+    const run = await adapter.startWorkspaceRun("w", {field_ids: ["f1"]}), again = {...run, id: "run-again", steps: run.steps.map(step => ({...step, revision_id: `${step.revision_id}-again`}))};
+    adapter.startWorkspaceRun.mockResolvedValue(again);adapter.waitWorkspaceRun.mockResolvedValue(again);
+    adapter.readResult.mockImplementation(async (revision: string, field: string) => ({...result(revision, field), masks: {regions: [{id: 1, points: [[0, 0], [9, 0], [9, 9]]}], metadata: {mask_revision_id: "another"}}}) as never);
+    await expect(runtime.acceptRun("nucleoli")).rejects.toThrow("輪郭を確かめてから");
+    expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(1);expect(runtime.candidateResult("f1", "nucleoli")?.masks.metadata.mask_revision_id).toBe("another");
+    // What the researcher sees now is used at the next press.
+    await runtime.acceptRun("nucleoli");expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(2);
+  });
   it("go when the stains of their own image become others", async () => {
     const {runtime} = workspace(false);await runtime.load("w");await runtime.preview("f1", "nucleoli");
     await runtime.saveAssignments(stains("Hoechst"), "f1");

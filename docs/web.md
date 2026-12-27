@@ -218,7 +218,8 @@ measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose 
 highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
 group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
 where that value lies (with the number, where it is so for a part of the group: 「3 個（1%）と不明 150 個（50%）」). With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
-The stain choice of 統計 and グラフ lists the colours of all images together, as the service tells them apart (`GET /v1/workspaces/{id}/colours`,
+The chosen stain belongs to the analysis and not to the open image: chosen on an image or in 統計, it stays when another image is opened, and an
+image without it shows another stain and changes no choice. The stain choice of 統計 and グラフ lists the colours of all images together, as the service tells them apart (`GET /v1/workspaces/{id}/colours`,
 [one rule](methods.md)), and calls each as most of the images do. Images that have another stain there, or none, are left out of that figure and
 counted in one line (「1 枚は NPM1 なので、この図に入らない」, 「4 枚は、どの色がこの染色か分からないので、この図に入らない」).
 The public demo shows the distribution of a stain whose comparison it has not recorded.
