@@ -237,7 +237,9 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     try{saved=await onSaveDraft?.(draft);}finally{ownSpec.current={saving:false,saved};}}
   const [selectedSeries,setSelectedSeries]=useState("");
   const [pointSource,setPointSource]=useState<{job:string;source:FigureSource}|null>(null);
-  const [held,setSaved]=useState<Saved|null>(null),[busy,setBusy]=useState(""),[error,setError]=useState("");
+  const [held,setSaved]=useState<Saved|null>(null),[busy,setBusy]=useState(""),[said,setError]=useState("");
+  // What stopped a calculation speaks of the images, groups and settings it was given (`of`): with others it is over.
+  const [stopped,setStopped]=useState<{of:string;text:string}|null>(null);
   // Images that never became a field, from the selection saved with this comparison (#284 W1): counted in the n
   // breakdown as technical missing data. The demo records no such request and shows none.
   const [missingRecord,setMissingRecord]=useState<{revision:string;selection:WorkspaceSelection|null}|null>(null);
@@ -415,6 +417,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const nowOther=(fieldIds:string[])=>!demo&&!loading&&otherImages(fieldIds,items,controls);
   const overtaken=!!held&&!held.historical&&!demo&&held.requestIdentity===requestIdentity&&(held.identity!==identity||nowOther((held.sources??[]).map(source=>source.field)));
   const saved:Saved|null=overtaken?{...held,historical:true}:held;
+  const inputsKey=`${identity}\n${requestIdentity}`,error=said||(stopped?.of===inputsKey?stopped.text:"");
   const stale=!!saved&&!saved.historical&&(saved.identity!==identity||saved.requestIdentity!==requestIdentity||(design.inference===false&&tested(saved))||described(saved));
   const excludedCount=items.filter(item=>item.excluded).length;
   const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
@@ -500,7 +503,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     runPendingReclassify();
   },[reclassifyRequest,currentGate,channelGate,busy,disabled,sources.length,missing,ledgerReady,mode,metric]);
   async function calculate(automatic=false){
-    if(lock.current||!ready)return;lock.current=true;setBusy("解析中…");setError("");setUnrecorded("");const startedFor=choiceNow.current;
+    if(lock.current||!ready)return;lock.current=true;setBusy("解析中…");setError("");setStopped(null);setUnrecorded("");const startedFor=choiceNow.current,given=inputsKey;
     try{
       // The public demo calculates with the default figure (recorded for every result); a width the
       // visitor chose beforehand is drawn right after (below).
@@ -546,7 +549,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       if(current){openedLatest.current=created.job;setSaved(created);}setHistory(previous=>[created,...previous.filter(value=>value.job!==created.job)]);
     // In the demo, a choice the recording cannot answer (after an AI example changed the detection, say) is told as
     // the demo's limit on the condition's card, not as an error.
-    }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setError(fail(cause));}finally{lock.current=false;setBusy("");}
+    }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setStopped({of:given,text:fail(cause)});}finally{lock.current=false;setBusy("");}
   }
   /** The shown settings drawn from the saved result by a figure-render job, in every format (SVG, PDF, PNG). */
   async function drawFigure(source:Saved){
@@ -860,6 +863,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
+      {/* Always there, so that what it says is read out when it appears; the clock beside it is not. */}
+      {!demo&&<div className={styles.earlier} data-shown={before||undefined}><p role="status">{before?mode==="figure"?"変更する前の図です":"変更する前の結果です":""}</p>{before&&busy&&<span>{busy} · <Elapsed/></span>}</div>}
       {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
       {mode==="statistics"&&operation!=="distribution"&&(<NeededDetails className={styles.metadata} summary="実験情報" arrived={saved?.job} needed={!demo&&!experiment&&!comparable||!saved&&!experiment}>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></NeededDetails>)}
@@ -875,7 +880,6 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
           {(busy||demo)&&<div className={styles.pendingFrame} aria-hidden="true">{busy?<span>図を描いています…</span>:null}</div>}
         </div>
       </>:saved?<>
-        {before&&<p className={styles.earlier} role="status">{mode==="figure"?"この図は、変える前のもの":"この結果は、変える前のもの"}{busy&&<> · {busy} · <Elapsed/></>}</p>}
         {saved.result.stratum&&<p className={styles.current}>層：{saved.result.stratum.label}（{saved.result.stratum.levels.map(value=>`${value.factor}：${value.level}`).join("、")}）· 割り当て {saved.result.stratum.field_ids.length} 視野のうち解析 {saved.result.stratum.analysed_field_ids.length}{saved.result.stratum.excluded_fields.length?`、除外 ${saved.result.stratum.excluded_fields.length}`:""}。ほかの層は含みません。{saved.result.stratum.declared_stratum_count&&saved.result.stratum.declared_stratum_count>1?`宣言した層：${saved.result.stratum.declared_stratum_count}。層ごとに検定し、層の数に対する多重性の補正はしていません。`:""}</p>}
         {/* A figure much wider than tall (a custom size such as 178 × 76 mm from an AI proposal) is shown above the summary at
             the full width, so its text reads as large as the public demo's panel; in the column beside the summary it was drawn

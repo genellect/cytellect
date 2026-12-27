@@ -868,7 +868,7 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   // Without a known stain name the researcher picks the image that shows nuclei; only its detection waits for it.
   const undecided=demo||r.loading?undefined:undecidedNuclei(setupFields)[0];
   const undecidedField=undecided&&fields.find(value=>value.id===undecided.fieldId);
-  const undecidedIds=new Set(undecidedField?fields.filter(value=>value.channels.map(ch=>ch.id).join()===undecidedField.channels.map(ch=>ch.id).join()).map(value=>value.id):[]);
+  const undecidedIds=new Set(undecided?.only??(undecidedField?fields.filter(value=>value.channels.map(ch=>ch.id).join()===undecidedField.channels.map(ch=>ch.id).join()).map(value=>value.id):[]));
   // What is on screen is read: the picker's images while it asks, else the fields shown.
   const readKey=undecidedField?JSON.stringify([undecidedField.id]):shownKey;
   useEffect(()=>{showFields(JSON.parse(readKey) as string[]);},[showFields,readKey]);
@@ -884,13 +884,13 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
   /** Another stain (染色対応, 核染色, the picked image) makes every field's candidates stale: those without a result go through
    * the detection again in one run, which one action still adopts, also when another view is opened meanwhile. A field with
    * a result is previewed alone, as after any changed setting. */
-  async function saveStains(assignments:ChannelAssignment[],of=field?.id){
+  async function saveStains(assignments:ChannelAssignment[],of=field?.id,only?:readonly string[]){
     if(!of)return;const again=undetected();
     // What was said before (a detection asked for without its stain) is answered by this, and would hold the next detection.
     setLocalError("");
     // Saving ends a running detection early; the queue starts the next one only after the stains are saved.
     setSavingStains(true);
-    try{await r.saveAssignments(assignments,of);}catch(error){queueDetection(again);throw error;}finally{setSavingStains(false);}
+    try{await r.saveAssignments(assignments,of,only);}catch(error){queueDetection(again);throw error;}finally{setSavingStains(false);}
     if(!r.detectsNuclei()){queuePreview("nuclei");return;}
     queueDetection(again);if(!again.includes(of))queuePreview("nuclei");
     // The detection that follows is that of the present settings: a preview of the nuclei still waiting would repeat it, after
@@ -974,8 +974,8 @@ function Workspace({runtime:r,initialMode}:{runtime:Runtime;initialMode?:DemoSte
         {/* While a workspace is being read there is no field yet: the start (「画像を追加」) waits for the first answer
             (also in the prerendered page), so a workspace with fields never opens on it. */}
         {!demo&&intakeShown&&(intakeItems.length>0||intakeSaved||intakeNotes)?intakeView:!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">読み込み中…</p></div>:!field&&!demo?<EmptyStart onGuide={()=>setSavingGuide(true)} disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><p>TIFF・OME-TIFF</p><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} count={undecided.fields} total={fields.length} disabled={busy}
-          onChoose={channel=>void act(()=>saveStains(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.id===channel?"nuclear":ch.role==="unused"?"unused":"measure"})),undecidedField.id))}
-          onNone={()=>void act(()=>r.saveAssignments(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.role==="unused"?"unused":"measure"})),undecidedField.id))}/>:<>
+          onChoose={channel=>void act(()=>saveStains(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.id===channel?"nuclear":ch.role==="unused"?"unused":"measure"})),undecidedField.id,undecided.only))}
+          onNone={()=>void act(()=>r.saveAssignments(undecidedField.channels.map(ch=>({channel_id:ch.id,stain:ch.stain,role:ch.role==="unused"?"unused":"measure"})),undecidedField.id,undecided.only))}/>:<>
           {/* What the image shows on the left (region, stain, colour mode), how it is laid out on the right (MV-08). */}
           <div className={styles.channelBar} role="toolbar" aria-label="画像の表示">
             <div className={styles.barGroup} role="group" aria-label="表示対象">{returnMode&&<button className={styles.icon} aria-label="元の結果へ戻る" disabled={editing} onClick={returnToResult}><Icon name="back"/></button>}{!pairActive&&<strong title={field.label}>{shortName(field)}</strong>}

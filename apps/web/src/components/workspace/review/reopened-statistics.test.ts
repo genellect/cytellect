@@ -50,7 +50,7 @@ async function open(change: (items: Item[]) => Item[] = value => value, rest: ob
   await wait(900);
 }
 /** The saved comparison is on screen (with its p value or without), and nothing waits for 「計算」. */
-const EARLIER = "この結果は、変える前のもの";
+const EARLIER = "変更する前の結果です";
 const shown = () => ({figure: host.querySelector("[data-calculate]") ? "none" : "saved", p: host.textContent!.includes("Welch t-test")});
 
 describe("an analysis that is opened again", () => {
@@ -97,5 +97,61 @@ describe("an analysis that is opened again", () => {
     // The screen never drew the specification it saved: the next one it gets is already that of the other part.
     await open(items => items.slice(0, 2), {...save, initialSpec: design("paired")});
     expect(pairing().value).toBe("paired");
+  });
+  describe("with a design that says the runs are separate", () => {
+    const experiment = (left: string[] = []) => ({version: "1.0.0", layout: "pair", groups: [{id: "a", label: "A"}, {id: "b", label: "B"}], control_group_id: "a", runs: [1, 2].map(run => ({id: `r${run}`, label: `Run${run}`, performed_on: null, acquired_on: null})),
+      run_preparation: "separate", independence_confirmed: true, acquisition_confirmed: false, fields: Object.fromEntries(FIELDS.filter(id => !left.includes(id)).map((id, index) => [id, {group_id: PLACES[id].condition.toLowerCase(), run_id: `r${index % 2 + 1}`, sample: null, acquired_on: null}]))});
+    const placed = Object.fromEntries(FIELDS.map((id, index) => {const run = `Run${index % 2 + 1}`, unit = `${run} · ${PLACES[id].condition}`;return [id, {condition: PLACES[id].condition, experimental_unit: unit, sample: unit, pair: run, acquisition_date: null, repeat_length: null}];}));
+    /** The answer of the service: the paired test of these images. */
+    const tested = () => {const value = comparison("made", "separate");
+      return {...value, spec: {...value.spec, test: "paired-t", design: {kind: "paired", runs: "separate"}, conditions: ["A", "B"], contrasts: [["B", "A"]], comparison_family: {contrasts: [["B", "A"]]}},
+        comparisons: [{...value.comparisons[0], group_a: "B", group_b: "A", method: "Paired t-test"}], source_fields: value.source_fields.map(field => ({...field, metadata: placed[field.field_id]}))};};
+    const settings = {statistics: {method: {kind: "comparison", test: "paired-t", omnibus: null, association: null, x: null, y: null}, metric: "mean", channel_id: "c1", design: "paired", unit_definition: "", pairing_basis: "", conditions: ["A", "B"], comparisons: [["B", "A"]], field_metadata: placed}};
+    /** `jobs`: what is saved when the analysis is opened; a calculation makes `made`, or fails with `failure`. */
+    function service(jobs: string[], failure = "") {
+      const list = [...jobs], job = (id: string) => ({id, kind: "statistics", state: "succeeded", created: 1, calculated_at: 1, analysis_mode: "region-experimental-unit", analysis_version: "2.1.0"});
+      api.request.mockImplementation(async (path: string) => {
+        if (path === "/v1/workspaces/w/jobs") return list.map(job);
+        if (path === "/v1/workspaces/w") return {id: "w", active_revision: null};
+        if (/\/result/.test(path)) return tested();
+        const one = /\/jobs\/([^/?]+)$/.exec(path);if (one) return job(one[1]);
+        if (/\/current$|\/review$/.test(path)) return {};
+        throw new Error(`not in this API: ${path}`);
+      });
+      api.post.mockImplementation(async (path: string) => {posts.push(path);if (failure) throw new Error(failure);
+        if (path.endsWith("/region-cohorts")) return {job_id: "cohortjob", revision_id: "cohort"};
+        if (path.includes("/common-statistics")) {list.push("made");return {job_id: "made"};}
+        return {};});
+    }
+    const calculated = () => posts.filter(path => path.includes("/common-statistics")).length;
+    const line = () => host.querySelector("[data-shown] [role=status]")?.textContent ?? "";
+    const images = () => [...host.querySelectorAll("details")].find(value => value.textContent!.startsWith("元の視野"))?.textContent ?? "";
+    const p = () => host.textContent!.includes("Paired t-test");
+
+    it("says so when an image was taken out of its group, and no more what stopped the calculation once it is back", async () => {
+      service(["saved"], "視野の群と実験回を入力してください。");
+      await open(value => value, {initialSpec: settings, experiment: experiment()});
+      expect([line(), p(), posts.length]).toEqual(["", true, 0]);
+      await open(value => value, {initialSpec: settings, experiment: experiment(["f4"])});
+      expect([line(), p()]).toEqual([EARLIER, true]);expect(host.textContent).toContain("視野の群と実験回を入力してください。");
+      // The image has no group in the table: not the one that was saved with the statistics.
+      expect(host.querySelector<HTMLInputElement>("input[aria-label='F4 condition']")!.value).toBe("");
+      await open(value => value, {initialSpec: settings, experiment: experiment()});
+      expect([line(), p()]).toEqual(["", true]);expect(host.textContent).not.toContain("視野の群と実験回を入力してください。");
+    });
+    it("says so of a result calculated in this session when an image is added, and calculates again without being asked", async () => {
+      service([]);
+      const status = () => host.querySelector("[class*=output] [role=status]");
+      await open(value => value, {initialSpec: settings, experiment: experiment()});await wait(600);
+      expect([line(), p(), calculated()]).toEqual(["", true, 1]);
+      const place = status();expect(place?.textContent).toBe("");
+      await open(items => [...items, {fieldId: "f5", label: "F5"}], {initialSpec: settings, experiment: experiment()});
+      expect([line(), p(), calculated()]).toEqual([EARLIER, true, 1]);expect(images()).toBe("元の視野（保存時の解析版）F1F2F3F4");
+      // The same place says it: what appears in it is read out.
+      expect(status()).toBe(place);
+      // One left out: the rest is measured, so that the comparison is made again at once.
+      await open(items => items.map(item => item.fieldId === "f4" ? {...item, excluded: true} : item), {initialSpec: settings, experiment: experiment()});await wait(600);
+      expect(calculated()).toBe(2);
+    });
   });
 });

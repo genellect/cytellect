@@ -105,17 +105,39 @@ describe("what is saved without asking", () => {
     expect(nuclearItems(measured)).toEqual([]);
     expect(undecidedNuclei(measured)).toEqual([]);
   });
-  it("gives images added later the stains of those with the same channels, once", () => {
-    const [added, ...earlier] = fields("nuclear"), open = {...added, channels: channels()};
-    const setup = automaticSetup([open, ...earlier], automaticSetup(fields(), null)!.design)!;
-    expect(setup).toEqual({nuclear: [], shared: [{fieldId: added.id, from: earlier[0].id}], design: null});
-    expect(undecidedNuclei([open, ...earlier])).toEqual([]);
-    expect(sharedStains([added, ...earlier])).toEqual([]);
-    // Without a name of its own as well; one that names another stain is not decided for the researcher.
-    const unnamed = {...open, channels: open.channels.map(channel => ({...channel, stain: null}))};
-    expect(sharedStains([unnamed, ...earlier])).toHaveLength(1);
-    const other = {...open, channels: open.channels.map(channel => channel.id === "c2" ? {...channel, stain: "FBL"} : channel)};
-    expect(sharedStains([other, ...earlier])).toEqual([]);
+  const image = (id: string, ...channels: Array<[stain: string | null, role?: SetupChannel["role"], source?: string]>): SetupField => ({id, label: id, paths: [`${id}.tif`],
+    channels: channels.map(([stain, role = null, source], index) => ({id: `c${index}`, label: `c${index}`, stain, role, stainSource: source ?? (role ? "assignment" : stain ? "filename" : "unresolved")}))});
+  const earlier = image("e1", [null, "nuclear"], [null, "measure"]);
+  it("gives images added later the roles of those with the same channels, each its own names, once", () => {
+    const [added, ...rest] = fields("nuclear"), open = {...added, channels: channels()};
+    expect(automaticSetup([open, ...rest], automaticSetup(fields(), null)!.design)).toEqual({nuclear: [], design: null, shared: [{fieldIds: [added.id],
+      assignments: [{channel_id: "c1", stain: "Hoechst", role: "nuclear"}, {channel_id: "c2", stain: "NPM1", role: "measure"}, {channel_id: "c3", stain: "5-EU", role: "measure"}]}]});
+    expect(sharedStains([added, ...rest])).toEqual([]);expect(undecidedNuclei([open, ...rest])).toEqual([]);
+    // Channel numbers alone: nothing speaks against them. A name of its own stays, one it has not is that of the earlier image.
+    expect(sharedStains([earlier, image("a", [null], [null])])[0].assignments).toEqual([{channel_id: "c0", stain: null, role: "nuclear"}, {channel_id: "c1", stain: null, role: "measure"}]);
+    expect(sharedStains([earlier, image("a", ["DAPI"], ["GFP"])])[0].assignments.map(value => value.stain)).toEqual(["DAPI", "GFP"]);
+  });
+  it("takes another way of writing a stain for the same one", () => {
+    const named = image("e1", ["DAPI", "nuclear"], ["EGFP", "measure"]);
+    expect(sharedStains([named, image("a", ["dapi"], ["egfp"])])).toEqual([{fieldIds: ["a"], assignments: [{channel_id: "c0", stain: "DAPI", role: "nuclear"}, {channel_id: "c1", stain: "EGFP", role: "measure"}]}]);
+    // A stain that the researcher chose for the nuclei is theirs for the same stain of another image as well.
+    expect(sharedStains([image("e1", ["GFP", "nuclear"], [null, "measure"]), image("a", ["gfp"], [null])])).toHaveLength(1);
+  });
+  it("lets a recorded name speak against the earlier roles, and then decides by the image's own names, for it alone", () => {
+    const turned = image("a", ["GFP"], ["DAPI"]), plain = image("b", [null], [null]);
+    expect(automaticSetup([earlier, turned, plain], automaticSetup(fields(), null)!.design)).toMatchObject({nuclear: [{fieldId: "a", channel: "c1", only: ["a"]}], shared: [{fieldIds: ["b"]}]});
+    expect(sharedStains([earlier, image("a", [null], ["DAPI"])])).toEqual([]);
+    // Another known stain where the nuclei are, and none named elsewhere: the usual choice, for this image alone.
+    expect(undecidedNuclei([earlier, image("a", ["GFP"], [null]), plain])).toEqual([expect.objectContaining({fieldId: "a", only: ["a"], fields: 1})]);
+  });
+  it("does not choose between earlier images that differ, unless a name leaves one of them", () => {
+    const other = image("e2", ["GFP", "measure"], ["DAPI", "nuclear"]);
+    expect(sharedStains([earlier, other, image("a", [null], [null])])).toEqual([]);
+    expect(sharedStains([earlier, other, image("a", ["GFP"], ["DAPI"])])).toEqual([expect.objectContaining({fieldIds: ["a"], assignments: [{channel_id: "c0", stain: "GFP", role: "measure"}, {channel_id: "c1", stain: "DAPI", role: "nuclear"}]})]);
+  });
+  it("decides each image by its own names when they are added together", () => {
+    const setup = automaticSetup([image("a", ["DAPI"], ["GFP"]), image("b", ["GFP"], ["DAPI"]), image("c", [null], [null])], null)!;
+    expect(setup.nuclear).toEqual([{fieldId: "a", channel: "c0", only: ["a"]}, {fieldId: "b", channel: "c1", only: ["b"]}]);
   });
   it("leaves an unnamed stain to the researcher and still places the groups", () => {
     const unnamed = fields().map(field => ({...field, channels: field.channels.map(channel => ({...channel, label: channel.id, stain: null, stainSource: "unresolved"}))}));

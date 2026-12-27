@@ -72,7 +72,7 @@ test("an earlier p value never stands as that of the present images", async ({pa
   const look = () => page.evaluate(() => {
     const panel = [...document.querySelectorAll("section[aria-label='測定結果の統計解析'],section[aria-label='図の作成・保存']")].find(value => value.getClientRects().length);
     const sources = panel && [...panel.querySelectorAll("details")].find(value => value.querySelector("summary")?.textContent?.startsWith("元の視野"));
-    return sources ? {images: [...sources.querySelectorAll("button")].map(value => value.textContent!).sort().join(), numbers: /平均：.*?p [=<] [\d.]+/s.exec(panel!.textContent!)?.[0] ?? "", earlier: /この(結果|図)は、変える前のもの/.test(panel!.textContent!)} : null;
+    return sources ? {images: [...sources.querySelectorAll("button")].map(value => value.textContent!).sort().join(), numbers: /平均：.*?p [=<] [\d.]+/s.exec(panel!.textContent!)?.[0] ?? "", earlier: /変更する前の(結果|図)です/.test(panel!.textContent!)} : null;
   });
   const newest = async () => ((await read(`workspaces/${workspace()}/jobs`)) as Array<{id: string; kind: string; state: string; created: number}>).filter(job => job.kind === "statistics" && job.state === "succeeded").sort((a, b) => b.created - a.created)[0]?.id ?? "";
   let numbers = "", calculated = "";
