@@ -22,6 +22,7 @@ from cytellect_analysis.signal_engine import SignalDetectorSpec
 from cytellect_api.db import fields, revisions
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_importing import Import
 from test_region_compartment_worker import compartment_config
@@ -136,7 +137,7 @@ def test_a_field_of_many_bands_gives_the_files_of_the_field_in_one_piece(tmp_pat
         root = store.safe_path("results", "r1")
         saved.append({path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()
                       and path.name not in ("provenance.json", engine.LARGE_LABELS)})
-        assert (root / "f1/engine" / engine.LARGE_LABELS).exists() == (pixels is None)
+        assert not (root / "f1/engine").exists()  # the working copies of the detector
         assert not store.safe_path("results", "scratch", "f1").exists()
     assert saved[0] == saved[1] == saved[2]
 
@@ -333,6 +334,7 @@ def imported_and_drawn(tmp_path, planes, axes, polygon):
     assert report["field_failures"] == []
     output = store.safe_path("export-attempt")
     regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, output)
+    unpacked(output)
     return store, report, output
 
 
@@ -350,17 +352,19 @@ def test_an_imported_image_of_any_type_is_exported_and_replayed(tmp_path, monkey
     monkeypatch.setattr(field_bands, "BAND_PIXELS", 200 * 41)  # as a large field is written: band by band
     in_bands = store.safe_path("export-in-bands")
     regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, in_bands)
+    unpacked(in_bands)
     np.testing.assert_array_equal(tifffile.imread(in_bands / "bundle/masks/f1/labels.tif"),
                                   tifffile.imread(output / "bundle/masks/f1/labels.tif"))
     assert (in_bands / "bundle/regions.csv").read_bytes() == (output / "bundle/regions.csv").read_bytes()
-    # A long export says that it goes on: at every piece of what it copies, and again of what it puts into the ZIP.
+    # A long export says that it goes on: at every piece of what it puts into the ZIP.
     given, piece = [], 1000
     monkeypatch.setattr(steps, "PIECE_BYTES", piece)
     monkeypatch.setattr(steps, "step_done", lambda: given.append(1))
     in_steps = store.safe_path("export-in-steps")
     regions.run_region_export(store, {"revision_id": "r1", "workspace_id": "w", "payload": {"include_raw": True}}, in_steps)
+    unpacked(in_steps)
     sizes = {path.relative_to(in_steps / "bundle").as_posix(): path.stat().st_size for path in (in_steps / "bundle").rglob("*") if path.is_file()}
-    assert len(given) >= (sum(sizes.values()) + sizes["raw/f1/ome.tif"] + sizes["masks/f1/labels.npy"]) // piece > 1000
+    assert len(given) >= sum(sizes.values()) // piece > 1000
     assert (in_steps / "analysis.zip").read_bytes()[:4] == (output / "analysis.zip").read_bytes()[:4] == b"PK\x03\x04"
     changed = shutil.copytree(output / "bundle/raw", tmp_path / "originals")
     tifffile.imwrite(changed / "f1/ome.tif", planes + 1)

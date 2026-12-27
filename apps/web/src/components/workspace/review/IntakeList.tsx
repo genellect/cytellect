@@ -39,8 +39,8 @@ const shortName = (name: string) => name.replaceAll("\\", "/").split("/").at(-1)
  */
 export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore, onUndoLast, onRemove, onReplace, onSeparate, onGuide, onClose, children, notes}: Props) {
   const input = useRef<HTMLInputElement>(null), replacing = useRef<string | null>(null);
-  const refused = items.filter(item => item.state === "読み取れない" || item.state === "対象外");
-  const fields = listedFields(items), others = items.filter(item => !refused.includes(item) && (!["追加待ち", "読み込み中"].includes(item.state) || !item.file));
+  const unusable = (item: IntakeItem) => item.state === "読み取れない" || item.state === "対象外", refused = items.filter(unusable);
+  const fields = listedFields(items), others = items.filter(item => !unusable(item) && (!["追加待ち", "読み込み中"].includes(item.state) || !item.file));
   const loading = items.some(item => item.state === "読み込み中"), addable = fields.some(field => !field.conflicts.length) || items.some(item => item.state === "読み取れない" && item.file);
   const choose = (id: string) => {replacing.current = id;input.current?.click();};
   return <section className={styles.list} aria-label="取り込みの一覧">
@@ -98,13 +98,20 @@ export function IntakeList({items, registered, busy, targetLabel, onAdd, onMore,
   </section>;
 }
 
+/** How many fields a mask candidate names. */
+const NAMED = 3;
+
 /** A row's thumbnail; a copy shows the image it copies when that image is in the list (the same bytes). */
 function thumbnailOf(item: IntakeItem, items: readonly IntakeItem[]): string | null {
   return item.thumbnail ?? (item.state === "同一内容" && item.sha256 ? items.find(other => other.sha256 === item.sha256 && other.thumbnail)?.thumbnail ?? null : null);
 }
 
 function detail(item: IntakeItem, items: readonly IntakeItem[], registered: Props["registered"]): string {
-  if (item.state === "マスクの候補") {const fields = matchingFields(item, items, registered);return `寸法の一致：${fields.length ? fields.join("、") : "なし"}`;}
+  if (item.state === "マスクの候補") {
+    // A folder with a mask for each of a thousand images would name a thousand fields a thousand times.
+    const fields = matchingFields(item, items, registered), more = fields.length - NAMED;
+    return `寸法の一致：${fields.length ? fields.slice(0, more > 1 ? NAMED : fields.length).join("、") : "なし"}${more > 1 ? ` ほか ${more} 視野` : ""}`;
+  }
   if (item.state === "同一内容") return `対応先：${item.sameAs}`;
   return "";
 }

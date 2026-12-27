@@ -5,6 +5,7 @@ from cytellect_analysis.region_comparison_contracts import RegionComparisonReque
 from cytellect_analysis.saved_report import read_report
 from cytellect_analysis.statistical_methods import CURRENT_METHODS_TEMPLATE
 from cytellect_api.db import revisions
+from cytellect_api.observations import write_result
 from cytellect_api.storage import write_json
 
 
@@ -45,5 +46,5 @@ def run_region_comparison(store, job, output):
     result = compare_regions(report, config, request)
     result["figure"] = render_region_comparison(result, output, methods_template=CURRENT_METHODS_TEMPLATE)
     write_json(output / "source-review.json", accepted)
-    write_json(output / "result.json", result)
+    write_result(output, result)
     return output

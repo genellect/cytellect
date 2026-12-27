@@ -532,8 +532,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Job Result */
+        /**
+         * Job Result
+         * @description The saved result. `observations=false`: without the rows of single regions (`observations` of the answer says
+         *     how many there are; `/observations` returns them).
+         */
         get: operations["job_result_v1_jobs__jid__result_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{jid}/observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Observations
+         * @description The rows a saved figure is drawn from, all or those of one run (`RUN_KEYS`).
+         */
+        get: operations["job_observations_v1_jobs__jid__observations_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1257,6 +1281,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/runs/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current Run
+         * @description The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of
+         *     the list), with the results of its finished steps; null when there is none.
+         */
+        get: operations["current_run_v1_workspaces__wid__runs_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/runs": {
         parameters: {
             query?: never;
@@ -1282,7 +1327,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Run */
+        /**
+         * Get Run
+         * @description `since`: the `sequence` the caller has read the run to; only the steps that changed after it are returned.
+         *     `results`: with what each finished step measured, without its regions.
+         */
         get: operations["get_run_v1_workspaces__wid__runs__run_id__get"];
         put?: never;
         post?: never;
@@ -1353,6 +1402,26 @@ export interface paths {
         get?: never;
         /** Save Link */
         put: operations["save_link_v1_workspaces__wid__field_links__fid__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/adopted-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Adopted Results
+         * @description The results the workspace's fields use (every region of every field), without their regions.
+         */
+        get: operations["adopted_results_v1_workspaces__wid__adopted_results_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1504,8 +1573,9 @@ export interface paths {
         /**
          * Add Import Files
          * @description Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes
-         *     and time of change) keeps its number; one without a time of change is always another file. Answers the asked files in
-         *     their order; start the reading again when they have been sent.
+         *     and time of change) keeps its number; one without a time of change is always another file. One that gave no picture is
+         *     taken once more: it has its number, and 0 bytes of it have arrived. Answers the asked files in their order; start the reading
+         *     again when they have been sent.
          */
         post: operations["add_import_files_v1_workspaces__wid__imports__iid__files_post"];
         delete?: never;
@@ -1529,7 +1599,12 @@ export interface paths {
          */
         put: operations["receive_file_v1_workspaces__wid__imports__iid__files__number__put"];
         post?: never;
-        delete?: never;
+        /**
+         * Take Out File
+         * @description Take a file out of an import: one that is too large, or that nobody can read. The others stay as they are, and keep their
+         *     numbers. A reading that has it open goes on with the others.
+         */
+        delete: operations["take_out_file_v1_workspaces__wid__imports__iid__files__number__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1547,7 +1622,7 @@ export interface paths {
         /**
          * Start Import
          * @description Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting
-         *     again reads what is new and keeps what was read.
+         *     again reads what is new, tries again what failed, and keeps what was read.
          */
         post: operations["start_import_v1_workspaces__wid__imports__iid__start_post"];
         delete?: never;
@@ -1567,7 +1642,8 @@ export interface paths {
         /**
          * Change Arrangement
          * @description Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when
-         *     the new ones are there; results that were saved with them stay.
+         *     the new ones are there, all in one step; results that were saved with them stay. A field that is wanted again is the same
+         *     one, with all that was said of it. 409 `import_arrangement_changed` when the import has another `version` by now.
          */
         put: operations["change_arrangement_v1_workspaces__wid__imports__iid__arrangement_put"];
         post?: never;
@@ -1811,6 +1887,8 @@ export interface components {
             experiment?: (components["schemas"]["ExperimentDesign"] | components["schemas"]["StratifiedExperimentDesign"]) | null;
             primary_outcome?: components["schemas"]["PrimaryOutcome"] | null;
             requested_metric?: components["schemas"]["RequestedMetric"] | null;
+            /** Threshold Reset */
+            threshold_reset?: "values_not_comparable" | null;
         };
         /** AnalysisSpecView */
         AnalysisSpecView: {
@@ -1819,6 +1897,8 @@ export interface components {
             spec: components["schemas"]["AnalysisSpec"] | null;
             /** Experiment Sha256 */
             experiment_sha256?: string | null;
+            /** Threshold Note */
+            threshold_note?: string | null;
         };
         /** AnalysisSpecWrite */
         AnalysisSpecWrite: {
@@ -2744,7 +2824,7 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            matched: "new" | "name" | "wavelength" | "number" | "position";
+            matched: "new" | "name" | "shade" | "wavelength" | "number" | "position";
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {
@@ -3767,6 +3847,11 @@ export interface components {
              */
             lines_over_time: boolean;
             /**
+             * Upright
+             * @default false
+             */
+            upright: boolean;
+            /**
              * Cut Off
              * @default false
              */
@@ -3779,6 +3864,71 @@ export interface components {
             same_place?: string[];
             /** Other Size */
             other_size?: string[];
+            /** How */
+            how?: ("one_place" | "several_places" | "undecided") | null;
+        };
+        /**
+         * FieldResult
+         * @description The result a finished analysis holds for one field. `failure`: why it has none; its counts are then 0.
+         */
+        FieldResult: {
+            /** Field Id */
+            field_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Recipe */
+            recipe: {
+                [key: string]: unknown;
+            };
+            /** Measurement */
+            measurement: {
+                [key: string]: unknown;
+            } | null;
+            /** Protocol Version */
+            protocol_version: string;
+            /** Exclusions */
+            exclusions: {
+                [key: string]: unknown;
+            }[];
+            /** Backgrounds */
+            backgrounds: {
+                [key: string]: unknown;
+            };
+            /** Confirmed Channel Ids */
+            confirmed_channel_ids: string[];
+            /** Mask Revision Id */
+            mask_revision_id: string | null;
+            /**
+             * Regions
+             * @description The outlined regions, excluded ones included
+             */
+            regions: number;
+            /**
+             * Channels
+             * @description The channels measured
+             */
+            channels: string[];
+            /**
+             * Saturated
+             * @description The channels with a saturated pixel in a region that is not excluded
+             */
+            saturated: string[];
+            /**
+             * Channel Provenance
+             * @description What each channel, named by its ID, was measured from
+             */
+            channel_provenance: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Stains
+             * @description Each channel's stain as the analysis recorded it
+             */
+            stains: {
+                [key: string]: string | null;
+            };
+            /** Failure */
+            failure: string | null;
         };
         /**
          * FieldSummarySelection
@@ -4114,13 +4264,23 @@ export interface components {
          * @description Which files are one field, and what is used of the pictures that were set aside. What is not given stays.
          */
         ImportArrangement: {
-            /** @description Instead of the plan that was sent */
+            /**
+             * Version
+             * @description `version` of the import as the window has it: another one may have changed it meanwhile
+             */
+            version: number;
+            /** @description Instead of the plan that was sent, for the files that are announced by now. It speaks of those that are no field yet, and of those of the fields in `change`: every other field stays as it is, whatever the plan says of its files. It may complete a field with new files */
             plan?: components["schemas"]["ImportPlan"] | null;
             /**
              * Use
              * @description The ids of all pictures that are used although they were set aside
              */
             use?: string[] | null;
+            /**
+             * Change
+             * @description The fields whose files the plan puts together or takes apart
+             */
+            change?: string[];
         };
         /** ImportFile */
         ImportFile: {
@@ -4220,6 +4380,11 @@ export interface components {
              * @enum {string}
              */
             state: "receiving" | "queued" | "reading" | "done" | "failed" | "cancelled";
+            /**
+             * Version
+             * @description Counts the changes of the plan and of the pictures that are used. Whoever changes them says which one it has seen
+             */
+            version: number;
             /**
              * Job Id
              * @description The job that reads it, for cancelling
@@ -4356,6 +4521,8 @@ export interface components {
             analysis_version?: string | null;
             /** Calculated At */
             calculated_at?: number | null;
+            /** Source Job Id */
+            source_job_id?: string | null;
         };
         /** LegacyParameters */
         LegacyParameters: {
@@ -5251,6 +5418,21 @@ export interface components {
             metric: "value";
         };
         /**
+         * ObservationRows
+         * @description Observations of a saved result, in its order.
+         */
+        ObservationRows: {
+            /**
+             * Total
+             * @description The rows that match, of which `rows` are a part
+             */
+            total: number;
+            /** Rows */
+            rows: {
+                [key: string]: unknown;
+            }[];
+        };
+        /**
          * ObservedChannelSpec
          * @description Recorded import evidence is not a human acquisition confirmation.
          */
@@ -5651,6 +5833,8 @@ export interface components {
             files: components["schemas"]["PlannedFile"][];
             /** Overlays */
             overlays?: string[];
+            /** Sure */
+            sure?: boolean;
         };
         /**
          * PlannedFile
@@ -8141,7 +8325,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "failed" | "memory" | "time" | "password" | "archive" | "reader_missing" | "not_received" | "disk_full";
+            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "held" | "failed" | "memory" | "time" | "too_many_colours" | "too_large" | "password" | "archive" | "reader_missing" | "not_received" | "disk_full";
             /**
              * Reason
              * @description In words, for the screen
@@ -8155,13 +8339,18 @@ export interface components {
             /** Files */
             files: string[];
             /**
+             * Numbers
+             * @description The files of the import that they are, to take one out or to choose it again. A file in a ZIP has the number of that
+             */
+            numbers: number[];
+            /**
              * Needs
              * @description Names of the files or folders that belong to them and were not chosen
              */
             needs?: string[];
             /**
              * Kept
-             * @description An image of them is there all the same: from an earlier reading, or read in another way than the one that was chosen
+             * @description An image of them is there all the same: from an earlier reading, read in another way than the one that was chosen, or without the planes that could not be read now (`held`)
              * @default false
              */
             kept: boolean;
@@ -9774,7 +9963,9 @@ export interface operations {
     };
     job_result_v1_jobs__jid__result_get: {
         parameters: {
-            query?: never;
+            query?: {
+                observations?: boolean;
+            };
             header?: never;
             path: {
                 jid: string;
@@ -9790,6 +9981,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    job_observations_v1_jobs__jid__observations_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                condition?: string | null;
+                sample?: string | null;
+                experimental_unit?: string | null;
+            };
+            header?: never;
+            path: {
+                jid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservationRows"];
                 };
             };
             /** @description Validation Error */
@@ -11263,6 +11491,37 @@ export interface operations {
             };
         };
     };
+    current_run_v1_workspaces__wid__runs_current_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_runs_v1_workspaces__wid__runs_get: {
         parameters: {
             query?: never;
@@ -11331,7 +11590,10 @@ export interface operations {
     };
     get_run_v1_workspaces__wid__runs__run_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                since?: number | null;
+                results?: boolean;
+            };
             header?: never;
             path: {
                 wid: string;
@@ -11479,6 +11741,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adopted_results_v1_workspaces__wid__adopted_results_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldResult"][];
                 };
             };
             /** @description Validation Error */
@@ -11919,6 +12212,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReceivedView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_out_file_v1_workspaces__wid__imports__iid__files__number__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"];
                 };
             };
             /** @description Validation Error */

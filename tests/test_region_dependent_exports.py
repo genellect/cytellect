@@ -8,6 +8,7 @@ from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker import regions
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_region_area_worker import execute_versioned
 from test_region_compartment_worker import compartment_config
@@ -66,7 +67,7 @@ def test_automatic_background_bundle_replays_original_pixels_and_parent_masks(tm
                 result_dir=store.relative_path(stat_root)))
     output = store.safe_path("export")
     regions.run_region_export(store, {"revision_id": "measured", "workspace_id": "w", "payload": {"include_raw": True}}, output)
-    bundle = output / "bundle"
+    bundle = unpacked(output)
     assert read_json(bundle / "manifest.json")["format"] == "cytellect-region-reproducibility/4"
     verified = replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")
     assert verified["matched_saved_measurements"]
@@ -118,7 +119,7 @@ def test_parts_of_nuclei_in_a_stack_are_replayed_with_the_saturated_pixels_of_it
         assert execute_versioned(store, settings, nucleoplasm_of(config), "nucleoplasm")["field_failures"] == []
     output = store.safe_path("export")
     regions.run_region_export(store, {"revision_id": compartment, "workspace_id": "w", "payload": {"include_raw": True}}, output)
-    bundle = output / "bundle"
+    bundle = unpacked(output)
     for cid, planes in zip(("dna", "actin"), stack, strict=True):
         np.testing.assert_array_equal(np.load(bundle / f"masks/f1/saturated-{cid}.npy"), (planes == 4095).any(axis=0))
     assert replay_region_bundle(bundle, bundle / "raw", tmp_path / "replay")["matched_saved_measurements"]

@@ -55,7 +55,7 @@ class Recipe(StrictModel):
     dapi_low_percentile: Annotated[FiniteFloat, Field(gt=0, lt=50)] = 10
     gfp_gate: Literal["none", "manual", "otsu-batch", "negative-control"] = "none"
     gfp_threshold: FiniteFloat | None = None
-    gfp_negative_control_fields: list[str] = Field(default_factory=list, max_length=100)
+    gfp_negative_control_fields: list[str] = Field(default_factory=list)
     gfp_negative_control_confirmed: bool = False
     gfp_maximum: FiniteFloat | None = None
     native_signal_qc_minimum_ratio: NonNegative | None = None
@@ -84,11 +84,11 @@ class Exclusion(StrictModel):
     reason: str = Field(min_length=1, max_length=200)
 
 class AnalysisRequest(StrictModel):
-    field_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    field_ids: list[str] | None = Field(default=None, min_length=1)
     reuse_revision: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")] | None = None
     recipe: Recipe = Field(default_factory=Recipe)
     backgrounds: dict[str, Background] = Field(default_factory=dict)
-    exclusions: list[Exclusion] = Field(default_factory=list, max_length=10000)
+    exclusions: list[Exclusion] = Field(default_factory=list)
     plan_resolution: PlanResolution | None = None
 
 class MaskEdit(StrictModel):
@@ -102,7 +102,7 @@ class MaskEdit(StrictModel):
 class FigureStyle(StrictModel):
     """Presentation-only extension; omitted style retains historical rendering."""
     version: Literal["1.0.0"]
-    series_colors: dict[Annotated[str, Field(min_length=1, max_length=80)], Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]] = Field(default_factory=dict, max_length=100)
+    series_colors: dict[Annotated[str, Field(min_length=1, max_length=80)], Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]] = Field(default_factory=dict)
     show_legend: bool = True
 
 
@@ -128,7 +128,7 @@ class PlotSpec(StrictModel):
     font_size: Annotated[FiniteFloat, Field(ge=5, le=24)] = 7
     x_label: str = Field(default="", max_length=120)
     y_label: str = Field(default="", max_length=120)
-    group_order: list[str] = Field(default_factory=list, max_length=30)
+    group_order: list[str] = Field(default_factory=list)
     y_min: Annotated[FiniteFloat, Field(ge=-1e15, le=1e15)] | None = Field(default=None, exclude_if=lambda value: value is None)
     y_max: Annotated[FiniteFloat, Field(ge=-1e15, le=1e15)] | None = Field(default=None, exclude_if=lambda value: value is None)
     y_tick_step: Annotated[FiniteFloat, Field(gt=0, le=1e15)] | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -196,18 +196,18 @@ class CompartmentMissingConfirmation(StrictModel):
     """The researcher's confirmation of the unresolved-nucleoli list (policy 1.0.0, requirements Q-05):
     per field, the number of nuclei kept as missing by reason, exactly as the revision records them."""
     policy: Literal["unresolved-as-missing/1.0.0"]
-    confirmed: dict[str, dict[str, Annotated[int, Field(strict=True, ge=1)]]] = Field(max_length=100)
+    confirmed: dict[str, dict[str, Annotated[int, Field(strict=True, ge=1)]]]
 
 
 class ReviewInput(StrictModel):
-    accept_invalidated_fields: list[str] = Field(default_factory=list, max_length=100)
+    accept_invalidated_fields: list[str] = Field(default_factory=list)
     compartment_missing: CompartmentMissingConfirmation | None = None
 
 class ResegmentInput(StrictModel):
     recipe: Recipe | None = None
-    field_ids: list[str] = Field(min_length=1, max_length=100)
+    field_ids: list[str] = Field(min_length=1)
     backgrounds: dict[str, Background] | None = None
-    exclusions: list[Exclusion] | None = Field(default=None, max_length=10000)
+    exclusions: list[Exclusion] | None = Field(default=None)
     plan_resolution: PlanResolution | None = None
 
 

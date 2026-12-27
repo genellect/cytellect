@@ -448,16 +448,17 @@ END;
 
 | 場所 | すること |
 |---|---|
-| `api/app.py:168-173`、`api/upload_guard.py:52-57` | Cookie から持ち主を決める。同じ処理が 2 つある |
-| `api/local.py:169-171`、`:225-227`、`:238-240`、`api/desktop.py:33-36` | PC の持ち主の Cookie が生きているかを見る |
-| `api/app.py:179`、`:313`、`api/upload_guard.py:67`、`api/proposals.py:872`、`api/discussions.py:164`、`api/region_cohorts.py:181` | `workspaces.owner` と比べる |
-| `api/app.py:277-288`、`:300-305`、`:330`、`api/local.py:243`、`api/desktop.py:39` | 持ち主を書く |
+| `api/app.py` の `owner()`、`api/upload_guard.py` の `__call__` | Cookie から持ち主を決める。同じ処理が 2 つある |
+| `api/local.py` の `local_session`、`probe`、`bootstrap`、`api/desktop.py` の `connect` | PC の持ち主の Cookie が生きているかを見る |
+| `api/app.py` の `workspace()` と `list_workspaces`、`api/upload_guard.py`、`api/proposals.py` の `draft_proposal`、`api/discussions.py` の `draft_discussion`、`api/region_cohorts.py` の `assemble` | `workspaces.owner` と比べる |
+| `api/app.py` の `redeem`、`logout`、`new_workspace`、`api/local.py` の `bootstrap`、`api/desktop.py` の `connect` | 持ち主を書く |
 
 **変えるもの**
-- `api/principal.py`（新規）、`api/cloud/identity.py`（新規）、`tests/test_cloud_identity.py`（新規）。
+- `api/principal.py`（新規）、`api/cloud/identity.py`（新規）、`tests/test_cloud_identity.py`（新規）、`tests/statements.py`（新規。試験の中で鍵を作り、書類に署名する）。
+- `fixtures/identity-statement.json`（新規）：中継サービスのコードが署名した書類の見本。中継サービス（`relay/web-sessions.test.ts`）は同じ書類をもう一度作り、入口（`services/app-worker/src/index.test.ts`）はそれを渡し、API（`tests/test_cloud_identity.py`）はそれを読む。片方だけを変えると、試験が落ちる。
 - `api/app.py`、`api/upload_guard.py`、`api/local.py`、`api/desktop.py`：上の表の 1 行目と 2 行目を、新しい関数に替える。比べる 6 か所は、文字列の比較のまま変えない。
 - `api/cloud/app.py`：K7 の `install` で、身元を確かめる層を付ける。
-- `api/config.py`：`identity_keys`。K7 の `CLOUD_REQUIRED` に `CYTELLECT_IDENTITY_KEYS` を足す。
+- `api/config.py`：`identity_keys`。K7 の `CLOUD_REQUIRED` に `CYTELLECT_IDENTITY_KEYS` を足す。鍵の形は、`load_keys` でここから確かめる（使えない鍵を、`cytellect cloud check` でも見つけるため）。
 
 **仕様**
 
@@ -478,16 +479,23 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 - `cloud` では、ASGI の層 `IdentityLayer` が、依頼ごとに 1 回だけ書類を確かめ、`scope[PRINCIPAL]` に `Principal` を置く。書類がないか、正しくなければ、何も置かずに通す（`/v1/health`、`/v1/ready`、`/v1/internal/*` は、書類なしで届くため）。`make_principal` が返す関数は、置かれた値を読むだけにする。ヘッダーが 2 つ以上あれば、ないものとして扱う。
 - 層は、`security`、CORS、`UploadGuardMiddleware` の外側、K7 の版と番号を付ける層の内側に置く。K17-1 からは、この層が `with as_lab(<研究室>)` で後の処理を包む。
-- `create_app` は `principal = make_principal(store, settings)` を 1 回だけ作り、`owner()` と `UploadGuardMiddleware(…, principal=principal)` に渡す。`UploadGuardMiddleware` の `principal` は省けるようにし、省いたら `session_owner` を使う（既存の試験 2 つが、直接作っているため）。
-- `api/cloud/identity.py` は、`load_keys(jwks)` と `read_identity(statement, keys, environment, now)` も持つ。確かめることは[契約 §7.3](contracts.md#73-身元の書類)のとおり。加えて、2,048 文字を超える書類、UUID の形でない `sub` と `lab`、整数でない `iat` と `exp` を断る。どれが違ったかは答えない。`CYTELLECT_IDENTITY_KEYS` が、秘密鍵を含むか、Ed25519 でないか、空なら、`cloud_setting_invalid: CYTELLECT_IDENTITY_KEYS` で起動を止める。
-- `app.py:317` の `new_workspace` は、`Principal` を受け取り、`lab_id` と `created_by` も書く。`local` では空のまま。
-- 解析はあるのに持ち主が違う依頼は、`app.py:179` と `upload_guard.py:67` で、答え（404）を変えずに `api.state.refused(<解析の番号>)` を呼ぶ。`local` では何もしない関数。W22 が、`cloud` の時に `event = "cross_lab_refused"` を残す関数へ替える。
+- `create_app` は `principal = make_principal(store, settings)` を 1 回だけ作り、`owner()` と `UploadGuardMiddleware(…, principal=principal)` に渡す。`UploadGuardMiddleware` の `principal` は省けるようにし（既存の試験が、直接作っているため）、省いたら同じ `make_principal` で作る。渡し忘れても、`cloud` で Cookie を読まないようにするため。
+- `api/cloud/identity.py` は、`load_keys(jwks)` と `read_identity(statement, keys, environment, now)` も持つ。確かめることは[契約 §7.3](contracts.md#73-身元の書類)のとおり。どれが違ったかは、答えにも記録にも出さない。加えて、次を断る。
+  - 2,048 文字を超える書類。UUID の形でない `sub` と `lab`（大文字など、中継サービスが書かない書き方も。別の持ち主になるため）。整数でない `iat` と `exp`。
+  - 300 秒より長く続く書類。研究室から外した人が見られる時間を、中継サービスの誤りで延ばさないため。
+  - `access` がある書類。見ることだけを許す印（W07-3）で、読み飛ばすと、書き込みまで許す。W07-3 がこの決まりを替えるまで、何も開かない。
+  - base64url の別の書き方。Python は、余分な文字と、最後の文字の使わないビットを読み飛ばすので、署名の最後の 1 文字を変えても、同じ署名として通る。
+- `CYTELLECT_IDENTITY_KEYS` が、秘密鍵を含むか、Ed25519 でないか、空か、同じ名前の鍵を 2 つ含むなら、`cloud_setting_invalid: CYTELLECT_IDENTITY_KEYS` で起動を止める。
+- `new_workspace` は、`Principal` を受け取り、`lab_id` と `created_by` も書く。`local` では空のまま。
+- 解析はあるのに持ち主が違う依頼は、`app.py` の `workspace()` と `upload_guard.py` で、答え（404）を変えずに `api.state.refused(<解析の番号>)` を呼ぶ。消した解析でも、持ち主が違えば呼ぶ。`local` では何もしない関数。W22 が、`cloud` の時に `event = "cross_lab_refused"` を残す関数へ替える（`create_app` の後で替えてよい。呼ぶたびに読む）。
 
 **手順** 1. `principal.py` を作り、いまの 6 か所を置き換える。既存の試験がそのまま通ることを確かめる。2. `identity.py` と試験を作る。3. 層を付け、研究室の番号を書く。
 
 **試験**
-- `tests/test_cloud_identity.py`：正しい書類で開く。次のどれも 401：署名の 1 文字違い、`alg` が `none` か `HS256`、知らない `kid`、別の環境の `aud`、違う `iss`、31 秒過ぎた期限、31 秒先の `iat`、知らない役割、形の違う番号、2 つのヘッダー。公開鍵が 2 つある時は、どちらの署名も通る。1 回の依頼で、書類を確かめるのは 1 回。書類なしで `/v1/health` が開く。
-- 既存：`tests/test_upload_guard.py`、`tests/test_region_upload_idempotency.py`、`tests/test_analysis_sessions.py`、`tests/test_desktop_owner.py`、`tests/test_local.py`、`tests/test_cloud_boundary.py`（K2-2。`local` が `api/cloud/` を読み込まない）。
+- `tests/test_cloud_identity.py`：中継サービスが書いた見本で開き、研究室と利用者の番号が残る。次のどれも 401：署名のどの 1 文字の違い、`alg` が `none` か `HS256`、知らない `kid`、別の環境の `aud`、違う `iss`、31 秒過ぎた期限、31 秒先の `iat`、知らない役割、形の違う番号、2 つのヘッダーなど。どれも、違う 1 点のほかは正しく署名し、答えはヘッダーと本文まで、書類がない時と同じ。公開鍵が 2 つある時は、どちらの署名も通る。1 回の依頼で、書類を確かめるのは 1 回。
+- 同じファイル：ログインなしで答える窓口の一覧を、`cloud`、自分のサーバー、PC、Docker のそれぞれで固定する。`cloud` では、生きている Cookie があっても、書類がないか誤っていれば、一覧のほかはすべて 401。`local` では、正しい書類があっても、Cookie がなければ 401。Cookie を読む関数の一覧も固定する。
+- 既存：`tests/test_upload_guard.py`、`tests/test_region_upload_idempotency.py`、`tests/test_analysis_sessions.py`、`tests/test_desktop_owner.py`、`tests/test_local.py`、`tests/test_cloud_boundary.py`（K2-2。`local` が `api/cloud/` を読み込まない）。変える前と後で、同じ依頼への答えが、ヘッダーと本文まで同じことも確かめる。
+- 中継サービスと入口：`pnpm --filter @cytellect/proposal-worker test`、`pnpm --filter @cytellect/app-worker test`（見本の書類）。
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_identity.py tests/test_upload_guard.py tests/test_desktop_owner.py tests/test_local.py tests/test_cloud_boundary.py`
 
 **完了の条件** 同じ研究室の人は開け、別の研究室には 404 `workspace_not_found` が返る。PC 版の起動、ログイン、更新が変わらない。
@@ -507,7 +515,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 **変えるもの** `tests/route_access_cases.py`（新規。表だけ）、`tests/test_route_access.py`（新規）、`api/region_enqueue.py:126-131`（答えをそろえる）、`docs/ci.md`。
 
 **仕様**
-- アプリを `cloud` の設定で作る（`Settings(…, runtime="cloud")` を直接作る。DB は SQLite でよい）。鍵は試験の中で作る。K7 が外した窓口は、一覧に出ないので、表にも書かない。解析 1 件、公開画像 1 枚、解析の版、仕事、数値表、会話を 1 つずつ、DB に入れる。
+- アプリを `cloud` の設定で作る（`Settings(…, runtime="cloud")` を直接作る。DB は SQLite でよい。`tests/test_cloud_app.py` の `service()` と `signed_in()` が使える）。鍵は試験の中で作る（`tests/statements.py`）。ログインなしで答える窓口の一覧は、W06-1 の `tests/test_cloud_identity.py` にもあり、増やす時は両方を直す。K7 が外した窓口は、一覧に出ないので、表にも書かない。解析 1 件、公開画像 1 枚、解析の版、仕事、数値表、会話を 1 つずつ、DB に入れる。
 - 表 `CASES` は `(方法, 道の型)` から、本文、問い合わせ、期待を引く。型の一覧は `app.routes` から作り、表と 1 つでも違えば失敗する（足りない行と、なくなった行の両方）。
 - 4 人で依頼する。
 
@@ -630,6 +638,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | `upload_body_limit` | 送る内容が大きいため、受け付けられません。 |
 | 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：サービス全体の今月の枠」、`paused`「待機中：点検」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」 |
 | `stored_file_damaged` | 保存した画像か結果を読めませんでした。お問い合わせください。 |
+| `image_reader_changed`（K5-1） | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `cellpose_runtime_missing`、`cellpose_model_missing`、`_identity_mismatch`、`_integrity_failed`、`cellpose_gpu_unavailable`、`cellpose_remote_url_invalid`、`_rejected`、`_version_mismatch`、`_revoked`、`_quota_exceeded`、`_auth_required`、`fiji_not_configured`、`fiji_temporary_path_invalid`、`_too_long` | 検出を実行できませんでした。続く場合は、お問い合わせください。 |
 | `japanese_font_not_installed`、`sans_serif_font_not_installed` | 図を作成できませんでした。続く場合は、お問い合わせください。 |
 | `figure_font_glyphs_unavailable` | 選択した書体では図中の一部の文字を表示できません。図の言語とラベルを確認してください。 |
@@ -652,7 +661,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **目的** 画像 1 視野を登録する処理を、PC 版の窓口と、保管先から受け取る窓口（W13-3）で共有する。
 
-**いまの動き** 同じ手順が 2 つある。`api/regions.py:167-313` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py:146-232` の `upload_ome`（1 つの OME-TIFF）。どちらも、受信、ハッシュ値、公開画像の確認、同じ依頼の確認、読み取り、上限の確認、DB への登録を、窓口の関数の中で行う。
+**いまの動き** 同じ手順が 2 つある。`api/regions.py` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py` の `upload_ome`（1 つの OME-TIFF）。どちらも、`draft` を開き（K4-3）、受信、ハッシュ値、同じ依頼の確認、読み取り、上限の確認、DB への登録を、同じファイルの `save_region_field` と `save_ome` で行う。
 
 **変えるもの** `api/registration.py`（新規）、`api/regions.py`、`api/region_ome.py`（受信だけを残す）、`tests/test_region_upload_idempotency.py`（差し替える先の名前を `registration.read_region_channel` と `registration.sha256` に変える）、`tests/test_registration.py`（新規）。
 
@@ -702,7 +711,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 
 **いまの動き** 画像は API を通る（`api/regions.py:167`、`api/region_ome.py:146`）。入口と Cloud Run を通せる本文は 32 MiB までなので、クラウドでは使えない。
 
-**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0020_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
+**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0021_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
 
 **仕様**
 
@@ -723,16 +732,16 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 受け付けの順番：
 1. 解析の持ち主を確かめる。
 2. 形を確かめる。`specification` は、いまの `RegionFieldInput`。スロットは、`channels` なら `ch0` から順にチャンネルの数だけと、任意の `labels`。`ome` なら `ome` だけ（違えば 422 `region_channel_file_count_mismatch`）。`sha256` は 16 進 64 文字、`bytes` は 1 以上。合計が 256 MiB を超えたら 413 `field_upload_limit`。
-3. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。数は「画像 + 期限内の受け付け」が `max_fields` 以上、量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
+3. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。画像の数に上限はない（[F6](units-images.md#f6-枚数色の数容量の上限を見直す)）。量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が、置いた時の `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
 4. 取引の外で、住所を作る（K5-1 の `incoming_key` と `Objects.url`）。名前は `incoming/<研究室>/<受付>/<スロット>.tif`、期限は 15 分（[契約 §5.3](contracts.md#53-一時的な住所)）。受け付けの期限は 24 時間で、延ばさない（K16-2 が、48 時間を過ぎた `incoming/` を消すため）。
 
 - `sent` は、保管先に問い合わせ、大きさが申告と同じなら真。問い合わせは同時に 8 件まで。
 - 取り消しは、行を `expired` にし、`incoming/` の自分のファイルを消す。消せなくても成功にする（残りは K16-2 が消す）。
 - 期限の過ぎた受け付けは、10 分ごとの `tick` が、`dispatch` の前の取引で `expired` にする。答えに `uploads_expired`（数）を足す。`tick` が遅れても、上限の計算と `complete` は、いつも `expires` と今の時刻を比べる。
-- 上限の確認は、関数 `check_room(conn, workspace, files, bytes)` の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
+- 上限の確認は、`api/capacity.py` の `check_room(settings, workspace, added)`（F6 で作った）の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
 - 依頼と答えの型（`UploadRequest`、`UploadView`、`UploadList`）を `register_contract_schemas` に入れ、`local` で作る OpenAPI にも型だけを出す。
 
-**手順** 1. 移行 `0020_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
+**手順** 1. 移行 `0021_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
 
 **試験** `tests/test_cloud_uploads.py`（保管先は K5-1 の `tests/fake_s3.py`）
 - 同じ依頼を 2 回送ると、同じ番号が返る。中身が違えば 409。登録した後に送ると、その画像が返る。
@@ -755,14 +764,14 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 **変えるもの**
 - `api/cloud/uploads.py`、`web/lib/cloud-messages.ts`（`upload_incomplete`「届いていない画像があります。もう一度送ってください。」と `upload_hash_mismatch`）、`scripts/measure_upload_memory.py`（新規）。
 - `api/cloud/app.py`：K7 の外す窓口の一覧に、画像を本文で受ける 3 つを足す（`POST` の `/v1/intake/inspect`、`/v1/workspaces/{wid}/region-fields`、`/v1/workspaces/{wid}/region-fields/ome`）。
-- `infra/Dockerfile.python` の段 `cloud-api`：環境変数 `MALLOC_MMAP_THRESHOLD_=1048576`。
+- 画像を読む子プロセスの始めに `give_memory_back()`（`api/cloud/cache.py`、K5-1）を呼ぶ。API のプロセスは、起動の時に呼んでいる。
 - `tests/test_cloud_uploads.py`、`tests/test_cloud_app.py`、`tests/route_access_cases.py`。
 
 **仕様** `POST /v1/workspaces/{wid}/uploads/{upload_id}/complete`。本文は `{}`。
 
 1. 登録済みなら、その画像を 200 で返す。期限切れなら 410 `upload_expired`。
 2. 各ファイルを保管先に問い合わせる。ないものがあれば 409 `upload_incomplete`。
-3. メモリーの枠を取る。使う量は `1.8 × 申告した合計 + 20 MiB` と見積もり、1 つの台で合計 256 MiB まで。ほかに動いていなければ、これを超える 1 件も通す。60 秒待っても空かなければ 503 `busy_try_again`。
+3. `store.files.taking(1.8 × 申告した合計 + 20 MiB)`（K5-1）の中で、4 と 5 を行う。1 つの台の 256 MiB を、縮小画像を描く依頼などと分け合う。これを超える 1 件は、それだけで通る。誰も進まない時間が 120 秒続けば 503 `busy_try_again`。
 4. 1 つずつ読みながら SHA-256 を計算し、`draft` のフォルダーに書く。大きさか値が申告と違えば、保管先のそのファイルを消し、422 `upload_hash_mismatch`。受け付けは残るので、同じ受け付けで送り直せる（同じ名前には上書きできないので、消してから新しい住所を渡す）。
 5. `store.files.draft(wid, "fields", <field_id>, received={"ch0.tif": "<incoming/ の名前>", …})`（K5-2）と `register_field(…, keep_arrays=False)`。`publish()` は何も書かず、送られた場所を指す `storage` を返す。読めない画像は、いまと同じ 422 のコード。この時は受け付けも取り消す。
 6. 画像の行を足すのと同じ取引で（`register_field` の `confirm`）、受け付けがまだ `reserved` で期限内であることを確かめ、`completed` にする。違えば 410 `upload_expired` で、行を足さない。画像を 201 で返す。`incoming/` のファイルは消さない。
@@ -782,7 +791,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 - 申告したハッシュ値と、中身のハッシュ値が違うファイルは登録できない。
 - `complete` が、保管先に 1 バイトも書かない。
 - 読み取りが上限を超えた 1 件だけが 422 になり、同時に動いているほかの登録は終わる。
-- メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。`MALLOC_MMAP_THRESHOLD_` がないと、同じ 18 件で 728 MiB になった。解放した配列を、スレッドごとに持ち続けるため。
+- メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。大きい配列のメモリーをすぐに返す設定（`give_memory_back` と同じ）がないと、同じ 18 件で 728 MiB になった。
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_uploads.py tests/test_cloud_app.py tests/test_route_access.py`
 
 **完了の条件** 同じ画像を 2 回送っても 1 件。ハッシュ値の違うものは断る。
@@ -790,9 +799,9 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 **戻し方** RB-5。
 
 **注意**
-- Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、枠の 256 MiB を 128 MiB にする。
+- Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。控えの上限と、同時に使うメモリーの上限（256 MiB）は、いつも守られる（K5-1）。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、メモリーの上限を 128 MiB にする。
 - 古い 3 つの窓口を外すと、W14-2 が入るまで、Web サービスの画面から画像を足せない。W13-3 と W14-2 は続けてマージする。
-- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage` が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
+- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage`（取り込みでは `replaced_fields.storage` と `imports.storage` も）が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
 
 ### W14-1 画像の確認をブラウザーで行う
 
@@ -1213,7 +1222,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 **仕様**
 1. 中継サービス：`labs.closed_at` から 90 日の間は、その研究室の人のログインを受け付け、身元の書類に `"access": "read"` を足す（ふだんは項目を付けない）。`me` の答えに `"closes": "<日付>"` を足す。90 日を過ぎたら 401 `session_required`。すぐに止める時は、`remove_member` を使う。
-2. API：`Principal` に `access`（`full` か `read`）を足す。`read` の人の依頼は、K20-1 の「見るだけ」で許す窓口だけを通し、ほかは 403 `lab_closing` で断る。
+2. API：`Principal` に `access`（`full` か `read`）を足す。`read` の人の依頼は、K20-1 の「見るだけ」で許す窓口だけを通し、ほかは 403 `lab_closing` で断る。W06-1 の API は、`access` のある書類を断るので、API を先に公開し、その後で中継サービスを替える。
 3. 画面：解析の一覧の上に「この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。」。403 `lab_closing` の文も同じ。
 4. 消す：90 日を過ぎたら、オーナーが `cytellect cloud close-lab --lab <番号> --confirm` を動かす。その研究室のすべての解析を、K16-1 の「消す」でゴミ箱に移す。以後は、夜間の処理が、14 日後に本体と DB、30 日以内にバックアップから消す。`--confirm` がなければ、数と大きさだけを出す。自動では動かさない。
 5. 示す：`cytellect cloud purge-report --lab <番号>` は、`purges` から、解析の番号、ゴミ箱に入れた日時、本体から消えた日時、バックアップから消えた日時を JSON で出す。全部に `backup_deleted` があれば `"complete": true`。研究室へ渡す書類の形は、別紙。

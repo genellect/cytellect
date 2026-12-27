@@ -11,6 +11,7 @@ from fastapi import HTTPException, Request, Response
 
 from .db import digest, sessions
 from .local import _local_owner
+from .principal import session_owner
 from .views import SessionView
 
 
@@ -29,15 +30,11 @@ def install_owner_session(api, settings, store):
                 or any(k.lower().startswith("x-forwarded-") or k.lower() == "forwarded"
                        for k in request.headers)):
             raise HTTPException(403, "desktop_origin_required")
-        now = time.time()
-        token = request.cookies.get(settings.cookie_name)
-        current = store.one(sessions, digest=digest(token)) if token else None
-        if not (current and current["owner"] == owner and not current["revoked"]
-                and current["expires"] > now):
+        if session_owner(store, settings, request) != owner:
             token = secrets.token_urlsafe(32)
             with store.transaction() as connection:
                 connection.execute(sessions.insert().values(
-                    digest=digest(token), owner=owner, expires=now + 7 * 86400, revoked=False,
+                    digest=digest(token), owner=owner, expires=time.time() + 7 * 86400, revoked=False,
                 ))
             response.set_cookie(settings.cookie_name, token, httponly=True, secure=False,
                                 samesite="strict", max_age=7 * 86400, path="/")

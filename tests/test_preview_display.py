@@ -1,7 +1,11 @@
 """Display receipts correspond to exact pixels, never authoritative measurements."""
 import io
 import json
+import math
+import tracemalloc
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -9,6 +13,7 @@ import tifffile
 from cytellect_analysis.display_contracts import PREVIEW_DISPLAY_HEADER, PreviewDisplayMetadata
 from cytellect_analysis.images import read_tiff, reduced_picture, render_preview, render_preview_with_display
 from cytellect_api.db import workspaces
+from cytellect_api.regions import drawing
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -17,6 +22,37 @@ from test_api_worker import HEADERS, authenticated
 from test_region_api import tiff_bytes
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.int16, np.uint32, np.int32, np.float32])
+def test_drawing_takes_no_more_memory_than_is_counted_for_it(tmp_path, dtype):
+    """In a container of the Web service it waits until so much is free. The values are those of a public image, spread wide where the type
+    has room for it."""
+    plane = tifffile.imread(PUBLIC / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif").astype(np.uint16)
+    np.save(tmp_path / "plane.npy", (plane >> 8 if dtype is np.uint8 else plane >> 1 if dtype is np.int16 else plane * (1 if dtype is np.uint16 else 70_001.0)).astype(dtype))
+    tracemalloc.start()
+    try:
+        render_preview_with_display({"c": np.load(tmp_path / "plane.npy")}, "c", 0, 100, 1, field_id="f", composite=False)
+        taken = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert taken <= drawing(tmp_path / "plane.npy") <= 2 * taken + 1024**2
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32])
+def test_drawing_a_plane_beyond_the_side_of_a_screen_is_counted_too(tmp_path, dtype):
+    """It is drawn in bands. The public image, repeated until it is 6,000 pixels wide and high."""
+    plane = tifffile.imread(PUBLIC / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif").astype(np.uint16)
+    plane = np.tile(plane, [math.ceil(6000 / length) for length in plane.shape])[:6000, :6000]
+    np.save(tmp_path / "plane.npy", (plane >> 8 if dtype is np.uint8 else plane).astype(dtype))
+    del plane
+    tracemalloc.start()
+    try:
+        render_preview_with_display({"c": np.load(tmp_path / "plane.npy", mmap_mode="r")}, "c", 0.1, 99.9, 1, field_id="f", composite=False)
+        taken = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert taken <= drawing(tmp_path / "plane.npy") <= 2 * taken + 1024**2
 
 
 def pixels(png):
@@ -239,18 +275,20 @@ def test_a_small_picture_of_any_type_shows_the_same(dtype):
 
 def test_outlines_of_a_large_field_have_fewer_corners_and_stay_in_place(tmp_path):
     from cytellect_analysis.masks import contours
-    from cytellect_api.regions import outlines_of
+    from cytellect_api.regions import outlines
+
+    store = SimpleNamespace(files=SimpleNamespace(taking=lambda memory: nullcontext()))
 
     labels = np.zeros((40, 9000), np.uint32)
     y, x = np.indices(labels.shape)
     labels[(y - 20) ** 2 + (x - 700) ** 2 < 15 ** 2] = 4
     np.save(tmp_path / "labels.npy", labels)
-    exact, shown = contours(labels)[0], outlines_of(tmp_path / "labels.npy")[0]
+    exact, shown = contours(labels)[0], outlines(store, tmp_path / "labels.npy")[0]
     assert shown["id"] == 4 and len(shown["points"]) < len(exact["points"]) / 3
     corners = {tuple(point) for point in exact["points"]}
     assert all(tuple(point) in corners for point in shown["points"])
     np.save(tmp_path / "labels.npy", labels[:, :4096])
-    assert outlines_of(tmp_path / "labels.npy")[0] == exact
+    assert outlines(store, tmp_path / "labels.npy")[0] == exact
 def test_a_small_picture_has_the_brightness_of_the_whole_image(tmp_path):
     client, *_ = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "small"}).json()["id"]

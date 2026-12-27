@@ -72,6 +72,8 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
                      else f"時刻 {times['count']} のうち、{times['used'] + 1} 番目")
     if reading.get("lines_over_time"):
         lines.append("1 本の線を繰り返し走査した記録：縦が時刻")
+    if reading.get("upright"):
+        lines.append("立てて撮った断面：縦が Z")
     colours = reading.get("colours") or []
     if reading.get("axis") == "not_recorded" and not heights and len(colours) > 1:
         lines.append(f"並びの記録がない {len(colours)} 枚を、{len(colours)} つの色として")
@@ -87,12 +89,18 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
     if behind:
         told = [name for name in behind if name and name.casefold() not in ("gray", "grey", "white")]
         lines.append(f"透過光：{'、'.join(told)}" if told else "透過光の画像を含む")
+    if not reading.get("bright_ground") and any(one.get("matched") == "shade" for one in colours):
+        lines.append("染色の名前ではなく、表示の色（緑など）で、ほかの画像と色をそろえた")
     if _by_position(reading):
         lines.append("色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた")
     elif _without_a_name(reading):
         lines.append("色の名前の記録がない画像：名前の記録がないほかの 1 色の画像と、同じ色として扱う")
     elif any(one.get("matched") == "number" for one in colours):
         lines.append("染色の名前の記録がないため、ほかの画像と、色の番号でそろえた")
+    if reading.get("how") == "undecided":
+        lines.append("名前でも画素でも、同じ場所の別の色か、別の場所の画像かが決まらないため、別々の画像にした")
+    elif reading.get("how"):
+        lines.append(f"名前だけでは決まらないため、画素を比べて、{'同じ場所の別の色' if reading['how'] == 'one_place' else '別の場所の画像'}と判断した")
     if reading.get("cut_off"):
         lines.append("途中で切れているファイル：読めた面だけを使った")
     for lost in reading.get("not_read") or []:
@@ -123,7 +131,8 @@ def methods_lines(readings: Sequence[Mapping[str, Any] | None]) -> list[str]:
             planes = heights and ("all" if heights["mode"] == "projection" and (heights["first"], heights["last"]) == (0, heights["count"] - 1)
                                   else (heights["mode"], *(() if heights["mode"] == "middle" else (heights["first"], heights["last"]))))
             ways.setdefault((reading["format"], reading["reader"], reading.get("reader_version"), planes, times and times["used"], reading.get("exported"),
-                             reading.get("lines_over_time"), _by_position(reading), _without_a_name(reading)), []).append(reading)
+                             reading.get("lines_over_time"), reading.get("upright"), _by_position(reading), _without_a_name(reading),
+                             reading.get("how") == "one_place"), []).append(reading)
     return [f"{len(alike)} of {len(readings)} images: {methods_sentence(*alike)}" for alike in ways.values()]
 
 
@@ -155,10 +164,14 @@ def methods_sentence(first: Mapping[str, Any], *others: Mapping[str, Any]) -> st
         said.append(exported[first["exported"]] + ("; these are values as they were saved for display" if first["format"] in FOR_A_SCREEN else ""))
     if first.get("lines_over_time"):
         said.append("the rows are successive scans of one line")
+    if first.get("upright"):
+        said.append("the image is a section along Z, whose rows are heights")
     if _by_position(first):
         said.append("its channels are matched to those of the other images by their order, because the file names none")
     if _without_a_name(first):
         said.append("the file does not name its one channel, which is taken as the same in all images of one channel without a name")
+    if first.get("how") == "one_place":
+        said.append("its files are taken as channels of one place because their patterns agree where they lie on each other (same-place/1.0.0)")
     lacking = [one for one in alike if one.get("not_read") or one.get("cut_off")]
     if lacking and others:
         said.append(f"in {len(lacking)} of them planes that could not be read were left out")
@@ -190,6 +203,12 @@ def _some(names: Sequence[str], most: int = 3) -> str:
     return shown if len(names) <= most else f"{shown} ほか {len(names) - most}"
 
 
+# The analysis takes any number of colours and pixels now. An import that an earlier version read can still name a picture for these.
+OF_AN_EARLIER_VERSION = frozenset({"too_many_colours", "too_large"})
+# Reasons that may have gone when the researcher starts an import again.
+MAY_HAVE_GONE = frozenset({"held", "disk_full", "failed", "reader_missing", *OF_AN_EARLIER_VERSION})
+
+
 def aside_reason(why: str, of: str | None = None, count: int = 1) -> str:
     """Why a picture was set aside. ``of``: the name of what is used instead, or of what it belongs to."""
     whose = f"「{of}」" if of else "ほかの画像"
@@ -215,14 +234,26 @@ COPY_AGAIN = "顕微鏡のパソコンから、もう一度コピーして選ぶ
 EXPORT = "顕微鏡のソフトか Fiji で、TIFF か OME-TIFF に書き出して選ぶ。"
 
 
-def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str] = (), form: str | None = None,
-                     size: int | None = None, kept: bool = False, chosen: bool = False) -> tuple[str, str | None]:
+def _bytes(count: int) -> str:
+    """So many bytes, as a system tells the room on a disk."""
+    for unit, size in (("GB", 1024**3), ("MB", 1024**2)):
+        if count >= size:
+            return f"{count / size:,.{0 if count >= 10 * size else 1}f} {unit}"
+    return "1 MB 未満" if count else "0 MB"
+
+
+def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str] = (), form: str | None = None, size: int | None = None,
+                     kept: bool = False, chosen: bool = False, count: int | None = None, pixels: Sequence[int] = (), needed: int | None = None,
+                     free: int | None = None) -> tuple[str, str | None]:
     """Why files gave no picture, and what to do next. ``needs``: what belongs to them and was not chosen. ``kept``: an image of
-    them is there all the same; ``chosen``: because only the way to read that was chosen for it failed."""
+    them is there all the same; ``chosen``: because only the way to read that was chosen for it failed. ``count``: of colours;
+    ``pixels``: of the largest one, X and Y; ``needed`` and ``free``: bytes on the disk."""
     if kept and chosen and why in ("failed", "damaged", "cut_off"):
         return "選んだ読み方では読めず、ほかの読み方で読んだ画像", "読み方を選び直す。"
+    if kept and not chosen and why == "held":
+        return "一部の面を、今は読み出せなかった画像。読めた面だけで作った", "もう一度読む。"
     if kept:
-        reason, next_ = no_picture_words(why, names=names, needs=needs, form=form, size=size)
+        reason, next_ = no_picture_words(why, names=names, needs=needs, form=form, size=size, count=count, pixels=pixels, needed=needed, free=free)
         return f"{reason}。{'ほかの読み方で' if chosen else '前に'}読んだ画像は、そのまま使える", next_
     which = _some(names)
     if why == "not_an_image":
@@ -240,12 +271,19 @@ def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str
         return "途中で切れているファイル" + (f"（{size:,} バイトしかない）" if size is not None and size < 1000 else ""), COPY_AGAIN
     if why == "damaged":
         return "画像を取り出せないファイル（壊れているか、画像が入っていない）", f"{COPY_AGAIN}同じ時は、{EXPORT}"
+    if why == "held":
+        return "今は開けなかったファイル（ほかのアプリが使っているか、ディスクが答えない）", "少し待って、もう一度読む。"
     if why == "failed":
-        return "取り込みの途中で止まったファイル", "もう一度読む。"
+        return "取り込みの途中で止まったファイル", f"もう一度読む。同じ時は、{EXPORT}"
     if why == "memory":
-        return "画像が大きく、このパソコンのメモリーでは開き切れなかったファイル", "ほかのアプリを閉じて、もう一度読む。"
+        return "画像が大きく、このパソコンのメモリーでは開き切れなかったファイル", "ほかのアプリを閉じて、もう一度読む。同じ時は、使う範囲を切り出して選ぶ。"
     if why == "time":
-        return "時間内に読み終わらなかったファイル", "もう一度読む。"
+        return "時間内に読み終わらなかったファイル", f"もう一度読む。同じ時は、{EXPORT}"
+    if why == "too_many_colours":
+        return f"{count} 色の画像。前の版の Cytellect は 4 色まで", "もう一度読む。"
+    if why == "too_large":
+        width, height = pixels
+        return f"{'最大 ' if len(names) > 1 else ''}{width:,} × {height:,} 画素の画像。前の版の Cytellect は 1 辺 4,096 画素まで", "もう一度読む。"
     if why == "password":
         return "パスワードの付いた ZIP", "パスワードを外して選ぶ。"
     if why == "archive":
@@ -255,7 +293,8 @@ def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str
     if why == "not_received":
         return "送り終わっていないファイル", "同じファイルを選ぶと、続きから送る。"
     if why == "disk_full":
-        return "ディスクの空きが足りず、読めなかったファイル", "空きを作って、もう一度読む。"
+        room = f"（必要 {_bytes(needed)}、空き {_bytes(free or 0)}）" if needed else ""
+        return f"ディスクの空きが足りず、読めなかった画像{room}", "空きを作って、もう一度読む。"
     raise ValueError(why)
 
 

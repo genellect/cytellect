@@ -23,6 +23,7 @@ from sqlalchemy import select, update
 
 from .db import jobs, result_discussions, workspaces
 from .proposals import ProposalServiceError, effective_settings, post_to_service, service_url, while_busy
+from .request_body import Checked
 
 
 class ShownSummary(BaseModel):
@@ -139,7 +140,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
         return DiscussionHistory(current=current)
 
     @api.post("/v1/jobs/{jid}/discussion", response_model=DiscussionView)
-    def draft_discussion(jid: str, body: DiscussionRequest, who: Owner):
+    def draft_discussion(jid: str, body: Checked[DiscussionRequest], who: Owner):
         jid, job = result_job(jid, who)
         wid = job["workspace_id"]
         if body.transmission_confirmed is not True:

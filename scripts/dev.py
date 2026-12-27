@@ -108,6 +108,7 @@ CHECKS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("pnpm", "--filter", "@cytellect/app-worker", "test"),
         ("node", "--test", "apps/web/scripts/finalize-local-export.test.mjs"),
         ("node", "--test", "apps/web/scripts/build-cloud.test.mjs"),
+        ("node", "--test", "apps/web/scripts/flow-*.test.mjs"),
         ("uv", "run", "pytest", "tests/test_browser_intake.py"),
         ("pnpm", "build"),
         ("pnpm", "--filter", "@cytellect/web", "build:local"),

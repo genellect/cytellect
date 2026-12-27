@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import psutil
+from cytellect_api.capacity import DATABASE_BYTES, disk_is_full
 from cytellect_api.db import attempts, jobs
 from cytellect_api.outcomes import attempt_outcome
 from cytellect_api.storage import read_json, write_json
@@ -293,6 +295,14 @@ def _last_step(attempt):
         return None  # none yet, or the job is at its end
 
 
+class _DiskFull(Exception):
+    """The disk has only the database's part left (`capacity.DATABASE_BYTES`): the job ends as `disk_full`."""
+
+
+# How a job ends that could not say why. On a full disk that is why: its status file cannot be written then either.
+UNEXPLAINED = {"worker_process_start_failed", "worker_supervision_failed", "worker_process_failed"}
+
+
 def execute(store, settings, job, session=None):
     # Every attempt owns a distinct directory; a stale attempt cannot delete a successor.
     attempt = store.files.work("runs", job["lease"])
@@ -310,6 +320,8 @@ def execute(store, settings, job, session=None):
             conn.execute(attempts.insert().values(
                 id=job["lease"], workspace_id=job["workspace_id"], job_id=job["id"], created=time.time()
             ))
+        if disk_is_full(store, DATABASE_BYTES):
+            raise _DiskFull
         attempt.mkdir(parents=True, exist_ok=False)
         configuration = asdict(settings)
         configuration["data_dir"] = str(settings.data_dir)
@@ -342,6 +354,10 @@ def execute(store, settings, job, session=None):
         while running():
             now = time.monotonic()
             if now - heartbeat >= 1:
+                # First: the heartbeat is a write, which a full disk refuses.
+                if disk_is_full(store, DATABASE_BYTES):
+                    error = "disk_full"
+                    break
                 if not store.heartbeat(job):
                     error = "job_cancelled_or_lease_lost"
                     break
@@ -380,8 +396,10 @@ def execute(store, settings, job, session=None):
             if not error and (ended or not output.is_dir()):
                 error = "worker_process_failed"
             if not error:
-                relative = store.relative_path(output)
+                relative = store.files.publish_run(job, output)
                 outcome = attempt_outcome(job, output)
+    except _DiskFull:
+        error = "disk_full"
     except Exception:
         # DB/OS messages may contain private paths or submitted metadata.
         error = "worker_process_start_failed" if process is None else "worker_supervision_failed"
@@ -401,6 +419,11 @@ def execute(store, settings, job, session=None):
             stopped = False
             error = "worker_process_stop_failed"
         refused, saved = False, False
+        if error in UNEXPLAINED and disk_is_full(store, DATABASE_BYTES):
+            error = "disk_full"
+        if stopped and error == "disk_full":
+            # What the job had written is what the disk lacks now, also for the record of its end. Nothing refers to it.
+            shutil.rmtree(attempt / "output", ignore_errors=True)
         try:
             if stopped:
                 committed = store.finish(job, relative if error is None else None,

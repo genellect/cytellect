@@ -17,13 +17,10 @@ import numpy as np
 
 from .colour_identity import Colour, KnownColours, stain_of
 from .import_seen import JOINED, MADE_OF, in_words
-from .open_images import RED_GREEN_BLUE, Channel, Picture, storable
+from .import_sets import of_the_moment
+from .open_images import RED_GREEN_BLUE, TRANSMITTED, Channel, Picture, storable
 from .reading_contracts import HeightsChoice, ReadingChoice
 
-# Light through the sample, as microscopes and researchers name it. A stain in the same name counts more: "TD" is the detector
-# behind the sample, "pH3" a stain.
-TRANSMITTED = re.compile(r"(?<![a-z0-9])(?:td\d?|tl\d?|bf|dic|dpc|esid|nomarski|hoffman)(?![a-z])|t[ -]?pmt|bright[ -]?field|tr?ansmi(?:tted|ssion)"
-                         r"|^trans\.?$|phase[ -]?contrast|^phase$", re.I)
 LOOKED_AT, COUNTED_AT = 4_000_000, 1_000_000  # pixels
 REPEATED = frozenset("APVILH")  # axes that take the same place again: angles, phases, views, illuminations, exposures
 SHADES = {(1, 0, 0): "Red", (0, 1, 0): "Green", (0, 0, 1): "Blue", (1, 1, 0): "Yellow", (1, 0, 1): "Magenta", (0, 1, 1): "Cyan"}
@@ -37,6 +34,7 @@ class Planes:
     values: np.ndarray | None
     outline: np.ndarray | None
     missing: list[int]
+    passing: bool = False  # one of these failed for a reason of the moment: another time it may be read
 
 
 def type_of_sum(kind: np.dtype, count: int) -> np.dtype:
@@ -54,14 +52,15 @@ def put_together(read: Callable[[int], np.ndarray], heights: Sequence[int]) -> P
     the sum later, which gives the same as from each plane. A stack never has to fit into memory."""
     largest: Any = None
     total: Any = None
-    missing, kind = [], np.dtype(np.uint8)
+    missing, passing, kind = [], False, np.dtype(np.uint8)
     for z in heights:
         try:
             plane = storable(read(z))
         except MemoryError:
             raise
-        except Exception:  # a plane that the file lacks, or that is damaged
+        except Exception as problem:  # a plane that the file lacks, or that is damaged, or cannot be had now
             missing.append(z)
+            passing = passing or of_the_moment(problem)
             continue
         if len(heights) == 1:
             return Planes(plane, plane, [])
@@ -74,7 +73,7 @@ def put_together(read: Callable[[int], np.ndarray], heights: Sequence[int]) -> P
             largest, total = largest.astype(kind), total.astype(np.float64)
         np.fmax(largest, plane, out=largest)  # a pixel that is no number does not hide the others
         total += plane
-    return Planes(None if total is None else total.astype(type_of_sum(kind, len(heights))), largest, missing)
+    return Planes(None if total is None else total.astype(type_of_sum(kind, len(heights))), largest, missing, passing)
 
 
 # Of a picture that was packed as a JPEG, single pixels go astray where it is bright. Their mean over 7 x 7 pixels stays below
@@ -308,10 +307,12 @@ class Left:
     why: str
     positions: list[Position]  # each a field of its own, for whoever wants them
     of: str | None = None
+    by: int | None = None  # the picture that is used for them, by its number: when that one cannot be used, they are
 
 
 def said_of(channel: Channel) -> Colour:
-    """What the file says about a colour, light through the sample also by its name. ZEN writes "Dye1" where no dye was set."""
+    """What the file says about a colour, light through the sample also by its name. A stain in the same name counts more: "TD" is the
+    detector behind the sample, "pH3" a stain. ZEN writes "Dye1" where no dye was set."""
     text, dye = channel.name or "", None if re.fullmatch(r"dye ?\d*", channel.dye or "", re.I) else channel.dye
     transmitted = channel.transmitted or stain_of(dye) is None and stain_of(text) is None and bool(TRANSMITTED.search(text))
     return Colour(channel.name or None, dye, channel.excitation_nm, channel.emission_nm, transmitted)
@@ -343,9 +344,9 @@ def positions(pictures: Sequence[Picture]) -> tuple[list[Position], list[Left]]:
     left: list[Left] = []
     rest = dict(enumerate(pictures))
 
-    def aside(why: str, members: Iterable[int], of: str | None = None) -> None:
+    def aside(why: str, members: Iterable[int], of: str | None = None, by: int | None = None) -> None:
         if chosen := [Position([rest.pop(number)], number) for number in list(members) if number in rest]:
-            left.append(Left(why, chosen, of or None))
+            left.append(Left(why, chosen, of or None, by))
 
     main = [number for number, one in rest.items() if not one.beside]
     if not main:  # a file with nothing but such pictures: its largest one
@@ -367,15 +368,19 @@ def positions(pictures: Sequence[Picture]) -> tuple[list[Position], list[Left]]:
         if root and any(other.name == root for other in rest.values()):
             computed.setdefault(root, []).append(number)
     for root, members in computed.items():
-        aside("computed", members, root)
+        aside("computed", members, root, next(number for number, one in rest.items() if one.name == root))
 
     # The same place once more, at another angle or phase: the first is used.
     again: dict[Any, list[int]] = {}
+    first_of: dict[Any, int] = {}
     for number, one in rest.items():
+        same = (one.series, *((axis, place) for axis, place in one.turn.items() if axis not in REPEATED))
         if any(place for axis, place in one.turn.items() if axis in REPEATED):
-            again.setdefault((one.series, *((axis, place) for axis, place in one.turn.items() if axis not in REPEATED)), []).append(number)
-    for members in again.values():
-        aside("repeats", members, _plain(rest[members[0]]))
+            again.setdefault(same, []).append(number)
+        else:
+            first_of.setdefault(same, number)
+    for same, members in again.items():
+        aside("repeats", members, _plain(rest[members[0]]), first_of.get(same))
 
     # A picture that was joined from tiles (LAS X, ZEN) has their name before the word for that; so does a projection or a view of
     # the screen. It is the whole name that counts: "TileScan 1" is no tile of "TileScan 10_Merged".
@@ -393,14 +398,15 @@ def positions(pictures: Sequence[Picture]) -> tuple[list[Position], list[Left]]:
         if number in rest:
             aside("tiles", [other for other in named_after(number, JOINED) if (tile := rest[other]).sizes["C"] == joined.sizes["C"]
                             and tile.sizes["Z"] == joined.sizes["Z"] and tile.sizes["T"] == joined.sizes["T"] and _alike(tile, joined, 0.01)
-                            and tile.sizes["X"] * tile.sizes["Y"] < joined.sizes["X"] * joined.sizes["Y"]], joined.name)
+                            and tile.sizes["X"] * tile.sizes["Y"] < joined.sizes["X"] * joined.sizes["Y"]], joined.name, number)
     for number, one in list(rest.items()):
-        whole = [rest[other] for other in named_after(number, MADE_OF)]
-        if stack := next((other for other in whole if other.sizes["Z"] > 1 == one.sizes["Z"] and other.sizes["C"] >= one.sizes["C"] and _alike(one, other)
-                          and all(other.sizes[axis] == one.sizes[axis] for axis in "YX")), None):
-            aside("projection", [number], stack.name)
+        whole = named_after(number, MADE_OF)
+        stack = next((at for at in whole if (other := rest[at]).sizes["Z"] > 1 == one.sizes["Z"] and other.sizes["C"] >= one.sizes["C"] and _alike(one, other)
+                      and all(other.sizes[axis] == one.sizes[axis] for axis in "YX")), None)
+        if stack is not None:
+            aside("projection", [number], rest[stack].name, stack)
         elif one.colours and "snapshot" in called[number] and len(rest) > 1:
-            aside("snapshot", [number], whole[0].name if whole else None)
+            aside("snapshot", [number], rest[whole[0]].name if whole else None, whole[0] if whole else None)
 
     found: list[Position] = []
     single: dict[Any, list[Position]] = {}  # of one colour each, by the place that they show

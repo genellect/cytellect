@@ -1452,6 +1452,7 @@
     "/v1/jobs/{jid}/result": {
       "get": {
         "summary": "Job Result",
+        "description": "The saved result. `observations=false`: without the rows of single regions (`observations` of the answer says\nhow many there are; `/observations` returns them).",
         "operationId": "job_result_v1_jobs__jid__result_get",
         "parameters": [
           {
@@ -1462,6 +1463,16 @@
               "type": "string",
               "title": "Jid"
             }
+          },
+          {
+            "name": "observations",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Observations"
+            }
           }
         ],
         "responses": {
@@ -1470,6 +1481,117 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{jid}/observations": {
+      "get": {
+        "summary": "Job Observations",
+        "description": "The rows a saved figure is drawn from, all or those of one run (`RUN_KEYS`).",
+        "operationId": "job_observations_v1_jobs__jid__observations_get",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 1000,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Condition"
+            }
+          },
+          {
+            "name": "sample",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sample"
+            }
+          },
+          {
+            "name": "experimental_unit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Experimental Unit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationRows"
+                }
               }
             }
           },
@@ -3701,6 +3823,44 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/runs/current": {
+      "get": {
+        "summary": "Current Run",
+        "description": "The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of\nthe list), with the results of its finished steps; null when there is none.",
+        "operationId": "current_run_v1_workspaces__wid__runs_current_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/runs": {
       "get": {
         "summary": "List Runs",
@@ -3786,6 +3946,7 @@
     "/v1/workspaces/{wid}/runs/{run_id}": {
       "get": {
         "summary": "Get Run",
+        "description": "`since`: the `sequence` the caller has read the run to; only the steps that changed after it are returned.\n`results`: with what each finished step measured, without its regions.",
         "operationId": "get_run_v1_workspaces__wid__runs__run_id__get",
         "parameters": [
           {
@@ -3804,6 +3965,32 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "results",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Results"
             }
           }
         ],
@@ -3998,6 +4185,50 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/adopted-results": {
+      "get": {
+        "summary": "Adopted Results",
+        "description": "The results the workspace's fields use (every region of every field), without their regions.",
+        "operationId": "adopted_results_v1_workspaces__wid__adopted_results_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FieldResult"
+                  },
+                  "title": "Response Adopted Results V1 Workspaces  Wid  Adopted Results Get"
+                }
               }
             }
           },
@@ -4518,7 +4749,7 @@
       },
       "post": {
         "summary": "Add Import Files",
-        "description": "Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes\nand time of change) keeps its number; one without a time of change is always another file. Answers the asked files in\ntheir order; start the reading again when they have been sent.",
+        "description": "Add files to an import, such as a folder that one of them needs. A file that is there already (the same path, bytes\nand time of change) keeps its number; one without a time of change is always another file. One that gave no picture is\ntaken once more: it has its number, and 0 bytes of it have arrived. Answers the asked files in their order; start the reading\nagain when they have been sent.",
         "operationId": "add_import_files_v1_workspaces__wid__imports__iid__files_post",
         "parameters": [
           {
@@ -4579,6 +4810,62 @@
       }
     },
     "/v1/workspaces/{wid}/imports/{iid}/files/{number}": {
+      "delete": {
+        "summary": "Take Out File",
+        "description": "Take a file out of an import: one that is too large, or that nobody can read. The others stay as they are, and keep their\nnumbers. A reading that has it open goes on with the others.",
+        "operationId": "take_out_file_v1_workspaces__wid__imports__iid__files__number__delete",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "summary": "Receive File",
         "description": "The bytes of a file from `offset` on, at most `piece_bytes` in one request. The answer says how much has arrived;\na piece that is sent twice changes nothing.",
@@ -4661,7 +4948,7 @@
     "/v1/workspaces/{wid}/imports/{iid}/start": {
       "post": {
         "summary": "Start Import",
-        "description": "Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting\nagain reads what is new and keeps what was read.",
+        "description": "Read what has arrived. A file that has not arrived whole is listed as such, and read after the next start. Starting\nagain reads what is new, tries again what failed, and keeps what was read.",
         "operationId": "start_import_v1_workspaces__wid__imports__iid__start_post",
         "parameters": [
           {
@@ -4710,7 +4997,7 @@
     "/v1/workspaces/{wid}/imports/{iid}/arrangement": {
       "put": {
         "summary": "Change Arrangement",
-        "description": "Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when\nthe new ones are there; results that were saved with them stay.",
+        "description": "Put files together or apart, or use a picture that was set aside. Fields that are no longer made leave the list when\nthe new ones are there, all in one step; results that were saved with them stay. A field that is wanted again is the same\none, with all that was said of it. 409 `import_arrangement_changed` when the import has another `version` by now.",
         "operationId": "change_arrangement_v1_workspaces__wid__imports__iid__arrangement_put",
         "parameters": [
           {
@@ -5127,7 +5414,6 @@
                   "type": "string"
                 },
                 "type": "array",
-                "maxItems": 100,
                 "minItems": 1
               },
               {
@@ -5163,7 +5449,6 @@
               "$ref": "#/components/schemas/Exclusion"
             },
             "type": "array",
-            "maxItems": 10000,
             "title": "Exclusions"
           },
           "plan_resolution": {
@@ -5191,7 +5476,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Field Ids"
           },
           "gfp": {
@@ -5294,7 +5578,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Backgrounds"
           },
           "confirmed_channel_ids": {
@@ -5401,6 +5684,18 @@
                 "type": "null"
               }
             ]
+          },
+          "threshold_reset": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "values_not_comparable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Reset"
           }
         },
         "additionalProperties": false,
@@ -5437,6 +5732,17 @@
               }
             ],
             "title": "Experiment Sha256"
+          },
+          "threshold_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Note"
           }
         },
         "additionalProperties": false,
@@ -5731,7 +6037,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -6922,7 +7227,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Field Ids"
           },
           "channel_ids": {
@@ -6975,7 +7279,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Global Field Ids"
           },
           "groups": {
@@ -6983,7 +7286,6 @@
               "$ref": "#/components/schemas/ChannelAssignmentGroup"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Groups"
           }
         },
@@ -7018,8 +7320,7 @@
                   "minLength": 1,
                   "pattern": "^[A-Za-z0-9_-]+$"
                 },
-                "type": "array",
-                "maxItems": 100
+                "type": "array"
               },
               {
                 "type": "null"
@@ -7240,7 +7541,6 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "type": "string"
             },
-            "maxItems": 100,
             "title": "Control Field Ids",
             "type": "array"
           },
@@ -7378,7 +7678,6 @@
               "$ref": "#/components/schemas/ChannelGateField"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Fields"
           }
@@ -7989,6 +8288,7 @@
             "enum": [
               "new",
               "name",
+              "shade",
               "wavelength",
               "number",
               "position"
@@ -8099,7 +8399,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -8685,7 +8984,6 @@
               "type": "object"
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Confirmed"
           }
         },
@@ -9164,7 +9462,6 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 30,
             "title": "Group Order",
             "type": "array"
           },
@@ -10231,7 +10528,6 @@
               "$ref": "#/components/schemas/ExperimentRun"
             },
             "type": "array",
-            "maxItems": 50,
             "title": "Runs"
           },
           "independence_confirmed": {
@@ -10271,7 +10567,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Fields"
           }
         },
@@ -10810,6 +11105,11 @@
             "title": "Lines Over Time",
             "default": false
           },
+          "upright": {
+            "type": "boolean",
+            "title": "Upright",
+            "default": false
+          },
           "cut_off": {
             "type": "boolean",
             "title": "Cut Off",
@@ -10848,6 +11148,22 @@
             },
             "type": "array",
             "title": "Other Size"
+          },
+          "how": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "one_place",
+                  "several_places",
+                  "undecided"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "How"
           }
         },
         "additionalProperties": false,
@@ -10861,6 +11177,146 @@
           "colours"
         ],
         "title": "FieldReading"
+      },
+      "FieldResult": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "title": "Field Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "recipe": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Recipe"
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurement"
+          },
+          "protocol_version": {
+            "type": "string",
+            "title": "Protocol Version"
+          },
+          "exclusions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Exclusions"
+          },
+          "backgrounds": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Backgrounds"
+          },
+          "confirmed_channel_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Confirmed Channel Ids"
+          },
+          "mask_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask Revision Id"
+          },
+          "regions": {
+            "type": "integer",
+            "title": "Regions",
+            "description": "The outlined regions, excluded ones included"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Channels",
+            "description": "The channels measured"
+          },
+          "saturated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Saturated",
+            "description": "The channels with a saturated pixel in a region that is not excluded"
+          },
+          "channel_provenance": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Channel Provenance",
+            "description": "What each channel, named by its ID, was measured from"
+          },
+          "stains": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Stains",
+            "description": "Each channel's stain as the analysis recorded it"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field_id",
+          "revision_id",
+          "recipe",
+          "measurement",
+          "protocol_version",
+          "exclusions",
+          "backgrounds",
+          "confirmed_channel_ids",
+          "mask_revision_id",
+          "regions",
+          "channels",
+          "saturated",
+          "channel_provenance",
+          "stains",
+          "failure"
+        ],
+        "title": "FieldResult",
+        "description": "The result a finished analysis holds for one field. `failure`: why it has none; its counts are then 0."
       },
       "FieldSummarySelection": {
         "additionalProperties": false,
@@ -11294,7 +11750,6 @@
               "pattern": "^#[0-9a-fA-F]{6}$",
               "type": "string"
             },
-            "maxProperties": 100,
             "propertyNames": {
               "maxLength": 80,
               "minLength": 1
@@ -11376,7 +11831,6 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "type": "string"
             },
-            "maxItems": 100,
             "minItems": 1,
             "title": "Control Field Ids",
             "type": "array"
@@ -11420,7 +11874,6 @@
               "$ref": "#/components/schemas/GfpGateField"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Fields"
           },
@@ -11731,6 +12184,12 @@
       },
       "ImportArrangement": {
         "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version",
+            "description": "`version` of the import as the window has it: another one may have changed it meanwhile"
+          },
           "plan": {
             "anyOf": [
               {
@@ -11740,7 +12199,7 @@
                 "type": "null"
               }
             ],
-            "description": "Instead of the plan that was sent"
+            "description": "Instead of the plan that was sent, for the files that are announced by now. It speaks of those that are no field yet, and of those of the fields in `change`: every other field stays as it is, whatever the plan says of its files. It may complete a field with new files"
           },
           "use": {
             "anyOf": [
@@ -11758,10 +12217,24 @@
             ],
             "title": "Use",
             "description": "The ids of all pictures that are used although they were set aside"
+          },
+          "change": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Change",
+            "description": "The fields whose files the plan puts together or takes apart"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "version"
+        ],
         "title": "ImportArrangement",
         "description": "Which files are one field, and what is used of the pictures that were set aside. What is not given stays."
       },
@@ -11982,6 +12455,11 @@
             ],
             "title": "State"
           },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Counts the changes of the plan and of the pictures that are used. Whoever changes them says which one it has seen"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -12041,6 +12519,7 @@
           "client_import_id",
           "created",
           "state",
+          "version",
           "job_id",
           "progress",
           "fields",
@@ -12372,6 +12851,17 @@
               }
             ],
             "title": "Calculated At"
+          },
+          "source_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Job Id"
           }
         },
         "type": "object",
@@ -14305,6 +14795,30 @@
         "title": "NumericalSelection",
         "type": "object"
       },
+      "ObservationRows": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "The rows that match, of which `rows` are a part"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "rows"
+        ],
+        "title": "ObservationRows",
+        "description": "Observations of a saved result, in its order."
+      },
       "ObservedChannelSpec": {
         "properties": {
           "channel_id": {
@@ -15558,6 +16072,10 @@
             },
             "type": "array",
             "title": "Overlays"
+          },
+          "sure": {
+            "type": "boolean",
+            "title": "Sure"
           }
         },
         "additionalProperties": false,
@@ -15721,7 +16239,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -16606,7 +17123,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Gfp Negative Control Fields"
           },
           "gfp_negative_control_confirmed": {
@@ -16731,7 +17247,6 @@
                   "pattern": "^[A-Za-z0-9_-]+$"
                 },
                 "type": "array",
-                "maxItems": 100,
                 "minItems": 1
               },
               {
@@ -16864,7 +17379,6 @@
               "$ref": "#/components/schemas/RegionExclusion"
             },
             "type": "array",
-            "maxItems": 10000,
             "title": "Exclusions"
           }
         },
@@ -17111,7 +17625,6 @@
               "$ref": "#/components/schemas/CohortSource"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Sources"
           },
@@ -17126,7 +17639,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "minProperties": 1,
             "title": "Metadata"
           },
@@ -17274,7 +17786,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 30,
             "title": "Group Order"
           },
           "y_min": {
@@ -19793,7 +20304,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "minProperties": 1,
             "title": "Fields"
           }
@@ -21089,7 +21599,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           },
@@ -21113,8 +21622,7 @@
                 "items": {
                   "$ref": "#/components/schemas/Exclusion"
                 },
-                "type": "array",
-                "maxItems": 10000
+                "type": "array"
               },
               {
                 "type": "null"
@@ -21147,7 +21655,6 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Accept Invalidated Fields"
           },
           "compartment_missing": {
@@ -22474,7 +22981,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Field Metadata"
           }
         },
@@ -22697,7 +23203,6 @@
               "$ref": "#/components/schemas/ExperimentRun"
             },
             "type": "array",
-            "maxItems": 50,
             "title": "Runs"
           },
           "independence_confirmed": {
@@ -22754,7 +23259,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Fields"
           }
         },
@@ -23308,9 +23812,12 @@
               "empty",
               "cut_off",
               "damaged",
+              "held",
               "failed",
               "memory",
               "time",
+              "too_many_colours",
+              "too_large",
               "password",
               "archive",
               "reader_missing",
@@ -23343,6 +23850,14 @@
             "type": "array",
             "title": "Files"
           },
+          "numbers": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Numbers",
+            "description": "The files of the import that they are, to take one out or to choose it again. A file in a ZIP has the number of that"
+          },
           "needs": {
             "items": {
               "type": "string"
@@ -23354,7 +23869,7 @@
           "kept": {
             "type": "boolean",
             "title": "Kept",
-            "description": "An image of them is there all the same: from an earlier reading, or read in another way than the one that was chosen",
+            "description": "An image of them is there all the same: from an earlier reading, read in another way than the one that was chosen, or without the planes that could not be read now (`held`)",
             "default": false
           }
         },
@@ -23363,7 +23878,8 @@
           "why",
           "reason",
           "next",
-          "files"
+          "files",
+          "numbers"
         ],
         "title": "WithoutPicture",
         "description": "Files that gave no picture, for one reason."
@@ -23389,7 +23905,6 @@
               "minLength": 1
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           }
@@ -23570,7 +24085,6 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "type": "array",
-            "maxItems": 100,
             "minItems": 1,
             "title": "Field Ids"
           },
@@ -23588,7 +24102,6 @@
               "minLength": 1
             },
             "type": "object",
-            "maxProperties": 100,
             "title": "Nuclear Channels"
           }
         },
@@ -23614,7 +24127,6 @@
               "$ref": "#/components/schemas/WorkspaceSelectionEntry"
             },
             "type": "array",
-            "maxItems": 100,
             "title": "Entries"
           }
         },

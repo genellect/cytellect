@@ -59,6 +59,8 @@ export interface IntakeDependencies {
 }
 
 const LIMIT = 256 * 1024 * 1024;
+/** How often the list is told of files judged meanwhile. */
+const TOLD_EVERY_MS = 250;
 const storageKey = (workspace: string | null) => `cytellect.intake.v1.${workspace ?? "new"}`;
 const hex = (digest: ArrayBuffer) => Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
 
@@ -71,8 +73,12 @@ export function createIntakeList(dependencies: IntakeDependencies) {
   let running = 0, reading = 0, lastRead: Promise<void> = Promise.resolve();
   /** Hashes of the files whose judgement has not ended: a copy read beside its original is found before that. */
   const hashes = new Map<string, string>(), hashOf = (item: IntakeItem) => item.sha256 ?? hashes.get(item.id) ?? null;
-  const publish = (items: IntakeItem[], selections = state.selections) => {
-    state = {items, selections};
+  // The judgements of an experiment's files end one after another: the list is told of them together, at most four times a
+  // second, or it would be drawn whole for each of a thousand files.
+  let told = 0, telling: ReturnType<typeof setTimeout> | undefined;
+  const tell = () => {
+    clearTimeout(telling);telling = undefined;told = Date.now();
+    const {items} = state;
     try {
       // The name, the cell it was chosen in, and the file's size and time (never its content or its place on the PC):
       // chosen again after a reload, the same file goes where it was going.
@@ -84,7 +90,11 @@ export function createIntakeList(dependencies: IntakeDependencies) {
     } catch {/* storage is a convenience only */}
     for (const listener of listeners) listener();
   };
-  const update = (id: string, patch: Partial<IntakeItem>) => publish(state.items.map(item => item.id === id ? {...item, ...patch} : item));
+  const publish = (items: IntakeItem[], selections = state.selections) => {state = {items, selections};tell();};
+  const update = (id: string, patch: Partial<IntakeItem>) => {
+    state = {...state, items: state.items.map(item => item.id === id ? {...item, ...patch} : item)};
+    if (Date.now() - told >= TOLD_EVERY_MS) tell(); else telling ??= setTimeout(tell, TOLD_EVERY_MS);
+  };
   /** `earlier` ends once the hash of the file before this one is known, `read` says that this one's is. */
   async function judge(item: IntakeItem, earlier: Promise<void>, read: () => void) {
     const file = item.file!;let ome = false, digest: string | undefined;
@@ -115,7 +125,7 @@ export function createIntakeList(dependencies: IntakeDependencies) {
       const item = queue.shift()!, earlier = lastRead;let read = () => {};
       lastRead = new Promise(resolve => {read = resolve;});
       running++;reading += item.size;
-      void judge(item, earlier, read).finally(() => {running--;reading -= item.size;pump();});
+      void judge(item, earlier, read).finally(() => {running--;reading -= item.size;pump();if (!running && telling) tell();});
     }
   }
   /** A copy whose original left the list (and is not a registered field) is a copy of nothing: it is judged again. */
@@ -267,8 +277,14 @@ export function additions(items: readonly IntakeItem[]): Addition[] {
     ...[...separate.values()].map(members => ({items: members, separate: true, repeated: false, target: members[0].target}))];
 }
 
-/** The images of the list as the fields they will make, addition by addition. The grouping is the one registration uses. */
+const LISTED = new WeakMap<readonly IntakeItem[], ListedField[]>();
+/** The images of the list as the fields they will make, addition by addition. The grouping is the one registration uses.
+ * Grouped once for a state of the list (a changed list is another array), however often it is drawn. */
 export function listedFields(items: readonly IntakeItem[]): ListedField[] {
+  let listed = LISTED.get(items);if (!listed) LISTED.set(items, listed = grouped(items));
+  return listed;
+}
+function grouped(items: readonly IntakeItem[]): ListedField[] {
   return additions(items).flatMap((addition, index) => {
     const flags = {repeated: addition.repeated, separate: addition.separate, target: addition.target};
     const containers = addition.items.filter(container).map(item => ({key: `${index}:${item.id}`, name: item.name.replace(/\.ome\.tiff?$|\.tiff?$/i, "").split("/").at(-1) || item.name,

@@ -56,12 +56,12 @@ def _remove_marks(attempt: Path) -> None:
 def forget_stopped_runs(store) -> None:
     """The same for the jobs that ended together with their worker, or whose end could not be saved. An import does it by itself
     (imports.py)."""
-    left = {path.parent.name for mark in MARKS for path in store.safe_path("runs").glob(f"*/{mark}")}
+    left = {path.parent.name for mark in MARKS for path in store.files.work("runs").glob(f"*/{mark}")}
     if not left:
         return
     with store.read() as conn:
         now = store.now(conn)
-        ended = {store.relative_path(store.safe_path("runs", name, "output")): (store.safe_path("runs", name), kind)
+        ended = {f"runs/{name}/output": (store.files.work("runs", name), kind)  # the place that a result is recorded with
                  for name, kind in conn.execute(select(attempts.c.id, jobs.c.kind).join(jobs, jobs.c.id == attempts.c.job_id).where(
                      attempts.c.id.in_(left), jobs.c.kind != "import",
                      (jobs.c.lease != attempts.c.id) | (jobs.c.lease_until <= now))).all()}

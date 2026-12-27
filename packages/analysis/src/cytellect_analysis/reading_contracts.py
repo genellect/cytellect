@@ -5,9 +5,10 @@ screens, the figures and the methods say about it comes from import_words.py. Pl
 """
 from __future__ import annotations
 
-from typing import Annotated, Literal
+import re
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, FiniteFloat, model_validator
+from pydantic import BeforeValidator, Field, FiniteFloat, model_validator
 
 from .regions import Id, Label, RegionModel
 
@@ -15,8 +16,20 @@ VERSION: Literal["field-reading/1.0.0"] = "field-reading/1.0.0"
 Count = Annotated[int, Field(ge=1)]
 Number = Annotated[int, Field(ge=0)]
 Text = Annotated[str, Field(min_length=1, max_length=300)]
+UNKEPT = re.compile("[\x00\ud800-\udfff]")  # signs that no database keeps: a file may hold them, and its name may, too
+
+
+def plain(said: Any) -> Any:
+    """What a document says, in signs that every database keeps."""
+    if isinstance(said, str):
+        return UNKEPT.sub("\ufffd", said)
+    if isinstance(said, dict):
+        return {plain(name): plain(value) for name, value in said.items()}
+    return [*map(plain, said)] if isinstance(said, (list, tuple)) else said
+
+
 # A file as the researcher chose it, with the folders above it. One inside of a ZIP is "images.zip/day 1/a.tif".
-ChosenPath = Annotated[str, Field(min_length=1, max_length=4096)]
+ChosenPath = Annotated[str, BeforeValidator(plain), Field(min_length=1, max_length=4096)]
 
 
 def _absent(value) -> bool:
@@ -68,9 +81,10 @@ class ColourRead(RegionModel):
     # Light through the sample (bright field, DIC): a picture to look at, not a stain to measure.
     transmitted: bool = Field(default=False, exclude_if=_empty)
     # How it was recognised as the colour of this id in the fields that were there before. ``new``: the first of its kind.
+    # ``shade``: one of the two files, or both, say of it only the colour in which it is shown ("Green").
     # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
     # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
-    matched: Literal["new", "name", "wavelength", "number", "position"] = "new"
+    matched: Literal["new", "name", "shade", "wavelength", "number", "position"] = "new"
 
 
 class PlanesNotRead(RegionModel):
@@ -109,6 +123,8 @@ class FieldReading(RegionModel):
     inverted: bool = Field(default=False, exclude_if=_empty)
     # The rows are not places but moments: one line, scanned again and again.
     lines_over_time: bool = Field(default=False, exclude_if=_empty)
+    # The rows are heights: a section that stands upright (XZ). Its pixels have the size along X and that of the step along Z.
+    upright: bool = Field(default=False, exclude_if=_empty)
     cut_off: bool = Field(default=False, exclude_if=_empty)  # the file ends before all of its planes do
     not_read: list[PlanesNotRead] = Field(default_factory=list, exclude_if=_empty)
     # Files that were not chosen, by the names that this one gives them, and that hold planes of the field or the rest of its
@@ -119,6 +135,9 @@ class FieldReading(RegionModel):
     # Files that the plan put into one field with this one and that have another size in pixels, or another number of planes: fields
     # of their own.
     other_size: list[Text] = Field(default_factory=list, exclude_if=_empty)
+    # The names of the files could be read in two ways, and their pixels were asked (same_place.py): they are the colours of this one
+    # place, or pictures of several places, of which this is one. Undecided: the pixels do not tell, and the files stay apart.
+    how: Literal["one_place", "several_places", "undecided"] | None = Field(default=None, exclude_if=_absent)
 
 
 class HeightsChoice(RegionModel):
@@ -161,6 +180,9 @@ class PlannedField(RegionModel):
     files: Annotated[list[PlannedFile], Field(min_length=1)]
     # Pictures that lay the colours of this field over each other. They are set aside.
     overlays: list[ChosenPath] = Field(default_factory=list)
+    # False where the names can be read in two ways, as the colours of one place or as several places (WT_c1 and WT_c2, GFP_1 and
+    # RFP_1, a word nobody knows beside a dye). The pixels decide.
+    sure: bool = Field(default_factory=lambda: True)  # a plan may leave it out: with a plain default the browser would have to write it
 
 
 class ImportPlan(RegionModel):

@@ -2,7 +2,9 @@
 in conftest.py that fails a test whose code uses a second one, or a stored file, inside a write transaction."""
 
 import ast
+import contextlib
 import contextvars
+import gc
 import os
 import re
 import subprocess
@@ -236,12 +238,49 @@ def test_only_the_store_opens_connections():
     assert found == []
 
 
+def left_by_return(conn):
+    for row in conn.execute(select(workspaces.c.id)):
+        return row
+
+
+def left_by_any(conn):
+    return any(row for row in conn.execute(select(workspaces.c.id)))
+
+
+def left_by_an_error(conn):
+    for row in conn.execute(select(workspaces.c.id)):
+        raise ValueError(row)
+
+
+@pytest.mark.parametrize("block", ["read", "transaction"])
+@pytest.mark.parametrize("leave", [left_by_return, left_by_any, left_by_an_error])
+def test_a_read_that_is_left_early_hides_nothing_from_who_comes_next(tmp_path, leave, block):
+    """SQLite shows a connection the old state for as long as one of its reads is not finished. Without the end that the
+    Store puts to it, Python's cleaning up decides when that is, so it is switched off here."""
+    store = Store(tmp_path / "data")
+    with store.transaction() as conn:
+        for wid in ("first", "second", "third"):
+            add(conn, wid)
+    gc.disable()
+    try:
+        with contextlib.suppress(ValueError), getattr(store, block)() as conn:
+            leave(conn)
+        # As the worker, or another request: on a connection of its own.
+        other = Store(store.root)
+        with other.transaction() as conn:
+            add(conn, "saved meanwhile")
+        assert store.one(workspaces, id="saved meanwhile")
+    finally:
+        gc.enable()
+
+
 ACTS = '''
 import os
 import shutil
 
 import pytest
 from cytellect_api.db import Store, workspaces
+from cytellect_api.files import Draft
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -271,7 +310,14 @@ FORBIDDEN = {
     "Store.files.get": lambda root, store: store.files.get("kept", "file"),
     "Store.files.has": lambda root, store: store.files.has("missing"),
     "Store.files.field_has": lambda root, store: store.files.field_has("w", "f", "missing"),
+    "Store.files.preview": lambda root, store: store.files.preview("w", "f", ("k.png",), lambda: (b"",), 0),
+    "Store.files.taking": lambda root, store: store.files.taking(None),
     "Store.files.work": lambda root, store: store.files.work("runs"),
+    "Store.files.draft": lambda root, store: store.files.draft("w", "fields", "f"),
+    "Store.files.publish_run": lambda root, store: store.files.publish_run({}, root / "kept"),
+    "Store.files.delete_workspace": lambda root, store: store.files.delete_workspace("w", ()),
+    "Draft.publish": lambda root, store: Draft(root / "kept").publish(),
+    "Draft.keep": lambda root, store: Draft(root / "kept").keep(),
     "a second connection": lambda root, store: store.engine.connect().close(),
 }
 
