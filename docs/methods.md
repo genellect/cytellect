@@ -2075,7 +2075,7 @@ group in one experiment, in points.
 **One population is not divided.** Simulated studies with one population (60 each; broad tails, days that differ by 30% or
 threefold, a treatment that makes all nuclei 1.5 or 2 times as bright) never gave a share; one that makes all nuclei three
 times as bright did in 15%, as two populations. Random halves of p21 and c-Fos never did, of Pax6 3 in 100. Of single pieces of
-p21, c-Fos and Pax6 with 12 to 100 nuclei at most 0.3% were divided. Five dark and nine 15-fold brighter
+p21, c-Fos and Pax6 with 12 to 100 nuclei at most 0.3% were divided on average, 1% of those with 15 nuclei on the worst plate (p21). Five dark and nine 15-fold brighter
 nuclei divide in 87% (never before 2026-12-27), three dark and nine bright in 4%.
 100,000 nuclei take 0.02 s, one place for five experiments with overlapping populations about 0.4 s, once: the slider does not repeat it.
 

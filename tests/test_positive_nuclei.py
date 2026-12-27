@@ -102,7 +102,7 @@ def test_one_population_is_not_divided_and_ends_where_its_dark_side_says():
             turn = max(own.middle, 1.4826 * np.median(own.middle - below))
             spread = 1.4826 * np.median(np.arcsinh(own.middle / turn) - np.arcsinh(below / turn))
             assert own.end == pytest.approx(turn * np.sinh(np.arcsinh(own.middle / turn) + 2.326 * spread))
-            divided = [populations(rng.choice(values, size, replace=False)).limit is not None for size in (15, 30, 100) for _ in range(40)]
+            divided = [populations(rng.choice(values, size, replace=False)).limit is not None for size in (15, 30, 100) for _ in range(400)]
             assert np.mean(divided) <= .01
 
 
