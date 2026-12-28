@@ -4,15 +4,17 @@ What the bundle neither holds nor names as absent ends the job (`bundle_incomple
 another one. That stays noted in `missing`, for a job goes on with its other images when one cannot be read.
 """
 
-import time
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterable, Iterator, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
+from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from cytellect_analysis.steps import step_done
 from cytellect_api.cloud.compression import restore
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, fields, jobs, replaced_fields
@@ -25,19 +27,40 @@ AT_ONCE = 8
 PIECE = 1024**2
 WAITS = (1.0, 2.0, 4.0)  # until a file is asked for again
 ANSWER_SECONDS = 60.0
+ANOTHER_TIME = (403, 408, 429)  # Refusals that say nothing of the file. The first is that of an address whose time is over.
 # The lists of rows that jobs ask for: what else was calculated from a result, and the figures of a workspace.
 LISTS = ({"revision_id", "kind", "state"}, {"workspace_id", "kind", "state"})
 
 
+class AddressRefused(StorageError):
+    """Asked for once more with the same address it would be refused again. The job gets another one with its next attempt."""
+
+
 def _pieces(url: str) -> Iterator[bytes]:
-    with urllib.request.urlopen(url, timeout=ANSWER_SECONDS) as answer:
-        while piece := answer.read(PIECE):
-            yield piece
+    """A file in pieces. StorageError where it does not come, or not to its end, whose text says nothing of the address: urllib's own
+    errors hold it. ValueError("bundle_file_damaged") where the storage has no such file, or takes the request for a wrong one."""
+    try:
+        with urllib.request.urlopen(url, timeout=ANSWER_SECONDS) as answer:
+            length, read = answer.headers.get("Content-Length"), 0
+            while piece := answer.read(PIECE):
+                read += len(piece)
+                step_done()
+                yield piece
+            if length is not None and read != int(length):  # read() says nothing of an answer that broke off.
+                raise StorageError("bundle_file")
+    except urllib.error.HTTPError as error:
+        if error.code < 500 and error.code not in ANOTHER_TIME:
+            raise ValueError("bundle_file_damaged") from None
+        raise (AddressRefused if error.code == 403 else StorageError)("bundle_file") from None
+    except (OSError, HTTPException):
+        raise StorageError("bundle_file") from None
 
 
-def fetch(file: Mapping[str, Any], target: Path) -> None:
+def fetch(file: Mapping[str, Any], target: Path, stopped: threading.Event | None = None) -> None:
     """Write a file of the bundle, unpacked and compared with what is recorded of it. One that is there already, from the job before, is
-    compared as well."""
+    compared as well. StorageError once it was asked for in vain, or `stopped` is set meanwhile. An error of writing it, as on a full
+    disk, is none of the storage and stays as it is."""
+    stopped = stopped or threading.Event()
     record = {"codec": "none", **{name: file[name] for name in ("codec", "bytes", "sha256") if name in file}}
     partial = target.with_name(f"{target.name}.partial")
     if target.is_file():
@@ -45,21 +68,20 @@ def fetch(file: Mapping[str, Any], target: Path) -> None:
             restore([target.read_bytes()] if record["bytes"] < PIECE else _pieces(target.as_uri()), {**record, "codec": "none"}, partial)
             partial.replace(target)
             return
-        except StoredFileDamaged:
+        except (StoredFileDamaged, StorageError):
             target.unlink()
     target.parent.mkdir(parents=True, exist_ok=True)
     for wait in (*WAITS, None):
+        step_done()  # The storage may take a minute to not answer: the job does not hang meanwhile.
         try:
             restore(_pieces(file["url"]), record, partial)
             partial.replace(target)
             return
         except StoredFileDamaged:
             raise ValueError("bundle_file_damaged") from None
-        except OSError as error:  # urllib's own errors are of this kind, and their text holds the address.
-            refused = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
-            if wait is None or refused:
-                raise StorageError("bundle_file") from None
-            time.sleep(wait)
+        except StorageError as error:
+            if wait is None or isinstance(error, AddressRefused) or stopped.wait(wait):
+                raise
 
 
 def place_of(root: Path, *parts: str) -> Path:
@@ -81,9 +103,16 @@ class BundleFiles:
         self._absent = {*bundle["absent_files"]}
 
     def fetch_all(self) -> None:
+        """The first file that does not come ends it: the others are not asked for any more."""
+        stopped = threading.Event()
         with ThreadPoolExecutor(AT_ONCE) as threads:
-            for done in [threads.submit(fetch, file, place_of(self._store.root, path)) for path, file in self._files.items()]:
-                done.result()
+            try:
+                for done in as_completed([threads.submit(fetch, file, place_of(self._store.root, path), stopped) for path, file in self._files.items()]):
+                    done.result()
+            except BaseException:
+                stopped.set()
+                threads.shutdown(wait=False, cancel_futures=True)
+                raise
 
     def _known(self, *parts: str) -> bool:
         """Whether there is such a file. One of which the bundle says nothing ends the job."""

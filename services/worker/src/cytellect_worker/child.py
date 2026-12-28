@@ -51,10 +51,12 @@ def _run_job(store, settings, job, descriptor, bundle=None):
     """One job's handler and its status file; unknown exception text is never persisted. With a `bundle` the job reads that alone."""
     output = descriptor.parent / "output"
     try:
+        from cytellect_analysis.steps import signs_go_to
         if bundle is not None:
             from .cloud.bundle_store import BundleStore
             store = BundleStore(settings, bundle)
-            store.files.fetch_all()
+            with signs_go_to(descriptor.parent / SIGN):
+                store.files.fetch_all()
         from .figure_render import run_figure_render, run_publication_package
         handlers = {
             "figure-render": lambda: run_figure_render(store, job, output),
@@ -66,7 +68,6 @@ def _run_job(store, settings, job, descriptor, bundle=None):
         }
         if job["kind"] not in handlers:
             raise ValueError("job_kind_not_allowlisted")
-        from cytellect_analysis.steps import signs_go_to
         from cytellect_analysis.temporary_storage import scratch_ownership_scope
         with scratch_ownership_scope(store.files.work("runs")), signs_go_to(descriptor.parent / SIGN):
             handlers[job["kind"]]()

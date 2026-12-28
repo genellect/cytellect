@@ -28,6 +28,13 @@ WORKSPACE_ROWS = (attempts, tables, fields, replaced_fields, imports, revisions,
                   workspace_analysis_runs, workspace_field_links)
 
 
+def rows_after_purge(conn) -> set[str]:
+    """Purged workspaces that have rows again: a request that had passed its checks before the purge can leave one after it."""
+    purged = select(workspaces.c.id).where(workspaces.c.title == "")
+    return {wid for table in WORKSPACE_ROWS for wid in conn.execute(
+        select(table.c.workspace_id).where(table.c.workspace_id.in_(purged)).distinct()).scalars()}
+
+
 def purge_workspace(store, wid) -> bool:
     """Remove a deleted or expired workspace: its folders, then its rows. Returns whether it had any folder.
 

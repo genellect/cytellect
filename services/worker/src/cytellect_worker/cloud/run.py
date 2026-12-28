@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import psutil
+from cytellect_analysis.temporary_storage import JOURNAL, reap_owned_temporaries, scratch_ownership_scope
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, jobs, meta, uid, workspaces
 from cytellect_api.outcomes import attempt_outcome
@@ -48,12 +49,22 @@ def _begin(store: Store, work: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _keep_only(root: Path, work: Mapping[str, Any]) -> None:
-    """Of the files that came before, those that this job needs as well. Nothing of another workspace stays."""
+    """Of the files that came before, those that this job needs as well. Nothing of another workspace stays. The engine that a session
+    keeps running has its folder among the attempts: that one stays, with the journal that names and locks it (temporary_storage.py)."""
     wanted, folder = {root / FOLDER / file["path"] for file in work["files"]}, root / FOLDER
     shutil.rmtree(folder / "arrays", ignore_errors=True)
     for path in [path for path in folder.rglob("*") if path.is_file() and path not in wanted]:
         path.unlink()
-    shutil.rmtree(root / "runs", ignore_errors=True)
+    runs = root / "runs"
+    with scratch_ownership_scope(runs):
+        reap_owned_temporaries(runs)  # Of engines that have ended.
+    journals = {path for path in runs.glob("*") if JOURNAL.fullmatch(path.name)}
+    running = tuple(f"-{path.name.removeprefix('.cytellect-scratch-')[:8]}" for path in journals)
+    for path in [path for path in runs.glob("*") if path not in journals and not (running and path.name.endswith(running))]:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
 
 
 def settings_of(root: Path, seconds: int, memory_mb: int) -> Settings:
