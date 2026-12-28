@@ -522,8 +522,9 @@ def direct_jobs_waiting(conn, workspace_id=None):
     return sum(1 for (payload,) in conn.execute(select(jobs.c.payload).where(live)).all() if run_step(payload) is None)
 
 
-def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None):
-    """Makes a job: nothing else does. An analysis comes with the `config` of its revision. The Web service finds out here, once, what
+def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None, *, finished=None):
+    """Makes a job: nothing else does. An analysis comes with the `config` of its revision. `finished`: the `id`, the `lease` and the
+    `result_dir` of one that a request has done itself (region_corrections.py), so that no worker gets it. The Web service finds out here, once, what
     its queue has to know of the job."""
     job = {"id": uid(), "workspace_id": workspace_id, "revision_id": revision_id, "kind": kind, "state": "queued", "payload": payload,
            "created": time.time(), "attempts": 0}
@@ -531,6 +532,8 @@ def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=Non
         from .cloud.job_queue import facts
 
         job |= facts(conn, workspace_id, kind, payload, config)
+    if finished is not None:
+        job |= {**finished, "state": "succeeded", "lease_until": 0, "attempts": 1}
     conn.execute(jobs.insert().values(**job))
     return job["id"]
 

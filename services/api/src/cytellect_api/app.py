@@ -87,6 +87,7 @@ from .principal import Principal, make_principal
 from .proposals import register_proposal_routes
 from .region_cohorts import register_region_cohort_routes
 from .region_comparisons import register_region_comparison_routes
+from .region_corrections import register_region_correction_routes
 from .region_partitions import register_region_partition_routes
 from .regions import holds_other_workflow, is_region, register_region_routes
 from .request_body import Checked
@@ -1229,6 +1230,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision)
+    register_region_correction_routes(api, store, settings, owner, revision, touch)
     register_descriptive_routes(api, store, owner, revision, queue)
     register_region_comparison_routes(api, store, owner, revision, queue, job_record)
     register_nucleus_table_routes(api, store, owner, revision)
