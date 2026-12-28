@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-modal = pytest.importorskip("modal")
 ROOT = Path(__file__).resolve().parents[1]
 GIVEN = {"CYTELLECT_WORKER_IMAGE": f"ghcr.io/somebody/an-image@sha256:{'0' * 64}", "REGISTRY_USERNAME": "somebody", "REGISTRY_PASSWORD": "a-password",
          "CYTELLECT_CPU_CONTAINERS": "9"}
@@ -27,6 +26,8 @@ for line in sys.stdin:
 @pytest.fixture
 def load(monkeypatch):
     """The module, and what it asks Modal for."""
+    modal = pytest.importorskip("modal")
+
     def loaded(**given):
         for name in (*GIVEN, "CYTELLECT_DISPATCH_MODE"):
             monkeypatch.delenv(name, raising=False)
