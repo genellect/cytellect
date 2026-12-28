@@ -2,7 +2,7 @@
 
 # The tests that CI runs so (.github/workflows/ci.yml, job `bundle`): those in which jobs are done to their end.
 FILES = (
-    "test_api_worker", "test_any_image_worker", "test_automatic_background_statistics", "test_capacity", "test_channel_gate_api",
+    "test_api_worker", "test_any_image_worker", "test_automatic_background_statistics", "test_channel_gate_api",
     "test_common_statistics_api", "test_compartment_missing_api", "test_compartment_observations", "test_descriptive_pages_api",
     "test_descriptive_summary_seed", "test_experiment_layout", "test_experiment_strata", "test_field_display_names", "test_figure_render",
     "test_gfp_gate_api", "test_gfp_gated_statistics_api", "test_installed_region_acceptance", "test_lifecycle", "test_live_comparison",

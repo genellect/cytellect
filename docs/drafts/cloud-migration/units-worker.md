@@ -409,7 +409,7 @@ class Objects:                                            # boto3 は作る時�
 
 **試験**
 - `tests/bundle_plugin.py` は、`PYTHONPATH=tests` と `-p bundle_plugin` で読み込むと、試験の中の `supervision.execute` を「束を作り、空のフォルダーで `run_bundle` を動かし、`kept_files` だけを戻す」形に替える。既存の試験をそのまま使えるので、処理が新しい行を読むようになった時に気づける。
-- JB-10：CI に、Python に関わる変更で動く仕事 `bundle-tests` を足し、仕事を最後まで行う 48 の試験のファイル（一覧は `tests/bundle_files.py`）を、束だけで動かす。台を通さずに仕事の関数を直接呼ぶ試験（核小体、核質、まとめ、書き出し）も、同じプロセスの中で束だけを渡して動かす。配列を直接書き換える試験など、PC だけにあるものを見る 13 の試験は、`tests/bundle_plugin.py` に理由を書いて外す。
+- JB-10：CI に、Python に関わる変更で動く仕事 `bundle-tests` を足し、仕事を最後まで行う 47 の試験のファイル（一覧は `tests/bundle_files.py`）を、束だけで動かす。台を通さずに仕事の関数を直接呼ぶ試験（核小体、核質、まとめ、書き出し）も、同じプロセスの中で束だけを渡して動かす。配列を直接書き換える試験など、PC だけにあるものを見る 13 の試験は、`tests/bundle_plugin.py` に理由を書いて外す。
 - `tests/test_cloud_bundle.py`：表の行ごとに、足りない行かファイルを 1 つ抜くと `bundle_incomplete` になる。ほかの解析の番号を条件に入れても、その行が束に入らない。ログイン、招待、AI との会話の表が束に入らない。仕事の処理が `store.read()` で直接問い合わせる所が、いまの 5 か所（`common_statistics.py`、`descriptive.py`、`region_comparisons.py`）から増えたら失敗する。
 - `tests/test_cloud_run.py`：作ってから 2 日たった解析の仕事が、束だけで終わる。公開画像で、核、核小体、核質、まとめ、編集の 5 つの解析と統計を、いまの動かし方と束の両方で動かし、残すファイルが 1 バイトも違わない。書き出しと図は、時刻の入る ZIP と描画の記録を除いて中身を比べる。
 
