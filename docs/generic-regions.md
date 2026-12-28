@@ -195,9 +195,10 @@ API ownership, active-parent CAS, review and retention apply to generic routes.
 
 An import takes whatever files a researcher chooses and makes fields of them (owner's decision, 2026-12-25;
 [design](drafts/open-any-image/plan.md)). No file is judged before it is read, no type, colour, side or number has a
-limit here, and nothing is asked. The room on the disk is the only end: 2 GiB stay free, as for every image ([I07](requirements.md#limits-that-stay-i07)), and what is registered stays. The routes above, one TIFF for
-each colour and one OME-TIFF, stay as they are; the workspace screens still use them until they are changed to imports
-(R4 of the design).
+limit here, and nothing is asked. The room on the disk is the only end: 2 GiB stay free, as for every image
+([I07](requirements.md#limits-that-stay-i07)), and what is registered stays. The workspace adds images in no other way
+([what a researcher sees](web.md#research-workflow)). The routes above, one TIFF for each colour and one OME-TIFF, stay
+as they are for the pages under `/legacy`.
 
 | Call | What it does |
 |---|---|
@@ -465,6 +466,8 @@ retroactively convert old bundles or measurement tables.
 
 ### Batch registration and retry identity
 
+This is the route for one field of single-colour TIFFs. The pages under `/legacy` use it; the workspace does not.
+
 The optional `client_upload_id` is a client-generated canonical UUID scoped to the
 owned workspace. Repeating it with the same normalized input specification and
 original file hashes returns the accepted field. Different bytes or metadata with
@@ -473,15 +476,13 @@ Uploaded filenames are not storage paths or identity. The transaction repeats
 the identity lookup, checks quotas and inserts once, so concurrent retries cannot
 double-count fields or bytes. Unused temporary files are removed.
 
-The workspace writes a row of its selection under the same ID before sending the images, with the file
-names, the state and, when one was chosen, the run and group (`intake`). A refused upload records the
-API's reason code on that row; an upload whose answer was lost is joined to its row when the field
-exists. Sending the images again under the row's ID resolves that row without making another. Rows
-without a field may be removed; a field's row may not.
+Earlier versions of the workspace wrote a row of its selection under the same ID before sending the images,
+with the file names, the state, the API's reason code when it refused them and, when one was chosen, the run
+and group (`intake`). The workspace lists the rows without a field by the names of their files, and a
+comparison that was saved with them counts them as missing images. They may be removed; a field's row may not.
 
 An upload may carry an optional `display_name` (1–120 characters, no control
-characters or surrounding spaces); the workspace sends the name it lists, the last
-segment of the grouped file name. It is saved with the field and its revision
+characters or surrounding spaces). It is saved with the field and its revision
 snapshots as a label only: it is part of the retry identity, but never a path,
 field identity or experimental metadata, and nothing is inferred from it. Uploads
 without a name keep their historical fingerprint, and older fields have none.
@@ -500,9 +501,10 @@ a rollback. Download needed results before changing the installed application.
 
 ### Inspection before registration
 
-`POST /v1/intake/inspect` judges one selected file before it is registered
-([#284](https://github.com/genellect/cytellect/issues/284) W4). It takes the file
-and the route the browser would register it by (`kind`: `native`, `display-rgb`
+`POST /v1/intake/inspect` judges one file for the routes that take one TIFF
+([#284](https://github.com/genellect/cytellect/issues/284) W4). No screen asks it any more: the workspace
+sends every file to an [import](#imports). It takes the file
+and the route it would be registered by (`kind`: `native`, `display-rgb`
 or `ome`), and belongs to no workspace. It reads the file with the same functions
 as registration (`read_region_channel` for the channel slots of `/region-fields`,
 `read_region_ome_channels` for `/region-fields/ome`), so both name the same reason
@@ -528,9 +530,10 @@ code for the same bytes; a test sends each sample to both. The answer gives:
   shows its labelled pixels in white when registration's label reader accepts it.
   The answer has no other display metadata and is not a measurement input.
 
-For each code the screen has a reason and one next step (`intake-reasons.ts`; its test reads the codes from the API's
-source). 「画像の保存のしかた」 shows one way to save such an image, in Fiji: Bio-Formats Importer, Image ▸ Duplicate… for
-one plane, Bio-Formats Exporter as `.ome.tif`. It was tried on 2026-12-25 with Fiji `20260929-1417` (Bio-Formats 8.5.0):
+For each code the pages under `/legacy` show a reason and one next step (`intake-reasons.ts`; its test reads the codes from the
+API's source). A file that no reader opens can be saved as OME-TIFF in Fiji: Bio-Formats Importer, Image ▸ Duplicate… for one
+plane, Bio-Formats Exporter as `.ome.tif`. It was tried on 2026-12-25 with Fiji `20260929-1417` (Bio-Formats 8.5.0) and the routes
+for one TIFF:
 
 | File, as the microscope or its owner saved it | Result |
 |---|---|
@@ -546,12 +549,6 @@ of its own (two inspections per API process, counted apart from registrations) a
 its 256 MiB file limit, and refuses demo installations. It saves no database row and no file: the bytes go
 to a fresh folder under the private `tmp` directory under a fixed name, which is
 removed before the answer, whatever the outcome. The file name is not read.
-
-The Web service does not use this route: its screens give the same answer in the browser, before anything is sent
-([Web service build](web.md#web-service-build)). `apps/web/src/lib/workspace/tiff-header.ts` follows the functions
-above and what they use of the tifffile library. A pull request that changes their rules or the version of tifffile
-changes that file too; `tests/test_browser_intake.py` compares both answers and fails in CI where they differ. It runs
-in Node.js with jsdom: what only a browser's own XML parser or decompression does differently, it does not see.
 
 ### Evidence boundaries
 

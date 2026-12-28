@@ -26,32 +26,61 @@ without relying on canvas interaction. Nucleus/nucleolus/manual ROI edits create
 immutable revisions. Undo/Redo selects earlier/later revisions through the API.
 Nucleus edits require nucleolar resegmentation/review. Exclusions and background/gating
 updates are remeasured on current masks. Old statistics remain visibly labelled old.
-Images are added item by item ([#284](https://github.com/genellect/cytellect/issues/284) W1):
-one image's failure never stops the others, their placement in a group, their measurement or the
-comparison. The order is fixed: files that are not TIFF are 対象外; a file with the same bytes as
-another image of the addition or as a registered field's input is a copy (同一内容) and becomes a
-field only through 「別の撮影として追加」; the rest are grouped into fields; and only a field in which two
-different images name the same channel waits (要確認), unsent, while the other fields are registered.
-Before its images are sent, each field gets a row in the workspace record with its file names and,
-when it was added from a group's cell, that run and group. A refused image keeps its row with the
-API's reason code (a 32-bit integer label image is shown as a mask candidate, not as missing data); an
-image whose answer never arrived stays 「登録未完了」. Rows keep their names after a reload.
-A row is resolved by 「差し替え」 (choosing all of its files again, sent under the same row key, so no
-second row or field is made) or removed with 「記録から削除」. A row whose upload was interrupted (登録未完了) is also
-resolved by adding images of the same names again to where it was going (the same run and group, or none for
-both); a refused row, or a row going elsewhere, is another image's record and stays. An addition that ends early
-(no answer before or while sending, a changed workspace, 実行を中止) keeps nothing unsent: a later addition never
-sends its images on its own, and they stay in the list of chosen files. 実行を中止 is reported in the status line
-(「登録：1 視野 · 追加：中止」), not as an error, and also ends a 追加 that covers several cells. Registered fields are placed in the run
-and group of their row when the addition ends and when the workspace opens again, never from the
-caller's returned IDs. The researcher is never asked for a reason: the comparison counts rows without
-a field in its n breakdown, by group and reason, from the selection saved with it. Every choice shows
-its result in one line beside 取込, including an empty folder, a choice without TIFF and a closed dialog
-(the earlier choice stays). Only an addition that cannot go on (no answer, ended session, changed
-workspace) is shown as an error; what it registered stays. Images chosen before the experiment form
-is chosen accumulate until they are registered. In the local build, a lost connection is shown by the
-connection notice instead of that error and its 「再読み込み」, and the rows are read again once the
-service answers ([Packaged local browser workspace](#packaged-local-browser-workspace)).
+
+Chosen files are sent as they are ([plan](drafts/open-any-image/plan.md)): the browser judges, groups and refuses no image, and
+its file picker hides no file. Only what is surely none by the ending of its name stays on the computer (documents, presentations,
+spreadsheets, programs; `lib/workspace/not-images.ts`); texts, tables of values, XML and the like can belong to an image and are
+sent. The files of one choice are one import (`lib/workspace/imports.ts`). They go in pieces, four files at once, and after a lost
+connection from where each stopped. A file that cannot be sent, because the browser cannot open it or the service cannot store it,
+stays behind with its reason, and the others are read. Files of one colour, height or time each go with a plan that says
+which of them are [one image](#which-files-are-one-field); it covers the files of one choice, so colours that are chosen one
+after the other stay images of their own. Files that an earlier import still lacks go on there when they are chosen again, and
+what was chosen with them is an import of its own: new names never change what was read from the names of images that are
+there. Only a file that is given to an import from its line in the list can complete one of its images
+(`lib/workspace/later-plan.ts`). The service finds the images inside
+([imports](generic-regions.md#imports)), and each is shown as soon as it is read. The image on screen stays, a detection goes on
+beside it, and any other operation under way ends first. The line beside the input counts the files that are sent (from 200 MB on
+also their share), then those that are read (「画像を読み取り中：12 / 40」), with 「中止」: images that came stay, an import that gave
+none is forgotten, and a change of how images are read is taken back at the service as well. Files chosen meanwhile are an import
+of their own. A new workspace is called like the chosen folder. When another workspace is opened, the sending goes on, and the line
+there says so (「別の解析へ取り込み中：3 / 12」).
+
+Each import has one state, which `imports.ts` alone changes, and what the service says of it wins over what the page believed.
+Another window shows what this one sends (「ほかの画面で取り込み中：3 / 12」) and offers nothing that would end it: windows of one
+browser tell each other by a Web Lock, and another computer is known by what arrives. When two windows change the plan or the
+pictures that are used, the second is told by the `version` of the import, looks again, and adds its own change to the other one. A page that is opened again follows
+what the service still reads, asks for files that did not arrive whole, and looks for the nuclei of images that came while no page
+was open.
+
+An image that comes later changes nothing for those that are there. Stains are saved for the images that they are chosen for;
+settings, undo and candidates that wait to be used go only when the stains of their own image change. For a new image the names in
+its own file come first, and what was chosen for the images before it is taken only for a colour that has no name.
+
+What gave no image holds nothing up. 「取込 n件」 opens a column beside the image, the experiment or the result and closes it
+again (`components/workspace/imports/ImportReport.tsx`). A line belongs to files of one import, so an image of the same name
+that comes later does not take it away, and no file is counted twice. It says why files gave no image and what helps, in the
+service's words where the service has looked at them, which pictures were set aside, with 「この画像も使う」 (or 「こちらを使う」 for one that
+takes the place of others which show the same), and which import stopped halfway, with 「続ける」. Files that are no images, and
+images that lack a stain which others of their import have, are named without being counted. 「取り込みから外す」 beside files that
+gave no image takes them out of the import, and the service deletes them; nothing is asked before, for the researcher's own files
+are not touched. Another copy that is chosen beside a broken file takes its place. When a choice gave no image at
+all, the column opens by itself, and in an empty workspace the start says it. 「この一覧を消す」 puts the list away, also for the next
+time, and forgets an import that gave no image with its files. What an earlier version could not read is listed there by
+name, and 「記録を消す」 forgets it. The researcher is never asked for a reason. A comparison that was saved with such rows still
+counts them in its n breakdown, by group and reason.
+
+Images that are added from a group's cell go to that group and run as they come. The tab keeps the cell of the import, so this
+also holds when the page is read again meanwhile. An image that the researcher takes out stays out, also while others are still
+on their way. In the local build a lost connection is shown by the connection notice, and the sending goes on once the service
+answers ([Packaged local browser workspace](#packaged-local-browser-workspace)). A workspace that cannot be read is not shown as
+an empty one: the image view says why, with 「もう一度読み込む」.
+
+A colour is called by its stain, else as its file calls it (AF647, Cy3), else by its number. How an image was read stands below
+the image, in the service's words (`reading_lines`: 「読み方：Z 14 枚：明るさは合計、輪郭は最大値」).
+「変える」 reads all images of the same form in another way: one plane, another time, colours as one or as three. Their outlines
+are found again. That the pixels decided which files are one image stands only in the list that 「見る」 or 「変える」 opens. Where the values of a brightness depend on it, the name of the table and of the result says so (`axis_note`:
+「核の平均輝度（NPM1、Z 14 枚の合計）」). `GET /v1/region-fields/{id}/preview?plane=outline` gives the plane on which outlines are
+detected; no screen shows it yet.
 
 Beside 実験, 統計 and グラフ the AI panel is a column of its own and covers neither the figure nor the settings
 ([#347](https://github.com/genellect/cytellect/issues/347)). From 1,700 px the settings and the AI stand side by side; below
@@ -73,16 +102,15 @@ conversion belongs to the conversion. The public demo sends the same way and ans
 called. Pressed while the workspace is still opening, Enter keeps the text and sends it once the opening ends
 (「読み込みが終わりしだい送ります」), and pressed while images are being added it sends it once they are all in
 (「画像の追加が終わりしだい送ります」, [#317](https://github.com/genellect/cytellect/issues/317)); writing on takes it back.
-When the adding stops, or a file is refused or left in the list, nothing is sent: the text stays, and the line says that
-images are missing and that sending again sends it without them. The same holds for images that are chosen and only
-listed: nothing is registered before 追加, so the first press opens the list and says so. 「追加して AI に質問」 with a
-request already written adds them and then sends it. While anything else holds the sending, it says what it waits for and
+When the adding is stopped or breaks off, nothing is sent and the text stays; a file that gave no image holds no request. While anything else holds the sending, it says what it waits for and
 sends nothing later. A message does not wait for the nuclear detection after registration
 ([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
 stains and applying wait as before, because an answer made for other adopted results could not be applied. An action
 chosen while the detection runs follows it, and the header says so (「核の検出が終わりしだい実行します · 8/18 視野」);
-実行を中止 then ends the detection and the analysis that waits. The text leaves the input once the conversation holds the message (a request that never reached
+実行を中止 then ends the detection and the analysis that waits. The experiment design does not wait for it either: one or two
+screens, groups, runs and the places of added images are saved beside the detection, which does not read them and whose
+outlines stay usable. Stains can be named meanwhile too; saving them ends the detection early, and it starts again under them. The text leaves the input once the conversation holds the message (a request that never reached
 the API keeps what was typed). 「設定を適用」 and 「適用して試行」 under an answer are the only ways an answer changes
 settings or runs a preview, followed by 「解析設定を表示」 and 「AIによる設定変更を戻す」; when some fields fail, the
 message still records what was applied and run, and the failed fields are reported. An answer that proposes a nuclear
@@ -121,61 +149,44 @@ Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cyt
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
 known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups of the folders (「群と実験回：フォルダー名 変える」 opens
 実験) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
-one field are shown side by side (「核が写っている画像を選ぶ」). Below the images stand the pixel size with its source and
+one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
+it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
+`対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
+what their names say of them and in how they were taken; all of these are shown (small pictures, 「ほか 7 枚も同じ」), and no other image takes
+it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and
 「変える」, and whether the files record the same acquisition settings. 「この輪郭で 18 視野を比べる」 adopts the outlines
 and opens the comparison. An answer that names one nuclear stain says so (「核染色：…（AI の案）」) and records it when it
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
 this (requirement L01).
 
-The service also takes any files as they are and finds the images in them ([imports](generic-regions.md#imports)). The
-screens described here do not use it yet: they judge each file and register it as below, until unit R4 of the
-[design](drafts/open-any-image/plan.md) changes them. For an imported field the list of fields says in words how it was
-read (`reading_lines`) and what of that belongs on the axis of a figure (`axis_note`), and
-`GET /v1/region-fields/{id}/preview?plane=outline` shows the plane on which its outlines are detected.
-
 An empty workspace opens on adding images ([#284](https://github.com/genellect/cytellect/issues/284) W5): a panel on
 the workspace's own light surface (never an empty dark image stage, which reads as an image that failed to load)
-offers 画像を選択, フォルダーを選択 and a drop, the accepted formats in one line, and three pictures of one registered
-public field (BBBC007v1 A9, CC0 1.0; `apps/web/public/samples/NOTICE.json`): its DNA image as the measured
-fluorescence image, its actin image as another stain of the same field, and its hand-drawn nuclear outlines, filled,
-as a mask with the list's own words for one (マスクの候補 · 32-bit 整数ラベル). A window under 720 px high crops
+offers 画像を選択, フォルダーを選択 and a drop, says that files are chosen in any form as the microscope saved them, and shows two
+pictures of one registered public field (BBBC007v1 A9, CC0 1.0; `apps/web/public/samples/NOTICE.json`): its DNA image as the
+measured fluorescence image and its actin image as another stain of the same field. A window under 720 px high crops
 the pictures to a band (from 841 px wide) and a width up to 840 px sets them one a row, so the two links stay in view
-in a short window of a laptop's width. Chosen files go to
-the list first.
-Each file is judged by `POST /v1/intake/inspect` (one at a time; nothing is stored; the Web service judges it
-[in the browser](#web-service-build)) and listed with its thumbnail and role: images grouped into the fields they
-will make with their channels (追加待ち, 読み込み中 while judged), a mask candidate with the fields of its size
-(寸法の一致; three of them and the number of the others) and a copy with what it copies (同一内容, 別の撮影として追加). Above them, the files that cannot be used as
-they are stand by reason, one line each (「Z スタック・タイムラプス：4 件」) with what to do next, a limit with its
-value, and the names with the file's own numbers and the cell it goes to (差し替え, for every image that can be used once it is saved in another way): unreadable files (読み取れない) and files that are not a TIFF
-(対象外), which the file picker offers too, so that a maker's format is answered and not hidden. 「画像の保存のしかた」
-opens how to save them ([the steps and what was tried](generic-regions.md#inspection-before-registration)) in a window
-of the same page: leaving it would lose the chosen files. One line adds up the parts
-(「受け取り：8 · 画像：4（2 視野） · マスクの候補：1 · …」). Choices accumulate across selections, so another stain chosen
-later joins its field; 直前の選択を取り消し takes back the last choice only, and × removes one row. The list groups
-the images as registration will: file names chosen again in a later selection with other content (the same names in
-another condition's folder) are their own field with their stains together (「同じ名前 · 別の視野として追加」), and two
-files of different content for one channel of a field are shown in that field's row (要確認, both names) with
-「… を使用」 to keep one; that field waits in the list while the others are added. A field goes to one run and
-group: a stain chosen without a cell joins the cell its field was chosen in, and stains of one field chosen in two
-cells are two fields. An OME-TIFF with its own metadata is a field of its own, and the stains of a copy kept as a
-separate acquisition stay one field. A 32-bit float or signed 16-bit
-image is 読み取れない (「8/16-bit 以外の画像」), not a mask candidate, and counts as a missing image. 追加 registers
-the fields (W1) and records the unreadable files as rows with stage `inspect`; a full disk ends the addition, and the
-images not registered yet stay in the list ([I07](requirements.md#limits-that-stay-i07)); with a field registered the image
-shows next and what was not added waits behind 取込 n件 (the chosen files and the saved rows), so nothing that was
-read stands behind a clean-up. The line beside 取込 counts the whole 追加 (「登録：3 視野 · 読み取れない：2 件」),
-however many fields and cells it covered. The fields just registered then have their nuclei detected as candidates (requirement U03, 2026-12-21): right away on their nuclear stain, which a stain name the file records settles; without one, once the researcher picks the image that shows nuclei. Known fault until the new import: an image added after the stains were saved gets none, is not detected by itself, and 測定 says 「核の検出には、核染色の指定が必要です」; saving 染色対応 or 核染色 on it settles it. The image shows their outlines and the per-nucleus table as each field finishes, and adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines are measured again. No table takes the image's place while a field has no result. 閉じる hides the list and keeps the chosen files. 追加して AI に質問 then opens the AI
-input. The names of files not yet added are kept for this tab, with the cell each was chosen in and the file's size
-and last-modified time, and come back after a reload as 「再選択」 rows (each with its cell), on which the list opens
-by itself (the browser cannot keep the files). A file chosen again, by the row's 選択, by 画像を追加 or in the same
-cell, takes its row's place, cell and path, so it goes where it was going and resolves the row its interrupted upload
-left. With 画像を追加 or a cell the row is recognised by the file's size and time as well as its name (condition
-folders hold the same file names), and rows the file cannot tell apart, going to different cells, are left to their
-own 選択: a cell is never guessed from a name. Images added from a group's cell are listed with
-that run and group, also in 実験. Notes on registered fields (a stain one field has and another lacks) are listed
-apart (チャンネルの構成の違い) and not counted. Choosing and judging go on while images register or an analysis runs;
-追加 waits for them. Development builds log the counts a choice delivered (no names or paths).
+in a short window of a laptop's width. While files are sent and read, their count stands in place of the buttons, with 「中止」.
+When none of them gave an image, the reasons stand in place of the pictures.
+
+Once all images of a choice are there, their nuclei are detected as candidates in one run (requirement U03, 2026-12-21), on the
+colour that shows them. Which one that is, is decided for each image, by the first of these that says it:
+
+1. a name in its own file (DAPI, Hoechst, DRAQ),
+2. what holds for the images before it with the same channels: for a colour of the same wavelength, or one without a name in an
+   image that was taken alike (the same form of file and the same size of its pixels). A number alone (`c0`, `c1`) says nothing of
+   an image from another microscope,
+3. the pixels ([how often they are right](validation.md#which-colour-shows-the-nuclei)). All images of its kind are asked together, and answer
+   where at least a quarter of them tells something and five of six of these say the same. Where they do not agree, or a folder says another
+   colour than the others (two colours swapped on one day), each folder is asked, then each image,
+4. the researcher, who picks the image that shows nuclei, for the images that are still open. The other images do not wait for it.
+
+Images that come later get their stains in the same way, and nothing of the images before them changes. A name in a file is never
+replaced: `dapi` and `DAPI` are compared as one ([one rule](methods.md)). DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
+the new images together with the candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
+adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting
+and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain
+names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines
+are measured again. No table takes the image's place while a field has no result.
 
 The field list is ordered by group (the control first), run and name, comparing the numbers in names as numbers;
 fields without a run and group follow by name ([#317](https://github.com/genellect/cytellect/issues/317) B10). The order
@@ -209,10 +220,14 @@ measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose 
 highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
 group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
 where that value lies (with the number, where it is so for a part of the group: 「3 個（1%）と不明 150 個（50%）」). With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
+The chosen stain belongs to the analysis and not to the open image: chosen on an image or in 統計, it stays when another image is opened, and an
+image without it shows another stain and changes no choice. The stain choice of 統計 and グラフ lists the colours of all images together, as the service tells them apart (`GET /v1/workspaces/{id}/colours`,
+[one rule](methods.md)), and calls each as most of the images do. Images that have another stain there, or none, are left out of that figure and
+counted in one line (「1 枚は NPM1 なので、この図に入らない」, 「4 枚は、どの色がこの染色か分からないので、この図に入らない」).
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
 
-## What the screen reads
+### What the screen reads
 
 An experiment can hold a thousand images (requirement I07), so the screen reads the images, outlines and values that are
 on it, and for all others their counts (2026-12-25, F6 of the [cloud migration plan](drafts/cloud-migration/units-images.md#f6-枚数色の数容量の上限を見直す)).
@@ -223,12 +238,74 @@ Nothing about it shows, except that an image can appear a moment after its card.
 | The fields, their design and their stains | Whole, when the workspace opens and after a change |
 | Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
 | The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
-| The image of a card in a list | A small one (`size=small`), when the card scrolls into view, four at a time |
+| The image of a card in a list | A small one (`size=small`) of the nuclei, or, while they are not known, of the first stain that shows anything, when the card scrolls into view, four at a time |
 | A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |
 | A comparison | Its estimates, tests, counts and conditions (`GET /v1/jobs/{id}/result?observations=false`). The value of every nucleus is read when 図の元データ is opened, 1,000 rows at a time (`GET /v1/jobs/{id}/observations`) |
 | A figure of more than 10,000 marks | The saved SVG, whose small marks the screen shows as a picture (`figure-marks.ts`): as elements, the nuclei of a thousand fields are more than a browser holds. A click still opens the nucleus under it, and the files saved are the vector figures |
 
 The public demo replays recorded answers and keeps the requests it was recorded with (`recorded()` in `api-adapter.ts`).
+
+### Which files are one field
+
+A field may lie in several files: one for each colour, plane or time. `planOf` (`import-plan.ts`) reads from the names of the
+chosen files which of them belong together, and the plan goes to the server with them ([plan](drafts/open-any-image/plan.md),
+section 2.1). It decides nothing about whether a file is used: every file that may hold an image is sent and opened, one that the
+plan does not name is read by itself, and the server takes a planned field apart when its files hold more than one colour or have
+another size. A single file is in the plan when its name says a colour (`A01_DAPI`), for that colour and its stain.
+
+Names written alike are laid over each other (`name-parts.ts`). The part that changes while the rest stays the same is the
+colour when it reads as one (`name-reading.ts`): a dye, a filter, a fluorescent protein or a kind of light, a number after a
+channel's marker (`ch01`, `c1`, `w2`), or a word that stands in a dye's place (`A01_DAPI`, `A01_EdU`). Numbers after `z`, `t`,
+`plane`, `time` or `ZStep` are heights and times (`name-axes.ts`). Conditions, wells and positions never join files, nor does a
+number alone (`WT_1`, `WT_2`). Letters and digits of full width are read like the ordinary ones, and shown as they are written.
+
+A field in two parts is seen at once. Two samples in one field are seen by nobody. So the files stay apart wherever these rules
+do not decide. Some names can be read in two ways, as the colours of one place or as several places. They are joined, and the
+field says `sure: false`: whether it is one place is left to the pixels. Such are a letter and a number (`WT_c1`, `WT_c2`), colours that samples are
+called after as well with no dye among them (`GFP_1`, `RFP_1`), a word that nobody knows beside a dye (`KRAS`), folders or titles
+called `Channel 1` that may be chambers of a slide, numbers that go with the colour (`1_DAPI`, `2_GFP`), and an identifier that no
+other file has.
+
+- **A name says its colour once.** A sample may be called like a stain: GFP cells, an NCL knock-out, control 1 as `C1`. Where
+  two parts of a name could each be the colour, the files stay apart, whatever the parts are written with, unless one of
+  them is plainly the channel (`ch00`, `A01_s1_w1`): it is the colour, and the other stays in the name of the field. A dye
+  says more than what samples are called after too, which is a protein, a structure, a plain colour (red cells), a letter with a
+  number; and where some files have a dye or `brightfield`, any other text in its place may be a colour (`S6` beside `DAPI`),
+  when it is one in the whole selection and not in one pair: it stands beside a known colour in every field that has it, and is
+  set apart in the name like the dye. What is the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is
+  no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image.
+- **Row C of a plate is no row of channels.** `C01-DAPI` to `C12-DAPI` are twelve fields, and with `C01-GFP` to `C12-GFP` still
+  twelve, of two colours each. Only Fiji puts a channel in front of a name (`C1-exp1`): without a zero, before the name of an
+  image, which is not that of one stain.
+- **A folder may be the sample too.** It is a colour when it changes with the colour that its files say
+  (`20585-Hoechst/A01_s1_w1`), or when they say none. One that holds several colours or a merged picture is none
+  (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. One dye in the title of a folder is what its images
+  show: `DAPI_HeLa/GFP_1` and `DAPI_HeLa/RFP_1` are two samples.
+- **A sign on a stain names the cells that have it or not** (`RFP+`, `CD4-`, `GFPneg`), a dose or a time beside it what was done to
+  them (`PI_100nM`): no channel is called so. Signs at the ends of a word belong to it, in the name of a field too (`Dox-`,
+  `-_-_1`).
+- **A letter and a number (`C1`, `w1`) may be a control, a well or a week.** They are channels only when the others of the
+  selection make it plain: counted from the first, at the end of the name or as Fiji writes them in front of it, with the same
+  partners in every field; `w1` only behind a well or a site (`A01_w1`). Five or more of them, or numbers of two digits, are a
+  row of wells, clones or slices, unless they are counted from 0, as only programs do (`c0` to `c5`). `C01` in front of the counts
+  of its fields, planes or times is a well (`C01_f02_z0`).
+- **A number belongs to the word it counts** (`slide 1 GFP`, `exp 5`, `Ex1`), and a folder is a colour only with its whole name
+  (`GFP`, `1_DAPI`). `HeLa GFP`, `WT_DAPI`, `DAPI 2` and `GFP+` are samples, and `300nm`, `350nm`, `400nm` are sizes.
+- **A height or a time is read from its form** (`z001`, `T0001_XY01`, `t01z01`, `Z[00001]`), or where the other names leave no
+  doubt: `z0` to `z4`, `time_1` to `time_3`, `t1` behind the count of a site. `T1` and `HE_T01` may be tumours: a capital `T` with
+  up to three digits is a time only behind a position or a height (`XY01_T01`). `t0` and `t24` may be dishes fixed at different
+  hours, `Z1` to `Z3` zones of a tissue, `T0003` a tomogram. An amount (`24h`, `z5um`) counts nothing. A picture without a height
+  is no plane of those that have one: a projection may lie beside its planes.
+- **A picture lays the others over each other** when its name says so in the place of the colour (`merge`, `Overlay`, `RGB`), or
+  lists the colours that are there (`c1-3`, `DAPI-GFP`), beside two or more of them. The server sets it aside. Channel 4 of a
+  Keyence microscope is a channel like the others.
+- **Two files that say the same colour, height and time** are not joined, nor is anything with either of them: which one is
+  right stays open.
+
+A few programs write what no comparison can tell; their forms are written out in `import-plan.ts` (Harmony, Columbus, CellVoyager,
+Micro-Manager 1.4). A colour is given as the name writes it, and as a stain only when that text names one: a filter (Cy5) says
+nothing about what was stained, and a picture in transmitted light is called so, not after the filter that was in the way
+(`TL-Brightfield - dsRed`). The order in which files were chosen changes nothing.
 
 ## Data boundary
 
@@ -286,14 +363,13 @@ review route `/workspace-review` (the workspace without its session gate) redire
   (production describes it; a test runs only on 計算), never showing another condition's
   result (genellect/cytellect#257 D-1), and グラフ follows the same choice both ways (a saved figure chosen
   there sets the side panel; SR-04); a design of two or more groups is compared (分布 is offered only
-  to a design without a comparison, or when every pair holds saturated pixels), an analysis the measure
+  to a design without a comparison), an analysis the measure
   or design cannot have is changed with its reason in one line under 解析 (SR-04), and a comparison
   opens 視野ごとの分布 (the fields behind it, group → run → field) as a check inside the result
   (owner decisions 15 and 19, 2026-11-21); a measure is named the same way on the side panel, the saved
   comparisons and the result (「核小体の平均輝度（NPM1）」, by the recorded stain); the settings panel starts
   closed and opens with 設定. In production a drop of files or folders adds images as the 画像 and
-  フォルダー buttons do: the files go to the list of chosen files, and nothing is registered or placed in a
-  group before the researcher adds them there (the list of chosen files, above).
+  フォルダー buttons do.
 - Production only, 統計 asks one question ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337)): how the cells of the runs were prepared
   (「Rep1〜3 の細胞」: 別々に用意した, 同じ細胞を分けた, 分からない), beside the dates the files record. Nothing is
   chosen at first, and only the p value and the confidence interval depend on it; means, differences, each run's values
@@ -494,9 +570,8 @@ accepted it; a 401 is answered before the route runs, so its single repeat
 writes nothing twice. Session routes, an explicit `DELETE /v1/session` and a
 page that has not used a session yet (it starts from 「解析を開始」) are never
 renewed. When the service answers again, the runtime's `reconnected` reads the
-rows and fields again: a row whose upload reached the API shows as registered,
-a `pending` row keeps its names for 「差し替え」 under the same row ID, and
-recorded targets are placed. A new workspace with nothing saved yet has nothing
+rows and fields again, and an import that broke off goes on from what the service
+has of each file. A new workspace with nothing saved yet has nothing
 to re-read and is never replaced by the workspace that was open before it. The notice also shows the previous launcher run's
 abnormal stop from `GET /v1/local/previous-stop`
 (「前回の停止：計算処理の停止 · 11月23日 18:28」; codes in
@@ -533,15 +608,6 @@ update or connection notice, no demo and no download of the PC edition. A ZIP th
 object storage: the screen asks for its address (`/v1/jobs/{jid}/files/{name}/link`) and opens it, and where a file cannot
 be saved it says why (the 14 days of an export are over, the storage does not answer now). A run is read once a second (the other builds: every half
 second), `cytellect` at the top left opens `/`, and `robots.txt` refuses every crawler.
-
-Chosen images are judged in the browser (`apps/web/src/lib/workspace/tiff-header.ts`), four at once and together up to
-256 MiB, instead of by `POST /v1/intake/inspect`: no byte of an image is sent before 追加. The role, reason, shape and
-channel names are the ones registration would give, and the thumbnail is the same to within 1 per pixel
-([inspection before registration](generic-regions.md#inspection-before-registration)). It is left out for tiles, packed
-bits and compressions other than LZW and Deflate. Two things only registration finds: what is broken behind a sound
-header, such as compressed pixels, and what is wrong with a file this reader cannot tell about, such as a maker's own
-format, pages of different kinds or a description over 2 MiB. Such a file waits as 追加待ち, and a refusal then shows
-in its row. The other builds never load this file.
 
 The Web service has its own texts where those of the other builds speak of the PC, its administrator, an invitation
 or the installation: `apps/web/src/lib/cloud-messages.ts`, read before the table in `lib/api.ts`. A failure that only

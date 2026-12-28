@@ -80,6 +80,7 @@ class Images:
         workspace set aside before, by what is in it, and for which images."""
         rows, others = [*rows], [*others]
         self.use, self.copies = use, copies
+        self.blank: Callable[[Seen, str], bool] = lambda seen, digest: False  # whether a file of a picture holds one value; the reading knows
         self.all = list[Image]()
         self._by_picture = dict[frozenset[Part], list[Image]]()
         self._by_part, self._by_content = dict[Part, list[Image]](), dict[Part, list[Image]]()
@@ -226,12 +227,19 @@ class Images:
         content, was_aside = frozenset(seen.content), seen.key in self.copies
         found = [image.itself for image, _ in self._shown_by(seen, own) if not image.itself.new or own is not None and own.asked == "back"]
         found += [image for part in seen.content for image in self._by_content.get(part, ())
-                  if image.is_in and image is not own and (was_aside and not image.new or not image.content < content)]
+                  if image.is_in and image is not own and (was_aside and not image.new or not image.content < content) and not self._only_blank(seen, image)]
         before = [*{id(image): image for image in found}.values()]
         if before:
             return "instead", before[0].name, before, len(before)
         why, there = self._told_before(seen) if own is None or own.fixed or own.asked == "back" else ("", [])
         return (why, there[0][0].name, [image for image, _ in there], len(there) if why == "instead" else 1) if there else None
+
+    def _only_blank(self, seen: Seen, image: Image) -> bool:
+        """Whether all that two images of several files have in common are pictures of one value, such as those of a stain that no cell
+        has: they are the same in every place, and tell none."""
+        content = frozenset(seen.content)
+        shared = content & image.content
+        return shared < content and shared < image.content and all(self.blank(seen, digest) for digest, _ in shared)
 
     def _told_before(self, seen: Seen) -> tuple[str, list[tuple[Image, Seen]]]:
         """Why the same bytes were set aside before, maybe in another import, and the images for which they were, as far as these are there."""

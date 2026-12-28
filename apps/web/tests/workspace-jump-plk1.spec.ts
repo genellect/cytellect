@@ -142,10 +142,9 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
     const chooser = page.waitForEvent("filechooser");
     await target.getByRole("button", {name: "画像を追加", exact: true}).click();
     await (await chooser).setFiles(imagesOf(inputs!, run, GROUPS[groupIndex].well));
-    // The cell's files are listed with their run and group; 追加 registers them (#284 W5).
-    await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+    // The images stand in the cell as they come, each from its four files; the next ones are added when all are there.
     await expect(target).toContainText(`${GROUPS[groupIndex].label} · ${SITES.length} 視野`, {timeout: 300_000});
-    await expect(page.getByRole("status").filter({hasText: "画像を登録中"})).toHaveCount(0, {timeout: 120_000});
+    await expect(page.locator("footer").getByRole("status").filter({hasText: "画像"})).toHaveText(/^画像を \d+ 枚追加$/, {timeout: 120_000});
   };
   const combinations = RUNS.flatMap(run => GROUPS.map((_, groupIndex) => [run, groupIndex] as const));
   // Durations only, kept with the installed release's receipt: how long the product takes on that PC (#317).
@@ -194,11 +193,13 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   // Stains: DNA (Hoechst) detects nuclei; the other three are measured. One save covers the set.
   await page.getByRole("navigation", {name: "作業の切替"}).getByRole("button", {name: "画像", exact: true}).click();
   const sidebar = page.getByRole("complementary", {name: "視野一覧"});
-  // Until the nuclear stain is set, the list says the nuclei are detected once it is (U03).
-  await expect(sidebar.getByRole("button").filter({hasText: /未測定|核の画像を選択/})).toHaveCount(registeredFields.length);
-  await sidebar.getByRole("button").filter({hasText: /未測定|核の画像を選択/}).first().click();
-  // The registered names say no stain: the image that shows nuclei is picked by looking (#337).
-  await page.getByRole("region", {name: "核の画像"}).getByRole("button", {name: "c01", exact: true}).click();
+  const cards = sidebar.locator("button[aria-pressed]");
+  await expect(cards).toHaveCount(registeredFields.length);
+  // The registered names say no stain. The pixels do, for all of them: nobody is asked, and the detection begins by itself.
+  // Groups and runs do not wait for it, so most of the images are still before it when all of them are placed.
+  await expect(cards.filter({hasText: /未測定|核の画像を選択/})).toHaveCount(0, {timeout: 900_000});
+  await expect(page.getByRole("region", {name: "核の画像"})).toHaveCount(0);
+  await cards.first().click();
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();

@@ -1,7 +1,13 @@
 """The same stain has one id in every field of a workspace, whatever the order of the colours in the files; two stains never
 share one; and where only the order can say it, the field says that it was so."""
 import pytest
-from cytellect_analysis.colour_identity import Colour, KnownColours, related, stain_of
+from cytellect_analysis.colour_identity import (
+    Colour,
+    KnownColours,
+    name_in,
+    related,
+    stain_of,
+)
 
 
 def named(*names):
@@ -209,3 +215,38 @@ def test_what_is_saved_with_a_field_is_enough_to_know_its_colours_again():
 def test_names_that_no_id_can_hold():
     for name in ids(KnownColours(), named("核", "488/640_50um_1x", "x" * 200, "..")):
         assert name and len(name) <= 80 and set(name) <= set("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+
+def test_the_stains_of_the_nuclei_share_an_id_and_each_keeps_its_name():
+    known = KnownColours()
+    assert known.identify(named("DAPI", "NPM1")) == [("dapi", "new"), ("npm1", "new")]
+    assert known.identify(named("NPM1", "Hoechst 33342")) == [("npm1", "name"), ("dapi", "nuclear")]
+    # Where a file has two of them, each goes with its own kind; and no other stain goes with one of the nuclei.
+    assert known.identify(named("Hoechst", "DRAQ5", "FBL")) == [("dapi", "name"), ("draq5", "new"), ("fbl", "new")]
+    assert known.identify(named("DRAQ5", "DAPI")) == [("draq5", "name"), ("dapi", "name")]
+
+
+def test_what_the_researcher_said_of_a_colour_is_known_too():
+    first = {"channels": [{"channel_id": "c1", "label": "c1", "stain": None}, {"channel_id": "c2", "label": "c2", "stain": None}]}
+    known = KnownColours()
+    known.add_field({**first, "given": {"c1": {"stain": None, "role": "measure"}, "c2": {"stain": None, "role": "nuclear"}}})
+    assert known.identify(named("DAPI", "NPM1")) == [("c2", "nuclear"), ("npm1", "new")]
+    known = KnownColours()
+    known.add_field({**first, "given": {"c1": {"stain": "NPM1", "role": "measure"}, "c2": {"stain": "Hoechst", "role": "nuclear"}}})
+    assert known.identify(named("DAPI", "NPM1")) == [("c2", "nuclear"), ("c1", "name")]
+
+
+def test_a_name_that_the_researcher_gave_does_not_part_the_images_of_one_microscope():
+    known = KnownColours()
+    known.add_field({"channels": [{"channel_id": "c1", "label": "c1", "stain": None}, {"channel_id": "c2", "label": "c2", "stain": None}],
+                     "given": {"c1": {"stain": "DAPI", "role": "nuclear"}, "c2": {"stain": "NPM1", "role": "measure"}}})
+    assert known.identify([Colour(), Colour()]) == [("c1", "position"), ("c2", "position")]
+
+
+def test_a_name_is_what_somebody_wrote_and_no_number():
+    def of(label, stain=None, source="ome_metadata", name="c2"):
+        return name_in({"channel_id": name, "label": label, "stain": stain, "identity_source": source})
+    assert [of(label) for label in ("c2", "CH2", "C3", "ch1sk1fk1fl1", "Cam1")] == [None] * 5 and of("CH1", "CH1") is None
+    assert (of("EdU"), of("488"), of("Green"), of("c2", "C3")) == ("EdU", "488", "Green", "C3")
+    # An ID that was made of the name in the file says it, too; one that stands for nothing does not.
+    assert of("edu", source="filename", name="edu") == "edu" and of("edu", source="unresolved", name="edu") is None

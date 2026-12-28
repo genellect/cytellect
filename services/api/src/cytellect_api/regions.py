@@ -21,6 +21,7 @@ from cytellect_analysis.gfp_gate import (
     exploratory_thresholds,
 )
 from cytellect_analysis.images import (
+    LIST_RANGE,
     REDUCED_SIDES,
     beside_pixels,
     open_tiff,
@@ -30,6 +31,7 @@ from cytellect_analysis.images import (
 )
 from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
+from cytellect_analysis.one_colour import known_id
 from cytellect_analysis.pixel_size import field_pixel_size
 from cytellect_analysis.plane_pictures import drawn_as_before, reduction
 from cytellect_analysis.region_contracts import (
@@ -149,8 +151,7 @@ def require_gfp_gate_source(rev, selection):
     snapshot = rev["config"].get("field_snapshot", {})
     if set(gate.control_field_ids) - set(snapshot):
         raise HTTPException(422, "gfp_gate_unknown_control_field")
-    if any(all(channel.get("channel_id") != gate.gfp_channel_id for channel in field["image_info"].get("channels", []))
-           for field in snapshot.values()):
+    if not any(known_id(gate.gfp_channel_id, field["image_info"].get("channels", [])) for field in snapshot.values()):
         raise HTTPException(422, "gfp_gate_channel_unknown")
 
 
@@ -447,6 +448,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     return Response(png, media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
+        if size == "small" and (low, high) == (0, 100):
+            low, high = LIST_RANGE
         shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
         if not store.files.field_has(f["workspace_id"], fid, f"{shown}-{channel_id}.npy"):
             raise HTTPException(404, "field_not_found")  # read in another way since, and no result was made with it

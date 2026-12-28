@@ -31,7 +31,7 @@ RUNS = re.compile(r"/v1/workspaces/([^/]+)/runs")
 log = logging.getLogger(__name__)
 
 # Not in the Web service: people sign in at the relay, and nobody adds images to the earlier workflow (the screen /legacy).
-# An import keeps the chosen files on the disk of this computer, until they can go to object storage (W19).
+# An import keeps the chosen files on the disk of this computer, until they go straight to object storage (W13).
 REMOVED_ROUTES = (
     ("POST", "/v1/invitations/redeem"),
     ("DELETE", "/v1/session"),

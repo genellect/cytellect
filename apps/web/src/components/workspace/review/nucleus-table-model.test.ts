@@ -21,6 +21,7 @@ const table:NucleusTableData={protocol:"nucleus-table/1.1.0",field_id:"f1",nucle
   rows:[row(1,measured),row(2,missing("no_candidate")),row(3,{...missing("nucleus_excluded"),status:"not_measured"},{excluded:true,exclusion_scope:"nucleus",exclusion_reason:"mitotic"})]};
 const channels=[{id:"dna",stain:"Hoechst"},{id:"npm1",stain:"NPM1"}];
 
+
 describe("nucleus table view",()=>{
   it("shows each stain by name, the nuclear stain as integrated signal, and corrected values only where measured",()=>{
     const view=nucleusTableView(table,channels);
@@ -28,6 +29,9 @@ describe("nucleus table view",()=>{
       "核小体数","核小体の面積 / µm²","核小体の面積 / 核","最大の核小体 / 核小体全体","核小体の離心率","状態"]);
     // The same nucleus's absolute nucleolar area and its fraction of the nucleus are both read.
     expect(view.rows[0].cells.map(cell=>cell.text)).toEqual(["6.3","2,500","40.3","30.0","2","1.25","20.0%","80.0%","0.500","除外した核小体 1"]);
+  });
+  it("calls a colour without a stain as its file does",()=>{
+    expect(nucleusTableView(table,[{id:"dna",label:"核"},{id:"npm1",label:"抗体",stain:null}]).columns.map(column=>column.label).slice(2,4)).toEqual(["核 積算","抗体 平均"]);
   });
   it("adds nucleolar circularity after eccentricity only to tables computed with it, and names why it is missing (2026-12-21)",()=>{
     // A table saved before circularity (the public demo's recordings) keeps its columns as they were.

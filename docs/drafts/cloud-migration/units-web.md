@@ -751,7 +751,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 |---|---|---|---|---|
 | 1 | 1-12 | 中 | W13-2、K5-2 | なし |
 
-**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。
+**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。 W13 は、画像の取り込みの窓口 `POST /v1/workspaces/{wid}/imports` も Web サービスで開く（選んだファイルは保管先へ直接送り、読み取りは K12 で動く）。
 
 **変えるもの**
 - `api/cloud/uploads.py`、`web/lib/cloud-messages.ts`（`upload_incomplete`「届いていない画像があります。もう一度送ってください。」と `upload_hash_mismatch`）、`scripts/measure_upload_memory.py`（新規）。
@@ -801,6 +801,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 |---|---|---|---|---|
 | 1 | 1-12 | 中 | W02 | なし。PC 版は、いまの `POST /v1/intake/inspect` を使い続ける |
 
+**2026-12-25：この作業で作ったブラウザーの判定は、[どんな画像も開く設計](../open-any-image/plan.md)の R4 でなくした。** 選んだファイルは、文書など画像ではないと名前で言い切れるものを除き、判定せずに送る。下は、作った時の記録。
+
 **目的** 選んだ画像の種類、大きさ、チャンネル、縮小画像を、送らずにブラウザーの中で調べる。いまは確認のために 1 回、登録のためにもう 1 回送っている。
 
 **いまの動き** `web/lib/workspace/intake-list.ts:80-98` の `judge` が、1 枚ずつ `POST /v1/intake/inspect` へ送る（同時に 1 枚。`:58`）。答えは `api/intake.py:92-113` の `inspect_region_file` が、登録と同じ読み取り処理で作る。ブラウザーで見ているのは、OME の印と、RGB かどうかだけ（`web/lib/workspace/tiff-intake.ts`）。
@@ -836,6 +838,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
 | 1 | 1-12 | 大 | W13-3、W14-1、W09-1 | なし。PC 版は 1 視野ずつ API へ送る |
+
+**2026-12-25：[どんな画像も開く設計](../open-any-image/plan.md)の R4 で、画面の送り方を「取り込み」（`web/lib/workspace/imports.ts`）に替えた。** 下の「いまの動き」と「変えるもの」は前の形なので、始める前に書き直す。続きから送ること、同時に送る数、届いた画像から出すことは、PC 版ではもうできる。
 
 **目的** 1 視野目を最初に、その後は同時に 4 枚まで、それぞれ 1 回だけ送り、届いた視野から登録する。
 
@@ -884,6 +888,8 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
 | 1 | 1-12 | 中 | W14-2 | なし |
+
+**2026-12-25：[どんな画像も開く設計](../open-any-image/plan.md)の R4 で、画面の送り方を「取り込み」（`web/lib/workspace/imports.ts`）に替えた。** 下の「いまの動き」と「変えるもの」は前の形なので、始める前に書き直す。続きから送ること、同時に送る数、届いた画像から出すことは、PC 版ではもうできる。
 
 **目的** 画面を開き直しても、届いていない画像だけを送って終えられるようにする。どの画像に核が写っているかを、送る前に決められるようにする。
 

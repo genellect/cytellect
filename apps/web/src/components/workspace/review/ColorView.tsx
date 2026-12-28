@@ -16,7 +16,7 @@ export interface ColorView {
   legend:(fieldId:string)=>Array<{key:string;label:string;count?:number}>|undefined;
   fills:(fieldId:string)=>Array<{id:number;points:Point[]}>|undefined;
   gateTable:(fieldId:string)=>NucleusTableGate|undefined;
-  heading:(nucleusTable:boolean,rows:MeasurementRow[])=>string;
+  heading:(nucleusTable:boolean,rows:MeasurementRow[],fieldId:string)=>string;
   next:NextAction|null;
 }
 
