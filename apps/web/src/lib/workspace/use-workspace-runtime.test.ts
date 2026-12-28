@@ -206,6 +206,51 @@ describe("functional workspace runtime",()=>{
       expect(runtime.detecting).toBe(true);finish();await detection;expect(runtime.getSnapshot().busy).toBe(false);
     });
   });
+  describe("the experiment design while the nuclei are being detected",()=>{
+    const design=(label:string)=>({version:"1.0.0",layout:"single",groups:[{id:"g",label}],control_group_id:null,runs:[],fields:{}} as unknown as import("./experiment-design").ExperimentDesign);
+    async function detecting(){
+      const context=fixture(false),{adapter,recipe,runtime,writeSpecification}=context;
+      const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
+      let begin:()=>void=()=>undefined,finish:()=>void=()=>undefined;const begun=new Promise<void>(resolve=>{begin=resolve;}),finished=new Promise<void>(resolve=>{finish=resolve;});
+      const startWorkspaceRun=vi.fn(async()=>{await begun;return run;}),acceptWorkspaceRun=vi.fn();
+      Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
+      await runtime.load("w");const detection=runtime.detectNuclei(["f1"]);await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
+      await vi.waitFor(()=>expect(startWorkspaceRun).toHaveBeenCalled());
+      const written=()=>writeSpecification.mock.calls.map(call=>(call[1].spec as {experiment?:{groups:Array<{label:string}>}}|null)?.experiment?.groups[0].label).filter(Boolean);
+      return {...context,detection,begin,finish,startWorkspaceRun,acceptWorkspaceRun,written};
+    }
+    it("is saved at once, and what the detection finds stays usable",async()=>{
+      const {runtime,detection,begin,finish,written,acceptWorkspaceRun}=await detecting();begin();
+      await runtime.saveExperiment(design("A"));
+      expect(runtime.detecting).toBe(true);expect(written()).toEqual(["A"]);expect(runtime.experiment()?.groups[0].label).toBe("A");expect(runtime.getSnapshot().waiting).toBe("");
+      await runtime.applySetup({stains:[],design:design("B")});expect(runtime.detecting).toBe(true);expect(written()).toEqual(["A","B"]);
+      finish();await detection;
+      expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
+      await runtime.acceptRun("nuclei");expect(acceptWorkspaceRun).toHaveBeenCalledTimes(1);
+    });
+    it("is saved once the run exists, which is bound to the settings that it starts from",async()=>{
+      const {runtime,detection,begin,finish,written}=await detecting(),saved=runtime.saveExperiment(design("A"));
+      await new Promise(resolve=>setTimeout(resolve,10));expect(written()).toEqual([]);
+      begin();await saved;expect(written()).toEqual(["A"]);expect(runtime.detecting).toBe(true);
+      finish();await detection;
+    });
+    it("is saved one change after the other, and before an action that comes when the detection ends",async()=>{
+      const {runtime,writeSpecification,detection,begin,finish,written,startWorkspaceRun}=await detecting();begin();
+      const write=writeSpecification.getMockImplementation()!;let running=0,most=0;
+      writeSpecification.mockImplementation(async(...value)=>{most=Math.max(most,++running);await new Promise(resolve=>setTimeout(resolve,15));try{return await write(...value);}finally{running--;}});
+      const saved=[runtime.saveExperiment(design("A")),runtime.saveExperiment(design("B"))];finish();await detection;
+      const measured=runtime.run("nuclei").catch(()=>undefined);await Promise.all(saved);
+      expect(written().slice(0,2)).toEqual(["A","B"]);expect(runtime.experiment()?.groups[0].label).toBe("B");await measured;
+      expect(most).toBe(1);expect(startWorkspaceRun.mock.calls.length).toBeLessThanOrEqual(2);expect(runtime.getSnapshot().busy).toBe(false);
+    });
+    it("says why it could not be saved, and the detection goes on",async()=>{
+      const {runtime,writeSpecification,detection,begin,finish}=await detecting();begin();
+      writeSpecification.mockRejectedValueOnce(new Error("offline"));
+      await expect(runtime.saveExperiment(design("A"))).rejects.toThrow("offline");
+      expect(runtime.detecting).toBe(true);expect(runtime.arranging).toBe(false);expect(runtime.getSnapshot().error).not.toBe("");
+      finish();await detection;expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
+    });
+  });
   it("defines nucleoli by the recorded NPM1 until the researcher or saved settings decide (A02)",async()=>{
     const channels=[{id:"c4",label:"Hoechst",stain:"Hoechst",role:"nuclear" as const},{id:"c5",label:"NPM1",stain:"NPM1",role:null as "measure"|null}];
     const open=async(initial?:import("./use-workspace-runtime").RuntimeSpecification)=>{const context=fixture(false,initial);

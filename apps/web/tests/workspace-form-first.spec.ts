@@ -41,3 +41,37 @@ test("images come first, with every choice added to the ones before, and go to t
   expect(state.unexpected).toEqual([]);
   expect(state.pageErrors).toEqual([]);
 });
+
+/** The first detection also starts the detector: on a slow computer it takes a minute. */
+test("the number of screens, the groups and the runs are chosen while the nuclei are still being detected",async({page,context})=>{
+  const stained={channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]};
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained});
+  let end!:()=>void;const ended=new Promise<void>(done=>{end=done;});
+  await page.route("**/v1/workspaces/w/runs/run-*",async route=>{await ended;await route.fallback();});
+  await page.goto("/workspace?id=w");
+  const cards=page.getByRole("complementary",{name:"視野一覧"}).locator("[class*=fieldCard]"),status=page.locator("header").getByRole("status").first();
+  await page.getByTestId("file-input").setInputFiles([chosenFile("A01.czi"),chosenFile("A02.czi")]);await expect(cards).toHaveCount(2);
+  await expect(status).toContainText("核を検出中");
+  const saved=()=>state.specification.spec?.experiment;
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
+  await page.getByRole("button",{name:/^1 画面/}).click();
+  // Saved at once, and the images take the only run and group without a step of their own.
+  await expect.poll(()=>saved()?.layout).toBe("single");
+  await expect.poll(()=>Object.keys(saved()?.fields??{}).sort()).toEqual(["field-1","field-2"]);
+  await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
+  const name=page.getByRole("region",{name:"実験デザイン"}).getByLabel("群の名前").first();
+  await name.fill("DMSO");await name.blur();
+  await expect.poll(()=>saved()?.groups[0].label).toBe("DMSO");
+  // So is the place of an image that comes meanwhile; its stain is saved with the end of the detection.
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
+  await page.getByTestId("file-input").setInputFiles([chosenFile("A03.czi")]);await expect(cards).toHaveCount(3);
+  await expect.poll(()=>Object.keys(saved()?.fields??{}).sort()).toEqual(["field-1","field-2","field-3"]);
+  await expect(status).toContainText("核を検出中");
+  // What the detection finds is still that of these images: nothing is detected again, and it can be used.
+  end();
+  await expect(cards.filter({hasText:"（候補）"})).toHaveCount(3);
+  await expect(page.getByRole("button",{name:/^この輪郭を使う/})).toBeEnabled();
+  expect(state.detected).toEqual([["field-1","field-2"],["field-3"]]);
+  expect(state.unexpected).toEqual([]);
+  expect(state.pageErrors).toEqual([]);
+});

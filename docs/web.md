@@ -108,7 +108,9 @@ sends nothing later. A message does not wait for the nuclear detection after reg
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
 stains and applying wait as before, because an answer made for other adopted results could not be applied. An action
 chosen while the detection runs follows it, and the header says so (「核の検出が終わりしだい実行します · 8/18 視野」);
-実行を中止 then ends the detection and the analysis that waits. The text leaves the input once the conversation holds the message (a request that never reached
+実行を中止 then ends the detection and the analysis that waits. The experiment design does not wait for it either: one or two
+screens, groups, runs and the places of added images are saved beside the detection, which does not read them and whose
+outlines stay usable. Stains can be named meanwhile too; saving them ends the detection early, and it starts again under them. The text leaves the input once the conversation holds the message (a request that never reached
 the API keeps what was typed). 「設定を適用」 and 「適用して試行」 under an answer are the only ways an answer changes
 settings or runs a preview, followed by 「解析設定を表示」 and 「AIによる設定変更を戻す」; when some fields fail, the
 message still records what was applied and run, and the failed fields are reported. An answer that proposes a nuclear
