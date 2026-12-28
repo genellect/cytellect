@@ -10,19 +10,18 @@ from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
 from ..config import Settings
 from ..db import Store, attempts, jobs, revisions
-from ..files import StorageError
 from . import job_queue, tickets
 from .bundle import job_bundle
 from .dispatch import dispatch
 from .logs import described, log
 from .objects import run_place
-from .outputs import declare
+from .outputs import LARGEST_BODY, declare
 
-LARGEST_BODY = 8 * 1024**2
 HEARTBEAT_SECONDS = 30
 SESSION_SPARE = 120.0  # after the longest time that a stage may take, for its files and its end
 LONGEST_SESSION = 900.0
@@ -77,14 +76,17 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
     def ticket(use: str) -> Callable[[Request], dict[str, Any]]:
         def shown(request: Request) -> dict[str, Any]:
             kind, _, text = request.headers.get("authorization", "").partition(" ")
-            with store.read() as conn:
-                now = store.now(conn)
             try:
                 if kind != "Bearer":
                     raise ValueError("ticket_invalid")
-                return tickets.read(settings.ticket_key, text, use=use, environment=settings.environment, now=now)
+                # Whether it is one of ours comes first: the database is not asked for a ticket that anybody can make up.
+                claims = tickets.read(settings.ticket_key, text, use=use, environment=settings.environment, now=0)
             except ValueError:
                 raise HTTPException(401, "ticket_invalid") from None
+            with store.read() as conn:
+                if store.now(conn) > claims["exp"]:
+                    raise HTTPException(401, "ticket_invalid")
+            return claims
         return shown
 
     Start = Annotated[dict[str, Any], Depends(ticket("start"))]
@@ -129,9 +131,9 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         try:
             bundle = job_bundle(store, job)
             files = store.files.sources(bundle.files)  # type: ignore[attr-defined]
-        except StorageError:
-            raise  # Asked again it may answer. If not, the job is taken back when nobody is heard of.
-        except Exception as error:
+        except (HTTPException, SQLAlchemyError):
+            raise  # The database is busy or gone, which says nothing of the job. The container asks again.
+        except Exception as error:  # After a fault of the storage the job waits for it (job_queue.finish).
             from cytellect_worker.errors import storage_code
 
             code = storage_code(error) or "analysis_failed"

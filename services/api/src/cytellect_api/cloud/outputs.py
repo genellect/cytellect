@@ -26,6 +26,7 @@ from .objects import Objects, run_key
 # An experiment has as many images as there is room for, and a comparison takes over the outlines of all of them. So many files can
 # be named in one request of a container, and their addresses in one answer (contracts.md, section 6.4).
 MOST_FILES = 40_000
+LARGEST_BODY = 8 * 1024**2  # of a request of a container (worker_routes.py)
 MOST_BYTES = 512 * 1024**2  # of all files of a result as they are kept, without its ZIPs
 LARGEST_ZIP = 4 * 1024**3
 # An export can be made again at any time, and it may hold the originals once more. It can be saved for so many days after it was made.
