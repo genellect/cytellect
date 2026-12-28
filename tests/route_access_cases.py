@@ -121,7 +121,7 @@ CASES: dict[tuple[str, str], Case] = {
     ("PUT", "/v1/workspaces/{wid}/imports/{iid}/arrangement"): Case({"version": 0}),
     ("GET", "/v1/workspaces/{wid}/imports/{iid}/files"): Case(),
     ("POST", "/v1/workspaces/{wid}/imports/{iid}/files"): Case(FILES),
-    ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): Case(content=b"x"),
+    ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): Case(content=b""),  # Nothing is sent: the answer to that would tell the size of a file.
     ("DELETE", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): Case(),
     ("POST", "/v1/workspaces/{wid}/imports/{iid}/start"): Case(),
     ("PUT", "/v1/workspaces/{wid}/reading"): Case({"field_id": "{field}", "reading": None}),
@@ -330,14 +330,16 @@ FOREIGN: dict[tuple[str, str], dict[str, At]] = {
 # that looks so is an entry of `FOREIGN`.
 _IN_THE_REQUEST = "a part of the experiment in the request"
 NO_NUMBERS: dict[str, str] = {
-    **dict.fromkeys(("channel_id", "gfp_channel_id", "nuclear_channel_id", "defining_channel_id", "x_channel_id", "confirmed_channel_ids", "channel"), "a colour of an image"),
+    **dict.fromkeys(("channel_id", "gfp_channel_id", "nuclear_channel_id", "defining_channel_id", "x_channel_id", "confirmed_channel_ids",
+                     *(f"spec.{name}.channel" for name in ("metrics", "figure_proposals", "processing.nuclei", "processing.nucleoli", "processing.cells", "processing.signal",
+                                                           "additional_analyses.x", "additional_analyses.y", "statistics.method.x", "statistics.method.y"))), "a colour of an image"),
     **dict.fromkeys(("region_id", "nucleus_id", *(f"/v1/revisions/{{rid}}/{name}" for name in ("edits ids", "edits parent_id", "region-edits ids"))), "a region of an outline"),
     **dict.fromkeys(("region_set_id", "recipe.id", "candidate_id", "plan_candidate_id", "family_id"), "a name in the request, or one that this code knows"),
-    **dict.fromkeys(("group_id", "control_group_id", "level_id", "stratum_id", "unit_id", "levels"), _IN_THE_REQUEST),
+    **dict.fromkeys(("group_id", "control_group_id", "level_id", "stratum_id", "unit_id", "spec.experiment.strata.levels"), _IN_THE_REQUEST),
     **dict.fromkeys((*(f"experiment.{name}.id" for name in ("groups", "second.levels", "units")),
                      *(f"spec.experiment.{name}.id" for name in ("groups", "second.levels", "units", "factors", "factors.levels", "runs", "strata")),
                      "spec.experiment.fields.run_id", "entries.intake.target.run_id", "workspace_selection.entries.intake.target.run_id"), _IN_THE_REQUEST),
     **dict.fromkeys(("request_id", "client_upload_id", "entries.id", "workspace_selection.entries.id"), "chosen by who asks, and looked for in their analysis alone"),
     **dict.fromkeys(("control_field_ids", "gfp_negative_control_fields", "accept_invalidated_fields", "image_fields"), "among the images of the analysis"),
-    "nuclear_channels": "a colour for images that `field_ids` has to name as well",
+    "/v1/workspaces/{wid}/runs nuclear_channels": "a colour for images that `field_ids` has to name as well",
 }
