@@ -262,7 +262,7 @@ def _analysis(found: _Collected, job: Mapping[str, Any]) -> None:
     config = revision["config"]
     images, recipe = config["field_ids"], config.get("recipe") or {}
     # What the stage before has left (cloud/outputs.py, ANSWERS). An analysis that is tried again begins with the GPU, which makes them anew.
-    if job["stage"] != "gpu" and (answers := (job["payload"] or {}).get("gpu_result_dir")):
+    if job.get("stage") != "gpu" and (answers := (job["payload"] or {}).get("gpu_result_dir")):
         attempt = found.store.one(attempts, id=answers.rpartition("/")[2])
         if attempt is not None and attempt["workspace_id"] == found.workspace:
             found.files(answers, sorted(attempt["outputs"] or ()))
