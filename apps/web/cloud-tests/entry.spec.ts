@@ -63,7 +63,7 @@ const drop = (page: Page, given = IMAGES) => page.evaluate(images => {
   return event.defaultPrevented;
 }, given);
 /** Answers to `path` wait until the function that this returns is called. */
-async function hold(page: Page, path: string) {
+async function hold(page: Page, path: string | RegExp) {
   let go!: () => void;
   const free = new Promise<void>(done => { go = done; });
   await page.route(path, async route => { await free; await route.continue().catch(() => undefined); });
@@ -204,6 +204,8 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   await asleep.goto("/workspace/");
   await dropFolder(asleep);
   await expect(added(asleep)).toBeVisible();
+  // Nor does it ask how its analysis goes on: the images are the first that it sends.
+  const wake = await hold(asleep, /\/v1\/(?!workspaces\/[^/]+\/imports)/);
   await signOut(page);
   await signIn(page, SUZUKI);
   const analyses = async () => (await (await context.request.get("/v1/workspaces")).json() as unknown[]).length;
@@ -212,6 +214,7 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   // Brought to the front, the tab would hear of it before.
   await drop(asleep, SECOND_FIELD);
   expect((await answer).status()).toBe(409);
+  wake();
   await asleep.bringToFront();
   // It becomes the new person's tab, with nothing of the one before.
   await expect(asleep).toHaveURL(/:\d+\/$/);
