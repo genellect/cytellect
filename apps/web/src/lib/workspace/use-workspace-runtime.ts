@@ -5,7 +5,7 @@ import type {Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {recorded, createApiAdapter, measurementUnder, nuclearRecipe, type MeasurementPolicy, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
+import {recorded, automaticBackground, createApiAdapter, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
@@ -102,7 +102,7 @@ const picked = (id:string, choice?:FieldChoice) => choice===undefined || (typeof
 /** What is read from results and changes no detection or measurement, as the API compares a run's specification
  * (workspace_runs.READING_ONLY): saving it keeps a run's candidates (#317 D4, U05). */
 const READING_ONLY=["primary_outcome","requested_metric","metrics","selection","statistics","additional_analyses","figure_proposals","figure","figure_presentation","experiment"] as const;
-export interface RuntimeSpecification {version:number; /** Why a threshold that was typed in is found automatically now, in the service's words. */ threshold_note?:string|null; experiment_sha256?:string; spec:({channel_assignment_version:number;target:ReviewTarget;settings:RuntimeSettings;processing:ProposalProcessing|null;measurement:MeasurementPolicy|null;selection?:unknown;statistics?:unknown;figure?:unknown;metrics?:unknown[];additional_analyses?:unknown[];figure_proposals?:unknown[];figure_presentation?:unknown;experiment?:ExperimentDesign|null;requested_metric?:RequestedMetric|null;backgrounds?:Record<string,Record<string,{polygon:Point[];confirmed:true}>>;confirmed_channel_ids?:string[]})|null}
+export interface RuntimeSpecification {version:number; /** Why a threshold that was typed in is found automatically now, in the service's words. */ threshold_note?:string|null; experiment_sha256?:string; spec:({channel_assignment_version:number;target:ReviewTarget;settings:RuntimeSettings;processing:ProposalProcessing|null;measurement:typeof rawMeasurement|null;selection?:unknown;statistics?:unknown;figure?:unknown;metrics?:unknown[];additional_analyses?:unknown[];figure_proposals?:unknown[];figure_presentation?:unknown;experiment?:ExperimentDesign|null;requested_metric?:RequestedMetric|null;backgrounds?:Record<string,Record<string,{polygon:Point[];confirmed:true}>>;confirmed_channel_ids?:string[]})|null}
 
 type Dependencies = {adapter?:Adapter; /** The name a new workspace gets. */ title?:string; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
   readSpecification?:(workspace:string)=>Promise<RuntimeSpecification>; writeSpecification?:(workspace:string,value:RuntimeSpecification)=>Promise<RuntimeSpecification>};
@@ -112,6 +112,9 @@ const message = (error:unknown) => error instanceof ApiError ? errorMessage(erro
 const fingerprint = (value:unknown):string => JSON.stringify(value,(_,item) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
 // The API stores an absent nucleolar parent and an absent nucleus diameter as null; the client omits them.
 const comparableRecipe = (recipe:Recipe) => Object.fromEntries(Object.entries(recipe).filter(([key,value])=>value!==null||!["nucleolar_revision_id","nucleus_diameter_px"].includes(key)));
+/** Raw values are the same in every version of their measurement, and the API measures an analysis in the version that it holds
+ * (region_enqueue.raw_version_of). So settings that differ in the version alone are the same, as for the API (same_detection_spec). */
+const unversioned = (spec:Record<string,unknown>|null|undefined) => spec && {...spec,measurement:(spec.measurement as {mode?:string}|null|undefined)?.mode ?? null};
 export const sameRuntimeRecipe = (a:Recipe,b:Recipe) => fingerprint(comparableRecipe(a)) === fingerprint(comparableRecipe(b));
 
 /** Legacy marker records store an unused sigma; display the operation actually replayed. */
@@ -500,12 +503,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     try{return await accept();}catch(error){throw outdated(error)?new Error("画像の染色か採用が、ほかの画面で変わりました。もう一度操作してください。"):error;}
   }
   async function checkCurrent(){const id=workspace();if(!await adapter.isSelectionCurrent(id))throw new Outdated("別の画面で採用状態が変わりました。再読み込みしてください。");if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Outdated("染色設定が変更されています。再読み込みしてください。");}
-  const savedMeasurement=()=>specification.spec?.measurement;
   function currentSpecification(target:ReviewTarget){
     const saved:Record<string,unknown>={...specification.spec};
     if(requestedChoice!==undefined){if(requestedChoice)saved.requested_metric=requestedChoice;else delete saved.requested_metric;}
     return {...saved as NonNullable<RuntimeSpecification["spec"]>,channel_assignment_version:state.assignments.version,target,settings:state.settings,processing:state.processing?{...state.processing,cells:state.processing.cells??null}:null,
-      measurement:measurementUnder(state.settings.background,savedMeasurement())};
+      measurement:state.settings.background === "confirmed_roi" ? null : state.settings.background === "automatic" ? automaticBackground : rawMeasurement};
   }
   async function writeDesign(experiment:ExperimentDesign){
     const id=workspace(),saved=await writeSpecification(id,{version:specification.version,spec:{...currentSpecification(specification.spec?.target??state.activeTarget),experiment}});
@@ -514,7 +516,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function persistSpecification(target:ReviewTarget,wanted=()=>true){
     const spec=currentSpecification(target);
-    if(!specificationDirty&&fingerprint(specification.spec)===fingerprint(spec))return;
+    if(!specificationDirty&&fingerprint(unversioned(specification.spec))===fingerprint(unversioned(spec)))return;
     const choice=requestedChoice,id=workspace(),saved=await writeSpecification(id,{version:specification.version,spec});
     // Another workspace opened meanwhile keeps its own settings, and an answer that came too late changes nothing.
     if(state.data?.workspaceId!==id)return;
@@ -532,7 +534,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const of=[state.settings,state.processing,specification.spec,state.assignments];
     // The conditions are the same for every field, and asked for by every card of the list.
     if(!conditions||conditions.of.some((value,position)=>value!==of[position])){const detection:Record<string,unknown>={...specification.spec};for(const key of [...READING_ONLY,"channel_assignment_version"])delete detection[key];
-      conditions={of,text:fingerprint({settings:state.settings,processing:state.processing,spec:detection}),stains:new Map()};}
+      conditions={of,text:fingerprint({settings:state.settings,processing:state.processing,spec:unversioned(detection)}),stains:new Map()};}
     let stains=conditions.stains.get(field);if(stains===undefined){stains=fingerprint(effectiveChannelAssignments(state.assignments,field));conditions.stains.set(field,stains);}
     return `${conditions.text}\n${stains}\n${Object.entries(currentTargets.get(field)??{}).map(([target,value])=>`${target}:${value?.result.revision}`).sort().join()}`;}
   let conditions:{of:unknown[];text:string;stains:Map<string,string>}|null=null;
@@ -632,7 +634,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const progress=(kind:string)=>(status:string)=>publish({operation:`${fieldName(field)}：${kind} ${status==="queued"?"開始待ち":status==="running"?"検出・測定中":"結果を取得中"}`});
     async function perform(kind:ReviewTarget,recipe:Recipe){
       if(!input!.image_info.channels.some(value=>value.channel_id===recipe.defining_channel_id))throw new Error("検出用チャンネルの画像がありません。");
-      const result=await adapter.run(workspace(),field,recipe,progress(labels[kind]),measurementUnder(state.settings.background==="automatic"?"automatic":"raw",savedMeasurement())??undefined,{adopt:!preview});
+      const result=await adapter.run(workspace(),field,recipe,progress(labels[kind]),state.settings.background==="automatic"?automaticBackground:rawMeasurement,{adopt:!preview});
       if(preview){const values={...candidateStore.get(field)};if(kind==="nuclei"){delete values.nucleoli;delete values.nucleoplasm;}if(kind==="nucleoli")delete values.nucleoplasm;values[kind]={result,recipe,settingsFingerprint:signature};candidateStore.set(field,values);publish({});}
       else {const previous=currentTargets.get(field)?.[kind];if(previous){history(field,kind).undo.push(previous);history(field,kind).redo=[];}adopted(field,kind,result,recipe);}
       if(kind==="nuclei"){delete targets.nucleoli;delete targets.nucleoplasm;}if(kind==="nucleoli")delete targets.nucleoplasm;targets[kind]={result,recipe};
@@ -941,7 +943,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const presentation=mergedPresentation(prior?.figure_presentation,(draft as {figure_presentation?:FigurePresentationDraft|null}).figure_presentation);
     const composed=(draft as {figure_presentation?:unknown}).figure_presentation&&(figure as {composition_by?:string}).composition_by!=="researcher"?{composition_by:"proposal"}:{};
     const nextProcessing=automatic?processing?{...processing,signal:null}:null:state.processing;
-    const spec:NonNullable<RuntimeSpecification["spec"]>={...prior,channel_assignment_version:state.assignments.version,target,settings,processing:nextProcessing,measurement:measurementUnder(settings.background,savedMeasurement()),
+    const spec:NonNullable<RuntimeSpecification["spec"]>={...prior,channel_assignment_version:state.assignments.version,target,settings,processing:nextProcessing,measurement:settings.background==="confirmed_roi"?null:settings.background==="automatic"?automaticBackground:rawMeasurement,
       metrics,selection,additional_analyses:draft.additional_analyses??[],figure_proposals:draft.figures,
       // The figure's composition and legend facts (prompt 2026-11-19.1); an earlier draft has none.
       figure_presentation:presentation,

@@ -82,14 +82,6 @@ export type MeasurementPolicy = {version: "1.1.0" | "1.3.0"; mode: "raw_intensit
 /** Raw values with the level of the background beside them. The API measures an analysis that already holds raw values in the version of these. */
 export const rawMeasurement: MeasurementPolicy = {version: "1.3.0", mode: "raw_intensity"};
 export const automaticBackground: MeasurementPolicy = {version: "1.2.0", mode: "automatic_background"};
-/** How values are measured under a choice of the background (null: under the background that the researcher outlined). 1.1.0 and
- * 1.3.0 give the same raw values, so an analysis keeps the one that it has: written anew, its settings would look changed, and
- * the outlines that were detected under them would be lost. `saved`: the measurement of its specification. */
-export function measurementUnder(background: unknown, saved?: {version?: string; mode?: string} | null): MeasurementPolicy | null {
-  if (background === "confirmed_roi") return null;
-  if (background === "automatic") return automaticBackground;
-  return saved?.mode === "raw_intensity" && (saved.version === "1.1.0" || saved.version === "1.3.0") ? {version: saved.version, mode: "raw_intensity"} : rawMeasurement;
-}
 const measurementOf = (result: SavedResult) => result.measurement !== undefined ? result.measurement : result.protocol === "1.0.0" ? null : result.protocol === "2.0.0" ? {version:"1.0.0",mode:"area_only"} : result.protocol === "4.0.0" ? automaticBackground : {version:"1.1.0",mode:"raw_intensity"};
 interface Report {
   revision_id: string; protocol_version?: string; field_tables: Record<string, {rows: MeasurementRow[]; channel_provenance?: MeasuredChannelProvenance[]}>;
