@@ -297,7 +297,7 @@ export const messages:Record<string,string> = {
  region_comparison_metadata_required:"条件・試料・実験回と、必要な対応ペアを記録してください。",
  region_comparison_sample_identity_mismatch:"同じ条件・試料に異なる実験回が記録されています。試料の対応を確認してください。",
  region_comparison_condition_scope_mismatch:"対象条件と指定した比較の組み合わせが一致しません。",
- region_comparison_unit_without_values:"核などの測定値が 1 つもない実験回があるので、比較できません。その回の画像を理由を付けて除外すると、残りの回で比較できます。",
+ region_comparison_unit_without_values:"核などの測定値が 1 つもない実験回があるので、比較できません。その回の画像を理由を付けて除外してください。対応のある比較では、同じ回のほかの群の画像も除外します。",
  region_comparison_acquisition_review_required:"撮影条件と測定値を比較できる根拠を確認してください。",
  region_comparison_acquisition_batch_required:"輝度比較には実際の撮影日またはバッチの記録が必要です。",
  region_comparison_condition_batch_confounded:"比較する条件で撮影バッチが完全に分かれています。条件の差と撮影の差を区別できません。",

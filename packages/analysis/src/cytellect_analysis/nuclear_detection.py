@@ -20,9 +20,9 @@ finest copy of 1.2.0, the detector also looks at an enlarged one, in tiles if ne
 beyond 4,096 px is searched in windows of it and then detected as a whole at the size found there
 (``detect_sized_field``). And it does not count objects that are far wider than most of the same detection
 (``_without_outsized``), nor takes the wide objects of one copy for the whole nuclei of another that lie beside them
-(``_misses``): under 1.2.0 a bright band of tissue in the field set the size, and hundreds of small nuclei were lost. And objects
-that do not stand out from the noise of the image are none (nuclear_noise.py): the detector outlines the noise of an empty field, and
-on an enlarged copy single pixels. Where none of this applies, the two protocols are the same; ``_misses`` can decide by itself, without anything wide in the image.
+(``_misses``): under 1.2.0 a bright band of tissue in the field set the size, and hundreds of small nuclei were lost. Where none of
+this applies, the two protocols are the same; ``_misses`` can decide by itself, without anything wide in the image. What an
+enlarged copy shows without standing out from the noise of the image does not count, nor do the blocks of a flat JPEG (nuclear_noise.py).
 
 Nothing here looks at where an image comes from, and measurements use the original pixels as before. The methods that
 were compared, the images and the results, failures included: docs/public-nuclear-size-validation.md.
@@ -44,7 +44,7 @@ from skimage.transform import resize
 
 from .engine import nuclear_detection_shape
 from .field_bands import band_rows, label_areas, let_go
-from .nuclear_noise import is_noise, noise_of
+from .nuclear_noise import noise_of, only_blocks, stands_out
 from .nuclear_scale import (
     MINIMUM_DETECTION_SIDE,
     TARGET_DIAMETER_PX,
@@ -250,8 +250,7 @@ class _Look:
     structure: _Structure
     judged: np.ndarray  # the labels without outsized objects
     outsized: int  # how many those are
-    noise: int  # how many objects were found that are no more than the noise of the image: then none of them counts
-    seen: float  # the typical diameter of what was found, also where it is noise
+    noise: int  # how many objects were found that are noise or blocks of a JPEG (nuclear_noise.py): then none of them counts
     opened: dict[float, float] = field(default_factory=dict)
 
     def left_open(self, sigma: float) -> float:
@@ -279,13 +278,13 @@ def _shares(looks: list[_Look]) -> list[float]:
     may not follow a glow. So every detection is judged against the backgrounds that go with the nuclei of each. It has to
     hold against all of them: the root mean square of what is left open counts, in which one good value does not hide a bad
     one, as it would for an embryo, which against the background of its nuclei explains nothing. A background as smooth as
-    the field is wide, or smoother, hardly shows itself in the field: it counts in proportion. A detection of noise explains
-    nothing, but its terms stay: that one copy showed noise says nothing for another one.
+    the field is wide, or smoother, hardly shows itself in the field: it counts in proportion.
     """
-    if not any(look.nuclei for look in looks):
+    looks_with = [look for look in looks if look.nuclei]
+    if not looks_with:
         return [0.0] * len(looks)
-    structure = looks[0].structure
-    terms = [structure.smoothness(look.seen) for look in looks if look.nuclei or look.noise]
+    structure = looks_with[0].structure
+    terms = [structure.smoothness(look.diameter) for look in looks_with]
     weights = [min(1.0, max(structure.grid.shape) / (BACKGROUND_SHOWN * sigma)) for sigma in terms]
 
     def share(look: _Look) -> float:
@@ -343,6 +342,14 @@ def _enlarged_side(shape: tuple[int, ...], diameter_px: float) -> float | None:
     return None if diameter_px * finest / length >= SMALL_DIAMETER_PX or side < MINIMUM_DETECTION_SIDE else side
 
 
+def _told(look: _Look, share: float) -> dict[str, Any]:
+    """A detection as the record holds it."""
+    return {"reason": look.reason, "looked_for_diameter_px": look.expected, "detection_max_side_px": look.side,
+            "detection_long_side_px": look.copy, "nuclei": look.nuclei + look.outsized + look.noise,
+            "typical_diameter_px": look.diameter or None, "explained_share": round(share, 4),
+            **({"outsized": look.outsized} if look.outsized else {}), **({"noise": look.noise} if look.noise else {})}
+
+
 def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], tuple[np.ndarray, dict]], *,
                         diameter_px: float | None = None, protocol: str = PROTOCOL) -> tuple[np.ndarray, dict, dict[str, Any]]:
     """The labels that are kept, the engine's record of them, and how their size was found.
@@ -364,7 +371,7 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
     length, finest = max(image.shape), max(nuclear_detection_shape(image.shape))
     coarsest = min(finest, _coarsest(image.shape))
     structure = _Structure(image)
-    grain = cache(lambda: noise_of(image))
+    grain = cache(lambda: noise_of(image))  # needed only for an enlarged copy
     looks: list[_Look] = []
 
     allowed = MAXIMUM_LOOKS
@@ -384,10 +391,11 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
         diameter, nuclei = _typical_diameter(judged)
         if outsized:  # clumps of any size may lie between: their area does not tell the size of the nuclei
             diameter = usual
-        noise, seen = 0, diameter
-        if protocol != PROTOCOL_1_2 and nuclei and is_noise(image, judged, grain()):
+        noise = 0
+        if protocol != PROTOCOL_1_2 and nuclei and (
+                not stands_out(image, judged, grain()) if reason == "enlarged" else only_blocks(image, np.bincount(judged.ravel())[1:])):
             judged, noise, nuclei, outsized, diameter = np.zeros_like(judged), nuclei + outsized, 0, 0, 0.0
-        looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure, judged, outsized, noise, seen))
+        looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure, judged, outsized, noise))
         return True
 
     def in_pieces(found: _Look) -> bool:
@@ -396,7 +404,7 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
     def look_enlarged(best: _Look, *, certain: bool, last: bool = False) -> None:
         """Small nuclei: the detector found them, or it explains little and the image suggests them. ``certain``: they are
         not the pieces of larger ones, which a coarser copy shows whole."""
-        if protocol == PROTOCOL_1_2 or any(old.copy > finest for old in looks):
+        if protocol == PROTOCOL_1_2 or any(old.copy > finest or old.noise for old in looks):
             return
         small = [size for size in record["diameters_px"] if _enlarged_side(image.shape, size)]
         if best.nuclei and not _is_nothing(best, looks) and _enlarged_side(image.shape, best.diameter):
@@ -436,7 +444,15 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
                 look(finest, reason="finest", more=True)  # not pieces, but nuclei on a copy made for something wide
         look_enlarged(_choose(looks, protocol), certain=True, last=True)
         kept = _choose(looks, protocol)
-    nothing = not kept.nuclei or _is_nothing(kept, looks)
+    # Where single blocks of a JPEG are all that the finest copy shows, a coarser one shows several of them as one.
+    blocks = any(old.noise and old.reason != "enlarged" for old in looks)
+    nothing = blocks or _is_nothing(kept, looks)
+    if not blocks and (refused := [old for old in looks if old.noise]):
+        # Where it is in doubt whether an enlarged copy shows nuclei, the result is that of 1.2.0, from the detections that are there.
+        there = {old.side: (old.labels, old.engine) for old in looks}
+        labels, engine, before = detect_sized_nuclei(image, lambda side, number: there[side] if side in there else detect(side, len(looks) + number), protocol=PROTOCOL_1_2)
+        before["looks"] += [_told(old, 0.0) for old in refused]
+        return labels, engine, {**before, "protocol": protocol}
     if nothing:  # one that found none, if there is one: objects that explain nothing are not nuclei
         kept = max(looks, key=lambda old: (-old.nuclei, old.copy))
     shares = _shares(looks)
@@ -446,10 +462,7 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
     record.update(
         diameter_px=None if nothing else kept.expected or kept.diameter,
         detection_max_side_px=kept.side, kept=looks.index(kept), kept_because=because,
-        looks=[{"reason": old.reason, "looked_for_diameter_px": old.expected, "detection_max_side_px": old.side,
-                "detection_long_side_px": old.copy, "nuclei": old.nuclei + old.outsized + old.noise,
-                "typical_diameter_px": old.diameter or None, "explained_share": round(share, 4),
-                **({"outsized": old.outsized} if old.outsized else {}), **({"noise": old.noise} if old.noise else {})} for old, share in zip(looks, shares, strict=True)])
+        looks=[_told(old, share) for old, share in zip(looks, shares, strict=True)])
     return np.zeros_like(kept.labels) if nothing else kept.labels, kept.engine, record
 
 
@@ -519,12 +532,7 @@ def detect_sized_field(image: np.ndarray, detect: Callable[[np.ndarray, int | No
     length = max(image.shape)
     side = max(_coarsest(image.shape), round(length * scale))
     labels, engine = detect(image, side, count)
-    areas, noise = np.sort(np.fromiter(label_areas(labels).values(), np.int64)), 0
-    if protocol != PROTOCOL_1_2 and areas.size:
-        window = next(iter(windows_with_structure(image)))
-        if is_noise(image, labels, noise_of(np.array(image[window])), window):
-            labels, areas, noise = np.zeros(labels.shape, labels.dtype), areas[:0], int(areas.size)
-        let_go(image, labels)
+    areas = np.sort(np.fromiter(label_areas(labels).values(), np.int64))
     typical = (2.0 * math.sqrt(float(areas[np.searchsorted(np.cumsum(areas), areas.sum() / 2.0)]) / math.pi)
                if areas.size else None)
     looked_for = diameter_px if chosen is None else chosen["diameter_px"]
@@ -533,5 +541,5 @@ def detect_sized_field(image: np.ndarray, detect: Callable[[np.ndarray, int | No
         kept_because="only_detection" if areas.size else "nothing_explained",
         looks=[{"reason": "given" if diameter_px is not None else "windows", "looked_for_diameter_px": looked_for, "detection_max_side_px": side,
                 "detection_long_side_px": max(nuclear_detection_shape(image.shape, detection_max_side=side)),
-                "nuclei": int(areas.size) + noise, "typical_diameter_px": typical, "explained_share": None, **({"noise": noise} if noise else {})}])
+                "nuclei": int(areas.size), "typical_diameter_px": typical, "explained_share": None}])
     return labels, engine, record

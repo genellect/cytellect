@@ -265,8 +265,6 @@ def _sized_field(fid, scale):
     looks, kept = scale["looks"], scale["looks"][scale["kept"]]
     if "windows" in scale:  # A field beyond one run: each window was searched like a field, and says so in its provenance.
         nuclei = f"{kept['nuclei']} nuclei" if kept["nuclei"] != 1 else "1 nucleus"
-        if kept.get("noise"):
-            nuclei = f"{kept['noise']} objects, of which the usual one is no more than the noise of the image. No nuclei is the result"
         size = "no nuclei found in them" if kept["looked_for_diameter_px"] is None else f"nucleus diameter {kept['looked_for_diameter_px']:.1f} px"
         return (begin + f"{size}, looked for in {len(scale['windows'])} window{'' if len(scale['windows']) == 1 else 's'} "
                 f"({sum(len(window['looks']) for window in scale['windows'])} detections); the whole field was detected once, on a "
@@ -285,7 +283,9 @@ def _sized_field(fid, scale):
         wanted = (f"for {look['looked_for_diameter_px']:.1f} px" if look["looked_for_diameter_px"] is not None
                   else COPY_REASONS.get(look.get("reason"), "at another size"))
         apart = f", {look['outsized']} of them too wide for nuclei" if look.get("outsized") else ""
-        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}, of which the usual one is no more than the noise of the image"
+        noise = ("which do not stand out clearly from the noise of the image and do not count" if look["reason"] == "enlarged"
+                 else "which are no larger than the flat blocks of the JPEG and do not count")
+        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}, {noise}"
                  if look.get("noise") else
                  f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}{apart}, typical diameter {look['typical_diameter_px']:.1f} px"
                  + (f", explaining {look['explained_share']:.2f}" if look["explained_share"] is not None else "")

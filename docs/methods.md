@@ -527,29 +527,21 @@ detection (`outsized`) and the Methods text say how many.
 Where the tissue lies beside a background with a texture of its own, more of that texture can be taken for nuclei than before
 ([validation](public-nuclear-size-validation.md#明るい帯のとなりの小さな核)).
 
-**A field without nuclei** (2026-12-27, `nuclear_noise.py`). The detector stretches every image to its own darkest and brightest pixels, so
-it outlines the noise of an empty field. A detection counts as noise, and none of its objects as a nucleus, when the usual object (the
-median) does not stand out from what the image itself is uncertain by, and those that do so five times as clearly cover less than half
-of what was found:
+**A field without nuclei** (2026-12-28, `nuclear_noise.py`). The detector stretches every image to its own darkest and brightest pixels, so
+it outlines the noise of an empty field. To lose nuclei that can be seen is worse than to count some noise, so objects are taken away in two
+cases only:
 
-- An object stands above its surroundings by `c`, the difference of the means, and has `A` pixels. It stands out when
-  `c × √A` is at least 10 times the noise of a pixel: the root of the squares of the noise (Immerkaer 1996, times √(π/2)) and of one step
-  of its numbers, the smallest difference between two values that occur.
-- The step counts in full where neighbours were rounded together: there a mean over many pixels is no better than one of them. Where every
-  pixel varies by itself it does not count, because the rounding averages out and the spread `s` of the pixels beside the objects around their
-  neighbours (9 × 9 px) holds all that they are uncertain by. That is so when neighbours correlate by less than 0.1 in both directions and
-  the pixels are either single photons (variance and mean of the counts, above the darkest pixel and in steps, within 1.25 times of each
-  other) or have a noise of at least 0.35 steps. A detection that the first rule calls noise is then judged again: single photons stand
-  out when `2 × (√(N + 3/8) − √(B + 3/8))` is at least 5.5, with the `N` counts of the object and the `B` that its surroundings give for its
-  size ([Anscombe 1948](https://doi.org/10.1093/biomet/35.3-4.246)); others when `c × √A` is at least `8 × s`.
-- In an image that was enlarged by repeating its pixels, the pixel is the one that was repeated.
-- A detection of noise explains nothing, but its size stays among those by which the other detections are compared.
-- Where the blocks of a JPEG show (neighbours differ more than 1.5 times as much across lines 8 px apart as elsewhere, in both
-  directions), it also has to be at least 3 × 8 times the usual difference across these lines.
+- *An enlarged copy.* Its nuclei count only when the usual one (the median) stands out from the noise of the image: its contrast `c`
+  against its surroundings and its area `A` in pixels give `c × √A` of at least 10 times the noise of a pixel, which is the root of the
+  squares of the noise (Immerkaer 1996, times √(π/2)) and of one step of the numbers; where neighbours differ more than 1.5 times as
+  much across lines 8 px apart as elsewhere, in both directions, also of at least 3 × 8 times the usual difference across these lines.
+  Otherwise the result is that of 1.2.0.
+- *A flat JPEG.* Where fewer than 1 in 400 neighbours differ inside the blocks of 8 × 8 px, nothing is smaller than a block, and a
+  detection whose usual object has at most 1.5 blocks (96 px) shows these blocks: the field has no nuclei.
 
-There is no brightness in this, so the type of the numbers, a factor and an offset change nothing. An image of less than 32 px a side does not
-tell its noise and is not judged. The record of a detection names the objects (`noise`), Methods say it, and the field has 0 nuclei: it
-stays an image of its experiment. What this was set on, and what it cannot tell: [validation](public-nuclear-size-validation.md#核のない視野の雑音).
+A size that the researcher gave is not put in doubt. The record names the objects that do not count (`noise`), Methods say why, and the field
+has 0 nuclei: it stays an image of its experiment. In every other empty field noise can be counted, as under 1.2.0:
+[validation](public-nuclear-size-validation.md#核のない視野の雑音).
 
 **Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
 taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
