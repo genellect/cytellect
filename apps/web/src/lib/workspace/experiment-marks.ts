@@ -128,15 +128,21 @@ const DATES: Array<{pattern: RegExp; fits?: (a: number, b: number, c: number) =>
   {pattern: "(?:\\d{2,4}\u5e74)?\\d{1,2}\u6708\\d{1,2}\u65e5(?!\u76ee|\u5f8c)"},
   {pattern: `(?<![a-z])(?:${MONTHS})[-_. ]?(?:${YEAR})(?!\\d)`},
 ].map(({pattern, fits}) => ({pattern: new RegExp(pattern + CLOCK, "dgiu"), fits}));
+/** A month and a day without the year (May12, 19 Jun) is a date where the names have several of them. Not in months that are genes as well (Sep4, Oct4). */
+const DAYS = /(?<![a-z\d])(?:(?:jan|feb|apr|may|june?|july?|aug|nov)[-_. ]?(?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[-_. ]?(?:jan|feb|apr|may|june?|july?|aug|nov))(?![a-z\d])/giu;
 const month = (value: number) => value > 0 && value < 13, day = (value: number) => value > 0 && value < 32, recent = (value: number) => value >= 10 && value < 30;
 /** Three short numbers are a date when one of them can be a year of this time, and the others a month and a day. */
 function dated(a: number, b: number, c: number): boolean {return recent(a) && month(b) && day(c) || recent(c) && (month(a) && day(b) || day(a) && month(b));}
 /** Where dates stand, where the day itself ends when the time of the day is behind it, and the date as it is compared. */
-function datesOf(text: string): Array<{start: number; end: number; day: number; key: string}> {
+function datesOf(text: string, days: boolean): Array<{start: number; end: number; day: number; key: string}> {
   const found: Array<{start: number; end: number; day: number; key: string}> = [];
   for (const {pattern, fits} of DATES) for (const match of text.matchAll(pattern)) {
     const start = match.index, end = start + match[0].length, parts = match[4] ? [match[1], match[3], match[4]] : match[0].slice(0, match[0].length - (match.groups?.clock?.length ?? 0)).match(/\d+|\p{L}{3,}/gu) ?? [];
     if ((!fits || fits(Number(match[1]), Number(match[3]), Number(match[4]))) && !found.some(own => start < own.end && end > own.start)) found.push({start, end, day: match.indices?.[4]?.[1] ?? end - (match.groups?.clock?.length ?? 0), key: parts.map(part => part.toLowerCase().replace(/^0+(?=\d)/, "")).join("-")});
+  }
+  if (days) for (const match of text.matchAll(DAYS)) {
+    const start = match.index, end = start + match[0].length;
+    if (!found.some(own => start < own.end && end > own.start)) found.push({start, end, day: end, key: (match[0].toLowerCase().match(/\d+|[a-z]{3,}/g) ?? []).map(part => part.replace(/^0+/, "")).join("-")});
   }
   return found;
 }
@@ -205,6 +211,7 @@ export function shownBy(levels: ReadonlyArray<readonly string[]>): ReadonlySet<s
   const found = new Set<string>(), all = levels.map(own => [...new Set(own)].map(plain)), names = all.flat().map(name => name.toLowerCase());
   if (names.some(name => /(?<![a-z])neg(?![a-z])/.test(name))) found.add("pos");
   if (names.some(name => /(?<![a-z0-9])t0\d/.test(name))) found.add("t");
+  if (new Set(names.flatMap(name => name.match(DAYS) ?? [])).size > 1) found.add("days");
   // One capital alone behind different numbers is their unit (0.1 M, 1 M; 1 J, 5 J), and not males and females (1M, 2M, 3F).
   const units = new Map<string, Set<string>>();
   for (const name of all.flat()) for (const [, number, letter] of name.matchAll(/(\d+(?:[.,]\d+)?)[ _-]?(\p{Lu})(?![\p{L}\d])/gu)) units.set(letter, (units.get(letter) ?? new Set()).add(number));
@@ -269,7 +276,7 @@ function piecesOf(text: string): Token[] {
  * T24); `1d` where letters count behind the numbers (1a, 1b, 1c, 1d); `0wt` where a word that is written on to a number is no part
  * of its name (1WT, 1KO); `#normal` where the number behind a word counts persons or animals. */
 export function marksOf(text: string, named: ReadonlySet<string> = new Set()): Mark[] {
-  const found: Mark[] = [], even = plain(text), dates = datesOf(even);
+  const found: Mark[] = [], even = plain(text), dates = datesOf(even, named.has("days"));
   const add = (says: Says, start: number, end: number, more: Partial<Mark> = {}) => {
     const own = text.slice(start, end);
     found.push({says, text: own, start, end, key: spelt(own), name: "", value: NaN, glued: found.at(-1)?.end === start, ...more});

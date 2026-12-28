@@ -8,10 +8,10 @@
  *    the descriptions; they never say that runs are independent (E-05).
  *  - The control group is taken only from a name that means one (Untreated, DMSO, WT, Control). Otherwise no group is
  *    called the control and the groups are shown in their order. */
-import {applySuggestions, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
+import {applySuggestions, planSuggestions, saysMore, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
 import type {ChannelAssignment} from "./api-adapter";
 import {controlGroup} from "./channel-words";
-import {emptyDesign, type ExperimentDesign} from "./experiment-design";
+import {emptyDesign, newId, type ExperimentDesign, type FieldPlace} from "./experiment-design";
 import {isAntibody, isNuclei, wordKind} from "./channel-words";
 import {stainOf} from "./grouping";
 import type {ReviewField} from "./review-preview";
@@ -227,6 +227,43 @@ export function groupedDesign(design: ExperimentDesign | null, item: GroupingIte
 /** What is saved without asking: the stains of the images whose nuclear channel is settled, and the design. */
 export interface AutomaticSetup {stains: Array<{fieldIds: string[]; assignments: ChannelAssignment[]}>; design: ExperimentDesign | null}
 
+/** What the names alone make of images without a design. */
+function madeOf(fields: readonly SetupField[], among: readonly SetupField[]): ExperimentDesign | null {
+  const item = groupingItem(null, fields, among);
+  return item && groupedDesign(null, item);
+}
+/** All that a design says, without its ids and what it leaves open: the same for the one that the names make and the one that was saved of it. */
+function contentOf(design: ExperimentDesign): string {
+  const said = (value: object) => Object.entries(value).filter(([key, own]) => key !== "id" && own !== null && own !== undefined && own !== false && own !== "unknown").sort(([a], [b]) => a < b ? -1 : 1);
+  const group = new Map(design.groups.map(({id, label}) => [id, label])), run = new Map((design.runs ?? []).map(({id, label}) => [id, label]));
+  return JSON.stringify([said({...design, version: null, groups: null, runs: null, fields: null, control_group_id: group.get(design.control_group_id ?? "") ?? null}), design.groups.map(said).map(own => JSON.stringify(own)).sort(), (design.runs ?? []).map(said).map(own => JSON.stringify(own)).sort(),
+    Object.entries(design.fields ?? {}).sort(([a], [b]) => a < b ? -1 : 1).map(([id, place]) => [id, said({...place, group_id: group.get(place.group_id), run_id: run.get(place.run_id)})])]);
+}
+/** The design made anew of all images, where the one that is there is what the names made of the images before: images added in steps come
+ * where they come all at once (N=1/WT and N=1/KO, then N=2/WT, then N=2/KO). Null when the researcher changed anything in it, when all images
+ * at once have more groups than a design holds, or when an image would lose its place. Images that are neither new nor in the design stay out of
+ * it. Groups and runs that keep their name keep their id. */
+function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): ExperimentDesign | null {
+  const placed = fields.filter(({id}) => design.fields?.[id]), rest = fields.filter(field => field.added && !field.reference && !design.fields?.[field.id]), own = contentOf(design);
+  if (!placed.length || !rest.length || placed.length < Object.keys(design.fields ?? {}).length) return null;
+  if (![placed, fields.filter(field => !rest.includes(field))].some(among => {const made = madeOf(placed, among);return made && contentOf(made) === own;})) return null;
+  const all = madeOf(fields.filter(({reference}) => !reference), fields), mine = new Set([...placed, ...rest].map(({id}) => id));
+  const there = new Map<string, string[]>(), cell = (place: FieldPlace) => `${place.group_id}\u0000${place.run_id}`, more = saysMore(fields.filter(({reference}) => !reference));
+  for (const {id} of placed) {const place = all?.fields?.[id];if (place) for (const key of [cell(place), place.run_id]) there.set(key, [...there.get(key) ?? [], id]);}
+  // One that says more than those that stand there waits, as it does beside a design of the researcher.
+  const places = Object.entries(all?.fields ?? {}).filter(([id, place]) => mine.has(id) && (design.fields![id] || !more(id, there.get(cell(place)) ?? []) && !more(id, there.get(place.run_id) ?? [], true)));
+  const used = (key: "group_id" | "run_id", id: string) => places.some(([, place]) => place[key] === id);
+  if (!all || placed.some(({id}) => !all.fields?.[id]) || !all.groups.every(({id}) => used("group_id", id))) return null;
+  const next = {...all, runs: (all.runs ?? []).filter(({id}) => used("run_id", id)), fields: Object.fromEntries(places)};
+  const kept = <Item extends {id: string; label: string}>(items: readonly Item[], before: ReadonlyArray<{id: string; label: string}>) => {
+    const taken = new Set(before.map(({id}) => id));
+    return new Map(items.map(({id, label}) => {const to = before.find(item => item.label === label)?.id ?? newId(label, taken);taken.add(to);return [id, to] as const;}));
+  };
+  const groups = kept(next.groups, design.groups), runs = kept(next.runs, design.runs ?? []);
+  return {...next, groups: next.groups.map(group => ({...group, id: groups.get(group.id)!})), runs: next.runs.map(run => ({...run, id: runs.get(run.id)!})), control_group_id: next.control_group_id ? groups.get(next.control_group_id)! : null,
+    fields: Object.fromEntries(Object.entries(next.fields).map(([id, place]) => [id, {...place, group_id: groups.get(place.group_id)!, run_id: runs.get(place.run_id)!}]))} as ExperimentDesign;
+}
+
 /** What the names of the workspace's images settle now, or null when nothing is left to save. The folders of fields added
  * to an existing design place only the fields added in this session: a field the researcher took out stays out. */
 export function automaticSetup(fields: readonly SetupField[], design: ExperimentDesign | null): AutomaticSetup | null {
@@ -234,7 +271,7 @@ export function automaticSetup(fields: readonly SetupField[], design: Experiment
   // A workspace analysed earlier without a design keeps its own way (groups typed in 統計): opening it changes nothing.
   const analysed = !design && fields.some(field => field.nuclearChannelId) && !fields.some(field => field.added);
   const grouping = analysed ? null : groupingItem(design, design ? fields.filter(field => field.added) : fields, fields);
-  const next = grouping ? groupedDesign(design, grouping) : null;
+  const next = design && madeAnew(design, fields) || (grouping ? groupedDesign(design, grouping) : null);
   return stains.length || next ? {stains, design: next} : null;
 }
 

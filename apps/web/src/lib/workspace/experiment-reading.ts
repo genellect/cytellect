@@ -61,6 +61,8 @@ export interface ExperimentReading {
   units: {kind: "run" | "animal" | "single"; matched: boolean; count: number};
   fields: ReadonlyMap<string, FieldReading>;
   unread: Unread[];
+  /** Whatever the names of each field say beside its group and the count of the image (N=2, a day, P2, a word), used or not. */
+  said: ReadonlyMap<string, readonly string[]>;
   /** At most one, where the names tell no runs and no animals, or one run for all the images. */
   proposal: Proposal | null;
 }
@@ -480,16 +482,20 @@ function whereOf(names: Names, at: ReadonlyArray<{level: number; start: number; 
 }
 /** Whatever still differs among images that are put together, and was not named yet, so that nothing is averaged without
  * a word. Only the count of the images goes without saying: the number at the end of a name, and what names call one
- * (Pos0, field 3). `cells`: what is taken for the same group and the same run or animal; 0 where there is no group. */
-function unsaid(names: Names, columns: readonly Column[], cells: Values, named: readonly Values[], taken: ReadonlyArray<string | null>): Rest[] {
+ * (Pos0, field 3). `cells`: what is taken for the same group and the same run or animal; 0 where there is no group.
+ * `tell`: is given all that a field says there instead, also where something else says it already. */
+function unsaid(names: Names, columns: readonly Column[], cells: Values, named: readonly Values[], taken: ReadonlyArray<string | null>, tell?: (field: number, key: string) => void): Rest[] {
   const {size} = names, found: Rest[] = [];
-  let known = joint(size, cells, ...named);
+  let known = joint(size, cells, ...named), turn = 0;
   const look = (why: Unread["why"], keys: ReadonlyArray<string | null>, of: ReadonlyArray<string | null>, marks: Rest["marks"] = null, at: Parameters<typeof whereOf>[1] = []) => {
+    turn++;
+    if (tell) return keys.forEach((key, field) => {if (key !== null) tell(field, `${turn} ${key}`);});
     const ids = numbered(keys.map((key, field) => cells[field] ? key : null));
     if (!follows(ids, known) && !follows(numbered(of), known)) {found.push({why, of, marks, where: whereOf(names, at)});known = joint(size, known, numbered(of));}
   };
   /** Of several things that a path says, those that not all images put together have. */
   const lookAll = (why: Unread["why"], said: ReadonlyArray<ReadonlyMap<string, string>>) => {
+    if (tell) return said.forEach((all, field) => {for (const key of all.keys()) tell(field, `${why} ${key}`);});
     const shared = new Map([...holders(cells)].map(([cell, fields]) => [cell, new Set([...said[fields[0]].keys()].filter(key => fields.every(field => said[field].has(key))))])), own = said.map((all, field) => [...all].filter(([key]) => !shared.get(cells[field])!.has(key)));
     look(why, own.map(all => all.map(([key]) => key).sort().join("|") || null), own.map(all => all.map(([, text]) => text).join(" ") || null));
   };
@@ -566,7 +572,7 @@ export function sharedPlace(fields: readonly NamedField[]): {run: string | null;
 /** The reading of the fields without the odd ones: these have no group, and the words that only they have are said. */
 function beside(all: readonly Named[], odd: Odd): ExperimentReading {
   const reading = read(all.filter((_, field) => !odd.has(field))), alone = [...odd].map(([field, text]) => [all[field].id, text] as const), marks = [...new Set(alone.map(([, text]) => text))].filter(Boolean);
-  return {...reading, fields: new Map([...reading.fields, ...alone.map(([id]) => [id, {group: null, second: null, unit: null}] as const)]), unread: marks.length ? [...reading.unread, {why: "word", marks, of: new Map(alone)}] : reading.unread};
+  return {...reading, fields: new Map([...reading.fields, ...alone.map(([id]) => [id, {group: null, second: null, unit: null}] as const)]), said: new Map([...reading.said, ...alone.map(([id, text]) => [id, [`alone ${text}`]] as const)]), unread: marks.length ? [...reading.unread, {why: "word", marks, of: new Map(alone)}] : reading.unread};
 }
 function read(all: readonly Named[]): ExperimentReading {
   const names = new Names(all.map(({path}) => path)), {size} = names, again = copies(names);
@@ -642,12 +648,16 @@ function read(all: readonly Named[]): ExperimentReading {
   // Of images without a group nothing is put together. Where no groups are told at all, what differs may tell them.
   const put = shown ? shown.at.map((at, field) => at < 0 ? null : `${at} ${second[field]} ${units.ids[field]}`) : all.map(() => "");
   const rest = unsaid(names, columns, numbered(put), unread.map(({of}) => numbered(all.map(({id}) => of.get(id)))), all.map(({taken}) => taken)).slice(0, notes || many ? 1 : undefined);
+  const all_ = all.map(() => new Set<string>()), grouping = new Set([...groups?.factor.columns ?? [], ...further.flatMap(({factor}) => factor.columns)]);
+  for (const says of ["run", "animal", "date"] as const) for (const told of names.every(says)) told.forEach((own, field) => {if (own) all_[field].add(`${says} ${own.key}`);});
+  unsaid(names, columns.filter(column => !grouping.has(column)), joint(size), [], all.map(({taken}) => taken), (field, key) => all_[field].add(key));
   return {
     groups: shown?.values ?? [], control: shown && controlOf(shown.values),
     second: two ? fitted(levels.map(([, [field]]) => further_(field))) : [],
     units: {kind: units.kind, matched: [...held.values()].some(own => new Set(own.map(field => group[field])).size > 1), count: Math.max(1, held.size)},
     fields: new Map(all.map(({id}, field) => [id, {group: shown && shown.at[field] >= 0 ? shown.at[field] : null, second: two ? order.get(second[field]) ?? null : null, unit: units.told[field] && unit(units.told[field])}])),
     unread: [...unread, ...rest.map(({why, of: texts, marks, where}): Unread => ({why, ...where ? {where} : {}, marks: marks ? inOrder(marks) : [...new Set(texts.filter(text => text !== null))].sort(natural.compare), of: of(texts.map(text => text ?? undefined))}))],
+    said: new Map(all.map(({id}, field) => [id, [...all_[field]]])),
     proposal: alone ? proposalOf(open.filter(column => bodies.has(column) || units.kind === "single" && !single.has(column)), known, bodies, field => all[field].id) : null,
   };
 }

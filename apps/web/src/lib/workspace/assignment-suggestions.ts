@@ -6,7 +6,7 @@
 import {addRun, assignEach, labelProblem, renameGroup, updateRun, type ExperimentDesign, type FieldPlace} from "./experiment-design";
 import {isProcessing} from "./channel-words";
 import {counting} from "./experiment-marks";
-import {readExperiment, sharedPlace, type ExperimentReading} from "./experiment-reading";
+import {readExperiment, sharedPlace, type ExperimentReading, type FieldReading} from "./experiment-reading";
 
 export interface FieldPaths {id: string; label: string; paths: string[]}
 /** `source`: fixed rules (folders, a one-screen design) or an AI answer (#284 W7). Absent means the rules. */
@@ -14,12 +14,14 @@ export interface Suggestion {fieldId: string; runLabel: string; groupLabel: stri
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** The screens ask for the same names again and again. */
-let last: {key: string; reading: ExperimentReading; shared: ReturnType<typeof sharedPlace>} | null = null;
+/** The screens ask for the same names again and again: all of them, and those that were there before. */
+interface Read {key: string; reading: ExperimentReading; shared: ReturnType<typeof sharedPlace>}
+let last: Read[] = [];
 function readingOf(fields: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>) {
   const named = fields.filter(({paths}) => paths.length).map(({id, paths}) => ({id, paths: paths.map(path => path.replaceAll("\\", "/"))})), key = JSON.stringify(named);
-  if (last?.key !== key) last = {key, reading: readExperiment(named), shared: sharedPlace(named)};
-  return last;
+  const own = last.find(read => read.key === key) ?? {key, reading: readExperiment(named), shared: sharedPlace(named)};
+  if (last[0] !== own) last = [own, ...last.filter(read => read !== own)].slice(0, 3);
+  return own;
 }
 /** What differs in the names of images that stand in one group, and was not used because it can mean several things (P1, P2; #1, #2). One entry
  * for each place of the names, those that may be a difference before what probably counts: the marks as they are written with the images that
@@ -58,6 +60,17 @@ export function marksText({marks}: UnusedMarks): string {
 }
 /** The line that every screen has: what was not used, at three places of the names. */
 export const unusedText = (unused: readonly UnusedMarks[]) => `使わなかった印：${unused.slice(0, 3).map(marksText).join(" / ")}${unused.length > 3 ? " など" : ""}`;
+/** Whether the names of an image say something beside its group that those of the images that stand there do not (N=2, 0519, P2, a word): it may be
+ * of another run or another group, and waits. Images added in steps so come where they come all at once, or nowhere. A run that is read says itself
+ * where the image belongs. `units`: asks for a day, a run or an animal alone. */
+export function saysMore(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>): (id: string, there: readonly string[], units?: boolean) => boolean {
+  const {reading} = readingOf(among), known = new Map<readonly string[], Set<string>>();
+  return (id, there, units = false) => {
+    if (!there.length || reading.fields.get(id)?.unit) return false;
+    const said = known.get(there) ?? new Set(there.flatMap(own => reading.said.get(own) ?? []));
+    known.set(there, said);return !!reading.said.get(id)?.some(own => !said.has(own) && (!units || /^(?:date|run|animal) /.test(own)));
+  };
+}
 /** What the names call the run and the group of these images, where they all have one name for it: also a day or a mark that was not used. */
 export function sharedName(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>, ids: readonly string[]): {run: string | null; group: string | null} {
   const {reading} = readingOf(among), one = (texts: ReadonlyArray<string | null | undefined>) => texts.length && texts.every(text => text && text === texts[0]) && !labelProblem(texts[0]!) ? texts[0]! : null, own = ids.map(id => reading.fields.get(id));
@@ -76,9 +89,9 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
   // Animals are numbered anew in every group: two of one name are told apart by it.
   const alike = new Map<string, Set<string>>();
   for (const {unit} of known) if (unit) alike.set(unit.label, (alike.get(unit.label) ?? new Set()).add(unit.id));
-  const only = runs.length === 1 ? runs[0].label : null, read = (id: string) => {
+  const single = reading.units.kind === "single", only = runs.length === 1 ? runs[0].label : null, read = (id: string) => {
     const own = reading.fields.get(id), groupLabel = own && (own.group !== null || own.second !== null) ? group(own) : reading.groups.length ? null : shared.group;
-    return {groupLabel, runLabel: own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : reading.units.kind === "single" ? only ?? shared.run : null};
+    return {groupLabel, runLabel: own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : single ? only ?? shared.run : null};
   };
   // Images that the names put together with others go where these stand, whatever the researcher calls it now. Where those stand in several places
   // because some were moved, the ones with the same mark tell it (all P2 in another group).
@@ -102,8 +115,12 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
     const told = new Set(marks.flatMap((of, index) => known.marked[index].get(of.get(id) ?? "\u0000") ?? []));
     return told.size === 1 ? [...told][0] : null;
   };
-  // A day, a run or an animal that the names tell and that is not used (a day with one group) may be another run than the one that is there.
-  const others = reading.unread.filter(({why}) => why === "unit").map(({of}) => ({of, there: new Set(placed.map(({id}) => of.get(id)))})), apart = (id: string) => others.some(({of, there}) => there.size > 0 && of.has(id) && !there.has(of.get(id)));
+  const there = placed.map(({id}) => id), more = saysMore(among), beside = by(({group, run}) => `${group}\u0000${run}`), besideIds = new Map([...beside].map(([cell, own]) => [cell, own.map(({id}) => id)]));
+  /** Whether a group or a run of the design is called by what the names of other images say, and this image says another thing there that none of
+   * those in it say: a design can hold the days as groups and the groups as runs. What the researcher put there stays its rule. */
+  const saying = (of: (own: FieldReading) => string | null) => [...reading.fields].flatMap(([id, own]): Array<[string, string]> => {const text = of(own);return text === null ? [] : [[id, text]];});
+  const sayings = [new Map(saying(({group: at}) => at === null ? null : reading.groups[at])), new Map(saying(({unit}) => unit?.label ?? null)), ...marks].map(of => ({of, texts: new Set([...of.values()].map(text => text.trim().toLowerCase()))}));
+  const against = (id: string, label: string | undefined, inIt: (own: Placed) => boolean) => !!label && sayings.some(({of, texts}) => {const own = of.get(id);return own !== undefined && !same(own, label) && texts.has(label.trim().toLowerCase()) && !placed.some(other => inIt(other) && of.get(other.id) === own);});
   const labelOf = (labels: ReadonlyArray<{id: string; label: string}>, id: string | null) => labels.find(own => own.id === id)?.label;
   // Two groups of the names come into one group and run only where such ones share one already: a design can hold the runs as groups and the
   // groups as runs, as the rule before this one made it of WT/Rep1 and KO/Rep1.
@@ -116,14 +133,17 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
   const wanted: Array<Suggestion & {told: string}> = [];
   for (const field of fields) {
     const {groupLabel, runLabel} = read(field.id);
-    if (!reading.fields.get(field.id)?.unit && apart(field.id)) continue;
+    if (more(field.id, there)) continue;
     if (groupLabel && runLabel) {
       const cell = cellOf(groupLabel, runLabel), [group, run] = standing(`cell ${cell}`, alikes.get(cell), own => `${own.group}\u0000${own.run}`, field.id)?.split("\u0000")
         ?? [standing(`group ${groupLabel}`, ofGroup.get(groupLabel), own => own.group, field.id), standing(`run ${runLabel}`, ofRun.get(runLabel), own => own.run, field.id)];
+      // Of several runs that the names do not tell apart nobody knows which one it is.
+      if (single && placed.length && !run || more(field.id, besideIds.get(`${group}\u0000${run}`) ?? [])) continue;
+      if (group && against(field.id, labelOf(groups, group), own => own.group === group) || run && against(field.id, labelOf(runs, run), own => own.run === run)) continue;
       // A group of the design that holds this one and another one apart, in runs of their own, is none of the names.
       if (!alikes.has(cell) && group && [...inGroup.get(group) ?? []].some(own => !shares(own, groupLabel))) continue;
       wanted.push({fieldId: field.id, runLabel: labelOf(runs, run) ?? runLabel, groupLabel: labelOf(groups, group) ?? groupLabel, told: groupLabel});
-    } else if (runs.length === 1 && groups.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: groups[0].label});
+    } else if (runs.length === 1 && groups.length === 1 && (!placed.length || (!groupLabel || ofGroup.has(groupLabel)) && (!runLabel || ofRun.has(runLabel)))) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: groups[0].label});
   }
   for (const {groupLabel, runLabel, told} of wanted) hold(key(groupLabel, runLabel), told);
   for (const {told, ...own} of wanted) if ([...held.get(key(own.groupLabel, own.runLabel))!].every(other => shares(other, told))) push(own);
