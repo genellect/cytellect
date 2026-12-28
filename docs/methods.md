@@ -1116,7 +1116,7 @@ and keep their bytes.
   Comparisons 2.x and the overview of a workspace go by it alone, because in 2.x any setting that differs takes the P value away, also
   between days that hold both groups. So no P value is lost to what is read since, and old and new imports of one kind of file are the same.
   Comparisons 3.0.0 use the new values and weigh them. In 280 pictures of the files of all makers named here the old values are
-  those of the earlier code, and 386 comparisons 2.1.0 over their records have the same settings, warnings and P values.
+  those of the earlier code, and 432 comparisons 2.1.0 over their records have the same settings, warnings and P values.
 - **Not read:** the speed, averaging and accumulation of a scan, and the offset of a detector.
 
 The values were compared with those of Bio-Formats in the 33 published files (CZI, LIF, LSM, OIR) in which both give some, 344
