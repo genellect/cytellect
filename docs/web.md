@@ -148,7 +148,7 @@ stand beside it (above 1050 px). The public demo shows none of these. The input 
 Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
 known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups that the names tell (「群と実験回：フォルダー名 変える」, or ファイル名, opens
-実験; marks that can mean several things and tell images of one group and run apart are named there: 「使わなかった印：P1、P2」) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
+実験; marks that can mean several things and tell images of one group and run apart are named there: 「名前にあり、群に使っていない印：P1、P2」) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
 one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
 it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
 `対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
@@ -329,7 +329,16 @@ plan knows for a colour and could not use (`A488`, `A647` in names that do not m
 Two forms come out of it, always from the names of all images of the workspace: one more image is told by what it has in common with the
 others. Images go where those of the same group and run stand, whatever the researcher calls them now, and where some were moved to those of the same
 mark; what was placed or taken out by hand stays so. Two groups of the names come into one group and run only where the researcher has put such
-together: a design of the version before can have the runs as its groups, and then new images wait. An image of a day with one group waits, as that may be another run. The screens place the images added to a design of two groups by `suggestAssignments`
+together: a design of the version before can have the runs as its groups, and then new images wait.
+
+Images added in steps come where they come all at once, or wait; they never go into a group or a run whose name says something else. As long as the
+design is what the names made of the images before, it is made anew of all of them (`madeAnew` in `automatic-setup.ts`: `N=1/WT` and `N=1/KO`, then
+`N=2/WT`, then `N=2/KO` give two runs, and `WT`, then `KO` two groups), and groups and runs that keep their name keep their id. A design that the
+researcher changed is only added to. In both, an image waits whose names say something that those that stand there do not (`N=2`, `0519`, `P2`, a word;
+`saysMore` in `assignment-suggestions.ts`), but not for a well or a position. What an earlier step read of few names can differ from what all say
+where the design cannot hold it, with more than two groups.
+
+The screens place the images added to a design of two groups by `suggestAssignments`
 (`assignment-suggestions.ts`), and the design is saved without a question; until 2026-12-27 they took the folder above the file for the group and
 the one above it for the run, whatever these were called. `layoutOf` (`experiment-layout.ts`) gives the experiment design 2.0.0, with
 several groups, a further difference, animals, and null where the names are silent. No screen uses it yet.
@@ -365,10 +374,13 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
 - A mark that is not explained and parts every group in the same two to four values is a further difference (`P7`, `P14`, `P28`; `H1` to `H3`;
   1000 and 3000 cells), and so are times from `T0`. Letters that usually count are none (`s1`, `c1`, `P1`, `M1`).
 - `R1`, `R2`, `R3` are runs. `P1`, `M1` and, beside a control that has several, `#11` are animals where each is in one group alone.
-- The unit belongs to the whole number, whatever stands between them (`1.5 uM`, `1,5_uM`, `2.5-h`, `0.1 %`, `1,000 nM`, `1e-5 M`, `10-20 uM`). A single
-  capital is a unit only behind different numbers that do not count (`0.1 M`, `1 M`, not `1M`, `2M`, `3F`).
+- A number is never cut. Digits, a point and digits are one number, whatever stands behind them (`1.5 uM`, `1·5 uM`, `Drug 1.5`), and the unit belongs to
+  the whole (`1,5_uM`, `2.5-h`, `5 wt%`, `6 J/cm2`, `1,000 nM`, `1.5E-6 M`, `1.5x10-6 M`, `10-20 uM`). A single capital is a unit only behind different
+  numbers that do not count (`0.1 M`, `1 M`, `5 U`, `50 U`, not `1M`, `2M`, `3F`). Two parts that both count (`1.1`, `1.2`, `2.1`) are two counts.
+- Different numbers beside a word that nobody knows are amounts of it (`5 foo`, `10 foo`), and so are those at one place of which some have a point
+  (`Drug 0.5`, `Drug 5`). Not where the numbers count (1, 2, 3), nor the numbers of samples (`13512_liver`), nor where the words take turns there.
 - A wild type is that of something: `NPM1 WT` and `MYO10WT` are the control of other forms of the same protein or line, for which at least half
-  of the other groups have its name. `EWSR1_WT1` has a gene in it.
+  of the other groups have its name (`NPM1 WT`, `NPM1 mut`, `FBL mut`). `EWSR1_WT1` has a gene in it.
 - The rows of a plate (`B - 02`, `C - 02`) are places and no groups.
 - Upper and lower case, a blank, a hyphen and an underscore make no other word (`ZnO PEEK`, `ZnO-PEEK`). A misspelt word
   stays a group of its own. One character of a script without capitals is a whole word (「薬1」, 「右1」, 「3日」); a letter
@@ -385,7 +397,8 @@ some names have, and the colour of pictures that the plan leaves alone, as no fi
 name and a position go without saying. 「実験」 names these marks place by place, the
 ones that may be a difference before those that count, with an example (`WT_□_1`) where the same mark stands at two places. A press on one picks its
 images, and 「移す」 moves them together (`MoveFields.tsx`, `move-targets.ts`): to a run or a group that is there, or to a new one called like the
-mark (「新しい実験回：0523」). Images that only change their run keep their group. 「画像」, 「統計」 and 「グラフ」 have the same line with 「変える」. A mark
+mark (「新しい実験回：0523」). Images of several runs are offered a new run for each of these first (「N=1 P2、N=2 P2」), then one together. Images that
+only change their run keep their group, and an empty group that the researcher named keeps its name. 「画像」, 「統計」 and 「グラフ」 have the same line, with 「群と実験回を変える」. A mark
 that has a run of its own is used, and no longer named. At most one reading of the marks is offered, with what it would do; it is never used
 by itself.
 
@@ -408,7 +421,7 @@ split, or groups are together and the mark that tells them apart is among the un
 | Second, 67 of 30 studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 |
 | Third, 116 of 63 studies, by somebody else, with rules corrected on both | 66 / 10 / 37 / 3 | 92 / 24 / 0 / 0 | 59 / 29 / 2 of 90 |
 | Fourth, 58 of 19 studies, by somebody else, with rules corrected on all three | 34 / 1 / 23 / 0 | 52 / 2 / 4 / 0 | 50 / 2 / 6 |
-| The 316 of these four with the code of today (75 + 67 + 116 + 58) | 187 / 41 / 88 / 0 | 277 / 34 / 5 / 0 | 239 / 46 / 5 of 290 |
+| The 316 of these four with the code of today (75 + 67 + 116 + 58) | 191 / 41 / 83 / 1 | 277 / 33 / 5 / 1 | 240 / 45 / 5 of 290 |
 | 36 made sets of names of Japanese laboratories, written before they were read | 32 / 1 / 3 / 0 | 27 / 8 / 1 / 0 | 28 / 8 / 0 |
 | 32 other made sets, with rules corrected on the 36 | 30 / 0 / 2 / 0 | 31 / 1 / 0 / 0 | 27 / 5 / 0 |
 
@@ -420,7 +433,7 @@ names: rules and the words for a control were completed on these studies as well
 `experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word. Where every
 image has a number of its own that is said (`Td066_0D`, `Td071_3D`), the mark beside it is not (0D and 3D, a side, a
 slide). And a number that is a dose in some names and a slice in others (`MMF 1 1`, `MMF 1`) may be said as one and the
-same; with all its names, that study tells the difference since the pictures of a slice are one field.
+same: with all the names of that study the doses are read, and the slices without a dose stand among those of the dose 1 without a word.
 
 ## Data boundary
 

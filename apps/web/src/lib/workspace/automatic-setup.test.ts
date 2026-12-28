@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
+import {addRun, assignEach, emptyDesign, type ExperimentDesign} from "./experiment-design";
 import {automaticSetup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedBy, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
 import {controlGroup} from "./channel-words";
 import RELEASED from "./released-designs.json";
@@ -340,6 +340,11 @@ describe("images that are added in steps", () => {
     // The wild type first, then the knockout: the one group becomes two, and keeps its id.
     const one = steps([["Rep1/WT/1.tif", "Rep1/WT/2.tif"]], true)!, two = steps([["Rep1/WT/1.tif", "Rep1/WT/2.tif"], ["Rep1/KO/1.tif", "Rep1/KO/2.tif"]], true)!;
     expect(two.layout).toBe("pair");expect(two.groups.map(({label}) => label).sort()).toEqual(["KO", "WT"]);expect(two.groups.find(({label}) => label === "WT")!.id).toBe(one.groups[0].id);expect(two.control_group_id).toBe(one.groups[0].id);
+  });
+  it("a well or a position is the place of an image and says no other run: it goes to the one that is there", () => {
+    expect(Object.keys(steps([["Rep1/WT/A01.czi", "Rep1/WT/A02.czi"], ["Rep1/WT/B03.czi"]], true)!.fields!)).toHaveLength(3);
+    const manual = assignEach(addRun(emptyDesign("single"), {label: "2026-12-28"}), [["A01.czi", {run_id: "2026-12-28", group_id: "group-1", sample: null}]]);
+    expect(Object.keys(automaticSetup(["A01.czi", "A03.czi"].map(path => field(path, path === "A03.czi")), manual)!.design!.fields!)).toEqual(["A01.czi", "A03.czi"]);
   });
   it("leave a design alone that the researcher changed, and wait where their names say something that is not there", () => {
     const first = ["N=1/WT/1.tif", "N=1/WT/2.tif", "N=1/KO/1.tif", "N=1/KO/2.tif"], own = steps([first, ["N=2/WT/1.tif"]], true, design => ({...design, runs: design.runs!.map(run => ({...run, label: "1 回目"}))}))!;

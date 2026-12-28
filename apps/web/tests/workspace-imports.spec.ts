@@ -268,6 +268,8 @@ test("the groups and runs come from the meaning of the names: a stain or a place
   const where=move.getByRole("combobox",{name:"選択した視野の移動先"}),go=move.getByRole("button",{name:/^移す/});
   // Choosing with the keyboard moves nothing: the button does, and it keeps the focus.
   await where.focus();await page.keyboard.press("ArrowDown");await page.waitForTimeout(400);expect(state.specification.spec!.experiment!.runs!.map(({label})=>label)).toEqual(["N=1","N=2"]);
+  // P2 of two runs is two runs before it is one.
+  await expect(where.locator("optgroup").first().locator("option").first()).toHaveText("新しい実験回：N=1 P2、N=2 P2");
   await where.selectOption({label:"新しい実験回：P2"});await go.focus();await page.keyboard.press("Enter");
   await expect(move.getByRole("status")).toHaveText("4 視野を移しました：新しい実験回：P2");await expect(go).toBeFocused();
   await expect.poll(()=>design().runs!.map(({label})=>label)).toEqual(["N=1","N=2","P2"]);

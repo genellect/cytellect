@@ -234,7 +234,7 @@ function madeOf(fields: readonly SetupField[], among: readonly SetupField[]): Ex
 }
 /** All that a design says, without its ids and what it leaves open: the same for the one that the names make and the one that was saved of it. */
 function contentOf(design: ExperimentDesign): string {
-  const said = (value: object) => Object.entries(value).filter(([key, own]) => key !== "id" && own !== null && own !== undefined && own !== false && own !== "unknown").sort(([a], [b]) => a < b ? -1 : 1);
+  const said = (value: object) => Object.entries(value).filter(([key, own]) => key !== "id" && own !== null && own !== undefined && own !== false).sort(([a], [b]) => a < b ? -1 : 1);
   const group = new Map(design.groups.map(({id, label}) => [id, label])), run = new Map((design.runs ?? []).map(({id, label}) => [id, label]));
   return JSON.stringify([said({...design, version: null, groups: null, runs: null, fields: null, control_group_id: group.get(design.control_group_id ?? "") ?? null}), design.groups.map(said).map(own => JSON.stringify(own)).sort(), (design.runs ?? []).map(said).map(own => JSON.stringify(own)).sort(),
     Object.entries(design.fields ?? {}).sort(([a], [b]) => a < b ? -1 : 1).map(([id, place]) => [id, said({...place, group_id: group.get(place.group_id), run_id: run.get(place.run_id)})])]);
@@ -250,7 +250,7 @@ function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): Expe
   if (![placed, fields.filter(field => !rest.includes(field))].some(among => {const made = madeOf(placed, among);return made && contentOf(made) === own;})) return null;
   const all = madeOf(fields.filter(({reference}) => !reference), fields), mine = new Set([...placed, ...rest].map(({id}) => id));
   const there = new Map<string, string[]>(), cell = (place: FieldPlace) => `${place.group_id}\u0000${place.run_id}`, more = saysMore(fields.filter(({reference}) => !reference));
-  for (const {id} of placed) {const place = all?.fields?.[id];if (place) for (const key of [cell(place), place.run_id]) there.set(key, [...there.get(key) ?? [], id]);}
+  for (const {id} of placed) {const place = all?.fields?.[id];if (place) for (const key of [cell(place), place.run_id]) {const own = there.get(key);if (own) own.push(id);else there.set(key, [id]);}}
   // One that says more than those that stand there waits, as it does beside a design of the researcher.
   const places = Object.entries(all?.fields ?? {}).filter(([id, place]) => mine.has(id) && (design.fields![id] || !more(id, there.get(cell(place)) ?? []) && !more(id, there.get(place.run_id) ?? [], true)));
   const used = (key: "group_id" | "run_id", id: string) => places.some(([, place]) => place[key] === id);

@@ -61,7 +61,7 @@ export interface ExperimentReading {
   units: {kind: "run" | "animal" | "single"; matched: boolean; count: number};
   fields: ReadonlyMap<string, FieldReading>;
   unread: Unread[];
-  /** Whatever the names of each field say beside its group and the count of the image (N=2, a day, P2, a word), used or not. */
+  /** Whatever the names of each field say beside its group and the count or the place of the image (N=2, a day, P2, a word), used or not. */
   said: ReadonlyMap<string, readonly string[]>;
   /** At most one, where the names tell no runs and no animals, or one run for all the images. */
   proposal: Proposal | null;
@@ -489,7 +489,7 @@ function unsaid(names: Names, columns: readonly Column[], cells: Values, named: 
   let known = joint(size, cells, ...named), turn = 0;
   const look = (why: Unread["why"], keys: ReadonlyArray<string | null>, of: ReadonlyArray<string | null>, marks: Rest["marks"] = null, at: Parameters<typeof whereOf>[1] = []) => {
     turn++;
-    if (tell) return keys.forEach((key, field) => {if (key !== null) tell(field, `${turn} ${key}`);});
+    if (tell) return keys.forEach((key, field) => {if (key !== null && why !== "place") tell(field, `${turn} ${key}`);});
     const ids = numbered(keys.map((key, field) => cells[field] ? key : null));
     if (!follows(ids, known) && !follows(numbered(of), known)) {found.push({why, of, marks, where: whereOf(names, at)});known = joint(size, known, numbered(of));}
   };
@@ -651,7 +651,7 @@ function read(all: readonly Named[]): ExperimentReading {
   const all_ = all.map(() => new Set<string>()), grouping = new Set([...groups?.factor.columns ?? [], ...further.flatMap(({factor}) => factor.columns)]);
   for (const says of ["run", "animal", "date"] as const) for (const told of names.every(says)) told.forEach((own, field) => {if (own) all_[field].add(`${says} ${own.key}`);});
   unsaid(names, columns.filter(column => !grouping.has(column)), joint(size), [], all.map(({taken}) => taken), (field, key) => all_[field].add(key));
-  unread.forEach(({why, of}, at) => {if (why !== "order") all.forEach(({id}, field) => {const text = of.get(id);if (text !== undefined) all_[field].add(`unread ${at} ${text}`);});});
+  unread.forEach(({why, of}, at) => {if (why !== "order" && why !== "place") all.forEach(({id}, field) => {const text = of.get(id);if (text !== undefined) all_[field].add(`unread ${at} ${text}`);});});
   return {
     groups: shown?.values ?? [], control: shown && controlOf(shown.values),
     second: two ? fitted(levels.map(([, [field]]) => further_(field))) : [],
