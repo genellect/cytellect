@@ -255,9 +255,9 @@ test("images that come later are read with the nuclear stain of the ones before,
 test("the groups and runs come from the meaning of the names: a stain or a place is none, it is said where they were read, and what can mean several things is named",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>stained});
   await open(page,"/workspace?id=w");
-  await page.getByTestId("file-input").setInputFiles(["N=1","N=2"].flatMap(run=>["対照","NCL"].flatMap(group=>["P7","P14"].map(mark=>chosenFile(`${run}_${group}_${mark}_XY01.tif`)))));
+  await page.getByTestId("file-input").setInputFiles(["N=1","N=2"].flatMap(run=>["対照","NCL"].flatMap(group=>["P1","P2"].map(mark=>chosenFile(`${run}_${group}_${mark}_XY01.tif`)))));
   await expect(cards(page)).toHaveCount(8);
-  await expect(page.getByText("群と実験回：ファイル名（使わなかった印：P7、P14）")).toBeVisible();
+  await expect(page.getByText("群と実験回：ファイル名（使わなかった印：P1、P2）")).toBeVisible();
   await page.getByRole("button",{name:"群と実験回を変える",exact:true}).click();
   for(const name of ["対照","NCL","N=1","N=2"])await expect(page.locator(`input[value="${name}"]`).first()).toBeVisible();
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);

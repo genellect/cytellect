@@ -347,10 +347,23 @@ function numberedFolder(columns: readonly Column[], groups: readonly Column[], c
 function numberedSample({names, columns, groups, group, second}: Known): Column | undefined {
   const cells = joint(names.size, group, second), of = groups?.factor.columns ?? [];
   // Of two (N1_n3) the first is the experiment, and the other what was counted in it.
-  return columns.filter(({marks}) => marks.some(mark => mark?.name === "n")).slice(0, 1).find(({kind, level, marks, ids, last}) => {
+  return columns.filter(({marks}) => marks.some(mark => mark?.name === "n" || mark?.name === "r")).slice(0, 1).find(({kind, level, marks, ids, last}) => {
     const given = marks.filter(mark => mark !== null), inside = of.some(own => own.level < level || own.level === level && own.marks.some((mark, field) => mark && marks[field] && mark.start < marks[field].start));
-    return kind === "number" && given.length >= 0.9 * names.size && given.every(({name, text}) => name === "n" && (text.includes("=") || !last)) && Math.min(...given.map(({value}) => value)) === 1 && counting(given.map(({value}) => value))
-      && crossed(ids, cells) && !(inside && (born(groups?.values ?? []) || names.living()));
+    // R1, R2, R3 are repeats, whatever they are of.
+    const repeat = given.length > 0 && given.every(({name, text}) => name === "r" && !/0\d/.test(text));
+    return kind === "number" && given.length >= 0.9 * names.size && (repeat || given.every(({name, text}) => name === "n" && (text.includes("=") || !last))) && Math.min(...given.map(({value}) => value)) === 1 && counting(given.map(({value}) => value))
+      && crossed(ids, cells) && !(inside && (!repeat && born(groups?.values ?? []) || names.living()));
+  });
+}
+/** Patients and mice by a letter (P1, M12), or by # in groups that an animal is born with, that are operated on, or of which the control has several:
+ * where each of them is in one group alone, and every group has several. */
+function numberedAnimal({names, columns, groups, group}: Known): Column | undefined {
+  const several = ({ids}: Column, which: readonly number[]) => which.every(own => new Set(ids.filter((_, field) => groups!.at[field] === own)).size > 1);
+  return !groups ? undefined : columns.find(column => {
+    const {kind, marks, ids} = column, given = marks.filter(mark => mark !== null);
+    if (kind !== "number" || given.length < 0.9 * names.size || !follows(group, ids) || !several(column, groups.values.map((_, at) => at))) return false;
+    const control = controlOf(groups.values);
+    return given.every(({name}) => name === "p") || given.every(({name}) => name === "m") || given.every(({name}) => name === "#") && (control !== null || born(groups.values) || names.living());
   });
 }
 /** The runs or the animals that the names tell without doubt. */
@@ -377,12 +390,24 @@ function unitsOf(known: Known): Units {
   if (folder) return {...made(opposite === "sides" ? "animal" : "run", folder.marks.map((mark, field): Told => ({key: mark!.key, text: names.at(folder.level, field), level: folder.level, start: mark!.start}))), column: folder};
   const sample = numberedSample(known);
   if (sample) return {...made("run", sample.marks.map((mark): Told | null => mark && {key: mark.key, text: mark.text, level: sample.level, start: mark.start})), column: sample};
+  const own = numberedAnimal(known);
+  if (own) return {...made("animal", own.marks.map((mark): Told | null => mark && {key: mark.key, text: mark.text, level: own.level, start: mark.start})), column: own};
   // The two sides are of one body, and a number in a circle in front of them says which.
   const body = opposite === "sides" && !varies(second) ? columns.find(({kind, last, marks, ids}) => kind === "number" && !last && marks.filter(mark => mark && CIRCLED.test(mark.text)).length >= 0.9 * size && balanced(ids, group, false)) : undefined;
   if (body) return {...made("animal", body.marks.map((mark): Told | null => mark && {key: mark.key, text: mark.text, level: body.level, start: mark.start})), column: body};
   return runs ? made("run", runs) : {kind: "single", told: new Array(size).fill(null), ids: new Array(size).fill(0), column: null};
 }
 
+/** Whether a mark that is not explained parts the groups: every one, in the same two to four (P7, P14, P28; H1, H2, H3; 1000 and 3000), or in the
+ * times that begin with T0. Not the letters of what is counted: sites, channels, sections, wells, repeats, mice, patients and passages (P1, P2). */
+function parts({kind, marks, ids, last}: Column, group: Values): boolean {
+  const given = marks.filter(mark => mark !== null), [name] = given.map(mark => mark.name), values = [...new Set(given.map(({value}) => value))], least = Math.min(...values);
+  if (kind !== "number" || given.length < 0.9 * marks.length || given.some(mark => mark.name !== name) || values.length < 2 || !crossed(ids, group)) return false;
+  if (name === "t") return !last && least === 0 && values.length < 13;
+  if (values.length > 4) return false;
+  if (name === "") return least > 99 && values.every(value => value % 50 === 0) && !counting(values);
+  return !last && name.length < 2 && /^[a-z]$/.test(name) && !/[cfimnrsvwxyz]/.test(name) && (!/[a-hp]/.test(name) || (name === "p") !== counting(values));
+}
 /** Whether letters in front of a number stand for several things (C1, C2, T1, T2) and are not the rows of a plate. */
 const initials = (marks: ReadonlyArray<Mark | null>) => {const own = new Set(marks.flatMap(mark => mark?.says === "mark" ? [mark.name] : []));return own.size > 1 && [...own].every(name => name.length < 2) && [...own].some(name => !/^[a-h]$/.test(name));};
 /** Whether the last number of the names is always one of the same few in every group, and counts nothing (8000, 20000). */
@@ -559,12 +584,24 @@ function read(all: readonly Named[]): ExperimentReading {
   // One word that some names have and the others have not is a remark as well as a group: nobody knows the other group. So
   // are words that most names have none of.
   const bare = first ? first.at.filter(at => at < 0).length : 0, groups = first && differences.length < 2 && (first.values.length < 2 && bare > 0 || bare > size / 2) ? null : first, further = [...differences.filter(difference => difference !== first && !isChannel(difference)), ...scaled(names)];
-  const group = joint(size, ...groups ? [groups.at] : []), further_ = (field: number) => further.map(({values, at}) => values[at[field]]).filter(Boolean).join(" \u00b7 "), second = numbered(all.map((_, field) => alias(further_(field)) || null)), cells = joint(size, group, second);
-  const known: Known = {names, columns: varied, groups, group, second, beside: field => [groups?.values[groups.at[field]], further_(field)].filter(Boolean).join(" "), notes, opposite: oppositeOf(groups?.values ?? []), colours: Math.max(1, ...differences.filter(isChannel).map(({values}) => values.length))}, units = unitsOf(known);
+  const group = joint(size, ...groups ? [groups.at] : []), further_ = (field: number) => further.map(({values, at}) => values[at[field]]).filter(Boolean).join(" \u00b7 ");
+  const placed = () => {
+    const second = numbered(all.map((_, field) => alias(further_(field)) || null)), cells = joint(size, group, second);
+    const known: Known = {names, columns: varied, groups, group, second, beside: field => [groups?.values[groups.at[field]], further_(field)].filter(Boolean).join(" "), notes, opposite: oppositeOf(groups?.values ?? []), colours: Math.max(1, ...differences.filter(isChannel).map(({values}) => values.length))}, units = unitsOf(known);
+    return {second, cells, known, units};
+  };
+  // A mark of which nobody knows what it is, and that parts every group in the same few, is a further difference: images that differ in it are
+  // not put together. What it counts (runs, animals, images) is none.
+  const before_ = placed(), parting = groups && !notes ? varied.filter(column => column !== before_.units.column && parts(column, group)) : [];
+  for (const {marks, ids} of parting) {
+    const keys = [...new Map(marks.flatMap(mark => mark ? [[mark.key, mark] as const] : [])).values()].sort((a, b) => a.value - b.value).map(({key}) => key);
+    further.push({factor: {columns: [], ids: [...ids]}, values: keys.map(key => marks.find(mark => mark?.key === key)!.text), at: marks.map(mark => mark ? keys.indexOf(mark.key) : -1)});
+  }
+  const {second, cells, known, units} = parting.length ? placed() : before_;
 
   // A mark that stands with both sides, or with before and after, may be the body, also within one run (exp3/2R_left). The number at the
   // end counts the images; where there is no other, and both sides have the same numbers, it may be the body as well.
-  const numbers = varied.filter(column => column.kind === "number" && column !== units.column), end = known.opposite === "sides" && numbers.every(({last}) => last), alone = units.kind === "single" || units.kind === "run" && !varies(units.ids);
+  const numbers = varied.filter(column => column.kind === "number" && column !== units.column && !parting.includes(column)), end = known.opposite === "sides" && numbers.every(({last}) => last), alone = units.kind === "single" || units.kind === "run" && !varies(units.ids);
   const bodies = new Set(known.opposite && alone && !varies(second) ? numbers.filter(({ids, last}) => last ? end && balanced(ids, group, true) : balanced(ids, group, false)) : []);
   const base = joint(size, cells, units.ids), {open, single} = notes ? {open: [], single: new Set<Column>()} : openMarks(numbers, base, names, bodies);
   // Letters that differ (C1, P1, R1) look like the groups themselves: then nothing else is taken for them.

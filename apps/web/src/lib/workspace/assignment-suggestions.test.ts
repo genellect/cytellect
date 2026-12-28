@@ -49,7 +49,7 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     // What can mean several things is left to the researcher.
     expect(of(pair, "P1/1.tif", "P2/1.tif")).toEqual([]);
     const named = (...paths: string[]) => unusedMarks(paths.map(path => ({id: path, paths: [path]})));
-    expect(named("WT_P7_1.tif", "WT_P14_1.tif", "KO_P7_1.tif", "KO_P14_1.tif")).toEqual(["P7", "P14"]);expect(named("WT_1.tif", "WT_2.tif", "KO_1.tif")).toEqual([]);expect(named("P1/1.tif", "P2/1.tif")).toEqual([]);
+    expect(named("WT_P1_1.tif", "WT_P2_1.tif", "KO_P1_1.tif", "KO_P2_1.tif")).toEqual(["P1", "P2"]);expect(named("WT_1.tif", "WT_2.tif", "KO_1.tif")).toEqual([]);expect(named("P1/1.tif", "P2/1.tif")).toEqual([]);
     // Images added later are read beside those that are there.
     const names = ["WT_1.tif", "KO_1.tif", "WT_2.tif"].map(path => ({id: path, label: path, paths: [path]}));
     expect(suggestAssignments(pair, names.slice(2), names)).toEqual([{fieldId: "WT_2.tif", runLabel: "R", groupLabel: "WT"}]);

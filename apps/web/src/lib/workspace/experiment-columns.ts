@@ -305,11 +305,31 @@ function changePlaces(a: Column, b: Column): boolean {
   }
   return [...pairs].every(pair => pairs.has(pair.split(" ").reverse().join(" ")));
 }
-/** Whether all words of one kind have a number of a column behind them, and all others have none, of which one is of another kind. */
-function onlySome(column: Column, before: Column, lines: ReadonlyArray<readonly Mark[] | undefined>, some: (key: string) => boolean, others: (key: string) => boolean): boolean {
-  const words = new Set(before.marks.flatMap(mark => mark ? [mark.key] : [])), having = lines.flatMap(line => line?.flatMap((mark, at) => words.has(mark.key) ? [{key: mark.key, has: isNumber(line[at + 1]) && column.marks.includes(line[at + 1])}] : []) ?? []);
-  return having.some(({has}) => has) && having.some(({has}) => !has) && having.some(({key}) => others(key)) && having.every(({key, has}) => has === some(key) || others(key) && !has);
+/** Whether the numbers behind some words may count images or repeats. Something has to say so: every word has the same numbers, or several,
+ * or they count on from one word to the next; or a word is there without a number as well, or a control has several. Else the number belongs
+ * to the name: KO1 and KO2 beside WT, siCDK1 beside siNIN, IL2 beside IL6. */
+function repeats(column: Column, before: Column, lines: ReadonlyArray<readonly Mark[] | undefined>): boolean {
+  const words = new Set(before.marks.flatMap(mark => mark ? [mark.key] : [])), told = new Map<string, {numbers: Set<string>; bare: boolean}>(), marks = column.marks.filter(mark => mark !== null), glued = marks.every(mark => mark.glued);
+  for (const line of lines) line?.forEach(({key}, at) => {
+    if (!words.has(key)) return;
+    const own = told.get(key) ?? {numbers: new Set<string>(), bare: false}, next = line[at + 1];
+    if (isNumber(next) && column.marks.includes(next)) own.numbers.add(next.key);else own.bare = true;
+    told.set(key, own);
+  });
+  const all = [...told].map(([key, own]) => ({key, ...own})), some = all.filter(({numbers}) => numbers.size);
+  // Marks of their own (P1, #1), 07, and long numbers, which are those of samples.
+  if (!some.length || marks.some(({says, text, value}) => says !== "number" || /^0\d/.test(text) || value > (glued ? 999 : 99))) return true;
+  if (some.some(({key, numbers, bare}) => bare || numbers.size > MOST || numbers.size > 1 && isControl(key))) return true;
+  // One word alone: an siRNA, a knockout of which each number has several images, or numbers that count nothing (IL2, IL6).
+  if (all.length < 2) return !glued || !RNA.test(some[0].key) && (last(column, lines) || !DONE.test(some[0].key)) && counting([...some[0].numbers].map(Number));
+  if (some.length < all.length) return false;
+  const [first, ...rest] = some.map(({numbers}) => numbers), values = some.flatMap(({numbers}) => [...numbers].map(Number));
+  return !glued || [...first].some(key => rest.every(other => other.has(key))) || some.every(({numbers}) => numbers.size > 1) || values.length > some.length && new Set(values).size === values.length && counting(values);
 }
+/** Whether no other number stands behind the ones of a column. */
+const last = ({marks}: Column, lines: ReadonlyArray<readonly Mark[] | undefined>) => lines.every((line, field) => !line || !marks[field] || !line.slice(line.indexOf(marks[field]) + 1).some(isNumber));
+/** The name of an siRNA begins with what it is. */
+const RNA = /^(?:si|sh|sg)\p{L}/u;
 /** Whether numbers or letters are the name of a condition, not a count. */
 function named(column: Column, columns: readonly Column[], lines: ReadonlyArray<readonly Mark[] | undefined>): boolean {
   const marks = column.marks.filter(mark => mark !== null);
@@ -324,8 +344,7 @@ function named(column: Column, columns: readonly Column[], lines: ReadonlyArray<
   if (letters.length > 1 && !(letters[0] === 1 && letters.at(-1) === letters.length || letters.length > 2 && letters.at(-1)! - letters[0] < letters.length + 1)) return true;
   if (distinct(column.ids.filter(Boolean)) === 2 && marks.every(({key}) => /^[23]d$/.test(key))) return true;
   const before = columns.slice(0, column.at).findLast(({kind}) => kind !== "number"), onto = marks.every(({glued}) => glued), values = marks.map(({value}) => value), count = counting(values);
-  // The number behind an siRNA, which the control beside it has not, says which one it is (siCtrl, siNCL-1, siNCL-2).
-  if (before && onlySome(column, before, lines, key => /^(?:si|sh|sg)[\p{L}\p{N}]/u.test(key), isControl)) return true;
+  if (before && !repeats(column, before, lines)) return true;
   if (!before || column.level === STEM && columns.slice(column.at + 1).every(({kind, ids}) => kind !== "number" || !varies(ids))) return false;
   // A number written on to a word is part of it where it does not count (glr31, glr33, Cdk6). Longer numbers are those of
   // samples (KD0035).

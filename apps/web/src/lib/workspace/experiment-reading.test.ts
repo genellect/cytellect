@@ -94,7 +94,7 @@ describe("the studies evaluated first, on which the rules were corrected since",
     ["S-BIAD2226, the number of the root and the letter of the place", "{deep|top}{1|2|3}{a|b}.ome.tiff", "deep | top; one run; unread mark: 1a 1b 2a 2b 3a 3b"],
     ["S-BIAD2987, three experiments with Roman numerals", "Dataset {I|II|III}/Strain{15120|15158}_{1|2|ST_1|ST_2}_MMStack_Pos0.tif", "MMStack | ST MMStack × Strain15120 | Strain15158; 3 runs across groups: Dataset I, Dataset II, Dataset III"],
     ["S-BIAD2516, sets in folders; what their files say beside the groups is how a set was named", "{setI/PLK1_{WT_control|WT_siPLK1}/expt2024_018_setI_WT-PsiRNA|setVII/PLK1_{WT_control|WT_siPLK1}/expt2024_018_setVII_WT-p}_0{1|2}.dv", "control* | siPLK1; 2 runs across groups: setI, setVII"],
-    ["zenodo.20308039, R1 to R3 are the replicates, which the folder counts", "QVDOPh-treated-DMSOcontrol-5dpr-20dpr-replicates1-3/R{1|2|3}_{T5|T20}_{QVD|QVD_dmso}_{1|2}.tif", "QVD_dmso* | QVD × T5 | T20; one run; unread mark: R1 R2 R3; offered as 3 runs: R1 R2 R3"],
+    ["zenodo.20308039, R1 to R3 are the replicates, which the folder counts", "QVDOPh-treated-DMSOcontrol-5dpr-20dpr-replicates1-3/R{1|2|3}_{T5|T20}_{QVD|QVD_dmso}_{1|2}.tif", "QVD_dmso* | QVD × T5 | T20; 3 runs across groups: R1, R2, R3"],
     ["S-BIAD1444, two sets of one mutant", "{WT/WT|c8-1_set1/c8-1_set1|c8-1_set2/c8-1_set2}-00{1|2|3}.tif", "WT* | c8-1; one run; unread mark: set1 set2"],
     ["zenodo.25298682, one coating with a blank and with a hyphen", "{ZnO PEEK|TiO2-PEEK|UV ZnO-PEEK|UV TiO2-PEEK} ({1|2}).png", "TiO2 | ZnO × PEEK | UV PEEK; one run"],
   ]));
@@ -146,7 +146,7 @@ describe("the studies of the second evaluation, read once after the rules were f
         "wa | wb | xb × Supp-Fig5 | Supp Fig5 Dox1; 3 runs across groups: Exp1, Exp2, Exp3; unread mark: 02 03 A1; unread place: A01 A02"],
       ["zenodo.5059552: two coverslips with a Roman numeral", ["20160725", "20160731"].flatMap(day => ["Control", "shTRF1"].map(line => `Samples ${day}/HeLaS_${line}/20160804_${line}_53BP1_IF_FISH_${day}_{I_1|I_2|II_20|II_21}.lsm`)), "Control* | shTRF1 × 53BP1 IF FISH I | 53BP1 IF FISH II; 2 runs across groups: 20160725, 20160731"],
       ["S-BIAD1666: 2.5percent stands among 5percent, with a 2 that is told", "{0.5percent/0.5percent|1.0percent/1percent|2.0percent/2percent|2.5percent/2.5percent|5percent/5percent|NoDiol/NoDiol}_image{1|2|3}_mask.png", "1percent | 2percent | 0.5percent | 5percent | NoDiol; one run; unread mark: 1 2"],
-      ["S-BIAD3059: twelve patients of two cohorts", ["EXT-{F|G|H|L}_{1|2|3}.tif", "PAT-{1|2|3|4|5}_{1|2|3}.tif"], "EXT-F | EXT-G | EXT-H | EXT-L | PAT; one run; unread mark: 1 2 3 4 5"],
+      ["S-BIAD3059: twelve patients of two cohorts", ["EXT-{F|G|H|L}_{1|2|3}.tif", "PAT-{1|2|3|4|5}_{1|2|3}.tif"], "EXT-F | EXT-G | EXT-H | EXT-L | PAT-1 | PAT-2 | PAT-3 | PAT-4 | PAT-5; one run"],
       ["S-BIAD1269: doses with a unit that is not known", ["20230524_UV_unsync/WL UV - high density/{0 jcm2/CHO_unsync_UV-live-01-Scene-01-P10-A01|6 jcm2/CHO_unsync_UV-live-01-Scene-11-P1-A02|60 jcm2/CHO_unsync_UV-live-01-Scene-31-P10-A04}.czi",
         "20230620_unsync_UV_night/WL UV - high density/{0 jcm2/CHO_UV_live-01-Scene-01-P6-A01|6 jcm2/CHO_UV_live-01-Scene-11-P6-A02}.czi"], "UV_unsync | unsync_UV_night; one run; unread order: unsync_UV; unread unit: 20230524 20230620; unread mark: 0 6 60"],
       ["S-BIAD2528: ages like P7", ["P7/Repeat_Recoverin", "P14/Repeat_Recoverin", "P28"].map(folder => `${folder}/Afadin{Ctrl|cKO}_${folder.split("/")[0]}_rbRecoverin_gtChx10_msSMI32_{1|2}.czi`),
@@ -293,7 +293,7 @@ describe("sets, ranges and pictures of pictures", () => {
     ["a Roman numeral that is part of a name", "{collagen I|collagen IV}_{1|2}.tif", "collagen I | collagen IV; one run"],
   ]));
   it("several numbers are no run and no animal", () => check([
-    ["", "replicates1-3/{ctrl|drug}_R{1|2|3}_{1|2}.tif", "ctrl* | drug; one run; unread mark: R1 R2 R3; offered as 3 runs: R1 R2 R3"],
+    ["", "replicates1-3/{ctrl|drug}_R{1|2|3}_{1|2}.tif", "ctrl* | drug; 3 runs across groups: R1, R2, R3"],
     ["", "{ctrl|drug}_{embryo 1&2|embryo 3&4}_{1|2}.tif", "ctrl* | drug; one run; unread mark: embryo 1&2 embryo 3&4"],
   ]));
   it("a picture that shows another one again has no group, whatever is the original", () => check([
@@ -396,6 +396,23 @@ describe("one reading for the colours, the places, the groups, the runs and the 
       expect(planOf(pathsOf(names)).fields, names).toEqual([]);
     }
   });
+  it("a number belongs to the name of the condition, unless something says that it counts", () => check([
+    ["beside a word without one", "{WT|KO1|KO2}.tif", "WT* | KO1 | KO2; one run"], ["siRNAs, each by its number", "{siNT|siCDK1|siCEP192|siNIN|siODF2}.tif", "siNT* | siCDK1 | siCEP192 | siNIN | siODF2; one run"],
+    ["two siRNAs alone", "{siCDK1|siCDK2}_{1|2}.tif", "siCDK1 | siCDK2; one run"], ["two proteins", "{NT|IL2|IL6}.tif", "NT* | IL2 | IL6; one run"], ["two proteins alone", "{IL2|IL6}_<DAPI|GFP>.tif", "IL2 | IL6; one run"],
+    ["two clones, with several images each", "{KO1|KO2}_{1|2}.tif", "KO1 | KO2; one run"],
+    ["the same numbers in every group count", "{WT|KO}{1|2|3}.tif", "WT* | KO; one run"], ["several in every group count", ["WT{1|2}.tif", "KO{1|2|3}.tif"], "WT* | KO; one run"], ["numbers that go on count", ["WT{1|2}.tif", "KO{3|4}.tif"], "WT* | KO; one run"],
+    ["a name that is there without a number as well", "{ctrl|drug|drug_1|drug_2}.tif", "ctrl* | drug; one run"], ["a control that was taken several times", "{ctrl1|ctrl2|drug}.tif", "ctrl* | drug; one run"], ["one group alone", "KO{1|2|3}.tif", "no groups; one run"],
+  ]));
+  it("the day of 1000_Day_1 is the first, and the thousand are something else", () => expect(told("{1000|3000}_Day_{1|2|3}.tif")).toBe("Day_1 | Day_2 | Day_3 × 1000 | 3000; one run"));
+  it("a mark that is not explained and parts every group is a further difference, unless it counts something", () => check([
+    ["S-BIAD2528, ages", "{WT|KO}_P{7|14|28}_{1|2}.tif", "WT* | KO × P7 | P14 | P28; one run"], ["S-BIAD468", "{control|drug}_H{1|2|3}_{a|b}.tif", "control* | drug × H1 | H2 | H3; one run"],
+    ["S-BIAD617, times and repeats", "{Ctrl|Inf}_T{0|1|2|3}_R{1|2}_{1|2}.tif", "Ctrl* | Inf × T0 | T1 | T2 | T3; 2 runs across groups: R1, R2"], ["patients, places or passages", "{WT|KO}_P{1|2|3}_{1|2}.tif", "WT* | KO; one run; unread mark: P1 P2 P3; offered as 6 animals: P1 P2 P3"],
+    ["sites", "{ctrl|drug}_s{1|2|3}_{1|2}.tif", "ctrl* | drug; one run; unread mark: s1 s2 s3"],
+  ]));
+  it("R1 is a repeat, and M1 or P1 that is in one group alone is an animal", () => check([
+    ["repeats", "{WT|KO}_R{1|2|3}.tif", "WT* | KO; 3 runs across groups: R1, R2, R3"], ["mice", ["Vehicle_M{1|2}_{1|2}.tif", "Drug_M{3|4}_{1|2}.tif"], "Vehicle* | Drug; 4 animals: M3, M4, M1, M2"],
+    ["by a sign, where the control has several", ["#{11|12}_sham_{1|2}.tif", "#{13|14}_MCAO_{1|2}.tif"], "sham* | MCAO; 4 animals: #11, #12, #13, #14"], ["but siRNAs are none", ["siA#{1|2}_{1|2}.tif", "siB#{3|4}_{1|2}.tif"], "siA | siB; one run; unread mark: #1 #2 #3 #4; offered as 4 runs: #1 #2 #3 #4"],
+  ]));
   it("the usual names of Japanese laboratories", () => check([
     ["dates", "{240512|240519|240526}/{control|siRNA}_{1|2}.tif", "control* | siRNA; 3 runs across groups: 240512, 240519, 240526"],
     ["N=1, whatever stands behind it", "{コントロール|処理}_N={1|2|3}.tif", "コントロール* | 処理; 3 runs across groups: N=1, N=2, N=3"],

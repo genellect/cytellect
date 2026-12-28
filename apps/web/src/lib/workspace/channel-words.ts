@@ -113,7 +113,7 @@ const STATES = ["healthy", "normal", "normoxia", "normoxic", "naive", "na\u00efv
 /** Words that mean a control group (also for the runs and groups that folder names give, automatic-setup.ts): only those that hardly ever
  * mean anything else. HC is the healthy control, the hippocampus and hydrocortisone. */
 const CONTROL_WORDS: ReadonlySet<string> = new Set([...STATES, "control", "ctrl", "ctl", "cont", "wt", "wildtype", "dmso", "vehicle", "emptyvector", "solvent", "saline", "pbs", "mock", "sham", "scramble", "scrambled", "scr",
-  ...["si", "sh", "sg"].flatMap(kind => ["control", "ctrl", "con", "nc", "nt", "neg", "scr"].map(own => kind + own)), ...NOT_SO.flatMap(word => [`un${word}`, `non${word}`]),
+  ...["si", "sh", "sg"].flatMap(kind => ["control", "ctrl", "cntrl", "con", "nc", "nt", "neg", "scr"].map(own => kind + own)), ...NOT_SO.flatMap(word => [`un${word}`, `non${word}`]),
   "siluc", "shluc", "対照", "コントロール", "陰性対照", "陰性コントロール", "ネガティブコントロール", "ネガコン", "空ベクター", "通常食", "普通食", "標準食", "野生\u578b", "未処理", "無処理", "無\u523a\u6fc0", "未\u523a\u6fc0", "未感染", "非感染", "未投与", "非投与", "無\u6dfb加", "溶媒", "生理\u98df\u5869水", "\u507d手術"]);
 /** The word without that for a group, a person, a tissue or a cell written on to it (対照群, 正常細胞). */
 const bare = (word: string) => CONTROL_WORDS.has(word) ? word : word.replace(/(?:群|者|組\u7e54|細胞)$/, "");

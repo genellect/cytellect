@@ -329,7 +329,9 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     if (/^cells?$/i.test(behind) && (/^-?$/.test(space ?? "_") || space === " " && !digits(cut[next(after)])) && [1, 2, 4, 8, 16, 32].includes(value) && open(after)) {add("amount", start(index), end(after), {name: "cell", value, key: `${value}cell`});return after + 1;}
     const near = space === "" || space === " " || /^[_-]$/.test(space ?? "") && behind.length > 1;
     // The number of DU145_bp belongs to the word that it is written on to.
-    const unit = behind && near && !(onto(index) && /^[_-]$/.test(space ?? "")) && !(behind.length === 1 && named.has(`1${fold(behind)}`)) && (!space || open(after)) && !(/^[MCHDW]$/.test(behind) && value < 10) ? unitIn(behind) : null;
+    // The day of 1000_Day_1 is the first one, and the thousand are something else.
+    const counted = !!space && value > 199 && TIME_BEFORE.test(fold(behind)) && open(after) && digits(cut[next(after)]) && /^[_ -]$/.test(gap(after, next(after)) ?? "");
+    const unit = behind && near && !counted && !(onto(index) && /^[_-]$/.test(space ?? "")) && !(behind.length === 1 && named.has(`1${fold(behind)}`)) && (!space || open(after)) && !(/^[MCHDW]$/.test(behind) && value < 10) ? unitIn(behind) : null;
     if (unit?.kind === "x") {
       // 1024x1024 and 2x3 are the size of a picture. A tag that is there several times is a construct (3xFLAG); a lens has
       // its own numbers and may name its medium (20xWater).
