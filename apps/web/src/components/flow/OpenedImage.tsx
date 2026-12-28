@@ -7,19 +7,19 @@ import type {MaskOperation, SavedResult} from "@/lib/workspace/api-adapter";
 import type {ReviewField} from "@/lib/workspace/review-preview";
 import type {PlaneRange} from "@/lib/shared-display";
 import type {Point} from "@/lib/types";
-import type {ShownStain} from "./Thumbnail";
+import {linesIn, type ShownStain} from "./Thumbnail";
 import styles from "./flow.module.css";
 
 interface Layer {src: string; color: string; range: PlaneRange | null; scale: string}
 /** The full pictures of an image as addresses, for the stains shown. */
 function useAddresses(field: string, stains: readonly ShownStain[]): Layer[] | null {
-  const [shown, setShown] = useState<{key: string; layers: Layer[]} | null>(null), key = `${field}\n${stains.map(({id, color}) => `${id} ${color}`).join("\n")}`;
+  const [shown, setShown] = useState<{key: string; layers: Layer[]} | null>(null), key = `${field}\n${linesIn(stains, field)}`;
   useEffect(() => {
     let current = true;
-    const [id, ...lines] = key.split("\n"), own = lines.filter(Boolean).map(line => line.split(" ")), asked = own.map(([channel]) => pictures.get(id, channel, "full")), made: string[] = [];
+    const [id, ...lines] = key.split("\n"), own = lines.filter(Boolean).map(line => line.split(" ")), asked = own.map(([, channel]) => pictures.get(id, channel, "full")), made: string[] = [];
     void Promise.all(asked.map(({loaded}) => loaded)).then(all => {
       if (!current) return;
-      setShown({key, layers: all.map(({blob, range, type}, index) => {const src = URL.createObjectURL(blob);made.push(src);return {src, color: own[index][1], range, scale: `${own[index][0]} ${type}`};})});
+      setShown({key, layers: all.map(({blob, range, type}, index) => {const src = URL.createObjectURL(blob);made.push(src);return {src, color: own[index][2], range, scale: `${own[index][0]} ${type}`};})});
     }, () => {});
     return () => {current = false;for (const {release} of asked) release();for (const src of made) URL.revokeObjectURL(src);};
   }, [key]);

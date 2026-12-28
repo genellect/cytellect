@@ -14,6 +14,15 @@ export function axisNote(fields: ReadonlyArray<Pick<ReviewField, "read">>): stri
   return planes.every(count => count !== null) ? `Z ${Math.min(...planes)}〜${Math.max(...planes)} 枚の合計` : "画像によって、読み方が違う";
 }
 
+/** What stands below the image of how it was read. That the pixels decided which files are one image (`how`, WT_c1 and WT_c2) is
+ * left to the list that opens: it is right nearly always, and there one looks for it. */
+export function readingBelow({lines, how}: {lines: readonly string[]; how: Pick<HowRead, "how">}): {first: string; more: number} {
+  const shown = how.how ? lines.filter(line => !line.includes(BY_THE_PIXELS)) : lines;
+  return {first: shown[0] ?? "", more: shown.length ? lines.length - 1 : 0};
+}
+/** As the service words it (reading_lines in import_words.py). */
+export const BY_THE_PIXELS = "画素を比べて";
+
 /** The choice that gives the present reading, so that changing one thing leaves the others. */
 export function choiceOf(how: HowRead): ReadingChoice {
   const {heights, times} = how;

@@ -22,6 +22,32 @@ const GUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![
 const JAPANESE = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\u30fc\u3099\u309a", RUN = new RegExp(`[${JAPANESE}]+|(?:(?![${JAPANESE}])[\\p{L}\\p{M}])+|[\\p{Nd}\\p{No}]+|[^\\p{L}\\p{M}\\p{Nd}\\p{No}]+`, "gu");
 /** The same for the letters of English, which is much quicker. */
 const PLAIN = /^[ -~]*$/, PLAIN_RUN = /[A-Za-z]+|\d+|[^A-Za-z\d]+/g;
+/** The counts that NIS-Elements writes on to a title: nucleiz001c1, WTxy02c1. A `t` may be the end of the title (Set1c1). */
+const WRITTEN_ON = /(?<=\p{L}{2})(?:xy|z)\d+(?:(?:xy|[tzc])\d+)+(?![\p{L}\d])/giu;
+/** The separators of a name, also those of full width. */
+export const GAP = "-_ .\uff0d\uff3f\uff0e\u3000";
+const HYPHENS = /[-\uff0d]/g, BETWEEN = /[^\p{L}\p{M}\p{Nd}\p{No}]+/gu, SPACE = /^[_ .\uff3f\uff0e\u3000]$/;
+/** A name with the signs of its words set apart from the hyphens between them, which are written as U+2212: a sign stands in
+ * front of a number (_-1), on one side of a word (-Dox_1, Dox-_1), alone in brackets or at an end of the name ((-), -_1), or
+ * beside another one (-_-_1, +_-_1). Behind a title it may be written for a hyphen (Fig3C- GFP); then it stays with the title,
+ * alike in all names. Every place in the text stays the same. */
+export function signed(text: string): string {
+  if (text.search(HYPHENS) < 0) return text;
+  return text.replace(BETWEEN, (run, from: number) => {
+    const count = run.match(HYPHENS)?.length ?? 0, left = from > 0, right = from + run.length < text.length;
+    if (!count) return run;
+    const minus = () => run.replace(HYPHENS, "\u2212");
+    // Two in front of a name are what a separator leaves (--W00001).
+    if (count === run.length) return right && (left || count > 1) ? run : minus();
+    // Two signs with something between them are those of a genotype; a dash of two hyphens (WT -- DAPI) is none.
+    if (count + (run.match(/\+/g)?.length ?? 0) > 1) return run.includes("+") || !/[-\uff0d]{2}/.test(run) || left && /^[-\uff0d]/.test(run) !== (right && /[-\uff0d]$/.test(run)) ? minus() : run;
+    const at = run.search(HYPHENS), before = run[at - 1], after = run[at + 1];
+    const behind = !at && (!after || SPACE.test(after) || after === ")"), front = at === run.length - 1 && (!before || SPACE.test(before) || before === "(");
+    return behind || front || before === "(" && after === ")" ? minus() : run;
+  });
+}
+/** Letters, digits and signs of full width as the ordinary ones, one for one. */
+const ordinary = (text: string) => PLAIN.test(text) ? text : Array.from(text, char => {const own = char.normalize("NFKC");return own.length === char.length ? own : char;}).join("");
 /** Where a word written in one piece may hold two: `controlDAPI`, `ERSyto`, `DAPIMerge`. */
 const HUMP = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u;
 const letters = (text: string) => /^[A-Za-z]/.test(text) || /^\p{L}/u.test(text), digits = (text: string) => /^\d/.test(text) || /^[\p{Nd}\p{No}]/u.test(text);
@@ -59,7 +85,8 @@ function remembered<Made>(made: Map<string, Made>, text: string, make: (text: st
   if (own === undefined) {own = make(text);made.set(text, own);}
   return own;
 }
-export const tokens = (name: string): readonly Token[] => remembered(CUT, name, cutUp);
+/** The stretches of a name. Their texts are read in ordinary letters and with signs; what is shown is cut out of the name. */
+export const tokens = (name: string): readonly Token[] => remembered(CUT, name, text => cutUp(signed(ordinary(text))));
 
 /** A path: its folders, the name of the file without its ending, and the ending. */
 export interface Path {folders: readonly string[]; stem: string; ending: string}
@@ -72,10 +99,11 @@ export const splitPath = (path: string): Path => remembered(PATHS, path, () => {
 /** A stretch of letters, of digits, or of what stands between them: `gap` where a name of several pieces may have it. */
 interface Run {text: string; start: number; is: "letters" | "digits" | "gap" | "sign"}
 function runsIn(text: string, from: number): Run[] {
-  const runs: Run[] = [];
+  const runs: Run[] = [], first = from, counts = /[yz]\d+[tzcx]y?\d/i.test(text) ? new Set(Array.from(text.matchAll(WRITTEN_ON), ({index}) => first + index)) : null;
   for (const [piece] of text.matchAll(PLAIN.test(text) ? PLAIN_RUN : RUN)) {
     const is = letters(piece) ? "letters" : digits(piece) ? "digits" : piece === "_" || piece === " " || piece === "-" ? "gap" : "sign";
-    for (const word of is === "letters" ? remembered(WORDS, piece, wordsIn) : [piece]) {runs.push({text: word, start: from, is});from += word.length;}
+    const cut = counts && is === "letters" ? Array.from(piece, (_, index) => index).find(index => index && counts.has(from + index)) : undefined, words = cut === undefined ? [piece] : [piece.slice(0, cut), piece.slice(cut)];
+    for (const word of is === "letters" ? words.flatMap(own => remembered(WORDS, own, wordsIn)) : words) {runs.push({text: word, start: from, is});from += word.length;}
   }
   return runs;
 }
@@ -85,14 +113,15 @@ function known(name: string, runs: readonly Run[], index: number): {taken: numbe
   let last = index;
   while (last < runs.length - 1 && last < index + 4 && runs[last + 1].is !== "sign" && (runs[last + 1].is !== "gap" || text.length > 1)) last++;
   for (; last > index; last--) {
-    const own = runs[last], end = own.start + own.text.length;
-    if (own.is === "gap") continue;
-    const says = wordKind(name.slice(start, end));
+    const own = runs[last], apart = runs[last - 1].is === "gap";
+    // A letter set apart belongs to what follows, when the name is complete without it: BF_p53 is no BFP, Overlay_S no plural.
+    if (own.is === "gap" || apart && own.is === "letters" && own.text.length < 2 && wordKind(name.slice(start, runs[last - 1].start))) continue;
+    const says = wordKind(name.slice(start, own.start + own.text.length));
     if (!says) continue;
-    // Behind a name that is complete, the number of a laser line is a part of its own (DAPI-405, GFP_488), and so is an
-    // amount (Cy5-5uM is not Cy5.5).
-    const line = isWavelength(own.text), amount = own.is === "digits" && !line && UNIT.test(runs[last + 1]?.text ?? "");
-    if (last > index + 1 && runs[last - 1].is === "gap" && (amount || line && !/^alexa/i.test(text)) && wordKind(name.slice(start, runs[last - 1].start))) continue;
+    // Behind a name that is complete a number is a part of its own: a laser line (DAPI-405), an amount (Cy5-5uM), or the count
+    // of an image (Cy3_5, SYTO_13). Where it is none of these the other names say so (name `parts`). Not so in the names that
+    // are written with it: Alexa 488, Hoechst 33342.
+    if (apart && own.is === "digits" && own.text.length < 5 && !(isWavelength(own.text) && /^alexa/i.test(text)) && wordKind(name.slice(start, runs[last - 1].start))) continue;
     return {taken: last - index + 1, says};
   }
   return {taken: 1, says: wordKind(text)};
@@ -149,19 +178,31 @@ function fit(a: Column, b: Column): number {
   if (meet(a.texts, b.texts)) return 3;
   return a.kind === "known" && b.kind === "known" ? 2 : a.kind === "known" || b.kind === "known" ? 0.6 : 0.3;
 }
-const LEFT_OUT = -0.4;
+/** What a column costs that the other side has not: little behind another one of these, as a word of many pieces may stand in
+ * the place of a short one (H3K4me3 over DAPI). */
+const LEFT_OUT = -0.4, LEFT_TOO = -0.1;
 
 /** Lays the columns `b` over the columns `a`: for each step the column of each side, or null where one has none. */
 function overlay(a: readonly Column[], b: readonly Column[]): {score: number; steps: Array<[number | null, number | null]>} {
-  const best = Array.from({length: a.length + 1}, (_, i) => Array.from({length: b.length + 1}, (_, j) => (i + j) * LEFT_OUT));
-  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) best[i][j] = Math.max(best[i - 1][j - 1] + fit(a[i - 1], b[j - 1]), best[i - 1][j] + LEFT_OUT, best[i][j - 1] + LEFT_OUT);
-  const steps: Array<[number | null, number | null]> = [];
-  for (let i = a.length, j = b.length; i || j;) {
-    if (i && j && Math.abs(best[i][j] - best[i - 1][j - 1] - fit(a[i - 1], b[j - 1])) < 1e-9) steps.push([--i, --j]);
-    else if (i && Math.abs(best[i][j] - best[i - 1][j] - LEFT_OUT) < 1e-9) steps.push([--i, null]);
-    else steps.push([null, --j]);
+  // The best of the first i and j columns that ends with two laid over each other (0), with one of `a` alone (1), or of `b` (2).
+  const best = [0, 1, 2].map(() => Array.from({length: a.length + 1}, () => new Array<number>(b.length + 1).fill(-Infinity)));
+  const before = (end: number, i: number, j: number): [score: number, end: number] => {
+    let found: [number, number] = [-Infinity, 0];
+    for (const other of [0, 1, 2]) {const score = best[other][i][j] + (end ? other === end ? LEFT_TOO : LEFT_OUT : 0);if (score > found[0]) found = [score, other];}
+    return found;
+  };
+  best[0][0][0] = 0;
+  for (let i = 0; i <= a.length; i++) for (let j = 0; j <= b.length; j++) {
+    if (i && j) best[0][i][j] = before(0, i - 1, j - 1)[0] + fit(a[i - 1], b[j - 1]);
+    if (i) best[1][i][j] = before(1, i - 1, j)[0];
+    if (j) best[2][i][j] = before(2, i, j - 1)[0];
   }
-  return {score: best[a.length][b.length], steps: steps.reverse()};
+  const last = [0, 1, 2].map(end => best[end][a.length][b.length]), score = Math.max(...last), steps: Array<[number | null, number | null]> = [];
+  for (let i = a.length, j = b.length, end = last.indexOf(score); i || j;) {
+    const [, other] = before(end, end === 2 ? i : i - 1, end === 1 ? j : j - 1);
+    steps.push([end === 2 ? null : --i, end === 1 ? null : --j]);end = other;
+  }
+  return {score, steps: steps.reverse()};
 }
 
 /** Numbers of one length written without a gap may hold several counts (001001003): they are cut where they change, each
@@ -263,7 +304,8 @@ export function parts(names: readonly string[], layout: Layout): Part[] {
     const own = row.slice(part.from, part.to + 1).some(Boolean), next = side < 0 ? row.slice(0, part.from).findLast(Boolean) : row.slice(part.to + 1).find(Boolean);
     return own && !!next && next.kind !== "between";
   });
-  const across = (a: Part, b: Part) => rows.some(row => row.slice(a.to + 1, b.from).some(token => token?.kind === "between"));
+  /** Whether something stands between two parts in a name that has both. */
+  const across = (a: Part, b: Part) => rows.some(row => row.slice(a.to + 1, b.from).some(token => token?.kind === "between") && cell(row, a).length > 0 && cell(row, b).length > 0);
   for (let again = true; again;) {
     again = false;
     for (let index = 0; index + 1 < result.length && !again; index++) {

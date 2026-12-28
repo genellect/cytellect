@@ -24,6 +24,6 @@ it("shows every answer that can come while images are still measured, moved or l
     expect([words.headline, words.points, ...words.lines.map(({text}) => text), ...words.more.map(({text}) => text), ...words.changes.map(({text}) => text)].join(" "), JSON.stringify(shown.notes)).not.toMatch(/undefined|NaN|null|Infinity/);
     basisOf(shown);
     const small = round % 2 > 0;
-    expect(JSON.stringify(layoutOf(shown, {width: 560, height: small ? 90 : 360, groups, runs: ["0512", "0519", "0602"], percent: false, small}))).not.toMatch(/NaN/);
+    expect(JSON.stringify(layoutOf(shown, {width: 560, height: small ? 90 : 360, groups, small}))).not.toMatch(/NaN/);
   }
 }, 30000);

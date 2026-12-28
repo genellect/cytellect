@@ -109,7 +109,7 @@ export async function research(task, open, {note = () => {}, picture = async () 
     }
     if (experiment.groups.length > 2) throw stop();
     await screen.fresh();await screen.grid(experiment.groups, units);
-    for (const {row, column, folder} of cells) {await screen.chooseCell(row, column, folder);await add(await screen.look());}
+    for (const {row, column, folder} of cells) {await screen.chooseCell(row, column, folder);const now = await screen.look();if (now.now === "list") await add(now);else refuse("left", now.left);}
     await screen.toImages();
   }
 

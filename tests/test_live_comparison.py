@@ -12,6 +12,7 @@ from cytellect_analysis import descriptive
 from cytellect_analysis.experiment_comparison_text import acquisition_sentences, methods
 from cytellect_analysis.experiment_comparison_text import test_annotations as annotations
 from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
+from cytellect_analysis.publication_figure import observation_noun, screen_figure
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_analysis.saturation import methods_lines as saturation_lines
 from cytellect_analysis.saved_report import table_parts
@@ -19,8 +20,8 @@ from cytellect_api import live_comparison
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.live_tables import LiveTables
 from cytellect_api.storage import read_json
-from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from kept_child import kept_child, process_one  # noqa: F401
 from open_files import answers_close_files  # noqa: F401
 from region_bundles import unpacked
 from sqlalchemy import update
@@ -73,7 +74,13 @@ def live(experiment, *measures, design=None, results=None, status=200, **more):
 
 def same(answer, saved):
     """Everything the screen has is in the saved result, with the same values."""
-    for key in ("comparisons", "changes", "counts", "means"):
+    # What the screen draws is what the saved figure has: its axis, intervals, colours of the runs, and the texts of its brackets.
+    figure = screen_figure(saved)
+    assert {key: answer[key] for key in ("axis", "runs", "brackets")} == {key: figure[key] for key in ("axis", "runs", "brackets")}
+    assert {row["condition"]: (row["ci_low"], row["ci_high"]) for row in answer["means"]} == {group: own or (None, None) for group, own in figure["intervals"].items()}
+    means = [{name: value for name, value in row.items() if name not in ("ci_low", "ci_high")} for row in answer["means"]]
+    assert means == [{name: row.get(name) for name in shown} for shown, row in zip(means, saved["means"], strict=True)]
+    for key in ("comparisons", "changes", "counts"):
         assert answer[key] == [{name: row.get(name) for name in shown} for shown, row in zip(answer[key], saved[key], strict=True)], key
     for key in ("p_value", "notes"):
         assert answer[key] == saved[key], key
@@ -81,8 +88,9 @@ def same(answer, saved):
     # What stands beside the figure is that of the saved one, and nothing of it twice.
     legend, order = answer["legend"], saved["spec"]["conditions"]
     assert len(set(legend)) == len(legend) and legend[1].startswith("We quantified ") and any(sentence.startswith("n = ") for sentence in legend[:4])
-    rest = [sentence.rstrip(".") for sentence in (*annotations(saved, order, "value").legend, *acquisition_sentences(saved), *saturation_lines(saved["selection"], order))]
+    rest = [sentence.rstrip(".") for sentence in (*annotations(saved, order, "value").legend, *acquisition_sentences(saved), *saturation_lines(saved["selection"], order, observation_noun(saved)[1]))]
     assert [sentence.rstrip(".") for sentence in legend if sentence.rstrip(".") in rest] == rest
+    assert any(sentence.startswith("Error bars show the 95%") for sentence in legend) == any(row["ci_low"] is not None for row in answer["means"])
     assert [row["condition"] for row in saved["counts"]] == order and (answer["omnibus"] or {}).get("conditions") == (saved["omnibus"] or {}).get("conditions")
     assert len({note["code"] for note in answer["notes"]}) == len(answer["notes"])
 
@@ -484,15 +492,14 @@ def test_images_that_were_detected_with_other_settings_are_named_and_not_compare
     assert together["measured_otherwise"] == [] and len(together["comparisons"][0]["units"]) == 4
 
 
-def test_an_image_whose_colours_were_named_since_is_named_and_not_compared(experiment):
-    """A saved set of results refuses colours of two meanings: what is shown could not be kept."""
+def test_an_image_whose_colours_have_other_roles_is_compared_all_the_same(experiment):
+    """What a colour is said to show is asked where one is read (one_colour.py), as for a saved set of results."""
     _, app, _, _, rid, fids = experiment
     own = app.state.store.one(revisions, id=rid)["config"]
     channel = own["field_snapshot"][fids[0]]["image_info"]["channels"][0]["channel_id"]
     later = copied(experiment, "named-since", channel_assignments={"version": 1, "assignments": [{"channel_id": channel, "role": "nuclei"}]})
     answer = live(experiment, results=[*images(rid, fids)[:3], *images(later, fids)[3:]])
-    assert answer["measured_otherwise"] == [fids[3]] and len(answer["comparisons"][0]["units"]) == 3
-    assert live(experiment, results=images(later, fids))["measured_otherwise"] == []
+    assert answer["measured_otherwise"] == [] and answer["comparisons"][0]["other_stains"] == [] and len(answer["comparisons"][0]["units"]) == 4
 
 
 def test_the_slider_names_the_images_that_are_not_in_the_figure_each_time(experiment, monkeypatch):

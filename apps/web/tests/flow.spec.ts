@@ -15,7 +15,7 @@ test("the images stand by group and run, and the figure follows what is correcte
   await expect.poll(()=>heads(page)).toEqual(["DMSO","ActD_5nM","ActD_50nM"]);
   await expect.poll(()=>cells(page,0)).toEqual([2,2,2]);
   await expect(figure(page).getByRole("heading",{level:2})).toHaveText("核の中の Cy3 の明るさ");
-  await expect(figure(page).getByText("n = 2")).toBeVisible();
+  await expect(figure(page).getByText("n = 2").first()).toBeVisible();
   expect(saved.experiment()).toMatchObject({version:"2.0.0",unit:"run",control_group_id:saved.experiment()!.groups[0].id});
   // The figure is saved as it is shown, by one calculation however often.
   for(let time=0;time<2;time++){
@@ -130,7 +130,7 @@ for(const [width,height] of [[1440,1000],[390,844]] as const)test.describe(`corr
   test("go on while the one before is saved, are taken back one at a time, and the figure follows",async({page,context})=>{
     const saved=await service(context,page,false,"",NAMES,false,{nuclei:6});await page.goto("/workspace?view=flow&id=w");
     const {opened,nucleus,back,remove}=await opening(page),count=(own:number)=>expect(opened.getByText(new RegExp(`核 ${own} 個`))).toBeVisible(),behind=figure(page).getByText("更新中");
-    await expect(figure(page).getByText("n = 2")).toBeVisible();await expect(behind).toHaveCount(0);
+    await expect(figure(page).getByText("n = 2").first()).toBeVisible();await expect(behind).toHaveCount(0);
     saved.edits.hold(true);
     await remove(1);await count(5);await remove(3);await remove(4);await count(3);await expect(behind).toBeVisible();
     // Drawn, cut and joined while the first one is still measured.
@@ -177,11 +177,11 @@ for(const [width,height] of [[1440,1000],[390,844]] as const)test.describe(`corr
 });
 
 test("the points of the open image have an edge, and the runs, the other images and the means stay readable",async({page,context})=>{
-  const saved=await service(context,page);await page.goto("/workspace?view=flow&id=w");await expect(figure(page).getByText("n = 2")).toBeVisible();
+  const saved=await service(context,page);await page.goto("/workspace?view=flow&id=w");await expect(figure(page).getByText("n = 2").first()).toBeVisible();
   const drawing=figure(page).locator("svg[role=img]"),marks=()=>drawing.evaluate(svg=>{const all=[...svg.querySelectorAll("path,line,circle")],own=svg.querySelector("[data-own]"),dots=all.filter(one=>one.tagName==="path"&&one.hasAttribute("opacity")&&!one.hasAttribute("fill")) as SVGPathElement[];
-    return {pale:[...new Set(dots.map(one=>one.getAttribute("opacity")))],colours:[...new Set(dots.map(one=>one.getAttribute("stroke")))],own:own&&[...own.children].map(one=>getComputedStyle(one).stroke),above:own?all.filter(one=>one.tagName!=="path"&&!one.classList.toString().includes("grid")).every(one=>!!(own.compareDocumentPosition(one)&Node.DOCUMENT_POSITION_FOLLOWING)):null};});
+    return {pale:[...new Set(dots.map(one=>one.getAttribute("opacity")))],colours:[...new Set(dots.map(one=>one.getAttribute("stroke")))],own:own&&[...own.children].map(one=>getComputedStyle(one).stroke),above:own?all.filter(one=>one.tagName!=="path"&&!one.closest("[data-axis]")).every(one=>!!(own.compareDocumentPosition(one)&Node.DOCUMENT_POSITION_FOLLOWING)):null};});
   const keep=async()=>{const file=page.waitForEvent("download");await page.getByRole("button",{name:"図を保存"}).click();await page.getByRole("menuitemradio",{name:/^SVG/}).click();await file;},asked=()=>saved.writes.filter(({path})=>path.endsWith("/common-statistics")).map(({body})=>body);
-  await keep();const before=await marks();expect(before).toMatchObject({pale:["0.42"],own:null});await expect(figure(page).getByText("縁のある点")).toHaveCount(0);
+  await keep();const before=await marks();expect(before).toMatchObject({pale:["0.55"],own:null});await expect(figure(page).getByText("縁のある点")).toHaveCount(0);
   const {opened}=await opening(page),after=await marks();
   // Its run is the first one: that colour, inside a dark edge. The others keep theirs, and every mean lies above.
   expect(after).toEqual({pale:["0.28"],colours:before.colours,own:["rgb(28, 35, 48)","rgb(0, 114, 178)"],above:true});await expect(figure(page).getByText("縁のある点：開いた画像")).toBeVisible();
@@ -412,8 +412,8 @@ test("whatever files are chosen, their images come one by one and stand where th
   await expect(page.getByRole("banner").getByText("exp",{exact:true})).toBeVisible();expect(saved.titles).toEqual(["exp"]);
   await page.getByRole("button",{name:"解析の一覧"}).click();await expect(page.getByRole("group",{name:"解析の一覧"}).getByRole("link")).toHaveText([/^exp/,/^Rep of last week/]);await page.keyboard.press("Escape");
   // Nothing was refused, and what gave no picture says what helps.
-  const report=page.getByRole("region",{name:"画像の読み取り"});
-  await report.getByText("画像が出なかったファイル 1 個").click();
+  const report=page.getByRole("region",{name:"取り込んだファイル"});
+  await report.getByText("読めなかったファイル 1 個").click();
   await expect(report.getByText("「Image1.oif.files」を選んで足す。")).toBeVisible();await expect(report.getByText("notes.txt")).toHaveCount(0);
   await report.getByText("使わなかった画像 1 枚").click();await expect(report.getByRole("button",{name:"この画像も使う"})).toBeVisible();
   expect(new URL(page.url()).searchParams.get("id")).toBe("w");
@@ -440,7 +440,7 @@ test("in the narrowest window, the middle of a picture opens it, and a list of c
 
 test("an import that stopped asks once for its files, and is over when other files are chosen",async({page,context})=>{
   const saved=await service(context,page,true);saved.interrupted(["old/DMSO_1.czi","old/DMSO_2.czi"]);await page.goto("/workspace?view=flow&id=w");
-  const line=page.getByText("前の読み取りが途中で止まっている");
+  const line=page.getByText("前の取り込みが、途中で止まっている");
   await expect(line).toBeVisible();await expect(page.getByRole("button",{name:"フォルダーを選ぶ"})).toHaveCount(1);await expect(page.getByRole("button",{name:"ファイルを選ぶ"})).toHaveCount(1);
   await page.locator("input[type=file]").nth(1).setInputFiles(written("other"));saved.release();
   await expect.poll(()=>heads(page)).toEqual(["DMSO","10uM"]);await expect(line).toHaveCount(0);await page.reload();await expect.poll(()=>heads(page)).toEqual(["DMSO","10uM"]);await expect(line).toHaveCount(0);
@@ -449,7 +449,7 @@ test("an import that stopped asks once for its files, and is over when other fil
 
 test("an import that stopped beside images can be ended",async({page,context})=>{
   const saved=await service(context,page);saved.interrupted(["old/DMSO_1.czi","old/DMSO_2.czi"]);await page.goto("/workspace?view=flow&id=w");
-  await page.getByRole("button",{name:"残りは読まない"}).click();await expect(page.getByText("前の読み取りが途中で止まっている")).toHaveCount(0);await expect.poll(()=>cells(page,0)).toEqual([2,2,2]);
+  await page.getByRole("button",{name:"やめる"}).click();await expect(page.getByText("前の取り込みが、途中で止まっている")).toHaveCount(0);await expect.poll(()=>cells(page,0)).toEqual([2,2,2]);
   expect(saved.writes.map(({method,path:at})=>`${method} ${at}`)).toContain("DELETE /v1/workspaces/w/imports/i1");expect(saved.unexpected).toEqual([]);
 });
 
@@ -550,24 +550,24 @@ test("images of two days with the same names are told apart wherever they are na
 
 test("a run that is left out is told beside the figure, one press from its images, and comes back in one step",async({page,context})=>{
   const names=["Rep1","Rep2","Rep3"].flatMap(run=>["DMSO","10uM"].flatMap(group=>[1,2].map(image=>`${run}/${group}_${image}.ome.tif`))),saved=await service(context,page,false,"",names);
-  await page.goto("/workspace?view=flow&id=w");await expect(figure(page).getByText("n = 3")).toBeVisible();
+  await page.goto("/workspace?view=flow&id=w");await expect(figure(page).getByText("n = 3").first()).toBeVisible();
   // Every n that the figure shows on the way.
-  await page.evaluate(()=>{const seen:string[]=["n = 3"];Object.assign(window,{seen});new MutationObserver(()=>{const text=/n = [\d〜]+/.exec(document.querySelector("section[aria-label=図]")?.textContent??"")?.[0]??"none";if(seen.at(-1)!==text)seen.push(text);}).observe(document.body,{childList:true,subtree:true,characterData:true});});
+  await page.evaluate(()=>{const seen:string[]=["n = 3"];Object.assign(window,{seen});new MutationObserver(()=>{const text=/平均（(n = [\d〜]+)/.exec(document.querySelector("section[aria-label=図]")?.textContent??"")?.[1]??"none";if(seen.at(-1)!==text)seen.push(text);}).observe(document.body,{childList:true,subtree:true,characterData:true});});
   const seen=()=>page.evaluate(()=>(window as unknown as {seen:string[]}).seen);
   const row=page.locator("tbody th").nth(1);await row.hover();await row.getByRole("checkbox").check();await page.getByRole("button",{name:"外す",exact:true}).click();
-  await expect(figure(page).getByText("外した画像 4 枚（Rep2）")).toBeVisible();await expect(figure(page).getByText("n = 2")).toBeVisible();expect(await seen()).toEqual(["n = 3","n = 2"]);
+  await expect(figure(page).getByText("外した画像 4 枚（Rep2）")).toBeVisible();await expect(figure(page).getByText("n = 2").first()).toBeVisible();expect(await seen()).toEqual(["n = 3","n = 2"]);
   const chosen=()=>saved.writes.filter(({path})=>path.endsWith("/selection")).length;expect(chosen()).toBe(1);
   await figure(page).getByRole("button",{name:"画像を見る"}).click();await expect(page.locator("summary",{hasText:"外した画像"})).toBeFocused();
-  await page.getByRole("button",{name:"4 枚とも戻す"}).click();await expect(figure(page).getByText("n = 3")).toBeVisible();await expect(figure(page).getByText("外した画像")).toHaveCount(0);
+  await page.getByRole("button",{name:"4 枚とも戻す"}).click();await expect(figure(page).getByText("n = 3").first()).toBeVisible();await expect(figure(page).getByText("外した画像")).toHaveCount(0);
   expect(await seen()).toEqual(["n = 3","n = 2","n = 3"]);expect(chosen()).toBe(2);
   // Both steps can be taken back.
-  await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(figure(page).getByText("n = 2")).toBeVisible();await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(figure(page).getByText("n = 3")).toBeVisible();
+  await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(figure(page).getByText("n = 2").first()).toBeVisible();await page.getByRole("button",{name:"1 つ戻す"}).click();await expect(figure(page).getByText("n = 3").first()).toBeVisible();
 });
 
 test("what another window has changed is read, said in a line, and never overwritten",async({page,context})=>{
   const saved=await service(context,page),moved=page.getByRole("status").filter({hasText:"別の画面で変わったので、読み直した"}),name=async(kind:string,from:string,to:string)=>{await page.getByRole("button",{name:`${kind}：${from}。名前を変える`}).click();await page.getByRole("textbox",{name:`${kind}の名前`}).fill(to);await page.keyboard.press("Enter");};
   const names=()=>[saved.experiment()?.groups.map(({label})=>label),saved.experiment()?.units?.map(({label})=>label)];
-  await page.goto("/workspace?view=flow&id=w");await expect(figure(page).getByText("n = 2")).toBeVisible();await expect(moved).toHaveCount(0);
+  await page.goto("/workspace?view=flow&id=w");await expect(figure(page).getByText("n = 2").first()).toBeVisible();await expect(moved).toHaveCount(0);
   const group=saved.experiment()!.groups.find(({label})=>label==="ActD_5nM")!.id;
   // A group is renamed there, then a run here: both stand.
   saved.elsewhere.save(own=>rename(own,"groups",group,"low"));
@@ -589,7 +589,7 @@ test("what another window has changed is read, said in a line, and never overwri
 
 test("after another stain is chosen for the nuclei, the figure stays with its own title until there is one of the new nuclei",async({page,context})=>{
   const saved=await service(context,page);await page.goto("/workspace?view=flow&id=w");
-  const own=figure(page),title=own.getByRole("heading",{level:2}),state=page.getByRole("region",{name:"画像",exact:true}).getByRole("status").first(),point=/n = 2/;
+  const own=figure(page),title=own.getByRole("heading",{level:2}),state=page.getByRole("region",{name:"画像",exact:true}).getByRole("status").first(),point=/大きい点.*n = 2/;
   await expect(title).toHaveText("核の中の Cy3 の明るさ");await expect(own.getByText(point)).toBeVisible();
   // Every title with what stood below it: the points of one are never seen under the name of the other, and there is always a figure.
   await page.evaluate(()=>{const seen:string[]=[];Object.assign(window,{seen});new MutationObserver(()=>{const panel=document.querySelector("section[aria-label=図]"),text=`${panel?.querySelector("h2")?.textContent}${panel?.textContent?.includes("変える前のもの")?" before":""}${panel?.querySelector("svg[role]")?"":" nothing"}`;if(seen.at(-1)!==text)seen.push(text);}).observe(document.body,{childList:true,subtree:true,characterData:true});});

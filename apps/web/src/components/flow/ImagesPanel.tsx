@@ -17,6 +17,8 @@ interface Props {
   stains: readonly ShownStain[];
   /** Where the name of a run comes from, by its id (called.ts). */
   sources: ReadonlyMap<string, string>;
+  /** The colour of a run in the figure; null where the groups have the colours. */
+  colourOf: (run: {id: string; label: string}) => string | null;
   /** The height that is there for them: the pictures are as large as lets all of them be seen. */
   height: number;
   opened: string | null; selected: ReadonlySet<string>;
@@ -82,9 +84,9 @@ function useDrop(onDrop: (images: string[], to: Move) => void) {
 const Tick = ({checked, label, title, onTick, ...rest}: {checked: boolean; label: string; title: string; onTick: (on: boolean, through: boolean) => void; tabIndex?: number}) => <label className={styles.tick} data-on={checked || undefined} title={title}>
   <input type="checkbox" checked={checked} aria-label={label} onChange={event => onTick(event.target.checked, (event.nativeEvent as MouseEvent).shiftKey)} {...rest}/></label>;
 
-export function ImagesPanel({experiment, fields, view, stains, sources, height, opened, selected, choosing, onOpen, onNear, onSelect, onChange, beside: helps}: Props) {
+export function ImagesPanel({experiment, fields, view, stains, sources, colourOf, height, opened, selected, choosing, onOpen, onNear, onSelect, onChange, beside: helps}: Props) {
   const byId = useMemo(() => new Map(fields.map(field => [field.id, field])), [fields]), grid = useMemo(() => gridOf(experiment, fields.map(({id}) => id)), [experiment, fields]);
-  const [element, width] = useWidth(), units = experiment.units ?? [], place = new Map(units.map(({id}, index) => [id, index]));
+  const [element, width] = useWidth();
   const {size, across} = pictureSize(grid, width, height, fields[0] ? fields[0].height / Math.max(fields[0].width, 1) : 1), cell = {width: across * (size + GAP) - GAP}, animal = experiment.unit === "animal", unitWord = animal ? "個体" : "実験回";
   useEffect(() => {if (opened) element.current?.querySelector("[data-opened]")?.scrollIntoView({block: "nearest", inline: "nearest"});}, [opened, element]);
   const drop = useDrop((images, to) => onChange(move(experiment, images, to)));
@@ -153,7 +155,7 @@ export function ImagesPanel({experiment, fields, view, stains, sources, height, 
         <tr>{grid.rows && <td data-corner=""/>}{grid.columns.map((column, index) => <th key={column.key} scope="col" {...drop(column.key, at(column))}>{heading(column, held(index), short[index])}</th>)}</tr>
       </thead>
       <tbody>{grid.rows ? grid.rows.map(({unit, cells: row}) => <tr key={unit?.id ?? ""}>
-        <th scope="row" {...drop(`row ${unit?.id ?? ""}`, {unit_id: unit?.id ?? null})}><span className={styles.unit}>{unit && <RunMark index={place.get(unit.id) ?? 0}/>}{unitName(unit)}</span>{all(row.flat(), unit?.label ?? unknown)}{unit && sources.has(unit.id) && <span className={styles.source}>{sources.get(unit.id)}</span>}</th>
+        <th scope="row" {...drop(`row ${unit?.id ?? ""}`, {unit_id: unit?.id ?? null})}><span className={styles.unit}>{unit && colourOf(unit) && <RunMark colour={colourOf(unit)!}/>}{unitName(unit)}</span>{all(row.flat(), unit?.label ?? unknown)}{unit && sources.has(unit.id) && <span className={styles.source}>{sources.get(unit.id)}</span>}</th>
         {row.map((images, index) => <td key={grid.columns[index].key} {...drop(`${grid.columns[index].key} ${unit?.id ?? ""}`, {...at(grid.columns[index]), unit_id: unit?.id ?? null})}>
           <div className={styles.cell} style={cell}>{images.map(id => picture(id, `${grid.columns[index].group.label}、${unit?.label ?? unknown}`))}</div></td>)}
       </tr>) : <tr>{grid.stacks.map((stacks, index) => <td key={grid.columns[index].key} {...drop(`${grid.columns[index].key} all`, at(grid.columns[index]))}>{stacks.map(({unit, images}) => <div className={styles.stack} key={unit?.id ?? ""}>

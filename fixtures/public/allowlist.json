@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "932ff8310f5a876199534261a2f922d474fe2f386e05b52faa7d90add6fda6b8",
+    "sha256": "690b3df25b627f35d046ba1eecd8727213b691dfee6009b5c9a7c18cae080579",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "6393870d0e14c8b1f30e6b48229f5a869bf7d04ab5a6869cd7a3468f06a3c207",
+    "sha256": "ab7a939d1ea362b68b31d6788d54daa464cdf3641b65db4a442e0c1ff6a456ce",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1930,5 +1930,20 @@
     "sha256": "fe6186ea510861582bd43862cc9af07b76d4a56ef52679306d8e917989630f74",
     "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3664 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
     "license": "CC0-1.0"
+  },
+  "tests/saved_exports/02d43b131.zip": {
+    "sha256": "33cc8ac156140563f52ecf2bc65671aef67380b43e2284f9b5170524283f10e1",
+    "source": "Made with the code of commit 02d43b131 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
+    "license": "AGPL-3.0"
+  },
+  "tests/saved_exports/50e916da3.zip": {
+    "sha256": "eda1c1f489b7b580ec70cff2b34688a0d26098635f1a0754acd21758d18dd535",
+    "source": "Made with the code of commit 50e916da3 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
+    "license": "AGPL-3.0"
+  },
+  "tests/saved_exports/dd8677f58.zip": {
+    "sha256": "5461621c32ac40d727a6023bc17ed12d301653d8caf40476e5937d8cd3b08a10",
+    "source": "Made with the code of commit dd8677f58 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
+    "license": "AGPL-3.0"
   }
 }

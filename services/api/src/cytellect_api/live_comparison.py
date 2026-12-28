@@ -24,9 +24,9 @@ from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonRequestV3,
     WithoutOtherSettings,
 )
-from cytellect_analysis.compartment_review import comparable_region_recipe
+from cytellect_analysis.compartment_review import comparable_region_recipe, recipe_of_field
 from cytellect_analysis.descriptive import ReportOfSeveral
-from cytellect_analysis.descriptive_contracts import positive_nuclei_of
+from cytellect_analysis.descriptive_contracts import OtherStain, positive_nuclei_of
 from cytellect_analysis.experiment_layout import (
     ComparedGroup,
     Contrasts,
@@ -37,6 +37,7 @@ from cytellect_analysis.experiment_layout import (
 from cytellect_analysis.experiment_strata import design_sha256
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.nuclear_features import is_feature
+from cytellect_analysis.one_colour import common_nuclear
 from cytellect_analysis.positive_nuclei_contracts import BrightnessAxis, Source
 from cytellect_analysis.region_metadata import current_annotations
 from cytellect_analysis.regions import Id, RegionModel
@@ -47,7 +48,7 @@ from .acquisition import read_missing_records
 from .db import fields, revisions, rows_by_id
 from .files import STORAGE_FAULTS
 from .live_tables import LiveTables
-from .region_cohorts import channel_meanings
+from .region_cohorts import how_shown, images_of, nuclei_shown
 from .regions import is_region
 from .request_body import Checked
 from .storage import read_json
@@ -138,6 +139,30 @@ class LiveMean(RegionModel):
     condition: str
     mean: float | None
     mean_missing_reason: MeanMissing | None
+    n: int
+    # The 95% interval as the saved figure draws it: from three compared units on, where anything is tested.
+    ci_low: float | None
+    ci_high: float | None
+
+
+class LiveTick(RegionModel):
+    value: float
+    text: str
+
+
+class LiveAxis(RegionModel):
+    """The value axis of the saved figure. ``multiplier``: what its numbers are in, such as ×10⁶; else empty."""
+    bottom: float
+    top: float
+    ticks: list[LiveTick]
+    multiplier: str
+
+
+class LiveBracket(RegionModel):
+    """What stands above two groups in the saved figure."""
+    left: str
+    right: str
+    lines: list[str]
 
 
 class LiveChange(RegionModel):
@@ -238,6 +263,13 @@ class LiveComparison(RegionModel):
     p_value: PValueState
     # What the screen says beside the figure, in its own words.
     notes: list[ComparisonNote]
+    # What the saved figure draws, so that the screen draws the same. ``runs``: those that have a colour, in its order; none where the
+    # groups have the colours.
+    axis: LiveAxis
+    runs: list[str]
+    brackets: list[LiveBracket]
+    # The images that it does not hold, because the stain that it is about is another one there, or missing.
+    other_stains: list[OtherStain]
     # The legend for a paper, sentence by sentence: what the figure shows, n, the differences and tests, then how the images were taken, what
     # the researcher left out and corrected, and saturated cells. As a saved figure has it.
     legend: list[str]
@@ -279,8 +311,9 @@ def _positive(judged, nuclei, place: dict[str, int]) -> dict[str, Any]:
 
 def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
     from cytellect_analysis.figure_legend import screen_legend
+    from cytellect_analysis.publication_figure import screen_figure
 
-    images = sorted({row["field_id"] for row in value["plot_data"]})
+    images, figure = sorted({row["field_id"] for row in value["plot_data"]}), screen_figure(value)
     place = {fid: index for index, fid in enumerate(images)}
     unit = {(row["condition"], row["experimental_unit"]): index for index, row in enumerate(value["unit_summary"])}
     rows = [row for row in value["plot_data"] if (row["condition"], row["experimental_unit"]) in unit]
@@ -289,24 +322,25 @@ def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
         "units": [{**_part(LiveUnit, row), "unit": row["experimental_unit"]} for row in value["unit_summary"]],
         "points": {"unit": [unit[row["condition"], row["experimental_unit"]] for row in rows], "image": [place[row["field_id"]] for row in rows],
                    "region": [row["region_id"] for row in rows], "value": [row["value"] for row in rows]},
-        "means": [_part(LiveMean, row) for row in value["means"]], "counts": [_part(LiveCount, row) for row in value["counts"]],
+        "means": [{**_part(LiveMean, row), **dict(zip(("ci_low", "ci_high"), figure["intervals"][row["condition"]] or (None, None), strict=True))} for row in value["means"]],
+        **{name: figure[name] for name in ("axis", "runs", "brackets")}, "counts": [_part(LiveCount, row) for row in value["counts"]],
         "changes": [_part(LiveChange, row) for row in value["changes"]],
         "comparisons": [_part(LiveDifference, row) for row in value["comparisons"]],
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
-        "p_value": value["p_value"], "notes": value["notes"], "legend": screen_legend(value),
+        "p_value": value["p_value"], "other_stains": value.get("other_stains", []), "notes": value["notes"], "legend": screen_legend(value),
         "without_other_settings": value["without_other_settings"], "brightness": _part(LiveBrightness, value["brightness"]) if value["brightness"] else None,
         "positive": None if judged is None else _positive(judged, nuclei, place)})
 
 
 def way_of(result: dict[str, Any], report: dict[str, Any], fid: str) -> str:
-    """How the outlines and the values of an image came about: the settings of the detection, what was subtracted, and what its
-    colours were then said to show. A saved set of results (region_cohorts.py) holds images of one way only, so a figure of
+    """How the outlines and the values of an image came about: the settings of the detection, what was subtracted, and whether
+    its pixels are those of a picture made for a screen. What its colours are is asked where one is read (one_colour.py). A saved set of results (region_cohorts.py) holds images of one way only, so a figure of
     several could not be kept."""
     config = result["config"]
-    return json.dumps([report.get("protocol_version", "1.0.0"), config.get("measurement"), comparable_region_recipe(config["recipe"]), channel_meanings(config, fid)],
-                      sort_keys=True)
+    return json.dumps([report.get("protocol_version", "1.0.0"), config.get("measurement"), comparable_region_recipe(config["recipe"]),
+                       config["field_snapshot"][fid]["image_info"].get("input_mode", "native")], sort_keys=True)
 
 
 def supported(selection) -> bool:
@@ -420,12 +454,18 @@ def register_live_comparison_routes(api, store, owner, workspace):
             snapshot[fid] = {**original, "image_info": current_annotations(original["image_info"], current),
                              "metadata": places.get(fid, {})}
             exclusions += [item for item in result["config"].get("exclusions", []) if item["field_id"] == fid]
-        joint = ReportOfSeveral({"analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_masks": masks, "field_failures": [],
+        # Each image shows its nuclei with a colour of its own, whatever ID that has there, as in a saved set of results.
+        order = sorted(tables, key=lambda fid: (registered[fid]["position"] is None, registered[fid]["position"], fid))
+        nuclei = {fid: nuclei_shown(found[fid][1]["config"], fid) for fid in order}
+        most = common_nuclear(images_of(order, snapshot, nuclei))
+        recipe = recipe if most is None else recipe_of_field(recipe, most)
+        shown = how_shown(order, nuclei, recipe)
+        joint = ReportOfSeveral({**shown, "analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_masks": masks, "field_failures": [],
                  "excluded_failed_fields": [], "exclusions": exclusions, **({"measurement": policy} if policy is not None else {})})
         # Saved results never change: their names say what the figure is made of, and not every number has to be read for that.
-        joint.checked["fingerprint"] = hashlib.sha256(json.dumps([[fid, found[fid][1]["id"], snapshot[fid]] for fid in sorted(tables)], sort_keys=True).encode()).hexdigest()
+        joint.checked["fingerprint"] = hashlib.sha256(json.dumps([[fid, found[fid][1]["id"], snapshot[fid]] for fid in order], sort_keys=True).encode()).hexdigest()
         # The shared code reads reviewed results only; here the researcher is looking at them.
-        config = {"recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
+        config = {**shown, "recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
                   "review_record": {"confirmed_at": time.time()}, **({"measurement": policy} if policy is not None else {})}
         if away is not None:
             config["left_out"] = [{"field_id": fid, **{name: places[fid][name] for name in ("condition", "experimental_unit", "pair")}} for fid in sorted(away)]

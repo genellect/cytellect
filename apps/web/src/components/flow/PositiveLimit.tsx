@@ -1,6 +1,6 @@
 "use client";
 import {useId, useState} from "react";
-import {colourOf, type Live} from "@/lib/flow/figure";
+import {COLOURS, runColour, type Live} from "@/lib/flow/figure";
 import {useWidth} from "@/lib/flow/use-width";
 import {amount} from "@/lib/flow/words";
 import styles from "./positive-limit.module.css";
@@ -8,7 +8,7 @@ import styles from "./positive-limit.module.css";
 type Positive = NonNullable<Live["positive"]>;
 interface Props {
   positive: Positive;
-  /** The runs in the order of the images; the colour of a run is the same there and here. */
+  /** The runs that have a colour, in its order: the same as in the figure and beside the images. */
   runs: readonly string[];
   /** Where the slider stands: 0 is where the calculation puts the limits, 1 twice as bright, -1 half. */
   shift: number;
@@ -35,7 +35,7 @@ export function PositiveLimit({positive, runs, shift, onShift}: Props) {
     <div className={styles.rows} ref={element}><svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={units.map(own => `${called(own)}：核 ${own.nuclei} 個のうち ${own.positive} 個が陽性`).join("。")}>
       {units.map((run, index) => {
         const {unit, nuclei, positive: own, counts, limit_at: limit} = run, title = called(run);
-        const base = (index + 1) * row, most = Math.max(...counts, 1), colour = colourOf(Math.max(runs.indexOf(unit), 0)), tall = (count: number) => Math.sqrt(count / most) * (row - 7);
+        const base = (index + 1) * row, most = Math.max(...counts, 1), colour = runs.length ? runColour(runs, unit) : COLOURS[0], tall = (count: number) => Math.sqrt(count / most) * (row - 7);
         return <g key={title}>
           <text x={LEFT - 10} y={base - 4} textAnchor="end" className={styles.name}>{title.length > 13 ? `${title.slice(0, 12)}…` : title}</text>
           {counts.map((count, bin) => {

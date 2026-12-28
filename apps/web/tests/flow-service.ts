@@ -21,7 +21,7 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
   const channels=chosen?[{channel_id:"c1",label:"C1",stain:null},{channel_id:"c2",label:"C2",stain:null}]:[{channel_id:"c1",label:"DAPI",stain:"DAPI"},{channel_id:"c2",label:"Cy3",stain:null}];
   const kept:unknown[]=[],titles:string[]=[];
   let released=false,started=!chosen,earlier="Rep of last week";const removed=new Set<string>();
-  const imports:Array<{files:Array<{path:string;bytes:number}>;got:Set<number>;state:string;left:string[];gone?:boolean}>=[];
+  const imports:Array<{files:Array<{path:string;bytes:number}>;got:Set<number>;state:string;left:string[];client:string;gone?:boolean}>=[];
   let selection:{version:number;entries:Entry[]}={version:1,entries:ids.map((id,index)=>({id,field_id:id,...id===failing?{revision_id:null as unknown as string,target_revisions:{} as {nuclei:string}}:{revision_id:`r-${id}`,target_revisions:{nuclei:`r-${id}`}},exclusion_reason:null,intake:{names:[names[index]],state:"registered"}}))};
   let spec:{version:number;spec:{experiment?:Experiment}|null}={version:0,spec:null};
   // Another stain shows the nuclei: they are found in it image by image, when the test says so.
@@ -48,7 +48,7 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     const control=groups.find(({id})=>id===body.experiment.control_group_id)?.label??null,chosen=body.experiment.contrasts?.map(pair=>pair.map(({group_id})=>groups.find(({id})=>id===group_id)!.label))??null,placed=Object.values(fields).some(({group_id})=>group_id);
     // While no image has a group, all are one, with the runs that are known.
     if(!placed)for(const {field_id} of body.images)((cells["All images"]??={})[units.find(({id})=>id===fields[field_id]?.unit_id)?.label??"1"]??={})[field_id]=[100,110];
-    return {experiment_sha256:"5".repeat(64),without_result:[],measured_otherwise:[],
+    return {experiment_sha256:"5".repeat(64),units:units.map(({id,label})=>({unit_id:id,unit:label})),without_result:[],measured_otherwise:[],
       groups:placed?groups.filter(({label})=>cells[label]).map(({id,label})=>({condition:label,group_id:id,level_id:null})):[{condition:"All images",group_id:null,level_id:null}],comparisons:body.measures.map(({p_from,selection:{positivity}})=>{const without=three&&p_from===3,live=liveOf(cells,{matched:true,control:chosen?null:control,chosen,tested:!without,more:without?{p_value:{shown:false,reason:"units_needed",from_two:true},notes:[{code:"units_needed",needed:1,conditions:Object.keys(cells)}] as Live["notes"]}:{notes:said}});return positivity?positiveOf(live,positivity.channel_id,positivity.shift):live;})};};
   await lightReads(page);context.on("page",next=>{void lightReads(next);});
   await context.route("**/v1/**",async route=>{
@@ -68,11 +68,11 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     if(path==="/v1/workspaces"){if(method==="POST"){started=true;titles.push(body.title);}const record={id:"w",title:titles.at(-1)??"Transport records",created:1,expires:9999999999,deleted:false};return json(method==="POST"?record:[...started&&!removed.has("w")?[record]:[],...removed.has("before")?[]:[{...record,id:"before",title:earlier,created:0}]]);}
     if(/^\/v1\/workspaces\/(w|before)$/.test(path)&&method==="DELETE"){removed.add(path.split("/").at(-1)!);return json({access_revoked:true,files:"cleanup_pending"});}
     if(/^\/v1\/workspaces\/(w|before)$/.test(path)&&method==="PATCH"){if(path.endsWith("/w"))titles.push(body.title);else earlier=body.title;return json({id:path.split("/").at(-1),title:body.title,created:1,expires:9999999999,deleted:false});}
-    const view=(at:number)=>{const arriving=imports[at],own=ids.filter(id=>readings.get(id)?.of===at);return {id:`i${at+1}`,client_import_id:`00000000-0000-4000-8000-00000000000${at+1}`,created:at+1,state:arriving.state,job_id:"import-job",piece_bytes:67108864,progress:{files:arriving.files.length,bytes:0,read:own.length,fields:own.length,now:null},
+    const view=(at:number)=>{const arriving=imports[at],own=ids.filter(id=>readings.get(id)?.of===at);return {id:`i${at+1}`,client_import_id:arriving.client,version:1,created:at+1,state:arriving.state,job_id:"import-job",piece_bytes:67108864,progress:{files:arriving.files.length,bytes:0,read:own.length,fields:own.length,now:null},
       fields:own.map(id=>({field_id:id,name:null,path:readings.get(id)!.path,form:"CZI, 2 colours, Z",replaces:readings.get(id)!.replaces})),problem:null,
       aside:arriving.state==="done"?[{id:"a1",path:"Rep1/label.jpg",picture:null,why:"overview",reason:"スライド全体やラベルの写真",count:1,of:null,used:false}]:[],
-      without_picture:arriving.state==="done"?[{why:"companions_missing",reason:"「Image1.oif」の画像は、一緒に保存された「Image1.oif.files」に入っている",next:"「Image1.oif.files」を選んで足す。",files:["Rep1/Image1.oif"],needs:["Image1.oif.files"]},{why:"not_an_image",reason:"画像ではないファイル",next:null,files:["notes.txt"],needs:[]}]:[]};};
-    if(path.endsWith("/imports")){if(method==="GET")return json(imports.flatMap(({gone},at)=>gone?[]:[view(at)]));imports.push({files:body.files,got:new Set(),state:"receiving",left:[]});return json(view(imports.length-1),202);}
+      without_picture:arriving.state==="done"?[{why:"companions_missing",reason:"「Image1.oif」の画像は、一緒に保存された「Image1.oif.files」に入っている",next:"「Image1.oif.files」を選んで足す。",files:["Rep1/Image1.oif"],numbers:[arriving.files.length],needs:["Image1.oif.files"],kept:false},{why:"not_an_image",reason:"画像ではないファイル",next:null,files:["notes.txt"],numbers:[],needs:[],kept:false}]:[]};};
+    if(path.endsWith("/imports")){if(method==="GET")return json(imports.flatMap(({gone},at)=>gone?[]:[view(at)]));imports.push({files:body.files,got:new Set(),state:"receiving",left:[],client:body.client_import_id});return json(view(imports.length-1),202);}
     const number=Number(/\/imports\/i(\d+)/.exec(path)?.[1]??1)-1,arriving=imports[number];
     if(/\/imports\/i\d+$/.test(path)&&method==="DELETE"){arriving.gone=true;return json({deleted:true});}
     if(/\/imports\/i\d+\/files$/.test(path)&&method==="GET")return json(arriving.files.map((file,number)=>({...file,number,received:arriving.got.has(number)?file.bytes:0})));
@@ -80,6 +80,7 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     if(sent){arriving.got.add(Number(sent[1]));return json({number:Number(sent[1]),received:arriving.files[Number(sent[1])].bytes,bytes:arriving.files[Number(sent[1])].bytes});}
     if(/\/imports\/i\d+\/start$/.test(path)){expect(arriving.got.size).toBe(arriving.files.length);arriving.state="queued";arriving.left=arriving.files.map(({path:own})=>own).filter(own=>own.endsWith(".czi")).sort();return json(view(number),202);}
     if(/\/imports\/i\d+$/.test(path)){
+      if(arriving.state==="receiving")return json(view(number));
       if(arriving.state==="queued")arriving.state="reading";
       // The first images come at once, the others when the test lets them.
       for(const own of arriving.left.splice(0,ids.length&&!released?0:5)){const id=`f${ids.length+1}`;readings.set(id,{path:own,planes:14,plane:null,replaces:[],of:number});ids.push(id);}
@@ -102,6 +103,7 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     if(path.endsWith("/region-fields"))return json(ids.map((id,index)=>{const read=readings.get(id),heights=read&&{count:read.planes,mode:read.plane===null?"projection":"plane",first:read.plane??0,last:read.plane??read.planes-1};
       return {id,workspace_id:"w",display_name:(read?.path??names[index]).split("/").at(-1)!.replace(/\..*/,""),metadata:{},reading_lines:read?[read.plane===null?`Z ${read.planes} 枚：明るさは合計、輪郭は最大値`:`Z ${read.planes} 枚のうち、${read.plane+1} 枚目`]:[],axis_note:read?read.plane===null?`Z ${read.planes} 枚の合計`:`Z の ${read.plane+1} 枚目`:null,
         image_info:{shape:[32,32],channels,acquisition:{acquired_on:day(read?.path??names[index])},reading:read?{version:"field-reading/1.0.0",import_id:`i${read.of+1}`,sources:[read.path,...read.more??[]].map(own=>({path:own,sha256:"0".repeat(64),bytes:5})),format:"CZI",reader:"czifile",number:0,of:1,form:"CZI, 2 colours, Z",colours:[],axis:"recorded",heights}:null}};}));
+    if(path.endsWith("/colours"))return json(channels.map(({channel_id,label,stain})=>({channel_id,label,stain,nuclear:(!chosen||!!assigned)&&channel_id===nuclearNow(),ids:Object.fromEntries(ids.map(id=>[id,channel_id]))})));
     if(path.endsWith("/channel-assignments")&&method==="PUT")assigned={version:body.version+1,assignments:body.assignments};
     if(path.endsWith("/channel-assignments")&&assigned)return json({...assigned,global_field_ids:ids,groups:[]});
     if(path.endsWith("/channel-assignments"))return json(chosen?{version:0,assignments:[],global_field_ids:[],groups:[]}:{version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"},{channel_id:"c2",stain:null,role:"measure"}],global_field_ids:names.flatMap((_,index)=>[`f${index+1}`,`f${index+1}b`]),groups:[]});
@@ -149,7 +151,7 @@ export async function service(context:BrowserContext,page:Page,chosen=false,fail
     elsewhere:{save:(change:(experiment:Experiment)=>Experiment)=>{spec={version:spec.version+1,spec:{...spec.spec,experiment:change(spec.spec!.experiment!)}};},
       correct:(id:string)=>{const next=`r-${id}-there`;revisions.push(next);selection={version:selection.version+1,entries:selection.entries.map(entry=>entry.field_id===id?{...entry,revision_id:next,target_revisions:{nuclei:next}}:entry)};}},
     /** An import of an earlier visit, of which one file arrived. */
-    interrupted:(files:readonly string[])=>{started=true;imports.push({files:files.map(own=>({path:own,bytes:5})),got:new Set([0]),state:"receiving",left:[]});},
+    interrupted:(files:readonly string[])=>{started=true;imports.push({files:files.map(own=>({path:own,bytes:5})),got:new Set([0]),state:"receiving",left:[],client:"earlier"});},
     /** So many more images have their nuclei in the other stain. */
     find:(count:number)=>{for(const step of run!.steps.filter(({state})=>state==="queued").slice(0,count)){step.state="succeeded";step.revision_id=`n-${step.field_id}`;revisions.push(`n-${step.field_id}`);}if(run!.steps.every(({state})=>state==="succeeded"))run!.state="succeeded";},
     /** The corrections of outlines that were asked for, request by request. */

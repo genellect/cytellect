@@ -50,8 +50,8 @@ function Lines({lines, onAction}: {lines: readonly Line[]; onAction: FigureProps
     {action && onAction && <button type="button" className={styles.button} onClick={() => onAction(line)}>{action === "two" ? "いま出す" : action === "failed" ? "画像を見る" : action === "others" ? "外す" : action === "again" ? "検出し直す" : "画像を選ぶ"}</button>}</li>;})}</ul>;
 }
 
-/** While images are still measured, the points and means that there are: a p value of a part would only change again. */
-const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, notes: [], legend: [], left_out: [], changes: live.spec.conditions.length > 2 && !live.spec.contrasts?.length ? [] : live.changes});
+/** While images are still measured, the points and means that there are: an interval or a p value of a part would only change again. */
+const inPart = (live: Live): Live => ({...live, comparisons: [], omnibus: null, notes: [], legend: [], left_out: [], means: live.means.map(own => ({...own, ci_low: null, ci_high: null})), brackets: [], changes: live.spec.conditions.length > 2 && !live.spec.contrasts?.length ? [] : live.changes});
 
 /** What came out: the figure of one measure, its words, and the other measures as small figures to choose from. */
 export function FigurePanel({measures, offered, answers, groups, runs, height, missing, measured, waiting, asking, pending, part, out, error, selected, imageName, onImage, onMeasure, onAction, onKeep, note, shift, onShift, pairs, before = null}: FigureProps) {
@@ -69,7 +69,7 @@ export function FigurePanel({measures, offered, answers, groups, runs, height, m
     <header className={styles.title}><h2>{others.length && !before ? <Menu className={styles.measure} label={first.title} choices={offered.map(({key, title}) => ({key, label: title, chosen: key === first.key, onChoose: () => {if (key !== first.key) onMeasure(key);}}))}/> : first?.title ?? "図"}</h2>{how && <span>{how}</span>}<p role="status">{before ? `測定中：残り ${before.waiting} 枚` : waiting ? `測定中：残り ${waiting} 枚` : pending ? "更新中" : ""}</p>
       {shown && !partial && !before && <SaveFigure live={shown} behind={pending} title={first.title} onKeep={onKeep}/>}</header>
     {before && <p className={styles.before} role="status">{before.text}</p>}
-    {shown ? <ComparisonFigure live={shown} height={Math.min(420, shown.positive ? Math.max(260, height - limitHeight(shown.positive)) : height)} groups={groups} runs={runs} label={`${first.title}。${words!.headline}`} selected={selected} imageName={imageName} onImage={onImage} picking={choosing && {first: choosing.first, onPick: pick}}/>
+    {shown ? <ComparisonFigure live={shown} height={Math.min(420, shown.positive ? Math.max(260, height - limitHeight(shown.positive)) : height)} groups={groups} label={`${first.title}。${words!.headline}`} selected={selected} imageName={imageName} onImage={onImage} picking={choosing && {first: choosing.first, onPick: pick}}/>
       : <p className={styles.nothing}>{typeof live === "string" ? errorCodeMessage(live) : error || (waiting ? "測った画像から、点が出る" : !measured && missing.unmeasured?.length ? "どの画像でも、輪郭を検出できなかった。画像を開くと、理由が出る" : pending || measures.length ? "図を作っている" : "測った画像がまだない")}</p>}
     {!words && left}
     {/* What stands below an earlier figure is about that one, and there is nothing to be done with it. */}
@@ -92,7 +92,7 @@ export function FigurePanel({measures, offered, answers, groups, runs, height, m
     {shown?.positive && !before && <PositiveLimit positive={shown.positive} runs={runs} shift={shift} onShift={onShift}/>}
     {others.length > 0 && !before && <div className={styles.others}><h3>ほかに測れるもの</h3><div>{others.map((measure, index) => {
       const own = answers[index + 1];
-      return <button type="button" key={measure.key} onClick={() => onMeasure(measure.key)}><span>{measure.title}</span>{own && typeof own === "object" ? <SmallFigure live={own} groups={groups} runs={runs}/> : <span className={styles.none}>{typeof own === "string" ? "値がない" : ""}</span>}</button>;
+      return <button type="button" key={measure.key} onClick={() => onMeasure(measure.key)}><span>{measure.title}</span>{own && typeof own === "object" ? <SmallFigure live={own} groups={groups}/> : <span className={styles.none}>{typeof own === "string" ? "値がない" : ""}</span>}</button>;
     })}</div></div>}
   </section>;
 }

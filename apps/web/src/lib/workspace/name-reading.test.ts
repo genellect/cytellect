@@ -28,7 +28,7 @@ describe("what a name says about a colour", () => {
   });
   it("a folder says a colour only with its whole name, which may be numbered", () => {
     const said = (folder: string) => readNames([`${folder}/1.tif`]).get(`${folder}/1.tif`)!.colour;
-    expect(["DAPI", "1_DAPI", "20585-Hoechst", "FITC", "ch01", "Channel 2"].map(said)).toEqual(["DAPI", "DAPI", "Hoechst", "FITC", "ch01", "Channel 2"]);
+    expect(["DAPI", "1_DAPI", "FITC", "20585-Hoechst", "ch01", "Channel 2"].map(said)).toEqual(["DAPI", "DAPI", "FITC", "Hoechst", "ch01", "Channel 2"]);
     for (const name of ["HeLa GFP", "slide 1 GFP", "H2B-GFP", "GFP+", "GFP-", "DAPI 001", "DAPI2", "C1", "w2", "WT", "2026-12-25"]) expect(said(name), name).toBeNull();
   });
 });

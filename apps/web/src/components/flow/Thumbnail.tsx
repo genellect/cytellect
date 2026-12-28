@@ -6,7 +6,10 @@ import type {PlaneRange} from "@/lib/shared-display";
 import type {Point} from "@/lib/types";
 import styles from "./images-panel.module.css";
 
-export interface ShownStain {id: string; color: string}
+/** ``ids``: what its channel is called in every image that has it. */
+export interface ShownStain {id: string; color: string; ids: Readonly<Record<string, string>>}
+/** The stains that an image has, a line for each: the stain, its channel there, its colour. */
+export const linesIn = (stains: readonly ShownStain[], field: string) => stains.flatMap(({id, color, ids}) => ids[field] ? [`${id} ${ids[field]} ${color}`] : []).join("\n");
 export interface ThumbnailProps {
   field: string; width: number; height: number;
   /** The stains shown over each other, each in its colour. */
@@ -39,15 +42,15 @@ export const Thumbnail = memo(function Thumbnail({field, width, height, stains, 
     onNear(field, true);
     return () => onNear(field, false);
   }, [near, field, onNear]);
-  const key = stains.map(({id, color}) => `${id} ${color}`).join("\n");
+  const key = linesIn(stains, field);
   useEffect(() => {
     if (!near) return;
     let current = true;
-    const layers = key.split("\n").filter(Boolean).map(line => line.split(" ")), asked = layers.map(([id]) => pictures.get(field, id, "small"));
+    const layers = key.split("\n").filter(Boolean).map(line => line.split(" ")), asked = layers.map(([, channel]) => pictures.get(field, channel, "small"));
     Promise.all(asked.map(async ({loaded}, index) => {
       const {blob, range, type} = await loaded, {histogram, ...own} = await stepsOf(blob), scale = `${layers[index][0]} ${type}`;
       if (range) brightness.note(scale, field, levelsOf(range, histogram));
-      return {...own, color: layers[index][1], range, scale};
+      return {...own, color: layers[index][2], range, scale};
     })).then(own => {if (current) {setShown(own);setLost(false);}}, () => {if (current) setLost(true);});
     return () => {current = false;for (const {release} of asked) release();};
   }, [near, field, key]);

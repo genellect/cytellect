@@ -152,16 +152,16 @@ describe("the lines beside the figure", () => {
     const apart: Live = {...live, means: [{...first, ...none}, {...second, ...none}], changes: live.changes.map(own => ({...own, ...row})), comparisons: live.comparisons.map(own => ({...own, ...row}))};
     const words = wordsOf(apart), said = [...words.lines, ...words.more].map(({text}) => text);
     expect(words.headline).toMatch(/^差 [+−].*%、95% 信頼区間 .*、p = 0\.01$/);
-    expect(said).toEqual(["画像の数値の形式がそろっていないので、平均の線はない", "差は、両方の群がある回の中で比べた値"]);
+    expect(said).toEqual(["画像どうしで明るさを比べられないので、平均の線はない", "差は、両方の群がある回の中で比べた値"]);
     expect(wordsOf({...apart, comparisons: [], changes: apart.changes.map(own => ({...own, change: null}))}).headline).toBe("");
     // One group alone: the other keeps its line.
     const one = wordsOf({...live, means: [first, {...second, ...none}], omnibus: null});
-    expect([...one.lines, ...one.more].map(({text}) => text)).toContain(`${second.condition}：画像の数値の形式がそろっていないので、平均の線はない`);
+    expect([...one.lines, ...one.more].map(({text}) => text)).toContain(`${second.condition}：画像どうしで明るさを比べられないので、平均の線はない`);
   });
   it("has words for everything the API can say", () => {
     const codes = ["one_unit", "units_needed", "settings_differ", "settings_differ_in_units", "pixel_sizes_differ", "without_pixel_size", "images_without_unit", "groups_not_tested", "no_variation",
       "units_not_compared", "units_without_value", "storage_differs", "days_differ", "settings_differ_in_part", "pixel_sizes_differ_in_part", "not_recorded",
-      "one_population", "exported_pictures", "exposure_differs", "threshold_types_differ"] as const;
+      "one_population", "exported_pictures", "exposure_differs", "threshold_types_differ", "nuclear_stains_differ"] as const;
     // Fails to compile when the API gets a further code.
     const complete: Record<Live["notes"][number]["code"], true> = Object.fromEntries(codes.map(code => [code, true])) as Record<(typeof codes)[number], true>;
     for (const code of Object.keys(complete) as Array<keyof typeof complete>) expect(untested([note(code)]).lines, code).toHaveLength(1);
@@ -171,6 +171,11 @@ describe("the lines beside the figure", () => {
 it("writes three digits with thousands apart", () => {
   expect([1420.4, 0, -12345, .1234, 1234567, .134].map(value => amount(value))).toEqual(["1,420", "0", "−12,300", "0.123", "1.23e+6", "0.134"]);
   expect([.134, 1, 0].map(value => amount(value, true))).toEqual(["13.4%", "100%", "0%"]);
+});
+
+it("names the images whose stain is another one, or missing", () => {
+  const live = liveOf({A: {Rep1: {a: [1]}, Rep2: {b: [2]}}, B: {Rep1: {c: [3]}, Rep2: {d: [4]}}}, {more: {other_stains: [{channel_id: "c2", stain: "NPM1", field_ids: ["x"]}, {channel_id: "c2", stain: null, field_ids: ["y", "z"]}, {channel_id: "c2", stain: null, unnamed: true, field_ids: ["w"]}] as Live["other_stains"]}}), {lines, more} = wordsOf(live, {});
+  expect([...lines, ...more].map(({text, images}) => [text, images])).toEqual([["NPM1 を染めた画像 1 枚は、入っていない", ["x"]], ["この染色がない画像 2 枚は、入っていない", ["y", "z"]], ["どの色がこの染色か分からない画像 1 枚は、入っていない", ["w"]]]);
 });
 
 it("names images that could not be measured before everything else, and every line has its own", () => {

@@ -31,19 +31,26 @@ const WAVELENGTHS = "350|355|365|385|395|405|430|440|445|458|470|473|475|488|491
 const ALEXA = "350|405|430|488|514|532|546|555|568|594|610|633|635|647|660|680|700|750|790";
 
 const WORDS: Array<[WordKind, RegExp]> = [
-  ["dye", new RegExp(`^(?:(?:dapi|hoechst|hoescht|draq|draq5|draq7)(?:33342|33258|34580|${WAVELENGTHS})?|h(?:33342|33258|34580))$`)],
+  ["dye", new RegExp(`^(?:(?:dapi|hoechst|hoescht|ヘキスト|draq|draq5|draq7)(?:33342|33258|34580|${WAVELENGTHS})?|h(?:33342|33258|34580))$`)],
   ["dye", new RegExp(`^(?:(?:alexa|alexafluor|af|a)(?:${ALEXA})|(?:atto|cf|dylight|jf|janeliafluor|star|abberiorstar)\\d{3}p?|cy[23579]|cy[357]5)$`)],
   ["dye", /^(?:alexa|alexafluor|fitc|tritc|texasred|txred|rhodamine|rhodaminered|fluorescein|bodipy|nilered|propidiumiodide|topro[13]?|toto[13]?|yoyo[13]?|nuc(?:blue|green|red)|sir(?:dna|actin|tubulin)|spy\d{3}(?:dna|actin|tubulin|fastact)?|sytox(?:green|orange|red|blue|deepred)?|syto(?:\d{1,2}|green|red)?|phalloidin|wga|mitotracker(?:red|green|deepred|orange)?|lysotracker(?:red|green|deepred)?|ertracker|cellmask|cellrox|mitosox|calcein|tmrm|tmre|fluo4|fura2|tamra|fam|quasar\d{3})$/],
   ["protein", new RegExp(`^(?:e|m|sf|pa|em|i|mi|emi|n|c|tag|turbo|super|mtag)?(?:gfp|rfp|yfp|cfp|bfp)(?:${WAVELENGTHS}|670|682|702|713|720)?$`)],
   ["protein", /^(?:m?cherry|(?:td|mb|mem)?tomato|dsred2?|m?venus|m?citrine|m?cerulean3?|m?turquoise2?|m?neongreen|m?clover3?|m?scarleti?|mruby[23]?|mkate2?|mplum|mapple|morange2?|mko2?|mstrawberry|zsgreen1?|ypet|dendra2?|meos[234]?|halotag|snaptag|gcamp\d?[fms]?|mng|mch|mche|tdt|mtq2)$/],
   ["light", /^(?:bf|bright|brightfield|brightfld|dic|nomarski|phase|phasecontr(?:ast)?|transmitted|transmittedlight|transmission|trans|tl|td|tpmt|darkfield|fluo|fluorescence|epifluorescence|明視野|位相差|微分\u5e72\u6e09|透過|透過光)$/],
-  ["structure", /^(?:ncl|nucleolin|fibrillarin|ubf|nuclei|nucleus|nuclear|nuc|dna|rna|agp|er|chromatin|actin|factin|tubulin|microtubules?|lamin|membrane|cytoplasm|cytosol|mito|mitochondria|golgi|lysosomes?|nucleoli|nucleolus|edu|brdu|核|核\u819c|細胞\u819c|細胞質|核小体|アクチン|チューブリン|\u30dfトコンドリア|ゴルジ|ゴルジ体|小胞体)$/],
+  ["structure", /^(?:ncl|nucleolin|fibrillarin|ubf|nuclei|nucleus|nuclear|nuc|dna|rna|agp|er|chromatin|actin|factin|map2|tubulin|microtubules?|lamin|membrane|cytoplasm|cytosol|mito|mitochondria|golgi|lysosomes?|nucleoli|nucleolus|edu|brdu|核|核\u819c|細胞\u819c|細胞質|核小体|アクチン|チューブリン|\u30dfトコンドリア|ゴルジ|ゴルジ体|小胞体)$/],
   ["colour", /^(?:red|green|blue|yellow|cyan|magenta|orange|violet|farred|deepred|nir|uv|\u8d64|緑|青|黄|\u6a59|\u7d2b|\u8d64色|緑色|青色|黄色)$/],
   ["composite", /^(?:merged?|overlays?|composite|rgb|合成|重ね合わせ|マージ)$/],
 ];
 /** Kinds of light that are called so by no sample: what else stands in their place is another image, too. */
 const PLAIN_LIGHT = /^(?:bf|brightfield|brightfld|dic|nomarski|phasecontr(?:ast)?|transmittedlight|tpmt|darkfield|明視野|位相差|微分\u5e72\u6e09|透過光)$/;
 export const isPlainLight = (text: string) => PLAIN_LIGHT.test(plain(text));
+/** Words for the nuclei, as a picture of them is called, and for what an antibody shows. Beside each other they are two colours of one
+ * field: nobody treats cells with nuclei. */
+const NUCLEI = /^(?:nuc|nuclei|nucleus|nuclear|nuclearstain|(?:細胞)?核(?:染|染色)?(?:像|画像)?)$/;
+/** Also with what it is against (NPM1抗体, 抗NPM1抗体), but not a sample without one (無抗体). */
+const ANTIBODY = /^(?:(?:1st|2nd|primary|secondary)?(?:ab|abs|antibody|antibodies)|(?!無)[\p{L}\p{N}]{0,20}抗体(?:染色)?(?:像|画像)?|免疫染色)$/u;
+export const isNuclei = (text: string) => NUCLEI.test(plain(text));
+export const isAntibody = (text: string) => ANTIBODY.test(plain(text));
 const WAVELENGTH = new RegExp(`^(?:${WAVELENGTHS})$`);
 const plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s_.-]+/g, "");
 
@@ -63,11 +70,13 @@ export function stainIn(text: string): ReturnType<typeof stainOf> {
 
 /** The names of a selection say the same words again and again. */
 const KINDS = new Map<string, WordKind | null>(), MOST = 20_000;
+/** Pieces that no such name has: a count (f02 in C-f02-1), or one number behind another. Only Cy5-5 has two. */
+const COUNTS = /[\s_.-]\p{L}\d|\d[\s_.-]+\d/u;
 /** What a word says (case, spaces and hyphens ignored); null for every other word. */
 export function wordKind(text: string): WordKind | null {
   const known = KINDS.get(text);
   if (known !== undefined) return known;
-  const word = plain(text), kind = WORDS.find(([, pattern]) => pattern.test(word))?.[0] ?? null;
+  const word = plain(text), kind = COUNTS.test(text) && !/^cy/i.test(text) ? null : WORDS.find(([, pattern]) => pattern.test(word))?.[0] ?? null;
   if (KINDS.size > MOST) KINDS.clear();
   KINDS.set(text, kind);
   return kind;
@@ -88,10 +97,14 @@ export const ACQUISITION = /^(?:t|tp|tl|time|timepoint|frame|fr|z|zs|zstep|slice
 export const COUNTED = /^(?:mouse|mice|rat|animal|embryo|larva|worm|fly|fish|pup|litter|patient|donor|case|subject|specimen|sample|tissue|organoid|spheroid|cells?|clone|colony|line|dish|slide|coverslip|cs|plate|chamber|lane|section|slice|region|area|image|img|im|pic|picture|photo|snap|scan|movie|video|file|exp|experiment|trial|batch|set|group|cond|condition|panel|fig|figure|part|no|nr|num|number|id|week|month|passage|細胞|視野|画像|写\u771f|試料|標本|切片|個体|実験|群|回目|番)$/i;
 export const UNIT = /^(?:x|[nuµ\u03bcm]m|cm|mm|h|hrs?|hours?|mins?|s|secs?|ms|msec|d|days?|wks?|weeks?|mo|months?|y|yrs?|hp[fi]|dp[fi]|div|px|bit|fps|gy|hz|khz|v|mv|mw|[npuµ\u03bcm]?g|[uµ\u03bcm]l|[npuµ\u03bc]?M|kb|kda|pct|deg|倍|時間|分|秒|日)$/i;
 
-/** Words of processing and of the place in the specimen: a file so called beside a colour is not another colour of the
- * field. */
-const PROCESSING = /^(?:masks?|seg|segm|segmented|segmentation|labels?|labell?ed|outlines?|contours?|manual|gt|groundtruth|truth|annotat(?:ed|ions?)|objects?|binary|thresh(?:old(?:ed)?)?|prob(?:s|ability|abilities)?|pred(?:icted|ictions?)?|counts?|counted|flows|cp|overview|whole|area|region|zoom|zoomed|inset|crop|cropped|cut|copy|raw|processed|enhanced|adjusted|edit(?:ed)?|original|orig|max|mip|min|sum|avg|average|mean|median|std|proj|projection|stack|results?|thumb|thumbnail|bg|background|bgsub|subtracted|flat|flatfield|corrected|normali[sz]ed|filtered|registered|aligned|dark|illum|illumination|scale|scalebar|bar|rois?|decon|deconv|deconvolved|stitched|fused|tiled?|pano|panorama|map|diff|ratio|bw|gr[ae]y|lut|pseudo(?:colou?r)?|old|new|final|test|blank|empty|analy(?:sis|[sz]ed)|output|exports?|exported|data|images?|figures?|tiffs?|jpe?g|png|left|right|top|bottom|upper|lower|cent(?:er|re)|middle|front|back|side|north|south|east|west|右|左|上|下|前|後|左右|中央|内側|外側|マスク|輪郭|領域|正解|拡大|全体|コピー)$/;
+/** Words of processing, of the place in the specimen and of stains that a section has for itself: a file so called beside a
+ * colour is not another colour of the field. */
+const PROCESSING = /^(?:h&?e|masson|trichrome|giemsa|ihc|masks?|seg|segm|segmented|segmentation|labels?|labell?ed|outlines?|contours?|manual|gt|groundtruth|truth|annotat(?:ed|ions?)|objects?|binary|thresh(?:old(?:ed)?)?|prob(?:s|ability|abilities)?|pred(?:icted|ictions?)?|counts?|counted|flows|cp|overview|whole|area|region|zoom|zoomed|inset|crop|cropped|cut|copy|raw|processed|enhanced|adjusted|edit(?:ed)?|original|orig|max|mip|min|sum|avg|average|mean|median|std|proj|projection|stack|results?|thumb|thumbnail|bg|background|bgsub|subtracted|flat|flatfield|corrected|normali[sz]ed|filtered|registered|aligned|dark|illum|illumination|scale|scalebar|bar|rois?|decon|deconv|deconvolved|stitched|fused|tiled?|pano|panorama|map|diff|ratio|bw|gr[ae]y|lut|pseudo(?:colou?r)?|old|new|final|test|blank|empty|analy(?:sis|[sz]ed)|output|exports?|exported|data|images?|figures?|tiffs?|jpe?g|png|left|right|top|bottom|upper|lower|cent(?:er|re)|middle|front|back|side|north|south|east|west|右|左|上|下|前|後|左右|中央|内側|外側|マスク|輪郭|領域|正解|拡大|全体|コピー)$/;
 export const isProcessing = (text: string) => PROCESSING.test(plain(text));
+
+/** What may carry a colour itself (red cells, GFP mice, blue light on a plant). One of them that is counted (cell 1) is a place
+ * in the image. */
+export const CARRIER = /^(?:cells|mice|rats|animals|embryos|larvae|worms|flies|fish|pups|clones|colonies|organoids|spheroids|tumou?rs|tissues?|blood|beads|lines?|strains?|groups?|cages?|light|leds?|flowers?|petals?|leaf|leaves|seeds?|fruits?)$/i;
 
 /** Words that mean a control group (also for the runs and groups that folder names give, automatic-setup.ts). */
 export const CONTROL_WORDS: ReadonlySet<string> = new Set(["untreated", "dmso", "vehicle", "control", "ctrl", "ctl", "cont", "wt", "wildtype", "mock", "sicontrol", "sictrl", "sinc",

@@ -1,10 +1,10 @@
 import {describe, expect, it} from "vitest";
-import {COLOURS, bracketsOf, imagesOf, layoutOf, pointAt, swarms, textWidth, tickTexts, ticksOf, wrap, type AxisGroup, type Live} from "./figure";
+import {COLOURS, bracketsOf, imagesOf, layoutOf, naturalOrder, pointAt, textWidth, ticksOf, wrap, type AxisGroup, type Live} from "./figure";
 import {liveOf, type Cells} from "./live-fixture";
 
 const axis = (live: Live, levels?: string[]): AxisGroup[] => live.spec.conditions.map((condition, index) => ({condition, label: condition, level: levels?.[index] ?? null}));
 const draw = (live: Live, more: Partial<Parameters<typeof layoutOf>[1]> = {}) =>
-  layoutOf(live, {width: 560, height: 420, groups: axis(live), runs: [...new Set(live.units.map(({unit}) => unit))], percent: false, ...more});
+  layoutOf(live, {width: 560, height: 420, groups: axis(live), ...more});
 const cells = (groups: string[], runs: string[], values: (group: number, run: number) => number[]): Cells =>
   Object.fromEntries(groups.map((group, g) => [group, Object.fromEntries(runs.map((run, r) => [run, {[`${group}-${run}`]: values(g, r)}]))]));
 
@@ -14,11 +14,21 @@ describe("the axis", () => {
   it("has a length also when all values are the same", () => {
     for (const value of [0, 7, -2]) {const ticks = ticksOf(value, value);expect(ticks[0]).toBeLessThan(value);expect(ticks.at(-1)).toBeGreaterThan(value);}
   });
-  it("writes every number with the digits of the step", () => {
-    expect(tickTexts([0, .5, 1], false)).toEqual(["0.0", "0.5", "1.0"]);
-    expect(tickTexts([-2000, 0, 2000], false)).toEqual(["−2,000", "0", "2,000"]);
-    expect(tickTexts([0, .2, .4], true)).toEqual(["0%", "20%", "40%"]);
-    expect(tickTexts([0, .25, .5], false)).toEqual(["0.00", "0.25", "0.50"]);
+  it("is that of the saved figure, with room for half a mark below it", () => {
+    const live = {...liveOf({A: {r: {a: [0, 3]}}}), axis: {bottom: 0, top: 4, ticks: [{value: 0, text: "0"}, {value: 4, text: "4"}], multiplier: "×10⁶"}}, {ticks, plot, zero} = draw(live);
+    expect(ticks.map(({text}) => text)).toEqual(["0", "4"]);expect(ticks[1].y).toBeCloseTo(plot.top);
+    expect((plot.bottom - ticks[0].y) / (ticks[0].y - ticks[1].y)).toBeCloseTo(.03);expect(zero).toBeNull();
+    expect(draw({...live, axis: {...live.axis, bottom: -4}}).zero).not.toBeNull();
+  });
+});
+
+describe("the runs", () => {
+  it("stand in the order of the saved figure", () => expect(naturalOrder(["Rep10", "rep2", "Rep1", "0602", "0512", "Rep"])).toEqual(["0512", "0602", "Rep", "Rep1", "rep2", "Rep10"]));
+  it("are grey where the figure gives them no colour, and squares where the colours are used up", () => {
+    const names = Array.from({length: 9}, (_, index) => `R${index + 1}`), live = liveOf(cells(["A", "B"], names, (g, r) => [g + r]), {matched: true}), many = draw(live);
+    expect(many.units.filter(({square}) => square).map(({unit}) => live.units[unit].unit)).toEqual(["R8", "R9", "R8", "R9"]);
+    const lone = draw({...live, runs: names.slice(1)});
+    expect(new Set(lone.units.filter(({unit}) => live.units[unit].unit === "R1").map(({colour}) => colour))).toEqual(new Set(["#6B6B6B"]));
   });
 });
 
@@ -33,46 +43,19 @@ describe("names", () => {
 describe("the points of the image that is open", () => {
   const live = liveOf({A: {r1: {a1: [1, 2, 2, 2], a2: [2, 2, 3]}, r2: {a3: [2]}}, B: {r1: {b1: [4]}, r2: {b2: [5, 6]}}}, {matched: true});
   const places = (path: string) => [...path.matchAll(/M([\d.]+) ([\d.]+)h0/g)].map(([, x, y]) => [Number(x), Number(y)]);
-  it.each([560, 330, 160])("stand beside the others of their group in the colour of their run, cover none, and stay in their column at %d px", width => {
-    const runs = ["r1", "r2"], closed = draw(live, {runs, width}), figure = draw(live, {runs, width, opened: "a2"}), own = places(figure.own!.path), others = places(figure.dots.map(({path}) => path).join(""));
-    expect(closed.own).toBeNull();expect(figure.own!.colour).toBe(COLOURS[0]);expect(draw(live, {runs, width, opened: "b2"}).own!.colour).toBe(COLOURS[1]);
-    // Each point is there once, at the height of its value.
-    expect([own.length, others.length]).toEqual([3, 8]);expect(figure.ys).toEqual(closed.ys);
-    const [first, second] = figure.columns, left = Math.min(...own.map(([x]) => x)), group = others.filter(([x]) => x < (first.x + second.x) / 2).map(([x]) => x);
-    expect(left).toBeGreaterThan(Math.max(...group));expect(Math.max(...own.map(([x]) => x))).toBeLessThan((first.x + second.x) / 2);
-    // They are found where they are seen, and nothing else moves: groups, means, runs.
-    live.points.image.forEach((image, index) => {if (live.images[image] === "a2") expect(own.some(([x]) => Math.abs(x - figure.xs[index]) < .06)).toBe(true);});
-    expect({...figure, dots: 0, own: 0, xs: 0}).toEqual({...closed, dots: 0, own: 0, xs: 0});
+  it.each([560, 330, 160])("stand where they are in the saved figure, above the others, in the colour of their run, at %d px", width => {
+    const closed = draw(live, {width}), figure = draw(live, {width, opened: "a2"}), own = places(figure.own!.path), others = places(figure.dots.map(({path}) => path).join(""));
+    expect(closed.own).toBeNull();expect(figure.own!.colour).toBe(COLOURS[0]);expect(draw(live, {width, opened: "b2"}).own!.colour).toBe(COLOURS[1]);
+    // Each point is there once, and none has moved.
+    expect([own.length, others.length]).toEqual([3, 8]);expect({...figure, dots: 0, own: 0}).toEqual({...closed, dots: 0, own: 0});
   });
-  it("change nothing when the figure does not hold the image, and stay in the middle where they are alone", () => {
-    const runs = ["r1", "r2"], closed = draw(live, {runs});expect(draw(live, {runs, opened: "elsewhere"})).toEqual(closed);
-    const alone = liveOf({A: {r1: {a: [1]}}, B: {r1: {b: [2]}}}), figure = draw(alone, {opened: "a"});expect(places(figure.own!.path)[0][0]).toBeCloseTo(figure.columns[0].x, 0);
-  });
-});
-
-describe("the clouds", () => {
-  it("keep every value, stand around the middle, and do not cover each other while there is room", () => {
-    const ys = [[10, 10.5, 11, 40, 41, 90]], [xs] = swarms(ys, 5, 50);
-    expect(xs).toHaveLength(6);
-    expect(xs[5]).toBeCloseTo(0);
-    ys[0].forEach((y, a) => ys[0].forEach((other, b) => {if (a < b) expect(Math.hypot(xs[a] - xs[b], y - other)).toBeGreaterThanOrEqual(4.9);}));
-  });
-  it("become narrower together where one has no room", () => {
-    const [wide, thin] = swarms([Array<number>(101).fill(10), Array<number>(11).fill(10)], 5, 50);
-    expect([Math.min(...wide), Math.max(...wide)]).toEqual([-50, 50]);
-    expect([Math.min(...thin), Math.max(...thin)]).toEqual([-5, 5]);
-  });
+  it("change nothing when the figure does not hold the image", () => expect(draw(live, {opened: "elsewhere"})).toEqual(draw(live)));
 });
 
 describe("the figure", () => {
   const runs = ["Rep1", "Rep2", "Rep3"], four = ["DMSO", "A", "B", "C"];
   const matched = liveOf(cells(four, runs, (g, r) => [100 + 40 * g + 10 * r, 130 + 40 * g + 12 * r]), {matched: true, control: "DMSO"});
 
-  it("begins the axis at nothing for an amount, and around the values for a shape", () => {
-    const live = liveOf(cells(["A", "B"], ["1", "2", "3"], (g, r) => [90 + 4 * g + r, 92 + 4 * g + r])), texts = (own: Live) => draw(own).ticks.map(({text}) => text);
-    expect(texts(live)[0]).toBe("0");
-    expect(Number(texts({...live, spec: {...live.spec, selection: {...live.spec.selection, metric: "circularity"}} as Live["spec"]})[0])).toBeGreaterThan(80);
-  });
   it("draws every value, run and mean inside the plot", () => {
     const figure = draw(matched), {left, right, top, bottom} = figure.plot;
     expect(figure.units).toHaveLength(12);
@@ -87,8 +70,8 @@ describe("the figure", () => {
   });
   it("joins the runs in their own colours, and gives the groups the colours where nothing is matched", () => {
     expect(draw(matched).joins.map(({colour}) => colour)).toEqual(COLOURS.slice(0, 3));
-    // The order of the rows of the images decides, not that of the answer.
-    expect(draw(matched, {runs: ["Rep3", "Rep2", "Rep1"]}).units.find(({unit}) => matched.units[unit].unit === "Rep3")!.colour).toBe(COLOURS[0]);
+    // The order of the saved figure decides, not that of the values.
+    expect(draw({...matched, runs: ["Rep3", "Rep2", "Rep1"]}).units.find(({unit}) => matched.units[unit].unit === "Rep3")!.colour).toBe(COLOURS[0]);
     const apart = liveOf(cells(["WT", "KO"], ["a", "b", "c"], (g, r) => [g + r]), {matched: false});
     expect(draw(apart).joins).toEqual([]);
     expect(new Set(draw(apart).units.map(({unit, colour}) => `${apart.units[unit].condition} ${colour}`))).toEqual(new Set([`WT ${COLOURS[0]}`, `KO ${COLOURS[1]}`]));
@@ -100,28 +83,32 @@ describe("the figure", () => {
     expect(figure.columns.map(({condition}) => condition)).toEqual(four);
     expect(figure.columns.map(({x}) => x)).toEqual(draw({...matched, comparisons: []}).columns.map(({x}) => x));
   });
-  it("puts p values on brackets, side by side where they do not meet, and above the groups when there are many", () => {
-    expect(draw(matched).brackets.map(({text}) => text)).toEqual(matched.comparisons.map(row => `p = ${row.p_holm}`));
+  it("has the brackets of the saved figure, and those that do not cross in one row", () => {
+    expect(draw(matched).brackets.map(({lines}) => lines)).toEqual(matched.brackets.map(({lines}) => lines));
     expect(new Set(draw(matched).brackets.map(({y}) => y)).size).toBe(3);
-    const pairs = {...matched, comparisons: [matched.comparisons[0], {...matched.comparisons[2], group_b: "B"}]};
-    expect(new Set(draw(pairs).brackets.map(({y}) => y)).size).toBe(1);
-    const many = ["ctrl", ..."abcdef"], figure = draw(liveOf(cells(many, runs, (g, r) => [g + r]), {matched: true, control: "ctrl"}));
-    expect(figure.brackets).toEqual([]);
-    expect(figure.above).toHaveLength(6);
+    // DMSO to A and B to C stand side by side; A to B between them as well, as in the saved figure.
+    const beside = {...matched, brackets: [["DMSO", "A"], ["A", "B"], ["B", "C"]].map(([left, right]) => ({left, right, lines: ["P = 0.02"]}))};
+    expect(new Set(draw(beside).brackets.map(({y}) => y)).size).toBe(1);
+    expect(draw({...matched, brackets: []}).brackets).toEqual([]);
   });
-  it("has a bracket for every pair of four groups, and more height for them", () => {
-    const every = four.flatMap((from, index) => four.slice(index + 1).map(to => [to, from])), values = cells(four, runs, (g, r) => [100 + 40 * g + 10 * r]), live = liveOf(values, {matched: true, chosen: every});
-    expect(bracketsOf(live, axis(live))).toMatchObject({rows: 5, shown: "brackets", taller: 48});
-    const {brackets, plot} = draw(live, {height: 468});
+  it("breaks a size with its interval where the figure is narrow, and keeps it inside", () => {
+    const live = {...matched, brackets: [{left: "DMSO", right: "A", lines: ["+52% (95% CI +12 to +101%)", "P = 0.02"]}]}, wide = draw(live, {width: 560}).brackets[0], thin = draw(live, {width: 190}).brackets[0];
+    expect(wide.lines).toHaveLength(2);expect(thin.lines).toEqual(["+52%", "(95% CI +12 to +101%)", "P = 0.02"]);
+    expect(thin.x - textWidth(thin.lines[1], 12.5) / 2).toBeGreaterThanOrEqual(-.01);expect(thin.x + textWidth(thin.lines[1], 12.5) / 2).toBeLessThanOrEqual(190.01);
+  });
+  it("has a bracket for every pair while the pairs are chosen, and more height for them", () => {
+    const every = four.flatMap((from, index) => four.slice(index + 1).map(to => [to, from])), live = liveOf(cells(four, runs, (g, r) => [100 + 40 * g + 10 * r]), {matched: true, chosen: every});
+    const own = bracketsOf(live, axis(live), true);expect(own.heights).toHaveLength(4);expect(own.taller).toBeGreaterThan(0);
+    const {brackets, plot} = draw(live, {height: 420 + own.taller, picking: true});
     expect(brackets).toHaveLength(6);expect(Math.min(...brackets.map(({y}) => y))).toBeGreaterThan(12);expect(Math.max(...brackets.map(({y}) => y))).toBeLessThan(plot.top);
-    // No two of one height meet.
-    brackets.forEach((one, index) => brackets.slice(index + 1).filter(({y}) => y === one.y).forEach(({from, to}) => expect(to < one.from || from > one.to).toBe(true)));
-    // Too many for a figure: the table below it holds them.
-    const seven = ["ctrl", ..."abcdef"], crowded = liveOf(cells(seven, runs, (g, r) => [g + r]), {matched: true, chosen: seven.flatMap((from, index) => seven.slice(index + 1).map(to => [to, from]))});
-    expect(bracketsOf(crowded, axis(crowded))).toMatchObject({shown: null, taller: 0});expect(draw(crowded)).toMatchObject({brackets: [], above: []});
-    // While the pairs are chosen, those without a p value are seen as well.
+    brackets.forEach((one, index) => brackets.slice(index + 1).filter(({y}) => y === one.y).forEach(({from, to}) => expect(to <= one.from || from >= one.to).toBe(true)));
     const once = liveOf(cells(four, ["Rep1"], g => [100 + 40 * g]), {chosen: [["B", "A"]], tested: false});
-    expect(draw(once).brackets).toEqual([]);expect(draw(once, {picking: true}).brackets).toEqual([expect.objectContaining({text: ""})]);
+    expect(draw(once).brackets.map(({lines}) => lines)).toEqual([["+1%"]]);
+    expect(draw({...once, brackets: []}, {picking: true}).brackets).toEqual([expect.objectContaining({lines: []})]);
+  });
+  it("draws the interval of the mean, and writes n below every group", () => {
+    const live = {...matched, means: matched.means.map((own, index) => index ? own : {...own, ci_low: 90, ci_high: 140})}, {intervals, columns} = draw(live);
+    expect(intervals).toHaveLength(1);expect(intervals[0].from).toBeGreaterThan(intervals[0].to);expect(columns.map(({n}) => n)).toEqual(["n = 3", "n = 3", "n = 3", "n = 3"]);
   });
   it("shows runs taken with other settings hollow", () => {
     expect(draw({...matched, units: matched.units.map(unit => ({...unit, other_settings: unit.pair === "Rep2"}))}).units.filter(({hollow}) => hollow).map(({unit}) => matched.units[unit].unit)).toEqual(["Rep2", "Rep2", "Rep2", "Rep2"]);

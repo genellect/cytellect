@@ -24,6 +24,15 @@ from .gfp_selection import (
     gate_record_keys,
     gate_source_observations,
 )
+from .one_colour import (
+    READ,
+    measured_ids,
+    nuclei_in,
+    of_fields,
+    of_one_colour,
+    read_in,
+    stain_of_the_nuclei,
+)
 from .region_contracts import DISPLAY_NAME
 from .region_measurement_v2 import require_region_metric
 from .region_policy import MEASUREMENT_POLICY, measurement_protocol
@@ -281,6 +290,12 @@ class ReportOfSeveral(dict):
         super().__init__(report)
         self.checked: dict[Any, Any] = {}
 
+    def again(self, values, gone=frozenset()):
+        """The same tables in a report with other values; without the fields that are ``gone`` they are checked once more."""
+        report = ReportOfSeveral(values)
+        report.checked = self.checked if not gone else self.checked.setdefault(("without", gone), {})
+        return report
+
 
 class CheckedTable(dict):
     """A measured table that several reports hold, one after the other: a saved table never changes. What was read and checked of it
@@ -345,7 +360,8 @@ def _checked_rows(table, channel_ids):
 
 def _checked_regions(report, field_snapshot, region_set_id, only=None):
     """Every table of a report with its rows by region and channel, after everything that holds for all of its measures. ``only``: the one
-    channel (or None for any) of which the rows are wanted; the others are not kept, because an analysis can have millions."""
+    channel of every field of which the rows are wanted (or any, where it has none); the others are not kept, because an analysis can
+    have millions."""
     measurement = region_report_measurement_policy(report)
     tables = report.get("field_tables", {})
     excluded = _coverage(report, field_snapshot, tables)
@@ -368,7 +384,9 @@ def _checked_regions(report, field_snapshot, region_set_id, only=None):
                                 if recorded_calibration is not None else None)
         if expected_calibration != table.calibration:
             raise ValueError("descriptive_calibration_mismatch")
-        definitions.add((table.region_set.label, table.region_set.defining_channel_id))
+        # (Outlines of the nuclei are the same definition whatever channel shows them.)
+        defined = table.region_set.defining_channel_id
+        definitions.add((table.region_set.label, "nuclei" if defined is not None and defined == nuclei_in(report, fid) else defined))
         declared = [CHANNEL_SPEC.validate_python(item) for item in field_snapshot[fid].get("image_info", {}).get("channels", [])]
         channel_map = {item.channel_id: item for item in declared}
         provenance_map = {item.channel.channel_id: item for item in table.channel_provenance}
@@ -381,7 +399,7 @@ def _checked_regions(report, field_snapshot, region_set_id, only=None):
         # The same table was checked against the same colours before: its rows say the same again.
         rows = _kept_with(report["field_tables"][fid], ("rows", number, frozenset(channel_map)), lambda table=table, ids=set(channel_map): _checked_rows(table, ids))
         for rid, channels in rows.items():
-            regions[fid, rid] = channels if only is None else {only[0]: channels[only[0]]} if only[0] in channels else dict([next(iter(channels.items()))])
+            regions[fid, rid] = channels if only is None else {own: channels[own]} if (own := only.get(fid)) in channels else dict([next(iter(channels.items()))])
         if fields and fields[-1]["field_id"] == fid:  # more regions of the same table
             continue
         fields.append({"field_id": fid, "metadata": _metadata(field_snapshot[fid]),
@@ -413,22 +431,25 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
     """
     selector = RegionSelection.model_validate(selector)
     require_region_metric(region_report_measurement_policy(report), selector.metric)
+    read = read_in(report, selector.channel_id, field_snapshot)
     if not isinstance(report, ReportOfSeveral):
-        found = _checked_regions(report, field_snapshot, selector.region_set_id, (selector.channel_id,))
+        found = _checked_regions(report, field_snapshot, selector.region_set_id, read.ids)
     elif (found := report.checked.get(selector.region_set_id)) is None:
         found = report.checked[selector.region_set_id] = _checked_regions(report, field_snapshot, selector.region_set_id)
     tables, checked, regions, channel_maps, excluded = found
-    fields = [dict(field) for field in checked]
-    identities = set()
-    for fid, channel_map in channel_maps.items() if selector.channel_id is not None else ():
-        if selector.channel_id not in channel_map:
+    fields, modes = [dict(field) for field in checked], set()
+    for field in fields if selector.channel_id is not None else ():
+        fid = field["field_id"]
+        if (own := read.ids.get(fid)) not in channel_maps[fid]:
             raise ValueError("descriptive_channel_identity_mismatch")
-        channel = channel_map[selector.channel_id]
-        identities.add((channel.label, channel.stain, field_snapshot[fid].get("image_info", {}).get("input_mode", "native")))
-    if len(identities) > 1:
+        if own != selector.channel_id:
+            field["measured_channel_id"] = own
+        field.update(stain_of_the_nuclei(read, channel_maps[fid][own].model_dump(mode="json")))
+        modes.add(field["image_info"].get("input_mode", "native"))
+    if len(modes) > 1:
         raise ValueError("descriptive_channel_identity_mismatch")
-    objects = {key: channels[selector.channel_id] if selector.channel_id is not None else next(iter(channels.values()))
-               for key, channels in regions.items()}
+    objects = {(fid, rid): channels[read.ids[fid]] if selector.channel_id is not None else next(iter(channels.values()))
+               for (fid, rid), channels in regions.items()}
     exclusions = _region_exclusions(report, set(field_snapshot), objects, selector.region_set_id)
     if any(exclusions.get((item["field_id"], None)) != item["reason"] for item in excluded):
         raise ValueError("descriptive_failure_exclusion_mismatch")
@@ -459,7 +480,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
         observations.append({"observation_id": f"{marks[fid]},{rid}]",
                              "field_id": fid, "region_id": rid, "region_set_id": selector.region_set_id,
                              "mask_revision_id": row.mask_revision_id, "analysis_revision_id": row.analysis_revision_id,
-                             "channel_id": selector.channel_id, **places[fid],
+                             "channel_id": row.channel_id if selector.channel_id is not None else None, **places[fid],
                              "value": value, "excluded": bool(reason),
                              "exclusion_reason": reason, "gate_selected": True,
                              "missing_reason": value_reason if value is None else None})
@@ -470,6 +491,11 @@ def describe_regions(report, field_snapshot, request, nuclear=None, features=Non
     """``nuclear`` binds a GFP nucleus filter on a nucleoplasm revision to its adopted nuclei; ``features`` carries
     the nuclear shape values (see :func:`prepare_region_observations`)."""
     request = _request(request, "region")
+    if READ not in report:
+        report, own, aside = of_one_colour(report, {"field_snapshot": field_snapshot}, [request.selection])
+        field_snapshot = own["field_snapshot"]
+        features = features and {key: of_fields(values, field_snapshot) for key, values in features.items()}
+        return {**describe_regions(report, field_snapshot, request, nuclear, features), **({"other_stains": aside} if aside else {})}
     observations, fields, unit, excluded = prepare_region_observations(report, field_snapshot, request.selection,
                                                                        features)
     if gate_of(request.selection) is None:
@@ -490,7 +516,7 @@ def _with_the_images(result, report):
     channel = result["spec"]["selection"]["channel_id"]
     if types_differ(value_types(result["source_fields"], {row["field_id"] for row in result["plot_data"]}, channel)):
         result["warnings"].append("acquisition_value_types_differ")
-    counts = by_condition(result["plot_data"], report["field_tables"], channel)
+    counts = by_condition(result["plot_data"], report["field_tables"], measured_ids(report, channel))
     if counts:
         result["selection"]["saturation"] = counts
         result["warnings"].extend(warnings_of(counts))

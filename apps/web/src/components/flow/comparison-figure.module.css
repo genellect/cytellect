@@ -1,11 +1,14 @@
 .figure{position:relative;width:100%}
 .figure svg{display:block;overflow:visible;font-family:inherit}
 .pointed{cursor:pointer}
-.grid{stroke:#e9ecf1}
-.tick{fill:#5b6472;font-size:12px}
+.axis{stroke:#1a1a1a;fill:none}
+.zero{stroke:#6b6b6b;stroke-dasharray:3 3}
+.interval{stroke:#1a1a1a;fill:none}
+.tick{fill:#1c2330;font-size:12px}
 .group{fill:#1c2330;font-size:13px;font-weight:600}
 .level{stroke:#9aa3b1}
-.mean{stroke:#1c2330;stroke-width:2.5}
+.mean{stroke:#1a1a1a}
+.n{fill:#1c2330;font-size:13px}
 .bracket{stroke:#3d4656;fill:none}
 .p{fill:#1c2330;font-size:12.5px}
 .own{stroke:#1c2330;stroke-linecap:round}
@@ -14,5 +17,4 @@
 .pick:hover{border-style:solid;border-color:#1f5fd0;background:rgb(31 95 208/.06)}
 .pick[aria-pressed=true]{border-style:solid;border-width:2px;border-color:#1f5fd0;background:rgb(31 95 208/.12)}
 .small svg{display:block}
-.small .mean{stroke-width:1.5}
 .mark{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none}

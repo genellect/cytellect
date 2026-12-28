@@ -20,6 +20,7 @@ from .brightness import (
     settings_of,
 )
 from .import_planes import type_of_sum
+from .one_colour import provenance_of
 from .pixel_values import SampleType
 
 # The measures that say how bright a stain is. A ratio of two places of one nucleus is not one of them.
@@ -51,16 +52,17 @@ def decide(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mappin
     images = []
     for field in sources:
         if field["field_id"] in places:
-            own = next(item for item in field["channel_provenance"] if item["channel"]["channel_id"] == channel_id)
+            own = provenance_of(field, channel_id)
+            assert own is not None
             images.append(BrightnessImage(field_id=field["field_id"], unit=places[field["field_id"]], background=recorded_background(own),
-                                          settings=_settings(field.get("image_info") or {}, channel_id, own["dtype"])))
+                                          settings=_settings(field.get("image_info") or {}, own["channel"]["channel_id"], own["dtype"])))
     return decide_brightness(images)
 
 
-def measured_pixels(tables: Mapping[str, Mapping[str, Any]], channel_id: str) -> dict[tuple[str, int], int]:
-    """How many pixels of every region a sum of a colour adds up: those that hold a number."""
+def measured_pixels(tables: Mapping[str, Mapping[str, Any]], channels: Mapping[str, str]) -> dict[tuple[str, int], int]:
+    """How many pixels of every region a sum of a colour adds up: those that hold a number. ``channels``: its ID in every image."""
     return {(fid, row["region_id"]): row["area_px"] - (row.get("missing_pixels") or 0)
-            for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channel_id}
+            for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channels.get(fid)}
 
 
 def compare_as(decision: BrightnessDecision, rows: Iterable[dict[str, Any]], pixels: Mapping[tuple[str, int], int] | None = None) -> None:

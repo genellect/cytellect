@@ -64,6 +64,7 @@ function change({change: size}: Pick<Difference, "change">, interval = true): st
 /** The words for what the comparison can say about the images in one line. A code that this page does not know yet is no word for
  * a biologist: it gets the line that is true of all of them, and the legend has the reason. */
 const APART: Record<string, string> = {settings_differ: "差が、撮影の設定によるかもしれない", storage_differs: "画像の数値の形式が違うので、明るさは比べられない",
+  nuclear_stains_differ: "核の染色が違うので、明るさは比べられない",
   threshold_types_differ: "しきい値を決めた画像と数値の形式が違うので、陽性は比べられない"};
 
 /** What the brightness of a figure is, beside its title: above the background of every image, or as it was recorded. */
@@ -138,6 +139,8 @@ export function wordsOf(live: Live, {loose = [], runless = [], unmeasured = [], 
   if (unmeasured.length) say(`輪郭を検出できなかった画像 ${unmeasured.length} 枚は、入っていない`, "failed", unmeasured);
   if (otherwise.length) say(`ほかと違う設定で検出した画像 ${otherwise.length} 枚は、入っていない`, "again", otherwise);
   if (loose.length) say(`群の分からない画像 ${loose.length} 枚は、入っていない`, "divide", loose);
+  // One stain is compared: images that have another one in its place are told, and not mixed in.
+  for (const {stain, unnamed, field_ids: own} of live.other_stains) say(`${stain ? `${stain} を染めた画像` : unnamed ? "どの色がこの染色か分からない画像" : "この染色がない画像"} ${own.length} 枚は、入っていない`, "failed", own);
   let unknown: string | null = null;
   for (const note of live.notes) {
     const conditions = note.conditions ?? [], units = note.units ?? [];
@@ -153,6 +156,7 @@ export function wordsOf(live: Live, {loose = [], runless = [], unmeasured = [], 
     else if (note.code === "settings_differ") apart(conditions, "撮影の設定", APART[note.code]);
     else if (note.code === "settings_differ_in_part") say(`${of(conditions)}一部の画像だけ、撮影の設定が違う`);
     else if (note.code === "storage_differs") apart(conditions, "数値の形式", APART[note.code]);
+    else if (note.code === "nuclear_stains_differ") apart(conditions, "核の染色", APART[note.code]);
     else if (note.code === "threshold_types_differ") apart(conditions, "しきい値を決めた画像と数値の形式", APART[note.code]);
     else if (note.code === "not_recorded") say(`${list(conditions)}：撮り方の記録がファイルにないので、ほかの群と同じかは分からない`);
     else if (note.code === "days_differ") say(`${of(conditions)}比べる群とは別の日に撮っている`);
@@ -170,7 +174,7 @@ export function wordsOf(live: Live, {loose = [], runless = [], unmeasured = [], 
   }
   if (unknown) say(APART[unknown] ? `${APART[unknown]}（p 値なし）` : rows.length ? "一部の画像は、そのままでは比べられない（理由は図の説明）" : "そのままでは比べられない（p 値なし。理由は図の説明）");
   const lineless = means.filter(row => row.mean === null).map(row => row.condition);
-  if (lineless.length) say(`${lineless.length < groups.length ? `${list(lineless)}：` : ""}画像の数値の形式がそろっていないので、平均の線はない`);
+  if (lineless.length) say(`${lineless.length < groups.length ? `${list(lineless)}：` : ""}画像どうしで明るさを比べられないので、平均の線はない`);
   for (const row of live.changes.filter(row => row.through.length)) say(`${row.group_b} と ${row.group_a}：両方がある${each}が足りないので、${list(row.through)} を通して比べた`);
   // The size of a difference is that within the runs, or of a mean of ratios: where it does not follow from the two means that are
   // written beside it or drawn, one line says so.

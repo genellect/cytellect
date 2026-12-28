@@ -317,3 +317,38 @@ def test_only_a_comparison_3_judges_nuclei_together():
             "design": {"kind": "independent", "confirmed": True, "unit_definition": "cultures"}, "missingness_confirmed": True,
             "comparison_family": {"family_id": "primary", "kind": "control", "control": "a", "contrasts": [["b", "a"]]},
             "acquisition_review": {"confirmed": True, "basis": "same-settings"}})
+
+
+def test_brightness_and_positive_nuclei_are_read_in_the_stain_whatever_its_channel_is_called():
+    """On the second day the stain has another ID; the third image of the drug holds another stain under the ID of the first day. One report is
+    read for several measures, as the live comparison does it, and gives the same as each alone."""
+    from cytellect_analysis.descriptive import ReportOfSeveral
+
+    whole = {(group, plate): image for (group, plate), image in plates().items()}
+    groups = list(dict.fromkeys(group for group, _ in whole))
+    report, config = saved(whole)
+    fids = list(config["field_snapshot"])
+    names = {fid: key for fid, key in zip(fids, whole, strict=True)}
+    second, other = [fid for fid in fids if names[fid][1] == names[fids[1]][1]], next(fid for fid in reversed(fids) if names[fid][0] == groups[-1] and names[fid][1] != names[fids[1]][1])
+    before = {metric: analyze_region_comparison(report, config, asked(groups, metric)) for metric in ("mean", "integrated", "positive_fraction")}
+
+    def renamed(fid, **more):
+        table, info = report["field_tables"][fid], config["field_snapshot"][fid]["image_info"]
+        for channel in (table["channel_provenance"][0]["channel"], info["channels"][0]):
+            channel.update(more)
+        info["acquisition"]["channels"] = {more.get("channel_id", "edu"): next(iter(info["acquisition"]["channels"].values()))}
+        for row in table["rows"]:
+            row["channel_id"] = more.get("channel_id", "edu")
+    for fid in second:
+        renamed(fid, channel_id="far_red")
+    several = ReportOfSeveral(report)
+    for metric, result in before.items():
+        for source in (report, several):
+            again = analyze_region_comparison(source, config, asked(groups, metric))
+            assert [(row["value"], row["observations"]) for row in again["unit_summary"]] == [(row["value"], row["observations"]) for row in result["unit_summary"]], metric
+            assert [row["p_value"] for row in again["comparisons"]] == [row["p_value"] for row in result["comparisons"]] and "other_stains" not in again
+    renamed(other, stain="NPM1", label="NPM1")
+    several = ReportOfSeveral(report)
+    for metric in before:
+        alone, shared = (json.loads(json.dumps(analyze_region_comparison(source, config, asked(groups, metric)))) for source in (report, several))
+        assert alone == shared and [row["field_ids"] for row in alone.get("other_stains", [])] == [[other]], metric

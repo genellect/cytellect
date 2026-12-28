@@ -46,14 +46,15 @@ from .json_files import write_text_json
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
-from .older_results import as_before, latest_time_of
+from .older_results import as_before, in_the_words_of, latest_time_of, words_of_now
+from .publication_figure import observation_noun
 from .regions import RegionModel
 from .saturation import methods_lines as saturation_lines
 from .untested import runs_independent, untested_reason
 
 # 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 2.1.0: the scale bar stands under the images, in
 # black, not on them (#347). 2.2.0: the legend says what the figure shows and what was tested before it speaks of saturated pixels, and
-# names the groups in the order of the figure. The earlier versions replay saved figures.
+# names a test once and what has no P value (older_results.words_of_now). The earlier versions replay saved figures.
 FIGURE_VERSION = "2.2.0"
 PUBLICATION_VERSIONS = ("2.0.0", "2.1.0", "2.2.0")
 FIGURE_VERSIONS = ("1.0.0", "1.0.1", *PUBLICATION_VERSIONS)
@@ -237,7 +238,7 @@ def common_statistics_methods(result, order=()):
         lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
         said = pooled and any(item["code"] == "threshold_types_differ" for item in source["acquisition"]["differences"])
         lines.extend(recorded_gate_lines(source.get("selection"), types=not said))
-        lines.extend(saturation_lines(source.get("selection"), order))
+        lines.extend(saturation_lines(source.get("selection"), order, observation_noun(source)[1]) if order else saturation_lines(source.get("selection")))
         if not pooled:
             lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                          f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
@@ -642,7 +643,8 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
         tries += [(wider, False, only) for wider in (15.0, 30.0, 60.0, 120.0, 240.0, 480.0) if wider > 45.0 * panel for only in (None, "none")]
     for wider, effects, annotation in tries:
         try:
-            return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation)
+            with in_the_words_of(figure_version):
+                return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation)
         except ValueError as error:
             if str(error) not in ("figure_text_outside_canvas", "figure_labels_overlap") or (wider, effects, annotation) == tries[-1]:
                 raise
@@ -799,8 +801,7 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
             filename = f"{name}.csv"
             write_csv(output / filename, values)
             csv_files.append(filename)
-    notes_last = figure_version not in ("2.0.0", "2.1.0")
-    methods = common_statistics_methods(canonical, order if notes_last else ())
+    methods = common_statistics_methods(canonical, order if words_of_now() else ())
     panels = []
     if image_figure is not None:
         from .figure_images import legend_sentence
@@ -813,8 +814,7 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
         import numpy as np
 
         np.savez_compressed(output / "figure-images.npz", allow_pickle=False, **arrays)
-    legend, gaps = (association_legend(canonical, order, drawn, notes_last=notes_last) if association
-                    else comparison_legend(canonical, order, drawn, panels, notes_last=notes_last))
+    legend, gaps = (association_legend(canonical, order, drawn) if association else comparison_legend(canonical, order, drawn, panels))
     (output / "methods.md").write_text(methods, encoding="utf-8")
     (output / "figure-legend.md").write_text(legend, encoding="utf-8")
     (output / "figure-caption.md").write_text("# Figure legend\n\n" + legend + "\n" + methods, encoding="utf-8")

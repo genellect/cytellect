@@ -335,6 +335,56 @@ def _pooled_summary(row: dict[str, Any] | None, values, interval: bool, without:
     return row["mean"], row["mean"] - half, row["mean"] + half, row["n"], "95% t interval of the values"
 
 
+def pooled_summaries(canonical, order) -> dict[str, Summary]:
+    """The mean of every group of a comparison 3.0.0 as its figure draws it, with the interval."""
+    units, means = canonical["unit_summary"], {row["condition"]: row for row in canonical["means"]}
+    spread, apart = any(u["tested"] for u in units), canonical["acquisition"].get("without_mean", [])
+    # The experiments that no mean and no test holds are left aside.
+    return {group: _pooled_summary(means.get(group), np.array([u["value"] for u in units if u["condition"] == group and u["compared"]], dtype=float), spread, group in apart)
+            for group in order}
+
+
+def drawn_interval(summary: Summary, scale: str) -> tuple[float, float] | None:
+    """The ends of the interval as they are drawn: a share has none beyond 0% and 100%."""
+    _, low, high, *_ = summary
+    if low is None or high is None:
+        return None
+    return (max(low, 0.0), min(high, 1.0)) if scale == "fraction" else (low, high)
+
+
+def comparison_axis(canonical, order, plot, summaries, rows) -> tuple[float, float, Any]:
+    """Where the value axis of a comparison begins and ends, and its ticks."""
+    scale, units = _scale(canonical), canonical["unit_summary"]
+    candidates = [r["value"] for r in rows] + [u["value"] for u in units if u["condition"] in order]
+    candidates += [v for s in summaries.values() for v in (s[0], s[1], s[2]) if v is not None]
+    return _y_range(_reach(candidates, scale) if over_units(canonical) else candidates, scale, plot)
+
+
+def counted_ticks(canonical, plot, bottom, top, ticks):
+    """Numbers of cells have whole numbers on their axis; its end can move up with them."""
+    if canonical.get("metric") in COUNT_METRICS and plot.get("y_tick_step") is None:
+        counted = MaxNLocator(nbins=5, integer=True, min_n_ticks=3).tick_values(bottom, top)
+        ticks = counted[(counted >= bottom - 1e-9) & (counted <= top + 1e-9)]
+        top = max(top, float(ticks.max()))
+    return top, ticks
+
+
+def screen_figure(canonical) -> dict[str, Any]:
+    """What the screen draws beside the points and the values of the experiments: the same axis, intervals, names of the experiments and
+    texts of the brackets as in the figure that is saved. Where the points stand depends on the width of the window; the screen finds it
+    by the rule of ``figure_layout.beeswarm``."""
+    order, plot = canonical["spec"]["conditions"], canonical["spec"]["plot"]
+    summaries, scale = pooled_summaries(canonical, order), _scale(canonical)
+    bottom, top, ticks = comparison_axis(canonical, order, plot, summaries, _observations(canonical, order))
+    top, ticks = counted_ticks(canonical, plot, bottom, top, ticks)
+    formatter, multiplier = value_formatter(scale, ticks)
+    by_run = resolve_presentation(canonical, plot)["color_by"] == "run"
+    return {"axis": {"bottom": bottom, "top": top, "ticks": [{"value": float(tick), "text": formatter(tick) + ("%" if scale == "fraction" else "")} for tick in ticks],
+                     "multiplier": multiplier if scale != "fraction" else ""},
+            "intervals": {group: drawn_interval(own, scale) for group, own in summaries.items()}, "runs": run_names(canonical) if by_run else [],
+            "brackets": [{"left": own.left, "right": own.right, "lines": own.lines} for own in comparison_annotations(canonical, order, "value").brackets]}
+
+
 def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=True, room_mm: float | None = None) -> Drawn:
     """The run hierarchy: observations, runs, mean of runs and the saved effect. Without ``effects`` only the P values
     stand on the brackets, where a figure of a fixed width has no room for more; the legend has the rest.
@@ -369,16 +419,13 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
     # Group summaries: the saved two-group estimates, else the mean of the saved run values.
     saved_groups = {g["condition"]: g for g in ((canonical.get("estimates") or {}).get("groups") or [])}
     summaries: dict[str, Summary] = {}
-    means = {row["condition"]: row for row in canonical["means"]} if pooled else {}
     # The experiments that no mean and no test holds are drawn pale.
     aside = {(u["condition"], u["experimental_unit"]) for u in units if pooled and not u["compared"]}
-    spread = any(u["tested"] for u in units) if pooled else False
     apart = canonical["acquisition"].get("without_mean", []) if pooled else []
-    for group in order:
-        values = np.array([u["value"] for u in units if u["condition"] == group and (group, u["experimental_unit"]) not in aside], dtype=float)
-        if pooled:
-            summaries[group] = _pooled_summary(means.get(group), values, spread, group in apart)
-            continue
+    if pooled:
+        summaries = pooled_summaries(canonical, order)
+    for group in order if not pooled else ():
+        values = np.array([u["value"] for u in units if u["condition"] == group], dtype=float)
         saved = saved_groups.get(group)
         centre = float(saved["mean"]) if saved and saved.get("mean") is not None else float(values.mean())
         low = high = None
@@ -391,9 +438,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
                 low, high = centre - half, centre + half
         summaries[group] = (centre, low, high, len(values), interval)
 
-    candidates = [r["value"] for r in rows] + [u["value"] for u in units if u["condition"] in order]
-    candidates += [v for s in summaries.values() for v in (s[0], s[1], s[2]) if v is not None]
-    bottom, top, ticks = _y_range(_reach(candidates, scale) if pooled else candidates, scale, plot)
+    bottom, top, ticks = comparison_axis(canonical, order, plot, summaries, rows)
     span = top - bottom
     # In a comparison 3.0.0 the symbols at the end of the axis are drawn whole, and so is what lies just below 0.
     margin = END_MARGIN if pooled and plot.get("y_min") is None else .01 if bottom != 0 else 0
@@ -420,10 +465,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
     headroom = (sum(heights) + .03 * span) if brackets else .02 * span
     ax.set_xlim(-.6, len(order) - .4)
     ax.set_ylim(bottom - margin * span, top + headroom)
-    if canonical.get("metric") in COUNT_METRICS and plot.get("y_tick_step") is None:
-        counted = MaxNLocator(nbins=5, integer=True, min_n_ticks=3).tick_values(bottom, top)
-        ticks = counted[(counted >= bottom - 1e-9) & (counted <= top + 1e-9)]
-        top = max(top, float(ticks.max()))
+    top, ticks = counted_ticks(canonical, plot, bottom, top, ticks)
     ax.set_yticks(ticks)
     formatter, multiplier = value_formatter(scale, ticks)
     ax.yaxis.set_major_formatter(formatter)
@@ -609,7 +651,7 @@ def draw_comparison(fig, ax, canonical, plot, presentation, order, *, effects=Tr
         if not bars and mean is not None:
             ax.hlines(mean, i - half_mean, i + half_mean, color=INK, linewidth=1.1, zorder=4.5)
         if mean is not None and low is not None and high is not None:
-            ends = (max(low, 0.0), min(high, 1.0)) if pooled and scale == "fraction" else (low, high)
+            ends = (pooled and drawn_interval(summaries[group], scale)) or (low, high)
             if ends != (low, high):
                 drawn.description["interval_cut"] = True
             ax.errorbar(i, mean, yerr=[[mean - ends[0]], [ends[1] - mean]], fmt="none", ecolor=INK, elinewidth=.7,

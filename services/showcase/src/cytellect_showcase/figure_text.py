@@ -167,7 +167,6 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
 
     if (version := item["figure"].get("common_statistics_figure_version")) not in PUBLICATION_VERSIONS:
         return None
-    notes_last = version not in ("2.0.0", "2.1.0")
     import matplotlib
 
     matplotlib.use("Agg")
@@ -176,7 +175,7 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
     from cytellect_analysis.figure_images import image_channels, recorded_legend_sentence
     from cytellect_analysis.figure_legend import association_legend, comparison_legend
     from cytellect_analysis.figure_style import rc
-    from cytellect_analysis.older_results import as_before, latest_time_of
+    from cytellect_analysis.older_results import as_before, in_the_words_of, latest_time_of
     from cytellect_analysis.publication_figure import draw_association, draw_comparison
     from pydantic import TypeAdapter
 
@@ -190,17 +189,17 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
     order = plot.get("group_order") or canonical["spec"]["conditions"]
     presentation = item["figure"]["presentation"]
     style = item["figure"]["style"]
-    with plt.rc_context(rc(style["font_size_pt"])):
+    with plt.rc_context(rc(style["font_size_pt"])), in_the_words_of(version):
         figure, axes = plt.subplots(figsize=(style["width_inches"], style["height_inches"]))
         try:
             if canonical["analysis_kind"] == "region-association":
-                return association_legend(canonical, order, draw_association(figure, axes, canonical, plot, order), notes_last=notes_last)
+                return association_legend(canonical, order, draw_association(figure, axes, canonical, plot, order))
             drawn = draw_comparison(figure, axes, canonical, plot, presentation, order)
             panels = None
             if images := item["figure"].get("images"):
                 _, _, names = image_channels(canonical)
                 panels = ["a, " + recorded_legend_sentence(images, names), "b,"]
-            return comparison_legend(canonical, order, drawn, panels, notes_last=notes_last)
+            return comparison_legend(canonical, order, drawn, panels)
         finally:
             plt.close(figure)
 

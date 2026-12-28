@@ -1298,6 +1298,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/colours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Colours
+         * @description The colours of all images together, as the results tell them apart (one_colour.py): what 統計 and グラフ can ask for.
+         */
+        get: operations["get_colours_v1_workspaces__wid__colours_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/analysis-spec": {
         parameters: {
             query?: never;
@@ -2134,6 +2154,8 @@ export interface components {
             }[];
             /** Warnings */
             warnings: string[];
+            /** Other Stains */
+            other_stains?: components["schemas"]["OtherStain"][];
             stratum?: components["schemas"]["StratumRecord"] | null;
             /** Figure */
             figure: {
@@ -3004,7 +3026,7 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            matched: "new" | "name" | "shade" | "wavelength" | "number" | "position";
+            matched: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {
@@ -3175,6 +3197,8 @@ export interface components {
             }[];
             /** Warnings */
             warnings: string[];
+            /** Other Stains */
+            other_stains?: components["schemas"]["OtherStain"][];
             /** Omnibus */
             omnibus: {
                 [key: string]: unknown;
@@ -3333,7 +3357,8 @@ export interface components {
          *
          *     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
          *     ``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.
-         *     ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
+         *     ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``nuclear_stains_differ`` (the brightness of the nuclei is that of
+         *     different stains), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
          *     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
          *     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
          *     part differs, and they are compared.
@@ -3350,7 +3375,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "threshold_types_differ" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "threshold_types_differ" | "storage_differs" | "nuclear_stains_differ" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -4022,6 +4047,8 @@ export interface components {
             }[];
             /** Warnings */
             warnings: string[];
+            /** Other Stains */
+            other_stains?: components["schemas"]["OtherStain"][];
             /** Omnibus */
             omnibus: {
                 [key: string]: unknown;
@@ -4345,6 +4372,8 @@ export interface components {
             other_size?: string[];
             /** How */
             how?: ("one_place" | "several_places" | "undecided") | null;
+            /** Nuclei */
+            nuclei?: string | null;
         };
         /**
          * FieldResult
@@ -5126,6 +5155,32 @@ export interface components {
             metric: "ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release";
         };
         /**
+         * LiveAxis
+         * @description The value axis of the saved figure. ``multiplier``: what its numbers are in, such as ×10⁶; else empty.
+         */
+        LiveAxis: {
+            /** Bottom */
+            bottom: number;
+            /** Top */
+            top: number;
+            /** Ticks */
+            ticks: components["schemas"]["LiveTick"][];
+            /** Multiplier */
+            multiplier: string;
+        };
+        /**
+         * LiveBracket
+         * @description What stands above two groups in the saved figure.
+         */
+        LiveBracket: {
+            /** Left */
+            left: string;
+            /** Right */
+            right: string;
+            /** Lines */
+            lines: string[];
+        };
+        /**
          * LiveBrightness
          * @description How the brightness was compared, in short; what is said beside the figure stands in ``notes``.
          */
@@ -5189,6 +5244,13 @@ export interface components {
             p_value: components["schemas"]["PValueState"];
             /** Notes */
             notes: components["schemas"]["ComparisonNote"][];
+            axis: components["schemas"]["LiveAxis"];
+            /** Runs */
+            runs: string[];
+            /** Brackets */
+            brackets: components["schemas"]["LiveBracket"][];
+            /** Other Stains */
+            other_stains: components["schemas"]["OtherStain"][];
             /** Legend */
             legend: string[];
             without_other_settings: components["schemas"]["WithoutOtherSettings"] | null;
@@ -5311,6 +5373,12 @@ export interface components {
             mean: number | null;
             /** Mean Missing Reason */
             mean_missing_reason: "values_on_different_scales" | null;
+            /** N */
+            n: number;
+            /** Ci Low */
+            ci_low: number | null;
+            /** Ci High */
+            ci_high: number | null;
         };
         /**
          * LiveMeasure
@@ -5403,6 +5471,13 @@ export interface components {
              * @enum {string}
              */
             found_from: "own" | "other_units" | "all_units" | "control" | "negatives";
+        };
+        /** LiveTick */
+        LiveTick: {
+            /** Value */
+            value: number;
+            /** Text */
+            text: string;
         };
         /** LiveUnit */
         LiveUnit: {
@@ -6323,6 +6398,28 @@ export interface components {
             identity_source: "filename" | "ome_metadata" | "user_entered" | "unresolved";
         };
         /**
+         * OtherStain
+         * @description Images that a result does not hold, because the colour that it reads is another stain there, or missing (None).
+         */
+        OtherStain: {
+            /** Channel Id */
+            channel_id: string;
+            /** Stain */
+            stain: string | null;
+            /**
+             * Unnamed
+             * @default false
+             */
+            unnamed: boolean;
+            /**
+             * Unpaired
+             * @default false
+             */
+            unpaired: boolean;
+            /** Field Ids */
+            field_ids: string[];
+        };
+        /**
          * PValueState
          * @description Whether the comparison has a p value, and if not why.
          */
@@ -6330,7 +6427,7 @@ export interface components {
             /** Shown */
             shown: boolean;
             /** Reason */
-            reason?: ("one_group" | "one_unit" | "units_needed" | "none_chosen" | "no_variation" | "settings_differ" | "storage_differs" | "threshold_types_differ" | "pixel_sizes_differ") | null;
+            reason?: ("one_group" | "one_unit" | "units_needed" | "none_chosen" | "no_variation" | "settings_differ" | "storage_differs" | "nuclear_stains_differ" | "threshold_types_differ" | "pixel_sizes_differ") | null;
             /**
              * From Two
              * @default false
@@ -7639,6 +7736,8 @@ export interface components {
             }[];
             /** Warnings */
             warnings: string[];
+            /** Other Stains */
+            other_stains?: components["schemas"]["OtherStain"][];
             /** Figure */
             figure: {
                 [key: string]: unknown;
@@ -8428,6 +8527,12 @@ export interface components {
             excluded_failed_fields: components["schemas"]["RegionExcludedFailure"][];
             /** Exclusions */
             exclusions: components["schemas"]["RegionExclusion"][];
+            /** Nuclear Channels */
+            nuclear_channels?: {
+                [key: string]: string;
+            };
+            /** Image Order */
+            image_order?: string[];
         };
         /**
          * RegionReportV2
@@ -8468,6 +8573,12 @@ export interface components {
             excluded_failed_fields: components["schemas"]["RegionExcludedFailure"][];
             /** Exclusions */
             exclusions: components["schemas"]["RegionExclusion"][];
+            /** Nuclear Channels */
+            nuclear_channels?: {
+                [key: string]: string;
+            };
+            /** Image Order */
+            image_order?: string[];
         };
         /** RegionReportV3 */
         RegionReportV3: {
@@ -8505,6 +8616,12 @@ export interface components {
             excluded_failed_fields: components["schemas"]["RegionExcludedFailure"][];
             /** Exclusions */
             exclusions: components["schemas"]["RegionExclusion"][];
+            /** Nuclear Channels */
+            nuclear_channels?: {
+                [key: string]: string;
+            };
+            /** Image Order */
+            image_order?: string[];
         };
         /**
          * RegionReportV4
@@ -8545,6 +8662,12 @@ export interface components {
             excluded_failed_fields: components["schemas"]["RegionExcludedFailure"][];
             /** Exclusions */
             exclusions: components["schemas"]["RegionExclusion"][];
+            /** Nuclear Channels */
+            nuclear_channels?: {
+                [key: string]: string;
+            };
+            /** Image Order */
+            image_order?: string[];
         };
         /** RegionSelection */
         RegionSelection: {
@@ -9471,6 +9594,24 @@ export interface components {
             /** Field Ids */
             field_ids: string[];
         };
+        /**
+         * WorkspaceColour
+         * @description A colour of all images together, with a channel ID that stands for it in a request.
+         */
+        WorkspaceColour: {
+            /** Channel Id */
+            channel_id: string;
+            /** Label */
+            label: string;
+            /** Stain */
+            stain: string | null;
+            /** Nuclear */
+            nuclear: boolean;
+            /** Ids */
+            ids: {
+                [key: string]: string;
+            };
+        };
         /** WorkspaceInput */
         WorkspaceInput: {
             /**
@@ -9948,6 +10089,8 @@ export interface components {
             }[];
             /** Warnings */
             warnings: string[];
+            /** Other Stains */
+            other_stains?: components["schemas"]["OtherStain"][];
             /**
              * Independence Status
              * @default not_assessed_in_descriptive_analysis
@@ -12642,6 +12785,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChannelAssignments"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_colours_v1_workspaces__wid__colours_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceColour"][];
                 };
             };
             /** @description Validation Error */

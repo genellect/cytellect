@@ -1,5 +1,5 @@
 /** The side of today's screen (flow-screen.mjs), without a browser: what it makes of the answers of the API and of the sentences that the
- * product writes. The list of the chosen files is tested where the product draws it (src/components/workspace/review/intake-yardsticks.test.ts). */
+ * product writes. The list of the chosen files is tested where the product draws it (src/components/workspace/imports/import-yardsticks.test.ts). */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {resultAcquisition, settingsLine, withheldText} from "../src/lib/workspace/acquisition.ts";

@@ -237,7 +237,8 @@ export function shownBy(levels: ReadonlyArray<readonly string[]>): ReadonlySet<s
 /** The pieces of a name. The type of a file that is written on to a number is left out (photo2tif), and a Roman numeral
  * behind a counting word is a number (Dataset II, DishIV). */
 function piecesOf(text: string): Token[] {
-  const all = tokens(text).filter(({text, start}, at, all) => !(/^(?:tiff?|jpe?g|png|czi|lif)$/i.test(text) && digits(all[at - 1]) && all[at - 1].end === start));
+  // (What stands between the words is read as it is written.)
+  const all = tokens(text).map((token): Token => token.kind === "between" ? {...token, text: text.slice(token.start, token.end)} : token).filter(({text, start}, at, all) => !(/^(?:tiff?|jpe?g|png|czi|lif)$/i.test(text) && digits(all[at - 1]) && all[at - 1].end === start));
   const counting = (word: string) => {const own = fold(word);return counts(own) !== null || SEVERAL.test(own) || GROUP.test(own);};
   return all.flatMap((token, at): Token[] => {
     if (token.kind !== "word") return [token];

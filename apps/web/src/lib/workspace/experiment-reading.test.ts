@@ -82,7 +82,7 @@ describe("the studies evaluated first, on which the rules were corrected since",
   it("what is read as it was written down", () => check([
     ["zenodo.18339116", "repetition {1|2|3}/{Hs294T|WM9} {control|resistant} {1|2}.tif", "control* | resistant × Hs294T | WM9; 3 runs across groups: repetition 1, repetition 2, repetition 3"],
     ["S-BIAD1183", "{0h|1h}_{BafA|H2O|Pam3}_Rep{1|2|3}_Site{1|2}_<405|635>.tif", "BafA | H2O | Pam3 × 0h | 1h; 3 runs across groups: Rep1, Rep2, Rep3"],
-    ["S-BSST895", "b567_{Siblings|hom_DMSO|hom_SU5402}_pFAK_Exp{1|2|3}_ ({1|2}).nd2", "hom_DMSO* | Siblings | hom_SU5402; 3 runs across groups: Exp1, Exp2, Exp3"],
+    ["S-BSST895", "b567_{Siblings|hom_DMSO|hom_SU5402}_pFAK_Exp{1|2|3}_ ({1|2}).nd2", "hom_DMSO* | hom_SU5402 | Siblings; 3 runs across groups: Exp1, Exp2, Exp3"],
     ["S-BIAD7, one replicate on a plate", "Rep1_{DIV7|DIV10|DIV14}_{Cortical|Hippocampal}_r02c0{4|5}f0{1|2}.tiff", "Cortical | Hippocampal × DIV7 | DIV10 | DIV14; 1 run across groups: Rep1; unread place: c04 c05"],
     ["S-BIAD2437", "{ATG13 KO|ATG7 KO|WT cells}/{Before|LLOMe|5 min|10 min}-1.tif", "WT* | ATG7 KO | ATG13 KO × 5 min-1 | 10 min-1 | Before-1 | LLOMe-1; one run"],
     ["S-BIAD2124", "HeLaTres_MAR-488_UBCJ2-633_{siCTRL|siPARP6|siPARP7|siPARP10|siPARP12}__DUBi_{1|2|3}.czi", "siCTRL* | siPARP6 | siPARP7 | siPARP10 | siPARP12; one run"],
