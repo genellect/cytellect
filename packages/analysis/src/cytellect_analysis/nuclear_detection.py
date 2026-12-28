@@ -22,7 +22,7 @@ beyond 4,096 px is searched in windows of it and then detected as a whole at the
 (``_without_outsized``), nor takes the wide objects of one copy for the whole nuclei of another that lie beside them
 (``_misses``): under 1.2.0 a bright band of tissue in the field set the size, and hundreds of small nuclei were lost. Where none of
 this applies, the two protocols are the same; ``_misses`` can decide by itself, without anything wide in the image. What an
-enlarged copy shows without standing out from the noise of the image does not count, nor do the blocks of a flat JPEG (nuclear_noise.py).
+enlarged copy shows without standing out from the noise of the image does not count (nuclear_noise.py).
 
 Nothing here looks at where an image comes from, and measurements use the original pixels as before. The methods that
 were compared, the images and the results, failures included: docs/public-nuclear-size-validation.md.
@@ -44,7 +44,7 @@ from skimage.transform import resize
 
 from .engine import nuclear_detection_shape
 from .field_bands import band_rows, label_areas, let_go
-from .nuclear_noise import noise_of, only_blocks, stands_out
+from .nuclear_noise import noise_of, stands_out
 from .nuclear_scale import (
     MINIMUM_DETECTION_SIDE,
     TARGET_DIAMETER_PX,
@@ -250,7 +250,7 @@ class _Look:
     structure: _Structure
     judged: np.ndarray  # the labels without outsized objects
     outsized: int  # how many those are
-    noise: int  # how many objects were found that are noise or blocks of a JPEG (nuclear_noise.py): then none of them counts
+    noise: int  # how many objects an enlarged copy shows that do not stand out from the noise (nuclear_noise.py): then none of them counts
     opened: dict[float, float] = field(default_factory=dict)
 
     def left_open(self, sigma: float) -> float:
@@ -392,8 +392,7 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
         if outsized:  # clumps of any size may lie between: their area does not tell the size of the nuclei
             diameter = usual
         noise = 0
-        if protocol != PROTOCOL_1_2 and nuclei and (
-                not stands_out(image, judged, grain()) if reason == "enlarged" else only_blocks(image, np.bincount(judged.ravel())[1:])):
+        if protocol != PROTOCOL_1_2 and nuclei and reason == "enlarged" and not stands_out(image, judged, grain()):
             judged, noise, nuclei, outsized, diameter = np.zeros_like(judged), nuclei + outsized, 0, 0, 0.0
         looks.append(_Look(expected, side, copy, labels, engine, nuclei, diameter, reason, structure, judged, outsized, noise))
         return True
@@ -404,7 +403,7 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
     def look_enlarged(best: _Look, *, certain: bool, last: bool = False) -> None:
         """Small nuclei: the detector found them, or it explains little and the image suggests them. ``certain``: they are
         not the pieces of larger ones, which a coarser copy shows whole."""
-        if protocol == PROTOCOL_1_2 or any(old.copy > finest or old.noise for old in looks):
+        if protocol == PROTOCOL_1_2 or any(old.copy > finest for old in looks):
             return
         small = [size for size in record["diameters_px"] if _enlarged_side(image.shape, size)]
         if best.nuclei and not _is_nothing(best, looks) and _enlarged_side(image.shape, best.diameter):
@@ -444,10 +443,8 @@ def detect_sized_nuclei(image: np.ndarray, detect: Callable[[int | None, int], t
                 look(finest, reason="finest", more=True)  # not pieces, but nuclei on a copy made for something wide
         look_enlarged(_choose(looks, protocol), certain=True, last=True)
         kept = _choose(looks, protocol)
-    # Where single blocks of a JPEG are all that the finest copy shows, a coarser one shows several of them as one.
-    blocks = any(old.noise and old.reason != "enlarged" for old in looks)
-    nothing = blocks or _is_nothing(kept, looks)
-    if not blocks and (refused := [old for old in looks if old.noise]):
+    nothing = _is_nothing(kept, looks)
+    if refused := [old for old in looks if old.noise]:
         # Where it is in doubt whether an enlarged copy shows nuclei, the result is that of 1.2.0, from the detections that are there.
         there = {old.side: (old.labels, old.engine) for old in looks}
         labels, engine, before = detect_sized_nuclei(image, lambda side, number: there[side] if side in there else detect(side, len(looks) + number), protocol=PROTOCOL_1_2)

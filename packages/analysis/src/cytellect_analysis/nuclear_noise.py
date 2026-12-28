@@ -2,13 +2,9 @@
 
 StarDist stretches every image to its own darkest and brightest pixels, so it sees an empty field as clearly as a full one, and
 outlines its noise. To lose nuclei that can be seen is worse than to count some noise, and how dim, smoothed, averaged or enlarged an image
-is does not tell the two apart. So objects are taken away in two cases only, and in every other the result stays that of the
-copies that 1.2.0 looks at:
-
-- on an enlarged copy, which 1.3.0 adds for small nuclei and in which one pixel is as wide as a nucleus: there the objects have to
-  stand out from the noise of the image, or the copy is not used (``stands_out``);
-- in a JPEG that was packed until its blocks of 8 x 8 px are flat: nothing in it is smaller than a block, and objects no larger than
-  that are the blocks (``only_blocks``).
+is does not tell the two apart. So objects are taken away in one case only, and in every other the result stays that of the
+copies that 1.2.0 looks at: on an enlarged copy, which 1.3.0 adds for small nuclei and in which one pixel is as wide as a nucleus.
+There the objects have to stand out from the noise of the image, or the copy is not used (``stands_out``).
 
 The images on which this was set, and what it cannot tell: docs/public-nuclear-size-validation.md.
 """
@@ -26,8 +22,6 @@ BLOCK = 8  # the side of a block of a JPEG
 LEAST_SIDE = 4 * BLOCK  # px of an image that tells its noise and its blocks
 BLOCKS_SHOW = 1.5  # neighbours differ so many times more across the blocks than within: in files of nuclei up to 2.0
 OUT_OF_BLOCKS = 3  # the same as STANDS_OUT for an image in which the blocks show, with a block for a pixel
-FLAT = 1 / 400  # part of the neighbours inside the blocks that differ, in an image whose blocks are flat
-LARGER_THAN_A_BLOCK = 1.5  # blocks: up to here an object is one of them
 MOST_LOOKED_AT = 1000  # objects, spread evenly: the usual one does not need them all
 AROUND = 0.5  # the surroundings of an object, as a part of its width
 
@@ -99,15 +93,3 @@ def stands_out(image: np.ndarray, labels: np.ndarray, noise: float) -> bool:
     pixels varies by. ``noise``: ``noise_of`` the image."""
     above, areas = contrasts(image, labels)
     return not areas.size or float(np.median(above * np.sqrt(areas))) >= noise
-
-
-def only_blocks(image: np.ndarray, areas: np.ndarray) -> bool:
-    """Whether objects of these sizes (px) are blocks of a JPEG that hold a single value each."""
-    if not areas.size or float(np.median(areas)) > LARGER_THAN_A_BLOCK * BLOCK ** 2 or min(image.shape) < LEAST_SIDE:
-        return False
-    for plane in (image, image.T):
-        edge, lines = _by_place(plane[1:] != plane[:-1])
-        within = float(np.delete(lines, edge).mean())
-        if not lines[edge] > BLOCKS_SHOW * within or within > FLAT:
-            return False
-    return True

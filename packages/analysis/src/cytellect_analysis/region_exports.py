@@ -283,9 +283,7 @@ def _sized_field(fid, scale):
         wanted = (f"for {look['looked_for_diameter_px']:.1f} px" if look["looked_for_diameter_px"] is not None
                   else COPY_REASONS.get(look.get("reason"), "at another size"))
         apart = f", {look['outsized']} of them too wide for nuclei" if look.get("outsized") else ""
-        noise = ("which do not stand out clearly from the noise of the image and do not count" if look["reason"] == "enlarged"
-                 else "which are no larger than the flat blocks of the JPEG and do not count")
-        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}, {noise}"
+        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}, which do not stand out clearly from the noise of the image and do not count"
                  if look.get("noise") else
                  f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}{apart}, typical diameter {look['typical_diameter_px']:.1f} px"
                  + (f", explaining {look['explained_share']:.2f}" if look["explained_share"] is not None else "")

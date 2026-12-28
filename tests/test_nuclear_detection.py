@@ -3,7 +3,6 @@
 The search is tested on registered public images, with two stand-ins for the detector: the outlines drawn for an image
 (BBBC039), from which what a wrong detection copy gives (a clump, pieces, nothing) is made; and what Fiji/StarDist found in
 fifteen small images on the copies that the search asks for (fixtures/public/nuclear-size). Detections of today need Fiji."""
-import io
 import json
 import math
 import os
@@ -30,7 +29,7 @@ from cytellect_analysis.nuclear_detection import (
     explained_share,
     windows_with_structure,
 )
-from cytellect_analysis.nuclear_noise import noise_of, only_blocks, stands_out
+from cytellect_analysis.nuclear_noise import noise_of, stands_out
 from cytellect_analysis.nuclear_scale import (
     TARGET_DIAMETER_PX,
     automatic_detection_max_side,
@@ -41,7 +40,6 @@ from cytellect_analysis.region_exports import _sized_field, _sized_methods, regi
 from cytellect_api.db import workspaces
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
-from PIL import Image
 from skimage.segmentation import expand_labels
 from skimage.transform import resize
 from test_public_bbbc039 import benchmark
@@ -336,27 +334,6 @@ def test_where_an_enlarged_copy_is_in_doubt_the_result_is_that_of_1_2_0(name, mo
         assert len(crop.asked) == len(set(crop.asked))  # nothing is detected twice
     else:
         assert name in ("wide-nuclei", "noisy-plane-12", "noisy-plane-10", "organoid")
-
-
-def test_the_blocks_of_a_flat_jpeg_are_no_nuclei():
-    """A public 8-bit field without a nucleus, no more than 2 of 255 above the ground: the detector outlines single blocks."""
-    crop = Recorded("jpeg-blocks")
-    labels, _, record = detect_sized_nuclei(crop.image, crop)
-    assert [look["nuclei"] for look in record["looks"] if look.get("noise")] == [count(crop.of_one_estimate())]
-    assert not labels.any() and record["kept_because"] == "nothing_explained" and all(look["reason"] != "enlarged" for look in record["looks"])
-    assert "which are no larger than the flat blocks of the JPEG and do not count" in field_line(record)
-
-
-@pytest.mark.parametrize("name", ["touching-wide-nuclei", "wide-nuclei", "noisy-plane-12", "noisy-plane-10", "very-wide-nucleus"])
-def test_dim_nuclei_of_a_packed_jpeg_are_not_its_blocks(name):
-    """The drawn nuclei of public crops, 2 to 8 steps bright, in a JPEG of quality 50."""
-    crop = Recorded(name)
-    drawn = crop.drawn if crop.drawn is not None else detect_sized_nuclei(crop.image, crop)[0].astype(np.int64)
-    dark = float(np.percentile(crop.image, 5))
-    for steps in (2, 4, 8):
-        file = io.BytesIO()
-        Image.fromarray(np.clip((crop.image - dark) / (float(crop.image[drawn > 0].mean()) - dark) * steps, 0, 255).round().astype(np.uint8)).save(file, "JPEG", quality=50)
-        assert not only_blocks(np.asarray(Image.open(file)), np.bincount(drawn.ravel())[1:])
 
 
 @pytest.mark.parametrize("name", ["touching-wide-nuclei", "wide-nuclei", "noisy-plane-12"])
@@ -976,11 +953,21 @@ def test_real_detections_of_a_field_without_nuclei_and_of_one_under_a_bright_bac
 
 
 @pytest.mark.fiji
-@pytest.mark.parametrize("name,seen", [("jpeg-blocks", 15), ("counted-photons", 2470)])
-def test_the_detector_outlines_the_noise_of_an_empty_field_and_none_of_it_is_kept(fiji, name, seen):
-    labels, _, record = fiji(Recorded(name).image, name)
-    assert max(look["nuclei"] for look in record["looks"]) == pytest.approx(seen, rel=0.05)
+def test_the_detector_outlines_the_noise_of_an_empty_field_and_none_of_it_is_kept(fiji):
+    labels, _, record = fiji(Recorded("counted-photons").image, "counted-photons")
+    assert max(look["nuclei"] for look in record["looks"]) == pytest.approx(2470, rel=0.05)
     assert not labels.any() and record["kept_because"] == "nothing_explained"
+
+
+@pytest.mark.fiji
+def test_a_flat_jpeg_ends_as_under_1_2_0(fiji):
+    """A public 8-bit field without a nucleus, no more than 2 of 255 above the ground: the detector outlines single blocks. A rule that took
+    objects of this size away also took nuclei that can be seen in packed JPEGs, so they stay, and an enlarged copy adds none."""
+    image = Recorded("jpeg-blocks").image
+    before, _, _ = fiji(image, "jpeg-blocks", protocol=PROTOCOL_1_2)
+    labels, _, record = fiji(image, "jpeg-blocks-1.3.0")
+    print(count(before), record["looks"])
+    assert np.array_equal(labels, before) and count(labels) == pytest.approx(15, abs=2)
 
 
 @pytest.mark.fiji

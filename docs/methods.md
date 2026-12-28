@@ -528,16 +528,12 @@ Where the tissue lies beside a background with a texture of its own, more of tha
 ([validation](public-nuclear-size-validation.md#明るい帯のとなりの小さな核)).
 
 **A field without nuclei** (2026-12-28, `nuclear_noise.py`). The detector stretches every image to its own darkest and brightest pixels, so
-it outlines the noise of an empty field. To lose nuclei that can be seen is worse than to count some noise, so objects are taken away in two
-cases only:
-
-- *An enlarged copy.* Its nuclei count only when the usual one (the median) stands out from the noise of the image: its contrast `c`
-  against its surroundings and its area `A` in pixels give `c × √A` of at least 10 times the noise of a pixel, which is the root of the
-  squares of the noise (Immerkaer 1996, times √(π/2)) and of one step of the numbers; where neighbours differ more than 1.5 times as
-  much across lines 8 px apart as elsewhere, in both directions, also of at least 3 × 8 times the usual difference across these lines.
-  Otherwise the result is that of 1.2.0.
-- *A flat JPEG.* Where fewer than 1 in 400 neighbours differ inside the blocks of 8 × 8 px, nothing is smaller than a block, and a
-  detection whose usual object has at most 1.5 blocks (96 px) shows these blocks: the field has no nuclei.
+it outlines the noise of an empty field. To lose nuclei that can be seen is worse than to count some noise, so objects are taken away in one
+case only: on an enlarged copy, in which one pixel is as wide as a nucleus. Its nuclei count only when the usual one (the median) stands out
+from the noise of the image: its contrast `c` against its surroundings and its area `A` in pixels give `c × √A` of at least 10 times the
+noise of a pixel, which is the root of the squares of the noise (Immerkaer 1996, times √(π/2)) and of one step of the numbers; where
+neighbours differ more than 1.5 times as much across lines 8 px apart as elsewhere (a JPEG), in both directions, also of at least 3 × 8
+times the usual difference across these lines. Otherwise the result is that of 1.2.0.
 
 A size that the researcher gave is not put in doubt. The record names the objects that do not count (`noise`), Methods say why, and the field
 has 0 nuclei: it stays an image of its experiment. In every other empty field noise can be counted, as under 1.2.0:
