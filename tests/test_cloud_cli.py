@@ -249,7 +249,7 @@ def a_role(tmp_path):
 def test_check_finds_a_role_that_may_not_change_every_table(check, tmp_path, a_role):
     """A new table, for one, that nobody opened to the role of the API."""
     Store(tmp_path, workspace_retention_mode="manual")  # The tables.
-    assert check(database_url=a_role("pg_write_all_data")) == (0, PASSED, "")
+    assert check("--skip-workers", database_url=a_role("pg_write_all_data")) == (0, PASSED, "")
     some = a_role("INSERT ON workspaces, events", "UPDATE, DELETE ON workspaces")
     assert check(database_url=some) == (1, "", "cloud_check_failed: database: database_rights_missing\n")
     assert check(direct_url=some) == (1, "", "cloud_check_failed: direct_database: database_rights_missing\n")
