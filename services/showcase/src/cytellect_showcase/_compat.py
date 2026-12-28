@@ -63,7 +63,7 @@ def numeric_font_weights():
 def request_bodies():
     """``cytellect_api.request_body`` ends the check of a body at its first error, for which pydantic-core has the
     argument ``_use_prebuilt`` (uv.lock). The one of Pyodide does not know it. Without it a wrong body can be checked to
-    its end, which costs only the visitor's own browser; what is accepted, and the answer to the rest, are the same.
+    its end, which costs only the browser that records the demo; what is accepted, and the answer to the rest, are the same.
     Returns an undo callable, or None when no change was needed.
     """
     from cytellect_api import request_body

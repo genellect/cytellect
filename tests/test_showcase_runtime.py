@@ -176,7 +176,11 @@ def test_full_workflow_runs_inline_from_seed(seed, tmp_path, fake_replay, isolat
         # build's rederive replays each job under the selection it was saved with, then restores the last.
         changed = await client.ok("POST", f"/v1/workspaces/{wid}/selection", selection)
         from cytellect_showcase.rederive import rederive_in_place
+        # The published seed was made before results had a summary beside them.
+        summaries = sorted(runtime._require().settings.data_dir.glob("runs/*/output/result-summary.json"))
+        summaries[0].unlink()
         redone = rederive_in_place()
+        assert summaries[0].is_file()
         assert redone["statistics"] >= 2 and redone["figure_render"] >= 1
         assert await client.ok("GET", f"/v1/workspaces/{wid}/selection") == changed
         jobs = await client.ok("GET", f"/v1/workspaces/{wid}/jobs")
