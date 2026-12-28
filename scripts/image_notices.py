@@ -32,6 +32,8 @@ ELSEWHERE = {
     # Its archive at PyPI, psycopg-c, has only the C code that is generated from this.
     "psycopg-binary": "https://github.com/psycopg/psycopg/tree/{version}",
 }
+# The text of the license that a package names and does not bring, where the image has it.
+WITHOUT_TEXT = {"types-certifi": ("Apache-2.0", "/usr/share/common-licenses/Apache-2.0")}
 
 # The libraries inside a package. These packages have the licenses of theirs among their own files, but for those in LICENSES.
 DECLARING = {"imagecodecs", "numpy", "pillow", "scipy"}
@@ -127,9 +129,10 @@ def python_packages(distributions: Iterable[importlib.metadata.Distribution], so
         own = normalized == "cytellect"
         found = [Path(str(package.locate_file(file))) for file in package.files or [] if cs.is_license_file(str(file))]
         found = [path for path in found if path.is_file()]
-        if not found:
-            raise NoticeError(f"image_license_text_missing: {name}")
         licenses = cs.package_licenses(package.metadata, (path.read_bytes() for path in found))
+        named, text = WITHOUT_TEXT.get(normalized, ("", ""))
+        if not found and not (named and any(named in license for license in licenses) and Path(text).is_file()):
+            raise NoticeError(f"image_license_text_missing: {name}")
         archive = sources.get((normalized, version))
         if own:
             source = OWN.format(commit=commit)
@@ -142,7 +145,7 @@ def python_packages(distributions: Iterable[importlib.metadata.Distribution], so
         else:
             source = f"https://pypi.org/project/{name}/{version}/"
         origins = taken_over(package)
-        lines += [f"- {name} {version}", f"  License: {'; '.join(dict.fromkeys(licenses)) or 'see its license files'}",
+        lines += [f"- {name} {version}", f"  License: {'; '.join(dict.fromkeys(licenses)) or 'see its license files'}{'' if found else f'; its text: {text}'}",
                   f"  Source: {source}", *(files_of_others(package, register) if own else libraries(package, texts)),
                   *([f"  Some of them from: {', '.join(origins)}"] if origins else [])]
     return lines
