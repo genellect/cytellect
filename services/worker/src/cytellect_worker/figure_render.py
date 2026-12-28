@@ -69,7 +69,8 @@ def run_figure_render(store, job, output):
     result["figure"] = manifest
     result["source_job_id"] = source["id"]
     write_result(output, result)
-    share_unchanged(store.files, source["result_dir"], output)
+    if store.files.on_disk:  # A container of the Web service has not the files of the earlier result, and keeps nothing.
+        share_unchanged(store.files, source["result_dir"], output)
     if manifest.get("status", "ready") == "ready":
         names = manifest["source_files"]
         if any(Path(name).name != name or not (output / name).is_file() for name in names):
