@@ -61,7 +61,7 @@ def run_bundle(root: Path, work: Mapping[str, Any], session: Any = None, cancel:
     `url` where it is and with `codec`, `bytes` and `sha256`, and `run_seconds`. `cancel`: once it is set, the job is stopped."""
     settings = Settings(root, fiji_executable=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""), job_timeout_seconds=work["run_seconds"],
                         worker_memory_mb=memory_mb)
-    store = Store(root)
+    store = Store(root, database_url=settings.database_url)  # None in a container: a file of its own.
     _keep_only(root, work)
     job = _begin(store, work)
     ended, peak = threading.Event(), [0]
