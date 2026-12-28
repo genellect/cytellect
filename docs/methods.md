@@ -527,6 +527,18 @@ detection (`outsized`) and the Methods text say how many.
 Where the tissue lies beside a background with a texture of its own, more of that texture can be taken for nuclei than before
 ([validation](public-nuclear-size-validation.md#明るい帯のとなりの小さな核)).
 
+**A field without nuclei** (2026-12-28, `nuclear_noise.py`). The detector stretches every image to its own darkest and brightest pixels, so
+it outlines the noise of an empty field. To lose nuclei that can be seen is worse than to count some noise, so objects are taken away in one
+case only: on an enlarged copy, in which one pixel is as wide as a nucleus. Its nuclei count only when the usual one (the median) stands out
+from the noise of the image: its contrast `c` against its surroundings and its area `A` in pixels give `c × √A` of at least 10 times the
+noise of a pixel, which is the root of the squares of the noise (Immerkaer 1996, times √(π/2)) and of one step of the numbers; where
+neighbours differ more than 1.5 times as much across lines 8 px apart as elsewhere (a JPEG), in both directions, also of at least 3 × 8
+times the usual difference across these lines. Otherwise the result is that of 1.2.0.
+
+A size that the researcher gave is not put in doubt. The record names the objects that do not count (`noise`), Methods say why, and the field
+has 0 nuclei: it stays an image of its experiment. In every other empty field noise can be counted, as under 1.2.0:
+[validation](public-nuclear-size-validation.md#核のない視野の雑音).
+
 **Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
 taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
 with less than half of the first one's contrast is left out). Each is searched like a field of its own. The window whose

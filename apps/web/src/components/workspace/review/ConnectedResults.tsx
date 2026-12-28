@@ -3,6 +3,7 @@
 import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {ApiError,download,errorCodeMessage,errorMessage,fetchBlob,post,request} from "@/lib/api";
+import {noRegionsLabel} from "@/lib/region-types";
 import {formatValue,type Job} from "@/lib/types";
 import {plainFigureLegend} from "@/lib/figure-legend";
 import {usePrivateImage} from "@/lib/usePrivateImage";
@@ -916,14 +917,14 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {pointSource?.job===saved.figureJob&&(pointRows.length>0||!!saved.result.observations)&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><Observations job={saved.job} source={pointSource.source} rows={pointRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/></section>}
         {!svgFiles.length&&<p>この設定では図を表示できません。測定表と出力条件を確認してください。</p>}
         {mode==="statistics"&&tableRows&&(saved.result.estimates
-          ?<Folded summary="検定の詳細">{()=><SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
-          :<SavedTable rows={tableRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
+          ?<Folded summary="検定の詳細">{()=><SavedTable rows={tableRows} region={savedRegion(saved.result)} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
+          :<SavedTable rows={tableRows} region={savedRegion(saved.result)} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
         {mode==="statistics"&&saved.result.omnibus&&<p>全体検定 {String(saved.result.omnibus.method)} · p = {formatValue(saved.result.omnibus.p_value)}</p>}
         {/* With a result summary (it states n and its breakdown) the full count table is one click away;
             without one (associations, several groups, descriptions) it stays open, so n is always in view (S-03, S-07). */}
         {mode==="statistics"&&Array.isArray(saved.result.counts)&&(saved.result.estimates
-          ?<Folded summary="数の内訳（観測・視野・実験回）">{()=><SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
-          :<SavedTable rows={saved.result.counts as Record<string,unknown>[]} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
+          ?<Folded summary="数の内訳（観測・視野・実験回）">{()=><SavedTable rows={saved.result.counts as Record<string,unknown>[]} region={savedRegion(saved.result)} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>
+          :<SavedTable rows={saved.result.counts as Record<string,unknown>[]} region={savedRegion(saved.result)} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>)}
         {!!saved.result.warnings?.length&&<details><summary>解析上の注意</summary><ul>{saved.result.warnings.map(value=><li key={value}>{comparisonWarnings[value]||commonWarnings[value]||descriptiveWarning(value)}</li>)}</ul></details>}
         {(!!saved.result.plot_data?.length||saved.operation!=="association"&&!!saved.result.observations)&&<Folded summary="図の元データ">{()=><Observations job={saved.job} rows={saved.result.plot_data??[]} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>onSource(field,region,saved.revision,saved.target,savedChannel,savedStructure)}/>}</Folded>}
         <details><summary>元の視野{saved.historical?"（保存時の解析版）":""}</summary>{(saved.sources||[]).map(source=><button key={source.field} onClick={()=>onSource(source.field,undefined,saved.revision,saved.target,savedChannel,savedStructure)}>{items.find(item=>item.fieldId===source.field)?.label||source.label}</button>)}</details>
@@ -975,7 +976,7 @@ const recordKey=(key:string)=>key==="observation_id"||key==="region_set_id"||key
 const VALUE_KEYS=new Set(["value","mean","median","q1","q3","minimum","maximum"]),DIFFERENCE_KEYS=new Set(["estimate","ci_low","ci_high","standard_error"]);
 /** `fraction`: the rows hold a fraction metric, shown as percents and its differences in percentage points, as on the rest
  * of the screen (#317 B8); the saved rows and CSV keep the fraction. */
-function SavedTable({rows,fieldLabels,onSource,fraction=false}:{rows:Record<string,unknown>[];fieldLabels:Record<string,string>;onSource:(fieldId:string,regionId?:number)=>void;fraction?:boolean}) {
+function SavedTable({rows,fieldLabels,onSource,region,fraction=false}:{rows:Record<string,unknown>[];region?:string;fieldLabels:Record<string,string>;onSource:(fieldId:string,regionId?:number)=>void;fraction?:boolean}) {
   const all=[...new Set(rows.flatMap(row=>Object.keys(row)))];
   // Observation rows show where each value is and the value; their bookkeeping is folded with the identifiers.
   const observations=all.includes("observation_id"),folded=(key:string)=>recordKey(key)||observations&&!observationKeys.includes(key);
@@ -984,7 +985,7 @@ function SavedTable({rows,fieldLabels,onSource,fraction=false}:{rows:Record<stri
   const names:Record<string,string>={pair:"実験回",experimental_unit:"実験回・群",sample:"試料",acquisition_date:"撮影日",exclusion_reason:"除外理由",gate_selected:"選別で採用",selection_status:"採用",channel_id:"染色",observation_id:"観測",region_set_id:"領域の種類",mask_revision_id:"輪郭の版",analysis_revision_id:"解析版",field_id:"視野",region_id:"領域番号",nucleus_id:"親核番号",value:"測定値",condition:"群",input_rows:"入力観測数",excluded:"除外観測数",manual_edits:"手作業の修正",gate_unselected:"選別の対象外数",missing_metric_selected:"採用対象の測定値欠測数",selected_rows:"採用観測数",mean:"平均値",median:"中央値",q1:"第1四分位",q3:"第3四分位",minimum:"最小値",maximum:"最大値",p_value:"p 値",p_adjusted:"補正 p 値",p_holm:"Holm補正 p 値",estimate:"推定値",coefficient:"相関係数",ci_low:"95% CI 下限",ci_high:"95% CI 上限",n:"対象数",missing_reason:"欠測理由",reason:"理由",group_a:"群 A",group_b:"群 B",observations:"採用観測数",input_fields:"入力視野数",selected_fields:"採用視野数",excluded_failed_fields:"除外した失敗視野数",samples:"試料数",input_units:"入力実験回数",experimental_units:"採用実験回数",explicitly_excluded_units:"除外実験回数",complete_pairs:"完全ペア数",effect:"効果量",effect_name:"効果量の種類",method:"方法",scope:"対象",status:"状態",
     // Channel-neutral positivity (channel gate): the judged channel is named in the result, not here.
     channel_mean:"判定チャンネルの平均輝度",channel_positive:"陽性と判定",channel_excluded:"判定から除外",channel_saturated:"判定チャンネルの飽和",channel_gate_status:"判定の状態",channel_gate_reason:"判定の理由",channel_gate_threshold:"判定のしきい値",channel_control_field:"対照視野",channel_missing_reason:"判定値の欠測理由",gfp_positive:"GFP陽性と判定",positive_count:"陽性数",negative_count:"陰性数",unclassified_count:"未判定数",evaluable_count:"判定できた数",positive_fraction:"陽性の割合"};
-  const statuses:Record<string,string>={selected:"採用",no_regions:"領域なし",no_selected_values:"採用できる測定値なし",excluded:"除外",missing:"欠測",
+  const statuses:Record<string,string>={selected:"採用",no_regions:noRegionsLabel(region),no_selected_values:"採用できる測定値なし",excluded:"除外",missing:"欠測",
     // Channel-neutral positivity: each nucleus's judgement and its reason (values and keys are unchanged).
     positive:"陽性",negative:"陰性",unclassified:"未判定",control:"対照",failed:"解析に失敗",measured:"測定済み",
     channel_negative_control:"陰性対照",gfp_negative_control:"陰性対照（GFP）",negative_control:"陰性対照",
