@@ -31,6 +31,8 @@ if modal.is_local() and (missing := [name for name in NEEDED if not os.environ.g
 IMAGE = os.environ.get("CYTELLECT_WORKER_IMAGE", "")
 if modal.is_local() and "@sha256:" not in IMAGE:
     raise SystemExit("modal_analysis_image_needs_a_digest")
+if modal.is_local() and os.environ["CYTELLECT_DISPATCH_MODE"] not in ("push", "pull", "off"):  # as the API has it (cytellect_api/config.py)
+    raise SystemExit("modal_analysis_dispatch_mode_unknown")
 
 image = modal.Image.from_registry(
     IMAGE, setup_dockerfile_commands=["USER root"], secret=modal.Secret.from_dict(

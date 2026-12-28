@@ -310,7 +310,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - 形：`v1.<中身の base64url>.<署名の base64url>`。署名は `HMAC-SHA256(CYTELLECT_TICKET_KEY, "cytellect-ticket.v1." + 中身)`。
 - 渡す時の票：`{"use", "env", "job", "attempt", "stage", "exp"}`。`exp` は受付の期限。台に渡すのは、この票と、呼び出し先の住所だけ。提供元に入力が残ることがあるため、画像、ファイル名、条件、結果は渡さない。
 - `start` が返す `session`：同じ形で、`exp` は開始 + `run_seconds` + 120 秒（最長 15 分）。`heartbeat`、`outputs`、`finish` に使う。
-- `pull` の時は、仕事を決めずに台を起こし、`claim` の票（`{"use", "env", "pool", "exp"}`、15 分）を渡す。台は `claim` で 1 件を受け取り、終わったら、次の `claim` を呼ぶ。仕事がないか、始めてから 600 秒を過ぎるか、票の期限まで 60 秒を切ったら終わる。
+- `pull` の時は、仕事を決めずに台を起こし、`claim` の票（`{"use", "env", "pool", "exp"}`、15 分）を渡す。台は `claim` で 1 件を受け取り、終わったら、次の `claim` を呼ぶ。仕事がないか、始めてから 600 秒を過ぎるか、票の期限まで 60 秒を切ったら終わる。ただし、`finish` で `next` を真にした後は、その答えを待つ間に時間が過ぎても、台が止められていない限り、`claim` をもう 1 回呼ぶ（API は、その分の台を起こしていない）。
 
 ### 6.4 台が呼ぶ窓口
 

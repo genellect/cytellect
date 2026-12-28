@@ -36,6 +36,7 @@ ANSWER_SECONDS = 60.0
 PULL_SECONDS = 600.0  # after which a container that fetches its jobs takes no other one
 CLAIM_SPARE = 60.0  # before its ticket ends: whoever says that it goes on has to be able to
 WARM_SECONDS = 60.0
+EMPTY_SECONDS = 2.0  # for a process of a runner that died to end as well, which may still be writing
 AGENT = "Cytellect-worker/1"  # Cloudflare refuses the name that Python gives itself.
 Said = Literal["ok", "refused", "failed"]
 
@@ -121,10 +122,15 @@ class Runner:
     def empty(self) -> None:
         """Nothing of before stays in the folder: a runner that died in this container leaves the files of its last job. A folder that is
         a disk of its own is emptied, and stays."""
-        shutil.rmtree(self.folder, ignore_errors=True)
-        self.folder.mkdir(parents=True, exist_ok=True)
-        if any(self.folder.iterdir()):
-            raise OSError("folder_not_emptied")
+        end = time.monotonic() + EMPTY_SECONDS
+        while True:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self.folder.mkdir(parents=True, exist_ok=True)
+            if not any(self.folder.iterdir()):
+                break
+            if time.monotonic() >= end:
+                raise OSError("folder_not_emptied")
+            time.sleep(0.05)
         self._emptied = True
 
     def warm(self) -> None:
@@ -197,12 +203,16 @@ class Runner:
         return self._do(service, work, begun, boot_seconds, lambda: False)
 
     def _fetch(self, ticket: str, base: str, boot_seconds: float) -> Said:
-        end, following = time.monotonic() + PULL_SECONDS, False
+        end, following, promised = time.monotonic() + PULL_SECONDS, False, False
 
         def goes_on() -> bool:
-            return time.monotonic() < end and not self.stopping.is_set()
+            """What `finish` says. The service then starts one container fewer, so the next job is asked for, however long the answer takes."""
+            nonlocal promised
+            promised = time.monotonic() < end and not self.stopping.is_set()
+            return promised
 
-        while goes_on():
+        while (promised or time.monotonic() < end) and not self.stopping.is_set():
+            promised = False
             begun, service = time.monotonic(), Service(base, ticket, self.waits)
             try:
                 work = service.ask("claim", {"worker": {**self.worker, "nonce": uid()}, "next": following})

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -234,6 +235,7 @@ def test_a_folder_that_cannot_be_removed_is_emptied(web, container, monkeypatch)
     monkeypatch.setattr(os, "rmdir", rmdir)
     web.analysis()
     assert container.do(web.tickets.asked.pop(), web.base) == "ok" and not (folder / "left").exists()
+    monkeypatch.setattr(module, "EMPTY_SECONDS", 0.1)
     monkeypatch.setattr(module.shutil, "rmtree", lambda *_arguments, **_options: None)
     with pytest.raises(OSError, match="folder_not_emptied"):
         container._begin("another")
@@ -373,6 +375,52 @@ def test_a_new_runner_finds_nothing_of_the_one_before(tmp_path):
     done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner"], input="", capture_output=True, text=True, timeout=120,
                           env=alone(tmp_path))
     assert done.returncode == 0 and not left.exists(), done.stderr
+
+
+def test_a_process_that_is_left_over_may_write_for_a_moment(tmp_path, monkeypatch):
+    """As one of a runner that was killed, until it ends as well."""
+    folder, real, emptied = tmp_path / "job", module.shutil.rmtree, []
+
+    def rmtree(path, **options):
+        real(path, **options)
+        emptied.append(path)
+        if len(emptied) < 4:
+            (folder / "runs").mkdir(parents=True)
+
+    monkeypatch.setattr(module.shutil, "rmtree", rmtree)
+    Runner(folder, warm=False).empty()
+    assert len(emptied) == 4 and not any(folder.iterdir())
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_container_that_said_that_it_goes_on_asks_for_the_next_job(web, container, monkeypatch, stopped):
+    """The service started one container fewer for it, though the time passed while it answered. Not where the container ends."""
+    object.__setattr__(web.settings, "dispatch_mode", "pull")
+    woken, said, passed, real = [], [], [0.0], module.Service.ask
+    web.app.state.spawner = SimpleNamespace(wake=lambda pool, ticket: woken.append(ticket))
+
+    def ask(service, route, body):
+        answer = real(service, route, body)
+        if route == "finish":
+            said.append(body["next"])
+            passed[0] += module.PULL_SECONDS
+            if stopped:
+                container.stop()
+        return answer
+
+    monkeypatch.setattr(module.Service, "ask", ask)
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + passed[0], sleep=time.sleep))
+    try:
+        queued = [web.analysis()["job_id"] for _ in range(3)]
+        assert container.pull(woken[0], web.base) == "ok"
+        # One more, and not one after it: that one was not promised.
+        assert said == ([True] if stopped else [True, False])
+        assert [web.job(job)["state"] for job in queued] == ["succeeded", "queued" if stopped else "succeeded", "queued"]
+    finally:
+        for job in queued:
+            web.client.post(f"/v1/jobs/{job}/cancel")
+        web.app.state.spawner = web.tickets
+        object.__setattr__(web.settings, "dispatch_mode", "push")
 
 
 def test_the_test_of_the_image_says_what_is_missing(tmp_path):
