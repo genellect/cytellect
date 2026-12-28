@@ -37,8 +37,8 @@ class Spawner(Protocol):
     def spawn(self, pool: str, ticket: str) -> str:
         """One container for the job of this ticket. The provider's number of the call."""
 
-    def wake(self, pool: str, count: int, ticket: str) -> None:
-        """Containers that fetch their jobs themselves, all with this ticket."""
+    def wake(self, pool: str, ticket: str) -> None:
+        """One container that fetches its jobs itself. Several may get the same ticket."""
 
 
 def asked[T](call: Callable[[], T]) -> T | None:
@@ -63,10 +63,12 @@ def asked[T](call: Callable[[], T]) -> T | None:
     return None
 
 
-def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspace_ids: Collection[str] | None = (), probe: bool = False) -> int:
+def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspace_ids: Collection[str] | None = (), probe: bool = False,
+             staying: str | None = None) -> int:
     """Lets the runs of these workspaces go on (None: all), then hands over as many waiting jobs as containers are free. How many.
     `probe` tries one of the jobs, in each pool, that wait because containers or the storage could not be reached. Where nothing
-    starts containers, or it is switched off, everything waits as it is."""
+    starts containers, or it is switched off, everything waits as it is. `staying`: a container of this pool is about to fetch one
+    of these jobs itself."""
     if spawner is None or settings.dispatch_mode == "off":
         return 0
     if workspace_ids is None or workspace_ids:
@@ -78,10 +80,13 @@ def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspac
         with store.transaction() as conn:
             now = store.now(conn)
             wanted = job_queue.wanted(conn, now, containers=containers, probe=probe, budget=settings.budget_usd)
-        for pool, count in wanted.items():
-            ticket = tickets.make(settings.ticket_key, {"use": "claim", "env": settings.environment, "pool": pool, "probe": probe,
-                                                        "exp": int(now + CLAIM_SECONDS)})
-            asked(partial(spawner.wake, pool, count, ticket))
+        if staying is not None and wanted.get(staying):
+            wanted[staying] -= 1
+        made = {pool: tickets.make(settings.ticket_key, {"use": "claim", "env": settings.environment, "pool": pool, "probe": probe,
+                                                         "exp": int(now + CLAIM_SECONDS)}) for pool in wanted}
+        # Each by itself: when one fails, only that one is asked for again.
+        with ThreadPoolExecutor(AT_ONCE) as threads:
+            list(threads.map(lambda pool: asked(partial(spawner.wake, pool, made[pool])), [pool for pool in wanted for _ in range(wanted[pool])]))
         return sum(wanted.values())
 
     with store.transaction() as conn:
