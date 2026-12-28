@@ -148,7 +148,7 @@ stand beside it (above 1050 px). The public demo shows none of these. The input 
 Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
 known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups that the names tell (「群と実験回：フォルダー名 変える」, or ファイル名, opens
-実験; marks that can mean several things and tell images of one group apart are named there: 「使わなかった印：P1、P2」) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
+実験; marks that can mean several things and tell images of one group and run apart are named there: 「使わなかった印：P1、P2」) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
 one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
 it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
 `対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
@@ -327,8 +327,9 @@ the sample (`control_1`, `NCL_1`) and names no channel; GFP is so only where not
 plan knows for a colour and could not use (`A488`, `A647` in names that do not match) is said, and is a group only where the names tell no other.
 
 Two forms come out of it, always from the names of all images of the workspace: one more image is told by what it has in common with the
-others. Images go where those of the same name stand, whatever the researcher calls the group now; what was placed or taken out by hand stays
-so. An image of a day with one group waits, as that may be another run. The screens place the images added to a design of two groups by `suggestAssignments`
+others. Images go where those of the same group and run stand, whatever the researcher calls them now, and where some were moved to those of the same
+mark; what was placed or taken out by hand stays so. Two groups of the names come into one group and run only where the researcher has put such
+together: a design of the version before can have the runs as its groups, and then new images wait. An image of a day with one group waits, as that may be another run. The screens place the images added to a design of two groups by `suggestAssignments`
 (`assignment-suggestions.ts`), and the design is saved without a question; until 2026-12-27 they took the folder above the file for the group and
 the one above it for the run, whatever these were called. `layoutOf` (`experiment-layout.ts`) gives the experiment design 2.0.0, with
 several groups, a further difference, animals, and null where the names are silent. No screen uses it yet.
@@ -364,6 +365,10 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
 - A mark that is not explained and parts every group in the same two to four values is a further difference (`P7`, `P14`, `P28`; `H1` to `H3`;
   1000 and 3000 cells), and so are times from `T0`. Letters that usually count are none (`s1`, `c1`, `P1`, `M1`).
 - `R1`, `R2`, `R3` are runs. `P1`, `M1` and, beside a control that has several, `#11` are animals where each is in one group alone.
+- The unit belongs to the whole number, whatever stands between them (`1.5 uM`, `1,5_uM`, `2.5-h`, `0.1 %`, `1,000 nM`, `1e-5 M`, `10-20 uM`). A single
+  capital is a unit only behind different numbers that do not count (`0.1 M`, `1 M`, not `1M`, `2M`, `3F`).
+- A wild type is that of something: `NPM1 WT` and `MYO10WT` are the control of other forms of the same protein or line, for which at least half
+  of the other groups have its name. `EWSR1_WT1` has a gene in it.
 - The rows of a plate (`B - 02`, `C - 02`) are places and no groups.
 - Upper and lower case, a blank, a hyphen and an underscore make no other word (`ZnO PEEK`, `ZnO-PEEK`). A misspelt word
   stays a group of its own. One character of a script without capitals is a whole word (「薬1」, 「右1」, 「3日」); a letter
@@ -377,8 +382,11 @@ Whatever differs among fields that are put together and was not used is returned
 there, so that a mean does not hide it: marks that can mean several things (`#1`, `P1`, `C1`, four digits, a number
 between words, a minus sign that may be a hyphen), wells, slides and sections, sides, a second lens, runs or days that only
 some names have, and the colour of pictures that the plan leaves alone, as no field tells it. Only the number at the end of a
-name and a position go without saying. 「実験」 names these marks; a press on one picks its images, and they are moved to another group or run
-together (`MoveFields.tsx`), as are any others that are picked there. At most one reading of the marks is offered, with what it would do; it is never used
+name and a position go without saying. 「実験」 names these marks place by place, the
+ones that may be a difference before those that count, with an example (`WT_□_1`) where the same mark stands at two places. A press on one picks its
+images, and 「移す」 moves them together (`MoveFields.tsx`, `move-targets.ts`): to a run or a group that is there, or to a new one called like the
+mark (「新しい実験回：0523」). Images that only change their run keep their group. 「画像」, 「統計」 and 「グラフ」 have the same line with 「変える」. A mark
+that has a run of its own is used, and no longer named. At most one reading of the marks is offered, with what it would do; it is never used
 by itself.
 
 A field has no group when its name has nothing in common with the others, or when it shows another picture again, which
@@ -389,22 +397,25 @@ their own, then one picture of all; a photograph last. None of this changes how 
 order of the files. More groups than an experiment can hold (100, and 50 levels of the further difference) are not read at
 all.
 
-The reading can be wrong, so what a researcher sets by hand has to go before it. It was compared twice with answers that
-were written by hand from the names and descriptions of public studies, each time once, after the rules were fixed and on
-studies that nobody had looked at before. "Seen" is a difference that the screen shows: one group is split, or groups are
-together and the mark that tells them apart is among the unread.
+The reading can be wrong, so what a researcher sets by hand has to go before it. Four times it was compared with answers that were
+written by hand from the names and descriptions of public studies: twice by the author and twice by somebody else. Each time the rules were
+fixed before, the studies had been looked at by nobody, and they were read once. "Seen" is a difference that the screen shows: one group is
+split, or groups are together and the mark that tells them apart is among the unread.
 
-| Selections that were read right / left unread / wrong but seen / wrong and not said | Groups | Runs and animals | Control |
+| Selections that were read right / left unread / wrong but seen / wrong and not said | Groups | Runs and animals | Control (right / unread / wrong) |
 |---|---|---|---|
-| First evaluation, 75 of 54 studies | 36 / 9 / 28 / 2 | 64 / 5 / 5 / 1 | 63 / 11 / 1 / 0 |
-| Second evaluation, 67 of 30 other studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 / 0 |
-| Review, 116 of 63 other studies, by somebody else, with the rules of 2026-12-28 | 66 / 10 / 37 / 3 | 92 / 24 / 0 / 0 | 59 / 49 / 8 / 0 |
-| The 258 of these three with the code of today, on the fields of the plan | 149 / 40 / 69 / 0 | 225 / 32 / 1 / 0 | 185 / 66 / 7 / 0 |
-| 36 made sets of names of Japanese laboratories, written before they were read | 32 / 1 / 3 / 0 | 27 / 8 / 1 / 0 | 28 / 8 / 0 / 0 |
-| 32 other made sets, with rules corrected on the 36 | 30 / 0 / 2 / 0 | 31 / 1 / 0 / 0 | 27 / 5 / 0 / 0 |
+| First evaluation, 75 of 54 studies | 36 / 9 / 28 / 2 | 64 / 5 / 5 / 1 | 63 / 11 / 1 |
+| Second, 67 of 30 studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 |
+| Third, 116 of 63 studies, by somebody else, with rules corrected on both | 66 / 10 / 37 / 3 | 92 / 24 / 0 / 0 | 59 / 29 / 2 of 90 |
+| Fourth, 58 of 19 studies, by somebody else, with rules corrected on all three | 34 / 1 / 23 / 0 | 52 / 2 / 4 / 0 | 50 / 2 / 6 |
+| The 316 of these four with the code of today (75 + 67 + 116 + 58) | 187 / 41 / 88 / 0 | 277 / 34 / 5 / 0 | 239 / 46 / 5 of 290 |
+| 36 made sets of names of Japanese laboratories, written before they were read | 32 / 1 / 3 / 0 | 27 / 8 / 1 / 0 | 28 / 8 / 0 |
+| 32 other made sets, with rules corrected on the 36 | 30 / 0 / 2 / 0 | 31 / 1 / 0 / 0 | 27 / 5 / 0 |
 
-The corrections helped the names on which they were made and not the new ones: the rules of the first evaluation read 36
-of the 67 right, the corrected ones 34. Made names say less than those of studies: they are regular. What a new study brings are other ways of writing. The row of the code of today is no test of new
+About half of the groups of a new study are read right, and every correction helped the names on which it was made more than new ones: 48 %, 51 %,
+57 % and 59 % in the four evaluations, and 51 % in the fourth when every study counts alike. Of names that nobody had seen, the fourth was the
+first in which nothing was put together without a word. Made names say less than those of studies: they are regular. What a new study brings are other
+ways of writing. The row of the code of today is no test of new
 names: rules and the words for a control were completed on these studies as well. Examples of every kind stand in
 `experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word. Where every
 image has a number of its own that is said (`Td066_0D`, `Td071_3D`), the mark beside it is not (0D and 3D, a side, a
