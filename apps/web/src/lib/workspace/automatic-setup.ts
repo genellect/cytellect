@@ -241,7 +241,8 @@ function contentOf(design: ExperimentDesign): string {
 }
 /** The design made anew of all images, where the one that is there is what the names made of the images before: images added in steps come
  * where they come all at once (N=1/WT and N=1/KO, then N=2/WT, then N=2/KO). Null when the researcher changed anything in it, when all images
- * at once have more groups than a design holds, or when an image would lose its place. Images that are neither new nor in the design stay out of
+ * at once have more groups than a design holds, when an image would lose its place, or when all groups or all runs of several images each would become one
+ * (two images alone, as WT4 and WT5, are easily taken for two groups). Images that are neither new nor in the design stay out of
  * it. Groups and runs that keep their name keep their id. */
 function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): ExperimentDesign | null {
   const placed = fields.filter(({id}) => design.fields?.[id]), rest = fields.filter(field => field.added && !field.reference && !design.fields?.[field.id]), own = contentOf(design);
@@ -254,6 +255,9 @@ function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): Expe
   const places = Object.entries(all?.fields ?? {}).filter(([id, place]) => mine.has(id) && (design.fields![id] || !more(id, there.get(cell(place)) ?? []) && !more(id, there.get(place.run_id) ?? [], true)));
   const used = (key: "group_id" | "run_id", id: string) => places.some(([, place]) => place[key] === id);
   if (!all || placed.some(({id}) => !all.fields?.[id]) || !all.groups.every(({id}) => used("group_id", id))) return null;
+  const count = new Map<string, number>(), several: FieldPlace[] = [];
+  for (const {id} of placed) {const own = design.fields![id], more = (count.get(cell(own)) ?? 0) + 1;count.set(cell(own), more);if (more === 2) several.push(own);}
+  if ((["group_id", "run_id"] as const).some(key => new Set(placed.map(({id}) => all.fields![id][key])).size < 2 && new Set(several.map(place => place[key])).size > 1)) return null;
   const next = {...all, runs: (all.runs ?? []).filter(({id}) => used("run_id", id)), fields: Object.fromEntries(places)};
   const kept = <Item extends {id: string; label: string}>(items: readonly Item[], before: ReadonlyArray<{id: string; label: string}>) => {
     const taken = new Set(before.map(({id}) => id));

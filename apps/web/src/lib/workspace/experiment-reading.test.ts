@@ -104,11 +104,11 @@ describe("the studies evaluated first, on which the rules were corrected since",
     ["S-BIAD1824: M is the mutant, W the wild type", "{104dpf/B6_104|211dpf/B8_211}_{M2|M4|W2|W4}_lb.tif", "no groups; one run; unread mark: M2 M4 W2 W4; unread word: 104dpf 211dpf; offered as 2 groups: M W"],
     ["zenodo.15795268: concentrations without a unit are the groups, the days a further difference", "{day1|day4|day7}-{1.95|3.91|62.5|control}.tif", "control* | 1.95 | 3.91 | 62.5 × day1 | day4 | day7; one run"],
   ]));
-  it("what was read wrongly there, and is right since a number is never cut and one beside an unknown word is an amount", () => check([
+  it("what was read wrongly there, and is right since a number is never cut and one beside an unknown word is an amount", () => {for (const [study, names, expected] of [
     ["S-BIAD1666: per cent in a word, with a point and without", "{0.5percent/0.5percent|1.0percent/1percent|2.0percent/2percent|2.5percent/2.5percent|5percent/5percent|NoDiol/NoDiol}_image{1|2|3}_mask.png", "0.5percent | 1.0percent | 2.0percent | 2.5percent | 5percent | NoDiol; one run"],
     ["S-BIAD1269: doses with a unit that is not known", ["20230524_UV_unsync/WL UV - high density/{0 jcm2/CHO_unsync_UV-live-01-Scene-01-P10-A01|6 jcm2/CHO_unsync_UV-live-01-Scene-11-P1-A02|60 jcm2/CHO_unsync_UV-live-01-Scene-31-P10-A04}.czi",
       "20230620_unsync_UV_night/WL UV - high density/{0 jcm2/CHO_UV_live-01-Scene-01-P6-A01|6 jcm2/CHO_UV_live-01-Scene-11-P6-A02}.czi"], "0 jcm2 | 6 jcm2 | 60 jcm2 × UV_unsync | unsync_UV_night; 2 runs across groups: 20230524, 20230620; unread order: unsync_UV"],
-  ]));
+  ] as Row[]) expect(told(names), study).toBe(expected);});
   it("what is read wrongly there, but not without a word", () => {
     const wrong: Row[] = [
       ["S-BIAD1687: four lines; A13 and A40 are put together", "{A13_treated_EGF_green_EGFR_pink_3|A13_untreated_EGF_green_EGFR_pink_1|A40_treated_EGF_green_EGFR_pink_3|A40_untreated_EGF_green_EGFR_pink 1|ME180_treated_EGF_green_EGFR_pink_1|ME180_untreated_EGF_green_EGFR_pink_1|VII11_treated_EGF_green_EGFR_pink_2|VII11_untreated_EGF_green_EGFR_pink_2}.nd2",
