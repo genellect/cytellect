@@ -53,7 +53,8 @@ def test_a_bundle_holds_the_sources_and_not_whose_they_are(plasm):
     bundle = job_bundle(store, job)
     assert set(bundle.rows) == {"jobs", "workspaces", "revisions", "fields"} and "secret" not in json.dumps(bundle.rows)
     assert {row["id"] for row in bundle.rows["revisions"]} == {"plasm", "nuclear", "nucleoli"}
-    assert {(place.split("/")[-1], name) for place, name in bundle.files} == {
+    # On Windows this test has the place of a result as `results\\nuclear`.
+    assert {(place.replace("\\", "/").split("/")[-1], name) for place, name in bundle.files} == {
         ("f1", "ch0.tif"), ("f1", "ch1.tif"), *((source, name) for source in ("nuclear", "nucleoli")
                                                 for name in ("measurements.json", "provenance.json", "f1/labels.npy"))}
 
