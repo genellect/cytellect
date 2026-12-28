@@ -1770,7 +1770,7 @@
     "license": "PSF-2.0"
   },
   "apps/web/public/showcase/runtime/cytellect-0.1.0-py3-none-any.whl": {
-    "sha256": "3babb4bbf78249fda6bf02e4ce042e8456dac52857acee868aedfcab3a544c7b",
+    "sha256": "38046230bb33b7ba89d405add2e57c916ffeb8781e4c257412d7c3f970794575",
     "source": "Built from this repository by scripts/build_showcase_runtime.py",
     "license": "AGPL-3.0"
   },
