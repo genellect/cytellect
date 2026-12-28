@@ -14,7 +14,7 @@
  *
  * The result depends neither on the order of the fields nor on anything but their names.
  */
-import {controlGroup} from "./channel-words";
+import {controlGroup, isNuclei, wordKind} from "./channel-words";
 import {columnsOf, counting, crossed, distinct, follows, holders, isNumber, isWord, joint, Names, numbered, repeated, STEM, varies, type Column, type Told, type Values} from "./experiment-columns";
 import {isColour, isControl, marksOf, ORIGINAL, REPEATED, SEVERAL, wordsOf, type Mark} from "./experiment-marks";
 import {restOf} from "./import-plan";
@@ -199,13 +199,16 @@ function scaled(names: Names): Difference[] {
 }
 const COLOUR = 6, says = ({columns}: Factor, test: (mark: Mark | null) => boolean) => columns.length > 0 && columns.every(({marks}) => marks.every(test));
 /** Whether every image has one of several colours there. One word that only some have (UV) was done to them. */
-const isChannel = ({factor}: Difference) => says(factor, mark => !!mark && isColour(mark.text));
+const isChannel = ({factor}: Difference) => says(factor, mark => !!mark && isColour(mark.text)) || isSeen(factor);
+/** Nuclei beside what else is seen of a cell (nuclei, actin). */
+const isSeen = (factor: Factor) => says(factor, mark => !!mark && (isColour(mark.text) || wordKind(mark.text) === "structure")) && factor.columns.some(({marks}) => marks.some(mark => mark && isNuclei(mark.text)));
 /** The groups are what was done to the cells: a difference with the control of a treatment goes before one with a wild
  * type, words before doses, and times last. */
 function rank({values, factor}: Difference): number {
   // A word that the plan knows for a colour stays one also where it leaves the pictures apart: no group beside anything else, and no
   // further difference. What the images of a group show is compared colour by colour, and the word is said (`unsaid`).
-  if (says(factor, mark => !mark || isColour(mark.text))) return COLOUR;
+  // Of two the proteins that cells express are the sample, and nuclei and actin what is seen of it.
+  if (isSeen(factor) || says(factor, mark => !mark || isColour(mark.text))) return says(factor, mark => !mark || wordKind(mark.text) === "protein") ? COLOUR : COLOUR + 1;
   const control = controlOf(values), kinds = new Set(factor.columns.flatMap(({marks}) => marks.flatMap(mark => mark ? [mark.says === "amount" ? mark.name : mark.name === "t" ? "time" : "word"] : [])));
   return control !== null ? born([values[control]]) ? 1 : 0 : kinds.size === 1 && kinds.has("time") ? 5 : kinds.has("word") ? 3 : 2;
 }

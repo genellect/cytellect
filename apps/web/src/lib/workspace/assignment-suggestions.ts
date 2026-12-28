@@ -19,12 +19,20 @@ function readingOf(fields: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>) {
   if (last?.key !== key) last = {key, reading: readExperiment(named), shared: sharedPlace(named)};
   return last;
 }
-/** What differs in the names of images that are put together, and was not used because it can mean several things (P1, P2; #1, #2), as it
- * is written: the screen names it beside the groups, so that no difference that the names tell is hidden in a mean. */
-export function unusedMarks(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>): string[] {
-  const {reading} = readingOf(among);
-  return reading.groups.length ? [...new Set(reading.unread.filter(({why}) => why !== "order").flatMap(({marks}) => marks))] : [];
+/** What differs in the names of images that stand in one group, and was not used because it can mean several things (P1, P2; #1, #2): as it is
+ * written, with the images that have it. The screen names it beside the groups, so that no difference that the names tell is hidden in a mean.
+ * Without `design` the groups are those that the names tell. */
+export function unusedMarks(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>, design?: ExperimentDesign | null): Array<{mark: string; ids: string[]}> {
+  const {reading} = readingOf(among), groupOf = (id: string) => design ? design.fields?.[id]?.group_id : reading.fields.get(id)?.group, found = new Map<string, string[]>();
+  for (const {why, of} of reading.unread) {
+    if (why === "order") continue;
+    const parts = new Map<unknown, Set<string>>(), held = among.filter(({id}) => groupOf(id) != null);
+    for (const {id} of held) parts.set(groupOf(id), (parts.get(groupOf(id)) ?? new Set()).add(of.get(id) ?? ""));
+    if ([...parts.values()].some(texts => texts.size > 1)) for (const {id} of held) if (of.has(id)) found.set(of.get(id)!, [...new Set([...found.get(of.get(id)!) ?? [], id])]);
+  }
+  return [...found].map(([mark, ids]) => ({mark, ids})).sort((a, b) => natural.compare(a.mark, b.mark));
 }
+const natural = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
 /** `among`: all images of the workspace, whose names are read together. */
 export function suggestAssignments(design: ExperimentDesign | null, fields: readonly FieldPaths[], among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">> = fields): Suggestion[] {
   if (!fields.length) return [];

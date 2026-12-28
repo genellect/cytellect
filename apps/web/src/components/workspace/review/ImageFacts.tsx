@@ -19,6 +19,7 @@ export function pixelSizeSummary(fields:readonly ReviewField[]):{text:string;kno
   return {text:`${pixelSizeText(first)}（${sized.every(field=>field.pixelSizeSource==="file")?"ファイルの記録":"入力"}）`,known:first};
 }
 
+const unusedText=(marks:readonly string[])=>`使わなかった印：${marks.slice(0,4).join("、")}${marks.length>4?" など":""}`;
 /** What the images' files say, below the images (genellect/cytellect#337): how the selected one was read, the pixel size the
  * areas are read with, which can be changed at any time, and whether the acquisition settings are the same in the records.
  * Nothing is confirmed. */
@@ -37,7 +38,7 @@ export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSiz
     {own?.read&&<ImageReading key={own.id} read={own.read} disabled={disabled} onRead={choice=>onRead(own.id,choice)}/>}
     <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setValueY(known&&known.x!==known.y?String(Number(known.y.toPrecision(4))):null);setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
     {overview&&<span>{settingsLine(overview.settings,ids=>fieldsText(ids,groupOf))}</span>}
-    {placed&&<span>群と実験回：{placed==="folder"?"フォルダー名":"ファイル名"}{unused.length>0&&`（使わなかった印：${unused.slice(0,4).join("、")}${unused.length>4?" など":""}）`} <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>変える</button></span>}
+    {(placed||unused.length>0)&&<span>{placed?<>群と実験回：{placed==="folder"?"フォルダー名":"ファイル名"}{unused.length>0&&`（${unusedText(unused)}）`}</>:unusedText(unused)} <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>変える</button></span>}
     {open&&<form className={styles.pixelSize} role="dialog" aria-label="画素の大きさ" onSubmit={event=>{event.preventDefault();change();}} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();close();}}}>
       <label>画素の大きさ{valueY===null?"":"（横）"} <input ref={input} inputMode="decimal" value={value} onChange={event=>setValue(event.target.value)}/> µm</label>
       {valueY!==null&&<label>画素の大きさ（縦） <input inputMode="decimal" value={valueY} onChange={event=>setValueY(event.target.value)}/> µm</label>}

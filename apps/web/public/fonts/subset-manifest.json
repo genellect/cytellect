@@ -1117,6 +1117,7 @@
     "apps/web/src/components/workspace/review/ImageReading.tsx",
     "apps/web/src/components/workspace/review/MeasurementTable.tsx",
     "apps/web/src/components/workspace/review/MetricSelect.tsx",
+    "apps/web/src/components/workspace/review/MoveFields.tsx",
     "apps/web/src/components/workspace/review/NeededDetails.tsx",
     "apps/web/src/components/workspace/review/NuclearPicker.tsx",
     "apps/web/src/components/workspace/review/NucleolarStressList.tsx",
@@ -1259,6 +1260,6 @@
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "377a71634377d34a3f9b11377e6f2d24912f0451ec71b4110d8c004e0bc83d95",
+  "sources_sha256": "62699bfd235c9cd2eee43cc164f4c31ff763dd235805a2127d74a2af35d6e08a",
   "output_sha256": "1923482737c816afa6b1091e2926ce6899c39a12d17d497b9981b173a2da65ef"
 }

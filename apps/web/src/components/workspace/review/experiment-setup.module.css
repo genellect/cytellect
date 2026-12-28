@@ -108,3 +108,4 @@
 
 .recorded{margin:0;font-size:13px;line-height:1.5;color:#3b4656}
 .runHead .recorded{grid-column:1/-1}.setup>.recorded{margin-bottom:10px}
+.move{margin:0 0 10px}.move .inline{white-space:nowrap}.unused{margin:0 4px 4px 0;padding:2px 8px;min-height:24px;border:1px solid #98a2b3;border-radius:12px;background:#fff;color:#20252b;font:inherit;cursor:pointer}.unused[aria-pressed=true]{border-color:#2164cf;background:#e8f0fe;color:#174ea6}.move .unassigned{max-height:50vh;overflow:auto}

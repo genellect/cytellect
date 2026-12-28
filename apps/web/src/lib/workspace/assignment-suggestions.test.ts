@@ -48,8 +48,12 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     expect(of(null, ...["WT", "KO"].flatMap(group => [1, 2].map(at => `${group}/mouse${at}/1.tif`)))).toEqual(["mouse1 WT: WT", "mouse2 WT: WT", "mouse1 KO: KO", "mouse2 KO: KO"]);
     // What can mean several things is left to the researcher.
     expect(of(pair, "P1/1.tif", "P2/1.tif")).toEqual([]);
-    const named = (...paths: string[]) => unusedMarks(paths.map(path => ({id: path, paths: [path]})));
+    const named = (...paths: string[]) => unusedMarks(paths.map(path => ({id: path, paths: [path]}))).map(({mark}) => mark);
     expect(named("WT_P1_1.tif", "WT_P2_1.tif", "KO_P1_1.tif", "KO_P2_1.tif")).toEqual(["P1", "P2"]);expect(named("WT_1.tif", "WT_2.tif", "KO_1.tif")).toEqual([]);expect(named("P1/1.tif", "P2/1.tif")).toEqual([]);
+    expect(unusedMarks(["WT_P1_1.tif", "WT_P2_1.tif", "KO_P1_1.tif"].map(path => ({id: path, paths: [path]})))).toEqual([{mark: "P1", ids: ["WT_P1_1.tif", "KO_P1_1.tif"]}, {mark: "P2", ids: ["WT_P2_1.tif"]}]);
+    // Where the names tell no group and one takes all images, what differs is named as well.
+    const all = ["P1/1.tif", "P1/2.tif", "P2/1.tif", "P2/2.tif"], one = {...pair, fields: Object.fromEntries(all.map(id => [id, {group_id: "group-1", run_id: pair.runs![0].id, sample: null, acquired_on: null}]))};
+    expect(unusedMarks(all.map(path => ({id: path, paths: [path]})), one).map(({mark, ids}) => `${mark} ${ids.length}`)).toEqual(["P1 2", "P2 2"]);
     // Images added later are read beside those that are there.
     const names = ["WT_1.tif", "KO_1.tif", "WT_2.tif"].map(path => ({id: path, label: path, paths: [path]}));
     expect(suggestAssignments(pair, names.slice(2), names)).toEqual([{fieldId: "WT_2.tif", runLabel: "R", groupLabel: "WT"}]);

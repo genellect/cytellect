@@ -397,6 +397,7 @@ describe("one reading for the colours, the places, the groups, the runs and the 
     }
     // What the cells express, beside the colours of every image.
     expect(told("{GFP|mCherry}_{1|2}_<DAPI|GFP>.tif")).toBe("GFP | mCherry; one run");expect(told("{WT|KO}_{GFP|mCherry}_{1|2}_<DAPI|GFP>.tif")).toBe("WT* | KO × GFP | mCherry; one run");
+    expect(told("{GFP|mCherry}_{01|02}_{nuclei|actin}.tif")).toBe("GFP | mCherry; one run; unread mark: 01 02; unread word: actin nuclei");
     expect(told("{NI|SARS}_Day {1|2}_<w1LED Cy5|w2LED mCherry|w4LED Dapi>.TIF")).toBe("NI | SARS × Day 1 | Day 2; one run");
   });
   it("a number belongs to the name of the condition, unless something says that it counts", () => check([
@@ -429,6 +430,7 @@ describe("one reading for the colours, the places, the groups, the runs and the 
     ["the first and the second in words", "{一回目|二回目}/{対照|薬}/{1|2}.tif", "対照* | 薬; 2 runs across groups: 一回目, 二回目"], ["第1回", "第{1|2}回_{対照|薬}_{1|2}.tif", "対照* | 薬; 2 runs across groups: 第1回, 第2回"],
     ["persons by a letter", "{患者A|患者B|患者C}_{腫瘍部|正常部}_{1|2}.tif", "正常部 | 腫瘍部; 3 animals across groups: 患者A, 患者B, 患者C"],
     ["persons of two groups by a letter", "{患者|健常}{A|B|C}_{1|2}.tif", "健常* | 患者; one run; unread mark: A B C; offered as 6 animals: A B C"],
+    ["a folder of images that were added", ["images/{DMSO|ActD}_{1|2}.tif", "追加/ActD_3.tif"], "DMSO* | ActD; one run; unread word: images 追加"],
     ["wells", "{B02_DMSO|C02_Noc}_{1|2}.tif", "DMSO* | Noc; one run"],
     ["signs in brackets", "Dox({-|+})_{1|2}.tif", "Dox(-) | Dox(+); one run"], ["signs in front", "HeLa_{+|-}Dox_{1|2}.tif", "-Dox | +Dox; one run"],
     ["a negative control beside a positive one", "{陰性対照|陽性対照|化合物A}_{1|2}.tif", "陰性対照* | 化合物A | 陽性対照; one run"],
@@ -483,6 +485,13 @@ describe("what may not change a reading", () => {
     const mice = readExperiment(fieldsOf("{WT|KO}_mouse{1|2}_{1|2}.tif")), later = readExperiment(fieldsOf("{WT|KO|HET}_mouse{1|2|3}_{1|2}.tif"));
     for (const [id, {unit}] of mice.fields) expect(later.fields.get(id)!.unit).toEqual(unit);
   });
+  it("sentences are read as well, in no more time than one waits", () => {
+    const words = ["siCtrl", "siCDK1", "dox", "24h", "10uM", "DAPI", "p-ERK", "HeLa", "liver", "KO", "rep", "x20", "MAX", "crop", "2026-01-02"];
+    const names = Array.from({length: 400}, (_, at) => {let text = "";for (let state = at * 7919 + 1; text.length < 60;) {state = state * 48271 % 2147483647;text += `${words[state % words.length]}${["_", " ", "-", "", "."][state % 5]}`;}return `${text}${at}.tif`;}), started = process.cpuUsage();
+    readExperiment(names.map(id => ({id, paths: [id]})));const {user, system} = process.cpuUsage(started);
+    // 2 seconds on a free computer, plan and groups together; before that it was 7.
+    expect((user + system) / 1000).toBeLessThan(5000);
+  }, 60_000);
   it("thousands of names are read at once", () => {
     const many = fieldsOf(`Rep{1|2|3}/{HeLa|A549}_{DMSO|10nM|100nM|1uM}/{${Array.from({length: 200}, (_, at) => String(at + 1).padStart(3, "0")).join("|")}}.tif`), started = process.cpuUsage(), reading = readExperiment(many), {user, system} = process.cpuUsage(started);
     expect(many.length).toBe(4800);

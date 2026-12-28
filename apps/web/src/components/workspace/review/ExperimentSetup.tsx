@@ -6,6 +6,7 @@ import {experimentHeading,statusChips,summaryCounts,type SummaryField} from "@/l
 import {fieldsText,runDatesText,settingsLine,type SettingsComparison} from "@/lib/workspace/acquisition";
 import type {ShowcaseDataset} from "@/lib/showcase";
 import {StrataEditor} from "./StrataEditor";
+import {MoveFields} from "./MoveFields";
 import {UnassignedFields} from "./UnassignedFields";
 import {mergeSuggestions,suggestAssignments,suggestedGroups,type Suggestion} from "@/lib/workspace/assignment-suggestions";
 import {FieldImage} from "./FieldImage";
@@ -128,6 +129,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       <span><FieldIcon/><strong>{counts.fields}</strong> 視野</span><Arrow/>
       <span><RunIcon/><strong>{counts.runs}</strong> 実験回<small>（n = {counts.runs}）</small></span>
     </p>{!readOnly&&settings&&<p className={styles.recorded}>{settingsLine(settings,ids=>fieldsText(ids,groupOf))}</p>}</>}
+    {!readOnly&&assigned.size>0&&<MoveFields design={draft} fields={fields.filter(field=>assigned.has(field.id))} locked={locked} onSave={save}/>}
     <div className={styles.grid} style={{gridTemplateColumns:`minmax(200px,270px) repeat(${draft.groups.length},minmax(0,1fr))`}} role="table" aria-label="群と実験回">
       <div role="row" className={styles.row}>
         {/* The same n as the status and the figure, hidden with them while the fields are still loading. */}

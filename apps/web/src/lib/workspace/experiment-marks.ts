@@ -137,7 +137,7 @@ function datesOf(text: string): Array<{start: number; end: number; day: number; 
 
 const SIDE = /^(?:left|right|lt|rt|links|rechts|gauche|droite?|front|back|ipsi(?:lateral)?|contra(?:lateral)?|\u5de6\u5074?|\u53f3\u5074?|\u524d|\u5f8c)$/;
 /** How a picture was made or saved, and that it was chosen; with a number the latter are names (BEST4 is a gene). */
-const MADE = /^(?:processing|airyscan|deconvolution|z-?stack|compressed|scalebars?|annotated|snap|untitled|experiment|tiff?|czi|nd2|lif|lsm|jpe?g|\u30b3\u30d4\u30fc)$/;
+const MADE = /^(?:processing|airyscan|deconvolution|z-?stack|compressed|scalebars?|annotated|snap|untitled|experiment|tiff?|czi|nd2|lif|lsm|jpe?g|\u30b3\u30d4\u30fc|additional|\u8ffd\u52a0(?:\u5206)?)$/;
 const CHOSEN = /^(?:chosen|selected|representative|examples?|good|nice|best|ok|final)$/;
 /** A part of a picture, enlarged, and a picture that shows another one again: of the same images neither is one more. */
 const ENLARGED = /^(?:zoom(?:ed|s|in)?|insets?|crop(?:ped|s)?|enlarged?|enlargements?|magnif(?:ied|ication)|closeups?|\u62e1\u5927)$/;

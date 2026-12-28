@@ -234,7 +234,7 @@ test("an image that is taken out of its group stays out, also right after its fo
   await expect.poll(placed).toBe(3);await page.waitForTimeout(1500);expect(placed()).toBe(3);
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toBeVisible();
   // Images that come later are still placed by their folders.
-  const later=testInfo.outputPath("later");mkdirSync(join(later,"Rep1/ActD"),{recursive:true});writeFileSync(join(later,"Rep1/ActD/5.tif"),"image 5");
+  const later=testInfo.outputPath("later","images");mkdirSync(join(later,"Rep1/ActD"),{recursive:true});writeFileSync(join(later,"Rep1/ActD/5.tif"),"image 5");
   await page.getByTestId("folder-input").setInputFiles(later);
   await expect(cards(page)).toHaveCount(5);await expect.poll(placed).toBe(4);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
@@ -261,6 +261,18 @@ test("the groups and runs come from the meaning of the names: a stain or a place
   await page.getByRole("button",{name:"群と実験回を変える",exact:true}).click();
   for(const name of ["対照","NCL","N=1","N=2"])await expect(page.locator(`input[value="${name}"]`).first()).toBeVisible();
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
+  // A mark that may be a difference picks its images in one press, and they are moved together, without a question.
+  const move=page.getByRole("region",{name:"画像の移動"}),design=()=>state.specification.spec!.experiment!;
+  await move.getByRole("button",{name:"P2",exact:true}).click();
+  await expect(move.getByRole("checkbox",{checked:true})).toHaveCount(4);await expect(move.getByText("4 視野の移動先")).toBeVisible();
+  await move.getByRole("combobox",{name:"選択した視野の移動先"}).selectOption({label:"N=2 · NCL"});
+  const target=()=>`${design().runs!.find(({label})=>label==="N=2")!.id} ${design().groups.find(({label})=>label==="NCL")!.id}`;
+  await expect.poll(()=>Object.values(design().fields!).filter(({run_id,group_id})=>`${run_id} ${group_id}`===target()).length).toBe(5);
+  await expect(move.getByRole("checkbox",{checked:true})).toHaveCount(0);expect(Object.keys(design().fields!)).toHaveLength(8);
+  // Taken out in one step they wait, and the names do not put them back.
+  await move.getByRole("searchbox").fill("対照");await move.getByRole("button",{name:"すべて選択"}).click();
+  await move.getByRole("combobox",{name:"選択した視野の移動先"}).selectOption({label:"割り当てを外す"});
+  await expect.poll(()=>Object.keys(design().fields!).length).toBe(4);await page.waitForTimeout(1000);expect(Object.keys(design().fields!)).toHaveLength(4);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 

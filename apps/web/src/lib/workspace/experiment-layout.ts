@@ -3,15 +3,13 @@
  * the groups in the order of the figure, a further difference, the runs or animals, and the place of every image. What the names do not
  * tell is left null there and never filled in; the comparison takes it so.
  */
+import type {components} from "@/lib/generated";
 import type {ExperimentReading, Unit} from "./experiment-reading";
 
-/** As the API keeps it (ExperimentLayout). `read_from`: where a run or an animal was read, as it is written there. */
-export interface LayoutLabel {id: string; label: string; read_from?: {place: "folder" | "name"; text: string}}
-export interface LayoutPlace {group_id: string | null; level_id: string | null; unit_id: string | null}
-export interface ExperimentLayout {
-  version: "2.0.0"; groups: LayoutLabel[]; control_group_id: string | null; second: {label: null; levels: LayoutLabel[]} | null;
-  unit: "run" | "animal"; units: LayoutLabel[]; fields: Record<string, LayoutPlace>;
-}
+/** As the API keeps it. `read_from`: where a run or an animal was read, as it is written there. */
+export type ExperimentLayout = components["schemas"]["ExperimentLayout"];
+type LayoutLabel = components["schemas"]["ExperimentLabel"];
+type LayoutPlace = components["schemas"]["ImagePlace"];
 
 /** The longest names of the form, in characters: of a group, a level, a run or an animal, and of the text where it was read. */
 const NAME = 80, SOURCE = 200;
@@ -33,7 +31,7 @@ function naming() {
   }};
 }
 
-export function layoutOf({groups, control, second, units, fields}: ExperimentReading): ExperimentLayout {
+export function layoutOf({groups, control, second, units, fields}: ExperimentReading): ExperimentLayout & {units: LayoutLabel[]; fields: Record<string, LayoutPlace>} {
   const named = naming(), levels = naming(), told = naming(), further = second.length > 1;
   // The reading has them in their order: the control first, amounts by their size.
   const groupIds = groups.map((text, at) => named.idOf(`${at}`, text)), levelIds = further ? second.map((text, at) => levels.idOf(`${at}`, text)) : [];
