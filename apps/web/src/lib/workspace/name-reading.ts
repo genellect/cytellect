@@ -869,7 +869,9 @@ function bareWords(sources: readonly Source[], shared: ReadonlySet<string>, plac
   }));
   const files = [...values.keys()], cuts = files.map(file => whole(sources[file])), main: Stretch = {level: 0, values: [...values.values()], cuts, marked: files.map((file, index) => ({text: sources[file].stem, range: cuts[index]}))};
   // Folders that are called like colours beside each other may be the colour as well (GFP/LC3, RFP/LC3).
-  const above = folderNames(files.map(file => sources[file].folders.at(-1) ?? ""), 1), reading = readingOf(main), rival = readingOf(above);
+  const above = folderNames(files.map(file => sources[file].folders.at(-1) ?? ""), 1), reading = readingOf(main);
+  // Beside a dye they say what the cells express (GFP/DAPI, GFP/LC3, mCherry/DAPI, mCherry/LC3).
+  const rival = looksOf(main).has("dye") && above.values.every(({look}) => look === "protein") ? null : readingOf(above);
   if (!reading) return [];
   const members = [...files.keys()].filter(index => isColour(reading, main.values[index]) && !(rival && isColour(rival, above.values[index]))), family: Family = {files, stretches: [main], folders: [], notChannels: []};
   return (take({sources: [...sources], families: [family], shared}, family, {main, reading, stretches: [main]}, members) ?? []).filter(({colour, file}) => reading.asked.has(colour.text) || isAntibody(colour.text) || isNuclei(colour.text) && placed.get(sources[file].path)?.colour === null);
@@ -904,7 +906,7 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
         return isColour(reading, value) && !(value.look === "index" && !main.level && (family.notChannels[index].has(main.cuts[index]![0]) || both[file]));};
       const possible = own.filter(holds), plainly = possible.filter(({reading}) => reading.level > 3);
       // Beside a part that holds a dye, one of nothing but proteins says what the cells express (GFP_1_DAPI, GFP_1_GFP, mCherry_1_DAPI).
-      const dyed = possible.filter(({main, reading}) => !reading.count && reading.level === 2 && looksOf(main).has("dye")), express = possible.every(own => dyed.includes(own) || !own.reading.count && own.reading.level < 2);
+      const dyed = possible.filter(({main, reading}) => !reading.count && reading.level === 2 && looksOf(main).has("dye")), express = possible.every(own => dyed.includes(own) || !own.reading.count && own.main.values.every(({look}) => look === "protein"));
       const part = possible.length === 1 ? possible[0] : plainly.length === 1 ? plainly[0] : express && dyed.length === 1 ? dyed[0] : null;
       if (!part) {if (possible.length) torn.add(file);return;}
       const says = decided(sources[file], family, index, part, said[file], samples);
