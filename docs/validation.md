@@ -219,7 +219,7 @@ cut from.
   the spreads of this experiment, a difference of 1uM that is not there is found in 2.3% (first version) and 2.8% (now); where 1uM
   spreads three times as much, in 7.0% and 2.8%. The price is power: a true −12% is found with three experiments in 82%
   and 45% of the studies, with four in 97% and 81%, with five in more than 99% and 96%.
-- **Positive nuclei.** The three limits are 1,142, 1,054 and 1,085. Twice or half as much moves no share by more than 3 points.
+- **Positive nuclei.** The three limits are 1,142, 1,054 and 1,085, also with the rule as it was changed on 2026-12-27 (no nucleus of the 9,017 is called otherwise). Twice or half as much moves no share by more than 3 points.
   In the first three groups the shares are 10 to 17 points above those of the authors, whose table compares a nucleus with a
   ring around it. Of 113 nuclei drawn at random from these groups, Claude, an AI and no expert, saw 77.0% positive, without their
   value, group or experiment; the limits call 78.8% of the same nuclei positive. The two that differ are dark nuclei in the light

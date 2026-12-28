@@ -6826,7 +6826,10 @@
             "anyOf": [
               {
                 "type": "string",
-                "const": "background_level_no_free_block"
+                "enum": [
+                  "background_level_no_free_block",
+                  "background_level_saturated"
+                ]
               },
               {
                 "type": "null"
@@ -7129,6 +7132,16 @@
             },
             "type": "array",
             "title": "Without Background"
+          },
+          "crowded": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Crowded"
           },
           "exposures": {
             "items": {
@@ -9588,6 +9601,7 @@
               "units_without_value",
               "images_without_unit",
               "one_population",
+              "few_of_one_kind",
               "threshold_types_differ",
               "storage_differs",
               "settings_differ",
@@ -9644,9 +9658,8 @@
               {
                 "type": "string",
                 "enum": [
-                  "other_units",
                   "control",
-                  "negatives"
+                  "undivided"
                 ]
               },
               {
@@ -9654,6 +9667,39 @@
               }
             ],
             "title": "Limit From"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "positive",
+                  "negative"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images"
           }
         },
         "additionalProperties": false,
@@ -9662,7 +9708,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from (\"undivided\": the researcher set it).\n``few_of_one_kind``: only this ``share`` of all nuclei is of this ``kind``, and they lie in these ``images``, those with the most\nfirst. They can be outlines on empty places or debris. ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
       },
       "ComparisonRecord": {
         "properties": {
@@ -14471,6 +14517,20 @@
             "type": "array",
             "title": "Without Background"
           },
+          "crowded": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crowded"
+          },
           "exposure_ms": {
             "anyOf": [
               {
@@ -14488,6 +14548,7 @@
         "required": [
           "basis",
           "without_background",
+          "crowded",
           "exposure_ms"
         ],
         "title": "LiveBrightness",
@@ -14750,6 +14811,9 @@
               "anyOf": [
                 {
                   "$ref": "#/components/schemas/LiveComparison"
+                },
+                {
+                  "$ref": "#/components/schemas/LiveUndivided"
                 },
                 {
                   "type": "string"
@@ -15190,10 +15254,17 @@
             "title": "Region"
           },
           "positive": {
-            "items": {
-              "type": "boolean"
-            },
-            "type": "array",
+            "anyOf": [
+              {
+                "items": {
+                  "type": "boolean"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Positive"
           }
         },
@@ -15205,7 +15276,7 @@
           "positive"
         ],
         "title": "LiveNuclei",
-        "description": "Every nucleus that was judged, column by column: its image by its place in ``images``, its number there, and whether\nit is positive. Only the last changes with the slider."
+        "description": "Every nucleus that was judged, column by column: its image by its place in ``images``, its number there, and whether\nit is positive (None as long as that is not known). Only the last changes with the slider."
       },
       "LiveOmnibus": {
         "properties": {
@@ -15278,7 +15349,14 @@
       "LivePositive": {
         "properties": {
           "shift": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Shift"
           },
           "axis": {
@@ -15323,7 +15401,14 @@
             "title": "Nuclei"
           },
           "positive": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Positive"
           },
           "limit": {
@@ -15349,10 +15434,9 @@
             "type": "string",
             "enum": [
               "own",
-              "other_units",
               "all_units",
               "control",
-              "negatives"
+              "undivided"
             ],
             "title": "Found From"
           },
@@ -15377,6 +15461,34 @@
         ],
         "title": "LivePositiveUnit",
         "description": "The limit of one experiment (or animal), and the histogram of all its nuclei on the common axis."
+      },
+      "LiveUndivided": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "const": "positive_nuclei_not_divided",
+            "title": "Reason",
+            "default": "positive_nuclei_not_divided"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images"
+          },
+          "positive": {
+            "$ref": "#/components/schemas/LivePositive"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "images",
+          "positive"
+        ],
+        "title": "LiveUndivided",
+        "description": "The answer about positive nuclei whose nuclei make one population in an experiment (\"undivided\" in ``positive.units``): whether\nall of them are positive or none is not known, so there is no share. The histogram and the limit where the slider starts are\nthere; once the researcher sets the slider, also to 0, or names a control without the first antibody (``negative_control``), there is a ``LiveComparison``. The brightness is measured all the same."
       },
       "LiveUnit": {
         "properties": {
@@ -18888,8 +19000,19 @@
             "default": "positive-nuclei/1.0.0"
           },
           "shift": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Shift"
+          },
+          "measured": {
+            "type": "boolean",
+            "title": "Measured"
           },
           "one_limit": {
             "type": "boolean",
@@ -18911,6 +19034,7 @@
         "type": "object",
         "required": [
           "shift",
+          "measured",
           "one_limit",
           "units",
           "axis"
@@ -18926,8 +19050,19 @@
             "default": "positive-nuclei/1.1.0"
           },
           "shift": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Shift"
+          },
+          "measured": {
+            "type": "boolean",
+            "title": "Measured"
           },
           "one_limit": {
             "type": "boolean",
@@ -18949,6 +19084,7 @@
         "type": "object",
         "required": [
           "shift",
+          "measured",
           "one_limit",
           "units",
           "axis"
@@ -18992,11 +19128,32 @@
             "title": "Place"
           },
           "shift": {
-            "default": 0.0,
-            "maximum": 10,
-            "minimum": -10,
-            "title": "Shift",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 10,
+                "minimum": -10,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shift"
+          },
+          "negative_control": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Negative Control"
           }
         },
         "required": [
@@ -19024,7 +19181,14 @@
             "title": "Nuclei"
           },
           "positive": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Positive"
           },
           "limit": {
@@ -19043,10 +19207,9 @@
             "type": "string",
             "enum": [
               "own",
-              "other_units",
               "all_units",
               "control",
-              "negatives"
+              "undivided"
             ],
             "title": "Found From"
           },
@@ -19102,7 +19265,14 @@
             "title": "Nuclei"
           },
           "positive": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Positive"
           },
           "limit": {
@@ -19121,10 +19291,9 @@
             "type": "string",
             "enum": [
               "own",
-              "other_units",
               "all_units",
               "control",
-              "negatives"
+              "undivided"
             ],
             "title": "Found From"
           },

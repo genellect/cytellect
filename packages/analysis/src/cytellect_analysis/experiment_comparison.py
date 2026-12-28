@@ -31,6 +31,7 @@ from scipy import stats
 from . import counting_error as counting
 from .common_unit_inference import compare_common_units, friedman_common_blocks, omnibus_common_units
 from .experiment_comparison_images import Taken, differences, shifts
+from .older_results import types_of_images
 from .unit_inference import apply_holm
 
 VERSION = "1.0.0"
@@ -154,7 +155,7 @@ class _Figure:
             sides = [[(unit, self.runs[third][run]) for run, unit in self.runs[group].items() if run in self.runs[third]] for group in (a, b)]
             if min(map(len, sides)) >= enough and all(self.taken.joins([own for own, _ in side], [other for _, other in side]) for side in sides):
                 (first, left), (second, right) = (tuple(zip(*side, strict=True)) for side in sides)
-                if not self.taken.on_one_threshold([*first, *left, *second, *right], True):
+                if types_of_images() and not self.taken.on_one_threshold([*first, *left, *second, *right], True):
                     continue
                 found.append(Compared(first, second, True, self.scale, (left, right)))
         return max(found, key=lambda own: (own.size, len(own.first) + len(own.second)), default=None)

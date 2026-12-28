@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, FiniteFloat
 
 from .import_words import summed
-from .older_results import said_now
+from .older_results import said_now, types_of_images
 from .regions import Id, RegionModel
 
 VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
@@ -325,6 +325,8 @@ def number_type(dtype: str, bits: int | None = None) -> str:
 
 def image_type(dtype: str, info: Mapping[str, Any] | None, channel_id: str) -> str:
     """The same for a colour of a field. The bits of a sum along Z are those of the planes that were added, not its own."""
+    if not types_of_images():
+        return dtype
     return number_type(dtype, None if not info or summed(info) else (info.get("recorded_bits") or {}).get(channel_id))
 
 

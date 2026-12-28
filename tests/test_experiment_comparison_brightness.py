@@ -15,7 +15,7 @@ from cytellect_analysis.common_statistics_contracts import (
 )
 from cytellect_analysis.common_statistics_figures import render_common_statistics
 from cytellect_analysis.descriptive_contracts import DescriptiveRequest
-from cytellect_analysis.older_results import EARLIER, as_before
+from cytellect_analysis.older_results import BRIGHTNESS, TIMES, as_before
 from cytellect_analysis.positive_nuclei import decide_positive
 from cytellect_analysis.region_measurement_v2 import RegionMeasurementSpecV3, measure_regions_versioned
 from cytellect_analysis.region_policy import RawIntensityPolicy
@@ -57,7 +57,7 @@ def saved(images, *, version="1.3.0", places=None, dtype=np.uint16):
 
 def asked(conditions, metric="mean", **more):
     selection = ({"source": "field-summary", "region_set_id": "nuclei", "metric": metric,
-                  "positivity": {"gate_protocol": "positive-nuclei/1.0.0", "channel_id": "edu", "shift": more.pop("shift", 0)}} if metric.startswith("positive_")
+                  "positivity": {"gate_protocol": "positive-nuclei/1.0.0", "channel_id": "edu", "shift": more.pop("shift", None)}} if metric.startswith("positive_")
                  else {"source": "region", "region_set_id": "nuclei", "channel_id": "edu", "metric": metric})
     return {"mode": "region-experimental-unit", "version": "3.0.0", "conditions": list(conditions), "control": conditions[0], "selection": selection, **more}
 
@@ -192,6 +192,27 @@ def test_a_stack_is_compared_by_its_light_and_not_by_its_steps(tmp_path):
     assert "the sum of its planes times their distance" in legend
 
 
+def test_cells_without_a_gap_do_not_make_a_difference_of_the_background(tmp_path):
+    """In every image of one group cells leave no free place, and the darkest place is three times as bright as the background."""
+    report, config = saved(days())
+    asked_for = asked(["DMSO", "Drug"])
+    usual = analyze_region_comparison(report, config, asked_for)
+
+    def crowd(only):
+        for fid, field in config["field_snapshot"].items():
+            if field["metadata"]["condition"] in only:
+                record = report["field_tables"][fid]["channel_provenance"][0]["background"]
+                record.update(blocks_used=1, block_count=20, uniform_block_count=0, level=300.0)
+    crowd(["Drug"])
+    result = analyze_region_comparison(report, config, asked_for)
+    assert units(result) == pytest.approx(units(usual)) and "crowded" not in result["brightness"]
+    assert "in which none was found or cells cover more than 60% of the place, that of the images of the same experiment" in told(result, tmp_path / "one")[0]
+    crowd(["DMSO", "Drug"])
+    result = analyze_region_comparison(report, config, asked_for)
+    assert len(result["brightness"]["crowded"]) == len(config["field_snapshot"])
+    assert "the cells cover more than 60% of the place, and no image that was taken alike shows more: the background that was subtracted there can hold light of the cells." in told(result, tmp_path / "both")[0]
+
+
 def test_numbers_of_other_bits_and_pictures_for_looking_at_are_named():
     # The numbers of one day are of one type: the changes within the days are compared, and no mean is drawn over two scales.
     mixed = compared(days(lambda group, run: EIGHT if run == "day 1" else {}))
@@ -240,7 +261,7 @@ def test_every_nucleus_is_judged_by_the_limit_of_its_plate(tmp_path):
 
 def test_the_slider_moves_all_limits_together_and_a_count_is_one_of_whole_nuclei():
     images = plates()
-    here, higher = (compared(images, "positive_count", more={"shift": shift}) for shift in (0, 1.0))
+    here, higher = (compared(images, "positive_count", more={"shift": shift}) for shift in (None, 1.0))
     for before, after in zip(here["positive"]["units"], higher["positive"]["units"], strict=True):
         assert after["found"] == before["found"] == pytest.approx(before["limit"], rel=1e-3) and after["limit"] == pytest.approx(2 * before["limit"], rel=2e-3)
         assert after["positive"] < before["positive"] and after["counts"] == before["counts"]
@@ -265,19 +286,88 @@ def test_another_exposure_and_other_bits_of_one_plate_change_nothing_and_are_not
     assert {row["experimental_unit"] for row in result["unit_summary"] if row["other_settings"]} == {PLATES[2]}
 
 
-def test_nuclei_that_do_not_divide_are_said_and_take_the_limit_of_the_others(tmp_path):
+def test_a_plate_that_does_not_divide_has_the_limit_at_the_place_of_the_others(tmp_path):
     images = plates()
     for (_, plate), image in images.items():
         if plate == PLATES[2]:  # only its negative nuclei
             image["values"] = image["values"][image["values"] < 150]
     result = compared(images, "positive_fraction")
-    note = result["notes"][0]
-    assert (note["code"], note["units"], note["limit_from"]) == ("one_population", [PLATES[2]], "other_units")
-    assert f"The nuclei of {PLATES[2]} do not divide into two populations; the limit is that of the other experiments." in told(result, tmp_path)[0]
-    # In no plate: the upper end of the negative nuclei, and the line names no plate because it holds for all.
-    images = {key: {**image, "values": image["values"][image["values"] < 150]} for key, image in images.items()}
-    note = compared(images, "positive_fraction")["notes"][0]
-    assert (note["code"], note["units"], note["limit_from"]) == ("one_population", [], "negatives")
+    assert noted(result) == [] and [own["found_from"] for own in result["positive"]["units"]] == ["own", "own", "all_units"]
+    assert max(value for (_, plate), value in units(result).items() if plate == PLATES[2]) == 0
+    legend, methods = told(result, tmp_path)
+    assert f"The nuclei of {PLATES[2]} do not divide into two populations; the limit lies between the two populations that the nuclei of all experiments make together." in legend
+    assert "below 1 in 10,000, or 1 in 1,000 where no nucleus lies between them over a fourfold distance" in methods
+
+
+def test_without_a_background_no_staining_is_said_to_have_been_used(tmp_path):
+    images = plates()
+    for (_, plate), image in images.items():
+        image["background"] = 1
+        if plate == PLATES[2]:
+            image["values"] = image["values"][image["values"] < 150]
+    report, config = saved(images)
+    for table in report["field_tables"].values():
+        for entry in table["channel_provenance"]:
+            entry["background"].update(status="not_established", level=None, blocks_used=0, reason="background_level_no_free_block")
+    result = analyze_region_comparison(report, config, asked(list(dict.fromkeys(group for group, _ in images)), "positive_fraction"))
+    assert result["brightness"]["basis"] == "as_recorded" and "all_units" in {own["found_from"] for own in result["positive"]["units"]}
+    assert not any("stained" in text or "after a factor" in text for text in told(result, tmp_path))
+
+
+def test_a_few_nuclei_of_the_other_kind_are_named_with_their_images():
+    """Outlines on empty places make two populations out of one: 98 % positive. The line says how few there are and where."""
+    images = {key: {**image, "values": np.append(image["values"][image["values"] > 3500], [4.0, 5, 6, 7, 8, 9]) if key[0] == "Compound" else image["values"][image["values"] > 3500]}
+              for key, image in plates().items()}
+    result = compared(images, "positive_fraction")
+    note = next(note for note in result["notes"] if note["code"] == "few_of_one_kind")
+    assert (note["code"], note["kind"]) == ("few_of_one_kind", "negative") and 0 < note["share"] < .05
+    dark = {row["field_id"] for row in result["nucleus_ledger"] if not row["positive"]}
+    assert set(note["images"]) == dark and len(dark) == 3
+    moved = compared(images, "positive_fraction", more={"shift": .1})  # the limit is the researcher's own
+    assert "few_of_one_kind" not in [note["code"] for note in moved["notes"]]
+    assert noted(compared(plates(), "positive_fraction")) == []
+
+
+def test_one_population_gives_no_share_until_the_researcher_sets_the_limit(tmp_path):
+    """All nuclei positive, or none: the numbers look the same, so no percentage stands there as if it had been measured."""
+    for dark in (True, False):
+        images = {key: {**image, "values": np.array([value for value in image["values"] if (value < 150) == dark and (dark or value > 3500)] or [50.0 if dark else 4000.0])}
+                  for key, image in plates().items()}
+        with pytest.raises(ValueError, match="^positive_nuclei_not_divided$"):
+            compared(images, "positive_fraction")
+    agreed = compared(images, "positive_fraction", more={"shift": 0})  # the proposed limit, as the researcher's own
+    assert "the limit is the choice of the researcher." in told(agreed, tmp_path / "agreed")[0]
+    result = compared(images, "positive_fraction", more={"shift": -6.0})
+    note = next(note for note in result["notes"] if note["code"] == "one_population")
+    assert (note["units"], note["limit_from"]) == ([], "undivided") and min(units(result).values()) > .9
+    legend, methods = told(result, tmp_path)
+    assert "The nuclei of every experiment do not divide into two populations; the limit is the choice of the researcher." in legend and "times as far" not in legend
+    assert "no share of positive nuclei is given until the researcher sets the limit" in methods
+
+
+def test_a_control_without_the_first_antibody_is_used_and_is_no_group_of_the_figure(tmp_path):
+    """Every nucleus of every group is positive. The control, a group of its own in each experiment, says so."""
+    images = {key: {**image, "values": image["values"][image["values"] > 3500]} for key, image in plates().items()}
+    groups = list(dict.fromkeys(group for group, _ in images))
+    own = runs("EdU", *PLATES)
+    for plate in PLATES:
+        dark = np.concatenate(list(own[plate].values()))
+        images["control-neg", plate] = {"values": dark[dark < 150].round(), "background": 500}
+    report, config = saved(images)
+    request = asked(groups, "positive_fraction")
+    with pytest.raises(ValueError, match="positive_nuclei_not_divided"):
+        analyze_region_comparison(report, config, request)
+    request["selection"]["positivity"]["negative_control"] = "control-neg"
+    result = analyze_region_comparison(report, config, request)
+    assert set(units(result).values()) == {1.0} and {group for group, _ in units(result)} == set(groups) and result["spec"]["conditions"] == groups
+    assert {(one["found_from"], one["divided"]) for one in result["positive"]["units"]} == {("control", False)}
+    assert all("control-neg" not in one["conditions"] and one["nuclei"] == one["positive"] for one in result["positive"]["units"])
+    dark = [row["positive"] for row in result["nucleus_ledger"] if row["condition"] == "control-neg"]
+    assert len(dark) == sum(image["values"].size for (group, _), image in images.items() if group == "control-neg") and np.mean(dark) <= .06
+    assert analyze_region_comparison(report, config, result["spec"])["positive"] == result["positive"]
+    assert "the limit is from the control without the first antibody" in told(result, tmp_path)[0]
+    with pytest.raises(ValidationError, match="region_comparison_condition_scope_mismatch"):
+        analyze_region_comparison(report, config, {**request, "conditions": [*groups, "control-neg"]})
 
 
 def test_animals_of_two_genotypes_have_one_limit_also_when_their_numbers_are_the_same():
@@ -387,8 +477,8 @@ def test_a_result_from_before_the_brightness_was_decided_is_calculated_as_it_was
     """A comparison 3.0.0 of the first days was saved without any of this; an export has to find the same numbers (older_results.py)."""
     report, config = saved(days(lambda group, run: {"exposure": 200.0} if run == "day 2" else {}), version="1.1.0")
     now = analyze_region_comparison(report, config, asked(["DMSO", "Drug"]))
-    for said in EARLIER:
-        with as_before(said):
+    for time in TIMES[:TIMES.index(BRIGHTNESS)]:
+        with as_before(time):
             before = analyze_region_comparison(report, config, asked(["DMSO", "Drug"]))
         assert before["brightness"] is None and before["positive"] is None and "nucleus_ledger" not in before
         assert not any({"measured", "other_settings"} & row.keys() for name in ("plot_data", "unit_summary", "observation_ledger") for row in before[name])

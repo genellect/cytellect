@@ -77,7 +77,7 @@ from .field_summary_source import field_inputs
 from .gfp_selection import gate_record_key, gate_warnings, threshold_types
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
-from .older_results import brightness_decided
+from .older_results import brightness_decided, means_of_one_scale, types_of_images
 from .region_source import source_fingerprint
 from .saturation import by_condition, saturated
 from .stain_place_contracts import PlaceAsked, PlaceDecision
@@ -102,6 +102,10 @@ CANCELS_OUT = frozenset({"gain", "digital_gain", "light_power"})
 SCALE = {"ratio": "log", "difference": "log", "fraction": "arcsine", "log2": "plain"}
 # How a difference that was not tested because of how its images were taken stands in the acquisition record.
 WITHHELD = {THRESHOLD: "acquisition_value_types_differ", STORAGE: "acquisition_storage_differs", SETTINGS: "acquisition_settings_differ", PIXELS: "acquisition_pixel_sizes_differ"}
+
+
+# The nuclei make one population, no control says which, and the researcher has not moved the limit.
+NOT_DIVIDED = "positive_nuclei_not_divided"
 
 
 @dataclass(frozen=True)
@@ -147,6 +151,9 @@ def read_source(report, config, request: RegionComparisonRequestV3, observed) ->
     if judged is None and metric != RING_RATIO:
         return source
     assert channel is not None
+    # The control without the first antibody is no group of the comparison, and its nuclei say how bright negative ones are.
+    if judged is not None and (control := judged.negative_control) is not None:
+        request = request.model_copy(update={"conditions": [*request.conditions, control]})
     images, _, selected, *_ = _ledgers(source, observations, sources, request, "mean")
     decision = brightnesses.decide(sources, channel, _places(selected))
     if judged is None:
@@ -155,8 +162,9 @@ def read_source(report, config, request: RegionComparisonRequestV3, observed) ->
     place = _placed(source, decision, selected, judged.place, sources, channel, [selected])
     brightnesses.compare_as(decision, selected)
     fields = field_inputs(report, sources, observations, source.excluded, lambda row: None)
-    return replace(source, observations=[], unit=FIELD_UNITS[metric], nuclei=positives.nuclei_of(decision, selected, request.conditions, fields, judged.gate_protocol), place=place,
-                   saturated=_saturated(source, selected, channel))
+    return replace(source, observations=[], unit=FIELD_UNITS[metric], place=place,
+                   nuclei=positives.nuclei_of(decision, selected, request.conditions, fields, judged.gate_protocol, control),
+                   saturated=_saturated(source, [row for row in selected if row["condition"] != control], channel))
 
 
 def _place_asked(selection) -> PlaceAsked | None:
@@ -341,12 +349,15 @@ def _how_taken(record, found, taken) -> list[dict[str, Any]]:
     record["units_with_other_settings"] = sorted({name for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for name in item["units"]}
                                                  | {name for _, name in with_other_settings(found["taken"])})
     record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in {own.state for own in found["differences"].values()} | {found["omnibus_state"]}]
+    pairs = [[*own.own.first, *own.own.second] for own in found["differences"].values() if own.own.why is None]
+    if not types_of_images():
+        if not all(map(taken.on_one_scale, pairs)):
+            record["types_differ_between_units"] = True
     # A mean of values on different scales says nothing: these groups are drawn without one.
-    if apart := [group for group, own in found["shown"].items() if not taken.on_one_scale(own)]:
+    elif apart := [group for group, own in found["shown"].items() if not taken.on_one_scale(own)]:
         record["without_mean"] = apart
-        compared = [[*own.own.first, *own.own.second] for own in found["differences"].values() if own.own.why is None]
         record["types_differ_between_units"] = found["kind"] == "paired" and any(not taken.on_one_scale(own) for own in (
-            *compared, *([[unit for unit in found["tested"]]] if found["omnibus"] else [])))
+            *pairs, *([[unit for unit in found["tested"]]] if found["omnibus"] else [])))
     notes: dict[str, dict[str, Any]] = {}
     for item in record["differences"]:
         note = notes.setdefault(item["code"], {"code": item["code"], "conditions": [], "units": []})
@@ -437,6 +448,8 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
         assert isinstance(selection_asked, FieldSummarySelection)
         judged, decision = judged or judge_source(source, request), source.nuclei.decision
         assert judged is not None
+        if not judged.decision.measured:
+            raise ValueError(NOT_DIVIDED)  # Whether all nuclei are positive or none is not known: no share is given.
         observations, sources = positives.observations(source.nuclei, judged, source.snapshot, source.fields, selection_asked, source.excluded)
     images, unit_ledger, selected, ledger, missing, selection_counts = _ledgers(source, observations, sources, request, metric)
     stain = _stain_of(request.selection, gate)
@@ -469,8 +482,8 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
         notes[ahead:ahead] = _pictures(decision, notes, units, selected, exposure=judged is None)
     if source.exported:
         notes.append({"code": "exported_pictures", "fields": source.exported})
-    if judged is not None:
-        notes = [*positives.notes(judged), *notes]
+    if judged is not None and source.nuclei is not None:
+        notes = [*positives.notes(source.nuclei, judged), *notes]
     compared, tested = ({(unit.group, unit.unit) for unit in own} for own in ([unit for own in shown.values() for unit in own], found["tested"]))
     p_value = {"shown": bool(tested), "reason": found["reason"], "from_two": found["from_two"]}
     lines = _lines(found, p_value, request, units, compared, images, unit_ledger)
@@ -542,7 +555,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
 
 def _means(taken: Taken, **values) -> dict[str, Any]:
     """The mean of these values under each name. There is none of brightnesses on different scales, and then the reason is with them."""
-    found = {name: mean(unit.value for unit in own) if taken.on_one_scale(own) else None for name, own in values.items()}
+    found = {name: mean(unit.value for unit in own) if taken.on_one_scale(own) or not means_of_one_scale() else None for name, own in values.items()}
     return {**found, **({"mean_missing_reason": "values_on_different_scales"} if None in found.values() else {})}
 
 

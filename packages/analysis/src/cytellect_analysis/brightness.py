@@ -12,6 +12,7 @@ The definitions and the images that they were tried on: docs/methods.md, "How br
 """
 from __future__ import annotations
 
+import re
 import statistics
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, Literal
@@ -36,6 +37,9 @@ DEPTH_TOLERANCE = .25
 # How far two exposure times that nothing was corrected for may lie apart for one limit between positive and negative nuclei: from
 # there on an experiment is named for them (experiment_comparison_images.NAMED_EXPOSURE).
 EXPOSURE_ALIKE = .10
+# With less free place than this an image is crowded: in a quarter of such pieces of public images the background of a colour other than
+# the nuclear one is too high by more than a tenth of the bright nuclei (docs/methods.md).
+CROWDED = .4
 
 Positive = Annotated[FiniteFloat, Field(gt=0)]
 Name = Annotated[str, Field(min_length=1, max_length=200)]
@@ -44,6 +48,10 @@ Item = Literal["exposure_ms", "gain", "digital_gain", "binning", "detector", "li
 # Settings that change the numbers of an image in a way that nobody can undo afterwards.
 NEVER_CORRECTED: tuple[Item, ...] = ("gain", "digital_gain", "binning", "detector", "light_power", "pinhole_um", "scanned", "objective_na",
                                     "objective_magnification", "storage", "exported")
+
+
+# Detectors of a scanner by the names that files give them; a camera has none of these.
+_SCANNERS = re.compile(r"\b(?:PMT|HyD|GaAsP|APD|photomultiplier|Airyscan)", re.IGNORECASE)
 
 
 class ImageSettings(RegionModel):
@@ -69,6 +77,12 @@ class ImageSettings(RegionModel):
     # A picture made for looking at (RGB, JPEG): its values may have been changed when it was written.
     exported: bool = False
 
+    @property
+    def may_be_scanned(self) -> bool:
+        """Whether something speaks for a scanner although the file does not say what it was: a pinhole, or a detector that only a scanner
+        has. A spinning disk has a pinhole and a camera. So the exposure is not divided by, and stays a setting that can differ."""
+        return self.scanned is None and (self.pinhole_um is not None or self.detector is not None and _SCANNERS.search(self.detector) is not None)
+
 
 class BrightnessImage(RegionModel):
     """An image with its experiment or animal. ``background``: its level in the values that were measured (for a stack that of
@@ -76,13 +90,19 @@ class BrightnessImage(RegionModel):
     field_id: Id
     unit: Name | None = None
     background: FiniteFloat | None = None
+    # How much of the image is free of cells, as far as the measurement looked for its background there; None where it is not known.
+    free: Annotated[FiniteFloat, Field(ge=0, le=1)] | None = None
     settings: ImageSettings = ImageSettings()
+
+    @property
+    def crowded(self) -> bool:
+        return self.free is not None and self.free < CROWDED
 
 
 class ImageBrightness(RegionModel):
     """What becomes of the measured values of one image: (value - background) * factor."""
     background: FiniteFloat | None
-    # "unit": no background was found in the image, and that of the images beside it is used.
+    # "unit": no background was found in the image, or cells cover most of the place there, and that of the images beside it is used.
     background_from: Literal["image", "unit"] | None
     factor: Positive
 
@@ -119,6 +139,9 @@ class BrightnessDecision(RegionModel):
     # The images in which no background was found, nor in any that was taken like them in the same experiment. While there is
     # one, no image has its background subtracted.
     without_background: list[Id]
+    # The images in which cells cover most of the place, and no image that was taken like them in the same experiment shows more:
+    # their background can hold light of the cells.
+    crowded: list[Id] = Field(default_factory=list, exclude_if=lambda images: not images)
     # The exposures where they differ, and the one that all values are brought to: None when they are left as they are.
     exposures: list[ExposureTaken]
     exposure_ms: Positive | None
@@ -187,12 +210,29 @@ def _filled(images: Sequence[BrightnessImage], name: str) -> dict[str, float | N
     return {fid: value if value is not None else held[units[fid]][0][0] if len(held[units[fid]]) == 1 else None for fid, value in own.items()}
 
 
-def backgrounds_of(images: Sequence[BrightnessImage]) -> dict[str, tuple[float, Literal["image", "unit"]] | None]:
-    """The background of every image: its own, or the middle one of the images of its experiment that were taken like it."""
+def backgrounds_of(images: Sequence[BrightnessImage]) -> tuple[dict[str, tuple[float, Literal["image", "unit"]] | None], list[str]]:
+    """The background of every image: its own, or the middle one of the images of its experiment that were taken like it. Where cells
+    cover most of the place, what looks like the background holds light of the cells: such an image takes the background of
+    the images beside it that show more, unless its own is lower. Also those for which there is no such image."""
     def beside(image: BrightnessImage) -> list[float]:
-        return [other.background for other in images if other.background is not None and other.unit == image.unit and _alike(other.settings, image.settings)]
-    return {image.field_id: (image.background, "image") if image.background is not None else
-            (statistics.median(found), "unit") if (found := beside(image)) else None for image in images}
+        alike = [other for other in images if other.background is not None and other.unit == image.unit and _alike(other.settings, image.settings)]
+        return [other.background for other in alike if not other.crowded and other.background is not None]
+
+    def any_beside(image: BrightnessImage) -> list[float]:
+        return beside(image) or [other.background for other in images
+                                 if other.background is not None and other.unit == image.unit and _alike(other.settings, image.settings)]
+    found: dict[str, tuple[float, Literal["image", "unit"]] | None] = {}
+    crowded = []
+    for image in images:
+        if image.background is None:
+            found[image.field_id] = (statistics.median(others), "unit") if (others := any_beside(image)) else None
+        else:
+            found[image.field_id] = image.background, "image"
+            if image.crowded and not (others := beside(image)):
+                crowded.append(image.field_id)
+            elif image.crowded and (level := statistics.median(others)) < image.background:
+                found[image.field_id] = level, "unit"
+    return found, sorted(crowded)
 
 
 def _left(images: Sequence[BrightnessImage], *, above: bool, exposure: bool, step: bool) -> list[SettingLeft]:
@@ -218,7 +258,7 @@ def decide_brightness(images: Sequence[BrightnessImage]) -> BrightnessDecision:
     """What is subtracted from the values of the compared images and what they are multiplied by, alike for all of them."""
     if not images or len({image.field_id for image in images}) != len(images):
         raise ValueError("brightness_images_invalid")
-    backgrounds = backgrounds_of(images)
+    backgrounds, crowded = backgrounds_of(images)
     missing = sorted(fid for fid, found in backgrounds.items() if found is None)
     above, exported = not missing, [image.field_id for image in images if image.settings.exported]
 
@@ -226,7 +266,7 @@ def decide_brightness(images: Sequence[BrightnessImage]) -> BrightnessDecision:
     taken = _ways(exposures)
     # Only a value above the background grows with the exposure. An exposure that is not known cannot be divided by, and a
     # picture made for looking at does not hold the values of the camera.
-    scaled = above and not exported and len(taken) > 1 and len(exposures) == len(images) and None not in exposures.values()
+    scaled = above and not exported and not any(image.settings.may_be_scanned for image in images) and len(taken) > 1 and len(exposures) == len(images) and None not in exposures.values()
     usual = max(taken, key=lambda way: (len(way[1]), -way[0]))[0] if scaled else None
     times = {fid: value / usual for value, members in taken for fid in members} if usual is not None else {}
 
@@ -242,7 +282,7 @@ def decide_brightness(images: Sequence[BrightnessImage]) -> BrightnessDecision:
 
     left = _left(images, above=above, exposure=not scaled, step=not per_um)
     return BrightnessDecision(
-        basis="above_background" if above else "as_recorded", without_background=missing,
+        basis="above_background" if above else "as_recorded", without_background=missing, crowded=crowded if above else [],
         exposures=[ExposureTaken(exposure_ms=value, field_ids=sorted(members)) for value, members in taken] if len(taken) > 1 else [],
         exposure_ms=usual, exported=sorted(exported),
         stacks=StacksTaken(planes=sorted({image.settings.planes for image in stacks}), step_um=[value for value, _ in _ways(steps)], per_um=per_um) if stacks else None,

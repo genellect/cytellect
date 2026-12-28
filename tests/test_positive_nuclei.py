@@ -32,7 +32,7 @@ def limits(found):
 
 
 def shares(found):
-    return {own.unit: own.positive / own.nuclei for own in found.units}
+    return {own.unit: None if own.positive is None else own.positive / own.nuclei for own in found.units}
 
 
 def sources(found):
@@ -64,7 +64,8 @@ def test_the_limit_calls_nuclei_as_they_were_seen(marker, wrong):
 
 def test_what_it_does_not_reach_stays_known():
     """The failures of docs/methods.md. Weak nuclei between two populations count as negative (pRb of plate 368), the overlap of
-    a tail with the negative nuclei too (c-Fos), and where nearly all are positive in every run none is (Pax6)."""
+    a tail with the negative nuclei too (c-Fos). Where the nuclei make one population, few positive ones (c-Fos) and nearly nothing
+    else (Pax6) look the same: no share is given."""
     weak = [value for value, seen, _ in PUBLIC["pRb"]["seen"]["plate 368"] if seen == "p"]
     assert np.mean(np.array(weak) > limits(decided(runs("pRb", "plate 368")))["plate 368"]) < .2
     found = decided(runs("c-Fos"))
@@ -72,8 +73,7 @@ def test_what_it_does_not_reach_stays_known():
     assert .2 < np.mean([not positive for positive, kind in seen if kind == "P"]) < .5 and not any(positive for positive, kind in seen if kind == "N")
     for marker in ("c-Fos", "Pax6"):
         found = decided(runs(marker))
-        assert set(sources(found).values()) == {("negatives", False)}
-    assert max(shares(found).values()) == 0
+        assert set(sources(found).values()) == {("undivided", False)} and not found.measured and set(shares(found).values()) == {None}
     # The one number reaches every limit: here three quarters of the nuclei and more, as they were seen.
     assert min(shares(decided(runs("Pax6"), shift=-2.5)).values()) > .75
 
@@ -102,7 +102,7 @@ def test_one_population_is_not_divided_and_ends_where_its_dark_side_says():
             turn = max(own.middle, 1.4826 * np.median(own.middle - below))
             spread = 1.4826 * np.median(np.arcsinh(own.middle / turn) - np.arcsinh(below / turn))
             assert own.end == pytest.approx(turn * np.sinh(np.arcsinh(own.middle / turn) + 2.326 * spread))
-            divided = [populations(rng.choice(values, size, replace=False)).limit is not None for size in (15, 30, 100) for _ in range(40)]
+            divided = [populations(rng.choice(values, size, replace=False)).limit is not None for size in (15, 30, 100) for _ in range(400)]
             assert np.mean(divided) <= .01
 
 
@@ -145,18 +145,17 @@ def test_a_run_of_another_exposure_or_scale_finds_the_same_nuclei():
     assert limits(other)["plate 863"] == pytest.approx(2.5 * limits(one)["plate 863"], rel=2e-3)
 
 
-def test_a_run_that_does_not_divide_takes_the_limit_of_the_others():
+def test_a_run_that_does_not_divide_has_its_limit_at_the_place_of_the_others():
     values = runs("EdU", *PLATES)
     all_positive = {**values, "plate 887": {"Blank Control": only("EdU", True)[:200]}}
     all_negative = {**values, "plate 887": {"CDK4/6 Inhibitor Control": only("EdU", False)[:60]}}
-    between = np.median([limits(decided(values))[name] for name in ("plate 849", "plate 863")])
     for own, share in ((all_positive, 1), (all_negative, 0)):
         found = decided(own)
-        assert limits(found)["plate 887"] == pytest.approx(between, rel=1e-3) and shares(found)["plate 887"] == share
-        assert sources(found)["plate 887"] == ("other_units", False)
-    # Where a brightness means another thing in every run, the limit lies as far above the negative nuclei as in the others.
+        assert shares(found)["plate 887"] == share and sources(found) == {"plate 849": ("own", True), "plate 863": ("own", True), "plate 887": ("all_units", False)}
+        assert all(limits(found)[name] == limits(decided(values))[name] for name in ("plate 849", "plate 863"))
+    # Where a brightness means another thing in every run, the others say nothing of it.
     brighter = {**values, "plate 887": {"CDK4/6 Inhibitor Control": only("EdU", False)[:60] * 300}}
-    assert shares(decided(brighter, comparable=False))["plate 887"] < .05 and shares(decided(brighter))["plate 887"] == 1
+    assert not decided(brighter, comparable=False).measured and shares(decided(brighter))["plate 887"] == 1
 
 
 def test_thirty_nuclei_a_run_show_two_populations_together():
@@ -168,14 +167,134 @@ def test_thirty_nuclei_a_run_show_two_populations_together():
     # Two days that differ tenfold are no two populations: each keeps the end of its own negative nuclei.
     days = {"1": {"a": nuclei("c-Fos", "run 1")}, "2": {"a": nuclei("c-Fos", "run 2") * 10}}
     assert populations(np.concatenate([own["a"] for own in days.values()])).limit is not None
-    assert {own.found_from for own in decided(days).units} == {"negatives"} and max(shares(decided(days)).values()) < .2
+    assert {own.found_from for own in decided(days).units} == {"undivided"} and not decided(days).measured
+
+
+def overlapping(seed, count=300, apart=3.0, few=.5, many=.7):
+    """Random numbers for the arithmetic, no picture of cells: four experiments with two groups, their nuclei in two overlapping
+    populations (standard deviations of .3 and .4 of the logarithm), each experiment stained a little differently."""
+    rng = np.random.default_rng(seed)
+    values, truth = {}, {}
+    for run in "1234":
+        stain = 100 * np.exp(rng.normal(0, .2))
+        values[run], truth[run] = {}, {}
+        for group, share in (("a", few), ("b", many)):
+            positive = rng.random(count) < share
+            values[run][group] = stain * np.where(positive, apart * np.exp(rng.normal(0, .4, count)), np.exp(rng.normal(0, .3, count)))
+            truth[run][group] = positive.mean()
+    return values, truth
+
+
+def test_overlapping_populations_have_one_place_for_the_limit_in_every_experiment():
+    """Found one by one, some experiments divided and others did not, and the limits of one figure lay up to fivefold apart: a true 50
+    and 70 % were called 12 and 18 %."""
+    known = 0
+    for seed in range(8):
+        values, truth = overlapping(seed)
+        found = decided(values)
+        assert max(limits(found).values()) < 2.5 * min(limits(found).values())
+        if not found.measured:
+            continue
+        known += 1
+        for run, own in values.items():
+            for group, nuclei_of_group in own.items():
+                assert np.mean(nuclei_of_group > limits(found)[run]) == pytest.approx(truth[run][group], abs=.15)
+    assert known >= 6
+
+
+def beside_mixed(seed, apart, last):
+    """Three experiments with a half and 70 % positive nuclei, and one ("z") whose groups have the shares ``last``; days differ by 20 %."""
+    rng = np.random.default_rng(seed)
+
+    def draw(share, stain):
+        positive = rng.random(150) < share
+        return stain * 100 * np.where(positive, apart * np.exp(rng.normal(0, .35, 150)), np.exp(rng.normal(0, .3, 150)))
+    values = {}
+    for run in "123z":
+        stain = np.exp(rng.normal(0, .2))
+        values[run] = {group: draw(share, stain) for group, share in zip("ab", last if run == "z" else (.5, .7), strict=True)}
+    return values
+
+
+@pytest.mark.parametrize("last", [(.95, .97), (.03, .03)])
+def test_an_experiment_of_nearly_one_kind_is_known_only_where_its_staining_does_not_matter(last):
+    """Its nuclei look the same whether they are bright ones of a weak day or dark ones of a strong day: 97 % positive could be called 3 %."""
+    unknown = 0
+    for apart in (3.5, 4.5):
+        for seed in range(10):
+            found = decided(beside_mixed(seed, apart, last))
+            # Now and then it divides by itself: then it is right.
+            assert shares(found)["z"] == pytest.approx(np.mean(last), abs=.06) if found.measured else set(shares(found).values()) == {None}
+            unknown += not found.measured and found.units[-1].unit == "z" and found.units[-1].found_from == "undivided"
+    assert unknown >= 18
+    for seed in range(10):  # wide apart no staining turns them over
+        assert shares(decided(beside_mixed(seed, 15, last)))["z"] == pytest.approx(np.mean(last), abs=.06)
+
+
+def test_an_experiment_that_divides_keeps_its_own_limit_whatever_the_staining_of_the_others():
+    """With days that differ by half, one with both kinds was given the staining of its bright nuclei: 60 % positive became 100 %."""
+    rng, checked = np.random.default_rng(5), 0
+    for _ in range(40):
+        values = {}
+        for run, share in (("1", .6), ("2", .6), ("3", .6), ("z", .97)):
+            positive = rng.random(300) < share
+            values[run] = {"a": 100 * np.exp(rng.normal(0, .5)) * np.where(positive, 5 * np.exp(rng.normal(0, .35, 300)), np.exp(rng.normal(0, .3, 300)))}
+        found = decided(values)
+        for own in found.units:
+            if own.divided:
+                checked += 1
+                assert own.found_from == "own" and own.found == populations(values[own.unit]["a"]).limit
+            if own.unit != "z" and found.measured:
+                assert own.positive / own.nuclei == pytest.approx(.6, abs=.12)
+    assert checked > 20
+
+
+def test_agreeing_with_the_proposed_limit_is_setting_it():
+    values = beside_mixed(0, 4.5, (.95, .97))
+    proposed, agreed = decided(values), decided(values, shift=0)
+    assert proposed.shift is None and not proposed.measured and agreed.shift == 0 and agreed.measured
+    assert limits(agreed) == limits(proposed) and sources(agreed) == sources(proposed) and None not in shares(agreed).values()
+
+
+def test_a_few_nuclei_far_apart_divide():
+    """Five dark and nine 15-fold brighter ones: the smoothing hid the empty stretch between them. Fewer dark ones could be debris."""
+    dark, bright = [72, 85, 88, 106, 128], [709, 1093, 1202, 1315, 1317, 1679, 2044, 2218, 2371]
+    assert 128 < populations(dark + bright).limit < 709
+    assert populations(dark[:3] + bright).limit is None
+
+
+def test_leaving_an_image_out_hardly_moves_the_limits():
+    for seed in range(4):
+        values, _ = overlapping(seed)
+        fewer = {**values, "1": {**values["1"], "a": values["1"]["a"][:270]}}
+        one, other = decided(values), decided(fewer)
+        assert one.measured == other.measured
+        assert all(limits(other)[run] == pytest.approx(limits(one)[run], rel=.25) for run in values)
+
+
+def test_one_population_gives_no_share_however_the_days_and_groups_lie():
+    """Random numbers again: a broad tail, days that differ, and a treatment that makes every nucleus half as bright again."""
+    rng = np.random.default_rng(5)
+    kinds = {"tail": lambda run, group: rng.gamma(2, 50, 250), "days": lambda run, group: 3 ** (int(run) % 2) * 100 * np.exp(rng.normal(0, .4, 250)),
+             "brighter": lambda run, group: (1.5 if group == "b" else 1) * 100 * np.exp(rng.normal(0, .4, 250))}
+    for name, draw in kinds.items():
+        for _ in range(3):
+            found = decided({run: {group: draw(run, group) for group in "ab"} for run in "1234"})
+            assert not found.measured and {own.positive for own in found.units} == {None}, name
+            # Wherever the researcher then sets the limit, the share is that of the limit.
+            moved = decided({run: {group: draw(run, group) for group in "ab"} for run in "1234"}, shift=-1.0)
+            assert moved.measured and all(0 <= share <= 1 for share in shares(moved).values())
 
 
 def test_animals_of_one_group_each_have_one_limit():
     found = decided(runs("EBOV NP"))
     assert len(set(limits(found).values())) == 1 and found.one_limit
     assert len(set(limits(decided(runs("EBOV NP"), above_background=False, shift=-1.0)).values())) == 1
-    assert shares(found)["Mock Day1 Rep1"] < .06 and shares(found)["Infected Day1 Rep3"] > .25
+    assert not found.measured
+    # The cells without the virus say how bright negative nuclei are.
+    known = decided(runs("EBOV NP"), control="Mock Day1")
+    assert known.measured and set(sources(known).values()) == {("control", False)} and "Mock Day1 Rep1" not in shares(known)
+    assert shares(known)["Infected Day1 Rep3"] > .25
     apart = {f"{name} {group}": {group: own} for name in PLATES for group, own in runs("EdU", name)[name].items() if group in ("Blank Control", "CDK4/6 Inhibitor Control")}
     found = decided(apart)
     assert set(sources(found).values()) == {("all_units", True)} and len(set(limits(found).values())) == 1
@@ -190,7 +309,7 @@ def test_a_control_without_the_first_antibody_is_the_least_limit_and_is_not_coun
     assert found.units[0].nuclei == sum(map(len, p21.values())) == sum(found.units[0].counts)
     # Nuclei that all lie above the control are positive, though they make one population.
     bright = {"1": {"a": only("pRb", True), **control}}
-    assert shares(decided(bright))["1"] < .99 and shares(decided(bright, control="no antibody"))["1"] == 1
+    assert shares(decided(bright))["1"] != 1 and shares(decided(bright, control="no antibody"))["1"] == 1
     assert decided(bright, control="no antibody").units[0].found_from == "control"
     # A bright control lifts a limit that would lie among its nuclei.
     lifted = decided({"1": {**runs("EdU", "plate 863")["plate 863"], "no antibody": only("pRb", False) * 10}}, control="no antibody")
@@ -247,7 +366,7 @@ def test_values_without_a_difference_and_invalid_ones():
     """合成の最小の数値。"""
     for value in (0.0, 7.0, -3.0):
         found = decided({"1": {"a": [value] * 30}})
-        assert shares(found) == {"1": 0} and not found.units[0].divided and sum(found.units[0].counts) == 30
+        assert shares(found) == {"1": None} and not found.measured and not found.units[0].divided and sum(found.units[0].counts) == 30
     assert not decided({"1": {"a": [5.0, 6.0, 900.0]}}).units[0].divided  # too few to show two populations
     for wrong in ({}, {"1": {"a": []}}, {"1": {"a": [1.0, math.nan]}}, {"1": {"a": [1.0, math.inf]}}):
         with pytest.raises(ValueError, match="positive_nuclei_values_invalid"):

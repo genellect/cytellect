@@ -16,8 +16,11 @@ from .brightness import BrightnessDecision, taken_alike
 from .descriptive_contracts import FieldSummarySelection
 from .field_summary import FieldInput
 from .field_summary_source import field_observations
-from .positive_nuclei import decide_positive, decide_positive_alike
-from .positive_nuclei_contracts import VERSION_ALIKE, PositiveDecision, PositiveDecisionAlike, PositiveUnit
+from .positive_nuclei import Found, find_limits, find_limits_alike, place_limits
+from .positive_nuclei_contracts import VERSION_ALIKE, PositiveDecision, PositiveUnit
+
+# Fewer nuclei of one kind than this are named beside the figure.
+FEW = .05
 
 
 @dataclass(frozen=True)
@@ -38,52 +41,57 @@ class Nuclei:
     taken: np.ndarray | None
     # All images of the analysis with all their nuclei, also those that are not judged.
     fields: list[FieldInput]
+    control: str | None  # the group without the first antibody
+    # The limits as the rule finds them: a slider that moves does not look for them again.
+    found: Found
 
 
 @dataclass(frozen=True)
 class Judged:
     """What the limits of one position of the slider say."""
-    decision: PositiveDecision | PositiveDecisionAlike
+    decision: PositiveDecision
     limits: np.ndarray  # of every nucleus
     positive: np.ndarray  # of every nucleus
     units: list[int]  # the place in ``Nuclei.units`` of every limit of the decision
 
 
-def nuclei_of(decision: BrightnessDecision, selected: Sequence[Mapping[str, Any]], conditions: Sequence[str], fields: list[FieldInput], protocol: str) -> Nuclei:
-    """``selected``: the nuclei that are compared, with their measured and their compared brightness. ``conditions``: the
-    groups in the order of the figure. ``protocol``: the rule that is asked for."""
+def nuclei_of(decision: BrightnessDecision, selected: Sequence[Mapping[str, Any]], conditions: Sequence[str], fields: list[FieldInput], protocol: str,
+              control: str | None = None) -> Nuclei:
+    """``selected``: the nuclei that are compared, with their measured and their compared brightness, and those of the ``control``
+    without the first antibody. ``conditions``: the groups in the order of the figure, with the control. ``protocol``: the rule that
+    is asked for."""
     of = {row["field_id"]: (row["condition"], row["experimental_unit"], None if row["pair"] else row["condition"]) for row in selected}
     images = sorted(of)
     held: dict[tuple[str, str], set[str]] = defaultdict(set)
     for group, name, alone in of.values():
         held[name, alone or ""].add(group)
-    place, units = {fid: index for index, fid in enumerate(images)}, sorted(held)
-    alike = taken_alike(decision) if protocol == VERSION_ALIKE else None
-    return Nuclei(decision, images, np.array([place[row["field_id"]] for row in selected]), np.array([row["region_id"] for row in selected]),
-                  np.array([row["measured"] for row in selected], dtype=np.float64), np.array([row["value"] for row in selected], dtype=np.float64),
-                  [(name, sorted(held[name, alone], key=list(conditions).index)) for name, alone in units],
-                  np.array([units.index((of[fid][1], of[fid][2] or "")) for fid in images]), [of[fid][0] for fid in images],
-                  None if alike is None else np.array([alike[fid] for fid in images]), fields)
-
-
-def judge(nuclei: Nuclei, shift: float) -> Judged:
-    """Finds the limits of all experiments, moves them by the slider, and says of every nucleus on which side it lies."""
-    unit, group, above = nuclei.unit[nuclei.image], np.array(nuclei.groups)[nuclei.image], nuclei.decision.basis == "above_background"
+    place, keys = {fid: index for index, fid in enumerate(images)}, sorted(held)
+    units, groups = [(name, sorted(held[name, alone], key=list(conditions).index)) for name, alone in keys], [of[fid][0] for fid in images]
+    image, unit = np.array([place[row["field_id"]] for row in selected]), np.array([keys.index((of[fid][1], of[fid][2] or "")) for fid in images])
+    brightness, group, above = np.array([row["value"] for row in selected], dtype=np.float64), np.array(groups)[image], decision.basis == "above_background"
 
     def values(where: np.ndarray) -> dict[str, dict[str, np.ndarray]]:
-        return {str(index): {name: nuclei.brightness[where & (unit == index) & (group == name)] for name in groups} for index, (_, groups) in enumerate(nuclei.units)}
-    found: PositiveDecision | PositiveDecisionAlike
-    if nuclei.taken is None:
-        way = np.zeros_like(unit)
-        found = decide_positive(values(way == 0), above_background=above, comparable=nuclei.decision.comparable, shift=shift)
+        return {str(index): {name: brightness[where & (unit[image] == index) & (group == name)] for name in own} for index, (_, own) in enumerate(units)}
+    if protocol == VERSION_ALIKE:
+        alike = taken_alike(decision)
+        taken = np.array([alike[fid] for fid in images])
+        found = find_limits_alike({int(own): values(taken[image] == own) for own in np.unique(taken[image])}, above_background=above, control=control)
     else:
-        way = nuclei.taken[nuclei.image]
-        found = decide_positive_alike({int(own): values(way == own) for own in np.unique(way)}, above_background=above, shift=shift)
+        taken, found = None, find_limits(values(np.ones(image.size, bool)), above_background=above, comparable=decision.comparable, control=control)
+    return Nuclei(decision, images, image, np.array([row["region_id"] for row in selected]), np.array([row["measured"] for row in selected], dtype=np.float64),
+                  brightness, units, unit, groups, taken, fields, control, found)
+
+
+def judge(nuclei: Nuclei, shift: float | None) -> Judged:
+    """Moves the limits of all experiments by the slider, and says of every nucleus on which side it lies. Images of an experiment
+    that hold only the control have no limit, and no nucleus of them is positive."""
+    found = place_limits(nuclei.found, shift)
+    way = np.zeros_like(nuclei.unit) if nuclei.taken is None else nuclei.taken
+    limit = np.full((len(nuclei.units), int(way.max(initial=0)) + 1), np.inf)
     own = sorted(found.units, key=lambda one: (int(one.unit), getattr(one, "settings", 0)))
-    limit = np.full((len(nuclei.units), int(way.max(initial=0)) + 1), np.nan)
     for one in own:
         limit[int(one.unit), getattr(one, "settings", 0)] = one.limit
-    limits = limit[unit, way]
+    limits = limit[nuclei.unit, way][nuclei.image]
     named = [one.model_copy(update={"unit": nuclei.units[int(one.unit)][0]}) for one in own]
     return Judged(found.model_copy(update={"units": named}), limits, nuclei.brightness > limits, [int(one.unit) for one in own])
 
@@ -101,23 +109,34 @@ def observations(nuclei: Nuclei, judged: Judged, snapshot: Mapping[str, Any], fi
 
 
 def ledger(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
-    """Every nucleus that was judged, with its brightness and on which side of the limit it lies."""
+    """Every nucleus that was judged, with its brightness and on which side of the limit it lies; also those of the control, where
+    its experiment has a limit."""
     return [{"field_id": nuclei.images[image], "region_id": region, "condition": nuclei.groups[image], "experimental_unit": nuclei.units[unit][0],
              "measured": measured, "brightness": brightness, "limit": limit, "positive": positive}
             for image, region, unit, measured, brightness, limit, positive in zip(
                 nuclei.image.tolist(), nuclei.region.tolist(), nuclei.unit[nuclei.image].tolist(), nuclei.measured.tolist(), nuclei.brightness.tolist(),
-                judged.limits.tolist(), judged.positive.tolist(), strict=True)]
+                judged.limits.tolist(), judged.positive.tolist(), strict=True) if np.isfinite(limit)]
 
 
-def notes(judged: Judged) -> list[dict[str, Any]]:
-    """That the nuclei of an experiment do not divide into two populations, and where its limit is from: of one that was taken in
-    several ways where they divide in none, and by the way that holds most of them."""
+def notes(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
+    """That the nuclei of an experiment do not divide into two populations, and where its limit is from; and that hardly any
+    nucleus is of one kind, with the images that hold these: they can be outlines on empty places, or debris. An experiment that was
+    taken in several ways is named where nothing tells the limit of one of them, or where it divides in none."""
+    decision = judged.decision
     held: dict[int, list[PositiveUnit]] = defaultdict(list)
-    for unit, one in zip(judged.units, judged.decision.units, strict=True):
-        held[unit].append(one)
-    whole = [max(those, key=lambda one: one.nuclei) for those in held.values() if not any(one.divided for one in those)]
-    found = []
-    for source in dict.fromkeys(one.found_from for one in whole if one.found_from != "all_units"):
-        units = [one.unit for one in whole if one.found_from == source]
+    for index, one in zip(judged.units, decision.units, strict=True):
+        held[index].append(one)
+    whole = [next((one for one in those if one.found_from == "undivided"), None) or max(those, key=lambda one: one.nuclei) for those in held.values()
+             if any(one.found_from == "undivided" for one in those) or not any(one.divided for one in those)]
+    found: list[dict[str, Any]] = []
+    for source in dict.fromkeys(own.found_from for own in whole if own.found_from not in ("own", "all_units")):
+        units = [own.unit for own in whole if own.found_from == source]
         found.append({"code": "one_population", "limit_from": source, "units": [] if len(units) == len(held) else units})
+    counted = np.array(nuclei.groups)[nuclei.image] != nuclei.control
+    positive = float(judged.positive[counted].mean())
+    if decision.shift is None and 0 < (share := min(positive, 1 - positive)) <= FEW:
+        few = judged.positive == (positive <= .5)
+        images = np.bincount(nuclei.image[counted & few], minlength=len(nuclei.images))
+        found.append({"code": "few_of_one_kind", "kind": "positive" if positive <= .5 else "negative", "share": share,
+                      "images": [nuclei.images[index] for index in np.argsort(-images, kind="stable") if images[index]]})
     return found

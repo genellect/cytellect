@@ -11,9 +11,9 @@ from cytellect_analysis.images import sha256
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_api.db import jobs, revisions
 from cytellect_api.storage import read_json
-from cytellect_worker.main import process_one
 from cytellect_worker.region_comparisons import run_region_comparison
 from fastapi.testclient import TestClient
+from kept_child import kept_child, process_one  # noqa: F401
 from test_api_worker import HEADERS, authenticated
 from test_region_api import region_request, tiff_bytes
 

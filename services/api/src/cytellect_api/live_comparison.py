@@ -174,6 +174,8 @@ class LiveBrightness(RegionModel):
     # Of all images alike: a background that is missing in one of them (``without_background``) is subtracted from none.
     basis: Literal["above_background", "as_recorded"]
     without_background: list[str]
+    # The images whose background can hold light of the cells, because these cover more than 60% of the place.
+    crowded: list[str] | None
     # The exposure that the values were brought to; None when it is the same in all images, or could not be made up for.
     exposure_ms: float | None
 
@@ -184,7 +186,8 @@ class LivePositiveUnit(RegionModel):
     unit: str
     conditions: list[str]
     nuclei: int
-    positive: int
+    # None while it is not known whether all of them are positive or none (``LiveUndivided``).
+    positive: int | None
     limit: float
     # Where the limit stands on the axis, in bins from its left end.
     limit_at: float
@@ -199,14 +202,14 @@ class LivePositiveUnit(RegionModel):
 
 class LiveNuclei(RegionModel):
     """Every nucleus that was judged, column by column: its image by its place in ``images``, its number there, and whether
-    it is positive. Only the last changes with the slider."""
+    it is positive (None as long as that is not known). Only the last changes with the slider."""
     image: list[int]
     region: list[int]
-    positive: list[bool]
+    positive: list[bool] | None
 
 
 class LivePositive(RegionModel):
-    shift: float
+    shift: float | None
     axis: BrightnessAxis
     units: list[LivePositiveUnit]
     nuclei: LiveNuclei
@@ -244,13 +247,22 @@ class LiveComparison(RegionModel):
     positive: LivePositive | None
 
 
+class LiveUndivided(RegionModel):
+    """The answer about positive nuclei whose nuclei make one population in an experiment ("undivided" in ``positive.units``): whether
+    all of them are positive or none is not known, so there is no share. The histogram and the limit where the slider starts are
+    there; once the researcher sets the slider, also to 0, or names a control without the first antibody (``negative_control``), there is a ``LiveComparison``. The brightness is measured all the same."""
+    reason: Literal["positive_nuclei_not_divided"] = "positive_nuclei_not_divided"
+    images: list[str]
+    positive: LivePositive
+
+
 class LiveComparisonAnswer(RegionModel):
     # The design that this answers. A kept figure names it, so that it cannot be made of a design that changed meanwhile.
     experiment_sha256: str
     # In the order of the figure; one without a group while no image has one.
     groups: list[LiveGroup]
     # One for each measure asked for; an error code where it has no value in these results.
-    comparisons: list[LiveComparison | str]
+    comparisons: list[LiveComparison | LiveUndivided | str]
     # Images without values: the detection failed, or its files are gone.
     without_result: list[str]
     # Images that were detected with other settings, or measured in another way, than most: they are not in the figure.
@@ -266,11 +278,26 @@ def _part(model: type[RegionModel], row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _positive(judged, nuclei, place: dict[str, int]) -> dict[str, Any]:
-    """The limits and their histograms, and every nucleus. ``place``: that of every image in the answer."""
-    images = [place[fid] for fid in nuclei.images]
+    """The limits and their histograms, and every nucleus of the images in the answer, which does not hold those of a control without
+    the first antibody. ``place``: that of every image there."""
+    images = [place.get(fid) for fid in nuclei.images]
+    shown = [index for index, image in enumerate(nuclei.image.tolist()) if images[image] is not None]
     decision = judged.decision.model_dump(mode="json")
     return {"shift": decision["shift"], "axis": decision["axis"], "units": [_part(LivePositiveUnit, row) for row in decision["units"]],
-            "nuclei": {"image": [images[index] for index in nuclei.image.tolist()], "region": nuclei.region.tolist(), "positive": judged.positive.tolist()}}
+            "nuclei": {"image": [images[index] for index in nuclei.image[shown].tolist()], "region": nuclei.region[shown].tolist(),
+                       "positive": judged.positive[shown].tolist() if judged.decision.measured else None}}
+
+
+def _undivided(judged, nuclei) -> LiveUndivided:
+    return LiveUndivided.model_validate({"images": nuclei.images, "positive": _positive(judged, nuclei, {fid: index for index, fid in enumerate(nuclei.images)})})
+
+
+def _without(request: dict[str, Any], control: str | None) -> dict[str, Any]:
+    """The groups of a comparison without the control that has no first antibody: it says how bright negative nuclei are."""
+    if control is None:
+        return request
+    return {**request, "conditions": [name for name in request["conditions"] if name != control], "control": None if request["control"] == control else request["control"],
+            "contrasts": None if request["contrasts"] is None else [pair for pair in request["contrasts"] if control not in pair]}
 
 
 def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
@@ -343,11 +370,14 @@ class Read:
         self.source, self.left = source, left
         self._record: Callable[[dict[str, Any]], dict[str, Any]] | None = record
         self._told: dict[str, Any] | None = None
+        self._lock = threading.Lock()
 
     def told(self, value: dict[str, Any]) -> dict[str, Any]:
-        """The result with how its values came about. No limit and no test changes this, so the tables are let go after the first."""
-        if self._record is not None:
-            self._told, self._record = self._record(value), None
+        """The result with how its values came about. No limit and no test changes this, so the tables are let go after the first.
+        Two answers can ask at once: the second waits for what the first one finds."""
+        with self._lock:
+            if self._record is not None:
+                self._told, self._record = self._record(value), None
         return {**value, "record": self._told}
 
 
@@ -470,19 +500,24 @@ def register_live_comparison_routes(api, store, owner, workspace):
         # Nucleoli and nucleoplasm are results of their own; a figure is of one kind of outlines.
         inside = any((results[image.revision_id]["config"].get("recipe") or {}).get("source") == INSIDE_NUCLEI for image in body.images)
         tables = cache(lambda: joined(body.images, places, body.left_out, results, registered))
-        answers: list[LiveComparison | str] = []
+        answers: list[LiveComparison | LiveUndivided | str] = []
         left: tuple[list[str], list[str]] | None = None  # the images without values, and those measured in another way
         for measure in body.measures:
             if not supported(measure.selection) or inside:
                 answers.append(UNSUPPORTED)  # The others have their figures all the same.
                 continue
+            judges = positive_nuclei_of(measure.selection)
+            groups_compared = _without(request, None if judges is None else judges.negative_control)
+            if not groups_compared["conditions"]:
+                answers.append("no_valid_selected_measurements")
+                continue
             comparison = RegionComparisonRequestV3(mode="region-experimental-unit", version="3.0.0", selection=measure.selection,
-                                                   method=measure.method, p_from=measure.p_from, **request)
+                                                   method=measure.method, p_from=measure.p_from, **groups_compared)
             def read(comparison=comparison):
                 report, config, provenance, *left = tables()
                 return Read(comparison_source(report, config, comparison), tuple(left), lambda value: with_record(value, report, config, provenance)["record"])
             try:
-                if positive_nuclei_of(measure.selection) is not None:
+                if judges is not None:
                     key = [wid, measure.selection.model_dump(mode="json", exclude={"positivity": {"shift"}}), comparison.conditions, places, body.left_out,
                            [(image.field_id, image.revision_id, results[image.revision_id]["state"], registered.get(image.field_id, {}).get("image_info"))
                             for image in body.images]]
@@ -491,6 +526,9 @@ def register_live_comparison_routes(api, store, owner, workspace):
                 else:
                     held, judged = read(), None
                 left = held.left
+                if judged is not None and not judged.decision.measured:
+                    answers.append(_undivided(judged, held.source.nuclei))
+                    continue
                 answers.append(_answer(held.told(compare_source(held.source, comparison, judged=judged, nuclei=False)), judged, held.source.nuclei))
             except ValueError as error:
                 code = str(error)

@@ -62,10 +62,21 @@ def told(result, folder):
     return tuple((folder / name).read_text(encoding="utf-8") for name in ("figure-legend.md", "methods.md"))
 
 
+def level_of(analysis, fid):
+    """The background of a quarter by the definition: its own, or where less than 40% of it is free of cells that of the same quarter of
+    the other well, if that one shows more and is darker."""
+    found = {}
+    for well in DRUG:
+        record = analysis[0]["field_tables"][well + fid[3:]]["channel_provenance"][0]["background"]
+        found[well] = record["level"], record["blocks_used"] / (record["block_count"] - record["uniform_block_count"])
+    (own, free), (other, other_free) = found[fid[:3]], found[{"A01": "A12", "A12": "A01"}[fid[:3]]]
+    return min(own, other) if free < .4 <= other_free else own
+
+
 def of_unit(analysis, fid, *, ring):
     """The mean of an image by the definition: of every nucleus, with the pixels of its ring or without, above the background."""
     table = analysis[0]["field_tables"][fid]
-    level = table["channel_provenance"][0]["background"]["level"]
+    level = level_of(analysis, fid)
     rows = [(row["mean"], row["area_px"], row.get("ring_mean") or 0, row["ring_px"] if ring else 0) for row in table["rows"]]
     return np.mean([(mean * area + around * pixels) / (area + pixels) for mean, area, around, pixels in rows]) - level
 
@@ -114,7 +125,7 @@ def test_the_ratio_says_where_the_stain_went(tmp_path):
     result = compare(analysis, "log2_nucleus_over_ring")
     assert result["unit"] == "log2 ratio" and result["brightness"] is None and "place" not in result
     for fid, table in analysis[0]["field_tables"].items():
-        level, rows = table["channel_provenance"][0]["background"]["level"], table["rows"]
+        level, rows = level_of(analysis, fid), table["rows"]
         own = [math.log2((row["mean"] - level) / (row.get("ring_mean") - level)) for row in rows if row.get("ring_mean") is not None and row["mean"] > level and row.get("ring_mean") > level]
         assert units(result)[DRUG[fid[:3]], fid[-1]] == pytest.approx(np.mean(own), rel=1e-12)
         assert sum(row["field_id"] == fid for row in result["missingness"]) == len(rows) - len(own)
@@ -158,23 +169,25 @@ def test_images_without_rings_or_without_a_background_have_no_ratio():
 def test_positive_cells_are_judged_where_the_stain_is(tmp_path):
     """By the brightness over the nucleus and its ring; the ledger holds the values that were judged."""
     analysis = quarters()
-    result = compare(analysis, "positive_fraction", "cell")
+    with pytest.raises(ValueError, match="positive_nuclei_not_divided"):
+        compare(analysis, "positive_fraction", "cell")  # nothing tells which are positive, until the researcher sets the limit
+    result = compare(analysis, "positive_fraction", "cell", shift=0.0)
     assert result["positive"]["version"] == "positive-nuclei/1.1.0" and result["place"]["place"] == "cell"
     row = next(own for own in result["nucleus_ledger"] if own["field_id"] == "A12-1")
     table = analysis[0]["field_tables"]["A12-1"]
     own = next(own for own in table["rows"] if own["region_id"] == row["region_id"])
     whole = (own["mean"] * own["area_px"] + (own.get("ring_mean") or 0) * own["ring_px"]) / (own["area_px"] + own["ring_px"])
-    assert row["measured"] == pytest.approx(whole) and row["brightness"] == pytest.approx(whole - table["channel_provenance"][0]["background"]["level"])
+    assert row["measured"] == pytest.approx(whole) and row["brightness"] == pytest.approx(whole - level_of(analysis, "A12-1"))
     assert all(own["positive"] == (own["brightness"] > own["limit"]) for own in result["nucleus_ledger"])
     legend, methods = told(result, tmp_path)
     assert "A cell was positive when the mean FKHR brightness of its nucleus and the ring around it was above a limit" in legend
     assert "the brightness over every nucleus and its ring" in methods and axis_title(result)[0] == "FKHR-positive cells"
 
 
-def alike(images):
+def alike(images, **more):
     """The comparison with a limit for every setting. An image of the experiment "1 dim" is one of the experiment "1"."""
     request = asked(list(dict.fromkeys(group for group, _ in images)), "positive_fraction")
-    request["selection"]["positivity"]["gate_protocol"] = "positive-nuclei/1.1.0"
+    request["selection"]["positivity"].update(gate_protocol="positive-nuclei/1.1.0", **more)
     report, config = saved(images)
     for own in config["field_snapshot"].values():
         run = own["metadata"]["pair"].split()[0]
@@ -209,10 +222,13 @@ def test_every_setting_has_a_limit_of_its_own_and_the_ledger_names_it(tmp_path):
 
 
 def test_a_group_whose_settings_are_its_own_has_no_p_value():
-    """Most of its nuclei are positive: a limit of its own takes them for the negative ones."""
+    """All of its nuclei are positive, and nothing in them says so: no share is given. Where the researcher leaves the slider at its
+    start, they are taken for the negative ones, and no P value is made of it."""
     images = {(group, run): {"values": mixed("EdU", part, 200, seed), "settings": {"gain": gain, "scanned": True}}
               for seed, run in enumerate("123") for group, part, gain in (("Control", .05, 50.0), ("Drug", 1.0, 60.0))}
-    result = alike(images)
+    with pytest.raises(ValueError, match="positive_nuclei_not_divided"):
+        alike(images)
+    result = alike(images, shift=0.0)
     assert units(result)["Drug", "1"] < .2 and result["comparisons"] == [] and result["p_value"] == {"shown": False, "reason": "settings_differ", "from_two": False}
 
 

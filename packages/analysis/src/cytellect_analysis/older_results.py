@@ -1,34 +1,46 @@
-"""What results say now, and the saved ones of earlier versions do not. An export calculates every saved result again and compares
-the two, so an older one is calculated without this, as it was then:
-
-- how a brightness was decided for all images together, and which values were taken with other settings (comparison 3.0.0);
-- how many of the regions have saturated pixels, and that the images hold different types of numbers."""
+"""What results say now, and the saved ones of earlier versions do not. An export calculates every saved result again and compares the
+two, so an older one is calculated as it was then. ``TIMES`` names what came when, the latest last."""
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-# How much results said: before images of all types were taken, with the types of their numbers, and with their brightness.
-BEFORE_TYPES, BEFORE_BRIGHTNESS, NOW = range(3)
-# What a saved result can have been, the newest first.
-EARLIER = (BEFORE_BRIGHTNESS, BEFORE_TYPES)
-_SAID: ContextVar[int] = ContextVar("said_beside_the_numbers", default=NOW)
+# Beside the numbers: how many of the regions have saturated pixels, and that the images hold different types of numbers (#425).
+SAID = 1
+# The type of the numbers is that of each image and not of its plane, and a threshold given by hand is asked of the images that are
+# compared (#442).
+TYPES_OF_IMAGES = 2
+# No mean of values on different scales (#417).
+MEANS_OF_ONE_SCALE = 3
+# A comparison 3.0.0 decides for all its images together how their brightness is compared (brightness.py), and names the values that were
+# taken with other settings.
+BRIGHTNESS = 4
+TIMES = (0, SAID, TYPES_OF_IMAGES, MEANS_OF_ONE_SCALE, BRIGHTNESS)
+_TIME: ContextVar[int] = ContextVar("time_of_the_result", default=TIMES[-1])
 
 
 def said_now() -> bool:
-    return _SAID.get() > BEFORE_TYPES
+    return _TIME.get() >= SAID
+
+
+def types_of_images() -> bool:
+    return _TIME.get() >= TYPES_OF_IMAGES
+
+
+def means_of_one_scale() -> bool:
+    return _TIME.get() >= MEANS_OF_ONE_SCALE
 
 
 def brightness_decided() -> bool:
-    """Whether a comparison 3.0.0 decides for all its images together how their brightness is compared (brightness.py)."""
-    return _SAID.get() > BEFORE_BRIGHTNESS
+    return _TIME.get() >= BRIGHTNESS
 
 
 @contextmanager
-def as_before(said: int = BEFORE_TYPES) -> Iterator[None]:
-    token = _SAID.set(said)
+def as_before(time: int = 0) -> Iterator[None]:
+    """As results were calculated at one of the ``TIMES``."""
+    token = _TIME.set(time)
     try:
         yield
     finally:
-        _SAID.reset(token)
+        _TIME.reset(token)

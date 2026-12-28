@@ -2358,7 +2358,7 @@ export interface components {
             /** Level */
             level: number | null;
             /** Reason */
-            reason: "background_level_no_free_block" | null;
+            reason: ("background_level_no_free_block" | "background_level_saturated") | null;
         };
         /** Body_import_table_v1_workspaces__wid__tables_post */
         Body_import_table_v1_workspaces__wid__tables_post: {
@@ -2458,6 +2458,8 @@ export interface components {
             basis: "above_background" | "as_recorded";
             /** Without Background */
             without_background: string[];
+            /** Crowded */
+            crowded?: string[];
             /** Exposures */
             exposures: components["schemas"]["ExposureTaken"][];
             /** Exposure Ms */
@@ -3323,7 +3325,9 @@ export interface components {
          *     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
          *     them (``compared`` of their unit is false).
          *     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
-         *     negative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures
+         *     negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it).
+         *     ``few_of_one_kind``: only this ``share`` of all nuclei is of this ``kind``, and they lie in these ``images``, those with the most
+         *     first. They can be outlines on empty places or debris. ``exported_pictures``: so many ``fields`` are pictures
          *     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
          *     exposure than the others; what the brightness does about it is in ``BrightnessDecision``.
          */
@@ -3332,7 +3336,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "threshold_types_differ" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "few_of_one_kind" | "threshold_types_differ" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -3342,7 +3346,13 @@ export interface components {
             /** Fields */
             fields?: number | null;
             /** Limit From */
-            limit_from?: ("other_units" | "control" | "negatives") | null;
+            limit_from?: ("control" | "undivided") | null;
+            /** Kind */
+            kind?: ("positive" | "negative") | null;
+            /** Share */
+            share?: number | null;
+            /** Images */
+            images?: string[];
         };
         /**
          * ComparisonRecord
@@ -5107,6 +5117,8 @@ export interface components {
             basis: "above_background" | "as_recorded";
             /** Without Background */
             without_background: string[];
+            /** Crowded */
+            crowded: string[] | null;
             /** Exposure Ms */
             exposure_ms: number | null;
         };
@@ -5173,7 +5185,7 @@ export interface components {
             /** Groups */
             groups: components["schemas"]["LiveGroup"][];
             /** Comparisons */
-            comparisons: (components["schemas"]["LiveComparison"] | string)[];
+            comparisons: (components["schemas"]["LiveComparison"] | components["schemas"]["LiveUndivided"] | string)[];
             /** Without Result */
             without_result: string[];
             /** Measured Otherwise */
@@ -5306,7 +5318,7 @@ export interface components {
         /**
          * LiveNuclei
          * @description Every nucleus that was judged, column by column: its image by its place in ``images``, its number there, and whether
-         *     it is positive. Only the last changes with the slider.
+         *     it is positive (None as long as that is not known). Only the last changes with the slider.
          */
         LiveNuclei: {
             /** Image */
@@ -5314,7 +5326,7 @@ export interface components {
             /** Region */
             region: number[];
             /** Positive */
-            positive: boolean[];
+            positive: boolean[] | null;
         };
         /** LiveOmnibus */
         LiveOmnibus: {
@@ -5340,7 +5352,7 @@ export interface components {
         /** LivePositive */
         LivePositive: {
             /** Shift */
-            shift: number;
+            shift: number | null;
             axis: components["schemas"]["BrightnessAxis"];
             /** Units */
             units: components["schemas"]["LivePositiveUnit"][];
@@ -5358,7 +5370,7 @@ export interface components {
             /** Nuclei */
             nuclei: number;
             /** Positive */
-            positive: number;
+            positive: number | null;
             /** Limit */
             limit: number;
             /** Limit At */
@@ -5371,12 +5383,29 @@ export interface components {
              * Found From
              * @enum {string}
              */
-            found_from: "own" | "other_units" | "all_units" | "control" | "negatives";
+            found_from: "own" | "all_units" | "control" | "undivided";
             /**
              * Settings
              * @default 0
              */
             settings: number;
+        };
+        /**
+         * LiveUndivided
+         * @description The answer about positive nuclei whose nuclei make one population in an experiment ("undivided" in ``positive.units``): whether
+         *     all of them are positive or none is not known, so there is no share. The histogram and the limit where the slider starts are
+         *     there; once the researcher sets the slider, also to 0, or names a control without the first antibody (``negative_control``), there is a ``LiveComparison``. The brightness is measured all the same.
+         */
+        LiveUndivided: {
+            /**
+             * Reason
+             * @default positive_nuclei_not_divided
+             * @constant
+             */
+            reason: "positive_nuclei_not_divided";
+            /** Images */
+            images: string[];
+            positive: components["schemas"]["LivePositive"];
         };
         /** LiveUnit */
         LiveUnit: {
@@ -6787,7 +6816,9 @@ export interface components {
              */
             version: "positive-nuclei/1.0.0";
             /** Shift */
-            shift: number;
+            shift: number | null;
+            /** Measured */
+            measured: boolean;
             /** One Limit */
             one_limit: boolean;
             /** Units */
@@ -6805,7 +6836,9 @@ export interface components {
              */
             version: "positive-nuclei/1.1.0";
             /** Shift */
-            shift: number;
+            shift: number | null;
+            /** Measured */
+            measured: boolean;
             /** One Limit */
             one_limit: boolean;
             /** Units */
@@ -6830,9 +6863,14 @@ export interface components {
             place?: ("automatic" | "nucleus" | "cell") | null;
             /**
              * Shift
-             * @default 0
+             * @default null
              */
-            shift: number;
+            shift: number | null;
+            /**
+             * Negative Control
+             * @default null
+             */
+            negative_control: string | null;
         };
         /**
          * PositiveUnit
@@ -6846,7 +6884,7 @@ export interface components {
             /** Nuclei */
             nuclei: number;
             /** Positive */
-            positive: number;
+            positive: number | null;
             /** Limit */
             limit: number;
             /** Found */
@@ -6857,7 +6895,7 @@ export interface components {
              * Found From
              * @enum {string}
              */
-            found_from: "own" | "other_units" | "all_units" | "control" | "negatives";
+            found_from: "own" | "all_units" | "control" | "undivided";
             /** Divided */
             divided: boolean;
             /** Counts */
@@ -6877,7 +6915,7 @@ export interface components {
             /** Nuclei */
             nuclei: number;
             /** Positive */
-            positive: number;
+            positive: number | null;
             /** Limit */
             limit: number;
             /** Found */
@@ -6888,7 +6926,7 @@ export interface components {
              * Found From
              * @enum {string}
              */
-            found_from: "own" | "other_units" | "all_units" | "control" | "negatives";
+            found_from: "own" | "all_units" | "control" | "undivided";
             /** Divided */
             divided: boolean;
             /** Counts */

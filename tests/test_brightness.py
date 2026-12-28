@@ -95,6 +95,34 @@ def test_the_time_of_a_scanned_image_is_no_exposure():
     assert left(mixed) == {"scanned": [(False, ["A1", "A3", "B1", "B3"]), (True, ["A2", "B2"])]}
 
 
+@pytest.mark.parametrize("sign", [{"pinhole_um": 30.0}, {"detector": "GaAsP PMT"}, {"detector": "HyD 1"}])
+def test_an_image_that_may_have_been_scanned_is_not_divided_by_its_time(sign):
+    """The file does not say what the microscope was. A spinning disk has a pinhole and a camera, so the time is named and not used."""
+    times = {"exposure_ms": lambda fid, run: 3000.0 if fid == "B1" else 1000.0}
+    found = decide_brightness(images(**times, **sign))
+    assert set(factors(found).values()) == {1} and found.exposure_ms is None and "exposure_ms" in left(found) and not found.comparable
+    # A file that says that it was no scanner is believed, and so is one without any sign.
+    for settings in ({**sign, "scanned": False}, {}, {"detector": "ORCA-Flash4.0"}):
+        assert factors(decide_brightness(images(**times, **settings)))["B1"] == pytest.approx(1 / 3)
+
+
+def test_a_crowded_image_takes_the_background_of_the_open_ones_beside_it():
+    """A treatment that thins the cells would else be a difference of the background: in a layer without gaps the darkest places hold
+    light of the cells."""
+    level = {"A1": 400.0, "B1": 100.0, "A2": 90.0, "B2": 110.0, "A3": 300.0, "B3": 320.0}
+    free = {"A1": .35, "B1": .7, "A2": .1, "B2": .6, "A3": .1, "B3": .02}
+    known = [one.model_copy(update={"free": free[one.field_id]}) for one in images(background=lambda fid, run: level[fid])]
+    found = decide_brightness(known)
+    assert {fid: (one.background, one.background_from) for fid, one in found.images.items()} == {
+        "A1": (100, "unit"), "B1": (100, "image"), "A2": (90, "image"), "B2": (110, "image"),  # its own is lower and stays
+        "A3": (300, "image"), "B3": (320, "image")}
+    assert found.crowded == ["A3", "B3"]  # nothing beside them shows more: said, and subtracted all the same
+    assert decide_brightness([one.model_copy(update={"free": .4}) for one in known]).images["A1"].background == 400
+    # One that was taken in another way says nothing of it.
+    other = [one.model_copy(update={"settings": one.settings.model_copy(update={"gain": 2.0 if one.field_id == "B1" else 1.0})}) for one in known]
+    assert decide_brightness(other).images["A1"].background == 400 and decide_brightness(other).crowded == ["A1", "A3", "B3"]
+
+
 def test_a_picture_for_looking_at_is_named_and_never_divided():
     found = decide_brightness(images(exposure_ms=lambda fid, run: 200.0 if run == "2" else 100.0, exported=True))
     assert found.exported == ["A1", "A2", "A3", "B1", "B2", "B3"] and found.exposure_ms is None and list(left(found)) == ["exposure_ms"]

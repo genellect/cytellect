@@ -232,7 +232,7 @@ class BackgroundLevelProvenance(_AutomaticRecord):
     blocks_used: Count
     uniform_block_count: Count
     level: FiniteFloat | None
-    reason: Literal["background_level_no_free_block"] | None
+    reason: Literal["background_level_no_free_block", "background_level_saturated"] | None
 
     @model_validator(mode="after")
     def consistent_outcome(self):

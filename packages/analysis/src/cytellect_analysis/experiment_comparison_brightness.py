@@ -42,6 +42,12 @@ def recorded_background(provenance: Mapping[str, Any]) -> float | None:
     return record.get("level", record.get("background_median"))
 
 
+def free_share(provenance: Mapping[str, Any]) -> float | None:
+    """How much of an image is free of cells: the part of its blocks in which the background was looked for."""
+    record = provenance.get("background") or {}
+    return record["blocks_used"] / of if (of := record.get("block_count", 0) - record.get("uniform_block_count", 0)) > 0 else None
+
+
 def _settings(image_info: Mapping[str, Any], channel_id: str, kind: str) -> ImageSettings:
     """``kind``: the type of the measured values. That of a sum is wider than the one in which the file holds its planes. Fractions are
     one type, and a colour of 8 bits is one of 8 bits also where the file keeps it with more (acquisition_record.number_type)."""
@@ -66,7 +72,7 @@ def _images(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mappi
     for field in sources:
         if field["field_id"] in places:
             own = _provenance(field, channel_id)
-            images.append(BrightnessImage(field_id=field["field_id"], unit=places[field["field_id"]], background=recorded_background(own),
+            images.append(BrightnessImage(field_id=field["field_id"], unit=places[field["field_id"]], background=recorded_background(own), free=free_share(own),
                                           settings=_settings(field.get("image_info") or {}, channel_id, own["dtype"])))
     return images
 
@@ -78,7 +84,7 @@ def decide(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mappin
 
 def backgrounds(sources: Iterable[Mapping[str, Any]], channel_id: str, places: Mapping[str, str]) -> dict[str, float | None]:
     """The background of every compared image, for ratios inside each of them: one image without any takes it from no other."""
-    return {fid: None if found is None else found[0] for fid, found in backgrounds_of(_images(sources, channel_id, places)).items()}
+    return {fid: None if found is None else found[0] for fid, found in backgrounds_of(_images(sources, channel_id, places))[0].items()}
 
 
 def measured_pixels(tables: Mapping[str, Mapping[str, Any]], channel_id: str) -> dict[tuple[str, int], int]:

@@ -41,7 +41,7 @@ def why_not(settings, first="A", second="B", *, within=True, **more):
 
 
 @pytest.mark.parametrize("marker", sorted(PUBLIC))
-@pytest.mark.parametrize("shift", [0, 1.5])
+@pytest.mark.parametrize("shift", [None, 0, 1.5])
 def test_images_that_were_all_taken_alike_have_the_limits_of_1_0_0(marker, shift):
     earlier = json.loads(decide_positive(runs(marker), above_background=True, shift=shift).model_dump_json())
     now = json.loads(decide_positive_alike({0: runs(marker)}, above_background=True, shift=shift).model_dump_json())
@@ -79,10 +79,14 @@ def test_the_classes_are_the_settings_that_the_brightness_leaves():
 
 
 def test_a_group_with_settings_of_its_own_in_every_run_is_not_compared():
-    """Where most nuclei of a group are positive, a limit of its own takes them for the negative ones: its share shrinks. The
-    comparison refuses these groups, so no P value is made of it."""
+    """Where most nuclei of a group are positive, a limit of its own cannot tell them from negative ones: no share is
+    given. Left where the slider starts, its share shrinks. The comparison refuses these groups, so no P value is made of it."""
     treated, control = mixed("EdU", 1.0, 500, 1), mixed("EdU", .02, 500, 2)
-    shrunk = decide_positive_alike({0: {"1": {"A": treated}}, 1: {"1": {"B": control}}}, above_background=True)
+    values = {0: {"1": {"A": treated}}, 1: {"1": {"B": control}}}
+    unknown = decide_positive_alike(values, above_background=True)
+    assert not unknown.measured and {own.positive for own in unknown.units} == {None} and unknown.units[0].found_from == "undivided"
+    shrunk = decide_positive_alike(values, above_background=True, shift=0.0)
+    assert shrunk.measured and [own.limit for own in shrunk.units] == [own.limit for own in unknown.units]
     shares = [own.positive / own.nuclei for own in shrunk.units]
     assert shares[0] < .1 and abs(shares[0] - shares[1]) < .1
     own_gain = {f"{group}_{run}": {"gain": gain, "scanned": True} for run in "123" for group, gain in (("A", 50.0), ("B", 60.0))}
@@ -111,6 +115,20 @@ def test_exposures_that_were_not_corrected_for_part_no_class_while_they_are_near
     times = [100.0, 101.5, 104.0, 109.0, 180.0, 185.0]
     own = decide_brightness([BrightnessImage(field_id=f"A_{index}", unit="1", settings=ImageSettings(exposure_ms=time)) for index, time in enumerate(times)])
     assert own.exposure_ms is None and [taken_alike(own)[f"A_{index}"] for index in range(6)] == [0, 0, 0, 0, 1, 1]
+
+
+def test_one_setting_in_doubt_withholds_every_share_and_a_control_settles_only_its_own():
+    """Nothing is taken from one class to another, also not what a control without the first antibody says."""
+    known, bright = mixed("EdU", .3, 400, 1), mixed("EdU", 1.0, 400, 2) / 10
+    values = {0: {"1": {"A": known}}, 1: {"1": {"A": bright}}}
+    found = decide_positive_alike(values, above_background=True)
+    assert [(own.settings, own.found_from, own.positive) for own in found.units] == [(0, "own", None), (1, "undivided", None)] and not found.measured
+    negative = mixed("EdU", 0.0, 400, 3)
+    beside = {**values, 1: {"1": {**values[1]["1"], "none": negative / 10}}}
+    settled = decide_positive_alike(beside, above_background=True, control="none")
+    assert settled.measured and [own.found_from for own in settled.units] == ["own", "control"] and settled.units[1].positive > 350
+    elsewhere = {**values, 0: {"1": {**values[0]["1"], "none": negative}}}
+    assert not decide_positive_alike(elsewhere, above_background=True, control="none").measured
 
 
 def test_no_class_without_a_nucleus_to_judge_stops_the_others():

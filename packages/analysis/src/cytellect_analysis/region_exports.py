@@ -34,7 +34,7 @@ from .nuclear_detection import (
 from .nuclear_detection import PROTOCOL as SIZED_PROTOCOL
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
-from .older_results import EARLIER, as_before
+from .older_results import TIMES, as_before
 from .plan_adoption import planning_methods, validate_revision_plan
 from .region_contracts import (
     AdoptedNuclearRecipe,
@@ -608,14 +608,20 @@ def _descriptive_shapes(result, dependencies, config):
 
 def _recompute_statistics(report, config, result, dependencies=None, provenance=None, features=None):
     """A saved result, calculated again: by the rules of today, or by those of its time if it was saved before (older_results.py)."""
-    calculated = _calculate_statistics(report, config, result, dependencies, provenance, features)
-    if not _matches(result, calculated):
-        for said in EARLIER:
-            with as_before(said):
-                older = _calculate_statistics(report, config, result, dependencies, provenance, features)
-            if _matches(result, older):
-                return older
-    return calculated
+    today = _calculate_statistics(report, config, result, dependencies, provenance, features)
+    if _matches(result, today):
+        return _as_written(result, today)
+    for time in reversed(TIMES[:-1]):
+        with as_before(time):
+            older = _calculate_statistics(report, config, result, dependencies, provenance, features)
+        if _matches(result, older):
+            return _as_written(result, older)
+    return today
+
+
+def _as_written(saved, calculated):
+    """Without the parts that are empty and that the saved result does not know."""
+    return {key: value for key, value in calculated.items() if key in saved}
 
 
 def _matches(saved, calculated) -> bool:

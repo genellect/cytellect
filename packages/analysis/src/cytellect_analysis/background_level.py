@@ -17,6 +17,7 @@ Definitions and the images that it was tried on: docs/methods.md, "Background le
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -36,8 +37,11 @@ ALGORITHM = "cytellect-background-level"
 PROTOCOL_VERSION = "2.0.0"
 BLOCK_PX = 16
 DARK = .05
-Failure = Literal["background_level_no_free_block"]
+Failure = Literal["background_level_no_free_block", "background_level_saturated"]
 NO_FREE_BLOCK: Failure = "background_level_no_free_block"
+SATURATED: Failure = "background_level_saturated"
+# Where cameras of 10 to 16 bits end. An image whose darkest places hold the largest value that there is shows no background.
+ENDS = frozenset(2 ** bits - 1 for bits in range(10, 17))
 CONSTANTS = {"block_px": BLOCK_PX, "perinuclear_margin_px": PERINUCLEAR_MARGIN_PX, "margin_metric": "euclidean",
              "min_free_fraction": .5, "level_of_block": "median", "quantile_of_levels": DARK, "quantile_method": "linear"}
 # How many pixels are read at once: a large field never has to be held as a whole.
@@ -85,20 +89,29 @@ def background_levels(channels: Mapping[str, np.ndarray], regions: Regions) -> d
     if not all(is_plane(image) for image in channels.values()):
         raise ValueError("region_source_shape_or_dtype_invalid")
     parts: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {cid: [] for cid in channels}
+    largest = dict.fromkeys(channels, 0)
     for rows in band_rows(regions.shape, PIXELS_AT_ONCE, BLOCK_PX):
         free = ~perinuclear_rows(regions, rows)
         for cid, image in channels.items():
             pixels = np.asarray(image[rows])
+            if pixels.dtype.kind == "u":
+                largest[cid] = max(largest[cid], int(pixels.max()))
             parts[cid].append(_levels(pixels, free & np.isfinite(pixels) if pixels.dtype.kind == "f" else free))
             let_go(image)
         let_go(*regions.labels if isinstance(regions, Occupied) else (regions,))
     of = (regions.shape[0] // BLOCK_PX) * (regions.shape[1] // BLOCK_PX)
 
-    def level(found: np.ndarray, uniform: np.ndarray) -> BackgroundLevel:
+    def level(found: np.ndarray, uniform: np.ndarray, end: float) -> BackgroundLevel:
         aside = int(uniform.sum()) if not uniform.all() else 0
         if aside:
             found = found[~uniform]
         if not found.size:
             return BackgroundLevel(None, 0, of, 0, NO_FREE_BLOCK)
-        return BackgroundLevel(float(np.quantile(found, DARK)), int(found.size), of, aside)
-    return {cid: level(*(np.concatenate(part) for part in zip(*bands, strict=True))) for cid, bands in parts.items()}
+        dark = float(np.quantile(found, DARK))
+        return BackgroundLevel(None, 0, of, 0, SATURATED) if dark >= end else BackgroundLevel(dark, int(found.size), of, aside)
+
+    def end_of(cid: str) -> float:
+        """The value at which an image is cut off, as far as its type and its largest value say."""
+        kind = channels[cid].dtype
+        return math.inf if kind.kind != "u" or kind.itemsize > 2 else largest[cid] if largest[cid] in ENDS else int(np.iinfo(kind).max)
+    return {cid: level(np.concatenate([found for found, _ in bands]), np.concatenate([uniform for _, uniform in bands]), end_of(cid)) for cid, bands in parts.items()}

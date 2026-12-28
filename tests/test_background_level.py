@@ -111,3 +111,18 @@ def test_a_pixel_without_a_number_is_not_free_and_nothing_free_is_a_reason():
         background_level(image, labels[1:])
     with pytest.raises(ValueError, match="region_source_shape_or_dtype_invalid"):
         background_level(image.astype(complex), labels)
+
+
+def test_a_background_at_the_end_of_the_values_is_none():
+    """An overexposed image: its darkest places are cut off, too."""
+    for kind, end in ((np.uint8, 255), (np.uint16, 65535), (np.uint16, 4095)):
+        image = np.full((128, 128), end, kind)
+        image[::9, ::7] = end - 5
+        found = background_level(image, np.zeros(image.shape, np.uint32))
+        assert (found.level, found.blocks, found.reason) == (None, 0, module.SATURATED), (kind, end)
+        # A third as bright it is a background like any other.
+        assert background_level(image // 3, np.zeros(image.shape, np.uint32)).level == end // 3
+    # 4,095 in the middle of brighter values is no end.
+    image = np.full((128, 128), 4095, np.uint16)
+    image[::9, ::7] = 9000
+    assert background_level(image, np.zeros(image.shape, np.uint32)).level == 4095

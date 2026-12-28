@@ -180,7 +180,9 @@ def brightness_sentences(result: dict[str, Any], *, said: bool = False) -> list[
         borrowed = sum(own["background_from"] == "unit" for own in found["images"].values())
         if borrowed or not said:
             sentences.append("The background of each image was subtracted" + (
-                f"; in {_images(borrowed)}, in which none was found, that of the images of the same {words(result)[0]} that were taken alike" if borrowed else "") + ".")
+                f"; in {_images(borrowed)}, in which none was found or cells cover more than 60% of the place, that of the images of the same {words(result)[0]} that were taken alike" if borrowed else "") + ".")
+        if crowded := len(found.get("crowded") or []):
+            sentences.append(f"In {_images(crowded)} the cells cover more than 60% of the place, and no image that was taken alike shows more: the background that was subtracted there can hold light of the cells.")
     else:
         sentences.append(f"The background was not subtracted from any image, because it is not known for {len(found['without_background'])} of the {count}.")
     if exposures := found["exposures"]:
@@ -263,25 +265,29 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
 
     one, several, _ = words(result)
     stain, units, called = _stain(result), found["units"], _limits_named(result)
-    ways = len({own.get("settings", 0) for own in units})
-    how = (f"found for each {one} and each of the {ways} settings of the microscope that its images were taken with" if ways > 1 else f"the same for all {several}" if found["one_limit"] and len(units) > 1
-           else f"found in each {one} between the two populations of its nuclei" if all(own["found_from"] == "own" for own in units) else f"found for each {one}, the same for all its groups")
+    ways, sources = len({own.get("settings", 0) for own in units}), {own["found_from"] for own in units}
+    how = (f"found for each {one} and each of the {ways} settings of the microscope that its images were taken with" if ways > 1 and sources != {"undivided"}
+           else f"that the researcher set, for each {one} by how bright its nuclei are" if sources == {"undivided"} and not (found["one_limit"] and len(units) > 1)
+           else f"the same for all {several}" if found["one_limit"] and len(units) > 1
+           else f"found in each {one} between the two populations of its nuclei" if sources == {"own"}
+           else f"found between the two populations that the nuclei of all {several} make together{', for each ' + one + ' by how strongly it was stained' if len({own['found'] for own in units}) > 1 else ''}"
+           if sources == {"all_units"} else f"found for each {one}, the same for all its groups")
     limits = [_grouped(_number(own["limit"])) for own in units]
     values = (limits[0] if len(set(limits)) == 1 else _listed(f"{limit} in {name}" for limit, name in zip(limits, called, strict=True)) if ways == 1 or len(units) <= 4 else
               " to ".join(_grouped(_number(end(own["limit"] for own in units))) for end in (min, max)))
     what = ("cell", f"the mean {stain} brightness of its nucleus and the ring around it") if over_cells(result) else ("nucleus", f"its mean {stain} brightness")
     sentences = [f"A {what[0]} was positive when {what[1]} was above a limit {how} ({values}); {sum(own['nuclei'] for own in units):,} nuclei were judged."]
-    where = {"other_units": f"is that of the other {several}", "control": "is the upper end of the control without the first antibody",
-             "negatives": "is the upper end of their negative nuclei"}
+    where = {**({} if sources == {"all_units"} else {
+                 "all_units": f"lies between the two populations that the nuclei of all {several}{' taken with the same settings' if ways > 1 else ''} make together"}),
+             "control": "is from the control without the first antibody", "undivided": "is the choice of the researcher"}
     for source, told in where.items():
         own = [name for name, unit in zip(called, units, strict=True) if not unit["divided"] and unit["found_from"] == source]
         if own and ways > 1:
             which = f"any of these {len(units)} limits" if len(own) == len(units) else f"{len(own)} of these {len(units)} limits"
-            sentences.append(f"The nuclei do not divide into two populations for {which}; {'it' if len(own) == 1 else 'each of them'} {told}"
-                             + (" taken with the same settings." if source == "other_units" else "."))
+            sentences.append(f"The nuclei do not divide into two populations for {which}; {'it' if len(own) == 1 else 'each of them'} {told}.")
         elif own:
             sentences.append(f"The nuclei of {f'every {one}' if len(own) == len(units) > 1 else _listed(own)} do not divide into two populations; the limit {told}.")
-    if found["shift"]:
+    if found["shift"] and any(own["found_from"] != "undivided" for own in units):
         sentences.append(f"The researcher moved {'the limit' if len(units) == 1 else 'all limits together'}: {_written('times', 2 ** found['shift'])} times as far from the background as they were found.")
     return sentences
 
@@ -325,12 +331,14 @@ def positive_methods(result: dict[str, Any]) -> list[str]:
 
     one, several, _ = words(result)
     alike, called = found["version"] != VERSION, _limits_named(result)
-    lines = [f"Positive nuclei ({found['version']}): the brightness {'over every nucleus and its ring' if over_cells(result) else 'inside every nucleus'}, as it is compared, was looked at on a scale that is "
-             f"linear around the background and logarithmic above it. The nuclei of all groups of one {one} {'whose images were taken with the same settings ' if alike else ''}were taken together. "
-             "The limit is the middle of the widest gap between two populations. A gap holds at most "
-             "half as many nuclei as the top of the smaller population, and this one counts as a population only when it is improbable (below 1 in 10,000) as the end of the larger "
-             f"one. Where the nuclei do not divide, the limit is that of the other {several}{' taken with the same settings' if alike else ''}, or the upper end of the negative nuclei (99 in 100 of them lie below it). "
-             "Neither the groups nor the share of positive nuclei enter the limit.", *positive_sentences(result)]
+    scaled = ", after a factor for each of them that lays its nuclei on those of the others" if result["brightness"]["basis"] == "above_background" else ""
+    lines = [f"Positive nuclei ({found['version']}): the brightness {'over every nucleus and its ring' if over_cells(result) else 'inside every nucleus'}, as it is compared, was looked at on a scale that is linear around the background and "
+             f"logarithmic above it. {'Images that were taken with other settings were judged apart from each other, each time by the same rule. ' if alike else ''}The nuclei of all groups of one {one} were taken together. The limit is the middle of the widest gap between two populations. A gap holds at most "
+             "half as many nuclei as the top of the smaller population, and this one counts as a population only when it is improbable as the end of the larger "
+             f"one: below 1 in 10,000, or 1 in 1,000 where no nucleus lies between them over a fourfold distance. Where the nuclei of one {one} do not divide by themselves, the gap is looked for in the nuclei of all {several} together{scaled}; two populations that overlap count when the nuclei between them are at most 80% as dense as at the smaller top, their tops lie at least 2.5-fold apart, "
+             f"and more than half of the {several} show both. One that does not show both itself keeps this limit only where half and twice the limit change its share by at most "
+             "5 points. The groups do not enter the limit. Without two populations and without a control no share of positive nuclei is given until "
+             "the researcher sets the limit.", *positive_sentences(result)]
     if found["shift"]:
         lines.append("Limits as found: " + ", ".join(f"{name} {_grouped(_number(own['found']))}" for name, own in zip(called, found["units"], strict=True)) + ".")
     counts = "; ".join(f"{name}: {own['positive']:,} of {own['nuclei']:,}" for name, own in zip(called, found["units"], strict=True)) if alike else ", ".join(
