@@ -19,8 +19,8 @@ from .field_summary_source import field_observations
 from .positive_nuclei import Found, find_limits, place_limits
 from .positive_nuclei_contracts import PositiveDecision
 
-# Fewer nuclei of one kind than this are named beside the figure.
-FEW = .05
+# When no more than this part of the nuclei of an experiment is of one kind, that is said beside the figure.
+FEW = .1
 
 
 @dataclass(frozen=True)
@@ -105,18 +105,25 @@ def ledger(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
 
 
 def notes(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
-    """That the nuclei of an experiment do not divide into two populations, and where its limit is from; and that hardly any
-    nucleus is of one kind, with the images that hold these: they can be outlines on empty places, or debris."""
+    """That the nuclei of an experiment do not divide into two populations, and where its limit is from; and in which
+    hardly any nucleus is of one kind, with the images that hold these: they can be outlines on empty places, or debris."""
     decision = judged.decision
     found: list[dict[str, Any]] = []
     for source in dict.fromkeys(own.found_from for own in decision.units if not own.divided and own.found_from not in ("own", "all_units")):
         units = [own.unit for own in decision.units if not own.divided and own.found_from == source]
         found.append({"code": "one_population", "limit_from": source, "units": [] if len(units) == len(decision.units) else units})
-    counted = np.array(nuclei.groups)[nuclei.image] != nuclei.control
-    positive = float(judged.positive[counted].mean())
-    if decision.shift is None and 0 < (share := min(positive, 1 - positive)) <= FEW:
-        few = judged.positive == (positive <= .5)
-        images = np.bincount(nuclei.image[counted & few], minlength=len(nuclei.images))
-        found.append({"code": "few_of_one_kind", "kind": "positive" if positive <= .5 else "negative", "share": share,
+    if decision.shift is not None:
+        return found
+    # Counted where one limit was found: in each experiment, or in all of them together. The others would hide it.
+    unit, counted = nuclei.unit[nuclei.image], np.array(nuclei.groups)[nuclei.image] != nuclei.control
+    few: dict[str, list[tuple[list[str], np.ndarray, np.ndarray]]] = defaultdict(list)
+    for names, own in [([], counted)] if decision.one_limit else [([nuclei.units[index][0]], counted & (unit == index)) for index in np.unique(unit[counted])]:
+        for kind, those in (("positive", own & judged.positive), ("negative", own & ~judged.positive)):
+            if 0 < those.sum() <= FEW * own.sum():
+                few[kind].append((names, own, those))
+    for kind, parts in few.items():
+        images = np.bincount(np.concatenate([nuclei.image[those] for *_, those in parts]), minlength=len(nuclei.images))
+        found.append({"code": "few_of_one_kind", "kind": kind, "units": [name for names, *_ in parts for name in names],
+                      "share": float(sum(those.sum() for *_, those in parts) / sum(own.sum() for _, own, _ in parts)),
                       "images": [nuclei.images[index] for index in np.argsort(-images, kind="stable") if images[index]]})
     return found

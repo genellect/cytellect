@@ -3326,8 +3326,8 @@ export interface components {
          *     them (``compared`` of their unit is false).
          *     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
          *     negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it).
-         *     ``few_of_one_kind``: only this ``share`` of all nuclei is of this ``kind``, and they lie in these ``images``, those with the most
-         *     first. They can be outlines on empty places or debris. ``exported_pictures``: so many ``fields`` are pictures
+         *     ``few_of_one_kind``: only this ``share`` of the nuclei of the ``units`` (without them: of all, which have one limit) is of this
+         *     ``kind``, and they lie in these ``images``, those with the most first. They can be outlines on empty places or debris. ``exported_pictures``: so many ``fields`` are pictures
          *     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
          *     exposure than the others; what the brightness does about it is in ``BrightnessDecision``.
          */

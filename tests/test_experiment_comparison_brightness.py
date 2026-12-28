@@ -206,11 +206,11 @@ def test_cells_without_a_gap_do_not_make_a_difference_of_the_background(tmp_path
     crowd(["Drug"])
     result = analyze_region_comparison(report, config, asked_for)
     assert units(result) == pytest.approx(units(usual)) and "crowded" not in result["brightness"]
-    assert "in which none was found or cells cover more than 60% of the place, that of the images of the same experiment" in told(result, tmp_path / "one")[0]
+    assert "in which none was found or nuclei and their surroundings leave less than 40% of the place free, that of the images of the same experiment" in told(result, tmp_path / "one")[0]
     crowd(["DMSO", "Drug"])
     result = analyze_region_comparison(report, config, asked_for)
     assert len(result["brightness"]["crowded"]) == len(config["field_snapshot"])
-    assert "the cells cover more than 60% of the place, and no image that was taken alike shows more: the background that was subtracted there can hold light of the cells." in told(result, tmp_path / "both")[0]
+    assert "the nuclei and their surroundings leave less than 40% of the place free, and no image that was taken alike shows more: the background that was subtracted there can hold light of the cells." in told(result, tmp_path / "both")[0]
 
 
 def test_numbers_of_other_bits_and_pictures_for_looking_at_are_named():
@@ -323,9 +323,23 @@ def test_a_few_nuclei_of_the_other_kind_are_named_with_their_images():
     assert (note["code"], note["kind"]) == ("few_of_one_kind", "negative") and 0 < note["share"] < .05
     dark = {row["field_id"] for row in result["nucleus_ledger"] if not row["positive"]}
     assert set(note["images"]) == dark and len(dark) == 3
+    assert note["units"] == list(PLATES)
     moved = compared(images, "positive_fraction", more={"shift": .1})  # the limit is the researcher's own
     assert "few_of_one_kind" not in [note["code"] for note in moved["notes"]]
     assert noted(compared(plates(), "positive_fraction")) == []
+
+
+def test_a_few_nuclei_of_the_other_kind_are_named_in_their_own_experiment():
+    """Dark nuclei with six outlines on empty places, beside two plates with both kinds: 97 % positive, and over all plates nothing is rare."""
+    images = plates()
+    for (group, plate), image in images.items():
+        if plate == PLATES[2]:
+            dark = image["values"][image["values"] < 150]
+            image["values"] = np.append(3000 + dark, [4.0, 5, 6, 7, 8, 9]) if group == "Compound" else 3000 + dark
+    result = compared(images, "positive_fraction")
+    note = next(note for note in result["notes"] if note["code"] == "few_of_one_kind")
+    assert (note["units"], note["kind"]) == ([PLATES[2]], "negative") and note["share"] == pytest.approx(6 / sum(image["values"].size for (_, plate), image in images.items() if plate == PLATES[2]))
+    assert note["images"] == [row["field_id"] for row in result["nucleus_ledger"] if row["experimental_unit"] == PLATES[2] and not row["positive"]][:1]
 
 
 def test_one_population_gives_no_share_until_the_researcher_sets_the_limit(tmp_path):

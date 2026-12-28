@@ -1921,7 +1921,7 @@ found in every compared image and from the settings that the files record, how t
 reads no pixel. The compared brightness of a region is `(measured − background) × factor`, for a sum over a region
 `(sum − pixels × background) × factor`.
 
-- **Crowded images.** Where cells cover most of the place, the darkest one holds light of the cells. When the background was found in
+- **Crowded images.** Where nuclei and their surroundings (8 px) leave little place free, the darkest one holds light of the cells. When the background was found in
   less than 40% of the blocks of an image (`blocks_used` of [its record](#background-level-200-2026-12-25), without the empty
   ones), the image takes the middle background of the images beside it that show more, if that is lower: images of the
   same experiment, taken with the same settings. Where there is none, its own is subtracted and the legend names how many images
@@ -2017,9 +2017,14 @@ by at most 5 points. Otherwise it is not known, and neither is the comparison.
    the researcher sets the slider. Any number, also 0 for the proposed place, is a limit that the researcher set: the shares are those
    of that limit, and the legend says whose choice it is.
 
-**Hardly any nucleus of one kind.** When at most 5% of all nuclei are positive, or negative, by the limits as they were found, a line
-says so (`few_of_one_kind`, with the kind, its share and the images that hold these nuclei, those with the most first), and nothing is withheld. Outlines on
-empty places or on a scale bar and clumps of debris make such a second population out of one.
+**Hardly any nucleus of one kind.** When at most 10% of the nuclei of an experiment are positive, or negative, by its limit as it was found, a
+line names the experiment (`few_of_one_kind`, with the kind, its share and the images that hold these nuclei, those with the most first),
+and nothing is withheld. With one limit for all animals they are counted together. A few outlines on empty places, a scale bar, debris or a few very
+bright nuclei make such a second population out of one, and the limit then lies on the wrong side of all others: in simulated
+experiments with 2% of empty outlines among dark nuclei, 45 of the 47 that were given a share called them positive. The line names all of these; with 5% of empty
+outlines a bound of 5% would name 28 of 60, one of 10% names all. A real 3% looks the same, so nothing but the line is possible: leaving
+out the outlines that are as dark as the background in every colour changes no call in 82 colours of public pictures, but it does not help either. In
+the 12 colours with a few outlines without any marker, none of these was dark in the nuclear stain.
 
 **Animals that hold one group each** have one limit from all nuclei together when a brightness means the same in all.
 
