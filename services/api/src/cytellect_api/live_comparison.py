@@ -173,7 +173,7 @@ class LiveBrightness(RegionModel):
     # Of all images alike: a background that is missing in one of them (``without_background``) is subtracted from none.
     basis: Literal["above_background", "as_recorded"]
     without_background: list[str]
-    # The images whose background can hold light of the cells, because these leave hardly any free place.
+    # The images whose background can hold light of the cells, because these cover more than 60% of the place.
     crowded: list[str] | None
     # The exposure that the values were brought to; None when it is the same in all images, or could not be made up for.
     exposure_ms: float | None

@@ -110,14 +110,14 @@ def test_a_crowded_image_takes_the_background_of_the_open_ones_beside_it():
     """A treatment that thins the cells would else be a difference of the background: in a layer without gaps the darkest places hold
     light of the cells."""
     level = {"A1": 400.0, "B1": 100.0, "A2": 90.0, "B2": 110.0, "A3": 300.0, "B3": 320.0}
-    free = {"A1": .05, "B1": .7, "A2": .1, "B2": .6, "A3": .1, "B3": .02}
+    free = {"A1": .35, "B1": .7, "A2": .1, "B2": .6, "A3": .1, "B3": .02}
     known = [one.model_copy(update={"free": free[one.field_id]}) for one in images(background=lambda fid, run: level[fid])]
     found = decide_brightness(known)
     assert {fid: (one.background, one.background_from) for fid, one in found.images.items()} == {
         "A1": (100, "unit"), "B1": (100, "image"), "A2": (90, "image"), "B2": (110, "image"),  # its own is lower and stays
         "A3": (300, "image"), "B3": (320, "image")}
     assert found.crowded == ["A3", "B3"]  # nothing beside them shows more: said, and subtracted all the same
-    assert decide_brightness([one.model_copy(update={"free": .2}) for one in known]).images["A1"].background == 400
+    assert decide_brightness([one.model_copy(update={"free": .4}) for one in known]).images["A1"].background == 400
     # One that was taken in another way says nothing of it.
     other = [one.model_copy(update={"settings": one.settings.model_copy(update={"gain": 2.0 if one.field_id == "B1" else 1.0})}) for one in known]
     assert decide_brightness(other).images["A1"].background == 400 and decide_brightness(other).crowded == ["A1", "A3", "B3"]

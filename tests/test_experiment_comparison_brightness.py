@@ -206,11 +206,11 @@ def test_cells_without_a_gap_do_not_make_a_difference_of_the_background(tmp_path
     crowd(["Drug"])
     result = analyze_region_comparison(report, config, asked_for)
     assert units(result) == pytest.approx(units(usual)) and "crowded" not in result["brightness"]
-    assert "in which none was found or cells leave hardly any free place, that of the images of the same experiment" in told(result, tmp_path / "one")[0]
+    assert "in which none was found or cells cover more than 60% of the place, that of the images of the same experiment" in told(result, tmp_path / "one")[0]
     crowd(["DMSO", "Drug"])
     result = analyze_region_comparison(report, config, asked_for)
     assert len(result["brightness"]["crowded"]) == len(config["field_snapshot"])
-    assert "the cells leave hardly any free place: the background that was subtracted there can hold light of the cells." in told(result, tmp_path / "both")[0]
+    assert "the cells cover more than 60% of the place, and no image that was taken alike shows more: the background that was subtracted there can hold light of the cells." in told(result, tmp_path / "both")[0]
 
 
 def test_numbers_of_other_bits_and_pictures_for_looking_at_are_named():

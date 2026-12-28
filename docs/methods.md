@@ -1921,17 +1921,19 @@ found in every compared image and from the settings that the files record, how t
 reads no pixel. The compared brightness of a region is `(measured − background) × factor`, for a sum over a region
 `(sum − pixels × background) × factor`.
 
-- **Crowded images.** Where cells leave hardly any free place, the darkest one holds light of the cells. When the background was found in
-  less than a fifth of the blocks of an image (`blocks_used` of [its record](#background-level-200-2026-12-25), without the empty
+- **Crowded images.** Where cells cover most of the place, the darkest one holds light of the cells. When the background was found in
+  less than 40% of the blocks of an image (`blocks_used` of [its record](#background-level-200-2026-12-25), without the empty
   ones), the image takes the middle background of the images beside it that show more, if that is lower: images of the
   same experiment, taken with the same settings. Where there is none, its own is subtracted and the legend names how many images
   that are (`crowded`). Without this, a treatment that thins the cells makes a difference of the background. Pieces of 256 px of
   public images, crowded against open ones of the same picture, difference of the found background in percent of the brightest nuclei:
 
-  | | Pictures with both | Error above 10% before | One in ten at least, before | Error above 10% now |
-  |---|---|---|---|---|
-  | Nuclear stain | 61 | 7% | 5% | 0% |
-  | Other colours | 23 | 35% | 26% | 4% |
+  | Free part | Pieces | Too high by more than 10%, before | Now |
+  |---|---|---|---|
+  | Nuclear stain, below 20% | 2,532 | 4% | 0% |
+  | Nuclear stain, 20 to 40% | 1,102 | 6% | 0% |
+  | Other colours, below 20% | 96 | 39% | 0% |
+  | Other colours, 20 to 40% | 220 | 23% | 0% |
 
   15 more pictures hold crowded pieces only (11 and 4): there nothing makes up for it. Only one study design was tried: pieces of one picture.
 - **All images above their background, or none.** An image without a level of its own gets the middle one of the images of the

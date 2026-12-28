@@ -33,9 +33,9 @@ from .regions import Id, RegionModel
 VERSION: Literal["brightness/1.0.0"] = "brightness/1.0.0"
 # A stack that shows this much less of the depth than another one lacks a part of the light (docs/methods.md).
 DEPTH_TOLERANCE = .25
-# With less free place than this an image is crowded: its background is too high by more than a quarter of the bright nuclei in one
-# of four pieces of public images (docs/methods.md).
-CROWDED = .2
+# With less free place than this an image is crowded: in a quarter of such pieces of public images the background of a colour other than
+# the nuclear one is too high by more than a tenth of the bright nuclei (docs/methods.md).
+CROWDED = .4
 
 Positive = Annotated[FiniteFloat, Field(gt=0)]
 Name = Annotated[str, Field(min_length=1, max_length=200)]
@@ -98,7 +98,7 @@ class BrightnessImage(RegionModel):
 class ImageBrightness(RegionModel):
     """What becomes of the measured values of one image: (value - background) * factor."""
     background: FiniteFloat | None
-    # "unit": no background was found in the image, or cells leave hardly any free place there, and that of the images beside it is used.
+    # "unit": no background was found in the image, or cells cover most of the place there, and that of the images beside it is used.
     background_from: Literal["image", "unit"] | None
     factor: Positive
 
@@ -135,7 +135,7 @@ class BrightnessDecision(RegionModel):
     # The images in which no background was found, nor in any that was taken like them in the same experiment. While there is
     # one, no image has its background subtracted.
     without_background: list[Id]
-    # The images in which cells leave hardly any free place, and no image that was taken like them in the same experiment shows more:
+    # The images in which cells cover most of the place, and no image that was taken like them in the same experiment shows more:
     # their background can hold light of the cells.
     crowded: list[Id] = Field(default_factory=list, exclude_if=lambda images: not images)
     # The exposures where they differ, and the one that all values are brought to: None when they are left as they are.
@@ -194,7 +194,7 @@ def _filled(images: Sequence[BrightnessImage], name: str) -> dict[str, float | N
 
 def _backgrounds(images: Sequence[BrightnessImage]) -> tuple[dict[str, tuple[float, Literal["image", "unit"]] | None], list[str]]:
     """The background of every image: its own, or the middle one of the images of its experiment that were taken like it. Where cells
-    leave hardly any free place, what looks like the background holds light of the cells: such an image takes the background of
+    cover most of the place, what looks like the background holds light of the cells: such an image takes the background of
     the images beside it that show more, unless its own is lower. Also those for which there is no such image."""
     def beside(image: BrightnessImage) -> list[float]:
         alike = [other for other in images if other.background is not None and other.unit == image.unit and _alike(other.settings, image.settings)]

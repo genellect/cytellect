@@ -177,9 +177,9 @@ def brightness_sentences(result: dict[str, Any], *, said: bool = False) -> list[
         borrowed = sum(own["background_from"] == "unit" for own in found["images"].values())
         if borrowed or not said:
             sentences.append("The background of each image was subtracted" + (
-                f"; in {_images(borrowed)}, in which none was found or cells leave hardly any free place, that of the images of the same {words(result)[0]} that were taken alike" if borrowed else "") + ".")
+                f"; in {_images(borrowed)}, in which none was found or cells cover more than 60% of the place, that of the images of the same {words(result)[0]} that were taken alike" if borrowed else "") + ".")
         if crowded := len(found.get("crowded") or []):
-            sentences.append(f"In {_images(crowded)} the cells leave hardly any free place: the background that was subtracted there can hold light of the cells.")
+            sentences.append(f"In {_images(crowded)} the cells cover more than 60% of the place, and no image that was taken alike shows more: the background that was subtracted there can hold light of the cells.")
     else:
         sentences.append(f"The background was not subtracted from any image, because it is not known for {len(found['without_background'])} of the {count}.")
     if exposures := found["exposures"]:
