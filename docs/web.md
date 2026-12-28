@@ -321,18 +321,19 @@ nothing about what was stained, and a picture in transmitted light is called so,
 
 The groups, the independent runs or animals and the control are read from the folders and names of the fields chosen
 together (`readExperiment` in `experiment-reading.ts`). It is one reading with that of the colours: a word is one thing, wherever
-it stands. A field is one entry
-with the paths of all its files. What the plan reads in them as a colour, a height or a time is taken out as it cuts it
+it stands. A field is one entry with the paths of all its files. What the plan reads in them as a colour, a height or a time is taken out as it cuts it
 (`restOf` in `import-plan.ts`) and is neither a group nor a run. A stain in the place where another name says nothing but a control is
 the sample (`control_1`, `NCL_1`) and names no channel; GFP is so only where nothing but controls and stains stands there. A word that the
 plan knows for a colour and could not use (`A488`, `A647` in names that do not match) is said, and is a group only where the names tell no other.
 
-Two forms come out of it. The screens place the images added to a design of two groups by `suggestAssignments`
+Two forms come out of it, always from the names of all images of the workspace: one more image is told by what it has in common with the
+others. Images go where those of the same name stand, whatever the researcher calls the group now; what was placed or taken out by hand stays
+so. An image of a day with one group waits, as that may be another run. The screens place the images added to a design of two groups by `suggestAssignments`
 (`assignment-suggestions.ts`), and the design is saved without a question; until 2026-12-27 they took the folder above the file for the group and
 the one above it for the run, whatever these were called. `layoutOf` (`experiment-layout.ts`) gives the experiment design 2.0.0, with
 several groups, a further difference, animals, and null where the names are silent. No screen uses it yet.
 
- A plus or a minus on one side of a word stays with it
+A plus or a minus on one side of a word stays with it
 (`-Dox`, `RFP+`), also at an end of the name. What is left is cut into what it says alone
 (`experiment-marks.ts`: a run, an animal, a date, a dose or a time, the count of an image, a word), and the names are laid
 over each other folder by folder (`experiment-columns.ts`). What can mean only one thing is used:
@@ -357,7 +358,12 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
   other, is only offered as the animal, because a number beside a side may count its pictures (`4KI1B1L` to `4KI1B4L` and
   `4KI1B1R` to `4KI1B6R` in zenodo.3985099), and one beside before and after the places in a dish. A number at the end is
   offered only where both sides have the same ones and no other number is there.
-- The number behind an siRNA that the control beside it has not says which one it is (`siCtrl`, `siNCL-1`, `siNCL-2`).
+- A number behind a word counts repeats only where something says so: every group has the same numbers or several, they go on from one group to
+  the next (`WT1`, `WT2`, `KO3`, `KO4`), the word is there without a number too, or a control has several. Else it belongs to the name:
+  `KO1` and `KO2` beside `WT`, `siCDK1` beside `siNIN`, `IL2` beside `IL6`.
+- A mark that is not explained and parts every group in the same two to four values is a further difference (`P7`, `P14`, `P28`; `H1` to `H3`;
+  1000 and 3000 cells), and so are times from `T0`. Letters that usually count are none (`s1`, `c1`, `P1`, `M1`).
+- `R1`, `R2`, `R3` are runs. `P1`, `M1` and, beside a control that has several, `#11` are animals where each is in one group alone.
 - The rows of a plate (`B - 02`, `C - 02`) are places and no groups.
 - Upper and lower case, a blank, a hyphen and an underscore make no other word (`ZnO PEEK`, `ZnO-PEEK`). A misspelt word
   stays a group of its own. One character of a script without capitals is a whole word (「薬1」, 「右1」, 「3日」); a letter
@@ -368,10 +374,11 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
   takes turns with another word in front of the same numbers is a group (「正常1」, 「患者1」).
 
 Whatever differs among fields that are put together and was not used is returned as unread, with what every field has
-there, so that a mean does not hide it: marks that can mean several things (`#1`, `P3`, `C1`, four digits, a number
+there, so that a mean does not hide it: marks that can mean several things (`#1`, `P1`, `C1`, four digits, a number
 between words, a minus sign that may be a hyphen), wells, slides and sections, sides, a second lens, runs or days that only
 some names have, and the colour of pictures that the plan leaves alone, as no field tells it. Only the number at the end of a
-name and a position go without saying. At most one reading of the marks is offered, with what it would do; it is never used
+name and a position go without saying. 「実験」 names these marks; a press on one picks its images, and they are moved to another group or run
+together (`MoveFields.tsx`), as are any others that are picked there. At most one reading of the marks is offered, with what it would do; it is never used
 by itself.
 
 A field has no group when its name has nothing in common with the others, or when it shows another picture again, which
@@ -391,12 +398,13 @@ together and the mark that tells them apart is among the unread.
 |---|---|---|---|
 | First evaluation, 75 of 54 studies | 36 / 9 / 28 / 2 | 64 / 5 / 5 / 1 | 63 / 11 / 1 / 0 |
 | Second evaluation, 67 of 30 other studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 / 0 |
-| All 142 with the code of today, on the fields of the plan | 76 / 27 / 39 / 0 | 132 / 9 / 1 / 0 | 126 / 15 / 1 / 0 |
+| Review, 116 of 63 other studies, by somebody else, with the rules of 2026-12-28 | 66 / 10 / 37 / 3 | 92 / 24 / 0 / 0 | 59 / 49 / 8 / 0 |
+| The 258 of these three with the code of today, on the fields of the plan | 149 / 40 / 69 / 0 | 225 / 32 / 1 / 0 | 185 / 66 / 7 / 0 |
 | 36 made sets of names of Japanese laboratories, written before they were read | 32 / 1 / 3 / 0 | 27 / 8 / 1 / 0 | 28 / 8 / 0 / 0 |
 | 32 other made sets, with rules corrected on the 36 | 30 / 0 / 2 / 0 | 31 / 1 / 0 / 0 | 27 / 5 / 0 / 0 |
 
 The corrections helped the names on which they were made and not the new ones: the rules of the first evaluation read 36
-of the 67 right, the corrected ones 34. Made names say less than those of studies: they are regular. What a new study brings are other ways of writing. The last row is no test of new
+of the 67 right, the corrected ones 34. Made names say less than those of studies: they are regular. What a new study brings are other ways of writing. The row of the code of today is no test of new
 names: rules and the words for a control were completed on these studies as well. Examples of every kind stand in
 `experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word. Where every
 image has a number of its own that is said (`Td066_0D`, `Td071_3D`), the mark beside it is not (0D and 3D, a side, a
