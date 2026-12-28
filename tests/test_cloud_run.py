@@ -6,10 +6,14 @@ import time
 
 import pytest
 from bundles import work_of
+from cytellect_analysis.steps import step_done
+from cytellect_analysis.temporary_storage import claimed_scratch
+from cytellect_api.config import Settings
 from cytellect_api.db import Store, jobs, revisions, workspaces
-from cytellect_worker.cloud.bundle_store import FOLDER
-from cytellect_worker.cloud.run import run_bundle
-from cytellect_worker.supervision import AnalysisSession
+from cytellect_worker.child import _run_job
+from cytellect_worker.cloud.bundle_store import FOLDER, BundleFiles
+from cytellect_worker.cloud.run import _keep_only, run_bundle
+from cytellect_worker.supervision import SIGN, AnalysisSession
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field, region_request
@@ -54,6 +58,37 @@ def test_a_session_does_the_next_job_in_the_same_process_and_nothing_stays_of_th
         assert {path.name for path in (root / FOLDER / "workspaces").iterdir() if any(path.rglob("*.*"))} == {"another"}
     finally:
         session.stop()
+
+
+def test_the_engine_that_a_session_keeps_running_keeps_its_folder(tmp_path):
+    runs = tmp_path / "runs"
+    with claimed_scratch(runs, "j-") as engine:
+        (engine / "model").write_bytes(b"model")
+        (runs / "11111111-1111-4111-8111-111111111111/output").mkdir(parents=True)
+        (runs / "left.json").write_text("{}", encoding="utf-8")
+        _keep_only(tmp_path, {"files": []})
+        assert (engine / "model").is_file() and len([*runs.iterdir()]) == 2  # With its journal.
+    _keep_only(tmp_path, {"files": []})
+    assert not [*runs.iterdir()]
+
+
+def test_a_long_fetch_is_not_taken_for_a_hang(tmp_path, monkeypatch):
+    signs = []
+
+    def fetch_all(self):
+        step_done()
+        signs.append((tmp_path / SIGN).is_file())
+        raise ValueError("bundle_file_damaged")
+
+    monkeypatch.setattr(BundleFiles, "fetch_all", fetch_all)
+    _run_job(None, Settings(tmp_path), {"kind": "analysis"}, tmp_path / "request.json", {"files": [], "absent_rows": [], "absent_files": []})
+    assert signs == [True] and json.loads((tmp_path / "status.json").read_text(encoding="utf-8")) == {"error": "bundle_file_damaged"}
+
+
+def test_a_storage_that_does_not_answer_lets_the_job_wait_again(tmp_path, analysed):
+    work = work_of(*analysed)
+    work["files"][0]["url"] = (tmp_path / "nowhere").as_uri()
+    assert run_bundle(tmp_path / "container", work).error == "storage_unavailable"
 
 
 def test_a_job_whose_bundle_lacks_something_fails_and_says_so(tmp_path, analysed):
