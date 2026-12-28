@@ -284,8 +284,14 @@ def test_a_container_that_is_told_to_end_gives_its_job_back(web, tmp_path, at_wo
     web.app.state.spawner = None  # Whoever gets it next would change it again.
     slow = tmp_path / "slow.py"
     slow.write_text("""
-import sys
+import signal, sys
 from cytellect_worker.cloud import runner
+listen = signal.signal
+def told(number, *rest):
+    listen(number, *rest)
+    if number == signal.SIGTERM:
+        print("ready", file=sys.stderr, flush=True)
+signal.signal = told
 def waits(root, work, session, cancel, memory_mb):
     print("begun", file=sys.stderr, flush=True)
     assert cancel.wait(60)
@@ -296,12 +302,11 @@ sys.exit(runner.main([]))
     process = subprocess.Popen([sys.executable, str(slow)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                env=alone(tmp_path))
     try:
+        assert process.stderr.readline() == "ready\n"  # Before that it is ended as any other program.
         if at_work:
             process.stdin.write(json.dumps({"ticket": web.tickets.asked.pop(), "base": web.base}) + "\n")
             process.stdin.flush()
             assert process.stderr.readline() == "begun\n"
-        else:
-            time.sleep(3)
         process.terminate()
         assert process.wait(20) == 0
         job = web.job(queued["job_id"])
