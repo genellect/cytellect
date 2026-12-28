@@ -1985,6 +1985,10 @@ reads no pixel. The compared brightness of a region is `(measured − background
 
   The bound was chosen on these pictures; there is no separate set. 25 and 7 pictures hold no open piece: nothing makes up for it there. A background that
   really is higher in a crowded image (light from out of focus) is taken too low by this.
+
+  The image takes that background also where its own is lower. Taking the lower of the two (until 2026-12-29) made a crowded group
+  brighter where backgrounds differ from image to image: in 500 simulated studies without a difference (one group crowded, four experiments, ten images
+  each, backgrounds with a standard deviation of 10) 33% found one at a signal of 50, 19% at 100 and 4% at 1,000; now 4, 6 and 4%.
 - **A colour with another ID in some images** is read under the ID that it has there ([one colour of many images](#values-of-any-type-any-number-of-channels-any-size-2026-12-25)): its background, settings, saturation and pixels. Images without it
   take no part, neither in this decision nor in the limits between positive and negative nuclei, and the result names them.
 - **All images above their background, or none.** An image without a level of its own gets the middle one of the images of the

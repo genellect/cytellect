@@ -1,4 +1,5 @@
 """How the brightness of the compared images is decided (brightness.py). 合成の最小の数値：画像はなく、背景と設定の値だけを書く。"""
+import numpy as np
 import pytest
 from cytellect_analysis.brightness import (
     BrightnessDecision,
@@ -114,13 +115,27 @@ def test_a_crowded_image_takes_the_background_of_the_open_ones_beside_it():
     known = [one.model_copy(update={"free": free[one.field_id]}) for one in images(background=lambda fid, run: level[fid])]
     found = decide_brightness(known)
     assert {fid: (one.background, one.background_from) for fid, one in found.images.items()} == {
-        "A1": (100, "unit"), "B1": (100, "image"), "A2": (90, "image"), "B2": (110, "image"),  # its own is lower and stays
+        "A1": (100, "unit"), "B1": (100, "image"), "A2": (110, "unit"), "B2": (110, "image"),  # also where its own is lower
         "A3": (300, "image"), "B3": (320, "image")}
     assert found.crowded == ["A3", "B3"]  # nothing beside them shows more: said, and subtracted all the same
     assert decide_brightness([one.model_copy(update={"free": .4}) for one in known]).images["A1"].background == 400
     # One that was taken in another way says nothing of it.
     other = [one.model_copy(update={"settings": one.settings.model_copy(update={"gain": 2.0 if one.field_id == "B1" else 1.0})}) for one in known]
     assert decide_brightness(other).images["A1"].background == 400 and decide_brightness(other).crowded == ["A1", "A3", "B3"]
+
+
+def test_what_a_crowded_image_takes_makes_no_group_brighter():
+    """The lower of the two was taken first: with backgrounds that differ from image to image a crowded group came out 8 % brighter,
+    and 33 of 100 studies without a difference found one."""
+    rng = np.random.default_rng(0)
+    changes = []
+    for _ in range(300):
+        places = [(f"{group}{run}{number}", str(run)) for group in "AB" for run in range(4) for number in range(5)]
+        level = {fid: 100 + rng.normal(0, 10) for fid, _ in places}
+        found = decide_brightness([one.model_copy(update={"free": .2 if one.field_id[0] == "A" else .8}) for one in images(places, background=lambda fid, run, level=level: level[fid])])
+        crowded, open_ = (np.mean([brightness(level[fid] + 50, found.images[fid]) for fid, _ in places if fid[0] == group]) for group in "AB")
+        changes.append(crowded - open_)
+    assert abs(np.mean(changes)) < .6  # of 50; it was 4
 
 
 def test_a_picture_for_looking_at_is_named_and_never_divided():

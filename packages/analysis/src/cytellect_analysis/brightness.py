@@ -195,7 +195,7 @@ def _filled(images: Sequence[BrightnessImage], name: str) -> dict[str, float | N
 def _backgrounds(images: Sequence[BrightnessImage]) -> tuple[dict[str, tuple[float, Literal["image", "unit"]] | None], list[str]]:
     """The background of every image: its own, or the middle one of the images of its experiment that were taken like it. Where nuclei
     and their surroundings leave little place free, what looks like the background holds light of the cells: such an image takes the background of
-    the images beside it that show more, unless its own is lower. Also those for which there is no such image."""
+    the images beside it that show more. Also those for which there is no such image."""
     def beside(image: BrightnessImage) -> list[float]:
         alike = [other for other in images if other.background is not None and other.unit == image.unit and _alike(other.settings, image.settings)]
         return [other.background for other in alike if not other.crowded and other.background is not None]
@@ -210,10 +210,11 @@ def _backgrounds(images: Sequence[BrightnessImage]) -> tuple[dict[str, tuple[flo
             found[image.field_id] = (statistics.median(others), "unit") if (others := any_beside(image)) else None
         else:
             found[image.field_id] = image.background, "image"
-            if image.crowded and not (others := beside(image)):
+            if image.crowded and (others := beside(image)):
+                # Also where its own is lower: taking the lower of the two would make every crowded group brighter.
+                found[image.field_id] = statistics.median(others), "unit"
+            elif image.crowded:
                 crowded.append(image.field_id)
-            elif image.crowded and (level := statistics.median(others)) < image.background:
-                found[image.field_id] = level, "unit"
     return found, sorted(crowded)
 
 
