@@ -104,8 +104,12 @@ TAKEN = {
 }
 
 
+# Of these files the voltage was not read before.
+BEFORE = {"retina.lif": [None], "septin.lsm": [None] * 3}
+
+
 def taken(channel):
-    return {name: getattr(channel, name) for name in ChannelAcquisition.model_fields if getattr(channel, name) is not None}
+    return {name: getattr(channel, name) for name in ChannelAcquisition.model_fields if name != "before" and getattr(channel, name) is not None}
 
 
 @pytest.mark.parametrize("name", TAKEN)
@@ -114,6 +118,9 @@ def test_how_the_colours_of_a_scanned_image_were_taken(name):
         for channel, said in zip(file.pictures[0].channels, TAKEN[name], strict=True):
             assert (channel.gain, channel.digital_gain, channel.light_power, channel.pinhole_um) == pytest.approx(said, rel=1e-5, abs=1e-9)
             assert channel.scanned is True and channel.exposure_ms is None  # no camera
+        # What was read before is kept beside it: comparisons 2.x go by it.
+        assert [channel.before or (channel.exposure_ms, channel.gain) for channel in file.pictures[0].channels] == [
+            (None, gain and pytest.approx(gain)) for gain in BEFORE.get(name, [gain for gain, *_ in TAKEN[name]])]
 
 
 @needs_fiji

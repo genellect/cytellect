@@ -78,7 +78,8 @@ def scan(kept=0.75, voltage=738, time=1000):
 
 def test_a_scanned_image_has_a_gain_a_laser_and_a_pinhole_and_no_exposure():
     assert scan()["channels"]["c1"] == {
-        "exposure_ms": None, "gain": 738, "binning": None, "detector": None, "light_power": 25, "pinhole_um": 95.5, "scanned": True}
+        "exposure_ms": None, "gain": 738, "binning": None, "detector": None, "light_power": 25, "pinhole_um": 95.5, "scanned": True,
+        "before": {"exposure_ms": 1000, "gain": None, "binning": None, "detector": None}}
     # A record without what is read since then keeps its bytes.
     assert list(AcquisitionRecord(channels={"c1": {"exposure_ms": 5}}).model_dump()["channels"]["c1"]) == ["exposure_ms", "gain", "binning", "detector"]
 
@@ -173,6 +174,34 @@ def with_records(exposures, dates=None):
         field["image_info"]["acquisition"] = record
         field["metadata"]["acquisition_date"] = None
     return report, config
+
+
+def paired_days(*channels):
+    """Three days that hold both groups, each with how its images were taken."""
+    report, config = with_records(1000.0)
+    for fid, field in config["field_snapshot"].items():
+        field["image_info"]["acquisition"]["channels"]["actin"] = channels[int(fid[1:])]
+        field["metadata"]["pair"] = f"r{fid[1:]}"
+    return report, config
+
+
+def test_settings_that_are_read_since_take_no_p_value_from_a_comparison_2():
+    """Comparisons 2.x have none when any setting differs, also between days that hold both groups. They keep to what they knew."""
+    request, plain = recorded(paired=True, test="paired-t"), {"exposure_ms": None, "gain": 700.0, "binning": None, "detector": None}
+    usual = analyze_region_comparison(*paired_days(plain, plain, plain), request)
+    assert usual["acquisition"]["test_withheld"] == [] and usual["comparisons"][0]["p_value"] == pytest.approx(.0202, abs=1e-4)
+    laser = [{**plain, "light_power": power, "pinhole_um": 60.0 + power, "scanned": True} for power in (2.0, 2.0, 2.5)]
+    # A Nikon file: 1 stood for the voltage, and the time of the image for an exposure. One of the days was imported before.
+    before = {"exposure_ms": 1000.0, "gain": 1.0, "binning": None, "detector": None}
+    nikon = [{**plain, "gain": gain, "scanned": True, "before": before} for gain in (103.0, 90.0)]
+    lsm = [{**plain, "gain": gain, "scanned": True, "before": dict.fromkeys(before)} for gain in (849.0, 660.0, 849.0)]
+    for channels, same in ((laser, True), ([*nikon, before], None), (lsm, None)):
+        found = analyze_region_comparison(*paired_days(*channels), request)
+        assert found["comparisons"] == usual["comparisons"] and found["acquisition"]["test_withheld"] == [] and found["acquisition"]["settings"]["differences"] == []
+        assert not same or found["acquisition"] == usual["acquisition"]
+    # A comparison 3.0.0 weighs all of them.
+    infos = {str(index): {"acquisition": {"channels": {"actin": own}}} for index, own in enumerate(laser)}
+    assert [row["item"] for row in compare_settings(infos, ["actin"])["differences"]] == ["light_power"] and compare_settings(infos, ["actin"], before=True)["differences"] == []
 
 
 def test_same_records_are_tested_without_any_statement_or_typed_date():
