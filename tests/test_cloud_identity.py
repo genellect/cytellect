@@ -251,7 +251,7 @@ def answered(app, browser, *, headers=None, cookies=None):
 # Asked by the machines that watch the service. The third names its caller by another token (test_cloud_maintenance.py), and the
 # analysis containers show a ticket (test_cloud_worker_routes.py).
 SERVICE = {("GET", "/v1/health"): 200, ("GET", "/v1/ready"): 200, ("POST", "/v1/internal/maintenance/tick"): 403,
-           **{("POST", f"/v1/internal/worker/{name}"): 401 for name in ("start", "heartbeat", "outputs", "finish")}}
+           **{("POST", f"/v1/internal/worker/{name}"): 401 for name in ("start", "claim", "heartbeat", "outputs", "finish")}}
 INVITED = {("GET", "/v1/health"): 200, ("POST", "/v1/invitations/redeem"): 422}  # An invitation says who asks.
 OPEN_ROUTES = {
     "server": INVITED,
