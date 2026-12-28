@@ -152,7 +152,7 @@ class BundleStore(Store):
     """A Store whose rows run_bundle() has put into its database (run.py). The watchdogs of the job read its lease there."""
 
     def __init__(self, settings: Settings, bundle: Mapping[str, Any]):
-        super().__init__(settings.data_dir, workspace_retention_mode=settings.workspace_retention_mode)
+        super().__init__(settings.data_dir, database_url=settings.database_url, workspace_retention_mode=settings.workspace_retention_mode)
         self.missing: list[str] = []
         self.made: set[Path] = set()  # Arrays that were made for this job, and compared with what is recorded.
         self._absent = {tuple(row) for row in bundle["absent_rows"]}
