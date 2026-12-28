@@ -9,6 +9,8 @@ same; only concurrency differs, and the showcase serializes requests anyway.
 from __future__ import annotations
 
 import contextlib
+import errno
+import os
 import sys
 import types
 from collections.abc import Iterator
@@ -58,6 +60,32 @@ def numeric_font_weights():
     return undo
 
 
+def request_bodies():
+    """``cytellect_api.request_body`` ends the check of a body at its first error, for which pydantic-core has the
+    argument ``_use_prebuilt`` (uv.lock). The one of Pyodide does not know it. Without it a wrong body can be checked to
+    its end, which costs only the visitor's own browser; what is accepted, and the answer to the rest, are the same.
+    Returns an undo callable, or None when no change was needed.
+    """
+    from cytellect_api import request_body
+    from pydantic_core import SchemaValidator, core_schema
+
+    try:
+        SchemaValidator(core_schema.any_schema(), _use_prebuilt=False)
+        return None
+    except TypeError:
+        pass
+
+    def validator(schema, _use_prebuilt=False):
+        return SchemaValidator(schema)
+
+    request_body.SchemaValidator = validator  # type: ignore[assignment,misc]
+
+    def undo():
+        request_body.SchemaValidator = SchemaValidator  # type: ignore[misc]
+
+    return undo
+
+
 class _UnavailablePsutil(types.ModuleType):
     """Import placeholder: process supervision is replaced by the inline executor."""
 
@@ -79,3 +107,17 @@ def ensure_psutil_importable() -> bool:
         sys.modules["psutil"] = _UnavailablePsutil("psutil")
         return True
     return False
+
+
+def _no_link(source, destination, *_args, **_kwargs):
+    raise OSError(errno.EPERM, "the file system has no hard links", str(source))
+
+
+def ensure_link() -> bool:
+    """Pyodide has no ``os.link``. The worker copies a file where the disk refuses a second name (kept_files.py), and is
+    told so here. Returns True when the refusal was installed.
+    """
+    if hasattr(os, "link"):
+        return False
+    os.link = _no_link  # type: ignore[assignment]
+    return True

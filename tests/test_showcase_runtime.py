@@ -344,6 +344,47 @@ def test_matplotlib_310_numeric_weight_shim_is_reversible(monkeypatch):
     assert font_manager.weight_dict == before
 
 
+def test_the_check_of_a_body_works_with_the_older_pydantic_core_of_pyodide(monkeypatch):
+    import pydantic_core
+    from cytellect_api import request_body
+    from cytellect_showcase import _compat
+    from pydantic import TypeAdapter, ValidationError
+
+    assert _compat.request_bodies() is None  # uv.lock pins one that knows the argument: no change
+    known = pydantic_core.SchemaValidator
+
+    def older(schema, config=None):
+        return known(schema, config)
+
+    monkeypatch.setattr(pydantic_core, "SchemaValidator", older)
+    monkeypatch.setattr(request_body, "SchemaValidator", older)
+    body = TypeAdapter(request_body.Checked[list[int]])
+    with pytest.raises(TypeError):
+        body.validate_python([1])
+    undo = _compat.request_bodies()
+    assert undo is not None and body.validate_python([1, 2]) == [1, 2]
+    with pytest.raises(ValidationError):
+        body.validate_python(["x"])
+    undo()
+    assert request_body.SchemaValidator is older
+
+
+def test_a_kept_file_is_copied_where_the_interpreter_has_no_links(tmp_path, monkeypatch):
+    from cytellect_showcase import _compat
+    from cytellect_worker.kept_files import keep_file
+
+    assert _compat.ensure_link() is False  # CPython has them: no change
+    link = os.link
+    monkeypatch.delattr(os, "link")
+    try:
+        assert _compat.ensure_link() is True
+        (tmp_path / "a").write_bytes(b"outlines")
+        keep_file(tmp_path / "a", tmp_path / "b")
+        assert (tmp_path / "b").read_bytes() == b"outlines" and (tmp_path / "a").stat().st_nlink == 1
+    finally:
+        os.link = link
+
+
 def test_drain_publishes_handler_failures_with_safe_codes(seed, tmp_path, fake_replay, isolated, monkeypatch):
     """A failing or crashing job is finished (never left running) with an allowlisted code only."""
     from cytellect_api.db import jobs
