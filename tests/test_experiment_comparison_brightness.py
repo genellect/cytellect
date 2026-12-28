@@ -15,7 +15,7 @@ from cytellect_analysis.common_statistics_contracts import (
 )
 from cytellect_analysis.common_statistics_figures import render_common_statistics
 from cytellect_analysis.descriptive_contracts import DescriptiveRequest
-from cytellect_analysis.older_results import EARLIER, as_before
+from cytellect_analysis.older_results import BRIGHTNESS, TIMES, as_before
 from cytellect_analysis.positive_nuclei import decide_positive
 from cytellect_analysis.region_measurement_v2 import RegionMeasurementSpecV3, measure_regions_versioned
 from cytellect_analysis.region_policy import RawIntensityPolicy
@@ -477,8 +477,8 @@ def test_a_result_from_before_the_brightness_was_decided_is_calculated_as_it_was
     """A comparison 3.0.0 of the first days was saved without any of this; an export has to find the same numbers (older_results.py)."""
     report, config = saved(days(lambda group, run: {"exposure": 200.0} if run == "day 2" else {}), version="1.1.0")
     now = analyze_region_comparison(report, config, asked(["DMSO", "Drug"]))
-    for said in EARLIER:
-        with as_before(said):
+    for time in TIMES[:TIMES.index(BRIGHTNESS)]:
+        with as_before(time):
             before = analyze_region_comparison(report, config, asked(["DMSO", "Drug"]))
         assert before["brightness"] is None and before["positive"] is None and "nucleus_ledger" not in before
         assert not any({"measured", "other_settings"} & row.keys() for name in ("plot_data", "unit_summary", "observation_ledger") for row in before[name])

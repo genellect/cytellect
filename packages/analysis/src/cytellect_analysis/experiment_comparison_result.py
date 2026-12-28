@@ -75,7 +75,7 @@ from .field_summary_source import field_inputs
 from .gfp_selection import gate_record_key, gate_warnings, threshold_types
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
-from .older_results import brightness_decided
+from .older_results import brightness_decided, means_of_one_scale, types_of_images
 from .region_source import source_fingerprint
 from .saturation import by_condition, saturated
 
@@ -315,12 +315,15 @@ def _how_taken(record, found, taken) -> list[dict[str, Any]]:
     record["units_with_other_settings"] = sorted({name for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for name in item["units"]}
                                                  | {name for _, name in with_other_settings(found["taken"])})
     record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in {own.state for own in found["differences"].values()} | {found["omnibus_state"]}]
+    pairs = [[*own.own.first, *own.own.second] for own in found["differences"].values() if own.own.why is None]
+    if not types_of_images():
+        if not all(map(taken.on_one_scale, pairs)):
+            record["types_differ_between_units"] = True
     # A mean of values on different scales says nothing: these groups are drawn without one.
-    if apart := [group for group, own in found["shown"].items() if not taken.on_one_scale(own)]:
+    elif apart := [group for group, own in found["shown"].items() if not taken.on_one_scale(own)]:
         record["without_mean"] = apart
-        compared = [[*own.own.first, *own.own.second] for own in found["differences"].values() if own.own.why is None]
         record["types_differ_between_units"] = found["kind"] == "paired" and any(not taken.on_one_scale(own) for own in (
-            *compared, *([[unit for unit in found["tested"]]] if found["omnibus"] else [])))
+            *pairs, *([[unit for unit in found["tested"]]] if found["omnibus"] else [])))
     notes: dict[str, dict[str, Any]] = {}
     for item in record["differences"]:
         note = notes.setdefault(item["code"], {"code": item["code"], "conditions": [], "units": []})
@@ -515,7 +518,7 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
 
 def _means(taken: Taken, **values) -> dict[str, Any]:
     """The mean of these values under each name. There is none of brightnesses on different scales, and then the reason is with them."""
-    found = {name: mean(unit.value for unit in own) if taken.on_one_scale(own) else None for name, own in values.items()}
+    found = {name: mean(unit.value for unit in own) if taken.on_one_scale(own) or not means_of_one_scale() else None for name, own in values.items()}
     return {**found, **({"mean_missing_reason": "values_on_different_scales"} if None in found.values() else {})}
 
 

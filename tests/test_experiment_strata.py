@@ -25,7 +25,7 @@ from cytellect_analysis.experiment_strata import (
 )
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_api.db import revisions
-from cytellect_worker.main import process_one
+from kept_child import kept_child, process_one  # noqa: F401
 from pydantic import ValidationError
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated

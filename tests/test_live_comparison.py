@@ -21,8 +21,8 @@ from cytellect_analysis.saturation import methods_lines as saturation_lines
 from cytellect_api import live_comparison
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.storage import read_json
-from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from kept_child import kept_child, process_one  # noqa: F401
 from open_files import answers_close_files  # noqa: F401
 from region_bundles import unpacked
 from sqlalchemy import update

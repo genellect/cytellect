@@ -2111,6 +2111,8 @@ nuclei divide in 83 to 87% (never before 2026-12-27), three dark and nine bright
   colours of public images, cells that are all stained in the cytoplasm and the nucleus have a median of 0.99 and 1.29 (27 and 30% of
   the nuclei above 1.5), so it would call most of them negative.
 - **Graded markers and small tails** (c-Fos, p21) make one population, too: the researcher sets the limit or names a control.
+- **A treatment that dims all nuclei of a group** moves some of them below a common limit when the populations overlap: 3.5-fold apart and a
+  quarter dimmer, a difference of 53 against 46% is found in 40% of the simulated studies, though the shares are the same. Eightfold apart it is 4%.
 - Two populations less than about threefold apart, or less than a tenth of the nuclei in one that overlaps, are mostly not seen.
 - Weakly stained nuclei between two populations are mostly called negative (pRb, plate 368). Of a tail that overlaps the
   negative nuclei the limit where the slider starts takes the clear part: of the c-Fos nuclei that were seen as clearly positive
