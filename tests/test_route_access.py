@@ -16,11 +16,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
+from cytellect_analysis.discussion_contracts import DiscussionDraft, ValidatedDiscussion
+from cytellect_analysis.regions import Id
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
 from cytellect_api.db import (
     assistant_messages,
     digest,
+    fields,
     jobs,
     meta,
     result_discussions,
@@ -46,6 +49,7 @@ from route_access_cases import (
     IN_PATHS,
     INTERNAL,
     NO_NUMBERS,
+    NUCLEOLI,
     NUMBERS,
     OPEN,
     SPECIFICATION,
@@ -71,13 +75,15 @@ def filled(value, numbers):
     return numbers[value[1:-1]] if isinstance(value, str) and value[:1] == "{" and value[1:-1] in numbers else value
 
 
-def ask(client, method, path, case, numbers, *, of=None, given=None, about=None):
+def ask(client, method, path, case, numbers, *, of=None, given=None, about=None, instead=None):
     """The answer to a row of the table about the work with these numbers. `given`: what is sent in place of parts of it. `about`: the
-    numbers for what is sent, where they are not those of the path."""
+    numbers for what is sent, where they are not those of the path. `instead`: numbers for parts of the path, by their names there."""
     chosen = {**case.of, **(of or {})}
 
     def number(found):
         name = found[1]
+        if name in (instead or {}):
+            return instead[name]
         return "0" if name == "number" else chosen[name] if name == "name" else numbers[chosen.get(name, IN_PATHS.get(name))]
 
     request = filled({"params": case.params, "json": case.json}, about or numbers)
@@ -178,6 +184,7 @@ class Laboratories:
             patch.setattr(regions, "detect_nuclei", lambda image, parameters, *_, **__: (outlines[image.tobytes()].copy(), {
                 "nuclear_detector_protocol_version": "1.0.0", "model": parameters.model, "model_sha256": "a" * 64, "parameters": parameters.model_dump(mode="json")}))
             single = run(f"workspaces/{wid}/region-analyses", json={**ANALYSIS, "field_ids": images[:1]})["revision_id"]
+            nucleoli = run(f"workspaces/{wid}/region-analyses", json={**ANALYSIS, "field_ids": images[:1], "recipe": filled(NUCLEOLI, {"single": single})})["revision_id"]
             measured = run(f"workspaces/{wid}/region-analyses", json={**ANALYSIS, "field_ids": images})["revision_id"]
         post(f"revisions/{measured}/review", 200, json={})
         first = run(f"revisions/{measured}/region-comparisons", json=FIRST_COMPARISON)["job_id"]
@@ -186,25 +193,26 @@ class Laboratories:
         export = run(f"revisions/{measured}/export")["job_id"]
         begun = post(f"workspaces/{wid}/runs", json={"request_id": "1", "spec_version": 1, "target": "nuclei", "field_ids": images[:1]})["id"]
         table = post(f"workspaces/{wid}/tables", 201, files={"file": ("table.csv", TABLE, "text/csv")})["table_id"]
-        nucleoli, message, now = uid(), uid(), time.time()
+        chosen, message, now = uid(), uid(), time.time()
+        discussion = ValidatedDiscussion(context_sha256="0" * 64, model="none", draft=DiscussionDraft(implications=["-"])).model_dump(mode="json")
         with self.store.transaction() as conn:
             conn.execute(delete(workspace_selections))  # The run has saved one, and a set of results needs all that it names.
-            conn.execute(revisions.insert().values(id=nucleoli, workspace_id=wid, state="succeeded", reviewed=False, created=now, config={
-                "analysis_kind": "region-2d", "field_ids": images[:1], "recipe": {"source": "fiji_nuclear_compartment", "compartment": "nucleoli"},
-                "workspace_selection": {"version": 1, "entries": [{"id": images[0], "field_id": images[0]}]}}))
+            conn.execute(revisions.insert().values(id=chosen, workspace_id=wid, state="succeeded", reviewed=False, created=now, config={
+                "analysis_kind": "region-2d", "field_ids": images, "workspace_selection": {"version": 1, "entries": [{"id": images[0], "field_id": images[0]}]}}))
             conn.execute(assistant_messages.insert().values(id=message, workspace_id=wid, created=now, text="area", state="failed", effect="none", reasons=[]))
-            conn.execute(result_discussions.insert().values(id=uid(), workspace_id=wid, job_id=comparison, cache_key="1", request_id="1", state="failed", created=now, lease_until=0.0))
-        return {"workspace": wid, **dict(zip(("field", "second", "third", "fourth"), images, strict=True)), "fields": images, "revision": measured, "single": single, "nucleoli": nucleoli, "job": comparison,
-                "first_comparison": first, "figure": figure, "export": export, "table": table, "run": begun, "message": message, **self.early(post, wid)}
+            conn.execute(result_discussions.insert().values(id=uid(), workspace_id=wid, job_id=comparison, cache_key="1", request_id="1", state="complete", created=now, lease_until=0.0,
+                                                                discussion=discussion))
+        return {"workspace": wid, **dict(zip(("field", "second", "third", "fourth"), images, strict=True)), "fields": images, "revision": measured, "single": single, "nucleoli": nucleoli, "chosen": chosen, "job": comparison,
+                "first_comparison": first, "figure": figure, "export": export, "table": table, "run": begun, "message": message, **self.early(post, wid, images[3])}
 
-    def early(self, post, wid):
+    def early(self, post, wid, imported):
         """What nothing makes in the Web service (REMOVED_ROUTES of cloud/app.py): by the API of a PC on the same data."""
         here = "http://127.0.0.1:8765"
         pc = create_app(Settings(self.settings.data_dir, app_origin=here, secure_cookies=False, workspace_retention_mode="manual"))
         with self.store.transaction() as conn:
             conn.execute(sessions.insert().values(digest=digest("a-session"), owner=f"lab:{LAB}", expires=time.time() + 3600, revoked=False))
         by = TestClient(pc, base_url=here, headers={**HEADERS, "origin": here}, cookies={pc.state.settings.cookie_name: "a-session"})
-        files = post(f"workspaces/{wid}/imports", by=by, json={"client_import_id": uid(), "files": [{"path": "image.tif", "bytes": 1}]})["id"]
+        files, read = (post(f"workspaces/{wid}/imports", by=by, json={"client_import_id": uid(), "files": [{"path": "image.tif", "bytes": 1}]})["id"] for _ in range(2))
         early, public = post("workspaces", 201, json={"title": "early"})["id"], ROOT / "fixtures/public/bbbc013"
         fid = post(f"workspaces/{early}/fields", 201, by=by, data={"metadata": json.dumps({"condition": "A", "experimental_unit": "1", "sample": "1", "acquisition_date": "1"})},
                    files={role: (f"{role}.tif", (public / f"A01-{role}.tif").read_bytes(), "image/tiff") for role in ("dapi", "gfp")})["id"]
@@ -213,12 +221,13 @@ class Laboratories:
             own[name] = post(f"workspaces/{early}/analyses", json=filled(EARLY_ANALYSIS, own))["revision_id"]
         with self.store.transaction() as conn:
             conn.execute(jobs.update().where(jobs.c.workspace_id == early).values(state="cancelled"))
+            conn.execute(fields.update().where(fields.c.id == imported).values(import_id=read, import_key="0:image", import_form="tif", import_path="image.tif", made_of={"parts": []}))
             for name in ("early_other", "early_revision"):
                 conn.execute(revisions.update().where(revisions.c.id == own[name]).values(state="succeeded", reviewed=True, result_dir=f"results/{own[name]}"))
         for name in ("early_other", "early_revision"):
             write_json(self.store.safe_path("results", own[name]) / "measurements.json", {"cells": [], "field_failures": [], "exclusions": []})
         pc.state.store.engine.dispose()
-        return {**own, "import": files}
+        return {**own, "import": files, "import_read": read}
 
     def copied(self):
         """The same work of the other laboratory. Every number in it is another one."""
@@ -240,10 +249,15 @@ class Laboratories:
                 if table not in (retention_policy, sessions):
                     for row in conn.execute(select(table)).mappings().all():
                         conn.execute(insert(table).values(json.loads(other(json.dumps({name: value for name, value in row.items() if value is not None})))))
-        # The folder of an import has the beginning of its number.
         theirs = json.loads(other(json.dumps(self.mine)))
-        (imports := self.store.root / "workspaces" / theirs["workspace"] / "imports").joinpath(self.mine["import"][:8]).rename(imports / theirs["import"][:8])
+        for name in ("import", "import_read"):  # Its folder has the beginning of its number.
+            (imports := self.store.root / "workspaces" / theirs["workspace"] / "imports").joinpath(self.mine[name][:8]).rename(imports / theirs[name][:8])
+        self.others = {*others.values()}
         return theirs
+
+    def tells(self, response):
+        """The numbers of the other laboratory in an answer."""
+        return self.others & {*UUID.findall(f"{response.headers}{response.content.decode('latin-1')}")}
 
 
 @pytest.fixture(scope="module")
@@ -270,9 +284,15 @@ def uncovered(app):
 
 
 def items(app):
-    """What the body and the query of each route can name: {(method, path): {the names, as `images.field_id`}}."""
+    """What the body and the query of each route can name: {(method, path): {(the name, as `images.field_id`, whether it has the form of a
+    number)}}."""
     contract = app.openapi()
     models = contract["components"]["schemas"]
+
+    def is_id(schema):
+        """The type `Id` of the contract, or a list or dictionary of them."""
+        return isinstance(schema, dict) and (schema.get("pattern") == "^[A-Za-z0-9_-]+$" or any(map(is_id, [
+            *schema.get("anyOf", ()), *schema.get("patternProperties", {}).values(), schema.get("items"), schema.get("additionalProperties")])))
 
     def within(schema, before, seen):
         if not isinstance(schema, dict):
@@ -283,13 +303,13 @@ def items(app):
                 yield from within(models[name], before, {*seen, name})
             return
         for name, inner in schema.get("properties", {}).items():
-            yield f"{before}{name}"
+            yield f"{before}{name}", is_id(inner)
             yield from within(inner, f"{before}{name}.", seen)
         for inner in [*(one for kind in ("anyOf", "oneOf", "allOf", "prefixItems") for one in schema.get(kind, ())),
                       *schema.get("patternProperties", {}).values(), schema.get("items"), schema.get("additionalProperties")]:
             yield from within(inner, before, seen)
 
-    return {(method.upper(), path): {one["name"] for one in route.get("parameters", ()) if one["in"] != "path"} | {
+    return {(method.upper(), path): {(one["name"], is_id(one["schema"])) for one in route.get("parameters", ()) if one["in"] != "path"} | {
         name for sent in route.get("requestBody", {}).get("content", {}).values() for name in within(sent["schema"], "", set())}
         for path, methods in contract["paths"].items() for method, route in methods.items()}
 
@@ -297,20 +317,30 @@ def items(app):
 NUMBER = re.compile(r"(.+_)?ids?|.+_fields|reuse_revision|target_revisions|left_out")
 
 
+def reasons(path, name):
+    """The entries of NO_NUMBERS for this name on this route."""
+    return {name.split(".")[-1], name, f"{path} {name}"} & {*NO_NUMBERS}
+
+
 def unnamed(app):
     """The numbers in a body or a query without an entry in FOREIGN, and the entries without such a number."""
-    found = {(*route, name) for route, names in items(app).items() for name in names
-             if NUMBER.fullmatch(last := name.split(".")[-1]) and last not in NO_NUMBERS}
+    found = {(*route, name) for route, names in items(app).items() for name, is_id in names
+             if (is_id or NUMBER.fullmatch(name.split(".")[-1])) and not reasons(route[1], name)}
     entries = {(*route, name) for route, names in FOREIGN.items() for name in names}
     return found - entries, entries - found
+
+
+def hidden(app):
+    """The routes that the contract does not show, whose numbers unnamed() cannot see, but those that name nobody's work."""
+    return {(method, route.path) for route in app.routes if not route.include_in_schema for method in route.methods & METHODS} - {*OPEN, *INTERNAL}
 
 
 def test_every_route_has_a_case(tmp_path):
     app = service(tmp_path)
     assert uncovered(app) == (set(), set()), "route_access_cases.py says how a route is added"
     assert unnamed(app) == (set(), set()), "route_access_cases.py says how a number in a body or a query is added"
-    names = {name.split(".")[-1] for names in items(app).values() for name in names}
-    assert {*NO_NUMBERS} <= names  # One that is gone leaves the list.
+    assert hidden(app) == set(), "only a route of OPEN or INTERNAL can be left out of the contract"
+    assert set().union(*(reasons(path, name) for (_, path), names in items(app).items() for name, _ in names)) == {*NO_NUMBERS}  # One that is gone leaves the list.
     used = {*IN_PATHS.values(), *(name for case in CASES.values() for part, name in case.of.items() if part != "name"),
             *(at.number for entries in FOREIGN.values() for at in entries.values())}
     assert used <= {*NUMBERS}
@@ -320,13 +350,18 @@ def test_a_route_or_a_number_without_a_row_is_found(tmp_path):
     app = service(tmp_path)
 
     @app.get("/v1/workspaces/{wid}/new")
-    def new(wid: str, other_revision_id: str):
+    def new(wid: str, other_revision_id: str, run_id: str, picture: Id):
+        return {}
+
+    @app.get("/v1/workspaces/{wid}/secret", include_in_schema=False)
+    def secret(wid: str):
         return {}
 
     app.router.routes.remove(next(route for route in app.router.routes if getattr(route, "path", "") == "/v1/workspaces/{wid}/current"))
     (added, gone), (number, without) = uncovered(app), unnamed(app)
     assert ("GET", "/v1/workspaces/{wid}/new") in added and ("POST", "/v1/workspaces/{wid}/current") in gone
-    assert ("GET", "/v1/workspaces/{wid}/new", "other_revision_id") in number and ("POST", "/v1/workspaces/{wid}/current", "revision_id") in without
+    assert hidden(app) == {("GET", "/v1/workspaces/{wid}/secret")}
+    assert {("GET", "/v1/workspaces/{wid}/new", name) for name in ("other_revision_id", "run_id", "picture")} <= number and ("POST", "/v1/workspaces/{wid}/current", "revision_id") in without
 
 
 # Who asks
@@ -347,7 +382,31 @@ def test_four_callers(labs, route):
     assert own.status_code not in (401, 403, 404) and (own.status_code < 500 or own.json() == {"detail": "proposal_service_disabled"}), own.text
     assert own.status_code < 400 or own.json()["detail"] != "invalid_request_parameters"
     labs.back()
-    assert ask(labs.colleague(), *route, case, labs.mine).status_code == own.status_code
+    colleague = ask(labs.colleague(), *route, case, labs.mine)
+    assert colleague.status_code == own.status_code
+    assert labs.tells(own) == labs.tells(colleague) == set()  # Their own work, and nothing of the other laboratory's.
+
+
+def behind_the_first():
+    """The numbers in a path behind its first one: {"method path name": (the route, its name)}."""
+    return {f"{named(route)} {name}": (route, name) for route in CASES
+            for name in [name for name in re.findall(r"{(\w+)}", route[1]) if name in IN_PATHS][1:]}
+
+
+@pytest.mark.parametrize("which", behind_the_first())
+def test_a_second_number_in_a_path_belongs_to_the_first(labs, which):
+    """Behind the number of their own work: one of another laboratory's work, one that does not exist, and one of their own."""
+    route, name = behind_the_first()[which]
+    kind = CASES[route].of.get(name, IN_PATHS[name])
+
+    def sent(number):
+        return ask(labs.person(), *route, CASES[route], labs.mine, instead={name: number})
+
+    foreign, unknown = sent(labs.theirs[kind]), sent(uid())
+    assert (foreign.status_code, unknown.status_code) == (404, 404), (foreign.text, unknown.text)
+    assert labs.tells(foreign) <= {labs.theirs[kind]} and labs.now() == labs.rows
+    own = sent(labs.mine[kind])
+    assert own.status_code < 500 and own.status_code != 404, own.text
 
 
 def test_what_names_no_work_says_nothing_of_another_laboratory(labs):
@@ -381,12 +440,12 @@ def test_ids_in_bodies_answer_like_unknown_ids(labs, route, name):
     def said(response):
         return response.status_code, response.is_success or response.json()["detail"]
 
-    (foreign, ends), (unknown, ends_too), (own, _) = ((answer := sent(number), labs.ended(answer) if at.unread else None)
-                                                      for number in (labs.theirs[at.number], uid(), labs.mine[at.number]))
+    (foreign, ends), (unknown, ends_too), (own, own_ends) = (
+        (answer := sent(number), labs.ended(answer) if at.unread or at.later else None) for number in (labs.theirs[at.number], uid(), labs.mine[at.number]))
     assert said(foreign)[1] != "invalid_request_parameters" and foreign.status_code == unknown.status_code, (foreign.text, unknown.text)
-    assert {*UUID.findall(foreign.text)} & {found for number in labs.theirs.values() for found in (number if isinstance(number, list) else [number])} == set()
-    if at.unread:
-        assert said(foreign) == said(unknown) == said(own) and ends == ends_too
+    assert labs.tells(foreign) <= {labs.theirs[at.number]}
+    if at.unread or at.later:
+        assert said(foreign) == said(unknown) == said(own) and ends == ends_too and (own_ends != ends or not at.later), (ends, ends_too, own_ends)
     else:
         assert not foreign.is_success and said(own) != said(unknown), (own.text, unknown.text)
 
@@ -398,3 +457,17 @@ def test_a_body_that_is_all_about_another_laboratory_answers_like_unknown_ids(la
         labs.theirs, {name: [uid() for _ in number] if isinstance(number, list) else uid() for name, number in labs.theirs.items()}))
     assert not foreign.is_success and foreign.status_code == unknown.status_code, (foreign.text, unknown.text)
     assert labs.now() == labs.rows
+
+
+def test_a_job_takes_no_nucleoli_of_another_laboratory_that_fit_in_every_other_point(labs):
+    """No other one has nucleoli of the same nuclei and image, so here a copy of one's own is said to be of another analysis: only whose
+    it is speaks against it."""
+    route, name = ("POST", "/v1/workspaces/{wid}/region-analyses"), "recipe.nucleolar_revision_id"
+    ends = []
+    for owner in (labs.mine, labs.theirs):
+        labs.back()
+        copy = {**labs.store.one(revisions, id=labs.mine["nucleoli"]), "id": uid(), "workspace_id": owner["workspace"]}
+        with labs.store.transaction() as conn:
+            conn.execute(insert(revisions).values(copy))
+        ends.append(labs.ended(ask(labs.person(), *route, CASES[route], labs.mine, given=filled(FOREIGN[route][name].given, {**labs.mine, HERE[1:-1]: copy["id"]}))))
+    assert ends == [("succeeded", None, {}), ("succeeded", None, {labs.mine["field"]: "compartment_nucleolar_source_invalid"})]

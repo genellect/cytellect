@@ -510,7 +510,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **目的** 窓口が増えた時に、分離の試験がなければ CI が失敗するようにする（TN-01）。
 
-**いまの動き** 2182ba24 の API には、`cloud` で、道と方法の組が 106 ある。31 の窓口は、道ではなく本文か問い合わせの中で、ほかの番号（画像、解析の版、仕事、メッセージ）を、合わせて 63 か所で受ける。
+**いまの動き** 2182ba24 の API には、`cloud` で、道と方法の組が 106 ある。32 の窓口は、道ではなく本文か問い合わせの中で、ほかの番号（画像、解析の版、仕事、メッセージ）を、合わせて 64 か所で受ける。
 
 **変えるもの** `tests/route_access_cases.py`（新規。表だけ）、`tests/test_route_access.py`（新規）、`api/region_enqueue.py` の `enqueue_region`（答えをそろえる）、`docs/ci.md`。
 
@@ -526,18 +526,20 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | 別の研究室の人 | 404。本文は `{"detail": "…_not_found"}` だけ |
 | ログインなし | 401 `session_required` |
 
-- 別の研究室の人の試験では、本文を正しい形にする。形の誤りは持ち主の確認より先に 422 になり、分離を確かめたことにならないため。422 が返ったら失敗にする。別の研究室の人とログインなしの人の後で、DB の行が 1 つも変わっていないことも見る。
+- 別の研究室の人の試験では、本文を正しい形にする。形の誤りは持ち主の確認より先に 422 になり、分離を確かめたことにならないため。422 が返ったら失敗にする。別の研究室の人とログインなしの人の後で、DB の行が 1 つも変わっていないことも見る（ファイルは比べない）。本人と同じ研究室の人の答えには、別の研究室の番号が 1 つもない。
 - 番号のない窓口（`/v1/session`、`/v1/workspaces`、`/v1/ai/*`、`/v1/plans/preview`、`/v1/intake/inspect`）は、別の表 `OPEN` に理由と期待を書く。`GET /v1/workspaces` は、自分の研究室の解析だけを返す。`/v1/health` と `/v1/ready` はログインなしで開く。
 - `/v1/internal/*` は、別の表 `INTERNAL` に置く。票か ID トークンがなければ、401 か 403 になる。いまは、この道の窓口がないので空。
-- 本文と問い合わせの番号：`app.openapi()` から、名前が `id`、`ids`、`…_id(s)`、`…_fields`、`reuse_revision`、`target_revisions`、`left_out` の項目を集め、表 `FOREIGN` と照らす。色、領域、依頼の番号のように行の番号ではない名前は、理由とともに `NO_NUMBERS` に書く。どちらにもない名前が増えると、失敗する。辞書のキーになる画像の番号（`backgrounds`、`metadata` など）は、型に名前が出ないので、集まらない。
+- 道に番号が 2 つ以上ある窓口（いまは 15）：自分の解析の番号の後ろに、別の研究室の実在する番号、でたらめな番号、自分の番号を入れる。前の 2 つは 404、自分の番号は 404 以外になる。窓口は表から選ぶので、足すものはない。
+- 本文と問い合わせの番号：`app.openapi()` から、名前が `id`、`ids`、`…_id(s)`、`…_fields`、`reuse_revision`、`target_revisions`、`left_out` の項目と、番号の形（型 `Id`）の項目を集め、表 `FOREIGN` と照らす。色、領域、依頼の番号のように行の番号ではない名前は、理由とともに `NO_NUMBERS` に書く。`id`、`ids`、`run_id`、`parent_id` は、行の番号の名前にもなるので、名前の全体か、窓口と名前で書く。どちらにもない名前が増えると、失敗する。別の名前のただの文字列と、辞書のキーになる画像の番号（`backgrounds`、`metadata` など）は、集まらない。
+- 契約に出ない窓口（`include_in_schema=False`）は、番号を集められないので、`OPEN` か `INTERNAL` になければ失敗する。
 - `FOREIGN` の項目ごとに、自分の解析への依頼に、別の研究室の実在する番号を入れた時と、でたらめな番号を入れた時で、状態が同じになる。どちらも成功しない。自分の番号を入れた時は、答えが違う（番号が確かめられている証拠）。`detail` のコードの違いは許す（番号は、推測できない UUID のため）。
-- 送った時には誰も見ない番号（道の版が使われる `reuse_revision` など）は、`unread` に理由を書く。3 つの番号で答えが同じで、仕事ができる時は、その終わり方も、別の研究室の番号とでたらめな番号で同じになる。
+- 送った時には誰も見ない番号（道の版が使われる `reuse_revision` など）は、`unread` に理由を書く。3 つの番号で答えが同じで、仕事ができる時は、その終わり方も、別の研究室の番号とでたらめな番号で同じになる。計算機が見る番号（`recipe.nucleolar_revision_id`）は `later` に書き、自分の番号の時だけ終わり方が違うことも見る。持ち主のほかはすべて合う核小体を断ることは、`test_a_job_takes_no_nucleoli_of_another_laboratory_that_fit_in_every_other_point` で見る。
 - 本文の番号をすべて別の研究室のものにした依頼（画像と、その画像の結果の組）も、でたらめな番号の時と同じ状態で断られ、何も変えない。
 - `reuse_revision` の答えも、この決まりに合わせる（持ち主の違う番号は、ない番号と同じ 409 `parent_revision_unavailable`）。
 
-**手順** 1. 表を作り、`cloud` の窓口の行をすべて埋める（106。番号のある 97 と、`OPEN` の 9）。2. 4 人の試験を通す。3. `FOREIGN` の 31 の窓口を埋め、違いが出た所を直す。4. `docs/ci.md` に、窓口を足した時の手順を 1 行書く。
+**手順** 1. 表を作り、`cloud` の窓口の行をすべて埋める（106。番号のある 97 と、`OPEN` の 9）。2. 4 人の試験を通す。3. `FOREIGN` の 32 の窓口を埋め、違いが出た所を直す。4. `docs/ci.md` に、窓口を足した時の手順を 1 行書く。
 
-**試験** `tests/test_route_access.py` の `test_every_route_has_a_case`、`test_four_callers`、`test_ids_in_bodies_answer_like_unknown_ids`、`test_a_body_that_is_all_about_another_laboratory_answers_like_unknown_ids`。コマンド：`uv run --extra cloud pytest tests/test_route_access.py`。TN-01 の本番の分は、W23 が同じ表を使い、2 つの試験用の研究室で行う。
+**試験** `tests/test_route_access.py` の `test_every_route_has_a_case`、`test_four_callers`、`test_a_second_number_in_a_path_belongs_to_the_first`、`test_ids_in_bodies_answer_like_unknown_ids`、`test_a_body_that_is_all_about_another_laboratory_answers_like_unknown_ids`。コマンド：`uv run --extra cloud pytest tests/test_route_access.py`。TN-01 の本番の分は、W23 が同じ表を使い、2 つの試験用の研究室で行う。
 
 **完了の条件** 別の研究室からの依頼が、すべての窓口で断られる。表にない窓口を足すと、CI が失敗する。
 

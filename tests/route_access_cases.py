@@ -5,13 +5,15 @@ A route that is added needs a row here, or the tests fail. How to add one:
 
 1. A route with the number of something in its path belongs in `CASES`, with a body as a researcher would send it: one of a wrong form is
    refused before anyone looks whose work it is about. `"{field}"` stands for the number of an image that the tests have made, and so do the
-   other names in `NUMBERS`. A path takes the numbers of `IN_PATHS`, or those that the row names (`of=`).
+   other names in `NUMBERS`. A path takes the numbers of `IN_PATHS`, or those that the row names (`of=`). Where it has two, as that of a run in
+   an analysis, the tests also send the second one of another laboratory behind the first one of one's own: that needs no row.
 2. A route without a number in its path belongs in `OPEN`, with the reason why it needs none and what it answers. One that asks a ticket or
-   an ID token instead of a person, below /v1/internal/, belongs in `INTERNAL`.
+   an ID token instead of a person, below /v1/internal/, belongs in `INTERNAL`. A route that the contract does not show can only be in these two.
 3. Where its body or its query has a number in it, `FOREIGN` needs an entry for each. `HERE` stands for the number. The person who asks,
    for work of their own, gets another answer with a number of their own than with one that does not exist, which shows that the number is
-   looked at. With one of another laboratory the answer is that for a number that does not exist. A name that is not the number of a row
-   belongs in `NO_NUMBERS`, with the reason.
+   looked at. With one of another laboratory the answer is that for a number that does not exist. The tests find a number by its name
+   (`…_id`, `…_ids`, `…_fields` and a few more) or by its form (the type `Id`), so a plain text or a key of a dictionary with another name is
+   not found: give it an entry all the same. What is found and is not the number of a row belongs in `NO_NUMBERS`, with the reason.
 
 Nothing is imported here but the standard library, and nothing is asked.
 """
@@ -23,9 +25,11 @@ from typing import Any
 NUMBERS = {
     "workspace": "an analysis of four images (BBBC039)",
     "field": "one of its images", "second": "another one", "third": "another one", "fourth": "another one", "fields": "all four",
-    "revision": "the nuclei of the four, reviewed; the active one", "single": "the nuclei of one image", "nucleoli": "nucleoli and the selection they were made with, without a saved result",
+    "revision": "the nuclei of the four, reviewed; the active one", "single": "the nuclei of one image", "nucleoli": "nucleoli in the nuclei of `single`",
+    "chosen": "a revision that names the selection it was made with, without a saved result",
     "job": "a finished comparison (2.0.0)", "first_comparison": "one in the first form (1.0.0)", "figure": "a figure drawn again", "export": "an export",
     "table": "a table of values", "run": "a run of the analysis", "message": "a message to the AI", "import": "an import of files that have not arrived",
+    "import_read": "the import that the fourth image came with",
     "early_workspace": "an analysis of the first releases, of one image (BBBC013)", "early_field": "its image",
     "early_revision": "its revision, reviewed; the active one", "early_other": "another one of the same image",
 }
@@ -39,6 +43,10 @@ TABLE = b"condition,experimental_unit,sample,field_id,acquisition_date,value,uni
 POLYGON = [[0, 0], [9, 0], [9, 9], [0, 9]]
 DRAWN = {"confirmed": True, "polygon": POLYGON}
 RECIPE = {"version": "1.2.0", "region_set_id": "nuclei", "label": "Nuclei", "source": "stardist_nuclear", "defining_channel_id": "dna", "nuclear_role_source": "recorded_stain"}
+NUCLEOLI = {"version": "1.4.0", "region_set_id": "nucleoli", "label": "Nucleoli", "compartment": "nucleoli", "nuclear_revision_id": "{single}",
+             "nuclear_channel_id": "dna", "defining_channel_id": "dna",
+             "detector": {"engine": "cytellect-nucleolar-v2", "protocol_version": "2.0.0", "source": "dapi_poor"}}
+NUCLEOPLASM = {**NUCLEOLI, "region_set_id": "nucleoplasm", "label": "Nucleoplasm", "compartment": "nucleoplasm"}
 POLICY = {"version": "1.2.0", "mode": "automatic_background"}
 ANALYSIS = {"field_ids": ["{field}"], "recipe": RECIPE, "measurement": POLICY}
 SELECTION = {"source": "region", "region_set_id": "nuclei", "channel_id": "dna", "metric": "mean"}
@@ -155,7 +163,7 @@ CASES: dict[tuple[str, str], Case] = {
     **{("GET", f"/v1/revisions/{{rid}}/{table}"): Case(params={
         "field_id": "{field}", "target_revision_id": "{revision}", "reference_revision_id": "{revision}", "channel_id": "dna"})
        for table in ("region-partition", "region-partition.csv")},
-    ("GET", "/v1/revisions/{rid}/workspace-selection"): Case(of={"rid": "nucleoli"}),
+    ("GET", "/v1/revisions/{rid}/workspace-selection"): Case(of={"rid": "chosen"}),
     ("POST", "/v1/revisions/{rid}/descriptive"): Case(DESCRIPTION),
     ("POST", "/v1/revisions/{rid}/descriptive-preview"): Case(DESCRIPTION),
     ("POST", "/v1/revisions/{rid}/region-comparisons"): Case(FIRST_COMPARISON),
@@ -221,11 +229,12 @@ HERE = "{here}"
 @dataclass(frozen=True)
 class At:
     """Where a number stands: what is sent instead of the same parts of the row in `CASES`. `number`: the kind of it, by its name in
-    `NUMBERS`. `of`: as there. `unread`: why the number changes nothing, where nobody looks at it when it is sent."""
+    `NUMBERS`. `of`: as there. `unread`: why the number changes nothing. `later`: who looks at it, where that is only when the job runs."""
     given: dict[str, Any]
     number: str = "field"
     of: dict[str, str] = field(default_factory=dict)
     unread: str = ""
+    later: str = ""
 
 
 def _entry(**more: Any) -> dict[str, Any]:
@@ -242,14 +251,10 @@ def _chosen(**more: Any) -> dict[str, Any]:
     return {"workspace_selection": {"version": 0, "entries": [{"id": one["field_id"], **one} for one in [{**GATED[0], **more}, *COHORT["sources"][1:]]]}}
 
 
-def _exclusion(**more: Any) -> dict[str, Any]:
-    return {"exclusions": [{"field_id": HERE, "reason": "out of focus", **more}]}
+def _exclusion() -> dict[str, Any]:
+    return {"exclusions": [{"field_id": HERE, "reason": "out of focus"}]}
 
 
-_NUCLEOLI = {"version": "1.4.0", "region_set_id": "nucleoli", "label": "Nucleoli", "compartment": "nucleoli", "nuclear_revision_id": "{single}",
-             "nuclear_channel_id": "dna", "defining_channel_id": "dna",
-             "detector": {"engine": "cytellect-nucleolar-v2", "protocol_version": "2.0.0", "source": "dapi_poor"}}
-_NUCLEOPLASM = {**_NUCLEOLI, "region_set_id": "nucleoplasm", "label": "Nucleoplasm", "compartment": "nucleoplasm"}
 _OTHER_RECIPE = "compared with the recipe of the analysis in the path"
 _PATH_COUNTS = "the revision in the path is the one that is used"
 
@@ -264,6 +269,7 @@ FOREIGN: dict[tuple[str, str], dict[str, At]] = {
     ("PUT", "/v1/workspaces/{wid}/field-links/{fid}"): {"reference_for_field_id": At({"kind": "reference", "reference_for_field_id": HERE}, "second")},
     ("PUT", "/v1/workspaces/{wid}/calibration"): {"field_ids": At({"field_ids": [HERE]})},
     ("PUT", "/v1/workspaces/{wid}/reading"): {"field_id": At({"field_id": HERE})},
+    ("PUT", "/v1/workspaces/{wid}/imports/{iid}/arrangement"): {"change": At({"change": [HERE]}, "fourth", of={"iid": "import_read"})},
     ("POST", "/v1/workspaces/{wid}/analyses"): {
         "field_ids": At({"field_ids": [HERE]}, "early_field"),
         "exclusions.field_id": At(_exclusion(), "early_field"),
@@ -272,9 +278,9 @@ FOREIGN: dict[tuple[str, str], dict[str, At]] = {
         "field_ids": At({"field_ids": [HERE]}),
         "exclusions.field_id": At(_exclusion()),
         "reuse_revision": At({"reuse_revision": HERE}, "single"),
-        "recipe.nuclear_revision_id": At({"recipe": {**_NUCLEOLI, "nuclear_revision_id": HERE}}, "single"),
-        "recipe.nucleolar_revision_id": At({"recipe": {**_NUCLEOPLASM, "nucleolar_revision_id": HERE}}, "nucleoli",
-                                           unread="the container that makes the nucleoplasm looks at it, and refuses it")},
+        "recipe.nuclear_revision_id": At({"recipe": {**NUCLEOLI, "nuclear_revision_id": HERE}}, "single"),
+        "recipe.nucleolar_revision_id": At({"recipe": {**NUCLEOPLASM, "nucleolar_revision_id": HERE}}, "nucleoli",
+                                           later="the container that makes the nucleoplasm of them")},
     ("POST", "/v1/workspaces/{wid}/region-cohorts"): {
         "sources.field_id": At(_cohort(fid=HERE)),
         "sources.revision_id": At(_cohort(rid=HERE), "revision"),
@@ -309,8 +315,8 @@ FOREIGN: dict[tuple[str, str], dict[str, At]] = {
     ("POST", "/v1/revisions/{rid}/region-reconfigure"): {
         "field_ids": At({"field_ids": [HERE]}, "field", of={"rid": "single"}), "exclusions.field_id": At(_exclusion()),
         "reuse_revision": At({"reuse_revision": HERE}, "single", unread=_PATH_COUNTS),
-        "recipe.nuclear_revision_id": At({"recipe": {**_NUCLEOLI, "nuclear_revision_id": HERE}}, "single", unread=_OTHER_RECIPE),
-        "recipe.nucleolar_revision_id": At({"recipe": {**_NUCLEOPLASM, "nucleolar_revision_id": HERE}}, "nucleoli", unread=_OTHER_RECIPE)},
+        "recipe.nuclear_revision_id": At({"recipe": {**NUCLEOLI, "nuclear_revision_id": HERE}}, "single", unread=_OTHER_RECIPE),
+        "recipe.nucleolar_revision_id": At({"recipe": {**NUCLEOPLASM, "nucleolar_revision_id": HERE}}, "nucleoli", unread=_OTHER_RECIPE)},
     **{("GET", f"/v1/revisions/{{rid}}/{table}"): {
         "field_id": At({"field_id": HERE}), "nucleolar_revision_id": At({"nucleolar_revision_id": HERE}, "nucleoli")} for table in ("nucleus-table", "nucleus-table.zip")},
     **{("GET", f"/v1/revisions/{{rid}}/{table}"): {
@@ -319,13 +325,19 @@ FOREIGN: dict[tuple[str, str], dict[str, At]] = {
     ("POST", "/v1/jobs/{jid}/publication-package"): {"analysis_job_id": At({"analysis_job_id": HERE}, "export")},
 }
 
-# Names that end like that of a number and are none of a row, and names of images that are only looked for among those of the analysis in the
-# path. Every other name that ends so is an entry of `FOREIGN`.
+# What looks like the number of a row and is none, and names of images that are only looked for among those of the analysis in the path. By
+# the last part of its name; where that is also what a row could be called, by the whole name, or by the path and the name. Everything else
+# that looks so is an entry of `FOREIGN`.
+_IN_THE_REQUEST = "a part of the experiment in the request"
 NO_NUMBERS: dict[str, str] = {
-    **dict.fromkeys(("channel_id", "gfp_channel_id", "nuclear_channel_id", "defining_channel_id", "x_channel_id", "confirmed_channel_ids"), "a colour of an image"),
-    **dict.fromkeys(("region_id", "nucleus_id", "parent_id", "ids"), "a region of an outline"),
-    **dict.fromkeys(("region_set_id", "id", "candidate_id", "plan_candidate_id", "family_id"), "a name in the request, or one that this code knows"),
-    **dict.fromkeys(("group_id", "control_group_id", "level_id", "stratum_id", "run_id", "unit_id"), "a part of the experiment in the request"),
-    **dict.fromkeys(("request_id", "client_upload_id"), "chosen by who asks, and looked for in their analysis alone"),
+    **dict.fromkeys(("channel_id", "gfp_channel_id", "nuclear_channel_id", "defining_channel_id", "x_channel_id", "confirmed_channel_ids", "channel"), "a colour of an image"),
+    **dict.fromkeys(("region_id", "nucleus_id", *(f"/v1/revisions/{{rid}}/{name}" for name in ("edits ids", "edits parent_id", "region-edits ids"))), "a region of an outline"),
+    **dict.fromkeys(("region_set_id", "recipe.id", "candidate_id", "plan_candidate_id", "family_id"), "a name in the request, or one that this code knows"),
+    **dict.fromkeys(("group_id", "control_group_id", "level_id", "stratum_id", "unit_id", "levels"), _IN_THE_REQUEST),
+    **dict.fromkeys((*(f"experiment.{name}.id" for name in ("groups", "second.levels", "units")),
+                     *(f"spec.experiment.{name}.id" for name in ("groups", "second.levels", "units", "factors", "factors.levels", "runs", "strata")),
+                     "spec.experiment.fields.run_id", "entries.intake.target.run_id", "workspace_selection.entries.intake.target.run_id"), _IN_THE_REQUEST),
+    **dict.fromkeys(("request_id", "client_upload_id", "entries.id", "workspace_selection.entries.id"), "chosen by who asks, and looked for in their analysis alone"),
     **dict.fromkeys(("control_field_ids", "gfp_negative_control_fields", "accept_invalidated_fields", "image_fields"), "among the images of the analysis"),
+    "nuclear_channels": "a colour for images that `field_ids` has to name as well",
 }
