@@ -202,7 +202,7 @@ function baseDesign(design: ExperimentDesign | null, suggestions: readonly Sugge
 export function groupingItem(design: ExperimentDesign | null, fields: readonly SetupField[], among: readonly SetupField[] = fields): GroupingItem | null {
   const assigned = new Set(Object.keys(design?.fields ?? {}));
   const open: FieldPaths[] = fields.filter(field => !field.reference && !assigned.has(field.id)).map(field => ({id: field.id, label: field.label, paths: field.paths}));
-  const suggestions = suggestAssignments(design, open, among);
+  const suggestions = suggestAssignments(design, open, among.filter(({reference}) => !reference));
   const base = suggestions.length ? baseDesign(design, suggestions) : null;
   if (!base) return null;
   const choice = planSuggestions(base, suggestions).controlChoice;
@@ -243,11 +243,11 @@ export const undecidedNuclei = (fields: readonly SetupField[]) => nuclearItems(f
 
 /** Where the runs and groups of all placed fields were read, as long as each stands where the names place it: the screen then says so. A
  * label the researcher changed, or a field they moved, is theirs and is not called that of the names. */
-export function placedBy(design: ExperimentDesign | null | undefined, fields: readonly SetupField[]): "folder" | "name" | null {
+export function placedBy(design: ExperimentDesign | null | undefined, fields: ReadonlyArray<Pick<SetupField, "id" | "paths">>): "folder" | "name" | null {
   const placed = fields.filter(field => design?.fields?.[field.id]);
   if (!design || !placed.length) return null;
   // Without the groups of the design: what is read, and not the one group of a design that has no other.
-  const told = new Map(suggestAssignments({...design, groups: []}, placed, fields).map(own => [own.fieldId, own]));
+  const told = new Map(suggestAssignments({...design, groups: []}, placed.map(({id, paths}) => ({id, label: id, paths})), fields).map(own => [own.fieldId, own]));
   let folders = true;
   for (const {id, paths} of placed) {
     const place = design.fields![id], own = told.get(id), run = design.runs?.find(item => item.id === place.run_id)?.label, group = design.groups.find(item => item.id === place.group_id)?.label;

@@ -129,6 +129,20 @@ const CONTROL_LABELS = new Set(["nt", "nc", "con", "ctr", "cntrl", "cntl", "no t
 /** `non-treated`, `not treated`, `wild type` and `empty vector` as one word. */
 const joined = (text: string) => text.replace(/(?<!\p{L})no[nt][\s_-]+(?=\p{L})/gu, "non").replace(/(?<!\p{L})wild[\s_-]+type(?!\p{L})/gu, "wildtype").replace(/(?<!\p{L})empty[\s_-]+vector(?!\p{L})/gu, "emptyvector");
 
+/** Whether a wild type is that of the other groups. It is always that of something: `StatWT` and `NPM1 WT` are the control of other forms of the
+ * same protein or line, for which at least half of the others have its name, and not of other proteins. `EWSR1_WT1` has a gene in it. */
+export function wildOf(labels: readonly string[], at: number): boolean {
+  const label = labels[at].normalize("NFKC"), others = labels.filter((_, index) => index !== at).map(own => own.normalize("NFKC").toLowerCase()), found = /([\p{L}\d]*?)(?:wt|wild[ _-]?type)(\d*)(?![\p{L}\d])/iu.exec(label);
+  if (!found) return true;
+  const [whole, onto, number] = found, rest = label.replace(whole, " ").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => /\p{L}/u.test(word));
+  // Alone it is the first wild type only beside a genotype (WT1, KO1).
+  if (number && (rest.length || onto || !others.some(other => /(?<![\p{L}])(?:[dct]?ko|kd|hets?|homo?|mut(?:ants?)?|tg|null|\p{L}?\u6b20\u640d)(?!\p{L})/u.test(other)))) return false;
+  const most = (has: (other: string) => boolean) => others.filter(has).length * 2 >= others.length;
+  // Written on to a name, it is of this one alone: Stat2 is not Stat1.
+  if (onto) return most(other => new RegExp(`(?<![\\p{L}\\d])${onto.toLowerCase()}(?!\\d)`, "u").test(other));
+  const shared = others.filter(other => rest.some(word => other.split(/[^\p{L}\p{N}]+/u).includes(word))).length;
+  return !shared || others.length < 2 || shared * 2 > others.length;
+}
 /** The one group whose name means a control, or null when none or several do: then nothing is guessed. */
 export function controlGroup(labels: readonly string[]): string | null {
   const folded = labels.map(label => {const text = joined(label.normalize("NFKC").trim().toLowerCase());return {label, text, words: text.split(/[^\p{L}\p{N}]+/u)};});
@@ -141,5 +155,5 @@ export function controlGroup(labels: readonly string[]): string | null {
   // The state of a sample is compared with the same sample: a naive lymph node is the control of the immunized one, and not of a liver or
   // a lung. Where no other group has the sample (normal chow, high fat diet), the state is all there is to go by.
   const [{label, words}] = named, sample = words.filter(word => /\p{L}/u.test(word) && !means(word)), others = folded.filter(own => own.label !== label), alike = others.filter(own => own.words.some(word => sample.includes(word)));
-  return words.every(word => !means(word) || isState(word)) && alike.length && alike.length * 2 < others.length ? null : label;
+  return words.every(word => !means(word) || isState(word)) && alike.length && alike.length * 2 < others.length || !wildOf(labels, labels.indexOf(label)) ? null : label;
 }

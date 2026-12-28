@@ -8,7 +8,7 @@ import type {ShowcaseDataset} from "@/lib/showcase";
 import {StrataEditor} from "./StrataEditor";
 import {MoveFields} from "./MoveFields";
 import {UnassignedFields} from "./UnassignedFields";
-import {mergeSuggestions,suggestAssignments,suggestedGroups,type Suggestion} from "@/lib/workspace/assignment-suggestions";
+import {mergeSuggestions,suggestAssignments,suggestedGroups,type Suggestion,type UnusedMarks} from "@/lib/workspace/assignment-suggestions";
 import {FieldImage} from "./FieldImage";
 import styles from "./experiment-setup.module.css";
 
@@ -18,6 +18,8 @@ export interface SetupField extends SummaryField {label:string;preview?:string;p
   acquiredOn?:string|null}
 export interface AddTarget {groupId:string;runId:string;sample:string|null}
 interface Props {
+  /** What the names tell apart and the groups do not, read from all images. */
+  unused?:readonly UnusedMarks[];
   design:ExperimentDesign|null;
   fields:SetupField[];
   busy:boolean;
@@ -44,7 +46,7 @@ function uniqueRunLabel(date:string,taken:string[]){const used=new Set(taken.map
 
 /** Chooses one screen (describe one group) or two screens (compare two groups), then
  * groups, independent runs and samples before images are added (requirements E-01–E-08). */
-export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpenField,onCsv,onNext,source,loading=false,aiSuggestions=[],settings=null}:Props){
+export function ExperimentSetup({unused=[],design,fields,busy,readOnly,onSave,onAdd,onOpenField,onCsv,onNext,source,loading=false,aiSuggestions=[],settings=null}:Props){
   const [draft,setDraft]=useState<ExperimentDesign|null>(design);
   const [labels,setLabels]=useState<Record<string,string>>({});
   const [runDate,setRunDate]=useState(today());
@@ -129,7 +131,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       <span><FieldIcon/><strong>{counts.fields}</strong> 視野</span><Arrow/>
       <span><RunIcon/><strong>{counts.runs}</strong> 実験回<small>（n = {counts.runs}）</small></span>
     </p>{!readOnly&&settings&&<p className={styles.recorded}>{settingsLine(settings,ids=>fieldsText(ids,groupOf))}</p>}</>}
-    {!readOnly&&assigned.size>0&&<MoveFields design={draft} fields={fields.filter(field=>assigned.has(field.id))} locked={locked} onSave={save}/>}
+    {!readOnly&&assigned.size>0&&<MoveFields unused={unused} design={draft} fields={fields.filter(field=>assigned.has(field.id))} locked={locked} onSave={save}/>}
     <div className={styles.grid} style={{gridTemplateColumns:`minmax(200px,270px) repeat(${draft.groups.length},minmax(0,1fr))`}} role="table" aria-label="群と実験回">
       <div role="row" className={styles.row}>
         {/* The same n as the status and the figure, hidden with them while the fields are still loading. */}

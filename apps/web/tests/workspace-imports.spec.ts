@@ -264,15 +264,30 @@ test("the groups and runs come from the meaning of the names: a stain or a place
   // A mark that may be a difference picks its images in one press, and they are moved together, without a question.
   const move=page.getByRole("region",{name:"画像の移動"}),design=()=>state.specification.spec!.experiment!;
   await move.getByRole("button",{name:"P2",exact:true}).click();
-  await expect(move.getByRole("checkbox",{checked:true})).toHaveCount(4);await expect(move.getByText("4 視野の移動先")).toBeVisible();
-  await move.getByRole("combobox",{name:"選択した視野の移動先"}).selectOption({label:"N=2 · NCL"});
+  await expect(move.getByRole("checkbox",{checked:true})).toHaveCount(4);
+  const where=move.getByRole("combobox",{name:"選択した視野の移動先"}),go=move.getByRole("button",{name:/^移す/});
+  // Choosing with the keyboard moves nothing: the button does, and it keeps the focus.
+  await where.focus();await page.keyboard.press("ArrowDown");await page.waitForTimeout(400);expect(state.specification.spec!.experiment!.runs!.map(({label})=>label)).toEqual(["N=1","N=2"]);
+  await where.selectOption({label:"新しい実験回：P2"});await go.focus();await page.keyboard.press("Enter");
+  await expect(move.getByRole("status")).toHaveText("4 視野を移しました：新しい実験回：P2");await expect(go).toBeFocused();
+  await expect.poll(()=>design().runs!.map(({label})=>label)).toEqual(["N=1","N=2","P2"]);
+  expect(Object.values(design().fields!).filter(({run_id})=>run_id===design().runs!.at(-1)!.id).map(({group_id})=>design().groups.find(({id})=>id===group_id)!.label).sort()).toEqual(["NCL","NCL","対照","対照"]);
+  // The mark has a run now, so nothing is left to name; other images are found by a part of their names.
+  await expect(move.getByText("使わなかった印")).toHaveCount(0);
+  await move.getByRole("searchbox").fill("P2");await move.getByRole("button",{name:"すべて選択"}).click();await where.selectOption({label:"N=2 · NCL"});await go.click();
   const target=()=>`${design().runs!.find(({label})=>label==="N=2")!.id} ${design().groups.find(({label})=>label==="NCL")!.id}`;
   await expect.poll(()=>Object.values(design().fields!).filter(({run_id,group_id})=>`${run_id} ${group_id}`===target()).length).toBe(5);
   await expect(move.getByRole("checkbox",{checked:true})).toHaveCount(0);expect(Object.keys(design().fields!)).toHaveLength(8);
   // Taken out in one step they wait, and the names do not put them back.
   await move.getByRole("searchbox").fill("対照");await move.getByRole("button",{name:"すべて選択"}).click();
-  await move.getByRole("combobox",{name:"選択した視野の移動先"}).selectOption({label:"割り当てを外す"});
+  await where.selectOption({label:"割り当てを外す"});await go.click();await expect(move.getByRole("status")).toHaveText(/視野の割り当てを外しました$/);
   await expect.poll(()=>Object.keys(design().fields!).length).toBe(4);await page.waitForTimeout(1000);expect(Object.keys(design().fields!)).toHaveLength(4);
+  // A figure of images that may be two conditions says so as well, and leads to where they are moved.
+  for(const view of ["統計","グラフ"]){
+    await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:view,exact:true}).click();
+    await expect(page.getByRole("paragraph").filter({hasText:"使わなかった印：P1、P2"})).toBeVisible();
+  }
+  await page.getByRole("button",{name:"群と実験回を変える",exact:true}).click();await expect(move).toBeVisible();
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 

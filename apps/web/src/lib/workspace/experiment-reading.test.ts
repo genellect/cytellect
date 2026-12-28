@@ -410,6 +410,10 @@ describe("one reading for the colours, the places, the groups, the runs and the 
   it("a single capital behind different numbers is their unit, and not where others stand behind them", () => {
     expect(told("{1 J|5 J}/{1|2}.tif")).toBe("1 J | 5 J; one run");expect(told("{1M|2M|3F|4F}_{1|2}.tif")).toMatch(/^no groups/);
   });
+  it("a wild type that is written on to a protein is the control of this one alone, and a gene called WT1 is none", () => {
+    expect(told("{MYO10WT|MYO10dN|MYO10dC}_{1|2}.tif")).toMatch(/^MYO10WT\*/);
+    for (const names of ["{Stat2L82A+StatWT|Stat1NLS+Stat1F77A|Stat3NES+Stat3L78R}/{1|2}.tif", "{EWSR1_WT1|EWSR1_ERG|CDK6_SFTA3}_{1|2}.tif", "{WT1|GATA4}_{1|2}.tif"]) expect(told(names), names).not.toContain("*");
+  });
   it("the day of 1000_Day_1 is the first, and the thousand are something else", () => expect(told("{1000|3000}_Day_{1|2|3}.tif")).toBe("Day_1 | Day_2 | Day_3 × 1000 | 3000; one run"));
   it("a mark that is not explained and parts every group is a further difference, unless it counts something", () => check([
     ["S-BIAD2528, ages", "{WT|KO}_P{7|14|28}_{1|2}.tif", "WT* | KO × P7 | P14 | P28; one run"], ["S-BIAD468", "{control|drug}_H{1|2|3}_{a|b}.tif", "control* | drug × H1 | H2 | H3; one run"],

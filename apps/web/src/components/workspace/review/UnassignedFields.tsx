@@ -1,7 +1,8 @@
 "use client";
-import {useState} from "react";
-import {applySuggestions, mergeSuggestions, planSuggestions, runChanges, suggestAssignments, type FieldPaths, type Suggestion} from "@/lib/workspace/assignment-suggestions";
-import {assignFields, type ExperimentDesign} from "@/lib/workspace/experiment-design";
+import {useMemo, useState} from "react";
+import {applySuggestions, mergeSuggestions, planSuggestions, runChanges, sharedName, suggestAssignments, type FieldPaths, type Suggestion} from "@/lib/workspace/assignment-suggestions";
+import {addRun, assignFields, type ExperimentDesign} from "@/lib/workspace/experiment-design";
+import {withGroup} from "@/lib/workspace/move-targets";
 import {FieldImage} from "./FieldImage";
 import styles from "./experiment-setup.module.css";
 
@@ -34,8 +35,13 @@ export function UnassignedFields({design, fields, all = fields, locked, onSave, 
   const awaitingControl = !!plan.controlChoice && !plan.renames.length;
   const runPlan = runChanges(design, suggestions, control);
   const toggle = (id: string) => setChosen(previous => {const next = new Set(previous);if (next.has(id)) next.delete(id);else next.add(id);return next;});
-  const assign = () => {const [runId, groupId] = target.split("\u0000");if (!runId || !groupId || !chosen.size) return;
-    void onSave(assignFields(design, [...chosen], {run_id: runId, group_id: groupId})).then(() => {setChosen(new Set());setTarget("");});};
+  // A run or a group that is not there yet is called as the names call it (Rep2, 240519).
+  const told = useMemo(() => chosen.size ? sharedName(all, [...chosen]) : {run: null, group: null}, [all, chosen]);
+  const places = [...design.groups.map(({id, label}) => ({id, label, made: design})), ...(() => {const own = told.group ? withGroup(design, told.group) : null;return own ? [{id: own.id, label: `新しい群：${told.group}`, made: own.design}] : [];})()];
+  const targets = [...runs.map(run => ({run, label: run.label})), ...told.run && !runs.some(run => run.label.trim().toLowerCase() === told.run!.trim().toLowerCase()) ? [{run: null, label: `新しい実験回：${told.run}`}] : []].flatMap(({run, label}) => places.map(place => ({key: `${run?.id ?? ""}\u0000${place.id}\u0000${place.made === design ? "" : "new"}`, label: `${label} · ${place.label}`,
+    apply: () => {const made = run ? place.made : addRun(place.made, {label: told.run!});return assignFields(made, [...chosen], {run_id: run?.id ?? made.runs!.at(-1)!.id, group_id: place.id});}})));
+  const picked = targets.find(({key}) => key === target);
+  const assign = () => {if (!picked || !chosen.size) return;void onSave(picked.apply()).then(() => {setChosen(new Set());setTarget("");});};
   return <section className={styles.unassigned} aria-label="群・実験回が未割り当ての視野">
     <h2>群・実験回が未割り当ての視野</h2>
     <div className={styles.unassignedActions}>
@@ -44,11 +50,11 @@ export function UnassignedFields({design, fields, all = fields, locked, onSave, 
         {plan.controlChoice.map(label => <option key={label} value={label}>{label}</option>)}
       </select></label>}
       {suggestions.length > 0 && <button type="button" disabled={locked || awaitingControl || !suggestions.some(placeable)} onClick={() => void onSave(applySuggestions(design, suggestions, control).design).then(() => setControl(""))}>案を適用</button>}
-      <label className={styles.inline}>割付先<select aria-label="選択した視野の割付先" disabled={locked || !runs.length} value={target} onChange={event => setTarget(event.target.value)}>
+      <label className={styles.inline}>割付先<select aria-label="選択した視野の割付先" disabled={locked || !targets.length} value={picked ? target : ""} onChange={event => setTarget(event.target.value)}>
         <option value="">未選択</option>
-        {runs.flatMap(run => design.groups.map(group => <option key={`${run.id}:${group.id}`} value={`${run.id}\u0000${group.id}`}>{run.label} · {group.label}</option>))}
+        {targets.map(({key, label}) => <option key={key} value={key}>{label}</option>)}
       </select></label>
-      <button type="button" disabled={locked || !chosen.size || !target} onClick={assign}>選択した視野を割付（{chosen.size}）</button>
+      <button type="button" disabled={locked || !chosen.size || !picked} onClick={assign}>選択した視野を割付（{chosen.size}）</button>
     </div>
     {(plan.renames.length > 0 || plan.unplaced.length > 0 || awaitingControl || !!runPlan.renamed || runPlan.added.length > 0) && <p role="status" className={styles.unassignedPlan}>
       {[awaitingControl ? "案の適用には、対照の群の指定が必要です。" : "",

@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {fieldsText,pixelSizeText,settingsLine,type AcquisitionOverview} from "@/lib/workspace/acquisition";
+import {unusedText,type UnusedMarks} from "@/lib/workspace/assignment-suggestions";
 import type {ReviewField} from "@/lib/workspace/review-preview";
 import type {ReadingChoice} from "@/lib/flow/image-reading";
 import {ImageReading} from "./ImageReading";
@@ -19,13 +20,12 @@ export function pixelSizeSummary(fields:readonly ReviewField[]):{text:string;kno
   return {text:`${pixelSizeText(first)}（${sized.every(field=>field.pixelSizeSource==="file")?"ファイルの記録":"入力"}）`,known:first};
 }
 
-const unusedText=(marks:readonly string[])=>`使わなかった印：${marks.slice(0,4).join("、")}${marks.length>4?" など":""}`;
 /** What the images' files say, below the images (genellect/cytellect#337): how the selected one was read, the pixel size the
  * areas are read with, which can be changed at any time, and whether the acquisition settings are the same in the records.
  * Nothing is confirmed. */
 export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSize,onRead,placed,unused=[],onPlaced}:{fields:readonly ReviewField[];selected?:string;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>;onRead:(fieldId:string,choice:ReadingChoice)=>void;
   /** Where the runs and groups were read; absent once they are the researcher's own. `onPlaced` opens 実験, where they are changed. */placed?:"folder"|"name"|null;
-  /** Marks in the names that tell images of one group apart and were not used. */unused?:readonly string[];onPlaced?:()=>void}){
+  /** Marks in the names that tell images of one group apart and were not used. */unused?:readonly UnusedMarks[];onPlaced?:()=>void}){
   const {text,known}=pixelSizeSummary(fields);
   const [open,setOpen]=useState(false),[value,setValue]=useState(""),[valueY,setValueY]=useState<string|null>(null),[scope,setScope]=useState<"all"|"selected">("all");
   const input=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement>(null),own=fields.find(field=>field.id===selected);

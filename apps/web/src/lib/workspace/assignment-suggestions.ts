@@ -4,6 +4,8 @@
  *  2. A design with one run and one group (1 画面): that run and group.
  *  Otherwise no suggestion: a name that can mean several things is left open. */
 import {addRun, assignEach, labelProblem, renameGroup, updateRun, type ExperimentDesign, type FieldPlace} from "./experiment-design";
+import {isProcessing} from "./channel-words";
+import {counting} from "./experiment-marks";
 import {readExperiment, sharedPlace, type ExperimentReading} from "./experiment-reading";
 
 export interface FieldPaths {id: string; label: string; paths: string[]}
@@ -19,18 +21,48 @@ function readingOf(fields: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>) {
   if (last?.key !== key) last = {key, reading: readExperiment(named), shared: sharedPlace(named)};
   return last;
 }
-/** What differs in the names of images that stand in one group, and was not used because it can mean several things (P1, P2; #1, #2): as it is
- * written, with the images that have it. The screen names it beside the groups, so that no difference that the names tell is hidden in a mean.
- * Without `design` the groups are those that the names tell. */
-export function unusedMarks(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>, design?: ExperimentDesign | null): Array<{mark: string; ids: string[]}> {
-  const {reading} = readingOf(among), groupOf = (id: string) => design ? design.fields?.[id]?.group_id : reading.fields.get(id)?.group, found = new Map<string, string[]>();
-  for (const {why, of} of reading.unread) {
-    if (why === "order") continue;
-    const parts = new Map<unknown, Set<string>>(), held = among.filter(({id}) => groupOf(id) != null);
-    for (const {id} of held) parts.set(groupOf(id), (parts.get(groupOf(id)) ?? new Set()).add(of.get(id) ?? ""));
-    if ([...parts.values()].some(texts => texts.size > 1)) for (const {id} of held) if (of.has(id)) found.set(of.get(id)!, [...new Set([...found.get(of.get(id)!) ?? [], id])]);
-  }
-  return [...found].map(([mark, ids]) => ({mark, ids})).sort((a, b) => natural.compare(a.mark, b.mark));
+/** What differs in the names of images that stand in one group, and was not used because it can mean several things (P1, P2; #1, #2). One entry
+ * for each place of the names, those that may be a difference before what probably counts: the marks as they are written with the images that
+ * have them, and where they stand (WT_□_2). The screens name them beside the groups, so that no difference that the names tell is hidden in a
+ * mean. Marks that have a run each are used. Without `design` the groups are those that the names tell. */
+export interface UnusedMarks {where: string; marks: Array<{mark: string; ids: string[]}>}
+export function unusedMarks(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>, design?: ExperimentDesign | null): UnusedMarks[] {
+  const {reading} = readingOf(among), groupOf = (id: string) => {const place = design?.fields?.[id];return !design ? reading.fields.get(id)?.group : place && `${place.group_id}\u0000${place.run_id}`;}, held = among.filter(({id}) => groupOf(id) != null);
+  return reading.unread.flatMap(({why, of, where = ""}): Array<UnusedMarks & {rank: number}> => {
+    const first = new Map<unknown, string>(), found = new Map<string, string[]>();
+    let parts = why !== "order";
+    if (!parts || !held.length) return [];
+    parts = false;
+    for (const {id} of held) {
+      const group = groupOf(id), text = of.get(id), before = first.get(group);
+      if (before === undefined) first.set(group, text ?? "");else parts ||= before !== (text ?? "");
+      if (text !== undefined) {const ids = found.get(text);if (ids) ids.push(id);else found.set(text, [id]);}
+    }
+    const marks = [...found].map(([mark, ids]) => ({mark, ids})).sort((a, b) => natural.compare(a.mark, b.mark));
+    return parts ? [{where, marks, rank: rankOf(why, marks.map(({mark}) => mark))}] : [];
+  }).sort((a, b) => a.rank - b.rank || a.marks.length - b.marks.length).map(({where, marks}) => ({where, marks}));
+}
+/** How probably some marks only count: words, days and runs do not, nor numbers that are no count (0.1 and 1; 7, 14 and 28); then letters with a
+ * number and wells, how a picture was made, and last 1, 2, 3. */
+function rankOf(why: ExperimentReading["unread"][number]["why"], marks: readonly string[]): number {
+  if (why === "unit") return 0;
+  if (why === "word") return marks.every(mark => isProcessing(mark)) ? 3 : 0;
+  const numbers = marks.map(mark => Number(/\d+(?:[.,]\d+)?/.exec(mark.normalize("NFKC"))?.[0].replace(",", "."))), counts = numbers.every(Number.isInteger) && counting(numbers), many = marks.length > 12 ? 1 : 0;
+  return why === "place" ? 2 : (counts ? marks.every(mark => /^\d+$/.test(mark.normalize("NFKC"))) ? 4 : 1 : 0) + many;
+}
+/** The marks of one place in a few characters: P1、P2, or 1〜24 where they count. */
+export function marksText({marks}: UnusedMarks): string {
+  const texts = marks.map(({mark}) => mark), numbers = texts.map(Number);
+  if (texts.length < 5) return texts.join("、");
+  return texts.every(text => /^\d+$/.test(text)) && numbers.at(-1)! - numbers[0] === texts.length - 1 ? `${texts[0]}〜${texts.at(-1)}` : `${texts.slice(0, 3).join("、")} など`;
+}
+/** The line that every screen has: what was not used, at three places of the names. */
+export const unusedText = (unused: readonly UnusedMarks[]) => `使わなかった印：${unused.slice(0, 3).map(marksText).join(" / ")}${unused.length > 3 ? " など" : ""}`;
+/** What the names call the run and the group of these images, where they all have one name for it: also a day or a mark that was not used. */
+export function sharedName(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>, ids: readonly string[]): {run: string | null; group: string | null} {
+  const {reading} = readingOf(among), one = (texts: ReadonlyArray<string | null | undefined>) => texts.length && texts.every(text => text && text === texts[0]) && !labelProblem(texts[0]!) ? texts[0]! : null, own = ids.map(id => reading.fields.get(id));
+  const marks = [...reading.unread].sort((a, b) => rankOf(a.why, a.marks) - rankOf(b.why, b.marks)).filter(({why}) => why !== "word" && why !== "order");
+  return {run: one(own.map(at => at?.unit?.label)) ?? marks.map(({of}) => one(ids.map(id => of.get(id)))).find(Boolean) ?? null, group: one(own.map(at => at?.group == null ? null : reading.groups[at.group]))};
 }
 const natural = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
 /** `among`: all images of the workspace, whose names are read together. */

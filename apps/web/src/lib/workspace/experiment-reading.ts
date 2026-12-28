@@ -14,7 +14,7 @@
  *
  * The result depends neither on the order of the fields nor on anything but their names.
  */
-import {controlGroup, isNuclei, wordKind} from "./channel-words";
+import {controlGroup, isNuclei, wildOf, wordKind} from "./channel-words";
 import {columnsOf, crossed, distinct, follows, holders, isNumber, isWord, joint, Names, numbered, repeated, STEM, varies, type Column, type Told, type Values} from "./experiment-columns";
 import {counting, isColour, isControl, marksOf, ORIGINAL, REPEATED, SEVERAL, wordsOf, type Mark} from "./experiment-marks";
 import {restOf} from "./import-plan";
@@ -39,6 +39,8 @@ export interface Unread {
   why: "mark" | "unit" | "place" | "word" | "order";
   /** The marks as they are written, in order, and which of them each field has. */
   marks: string[]; of: ReadonlyMap<string, string>;
+  /** Where the marks stand, in the name or the folder of one image, with □ in their place (WT_□_2): two counts of one name are told apart by it. */
+  where?: string;
 }
 export interface Proposal {
   /** What each mark would be: a run, an animal, or a group where the names tell no groups. */
@@ -73,6 +75,7 @@ const keysOf = (told: ReadonlyArray<Told | null>) => numbered(told.map(own => ow
 /** The place of the one label that means a control; none where another one may (NT, NC). */
 function controlOf(labels: readonly string[]): number | null {
   const words = labels.map(wordsOf), whole = controlGroup(labels), told = whole === null ? words.indexOf(controlGroup(words) ?? "\u0000") : labels.indexOf(whole);
+  if (told >= 0 && !wildOf(labels, told)) return null;
   if (told >= 0) return whole === null && words.some((label, index) => index !== told && /(?:^| )n[tc](?: |$)/i.test(label)) ? null : told;
   // Of the genotypes +/+, +/- and -/- the first is the wild type; the signs of two words (Edu+_RFP+) are none. The dose of nothing
   // is no control by itself: cells without serum, glucose or an inducer are the treated ones.
@@ -467,16 +470,23 @@ const PLACE = /^(?:well|dish|chamber|lane|slide|coverslip|cs|section|slice|r|c)$
 /** What can only be the position or the count of a picture (XY01, Position 3, Series003); it need not be said. */
 const POSITION = /^(?:im|image|img|pic|picture|photo|snap|snapshot|capture|acquisition|series|scene|fo?v|fld|field|view|pos|position|site|xy|f|tile|file|copy|part|\u8996\u91ce|\u4f4d\u7f6e|\u753b\u50cf|\u5199\u771f|)$/;
 /** What was not used, in every field that has it, as it is written. `marks`: the marks themselves, where they are ordered by their numbers. */
-interface Rest {why: Unread["why"]; of: ReadonlyArray<string | null>; marks: ReadonlyArray<Mark | null> | null}
+interface Rest {why: Unread["why"]; of: ReadonlyArray<string | null>; marks: ReadonlyArray<Mark | null> | null; where?: string}
+/** The name of the first field that has a mark there, with □ in its place. */
+function whereOf(names: Names, at: ReadonlyArray<{level: number; start: number; text: string} | null>): string {
+  const field = at.findIndex(own => own !== null);
+  if (field < 0) return "";
+  const {level, start, text} = at[field]!, name = names.at(level, field), before = [...name.slice(0, start)], behind = [...name.slice(start + text.length)];
+  return `${before.length > 12 ? "\u2026" : ""}${before.slice(-12).join("")}□${behind.slice(0, 12).join("")}${behind.length > 12 ? "\u2026" : ""}${level === STEM ? "" : "/"}`;
+}
 /** Whatever still differs among images that are put together, and was not named yet, so that nothing is averaged without
  * a word. Only the count of the images goes without saying: the number at the end of a name, and what names call one
  * (Pos0, field 3). `cells`: what is taken for the same group and the same run or animal; 0 where there is no group. */
 function unsaid(names: Names, columns: readonly Column[], cells: Values, named: readonly Values[], taken: ReadonlyArray<string | null>): Rest[] {
   const {size} = names, found: Rest[] = [];
   let known = joint(size, cells, ...named);
-  const look = (why: Unread["why"], keys: ReadonlyArray<string | null>, of: ReadonlyArray<string | null>, marks: Rest["marks"] = null) => {
+  const look = (why: Unread["why"], keys: ReadonlyArray<string | null>, of: ReadonlyArray<string | null>, marks: Rest["marks"] = null, at: Parameters<typeof whereOf>[1] = []) => {
     const ids = numbered(keys.map((key, field) => cells[field] ? key : null));
-    if (!follows(ids, known) && !follows(numbered(of), known)) {found.push({why, of, marks});known = joint(size, known, numbered(of));}
+    if (!follows(ids, known) && !follows(numbered(of), known)) {found.push({why, of, marks, where: whereOf(names, at)});known = joint(size, known, numbered(of));}
   };
   /** Of several things that a path says, those that not all images put together have. */
   const lookAll = (why: Unread["why"], said: ReadonlyArray<ReadonlyMap<string, string>>) => {
@@ -500,17 +510,17 @@ function unsaid(names: Names, columns: readonly Column[], cells: Values, named: 
     // A letter with a number (WT_m1, WT#1) may be more than the count of the images, and so is a number behind which letters count (1a, 1b, 2a),
     // or one that may be a time or an amount (3h, 4d).
     const parts = marks.map(mark => /^(\d+)[a-z]$/.exec(mark?.key ?? "")?.[1]), several = new Set([...holders(numbered(parts))].filter(([id, fields]) => id && new Set(fields.map(field => marks[field]!.key)).size > 1).map(([, [field]]) => parts[field]));
-    look("mark", marks.map((mark, field) => !mark || !isNumber(mark) ? null : mark.says === "mark" || level !== STEM || mark.start < names.tail(field) || /\d[hdwmsgl]$/.test(mark.key) ? `${mark.name} ${mark.key}` : several.has(parts[field]) ? parts[field]! : null), marks.map(mark => isNumber(mark) ? mark!.text : null), marks.map(mark => isNumber(mark) ? mark : null));
+    look("mark", marks.map((mark, field) => !mark || !isNumber(mark) ? null : mark.says === "mark" || level !== STEM || mark.start < names.tail(field) || /\d[hdwmsgl]$/.test(mark.key) ? `${mark.name} ${mark.key}` : several.has(parts[field]) ? parts[field]! : null), marks.map(mark => isNumber(mark) ? mark!.text : null), marks.map(mark => isNumber(mark) ? mark : null), marks.map(mark => isNumber(mark) ? {level, start: mark!.start, text: mark!.text} : null));
   }
   // How a picture was made says no group, but some may be a part or a mask of another one.
   lookAll("word", names.paths.map((_, field) => placed(names.levels.flatMap(level => names.marks(names.at(level, field)).filter(({says}) => says === "none").map(mark => ({level, mark}))))));
-  for (const told of names.every("lens")) look("mark", told.map(own => own && own.key), told.map(own => own && own.text));
+  for (const told of names.every("lens")) look("mark", told.map(own => own && own.key), told.map(own => own && own.text), null, told);
   // The letter behind the count of an image says something of its own (region 14M, region 7C).
-  for (const told of names.every("image")) look("mark", told.map(own => / \d+([a-z])$/.exec(own?.key ?? "")?.[1] ?? null), told.map(own => own && own.text));
+  for (const told of names.every("image")) look("mark", told.map(own => / \d+([a-z])$/.exec(own?.key ?? "")?.[1] ?? null), told.map(own => own && own.text), null, told);
   // Wells and slides may hold a run or an animal each, and other counts more than a position (cell 5_2, point 3, t01).
   for (const told of names.every("image")) for (const why of ["place", "mark"] as const) {
     const own = told.map((mark, field) => {const word = mark?.key.split(" ")[0] ?? "";return mark && (why === "place" ? PLACE.test(word) : !PLACE.test(word) && !POSITION.test(word) && !(/^(?:cell|nucleus|nuclei|roi|spot|\u7d30\u80de)$/.test(word) && mark.level === STEM && mark.start >= names.tail(field))) ? mark : null;});
-    look(why, own.map(mark => mark && mark.key), own.map(mark => mark && mark.text));
+    look(why, own.map(mark => mark && mark.key), own.map(mark => mark && mark.text), null, own);
   }
   // A picture alone has no other place where its colour is told: two colours are not averaged either.
   look("word", taken.map(text => text && alias(text)), taken);
@@ -617,8 +627,8 @@ function read(all: readonly Named[]): ExperimentReading {
   const shown = many || open.some(({marks}) => initials(marks) && !follows(numbered(marks.map(mark => mark?.name)), group)) ? null : groups, two = shown !== null && levels.length > 1, order = new Map(levels.map(([id], at) => [id, at])), held = holders(units.ids);
   held.delete(0);
   const of = (texts: ReadonlyArray<string | undefined>) => new Map(texts.flatMap((text, field): Array<[string, string]> => text === undefined ? [] : [[all[field].id, text]]));
-  const inColumn = (why: Unread["why"], {marks}: Column): Unread => ({why, marks: inOrder(marks), of: of(marks.map(mark => mark?.text))});
-  const toldOf = (why: Unread["why"], told: ReadonlyArray<Told | null>): Unread => ({why, marks: [...new Map(told.flatMap(own => own ? [[own.key, own.text] as const] : [])).values()].sort(natural.compare), of: of(told.map(own => own?.text))});
+  const inColumn = (why: Unread["why"], {marks, level}: Column): Unread => ({why, marks: inOrder(marks), of: of(marks.map(mark => mark?.text)), where: whereOf(names, marks.map(mark => mark && {level, start: mark.start, text: mark.text}))});
+  const toldOf = (why: Unread["why"], told: ReadonlyArray<Told | null>): Unread => ({why, marks: [...new Map(told.flatMap(own => own ? [[own.key, own.text] as const] : [])).values()].sort(natural.compare), of: of(told.map(own => own?.text)), where: whereOf(names, told)});
   /** Of several levels that say the same, the outermost. */
   const once = <Item>(items: readonly Item[], ids: (item: Item) => Values, base: Values = joint(size)) => {let known = base;return items.filter(item => {const own = ids(item), more = !follows(own, known);if (more) known = joint(size, known, own);return more;});};
   // Runs, animals and days that differ and were not used; where no groups are told, the wells, dishes or slides that may hold them.
@@ -637,7 +647,7 @@ function read(all: readonly Named[]): ExperimentReading {
     second: two ? fitted(levels.map(([, [field]]) => further_(field))) : [],
     units: {kind: units.kind, matched: [...held.values()].some(own => new Set(own.map(field => group[field])).size > 1), count: Math.max(1, held.size)},
     fields: new Map(all.map(({id}, field) => [id, {group: shown && shown.at[field] >= 0 ? shown.at[field] : null, second: two ? order.get(second[field]) ?? null : null, unit: units.told[field] && unit(units.told[field])}])),
-    unread: [...unread, ...rest.map(({why, of: texts, marks}): Unread => ({why, marks: marks ? inOrder(marks) : [...new Set(texts.filter(text => text !== null))].sort(natural.compare), of: of(texts.map(text => text ?? undefined))}))],
+    unread: [...unread, ...rest.map(({why, of: texts, marks, where}): Unread => ({why, ...where ? {where} : {}, marks: marks ? inOrder(marks) : [...new Set(texts.filter(text => text !== null))].sort(natural.compare), of: of(texts.map(text => text ?? undefined))}))],
     proposal: alone ? proposalOf(open.filter(column => bodies.has(column) || units.kind === "single" && !single.has(column)), known, bodies, field => all[field].id) : null,
   };
 }

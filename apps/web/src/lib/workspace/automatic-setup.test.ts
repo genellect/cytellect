@@ -220,6 +220,10 @@ describe("names that mean a control", () => {
     expect(controlGroup(["naive", "primed"])).toBeNull();
     expect(controlGroup(["Naive T", "Memory T", "Effector T"])).toBeNull();
   });
+  it("a wild type is the control of the same protein or line, and of no other", () => {
+    expect(controlGroup(["NPM1 WT", "NPM1 K239A", "NPM1 dN"])).toBe("NPM1 WT");expect(controlGroup(["Cond02_WT", "Cond01_mNG", "Cond03_E250Q"])).toBe("Cond02_WT");
+    expect(controlGroup(["A549 WT RAW", "t0", "RSV MOI 0 RSV RAW"])).toBeNull();expect(controlGroup(["NPM1 WT", "NCL dC", "NPM1 dN", "FBL K102A", "NCL dN"])).toBeNull();
+  });
   it("guesses nothing from two such names, none, or a positive control", () => {
     expect(controlGroup(["DMSO", "Untreated"])).toBeNull();
     expect(controlGroup(["Healthy", "Untreated", "Drug"])).toBeNull();

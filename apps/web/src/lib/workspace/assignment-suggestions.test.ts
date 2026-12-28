@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, fieldsIn} from "./experiment-design";
-import {applySuggestions, mergeSuggestions, planSuggestions, runChanges, suggestAssignments, suggestedGroups, unusedMarks} from "./assignment-suggestions";
+import {applySuggestions, mergeSuggestions, planSuggestions, runChanges, suggestAssignments, suggestedGroups, marksText, sharedName, unusedMarks, unusedText} from "./assignment-suggestions";
 
 /** DS6a's layout (Issue input 4): one run folder, two group folders, one field each (names only; no pixels). */
 const ds6a = [
@@ -48,12 +48,19 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     expect(of(null, ...["WT", "KO"].flatMap(group => [1, 2].map(at => `${group}/mouse${at}/1.tif`)))).toEqual(["mouse1 WT: WT", "mouse2 WT: WT", "mouse1 KO: KO", "mouse2 KO: KO"]);
     // What can mean several things is left to the researcher.
     expect(of(pair, "P1/1.tif", "P2/1.tif")).toEqual([]);
-    const named = (...paths: string[]) => unusedMarks(paths.map(path => ({id: path, paths: [path]}))).map(({mark}) => mark);
+    const named = (...paths: string[]) => unusedMarks(paths.map(path => ({id: path, paths: [path]}))).flatMap(({marks}) => marks.map(({mark}) => mark));
     expect(named("WT_P1_1.tif", "WT_P2_1.tif", "KO_P1_1.tif", "KO_P2_1.tif")).toEqual(["P1", "P2"]);expect(named("WT_1.tif", "WT_2.tif", "KO_1.tif")).toEqual([]);expect(named("P1/1.tif", "P2/1.tif")).toEqual([]);
-    expect(unusedMarks(["WT_P1_1.tif", "WT_P2_1.tif", "KO_P1_1.tif"].map(path => ({id: path, paths: [path]})))).toEqual([{mark: "P1", ids: ["WT_P1_1.tif", "KO_P1_1.tif"]}, {mark: "P2", ids: ["WT_P2_1.tif"]}]);
+    expect(unusedMarks(["WT_P1_1.tif", "WT_P2_1.tif", "KO_P1_1.tif"].map(path => ({id: path, paths: [path]})))).toEqual([{where: "KO_□_1", marks: [{mark: "P1", ids: ["WT_P1_1.tif", "KO_P1_1.tif"]}, {mark: "P2", ids: ["WT_P2_1.tif"]}]}]);
     // Where the names tell no group and one takes all images, what differs is named as well.
     const all = ["P1/1.tif", "P1/2.tif", "P2/1.tif", "P2/2.tif"], one = {...pair, fields: Object.fromEntries(all.map(id => [id, {group_id: "group-1", run_id: pair.runs![0].id, sample: null, acquired_on: null}]))};
-    expect(unusedMarks(all.map(path => ({id: path, paths: [path]})), one).map(({mark, ids}) => `${mark} ${ids.length}`)).toEqual(["P1 2", "P2 2"]);
+    expect(unusedMarks(all.map(path => ({id: path, paths: [path]})), one).flatMap(({marks}) => marks.map(({mark, ids}) => `${mark} ${ids.length}`))).toEqual(["P1 2", "P2 2"]);
+    // The same number at two places is two marks; the ones that count come last.
+    const many = ["WT", "KO"].flatMap(group => [1, 2].flatMap(mouse => ["0.1", "1"].flatMap(dose => [1, 2].flatMap(slice => [1, 2].map(at => `Rep1/${group}/${mouse}/${dose}_s${slice}_${at}.tif`))))), places = unusedMarks(many.map(path => ({id: path, paths: [path]})));
+    expect(places.map(({where, marks}) => `${where} ${marks.map(({mark, ids}) => `${mark}:${ids.length}`).join(" ")}`)).toEqual(["□_s1_1 0.1:16 1:16", "0.1_□_1 s1:16 s2:16", "□/ 1:16 2:16"]);
+    expect(unusedText(places)).toBe("使わなかった印：0.1、1 / s1、s2 / 1、2");expect(marksText({where: "", marks: Array.from({length: 24}, (_, at) => ({mark: `${at + 1}`, ids: []}))})).toBe("1〜24");
+    // A day that was not used gives a new run its name, and what is not the same for all gives none.
+    const days = ["240512/WT_1.tif", "240512/WT_2.tif", "240512/KO_1.tif", "240519/WT_1.tif", "240519/WT_2.tif"].map(path => ({id: path, paths: [path]}));
+    expect(sharedName(days, ["240519/WT_1.tif", "240519/WT_2.tif"])).toEqual({run: "240519", group: "WT"});expect(sharedName(days, ["240512/WT_1.tif", "240519/WT_1.tif"]).run).toBeNull();
     // Images added later are read beside those that are there.
     const names = ["WT_1.tif", "KO_1.tif", "WT_2.tif"].map(path => ({id: path, label: path, paths: [path]}));
     expect(suggestAssignments(pair, names.slice(2), names)).toEqual([{fieldId: "WT_2.tif", runLabel: "R", groupLabel: "WT"}]);
