@@ -659,7 +659,11 @@ def test_the_brightness_of_different_nuclear_stains_has_no_common_unit(version, 
     assert withheld["p_value"]["reason"] == "nuclear_stains_differ" and [note["code"] for note in withheld["notes"]] == ["nuclear_stains_differ"]
     assert "not all nuclei of drug were stained with the same dye as those of DMSO, so that their brightness cannot be compared" in pictured(withheld, tmp_path)[0]
     # An experiment that has one dye throughout is compared within itself, by the ratio; as independent values it is not.
-    assert run["comparisons"] == result({})["comparisons"] != [] and run["acquisition"]["nuclear_stains_differ_between_units"] is True
+    # The means of its groups are of two dyes, so there are none.
+    (own,), (alike,) = run["comparisons"], result({})["comparisons"]
+    without = {key for key in own if own[key] != alike.get(key)}
+    assert {key: own[key] for key in without} == {"mean_a": None, "mean_b": None, "mean_missing_reason": "values_on_different_scales"}
+    assert run["acquisition"]["nuclear_stains_differ_between_units"] is True
     assert "types_differ_between_units" not in run["acquisition"]
     assert any("not stained with the same dye" in sentence and "no mean is drawn" in sentence for sentence in experiment_comparison_text.acquisition_sentences(run))
     assert result({"DMSO2": "DAPI", "drug2": "DAPI"}, shared=False)["p_value"]["reason"] == "nuclear_stains_differ"
