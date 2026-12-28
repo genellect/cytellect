@@ -4848,6 +4848,8 @@ export interface components {
             calculated_at?: number | null;
             /** Source Job Id */
             source_job_id?: string | null;
+            /** Waiting */
+            waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
         };
         /**
          * LabelSource
