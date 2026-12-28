@@ -272,6 +272,35 @@ describe("what is saved without asking", () => {
   });
 });
 
+describe("images that come after the workspace was opened again", () => {
+  const field = (path: string, added: boolean): SetupField => ({id: path, label: path, paths: [`${path}.tif`], channels: channels("nuclear"), added}), names = (day: string, ...groups: string[]) => groups.flatMap(group => [1, 2].map(at => `${day}_${group}_${at}`));
+  const first = names("240512", "WT", "KO"), saved = automaticSetup(first.map(path => ({...field(path, true), paths: [`d/${path}.tif`]})), addRun(emptyDesign("pair"), {label: "2026-12-28"}))!.design!;
+  const after = (design: ExperimentDesign, ...paths: string[]) => {
+    const next = automaticSetup([...first.map(path => field(path, false)), ...paths.map(path => field(path, true))], design)?.design ?? design;
+    return Object.fromEntries(Object.entries(next.fields ?? {}).map(([id, place]) => [id, `${next.runs!.find(run => run.id === place.run_id)!.label} ${next.groups.find(group => group.id === place.group_id)!.label}`]));
+  };
+  it("are read together with all others: another day is another run", () => {
+    const own = after(saved, ...names("240519", "WT", "KO"));
+    expect(own["240519_WT_1"]).toBe("240519 WT");expect(own["240519_KO_2"]).toBe("240519 KO");expect(own["240512_KO_1"]).toBe("2026-12-28 KO");
+    // One image alone says nothing by itself.
+    expect(after(saved, "240512_KO_3")["240512_KO_3"]).toBe("2026-12-28 KO");
+  });
+  it("of a day with one group nobody knows whether it is another run: they wait, and are not put into the run that is there", () => {
+    const own = after(saved, ...names("240519", "KO"));
+    expect(own["240519_KO_1"]).toBeUndefined();expect(Object.keys(own)).toHaveLength(4);
+  });
+  it("a third condition goes into none of the two groups", () => {
+    const own = after(saved, ...names("240512", "LPS"));
+    expect(own["240512_LPS_1"]).toBeUndefined();expect(Object.keys(own)).toHaveLength(4);
+  });
+  it("go where the researcher has put those of the same name, and move none of these", () => {
+    const renamed = {...saved, groups: saved.groups.map(group => group.label === "KO" ? {...group, label: "欠損"} : group)} as ExperimentDesign, own = after(renamed, ...names("240519", "WT", "KO"), "240512_KO_3");
+    expect(own["240512_KO_3"]).toBe("2026-12-28 欠損");expect(own["240519_KO_1"]).toBe("240519 欠損");expect(own["240512_KO_1"]).toBe("2026-12-28 欠損");
+    const {["240512_KO_1"]: moved, ...rest} = saved.fields!, out = {...saved, fields: rest} as ExperimentDesign;
+    expect(moved).toBeDefined();expect(after(out, "240512_WT_3")).not.toHaveProperty("240512_KO_1");
+  });
+});
+
 describe("a workspace analysed before (genellect/cytellect#337 review)", () => {
   const analysed = fields("nuclear").map(field => ({...field, nuclearChannelId: "c1"}));
   it("is not given a design by opening it, and is once images are added", () => {

@@ -36,11 +36,23 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
   // Animals are numbered anew in every group: two of one name are told apart by it.
   const alike = new Map<string, Set<string>>();
   for (const {unit} of known) if (unit) alike.set(unit.label, (alike.get(unit.label) ?? new Set()).add(unit.id));
-  const only = runs.length === 1 ? runs[0].label : null;
+  const only = runs.length === 1 ? runs[0].label : null, read = (id: string) => {
+    const own = reading.fields.get(id), groupLabel = own && (own.group !== null || own.second !== null) ? group(own) : reading.groups.length ? null : shared.group;
+    return {groupLabel, runLabel: own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : reading.units.kind === "single" ? only ?? shared.run : null};
+  };
+  // Images that the names put together with others go where these stand, whatever the researcher calls it now.
+  const stands = {group: new Map<string, Set<string>>(), run: new Map<string, Set<string>>()};
+  for (const {id} of among) {
+    const place = design?.fields?.[id], {groupLabel, runLabel} = place ? read(id) : {}, note = (known: Map<string, Set<string>>, label: string | null | undefined, own: string | null | undefined) => {if (label && own) known.set(label, (known.get(label) ?? new Set()).add(own));};
+    if (place) {note(stands.group, groupLabel, place.group_id);note(stands.run, runLabel, place.run_id);}
+  }
+  // A day, a run or an animal that the names tell and that is not used (a day with one group) may be another run than the one that is there.
+  const others = reading.unread.filter(({why}) => why === "unit").map(({of}) => ({of, there: new Set(among.flatMap(({id}) => design?.fields?.[id] ? [of.get(id)] : []))})), apart = (id: string) => others.some(({of, there}) => there.size > 0 && of.has(id) && !there.has(of.get(id)));
+  const called = (known: ReadonlyMap<string, ReadonlySet<string>>, label: string, labels: ReadonlyArray<{id: string; label: string}>) => {const own = [...known.get(label) ?? []];return own.length === 1 ? labels.find(({id}) => id === own[0])?.label ?? label : label;};
   for (const field of fields) {
-    const own = reading.fields.get(field.id), groupLabel = own && (own.group !== null || own.second !== null) ? group(own) : reading.groups.length ? null : shared.group;
-    const runLabel = own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : reading.units.kind === "single" ? only ?? shared.run : null;
-    if (groupLabel && runLabel) push({fieldId: field.id, runLabel, groupLabel});
+    const {groupLabel, runLabel} = read(field.id);
+    if (!reading.fields.get(field.id)?.unit && apart(field.id)) continue;
+    if (groupLabel && runLabel) push({fieldId: field.id, runLabel: called(stands.run, runLabel, runs), groupLabel: called(stands.group, groupLabel, groups)});
     else if (runs.length === 1 && groups.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: groups[0].label});
   }
   return result;

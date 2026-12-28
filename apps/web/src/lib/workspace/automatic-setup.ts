@@ -197,12 +197,12 @@ function baseDesign(design: ExperimentDesign | null, suggestions: readonly Sugge
   return groups === 1 ? emptyDesign("single") : groups === 2 ? emptyDesign("pair") : null;
 }
 
-/** The run and group suggestions for the fields not yet assigned, when applying them would place any field. */
-export function groupingItem(design: ExperimentDesign | null, fields: readonly SetupField[]): GroupingItem | null {
+/** The run and group suggestions for the fields not yet assigned, when applying them would place any field. `among`: all images of the
+ * workspace. Their names are read together: one more image is told by what it has in common with the others, or not. */
+export function groupingItem(design: ExperimentDesign | null, fields: readonly SetupField[], among: readonly SetupField[] = fields): GroupingItem | null {
   const assigned = new Set(Object.keys(design?.fields ?? {}));
   const open: FieldPaths[] = fields.filter(field => !field.reference && !assigned.has(field.id)).map(field => ({id: field.id, label: field.label, paths: field.paths}));
-  // All names are read together: one more image is told by what it has in common with the others.
-  const suggestions = suggestAssignments(design, open, fields);
+  const suggestions = suggestAssignments(design, open, among);
   const base = suggestions.length ? baseDesign(design, suggestions) : null;
   if (!base) return null;
   const choice = planSuggestions(base, suggestions).controlChoice;
@@ -233,7 +233,7 @@ export function automaticSetup(fields: readonly SetupField[], design: Experiment
   const stains = nuclearItems(fields).filter(item => item.proposed).map(item => ({fieldIds: item.fieldIds, assignments: rolesOf(item, item.proposed)}));
   // A workspace analysed earlier without a design keeps its own way (groups typed in 統計): opening it changes nothing.
   const analysed = !design && fields.some(field => field.nuclearChannelId) && !fields.some(field => field.added);
-  const grouping = analysed ? null : groupingItem(design, design ? fields.filter(field => field.added) : fields);
+  const grouping = analysed ? null : groupingItem(design, design ? fields.filter(field => field.added) : fields, fields);
   const next = grouping ? groupedDesign(design, grouping) : null;
   return stains.length || next ? {stains, design: next} : null;
 }
