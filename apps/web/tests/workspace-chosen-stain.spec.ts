@@ -16,12 +16,12 @@ const SETS:Array<{name:string;days:Day;colours:Colour[]}>=[
     {channel_id:"ch1",label:"CH1",stain:"CH1",nuclear:true,ids:{f1:"ch2",f2:"ch1"}},{channel_id:"ch2",label:"CH2",stain:"CH2",nuclear:false,ids:{f2:"ch2"}}]},
 ];
 
-async function workspace(context:BrowserContext,page:Page,days:Day,colours:Colour[]){
+async function workspace(context:BrowserContext,page:Page,days:Day,colours:Colour[],experiment?:Record<string,unknown>){
   const ids=Object.keys(days),unexpected:string[]=[],asked:Array<string|null>=[];
   const channels=(id:string)=>Object.entries(days[id].channels).map(([channel_id,stain])=>({channel_id,label:stain??channel_id,stain,identity_source:"filename"}));
   const revisions=ids.map((id,at)=>({id:`r${id}`,state:"succeeded",created:at+1,config:{recipe:{id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:days[id].nuclear,nuclear_role_source:"recorded_stain"},
     field_ids:[id],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}}));
-  let spec:{version:number;spec:Record<string,unknown>|null}={version:0,spec:null};
+  let spec:{version:number;spec:Record<string,unknown>|null}=experiment?{version:1,spec:{channel_assignment_version:1,target:"nuclei",settings:{},processing:null,measurement:null,experiment}}:{version:0,spec:null};
   const measured=(id:string)=>({revision_id:`r${id}`,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],
     field_tables:{[id]:{rows:[1,2].flatMap(region_id=>channels(id).map(({channel_id})=>({region_id,channel_id,area_px:90,area_um2:null,mean:30,median:29,integrated:300})))}}});
   const outlined={regions:[1,2].map(id=>({id,points:id===1?[[3,3],[14,3],[14,14]]:[[18,18],[28,18],[28,28]]})),metadata:{mask_revision_id:"m"}};
@@ -90,5 +90,25 @@ for(const {name,days,colours} of SETS)test(`the stain chosen in 統計 stays, wh
   for(const [at,id] of Object.keys(days).entries())for(const colour of colours)if(colour.ids[id]){
     await go("画像");await open(at+1);await page.locator(`[data-channel="${colour.ids[id]}"]`).click();await go("統計");await expect(stain).toHaveValue(colour.channel_id);
   }
+  expect(state.unexpected).toEqual([]);
+});
+
+test("side by side, an image without the chosen stain says which one it shows, and changes no choice",async({page,context})=>{
+  // One run whose second group was stained with another antibody.
+  const {days,colours}=SETS[0],place=(group_id:string)=>({group_id,run_id:"run1",sample:null,acquired_on:null});
+  const state=await workspace(context,page,days,colours,{version:"1.0.0",layout:"pair",groups:[{id:"a",label:"DMSO"},{id:"b",label:"ActD"}],control_group_id:"a",
+    runs:[{id:"run1",label:"Run1",performed_on:null,acquired_on:null}],independence_confirmed:false,fields:{f1:place("a"),f2:place("b")}});
+  await page.goto("/workspace?id=w");
+  const pane=(name:string)=>page.getByRole("region",{name,exact:true}),dmso=pane("DMSO（対照）"),actd=pane("ActD");
+  await expect(actd).toBeVisible();
+  await page.locator("[data-channel=c1]").click();
+  await expect(page.getByText(/なし：/)).toHaveCount(0);
+  await page.locator("[data-channel=c2]").click();
+  await expect(actd.getByText("NPM1抗体なし：DAPIを表示")).toBeVisible();await expect(dmso.getByText(/なし：/)).toHaveCount(0);
+  // A nucleus of that image is chosen: the other image still shows the chosen stain.
+  await actd.locator("svg path[data-region='1']").click();
+  await expect(actd.getByText("NPM1抗体なし：DAPIを表示")).toBeVisible();await expect(dmso.getByText(/なし：/)).toHaveCount(0);
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+  await expect(page.getByRole("combobox",{name:"染色",exact:true})).toHaveValue("c2");
   expect(state.unexpected).toEqual([]);
 });
