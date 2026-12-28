@@ -266,8 +266,9 @@ ANY_ORDER = {
     "build.py example_discussion": ["whether it is the one that is stored"],
     "ledger.py settle": ["one row, by its key"],
     "ledger.py spent_usd": ["one sum"],
+    "purge.py rows_after_purge": ["a set"],
     "purge.py purge_workspace": ["whether there is one", "folders, each deleted by itself", "a set", "a set"],
-    "main.py _returned_after_purge": ["a set", "a set"],
+    "main.py _returned_after_purge": ["a set"],
     "main.py cleanup": ["each is purged by itself", "whether there is one"],
 }
 
