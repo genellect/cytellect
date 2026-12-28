@@ -58,6 +58,12 @@ class Lossy:
         await self.app(scope, receive, answered)
 
 
+def alone(folder, **more):
+    """The environment of a runner that sees nothing of ours. Python on Windows needs SYSTEMROOT."""
+    return {"CYTELLECT_DATA_DIR": str(folder / "job"), "PATH": "/usr/bin:/bin", "HOME": str(folder),
+            **{name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}, **more}
+
+
 @pytest.fixture(scope="module")
 def service(tmp_path_factory):
     pytest.importorskip("boto3")
@@ -266,7 +272,7 @@ def test_the_program_takes_its_jobs_from_its_input_and_has_no_key(web, tmp_path)
     queued = web.analysis()
     line = json.dumps({"ticket": web.tickets.asked.pop(), "base": web.base, "boot_seconds": 40})
     done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner"], input=line + "\n\n" + line + "\n", capture_output=True, text=True,
-                          timeout=120, env={"CYTELLECT_DATA_DIR": str(tmp_path / "job"), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+                          timeout=120, env=alone(tmp_path))
     assert done.stdout == "ok\nrefused\n" and done.returncode == 0, done.stderr
     ((attempt,), (paid,)) = rows(web, queued["job_id"])
     assert paid["seconds"] > 40 and attempt["worker"]["nonce"]
@@ -288,7 +294,7 @@ runner.run_bundle = waits
 sys.exit(runner.main([]))
 """)
     process = subprocess.Popen([sys.executable, str(slow)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                               env={"CYTELLECT_DATA_DIR": str(tmp_path / "job"), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+                               env=alone(tmp_path))
     try:
         if at_work:
             process.stdin.write(json.dumps({"ticket": web.tickets.asked.pop(), "base": web.base}) + "\n")
@@ -360,13 +366,12 @@ def test_a_new_runner_finds_nothing_of_the_one_before(tmp_path):
     left.mkdir(parents=True)
     (left / "result").write_bytes(b"of another laboratory")
     done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner"], input="", capture_output=True, text=True, timeout=120,
-                          env={"CYTELLECT_DATA_DIR": str(tmp_path / "job"), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+                          env=alone(tmp_path))
     assert done.returncode == 0 and not left.exists(), done.stderr
 
 
 def test_the_test_of_the_image_says_what_is_missing(tmp_path):
-    done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner", "--self-test"], capture_output=True, text=True, timeout=120, env={
-        "CYTELLECT_DATA_DIR": str(tmp_path / "job"), "TMPDIR": str(tmp_path / "tmp"), "MPLCONFIGDIR": str(tmp_path / "m"), "PATH": "/usr/bin:/bin",
-        "HOME": str(tmp_path), **({"SYSTEMROOT": os.environ["SYSTEMROOT"]} if "SYSTEMROOT" in os.environ else {})})  # Python on Windows needs it.
+    done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner", "--self-test"], capture_output=True, text=True, timeout=120,
+                          env=alone(tmp_path, TMPDIR=str(tmp_path / "tmp"), MPLCONFIGDIR=str(tmp_path / "m")))
     found = json.loads(done.stdout)
     assert done.returncode == 1 and (found["engine"], found["folders"], found["no_model"], found["revision"]) == (False, True, True, False)
