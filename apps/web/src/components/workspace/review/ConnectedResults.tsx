@@ -719,12 +719,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const appliedChoice=useRef("");
   useEffect(()=>{
     const key=`${choiceKey}\n${available.current?.job??""}`;
-    if(!shown||!resultMode||busy||openingCommit.current||!choiceKey||appliedChoice.current===key)return;
+    // (While the images are being read it is not known whether the shown result is theirs: it is looked at once they are.)
+    if(!shown||!resultMode||busy||loading&&!demo||openingCommit.current||!choiceKey||appliedChoice.current===key)return;
     appliedChoice.current=key;
     // The saved result opened here for the chosen condition is checked like the one opened with the view: a nucleus
     // deleted or excluded, or a field assigned again, afterwards describes the condition again (NS-04).
     if(unanswered&&available.current){restoreFigure(available.current);openedLatest.current=available.current.job;}
-  },[choiceKey,available.current?.job,shown,busy,mode,opened]);// eslint-disable-line react-hooks/exhaustive-deps
+  },[choiceKey,available.current?.job,shown,busy,loading,mode,opened]);// eslint-disable-line react-hooks/exhaustive-deps
   // A chosen condition without a saved result is calculated at once (owner decisions D-5, 2026-11-21 and 11): in the demo
   // from its recording, elsewhere once 画像 and 実験 hold what it needs. A comparison is tested when the declared design
   // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
