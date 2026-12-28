@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from cytellect_api.cloud.outputs import packed_files
+from cytellect_api.cloud.outputs import LARGEST_BODY, packed_files
 from cytellect_api.db import Store, uid
 from cytellect_api.files import StorageError
 
@@ -36,6 +36,7 @@ ANSWER_SECONDS = 60.0
 PULL_SECONDS = 600.0  # after which a container that fetches its jobs takes no other one
 CLAIM_SPARE = 60.0  # before its ticket ends: whoever says that it goes on has to be able to
 WARM_SECONDS = 60.0
+AGENT = "Cytellect-worker/1"  # Cloudflare refuses the name that Python gives itself.
 Said = Literal["ok", "refused", "failed"]
 
 
@@ -62,7 +63,7 @@ class Service:
         data = json.dumps(body).encode()
         for wait in (*self.waits, None):
             request = urllib.request.Request(f"{self.base}/v1/internal/worker/{route}", data, method="POST", headers={
-                "content-type": "application/json", "authorization": f"Bearer {self.ticket}"})
+                "content-type": "application/json", "authorization": f"Bearer {self.ticket}", "user-agent": AGENT})
             try:
                 with urllib.request.urlopen(request, timeout=ANSWER_SECONDS) as answer:
                     return json.loads(answer.read() or b"{}")  # 204: nothing to do
@@ -154,7 +155,9 @@ class Runner:
         """Nothing of another analysis stays, neither in a process nor on the disk."""
         if self._workspace is not None and workspace != self._workspace:
             self.close()
-            shutil.rmtree(self.folder, ignore_errors=True)
+            shutil.rmtree(self.folder, ignore_errors=True)  # One that is a disk of its own is emptied, and stays.
+            if self.folder.is_dir() and any(self.folder.iterdir()):
+                raise OSError("folder_not_emptied")
         self.folder.mkdir(parents=True, exist_ok=True)
         self._workspace = workspace
 
@@ -209,7 +212,7 @@ class Runner:
 
     def _do(self, service: Service, work: dict[str, Any], begun: float, boot_seconds: float, goes_on: Callable[[], bool]) -> Said:
         service.ticket = work["session"]
-        cancel, superseded, over = threading.Event(), threading.Event(), threading.Event()
+        cancel, superseded, over, late = threading.Event(), threading.Event(), threading.Event(), threading.Event()
         self._cancel = cancel
         if self.stopping.is_set():
             cancel.set()
@@ -226,8 +229,16 @@ class Runner:
                 cancel.set()
                 return
 
+        def end() -> None:
+            late.set()
+            cancel.set()
+
         beating = threading.Thread(target=beat, daemon=True)
         beating.start()
+        # For the run as a whole: the job's own limit (supervision.py) begins anew with each step. A minute later the lease ends.
+        limit = threading.Timer(work["run_seconds"], end)
+        limit.daemon = True
+        limit.start()
         ended: Ended | None = None
         job = next(row for row in work["rows"]["jobs"] if row["id"] == work["job"])
         try:
@@ -242,17 +253,23 @@ class Runner:
         except Exception:  # Its text can hold a path. The service is told that something here went wrong.
             error = "worker_supervision_failed"
         finally:
+            limit.cancel()
             over.set()
             beating.join()
             self._cancel = None
         if superseded.is_set():
             return "refused"
-        if error is not None and self.stopping.is_set():
+        if late.is_set() and error == "job_cancelled":
+            error = "job_time_limit"
+        elif error is not None and self.stopping.is_set():
             error = "worker_interrupted"
         seconds = boot_seconds + time.monotonic() - begun
+        said = {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
+                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": goes_on()}
+        if len(json.dumps(said)) > LARGEST_BODY:
+            said["outcome"] = None  # The service reads it from the report when somebody needs it.
         try:
-            service.ask("finish", {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
-                                   "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": goes_on()})
+            service.ask("finish", said)
         except Refused:
             return "refused"
         except StorageError:
@@ -275,6 +292,8 @@ class Runner:
         except Refused as refused:
             if refused.status == 422:
                 return "output_not_allowed"
+            if refused.status == 404:  # The workspace was deleted. Its job is cancelled, and `finish` frees the place.
+                return "job_cancelled"
             raise
         with ThreadPoolExecutor(SENT_AT_ONCE) as threads:
             tasks = [threads.submit(send, upload, ready[upload["path"]][0], self.waits) for upload in uploads]

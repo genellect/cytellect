@@ -4,7 +4,9 @@ storage on this computer (fake_s3.py), and has neither the address of the databa
 The fields hold synthetic (合成) numbers, the smallest that give each kind of result.
 """
 
+import errno
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -13,7 +15,7 @@ import time
 import pytest
 import uvicorn
 from cytellect_api.cloud import job_queue
-from cytellect_api.db import attempts, jobs, usage_ledger
+from cytellect_api.db import attempts, jobs, revisions, usage_ledger
 from cytellect_worker.cloud import runner as module
 from cytellect_worker.cloud.runner import Runner
 from fake_s3 import FakeS3
@@ -31,13 +33,14 @@ class Lossy:
     """In front of the API: does what is asked, and loses the answers that `lose` names, or refuses to do it at all."""
 
     def __init__(self, app):
-        self.app, self.lose, self.refuse, self.asked = app, set(), {}, []
+        self.app, self.lose, self.refuse, self.asked, self.agents = app, set(), {}, [], set()
 
     async def __call__(self, scope, receive, send):
         route = scope.get("path", "").rpartition("/")[2]
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         self.asked.append(route)
+        self.agents.add(dict(scope["headers"]).get(b"user-agent"))
         if route in self.refuse:
             await send({"type": "http.response.start", "status": self.refuse[route], "headers": []})
             return await send({"type": "http.response.body", "body": b"{}"})
@@ -124,6 +127,7 @@ def test_an_answer_that_is_lost_changes_nothing(web, container, lost):
     web.front.lose.add(lost)
     assert container.do(web.tickets.asked.pop(), web.base) == "ok"
     assert web.front.asked.count(lost) == 2 and web.job(queued["job_id"])["state"] == "succeeded"
+    assert web.front.agents == {b"Cytellect-worker/1"}  # Cloudflare refuses Python's own name.
     assert [len(found) for found in rows(web, queued["job_id"])] == [1, 1]
 
 
@@ -171,6 +175,62 @@ def test_a_cancelled_job_stops_the_container_and_frees_its_place(web, container,
     assert web.job(queued["job_id"])["state"] == "cancelled" and len(web.tickets.asked) == 1
     monkeypatch.undo()
     assert container.do(web.tickets.asked.pop(), web.base) == "ok" and web.job(following["job_id"])["state"] == "succeeded"
+
+
+def test_a_run_that_takes_too_long_in_all_says_so(web, container, monkeypatch):
+    """However short each of its steps is, for which the supervision of the job looks."""
+    queued = web.analysis()
+    real = module.run_bundle
+
+    def slow(root, work, session, cancel, memory_mb):
+        assert cancel.wait(20)
+        return real(root, work, session, cancel, memory_mb)
+
+    monkeypatch.setattr(module, "run_bundle", slow)
+    monkeypatch.setattr(job_queue, "run_seconds", lambda stage, images: 1)
+    assert container.do(web.tickets.asked.pop(), web.base) == "failed"
+    job = web.job(queued["job_id"])
+    assert (job["state"], job["error"]) == ("failed", "job_time_limit")
+
+
+def test_an_analysis_that_is_deleted_at_its_end_frees_its_place(web, container, monkeypatch):
+    queued = web.analysis()
+    real = module.packed_files
+
+    def deleted(*arguments):
+        web.post(f"jobs/{queued['job_id']}/cancel", 200)
+        web.front.refuse = {"outputs": 404}  # as for a workspace that is gone
+        return real(*arguments)
+
+    monkeypatch.setattr(module, "packed_files", deleted)
+    assert container.do(web.tickets.asked.pop(), web.base) == "failed" and web.front.asked[-1] == "finish"
+    job = web.job(queued["job_id"])
+    assert (job["state"], job["lease_until"]) == ("cancelled", 0)
+
+
+def test_an_outcome_that_is_too_large_is_left_out(web, container, monkeypatch):
+    queued = web.analysis()
+    monkeypatch.setattr(module, "LARGEST_BODY", 200)
+    assert container.do(web.tickets.asked.pop(), web.base) == "ok" and web.job(queued["job_id"])["state"] == "succeeded"
+    assert web.store.one(revisions, id=queued["revision_id"])["outcome"] is None
+
+
+def test_a_folder_that_cannot_be_removed_is_emptied(web, container, monkeypatch):
+    """As that of a disk of its own."""
+    folder, real = container.folder, os.rmdir
+    (folder / "left").mkdir(parents=True)
+
+    def rmdir(path, **options):
+        if str(path) == str(folder):
+            raise OSError(errno.EBUSY, "busy")
+        real(path, **options)
+
+    monkeypatch.setattr(os, "rmdir", rmdir)
+    web.analysis()
+    assert container.do(web.tickets.asked.pop(), web.base) == "ok" and not (folder / "left").exists()
+    monkeypatch.setattr(module.shutil, "rmtree", lambda *_arguments, **_options: None)
+    with pytest.raises(OSError, match="folder_not_emptied"):
+        container._begin("another")
 
 
 def test_a_job_that_is_another_containers_by_now_is_left_to_it(web, container, monkeypatch):
@@ -307,6 +367,6 @@ def test_a_new_runner_finds_nothing_of_the_one_before(tmp_path):
 def test_the_test_of_the_image_says_what_is_missing(tmp_path):
     done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner", "--self-test"], capture_output=True, text=True, timeout=120, env={
         "CYTELLECT_DATA_DIR": str(tmp_path / "job"), "TMPDIR": str(tmp_path / "tmp"), "MPLCONFIGDIR": str(tmp_path / "m"), "PATH": "/usr/bin:/bin",
-        "HOME": str(tmp_path)})
+        "HOME": str(tmp_path), **({"SYSTEMROOT": os.environ["SYSTEMROOT"]} if "SYSTEMROOT" in os.environ else {})})  # Python on Windows needs it.
     found = json.loads(done.stdout)
     assert done.returncode == 1 and (found["engine"], found["folders"], found["no_model"], found["revision"]) == (False, True, True, False)
