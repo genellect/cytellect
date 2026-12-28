@@ -3,9 +3,9 @@ from pathlib import Path
 
 import numpy as np
 from scipy import ndimage as ndi
-from skimage import draw, filters, measure, morphology, segmentation
+from skimage import draw, measure
 
-from .contracts import MaskEdit, Recipe
+from .contracts import MaskEdit
 from .field_bands import band_rows, in_bands, label_areas, let_go, scratch_plane
 
 Window = tuple[slice, slice]
@@ -111,38 +111,6 @@ def label_pairs(labels: np.ndarray, under: np.ndarray) -> dict[int, dict[int, in
         let_go(labels, under)
     return dict(sorted(pairs.items()))
 
-def detect_nucleoli(nuclei, ncl, dapi, recipe: Recipe):
-    signal = ncl if recipe.nucleolar_method == "ncl-otsu" else dapi
-    detection = filters.gaussian(signal, sigma=recipe.smoothing_sigma_px, preserve_range=True) if recipe.smoothing_sigma_px else signal.astype(float)
-    labels = np.zeros_like(nuclei, dtype=np.uint32)
-    states = {}
-    next_id = 1
-    for nucleus in np.unique(nuclei):
-        if nucleus == 0:
-            continue
-        region = nuclei == nucleus
-        values = detection[region]
-        if np.ptp(values) <= 0:
-            states[int(nucleus)] = "indeterminate"
-            continue
-        if recipe.nucleolar_method == "ncl-otsu":
-            candidate = region & (detection > filters.threshold_otsu(values))
-        else:
-            candidate = region & (detection < np.percentile(values, recipe.dapi_low_percentile))
-        candidate = morphology.remove_small_objects(candidate, min_size=recipe.minimum_area_px)
-        if recipe.split_touching and candidate.any():
-            distance = ndi.distance_transform_edt(candidate)
-            maxima = morphology.local_maxima(distance) & candidate
-            markers = measure.label(maxima)
-            components = segmentation.watershed(-distance, markers, mask=candidate)
-        else:
-            components = measure.label(candidate, connectivity=2)
-        for component in range(1, int(components.max()) + 1):
-            if (components == component).sum() >= recipe.minimum_area_px:
-                labels[components == component] = next_id
-                next_id += 1
-        states[int(nucleus)] = "candidate" if (labels[region] > 0).any() else "none"
-    return labels, states
 
 def contours(labels, every: int = 1):
     """The outline of every region. Of its corners, about one for each pixel along the line, every second, third ... can be

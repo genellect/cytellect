@@ -145,23 +145,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/workspaces/{wid}/synthetic": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Synthetic */
-        post: operations["synthetic_v1_workspaces__wid__synthetic_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/fields/{fid}/preview": {
         parameters: {
             query?: never;
@@ -8600,11 +8583,6 @@ export interface components {
             retention_mode: "ttl" | "manual";
             /** Retention Hours */
             retention_hours: number | null;
-            /**
-             * Demo
-             * @default false
-             */
-            demo: boolean;
             /** Mode */
             mode?: "local" | null;
         };
@@ -9978,37 +9956,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FieldView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    synthetic_v1_workspaces__wid__synthetic_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                wid: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

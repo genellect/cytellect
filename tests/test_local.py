@@ -90,7 +90,7 @@ def test_the_opening_session_check_answers_200_and_never_mints_a_session(tmp_pat
     probe = client.get("/v1/local/session")
     assert probe.status_code == 200
     assert probe.json() == {"authenticated": False, "mode": "local", "retention_mode": "ttl",
-                            "retention_hours": 24, "demo": False}
+                            "retention_hours": 24}
     assert not app.state.store.rows(sessions) and not client.cookies
     client.post("/v1/local/session", headers=HEADERS)
     assert client.get("/v1/local/session").json()["authenticated"] is True

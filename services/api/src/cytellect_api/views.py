@@ -11,7 +11,6 @@ class SessionView(BaseModel):
     authenticated: bool
     retention_mode: Literal["ttl", "manual"]
     retention_hours: float | None
-    demo: bool = False
     mode: Literal["local"] | None = None
 
 

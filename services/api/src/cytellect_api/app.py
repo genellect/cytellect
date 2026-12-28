@@ -3,11 +3,9 @@
 import json
 import secrets
 import time
-from contextlib import ExitStack
 from typing import Annotated, Literal
 
 import numpy as np
-import tifffile
 from cytellect_analysis import options
 from cytellect_analysis.contracts import (
     AnalysisRequest,
@@ -34,7 +32,6 @@ from cytellect_analysis.masks import contours
 from cytellect_analysis.plan_adoption import adopt_plan
 from cytellect_analysis.planning import CandidateId, PlanInput
 from cytellect_analysis.review import unresolved_nucleolar_failures
-from cytellect_analysis.synthetic import synthetic_field
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -277,7 +274,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {
             "status": "ok",
             "version": "0.1.0",
-            "demo": settings.demo,
             "fiji_configured": bool(settings.fiji_executable),
         }
 
@@ -322,7 +318,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     @api.get("/v1/session", response_model=SessionView)
     def session(who: Owner):
-        return {"authenticated": True, **settings.retention_policy, "demo": settings.demo}
+        return {"authenticated": True, **settings.retention_policy}
 
     @api.delete("/v1/session")
     def logout(request: Request, response: Response, who: Owner):
@@ -425,8 +421,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         channel_roles: str = Form('["dapi","ncl","gfp"]'),
     ):
         workspace(wid, who)
-        if settings.demo:
-            raise HTTPException(403, "demo_accepts_synthetic_only")
         try:
             md = FieldMetadata.model_validate_json(metadata)
         except ValidationError:
@@ -515,71 +509,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             for file in uploads.values():
                 if file:
                     await file.close()
-
-    @api.post("/v1/workspaces/{wid}/synthetic", status_code=201)
-    def synthetic(wid: str, who: Owner):
-        workspace(wid, who)
-        rows = []
-        generated_bytes = 0
-        drafts = []
-        with ExitStack() as opened:
-            # The images are complete before the write transaction opens; a refusal inside it removes them again.
-            for i in range(6):
-                fid = uid()
-                draft = opened.enter_context(store.files.draft(wid, "fields", fid))
-                drafts.append(draft)
-                folder = draft.folder
-                channels, nuclei, nucleoli = synthetic_field(i)
-                inputs = {}
-                for role, array in channels.items():
-                    np.save(folder / f"{role}.npy", array, allow_pickle=False)
-                    tifffile.imwrite(folder / f"{role}.tif", array)
-                    size = (folder / f"{role}.tif").stat().st_size
-                    inputs[role] = {"sha256": sha256(folder / f"{role}.tif"), "bytes": size}
-                    generated_bytes += size
-                np.savez_compressed(folder / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
-                md = FieldMetadata(
-                    condition="Control" if i % 2 == 0 else "Treatment",
-                    experimental_unit=f"replicate-{i // 2 + 1}",
-                    sample=f"sample-{i}",
-                    acquisition_date=f"batch-{i // 2 + 1}",
-                    pair=f"pair-{i // 2 + 1}",
-                    pixel_size_um=0.25,
-                )
-                info = {
-                    "shape": [256, 256],
-                    "dtype": "uint16",
-                    "legacy": False,
-                    "inputs": inputs,
-                    "axes": "YX",
-                    "channel_mapping": ["dapi", "ncl", "gfp"],
-                    "channel_roles": ["dapi", "ncl", "gfp"],
-                }
-                rows.append(dict(id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=True))
-            require_disk(store)
-            for draft in drafts:
-                draft.publish()
-            with store.transaction() as c:
-                current = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                touch(c, wid)
-                if holds_other_workflow(c, wid, region=False):
-                    raise HTTPException(409, "workflow_kind_mismatch")
-                check_room(settings, current, generated_bytes)
-                first = next_position(c, wid)
-                for index, row in enumerate(rows):
-                    c.execute(fields.insert().values(**row, position=first + index))
-                c.execute(
-                    update(workspaces)
-                    .where(workspaces.c.id == wid)
-                    .values(bytes=current["bytes"] + generated_bytes)
-                )
-            for draft in drafts:
-                draft.keep()
-        return {
-            "field_ids": [row["id"] for row in rows],
-            "synthetic": True,
-            "background_polygon": [[0, 0], [15, 0], [15, 15], [0, 15]],
-        }
 
     @api.get("/v1/fields/{fid}/preview", response_class=Response, responses=PREVIEW_PNG_RESPONSE)
     def preview(
@@ -1011,8 +940,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         from cytellect_analysis.numerical_csv import parse_numeric_csv, table_design
 
         workspace(wid, who)
-        if settings.demo:
-            raise HTTPException(403, "demo_accepts_synthetic_only")
         content = await file.read(8 * 1024**2 + 1)
         await file.close()
         if len(content) > 8 * 1024**2:

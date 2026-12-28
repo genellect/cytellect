@@ -94,9 +94,6 @@ class UploadGuardMiddleware:
             return
         if route is None:
             # An inspection stores nothing, so no workspace quota applies to it; the per-file limit does.
-            if self.settings.demo:
-                await reject(403, "demo_uploads_disabled")
-                return
             limit = self.field_limit
         else:
             wid, kind = route.groups()
@@ -105,9 +102,6 @@ class UploadGuardMiddleware:
                 if workspace and workspace["owner"] != who.owner:
                     self.refused(wid)
                 await reject(404, "workspace_not_found")
-                return
-            if self.settings.demo:
-                await reject(403, "demo_uploads_disabled")
                 return
             # Generic uploads carry their retry key inside the multipart JSON. A
             # full workspace or disk must still reach its atomic key/fingerprint lookup;

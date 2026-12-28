@@ -12,7 +12,7 @@ from cytellect_analysis.descriptive_contracts import parse_descriptive_request
 from cytellect_analysis.descriptive_output import render_descriptive_output
 from cytellect_analysis.exports import build_export_bundle
 from cytellect_analysis.figures import render_figures
-from cytellect_analysis.masks import apply_edit, detect_nucleoli, polygon_mask
+from cytellect_analysis.masks import apply_edit, polygon_mask
 from cytellect_analysis.measurement import apply_gfp_gate, measure, normalize_nucleolar_states
 from cytellect_analysis.numeric_export import build_numeric_bundle
 from cytellect_analysis.numerical_csv import analyze_numeric
@@ -75,33 +75,14 @@ def _load_channels(field, files, image_info):
             for name in image_info.get("channel_roles", ("dapi", "ncl", "gfp"))}
 
 
-def _initial_masks(field, files, channels, recipe, settings, destination, nuclei=None):
-    if settings.fiji_executable:
-        from cytellect_analysis.engine import detect
+def _initial_masks(channels, recipe, settings, destination, nuclei=None):
+    if not settings.fiji_executable:
+        raise ValueError("fiji_not_configured")
+    from cytellect_analysis.engine import detect
 
-        result = detect(channels, recipe, destination / "engine", settings.fiji_executable, nuclei=nuclei,
-                        scratch_root=destination.parent.parent)
-        return *result[:2], np.zeros_like(result[0]), result[2]
-    if field["synthetic"]:
-        if nuclei is not None:
-            if recipe.id == "gfp-nuclear-2d":
-                nucleoli, statuses = np.zeros_like(nuclei), {}
-            else:
-                nucleoli, statuses = detect_nucleoli(nuclei, channels["ncl"], channels["dapi"], recipe)
-            return (
-                nuclei,
-                nucleoli,
-                np.zeros_like(nuclei),
-                {"engine": "synthetic-python-reference", "candidate_status": statuses},
-            )
-        with np.load(files.field(field["workspace_id"], field["id"], "synthetic-truth.npz"), allow_pickle=False) as truth:
-            return (
-                truth["nuclei"],
-                np.zeros_like(truth["nuclei"]) if recipe.id == "gfp-nuclear-2d" else truth["nucleoli"],
-                np.zeros_like(truth["nuclei"]),
-                {"engine": "synthetic-truth"},
-            )
-    raise ValueError("fiji_not_configured")
+    result = detect(channels, recipe, destination / "engine", settings.fiji_executable, nuclei=nuclei,
+                    scratch_root=destination.parent.parent)
+    return *result[:2], np.zeros_like(result[0]), result[2]
 
 
 def failed_fields(report):
@@ -197,16 +178,12 @@ def run_analysis(store, settings, job, output):
                                 nucleolar_states[int(label)] = (
                                     "candidate" if np.any(nucleoli[nuclei == label]) else "no_candidate")
                 if field_id in config.get("resegment_fields", []):
-                    nuclei, nucleoli, _, provenance = _initial_masks(
-                        field, store.files, channels, recipe, settings, destination, nuclei=nuclei
-                    )
+                    nuclei, nucleoli, _, provenance = _initial_masks(channels, recipe, settings, destination, nuclei=nuclei)
                     engine_provenance[field_id] = provenance
                     nucleolar_states = normalize_nucleolar_states(provenance)
                     invalidated.discard(field_id)
             else:
-                nuclei, nucleoli, manual, provenance = _initial_masks(
-                    field, store.files, channels, recipe, settings, destination
-                )
+                nuclei, nucleoli, manual, provenance = _initial_masks(channels, recipe, settings, destination)
                 engine_provenance[field_id] = provenance
                 nucleolar_states = normalize_nucleolar_states(provenance)
             background = config["backgrounds"].get(field_id)

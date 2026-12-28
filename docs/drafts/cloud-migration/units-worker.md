@@ -399,7 +399,7 @@ class Objects:                                            # boto3 は作る時�
 | 書き出し | 対象の版、終わった統計の仕事すべて、依存する核と核小体の版 | `measurements.json`、`provenance.json`、`labels.npy`、統計の `result.json`、`result-summary.json`（F6。前の版の結果にはないので `absent`）と `statistics_files()` の名前（K4-2）、依存する版の `measurements.json` と `labels.npy`。元画像を含める時は元画像 |
 
 - 取り込みの画像では、表の「元画像」は、保管した面（測る `channel-<id>.npy` と、輪郭を探す `outline-<id>.npy`）のこと。書き出しに元画像を含める時は `ome.tif`。面は作り直さず、記録のハッシュ値だけを確かめる（[契約 §5.1](contracts.md#51-名前)）。
-- 旧形式の版では、`<役割>.npy`、`masks.npz`、`synthetic-truth.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
+- 旧形式の版では、`<役割>.npy`、`masks.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
 - 図の描き直しは、元の結果と同じになったファイルを、同じディスクの 1 つのファイルにまとめる（`worker/kept_files.py` の `share_unchanged`、F6）。台では元の結果が手元にないので、呼ばない。
 - ほかの解析の版を指す番号は、行を入れずに `absent` に入れる。ない行とないファイルも `absent` に入れ、台は、PC 版で見つからなかった時と同じように扱う。
 - `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_arrays`（K5-1）で、記録した読み取りの番号で作る。ファイルが記録と違えば `bundle_file_damaged`、同じ配列を作れなければ `image_reader_changed`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。

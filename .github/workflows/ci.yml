@@ -555,7 +555,7 @@ jobs:
     needs: changes
     # The browser workflow against the real API, worker and Fiji. It runs on every pull request that touches the
     # screens, API or analysis (the fiji area), so a change that breaks a workflow fails before merge, and on main.
-    # Only failed tests keep a Playwright trace (public and synthetic fixtures only), for seven days.
+    # Only failed tests keep a Playwright trace (public images and numbers only), for seven days.
     if: needs.changes.outputs.fiji == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -646,7 +646,7 @@ jobs:
             /tmp/cytellect-workspace-evidence/methods.md
           if-no-files-found: error
           retention-days: 14
-      - name: Retain traces of failed browser tests (public and synthetic fixtures only)
+      - name: Retain traces of failed browser tests (public images and numbers only)
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

@@ -175,9 +175,8 @@ def check_cloud_settings() -> None:
     if os.environ.get("CYTELLECT_ENVIRONMENT") == "staging":
         required = {**required, "CYTELLECT_RETENTION_SECONDS": lambda value, _: value == str(30 * 86400)}
     require_settings(required)
-    for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER"):  # Of the versions that run on one computer.
-        if os.environ.get(name, "").lower() == "true":
-            raise ValueError(f"cloud_setting_invalid: {name}")
+    if os.environ.get("CYTELLECT_DESKTOP_OWNER", "").lower() == "true":  # Of the version that runs on one computer.
+        raise ValueError("cloud_setting_invalid: CYTELLECT_DESKTOP_OWNER")
 
 
 def runtime_from_env() -> str:
@@ -196,7 +195,6 @@ class Settings:
     data_dir: Path
     app_origin: str = "http://localhost:3000"
     secure_cookies: bool = True
-    demo: bool = False
     fiji_executable: str = ""
     retention_seconds: int = 86400
     job_timeout_seconds: int = 3600  # in which no step of a job was finished: how long it takes in all is not limited
@@ -282,7 +280,6 @@ class Settings:
             root,
             os.environ.get("CYTELLECT_APP_ORIGIN", "http://localhost:3000").rstrip("/"),
             os.environ.get("CYTELLECT_SECURE_COOKIES", "true").lower() == "true",
-            os.environ.get("CYTELLECT_DEMO", "false").lower() == "true",
             os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""),
             retention_seconds=int(os.environ.get("CYTELLECT_RETENTION_SECONDS", "86400")),
             workspace_retention_mode=os.environ.get("CYTELLECT_WORKSPACE_RETENTION_MODE", "ttl"),

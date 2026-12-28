@@ -5,7 +5,7 @@ import { LOCAL_MODE, request } from "@/lib/api";
 import type { Recipe } from "@/lib/types";
 import styles from "./workspace.module.css";
 const blankMetadata={condition:"",experimental_unit:"",sample:"",acquisition_date:"",pair:"",repeat_length:"",pixel_size_um:""};
-export default function UploadPanel({wid,onDone,run,demo}:{wid:string;onDone:(recipeId:Recipe["id"])=>void;run:(fn:()=>Promise<void>)=>void;demo:boolean}){
+export default function UploadPanel({wid,onDone,run}:{wid:string;onDone:(recipeId:Recipe["id"])=>void;run:(fn:()=>Promise<void>)=>void}){
  const [open,setOpen]=useState(false);
  const [metadata,setMetadata]=useState(blankMetadata);const [registered,setRegistered]=useState(false);
  const metadataInput=(name:keyof typeof blankMetadata)=>({name,value:metadata[name],onChange:(e:ChangeEvent<HTMLInputElement>)=>setMetadata(previous=>({...previous,[name]:e.target.value}))});
@@ -21,7 +21,7 @@ export default function UploadPanel({wid,onDone,run,demo}:{wid:string;onDone:(re
   data.set("legacy",String(mode==="legacy"));
   setSending(true);try{await request(`/v1/workspaces/${wid}/fields`,{method:"POST",body:data});form.querySelectorAll<HTMLInputElement>('input[type="file"]').forEach(input=>{input.value="";});const confirmation=form.elements.namedItem("channel_confirmed") as HTMLInputElement;confirmation.checked=false;setRegistered(true);setOpen(false);onDone(mode==="legacy"?"ncl-legacy-rgb":purpose==="gfp"?"gfp-nuclear-2d":"ncl-native-2d");}finally{setSending(false);}
  }
- return <details className={styles.upload} open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary>＋ 画像を登録</summary>{demo?<p className={styles.notice}>この環境は合成データ専用のため、研究画像はアップロードできません。</p>:<form onSubmit={e=>{e.preventDefault();run(()=>upload(e));}}>
+ return <details className={styles.upload} open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary>＋ 画像を登録</summary><form onSubmit={e=>{e.preventDefault();run(()=>upload(e));}}>
   <div className={styles.notice}>8/16-bitグレースケール2D TIFF、または単一シリーズ OME-TIFF（Z=1、T=1）。{LOCAL_MODE?"画像はローカルに保存されます。":"原画像は非公開APIへ直接送信します。"}<RetentionNotice/></div>
   <div className={styles.formGrid}><label>入力形式<select aria-label="入力形式" value={mode} onChange={e=>setMode(e.target.value)}><option value="channels">チャンネル別TIFF</option><option value="ome">OME-TIFF（2–3チャンネル）</option><option value="legacy">RGB表示TIFF・互換モード</option></select></label>{mode!=="legacy"&&<label>測定対象<select aria-label="測定対象" value={purpose} onChange={e=>setPurpose(e.target.value)}><option value="ncl">NCL · 核と核小体</option><option value="gfp">GFP · 核内輝度</option></select></label>}</div>
   {mode!=="legacy"&&purpose==="ncl"&&<label className={styles.checkbox}><input type="checkbox" checked={includeGfp} onChange={e=>setIncludeGfp(e.target.checked)}/>GFPチャンネルを含める</label>}
@@ -31,5 +31,5 @@ export default function UploadPanel({wid,onDone,run,demo}:{wid:string;onDone:(re
   <div className={styles.formGrid}><label>群<input {...metadataInput("condition")} required maxLength={80}/></label><label>独立実験単位<input {...metadataInput("experimental_unit")} required maxLength={80} placeholder="例：culture-1"/></label><label>試料<input {...metadataInput("sample")} required maxLength={80}/></label><label>撮影日／バッチ<input {...metadataInput("acquisition_date")} required maxLength={40}/></label><label>対応ペア（任意）<input {...metadataInput("pair")} maxLength={80}/></label><label>リピート長（任意）<input {...metadataInput("repeat_length")} type="number" min={0} step="any"/></label><label>画素サイズ µm/px（任意）<input {...metadataInput("pixel_size_um")} type="number" min={.000001} step="any"/></label></div>
   <details className={styles.metadataHelp}><summary>試料・視野・対応ペアの区別</summary><p>同じ培養や個体から撮った複数の視野は、同じ独立実験単位にします。試料はその中の標本を区別する名前です。対応ペアは、同じ対象の前後など、実際に対応する組だけに指定してください。</p></details>
   <label className={styles.checkbox}><input name="channel_confirmed" type="checkbox" required/>登録する画像の染色とチャンネル対応を確認済み</label><button className={styles.primary} disabled={sending}>この視野を登録</button>
- </form>}</details>;
+ </form></details>;
 }

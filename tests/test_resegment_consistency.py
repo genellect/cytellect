@@ -1,11 +1,19 @@
-from cytellect_worker.main import process_one
+"""合成の数値 (first_release.py): nucleoli are looked for again, and no registered image has their stain."""
+from first_release import analyse, number_fields, number_outlines
 from test_api_worker import HEADERS, authenticated
-from test_lifecycle import demo
+from test_lifecycle import asked
 
 
-def test_changed_recipe_requires_all_fields_and_keeps_dirty_measurement_settings(tmp_path):
+def analysed(tmp_path, monkeypatch):
+    number_outlines(monkeypatch)
     client, app, settings = authenticated(tmp_path)
-    _, fids, rid, _ = demo(client, app, settings)
+    _, fids, job, _ = asked(client, number_fields)
+    assert analyse(app.state.store, settings)
+    return client, app, settings, fids, job["revision_id"]
+
+
+def test_changed_recipe_requires_all_fields_and_keeps_dirty_measurement_settings(tmp_path, monkeypatch):
+    client, app, settings, fids, rid = analysed(tmp_path, monkeypatch)
     original = client.get(f"/v1/revisions/{rid}").json()["config"]
     recipe = {**original["recipe"], "smoothing_sigma_px": 1.0}
     rejected = client.post(f"/v1/revisions/{rid}/resegment", headers=HEADERS,
@@ -25,16 +33,15 @@ def test_changed_recipe_requires_all_fields_and_keeps_dirty_measurement_settings
     assert saved["backgrounds"] == backgrounds
     assert saved["exclusions"] == exclusions
     assert client.get(f"/v1/revisions/{rid}").json()["config"] == original
-    assert process_one(app.state.store, settings)
+    assert analyse(app.state.store, settings)
     result = client.get(f"/v1/revisions/{latest}/measurements").json()
     assert result["field_failures"] == []
     first = next(row for row in result["cells"] if row["field_id"] == fids[0] and row["nucleus_id"] == 1)
     assert first["excluded"] and first["exclusion_reason"] == exclusions[0]["reason"]
 
 
-def test_resegment_rejects_unknown_or_unconfirmed_measurement_changes(tmp_path):
-    client, app, settings = authenticated(tmp_path)
-    _, fids, rid, _ = demo(client, app, settings)
+def test_resegment_rejects_unknown_or_unconfirmed_measurement_changes(tmp_path, monkeypatch):
+    client, _, _, fids, rid = analysed(tmp_path, monkeypatch)
     cases = [
         {"backgrounds": {}},
         {"backgrounds": {"missing": {"confirmed": True, "polygon": [[0, 0], [2, 0], [1, 1]]}}},

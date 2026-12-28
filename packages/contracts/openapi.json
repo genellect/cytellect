@@ -381,43 +381,6 @@
         }
       }
     },
-    "/v1/workspaces/{wid}/synthetic": {
-      "post": {
-        "summary": "Synthetic",
-        "operationId": "synthetic_v1_workspaces__wid__synthetic_post",
-        "parameters": [
-          {
-            "name": "wid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Wid"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/fields/{fid}/preview": {
       "get": {
         "summary": "Preview",
@@ -24735,11 +24698,6 @@
               }
             ],
             "title": "Retention Hours"
-          },
-          "demo": {
-            "type": "boolean",
-            "title": "Demo",
-            "default": false
           },
           "mode": {
             "anyOf": [
