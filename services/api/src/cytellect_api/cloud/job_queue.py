@@ -33,6 +33,7 @@ from ..db import (
     uid,
     workspaces,
 )
+from . import ledger
 
 ACCEPT_SECONDS = 280.0  # for a container to start after its job was handed over
 REPORT_SECONDS = 240.0  # for one that has started to report again
@@ -41,6 +42,8 @@ TRIES = 2  # of a stage that starts and does not end
 UNSTARTED = 5  # hand-overs without a start, after which the job waits for a sign that containers start at all
 # Why a job waits for more than its turn: no container started, or none reached the storage. Only a probe hands one over.
 WORKERS, STORAGE = "workers", "storage"
+# Or it could cost more than is left of the month's budget. Each claim asks again.
+BUDGET = "budget"
 # A container has a job from the moment it is handed over until its `lease_until` is 0 again, also when somebody cancels it meanwhile.
 HAS_CONTAINER = and_(jobs.c.state.in_(["running", "cancelled"]), jobs.c.lease_until > 0)
 
@@ -84,12 +87,14 @@ def run_seconds(stage: str, images: int | None) -> int:
     return 180 if stage == "gpu" or images == 1 else 540
 
 
-def claim(conn: Connection, now: float, *, containers: Mapping[str, int], limit: int | None = None, probe: bool = False) -> list[Handed]:
+def claim(conn: Connection, now: float, *, containers: Mapping[str, int], limit: int | None = None, probe: bool = False,
+          budget: float | None = None) -> list[Handed]:
     """Hands over the jobs whose turn it is, one for each free container of their pool, and `limit` at most. `containers` says how
-    many of each pool run at once."""
+    many of each pool run at once, `budget` how many US dollars this month may cost (None: as many as it takes)."""
     handed = []
-    for job in _next(conn, now, containers, limit, probe):
+    for job in _next(conn, now, containers, limit, probe, budget):
         one = Handed(job["id"], uid(), job["stage"], job["pool"], run_seconds(job["stage"], job["images"]), now + ACCEPT_SECONDS)
+        ledger.reserve(conn, job, one.attempt, now, one.run_seconds)
         conn.execute(update(jobs).where(jobs.c.id == one.job).values(
             state="running", lease=one.attempt, lease_until=one.expires, attempts=job["attempts"] + 1,
             dispatches=(job["dispatches"] or 0) + 1, handed=now, waiting=None))
@@ -99,14 +104,15 @@ def claim(conn: Connection, now: float, *, containers: Mapping[str, int], limit:
     return handed
 
 
-def wanted(conn: Connection, now: float, *, containers: Mapping[str, int], probe: bool = False) -> dict[str, int]:
+def wanted(conn: Connection, now: float, *, containers: Mapping[str, int], probe: bool = False, budget: float | None = None) -> dict[str, int]:
     """How many containers of each pool would get a job now, where they fetch their jobs (`pull`)."""
-    return dict(Counter(job["pool"] for job in _next(conn, now, containers, None, probe)))
+    return dict(Counter(job["pool"] for job in _next(conn, now, containers, None, probe, budget)))
 
 
-def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: int | None, probe: bool) -> list[Mapping[Any, Any]]:
-    """The jobs whose turn it is, in this order, as long as a container of their pool is free."""
+def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: int | None, probe: bool, budget: float | None) -> list[Mapping[Any, Any]]:
+    """The jobs whose turn it is, in this order, as long as a container of their pool is free and the budget can pay for them."""
     expire(conn, now)
+    left = None if budget is None else budget - ledger.spent_usd(conn, now)
     queued = _queued(conn, now)
     if conn.execute(select(service_flags.c.value).where(service_flags.c.key == "accept_analysis")).scalar() is False:
         queued = [job for job in queued if job["images"] is None]
@@ -135,6 +141,13 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
             break
         job = min(able, key=order)
         queued.remove(job)
+        if left is not None:
+            most = ledger.worst_usd(job["pool"], run_seconds(job["stage"], job["images"]))
+            if most > left:
+                if job["waiting"] is None:  # (What already keeps it back stays: only a probe may try that one.)
+                    conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(waiting=BUDGET))
+                continue
+            left -= most
         chosen.append(job)
         free[job["pool"]] -= 1
         busy[job["lab_id"]] += 1
@@ -146,7 +159,7 @@ def _queued(conn: Connection, now: float) -> list[Mapping[Any, Any]]:
     # Where workspaces stay until someone deletes them, the last day in their rows says nothing (Store.workspace_expired_filter).
     kept = exists().where(retention_policy.c.mode == "manual")
     return list(conn.execute(
-        select(jobs.c.id, jobs.c.kind, jobs.c.revision_id, jobs.c.created, jobs.c.attempts, jobs.c.lab_id, jobs.c.pool, jobs.c.stage,
+        select(jobs.c.id, jobs.c.workspace_id, jobs.c.kind, jobs.c.revision_id, jobs.c.created, jobs.c.attempts, jobs.c.lab_id, jobs.c.pool, jobs.c.stage,
                jobs.c.images, jobs.c.run_created, jobs.c.run_field, jobs.c.run_step, jobs.c.dispatches, jobs.c.handed, jobs.c.waiting)
         .join(workspaces, workspaces.c.id == jobs.c.workspace_id)
         .where(jobs.c.state == "queued", workspaces.c.deleted.is_(False), or_(workspaces.c.expires > now, kept))
@@ -161,6 +174,7 @@ def give_back(conn: Connection, handed: Sequence[Handed]) -> None:
             jobs.c.id == one.job, jobs.c.lease == one.attempt, jobs.c.started.is_(None))).mappings().first()
         if job is None:
             continue
+        ledger.drop(conn, one.attempt, one.stage)
         if job["state"] == "running":
             _wait(conn, job, attempts=job["attempts"] - 1, dispatches=job["dispatches"] - 1, waiting=WORKERS)
         else:
@@ -174,7 +188,8 @@ def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str 
         started=now, lease_until=now + REPORT_SECONDS, version=version, dispatches=0))
     if begun.rowcount != 1:
         # Cancelled before it started: this container has nothing to stop, so its place is free at once.
-        conn.execute(update(jobs).where(mine, jobs.c.state == "cancelled").values(lease_until=0))
+        if conn.execute(update(jobs).where(mine, jobs.c.state == "cancelled").values(lease_until=0)).rowcount:
+            ledger.drop(conn, attempt, stage)
         return None
     job = conn.execute(select(jobs).where(jobs.c.id == job_id)).mappings().one()
     # The screens show a step as running once its attempt has a row (workspace_runs.run_view).
@@ -199,10 +214,11 @@ def finish(store: Store, conn: Connection, job_id: str, attempt: str, stage: str
            outcome: dict | None, seconds: float | None, now: float) -> bool:
     """The end of an attempt, taken once and only while its lease is live: whether it was. After the GPU the job waits for a CPU. An
     attempt that was cut short, or that did not reach the storage, is no failure of the analysis: the job waits again. `seconds`, for
-    which the container worked, is for the ledger (K6-2)."""
+    which the container worked, is for the ledger, which also takes those of an attempt that is late or cancelled."""
     job = conn.execute(select(jobs).where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.stage == stage)).mappings().first()
     if job is None:
         return False
+    ledger.settle(conn, attempt, stage, now, seconds)
     live = job["state"] == "running" and job["lease_until"] > now
     if live and error == "worker_interrupted":
         _interrupted(conn, job)
@@ -221,8 +237,12 @@ def finish(store: Store, conn: Connection, job_id: str, attempt: str, stage: str
 def expire(conn: Connection, now: float) -> int:
     """Takes back the jobs whose containers have not been heard of in time. How many of them wait again."""
     again = 0
-    late = select(jobs.c.id, jobs.c.kind, jobs.c.revision_id, jobs.c.state, jobs.c.lease, jobs.c.attempts, jobs.c.dispatches, jobs.c.started)
+    late = select(jobs.c.id, jobs.c.kind, jobs.c.revision_id, jobs.c.state, jobs.c.stage, jobs.c.lease, jobs.c.attempts, jobs.c.dispatches, jobs.c.started)
     for job in conn.execute(late.where(HAS_CONTAINER, jobs.c.lease_until < now).order_by(*row_order(jobs))).mappings().all():
+        if job["started"] is None:
+            ledger.drop(conn, job["lease"], job["stage"])
+        else:
+            ledger.settle(conn, job["lease"], job["stage"], now, None)
         if job["state"] == "cancelled":
             _release(conn, job["id"], job["lease"])
         elif job["started"] is None:

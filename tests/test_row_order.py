@@ -264,6 +264,8 @@ ANY_ORDER = {
     "workspace_selection.py save_selection": ["a set"],
     "workspace_selection.py selection_at": ["whether an image has one alone, or the active one"],
     "build.py example_discussion": ["whether it is the one that is stored"],
+    "ledger.py settle": ["one row, by its key"],
+    "ledger.py spent_usd": ["one sum"],
     "main.py purge_workspace": ["whether there is one", "folders, each deleted by itself", "a set", "a set"],
     "main.py _returned_after_purge": ["a set", "a set"],
     "main.py cleanup": ["each is purged by itself", "whether there is one"],

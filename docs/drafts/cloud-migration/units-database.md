@@ -345,11 +345,11 @@
 
 **目的** 台に渡した仕事の費用を、渡す時に確保し、終わったら実際の秒数に直す。月の枠を超える仕事は渡さず、理由を付けて待たせる。
 
-**変えるもの** 新しい `api/cloud/ledger.py`。`api/cloud/job_queue.py`（`claim`、`start`、`finish`、`expire`、`give_back` から呼ぶ）、`api/workspace_runs.py` の `run_view`、`api/config.py`、`api/cloud/cli.py`。表 `usage_ledger` は K6-1 の移行にある。
+**変えるもの** 新しい `api/cloud/ledger.py`。`api/cloud/job_queue.py`（`claim`、`start`、`finish`、`expire`、`give_back` から呼ぶ）、`api/cloud/dispatch.py`（枠を渡す）、`api/workspace_runs.py` の `run_view`、`api/config.py`、`api/cloud/cli.py`、`scripts/cloud_release.py`（値の置き場所の一覧）。表 `usage_ledger` は K6-1 の移行にある。
 
 **仕様**
 
-1. 定数 `UNIT_USD_PER_SECOND = {"cpu": …, "gpu": …}` と `UNIT_PRICES_CHECKED = "<日付>"`。値は、実装の日に提供元の公開価格のページから、[契約 §6.8](contracts.md#68-費用の台帳) の大きさの台で計算し、計算の式をコメントに残す。値を変えるのは、この 1 か所だけにする。
+1. 定数 `UNIT_USD_PER_SECOND = {"cpu": …, "gpu": …}` と `UNIT_PRICES_CHECKED = "<日付>"`。値は、実装の日に提供元の公開価格のページから、[契約 §6.8](contracts.md#68-費用の台帳) の大きさの台で計算し、計算の式をコメントに残す。値を変えるのは、この 1 か所だけにする。台の場所を選ぶと、提供元の単価は 1.15〜1.75 倍になる。台を置く K12-3 が場所を選ぶ時は、この値に掛ける。
 2. 月は `month_of(now)`（協定世界時の `YYYY-MM`）。行の `month` は、渡した時の月のまま変えない。
 3. 関数。どれも、渡す処理と同じ取引の中で呼ぶ。
 
@@ -358,11 +358,12 @@
    def spent_usd(conn, now) -> float       # その月の settled の usd と reserved の reserved_usd の合計
    def reserve(conn, job, attempt, now, run_seconds) -> None   # id = f"{attempt}:{stage}"
    def settle(conn, attempt, stage, now, seconds: float | None) -> None
+   def drop(conn, attempt, stage) -> None  # 始まらなかった試行の行を消す
    ```
 
    - `settle`：`seconds` があれば `min(reserved_usd, seconds × 単価)`、ないか負なら `reserved_usd` のまま。`reserved` の行だけを直すので、2 回呼んでも変わらない。
    - `finish` は台が伝えた秒数で、`expire` は秒数なしで `settle` する。`give_back`（`spawn` の失敗）と、始まらないまま期限が切れた試行では、行を消す（計算していないため）。`start` が、始まる前に取り消された仕事の台を断った時も、同じ取引で行を消す。消さないと、確保した額が、その月の終わりまで `reserved` のまま残る。
-4. 枠。`CYTELLECT_BUDGET_USD` は `{"<環境の名前>": <数>}`。`claim` は、始めに残り（枠から `spent_usd` を引いた額）を 1 回だけ読み、渡すたびに `worst_usd` を引く。残りより大きい仕事は `waiting = "budget"` にして飛ばし、次の候補へ進む。渡せた時に `waiting` を空に戻す。枠を直すか月が替われば、次の `claim`（遅くとも次の定期処理）で進む。
+4. 枠。`CYTELLECT_BUDGET_USD` は `{"<環境の名前>": <数>}`。`claim` は、始めに残り（枠から `spent_usd` を引いた額）を 1 回だけ読み、渡すたびに `worst_usd` を引く。残りより大きい仕事は `waiting = "budget"` にして飛ばし、次の候補へ進む。すでに `workers` か `storage` が付いた仕事の理由は、そのままにする（消すと、ふだんの `claim` が渡してしまう）。渡せた時に `waiting` を空に戻す。枠を直すか月が替われば、次の `claim`（遅くとも次の定期処理）で進む。
 5. `run_view` は、待っている工程の仕事に `waiting` があれば、工程に `"waiting"`（[契約 §6.2](contracts.md#62-渡す順番と台数)の値）を足す。ないキーは足さない（PC 版の応答は変わらない）。画面の文は W09-2 の表にある。
 6. `cytellect cloud ledger --month 2027-01`：`pool` と `lab_id` ごとの、件数、秒数、`settled`、`reserved` の合計を JSON で出す。CO-01 で提供元の明細と比べる時に使う。
 
