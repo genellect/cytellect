@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from statements import KEYS, statement
+from test_cloud_app import without_ours
 
 MARK = "zz-marker-HeLa-siNPM1"
 ROOT = Path(__file__).parents[1]
@@ -109,7 +110,7 @@ def test_nothing_that_a_process_writes_by_itself_has_a_text(tmp_path):
 def test_the_commands_go_through_it_and_their_answer_stays_as_it_is(tmp_path):
     ended = subprocess.run([sys.executable, "-c", "import sys; sys.argv = ['cytellect', 'cloud', 'ledger', '--month', '2027-01']\n"
                             "from cytellect_api.cli import main; sys.exit(main())"], capture_output=True, text=True, cwd=tmp_path,
-                           env={"PATH": "", "CYTELLECT_RUNTIME": "cloud", "HOME": str(tmp_path)})
+                           env={**without_ours(), "CYTELLECT_RUNTIME": "cloud"})
     assert (ended.returncode, ended.stdout, ended.stderr) == (2, "", "cloud_setting_missing: CYTELLECT_ENVIRONMENT\n")
 
 
@@ -233,7 +234,7 @@ def test_without_an_address_the_reporter_is_not_loaded(tmp_path):
 def test_an_address_that_is_none_does_not_stop_the_service_and_is_not_shown(tmp_path):
     pytest.importorskip("sentry_sdk")
     ended = subprocess.run([sys.executable, "-c", "from cytellect_api.cloud import logs; logs.install(); print('goes on')"], capture_output=True, text=True,
-                           cwd=tmp_path, env={"PATH": "", "HOME": str(tmp_path), "CYTELLECT_ERROR_DSN": MARK})
+                           cwd=tmp_path, env={**without_ours(), "CYTELLECT_ERROR_DSN": MARK})
     first, second = ended.stdout.splitlines()
     assert json.loads(first)["event"] == "process_error" and second == "goes on" and MARK not in ended.stdout + ended.stderr
 
