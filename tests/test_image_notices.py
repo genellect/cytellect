@@ -121,7 +121,7 @@ def test_a_package_without_its_license_text_ends_the_build(tmp_path, files):
 
 
 def test_the_text_of_a_license_that_the_package_only_names_is_that_of_the_image(tmp_path, monkeypatch):
-    install(tmp_path, "without-text", license="Apache-2.0 license", files={})
+    install(tmp_path, "without-text", license="Apache-2.0", files={})
     monkeypatch.setitem(image_notices.WITHOUT_TEXT, "without-text", ("Apache-2.0", str(tmp_path / "Apache-2.0")))
     with pytest.raises(image_notices.NoticeError, match="^image_license_text_missing: without-text$"):
         listed(tmp_path)
