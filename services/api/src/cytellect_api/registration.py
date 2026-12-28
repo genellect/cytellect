@@ -99,13 +99,13 @@ def receive_field(store, settings, touch, wid: str, sent: RegionFieldInput | Ome
 
 def register_field(store, settings, touch, wid: str, fid: str, draft: Draft, sent: RegionFieldInput | OmeInput,
                    inputs: Mapping[str, Mapping[str, Any]]) -> dict:
-    """Read the files of a draft and add their row; `inputs` is what they are there (receive). An upload that is sent again
-    gets the field it made: then the draft is not kept."""
+    """Read the files of a draft and add their row. An upload that is sent again gets the field it made: then the draft is not
+    kept. The caller has written the files itself, as regular files within FIELD_LIMIT, and measured them there: `inputs` is
+    that (receive), and is not checked again."""
     total = sum(entry["bytes"] for entry in inputs.values())
     fingerprint = fingerprint_of(sent, inputs)
 
     def existing(conn):
-        touch(conn, wid)
         if sent.client_upload_id is None:
             return None
         row = conn.execute(select(fields).where(
@@ -119,6 +119,7 @@ def register_field(store, settings, touch, wid: str, fid: str, draft: Draft, sen
     if sent.client_upload_id is not None:
         # A known key is resolved before decoding and quota checks. A changed or corrupt resend must not replace the accepted input.
         with store.transaction() as conn:
+            touch(conn, wid)
             if (row := existing(conn)) is not None:
                 return row
     require_disk(store)
@@ -127,6 +128,7 @@ def register_field(store, settings, touch, wid: str, fid: str, draft: Draft, sen
     storage = draft.publish()
     with store.transaction() as conn:
         # Decoded outside the write lock, so asked again in the transaction that adds the row: two sends can race.
+        touch(conn, wid)
         if (row := existing(conn)) is not None:
             return row
         check_room(settings, conn.execute(select(workspaces.c.bytes).where(workspaces.c.id == wid)).mappings().one(), total)
