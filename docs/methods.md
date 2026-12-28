@@ -836,9 +836,10 @@ consume these cell ROI masks. Saved masks, rather than a future model run,
 provide measurement replay.
 
 Adopted cells, drawn by hand or found by Cellpose, stay adopted with their corrections
-when other nuclei are adopted: nuclei are recorded as overlaps and take no part in the
-outlines or the values of the cells. The recipe keeps the nuclei the overlaps were
-recorded with. Nucleoli and nucleoplasm are drawn within the nuclei, so they are
+when other nuclei are adopted. The detection of cells does not read the nuclei (only that
+of nucleoli leaves out candidates as large as a nucleus). For Cellpose cells the recipe
+names the nuclei that were adopted at the time: they are used to record the overlaps and,
+with an automatic background, are kept out of the background region. Both stay as recorded. Nucleoli and nucleoplasm are drawn within the nuclei, so they are
 adopted only with the nuclei they were found in.
 
 The model is a general segmentation model, not a trained nucleolus classifier.
