@@ -835,6 +835,12 @@ The existing object-level GFP selection and original-pixel measurement paths
 consume these cell ROI masks. Saved masks, rather than a future model run,
 provide measurement replay.
 
+Adopted cells, drawn by hand or found by Cellpose, stay adopted with their corrections
+when other nuclei are adopted: nuclei are recorded as overlaps and take no part in the
+outlines or the values of the cells. The recipe keeps the nuclei the overlaps were
+recorded with. Nucleoli and nucleoplasm are drawn within the nuclei, so they are
+adopted only with the nuclei they were found in.
+
 The model is a general segmentation model, not a trained nucleolus classifier.
 Applicability remains an image-review question; successful execution and nuclear
 containment do not prove biological identity. Local CPU jobs load the model in
