@@ -15,42 +15,9 @@ from cytellect_api.db import Store, jobs, workspaces
 from cytellect_api.files import ReaderChanged, StorageError, StoredFileDamaged
 from cytellect_api.storage import read_json, write_json
 
-from .errors import SAFE_ERRORS
+from .errors import ERROR_CODES, SAFE_ERRORS
 from .main import run_analysis, run_export, run_statistics, run_table_statistics
 from .supervision import SIGN, terminate_tree
-
-# Unknown exception messages may contain filenames/conditions: never persist them.
-ERROR_CODES = {
-    # Generic child failure: reported as such rather than as a supervision failure.
-    "analysis_failed",
-    "disk_full",
-    "fiji_not_configured",
-    "fiji_adapter_not_installed",
-    "raw_export_not_implemented",
-    "revision_not_found",
-    "background_missing",
-    "parent_revision_unavailable",
-    "job_kind_not_allowlisted",
-    "review_required",
-    "independent_units_must_be_confirmed",
-    "no_measurements",
-    "no_valid_selected_measurements",
-    "comparison_group_missing",
-    "two_independent_units_per_group_required",
-    "unique_complete_pairs_required",
-    "incomplete_pairs",
-    "two_pairs_required",
-    "comparison_not_estimable",
-    "confounded_or_rank_deficient_model",
-    "at_least_three_fields_for_cluster_model",
-    # The object storage of the Web service. After the first of these the job waits again (cytellect_api/cloud/job_queue.py, finish).
-    "storage_unavailable",
-    "stored_file_damaged",
-    "image_reader_changed",
-    # A container that has nothing but the bundle of a job (cloud/bundle_store.py).
-    "bundle_incomplete",
-    "bundle_file_damaged",
-}
 
 
 def error_code(error: Exception) -> str:
