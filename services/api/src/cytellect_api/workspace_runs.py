@@ -35,6 +35,7 @@ from .region_enqueue import RunContext, enqueue_region
 from .request_body import Checked
 from .workspace_selection import (
     adopted_revisions,
+    family_outlines,
     outlines_of,
     revision_target,
     selection_at,
@@ -101,6 +102,9 @@ def run_view(row, conn=None, since=None):
         key: row[key]
         for key in ("id", "workspace_id", "spec_version", "target", "state", "steps", "created", "updated")
     }
+    # The fields that kept newer outlines when the run was adopted.
+    if kept := {step["field_id"] for step in row["steps"] if step.get("kept")}:
+        view["kept"] = sorted(kept)
     # `change`: the number of the pass that changed the step last. The caller asks by the run's `sequence`.
     view["sequence"] = max((step.get("change", 0) for step in view["steps"]), default=0)
     # Where images were replaced since, the run has other steps than the caller knows: it gets all of them, and no number, as at
@@ -108,7 +112,7 @@ def run_view(row, conn=None, since=None):
     if since is not None and any(step.get("renewed", 0) > since for step in view["steps"]):
         del view["sequence"]
         since = None
-    view["steps"] = [{key: value for key, value in step.items() if key not in ("change", "renewed")} for step in view["steps"]
+    view["steps"] = [{key: value for key, value in step.items() if key not in ("change", "renewed", "kept")} for step in view["steps"]
                      if since is None or step.get("change", 0) > since or step["state"] == "queued"]
     queued = {step["job_id"]: step for step in view["steps"] if step["state"] == "queued" and step.get("job_id")}
     if conn is None or not queued:
@@ -170,10 +174,22 @@ def adoption(entry) -> bytes:
     return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).digest()
 
 
-def same_for_fields(run, selection, assignments, field_ids=None) -> str | None:
+def newer_outlines(conn, run, selection, field_ids) -> dict[str, set[str]]:
+    """Of these fields, those whose outlines of the run's family (`family_outlines`) are others than when the run was started, with the
+    present ones. Cells that were drawn meanwhile change nothing for a run of nuclei."""
+    now, before = rows_by_field(selection), rows_by_field(run["selection_snapshot"])
+    rows = {fid: (now.get(fid, {}), before.get(fid, {})) for fid in field_ids}
+    other = {fid: pair for fid, pair in rows.items() if outlines_of(pair[0]) != outlines_of(pair[1])}
+    known = adopted_revisions(conn, [row for pair in other.values() for row in pair])
+    return {fid: present for fid, (row, earlier) in other.items()
+            if (present := family_outlines(known, row, run["target"])) != family_outlines(known, earlier, run["target"])}
+
+
+def same_for_fields(run, selection, assignments, field_ids=None, conn=None) -> str | None:
     """None where these fields (all of the run's) are as they were when the run was started, else the code of what changed.
     Only their own stains and adopted results count, not the versions of the two records: an analysis grows over several days,
-    and what is saved for an image that is added changes nothing for the others. `selection` None: the stains alone."""
+    and what is saved for an image that is added changes nothing for the others. `selection` None: the stains alone; with one,
+    the results are read with `conn`."""
     own = {step["field_id"] for step in run["steps"]} if field_ids is None else field_ids
     if assignments != run["assignments_snapshot"]:
         now, before = entries_of(assignments), entries_of(run["assignments_snapshot"])
@@ -181,7 +197,8 @@ def same_for_fields(run, selection, assignments, field_ids=None) -> str | None:
             return "channel_assignments_changed"
     if selection is not None and selection != run["selection_snapshot"]:
         rows, snapshot = rows_by_field(selection), rows_by_field(run["selection_snapshot"])
-        if any(adoption(rows.get(fid, {})) != adoption(snapshot.get(fid, {})) for fid in own):
+        if (any(rows.get(fid, {}).get("exclusion_reason") != snapshot.get(fid, {}).get("exclusion_reason") for fid in own)
+                or newer_outlines(conn, run, selection, own)):
             return "workspace_selection_changed"
     return None
 
@@ -613,7 +630,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                     if found["state"] in ("failed", "cancelled"):
                         continue
                     adopted = adopted or selection_at(conn, wid)
-                if same_for_fields(found, adopted if older else None, assignments) is None:
+                if same_for_fields(found, adopted if older else None, assignments, conn=conn) is None:
                     view = run_view(found, conn)
                     # An adopted run's results are the fields' own (`adopted-results`).
                     return view if view["state"] == "adopted" else with_results(view, conn)
@@ -786,9 +803,8 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             # Outlines that a field was given since the run began (a correction, another window) are newer than the run's: it keeps them,
             # and the others are adopted. A field that was left out since is for the researcher to decide.
             assignments, own = assignments_at(conn, wid), {step["field_id"] for step in run["steps"]}
-            now, before = rows_by_field(current), rows_by_field(run["selection_snapshot"])
-            kept = {fid for fid in own if (newer := outlines_of(now.get(fid, {}))) and newer != outlines_of(before.get(fid, {}))}
-            if changed := same_for_fields(run, current, assignments, own - kept):
+            kept = {fid for fid, present in newer_outlines(conn, run, current, own).items() if present}
+            if changed := same_for_fields(run, current, assignments, own - kept, conn):
                 raise HTTPException(409, changed)
             steps = [step for step in run["steps"] if step["field_id"] not in kept]
             entries = [dict(entry) for entry in current["entries"]]
@@ -801,6 +817,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 before = dict(entry)
                 entry["revision_id"] = step["revision_id"]
                 update_target_adoption(known, wid, entry, before)
+            said = [{**step, "kept": True} if step["field_id"] in kept else step for step in run["steps"]]
             values = {"version": current["version"] + 1, "entries": entries}
             conn.execute(
                 update(workspace_selections)
@@ -810,10 +827,10 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             conn.execute(
                 update(workspace_analysis_runs)
                 .where(workspace_analysis_runs.c.id == run_id)
-                .values(state="adopted", updated=time.time())
+                .values(state="adopted", steps=said, updated=time.time())
             )
             touch(conn, wid)
-            return {**run_view({**dict(run), "state": "adopted"}), **({"kept": sorted(kept)} if kept else {})}
+            return run_view({**dict(run), "state": "adopted", "steps": said})
 
     @api.post("/v1/workspaces/{wid}/runs/{run_id}/cancel")
     def cancel_run(wid: str, run_id: str, who: Owner):

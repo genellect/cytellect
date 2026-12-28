@@ -202,6 +202,15 @@ def outlines_of(row) -> set[str]:
     return {rid for rid in (row.get("revision_id"), *(row.get("target_revisions") or {}).values()) if rid}
 
 
+def family_outlines(known, row, target) -> set[str]:
+    """Those of them that belong with the outlines of `target`: cells stand alone, and nuclei, nucleoli and nucleoplasm are made from
+    one another, as `update_target_adoption` treats them. `known`: the revisions that the row names."""
+    def of_cells(rid):
+        return known[rid]["config"].get("recipe", {}).get("region_set_id") == "cell"
+
+    return {rid for rid in outlines_of(row) if rid in known and of_cells(rid) == (target == "cell")}
+
+
 def same_sources(config, selection) -> bool:
     """Whether a comparison or an association still stands on what is adopted: every field of its set (`config`) has the outlines that it
     reads, and the same fields are left out for the same reason. The rest of the record does not count: its version, the target

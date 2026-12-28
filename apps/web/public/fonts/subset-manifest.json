@@ -941,6 +941,7 @@
     36899,
     36913,
     36914,
+    36933,
     36939,
     36942,
     36948,
@@ -1126,12 +1127,14 @@
     "apps/web/src/components/workspace/review/StrataEditor.tsx",
     "apps/web/src/components/workspace/review/SubjectMetricSelect.tsx",
     "apps/web/src/components/workspace/review/UnassignedFields.tsx",
+    "apps/web/src/components/workspace/review/WaitingEditLine.tsx",
     "apps/web/src/components/workspace/review/automatic-background.ts",
     "apps/web/src/components/workspace/review/composer.ts",
     "apps/web/src/components/workspace/review/composite-layers.ts",
     "apps/web/src/components/workspace/review/connected-results-model.ts",
     "apps/web/src/components/workspace/review/figure-marks.ts",
     "apps/web/src/components/workspace/review/figure-svg.ts",
+    "apps/web/src/components/workspace/review/held-steps.ts",
     "apps/web/src/components/workspace/review/image-stage-layout.ts",
     "apps/web/src/components/workspace/review/nucleus-table-model.ts",
     "apps/web/src/components/workspace/review/panel-state.ts",
@@ -1247,12 +1250,13 @@
     "apps/web/src/lib/workspace/use-colours.ts",
     "apps/web/src/lib/workspace/use-imports.ts",
     "apps/web/src/lib/workspace/use-workspace-runtime.ts",
+    "apps/web/src/lib/workspace/waiting-edits.ts",
     "services/showcase/datasets/cpg0016-jump-source13-plk1.json",
     "services/showcase/datasets/zenodo-6643470-cisplatin.json",
     "services/showcase/datasets/zenodo-6643470-nucleolar.json",
     "services/showcase/datasets/zenodo-6643470-oxaliplatin.json",
     "services/showcase/datasets/zenodo-6643470.json"
   ],
-  "sources_sha256": "aa27e4e711a52134a1966da7e3174afd58051c5a633552b273073d4b3c5a61c4",
-  "output_sha256": "d55d1f16d8c90390d523586ad290db936a4ed9e8185a6a37953f42ae027a762d"
+  "sources_sha256": "e522bdf0b679f9c9b5ffae98474da46f7e056c314755fd5192d765e69c1d2ad3",
+  "output_sha256": "0bb7c21011a19d36afb4283a1edaacd916ef44274264a89257f7e30b3d879c12"
 }

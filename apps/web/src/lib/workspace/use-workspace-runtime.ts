@@ -541,9 +541,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(!conditions||conditions.of.some((value,position)=>value!==of[position])){const detection:Record<string,unknown>={...specification.spec};for(const key of [...READING_ONLY,"channel_assignment_version"])delete detection[key];
       conditions={of,text:fingerprint({settings:state.settings,processing:state.processing,spec:detection}),stains:new Map()};}
     let stains=conditions.stains.get(field);if(stains===undefined){stains=fingerprint(effectiveChannelAssignments(state.assignments,field));conditions.stains.set(field,stains);}
-    return `${conditions.text}\n${stains}\n${Object.entries(currentTargets.get(field)??{}).map(([target,value])=>`${target}:${value?.result.revision}`).sort().join()}`;}
+    const used=Object.entries(currentTargets.get(field)??{}).map(([target,value])=>`${target}:${value?.result.revision}`).sort();
+    return [conditions.text,stains,used.filter(value=>!value.startsWith("cell:")).join(),used.filter(value=>value.startsWith("cell:")).join()].join("\n");}
+  /** What such a text, or an `adoptionRecord`, says for one target. Nuclei, nucleoli and nucleoplasm are made from one another and share the
+   * third line; cells have the fourth, and what is adopted of the ones changes nothing for the others (`family_outlines` of the service). */
+  const saysOf=(text:string,target:ReviewTarget)=>{const lines=text.split("\n");lines.splice(target==="cell"?2:3,1);return lines.join("\n");};
   let conditions:{of:unknown[];text:string;stains:Map<string,string>}|null=null;
-  function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value?.settingsFingerprint===candidateSignature(field)?value:undefined;}
+  function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value&&saysOf(value.settingsFingerprint,target)===saysOf(candidateSignature(field),target)?value:undefined;}
   /** The candidate to show (display only, never adopted from here). Applying an answer changes the settings that candidates
    * are bound to; while its run is on, nuclei of the same recipe, which the run reuses, stay on screen until it reads them. */
   function shownCandidate(field:string,target:ReviewTarget){
@@ -594,7 +598,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
    * changes nothing for them. */
   let entries:{of:unknown;byField:ReadonlyMap<string|null|undefined,SelectionEntry>}|null=null;
   function adoptionRecord(field:string){const selection=adapter.selection?.();if(!entries||entries.of!==selection)entries={of:selection,byField:new Map([...selection?.entries??[]].reverse().map(value=>[value.field_id,value]))};
-    const entry=entries.byField.get(field);return fingerprint([[...new Set([entry?.revision_id,...Object.values(entry?.target_revisions??{})].filter(Boolean))].sort(),entry?.exclusion_reason??null]);}
+    const entry=entries.byField.get(field);const used=Object.entries(entry?.target_revisions??{}).map(([target,revision])=>`${target}:${revision}`).sort(),active=entry?.revision_id,loose=active&&!Object.values(entry?.target_revisions??{}).includes(active)?active:"";
+    return [fingerprint(entry?.exclusion_reason??null),"",...[false,true].map(cells=>[...used.filter(value=>value.startsWith("cell:")===cells),loose].join())].join("\n");}
   /** The candidates of `target` one action adopts together: the run holding the most of them (a run is adopted whole),
    * or the fields' own candidates when they were made without a run. Where these can be adopted, so are those of the other runs
    * that can: images that came later were looked at in a run of their own. */
@@ -615,13 +620,16 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(waiting.length)return {fields:ids,state:"background",blocking:waiting};
     // An exclusion or another adoption since the run changed the selection it was made from: the server refuses it.
     const excluded=[...candidateStore].filter(([id,value])=>Object.values(value).some(item=>item?.runId===runId)&&!!fieldOf(id)?.exclusionReason).map(([id])=>id);
-    if(excluded.length||brokenRuns().has(runId)||values.some((value,index)=>value.record!==undefined&&value.record!==adoptionRecord(ids[index])))return {fields:ids,state:"changed",blocking:excluded};
+    if(excluded.length||brokenRuns().has(runId)||values.some((value,index)=>value.record!==undefined&&saysOf(value.record,target)!==saysOf(adoptionRecord(ids[index]),target)))return {fields:ids,state:"changed",blocking:excluded};
     return {fields:ids,state:"ready",blocking:[]};
   }
   /** Adopts a run. Its fields that were given newer outlines since it began (a correction, another window) keep those, and the screen says so. */
   async function acceptOthers(id:string):Promise<ReadonlySet<string>>{
-    const {kept=[],steps}=await adapter.acceptWorkspaceRun(workspace(),id)??{},others=new Set(steps?.map(step=>step.field_id)).size-kept.length;
-    if(kept.length)publish({error:[state.error,`${kept.map(shortName).join("、")}：この解析の間に輪郭が新しくなったため、新しい方を残しました。${others>0?`ほかの ${others} 視野には、解析の結果を採用しました。`:""}`].filter(Boolean).join("\n")});
+    const {kept=[],steps=[]}=await adapter.acceptWorkspaceRun(workspace(),id)??{},others=new Set(steps.map(step=>step.field_id)).size-kept.length;
+    if(kept.length)await refresh(workspace());
+    // Made from the nuclei of before, these were not adopted either: what such a field has none of now is to be measured.
+    const gone=[...new Set(steps.filter(step=>step.target!=="nuclei"&&kept.includes(step.field_id)&&!currentTargets.get(step.field_id)?.[step.target]).map(step=>targetName(step.target)))];
+    if(kept.length)publish({error:[state.error,`${kept.map(shortName).join("、")}：この解析の間に輪郭が新しくなったため、新しい方を残しました。${others>0?`ほかの ${others} 視野には、解析の結果を採用しました。`:""}${gone.length?`${gone.join("と")}は、もう一度「測定」してください。`:""}`].filter(Boolean).join("\n")});
     return new Set(kept);
   }
   async function acceptPrepared(field:string,target:ReviewTarget){

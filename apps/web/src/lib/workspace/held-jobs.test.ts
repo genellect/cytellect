@@ -174,6 +174,17 @@ describe("the workspace while corrections wait", () => {
     expect([adopted("f2"), begun.mock.calls.length, runtime.canUndo("f1", "nuclei")]).toEqual([fields === "the only one" ? "r1-f2" : "run-f2", 1, true]);
     expect(now().error).toBe(`A01：この解析の間に輪郭が新しくなったため、新しい方を残しました。${fields === "the only one" ? "" : "ほかの 2 視野には、解析の結果を採用しました。"}`);
   });
+  it("says what is to be measured again where nucleoli were found in the nuclei of before a correction", async () => {
+    const {runtime, adapter, now, edit, set, adopted} = await service("cloud", [HELD]);
+    await runtime.load("w");await edit();
+    const steps = ["nuclei", "nucleoli"].map(target => ({field_id: "f1", target, state: "succeeded", revision_id: `run-${target}`}));let end = () => undefined as void;
+    Object.assign(adapter, {startWorkspaceRun: async () => ({id: "run", state: "running", steps: steps.map(step => ({...step, state: "running", revision_id: null}))}),
+      waitWorkspaceRun: async () => {await new Promise<void>(resolve => {end = resolve as never;});return {id: "run", state: "succeeded", steps: []};}, acceptWorkspaceRun: async () => ({id: "run", state: "adopted", steps, kept: ["f1"]})});
+    const run = runtime.run("nucleoli", "f1");await vi.waitFor(() => expect(now().busy).toBe(true));
+    set("edit2", "succeeded");await vi.waitFor(() => expect(now().edits).toEqual([]));end();await run;
+    await vi.waitFor(() => expect(adopted()).toBe("r2"));
+    expect(now().error).toBe("A01：この解析の間に輪郭が新しくなったため、新しい方を残しました。核小体は、もう一度「測定」してください。");
+  });
   it("gives up one that was kept", async () => {
     const {runtime, wait_for, set, adopted, now} = await service("cloud", [HELD]);
     wait_for("edit2");await runtime.load("w");set("edit2", "kept");await vi.waitFor(() => expect(runtime.keptEdit("f1", "nuclei")).toBeDefined());

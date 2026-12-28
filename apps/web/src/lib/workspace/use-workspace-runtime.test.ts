@@ -375,6 +375,15 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter}=fixture(false);await runtime.load("w");await runtime.run("cell","f1");
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.run.mock.calls[0][2]).toMatchObject({source:"manual",version:"1.0.0",region_set_id:"cell"});
   });
+  it("keeps the nuclei that wait to be adopted when cells are drawn, and not when other nuclei are adopted",async()=>{
+    const {runtime,adopted,recipe,revisions}=fixture();await runtime.load("w");runtime.setSettings(value=>({...value,nuclearProbability:.7}));await runtime.saveSettings("nuclei");await runtime.reload();await runtime.preview("f1","nuclei");
+    const found=runtime.candidateResult("f1","nuclei")?.revision;expect(found).toBeDefined();
+    // Another window, or a correction that waited, adopts them.
+    revisions.set("cells",{...recipe,source:"manual",region_set_id:"cell"});adopted.set("cell",result("cells"));await runtime.reload();expect(runtime.currentResult("f1","cell")??runtime.resultRecipe("f1","cell")).toBeDefined();
+    expect(runtime.candidateResult("f1","nuclei")?.revision).toBe(found);
+    revisions.set("newer",recipe);adopted.set("nuclei",result("newer"));await runtime.reload();
+    expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
+  });
   it("refuses stale drawing identity and persists edit undo/redo through revision adoption",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");
     await expect(runtime.editMask("f1","nuclei","stale","add",[[1,1],[2,1],[2,2]])).rejects.toThrow("解析版");expect(adapter.editMask).not.toHaveBeenCalled();

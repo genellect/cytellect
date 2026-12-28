@@ -9,11 +9,11 @@ from cytellect_api import workspace_runs
 from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
 from cytellect_api.channel_assignments import effective_assignments, entries_of
-from cytellect_api.db import Store, jobs, revisions, rows_by_id, workspace_analysis_runs
+from cytellect_api.db import Store, jobs, revisions, rows_by_id, workspace_analysis_runs, workspace_selections
 from cytellect_api.workspace_runs import _earlier_steps, adoption, advance_workspace_runs
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import event
+from sqlalchemy import event, update
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field
 from test_region_cohorts import finish_analysis
@@ -489,6 +489,56 @@ def test_a_field_that_was_corrected_since_keeps_its_outlines_and_the_others_are_
     [kept] = accepted["kept"]
     now = {row["field_id"]: row["revision_id"] for row in growing.ask("GET", "selection")["entries"]}
     assert accepted["state"] == "adopted" and now[kept] == newer[kept] is not None and growing.adopted() == {2, 3, 4}
+    # An answer that was lost is asked for again.
+    assert growing.ask("POST", f"runs/{run}/accept")["kept"] == [kept] == growing.ask("GET", f"runs/{run}")["kept"]
+
+
+@pytest.mark.parametrize(("ran", "changed", "earlier", "keeps"), [
+    ("nuclei", "cell", True, False), ("nuclei", "cell", False, False), ("nuclei", "nucleoli", True, True), ("nuclei", "nucleoli", False, True),
+    ("cell", "nuclei", True, False), ("cell", "nuclei", False, False), ("cell", "cell", False, True)])
+def test_only_newer_outlines_of_the_same_family_keep_a_field_from_a_run(growing, ran, changed, earlier, keeps):
+    """Cells stand alone; nuclei, nucleoli and nucleoplasm are made from one another."""
+    growing.add(2)
+    fid, store = growing.fields[2], growing.app.state.store
+
+    def row():
+        return next(entry for entry in growing.ask("GET", "selection")["entries"] if entry["field_id"] == fid)
+
+    def draw(target):
+        """Another window adopts outlines of this target."""
+        recipe = {"nuclei": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c0"},
+                  "cell": {"source": "manual", "region_set_id": "cell"},
+                  "nucleoli": {"source": "fiji_nuclear_compartment", "compartment": "nucleoli", "region_set_id": "nucleoli",
+                               "nuclear_revision_id": row().get("target_revisions", {}).get("nuclei"), "nuclear_channel_id": "c0"}}[target]
+        with store.transaction() as conn:
+            conn.execute(revisions.insert().values(id=f"drawn-{target}", workspace_id=growing.wid, state="succeeded", reviewed=False, created=1.0,
+                                                   config={"field_ids": [fid], "recipe": recipe}))
+        selection = growing.ask("GET", "selection")
+        next(entry for entry in selection["entries"] if entry["field_id"] == fid)["revision_id"] = f"drawn-{target}"
+        growing.ask("POST", "selection", selection)
+
+    if earlier:
+        draw("nuclei")
+        with store.transaction() as conn:
+            conn.execute(update(revisions).where(revisions.c.id == "drawn-nuclei").values(id="earlier-nuclei"))
+            selections = store.one(workspace_selections, workspace_id=growing.wid)["entries"]
+            conn.execute(update(workspace_selections).values(entries=json.loads(json.dumps(selections).replace("drawn-nuclei", "earlier-nuclei"))))
+    # A run whose results are there, as it began: before the other window.
+    with store.transaction() as conn:
+        found = {"nuclei": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c0"}, "cell": {"source": "manual", "region_set_id": "cell"}}[ran]
+        conn.execute(revisions.insert().values(id="found", workspace_id=growing.wid, state="succeeded", reviewed=False, created=1.0, config={"field_ids": [fid], "recipe": found}))
+    version = growing.save_conditions()
+    run = growing.ask("POST", "runs", {"request_id": "run", "spec_version": version, "target": "nuclei", "field_ids": [fid]}, status=202)["id"]
+    with store.transaction() as conn:
+        steps = [{"field_id": fid, "target": ran, "state": "succeeded", "revision_id": "found", "job_id": None, "error": None}]
+        conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == run).values(state="succeeded", target=ran, steps=steps))
+    if changed == "nucleoli" and not earlier:
+        draw("nuclei")
+    draw(changed)
+    before = row()["target_revisions"]
+    accepted = growing.ask("POST", f"runs/{run}/accept")
+    assert accepted.get("kept") == ([fid] if keeps else None)
+    assert row()["target_revisions"] == (before if keeps else {**before, ran: "found"})
 
 
 def test_changed_adoption_ledger_refuses_complete_candidate(tmp_path):
