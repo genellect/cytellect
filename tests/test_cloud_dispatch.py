@@ -706,4 +706,5 @@ def test_every_job_is_made_in_one_place_and_an_analysis_comes_with_its_configura
             elif name == "enqueue_region_job" or name in ("queue", "add_job") and "'analysis'" in map(ast.unparse, call.args):
                 analyses.append((path.name, ast.unparse(call.args[-1])))
     assert made == ["db.py"]
-    assert Counter(analyses) == {("app.py", "config"): 3, ("region_cohorts.py", "config"): 1, ("region_enqueue.py", "config"): 2}
+    assert Counter(analyses) == {("app.py", "config"): 3, ("region_cohorts.py", "config"): 1, ("region_enqueue.py", "config"): 2,
+                                 ("region_corrections.py", "one.row['config']"): 1}  # a correction that a request has already done
