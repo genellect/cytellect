@@ -53,12 +53,11 @@ from .channel_gates import register_channel_gate_routes
 from .common_statistics import register_common_statistics_routes
 from .config import Settings, configure_private_tmp
 from .db import (
-    DIRECT_JOBS_WAITING,
     CommitUnanswered,
     Store,
     add_job,
     digest,
-    direct_jobs_waiting,
+    direct_refusal,
     field_snapshot,
     fields,
     invitations,
@@ -254,8 +253,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     def queue(conn, wid, rid, kind, payload, config=None):
         # The steps of a workspace run are bounded on their own and do not hold statistics or figures back (#317 A1).
-        if direct_jobs_waiting(conn, wid) >= DIRECT_JOBS_WAITING:
-            raise HTTPException(429, "queue_full")
+        if refused := direct_refusal(conn, wid):
+            raise HTTPException(429, refused)
         jid = add_job(conn, settings, wid, rid, kind, payload, config)
         touch(conn, wid)
         return jid
@@ -1098,7 +1097,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 "analysis_mode": r["payload"].get("mode") if r["kind"] in ("statistics", "table-statistics") else None,
                 "analysis_version": r["payload"].get("version") if r["kind"] in ("statistics", "table-statistics") else None,
                 "calculated_at": calculated_at(r, lookup),
-                "source_job_id": r["payload"].get("source_job_id") if r["kind"] == "figure-render" else None}
+                "source_job_id": r["payload"].get("source_job_id") if r["kind"] == "figure-render" else None,
+                "waiting": r["waiting"] if r["state"] == "queued" else None}
 
     @api.get("/v1/workspaces/{wid}/jobs", response_model=list[JobView])
     def list_jobs(wid: str, who: Owner):

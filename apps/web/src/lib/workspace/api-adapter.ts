@@ -5,6 +5,7 @@ import { showcaseActive } from "../showcase";
 import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-view";
 import type { components } from "../generated";
 import type { Job, Point, Workspace } from "../types";
+import {WAITING_MESSAGES} from "../cloud-messages";
 import {editOutcome, FieldFailure, sendEdit} from "./region-edit-refusal";
 import { includePreviews } from "./ai-settings";
 import type { ChannelDefinition, GroupedField, Grouping } from "./grouping";
@@ -175,10 +176,13 @@ function withChanges(run: WorkspaceRun | undefined, read: WorkspaceRun): Workspa
 export const recorded = () => !API_CONFIGURED && showcaseActive();
 /** Where a statistics result is read. Its observations, one row for every nucleus, are read when they are opened. */
 export const resultPath = (job: string) => `/v1/jobs/${job}/result${recorded() ? "" : "?observations=false"}`;
-/** A job by its ID, undefined when there is none: the list of a workspace holds a job for every field. */
+/** A job by its ID, undefined when there is none: the list of a workspace holds a job for every field. One that waits
+ * for the month's budget of the Web service can wait for days: an error says so, and nobody follows it. The job goes on by itself. */
 export async function readJob(client: Pick<Transport, "request">, workspace: string, id: string): Promise<Job | undefined> {
   if (recorded()) return (await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`)).find(job => job.id === id);
-  return client.request<Job>(`/v1/jobs/${id}`).catch(error => {if (error instanceof ApiError && error.status === 404) return undefined; throw error;});
+  const job = await client.request<Job>(`/v1/jobs/${id}`).catch(error => {if (error instanceof ApiError && error.status === 404) return undefined; throw error;});
+  if (job?.state === "queued" && job.waiting === "budget" && WAITING_MESSAGES.budget) throw new Error(`依頼は受け付けました。${WAITING_MESSAGES.budget}`);
+  return job;
 }
 class TerminalJobError extends Error {}
 /** The server answered and refused the write (4xx), so nothing was accepted and it may be sent again. */
