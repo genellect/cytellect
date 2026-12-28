@@ -7,8 +7,8 @@ The limits are found from all nuclei, those of all groups together, by one rule 
    or a few nuclei that happen to lie apart are no population of their own.
 2. Where one of them does not divide by itself, and a brightness means the same in all experiments, the place of the limit is
    looked for once, in the nuclei of all of them. Each experiment only says how strongly it was stained: the factor by which its
-   nuclei have to be multiplied to lie on those of the others (``_stained``). So the limit stands at the same place in all of
-   them, also where the populations overlap and a single experiment would show them today and not tomorrow.
+   nuclei have to be multiplied to lie on those of the others (``_stained``). So the limit stands at the same place in all that
+   do not divide by themselves, also where the populations overlap; the others keep their own.
    An experiment that does not show both populations itself (nearly all of its nuclei positive, or nearly none) looks the same
    however it was stained: it keeps this limit only where one half as high and one twice as high say the same.
 3. A control without the first antibody gives a least limit. With it, nuclei that make one population can be called: those
@@ -311,9 +311,10 @@ def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *,
     for unit, own in seen.items():
         beside = [controls[unit]] if unit in controls else list(controls.values()) if comparable else []
         end = max(beside, default=-math.inf)
-        limit, sure = one_place.get(unit, (own.limit, True))
-        if limit is not None and (sure or own.limit is not None):
-            source: Source = "all_units" if one_place or together else "own"
+        # An experiment that divides by itself has its own limit.
+        limit, sure = one_place.get(unit, (None, False)) if own.limit is None else (own.limit, True)
+        if limit is not None and sure:
+            source: Source = "own" if own.limit is not None and not together else "all_units"
             found[unit] = (limit, source) if limit >= end else (end, "control")
         elif beside:
             # The control says what the only population is: positive when most of it is brighter than the control, else negative, and

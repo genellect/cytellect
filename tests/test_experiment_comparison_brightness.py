@@ -292,10 +292,10 @@ def test_a_plate_that_does_not_divide_has_the_limit_at_the_place_of_the_others(t
         if plate == PLATES[2]:  # only its negative nuclei
             image["values"] = image["values"][image["values"] < 150]
     result = compared(images, "positive_fraction")
-    assert noted(result) == [] and {own["found_from"] for own in result["positive"]["units"]} == {"all_units"}
+    assert noted(result) == [] and [own["found_from"] for own in result["positive"]["units"]] == ["own", "own", "all_units"]
     assert max(value for (_, plate), value in units(result).items() if plate == PLATES[2]) == 0
     legend, methods = told(result, tmp_path)
-    assert "between the two populations that the nuclei of all experiments make together, for each experiment by how strongly it was stained" in legend
+    assert f"The nuclei of {PLATES[2]} do not divide into two populations; the limit lies between the two populations that the nuclei of all experiments make together." in legend
     assert "below 1 in 10,000, or 1 in 1,000 where no nucleus lies between them over a fourfold distance" in methods
 
 
@@ -310,7 +310,7 @@ def test_without_a_background_no_staining_is_said_to_have_been_used(tmp_path):
         for entry in table["channel_provenance"]:
             entry["background"].update(status="not_established", level=None, blocks_used=0, reason="background_level_no_free_block")
     result = analyze_region_comparison(report, config, asked(list(dict.fromkeys(group for group, _ in images)), "positive_fraction"))
-    assert result["brightness"]["basis"] == "as_recorded" and {own["found_from"] for own in result["positive"]["units"]} == {"all_units"}
+    assert result["brightness"]["basis"] == "as_recorded" and "all_units" in {own["found_from"] for own in result["positive"]["units"]}
     assert not any("stained" in text or "after a factor" in text for text in told(result, tmp_path))
 
 

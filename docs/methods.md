@@ -1986,8 +1986,8 @@ the lowest value plus a tenth of the way up to the smaller of the highest tops o
 The limit is the middle of the widest such stretch. Fewer than 10 nuclei show no populations. When the nuclei of every
 experiment divide, each has its own limit.
 
-**One place for all experiments.** When one of them does not divide and a brightness means the same in all (`comparable`), the
-place of the limit is looked for once, in the nuclei of all. Every experiment says only how strongly it was stained: all are
+**One place for the others.** An experiment that divides always has its own limit. For those that do not, when a brightness means the
+same in all (`comparable`), the place of the limit is looked for once, in the nuclei of all. Every experiment says only how strongly it was stained: all are
 described by the same two normal curves on the scale above, each with its own share and its own factor (up to threefold; factors
 near 1 are preferred as if days differed by 30%), improved in 12 turns. Each experiment is divided by its factor, and all nuclei
 together are looked at. They divide as above, or, when the populations overlap, where their tops lie at least 2.5-fold
@@ -2046,9 +2046,7 @@ Called wrongly:
 | γH2AX, 8 bits (Zenodo 7673199) | 0% | 27% | 4% | 3% | 18% | 0% |
 | Pax6, nearly all positive (S-BIAD1493) | **92%** | 49% | 22% | 27% | 29% | 65% |
 
-In this table the limit of one population (c-Fos, EBOV NP, γH2AX, Pax6) is where the slider starts; no share is given for it. On the part
-of the pRb nuclei in the fixture, whose plates have one place for the limit since 2026-12-27, 14.0% are called wrongly (13.7%
-before): 10.5% on plate 863 and 21.3% on plate 368.
+In this table the limit of one population (c-Fos, EBOV NP, γH2AX, Pax6) is where the slider starts; no share is given for it.
 
 No rule is best everywhere. This one was chosen for what it does when the share of positive nuclei changes. Real negative and
 positive nuclei put together to known shares, 3,000 at a time (part called positive):

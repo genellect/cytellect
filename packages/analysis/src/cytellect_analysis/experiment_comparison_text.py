@@ -214,7 +214,8 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
     limits = [_grouped(_number(own["limit"])) for own in units]
     values = limits[0] if len(set(limits)) == 1 else _listed(f"{limit} in {name}" for limit, name in zip(limits, called, strict=True))
     sentences = [f"A nucleus was positive when its mean {stain} brightness was above a limit {how} ({values}); {sum(own['nuclei'] for own in units):,} nuclei were judged."]
-    where = {"control": "is from the control without the first antibody", "undivided": "is the choice of the researcher"}
+    where = {**({} if all(own["found_from"] == "all_units" for own in units) else {
+                 "all_units": f"lies between the two populations that the nuclei of all {several} make together"}), "control": "is from the control without the first antibody", "undivided": "is the choice of the researcher"}
     for source, told in where.items():
         if own := [name for name, unit in zip(called, units, strict=True) if not unit["divided"] and unit["found_from"] == source]:
             sentences.append(f"The nuclei of {f'every {one}' if len(own) == len(units) > 1 else _listed(own)} do not divide into two populations; the limit {told}.")

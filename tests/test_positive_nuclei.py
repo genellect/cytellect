@@ -151,9 +151,8 @@ def test_a_run_that_does_not_divide_has_its_limit_at_the_place_of_the_others():
     all_negative = {**values, "plate 887": {"CDK4/6 Inhibitor Control": only("EdU", False)[:60]}}
     for own, share in ((all_positive, 1), (all_negative, 0)):
         found = decided(own)
-        assert shares(found)["plate 887"] == share and sources(found) == {"plate 849": ("all_units", True), "plate 863": ("all_units", True), "plate 887": ("all_units", False)}
-        # The gap is wide: the others keep their nuclei, but for a few that lie in it.
-        assert all(shares(found)[name] == pytest.approx(shares(decided(values))[name], abs=.02) for name in ("plate 849", "plate 863"))
+        assert shares(found)["plate 887"] == share and sources(found) == {"plate 849": ("own", True), "plate 863": ("own", True), "plate 887": ("all_units", False)}
+        assert all(limits(found)[name] == limits(decided(values))[name] for name in ("plate 849", "plate 863"))
     # Where a brightness means another thing in every run, the others say nothing of it.
     brighter = {**values, "plate 887": {"CDK4/6 Inhibitor Control": only("EdU", False)[:60] * 300}}
     assert not decided(brighter, comparable=False).measured and shares(decided(brighter))["plate 887"] == 1
@@ -230,6 +229,24 @@ def test_an_experiment_of_nearly_one_kind_is_known_only_where_its_staining_does_
     assert unknown >= 18
     for seed in range(10):  # wide apart no staining turns them over
         assert shares(decided(beside_mixed(seed, 15, last)))["z"] == pytest.approx(np.mean(last), abs=.06)
+
+
+def test_an_experiment_that_divides_keeps_its_own_limit_whatever_the_staining_of_the_others():
+    """With days that differ by half, one with both kinds was given the staining of its bright nuclei: 60 % positive became 100 %."""
+    rng, checked = np.random.default_rng(5), 0
+    for _ in range(40):
+        values = {}
+        for run, share in (("1", .6), ("2", .6), ("3", .6), ("z", .97)):
+            positive = rng.random(300) < share
+            values[run] = {"a": 100 * np.exp(rng.normal(0, .5)) * np.where(positive, 5 * np.exp(rng.normal(0, .35, 300)), np.exp(rng.normal(0, .3, 300)))}
+        found = decided(values)
+        for own in found.units:
+            if own.divided:
+                checked += 1
+                assert own.found_from == "own" and own.found == populations(values[own.unit]["a"]).limit
+            if own.unit != "z" and found.measured:
+                assert own.positive / own.nuclei == pytest.approx(.6, abs=.12)
+    assert checked > 20
 
 
 def test_agreeing_with_the_proposed_limit_is_setting_it():
