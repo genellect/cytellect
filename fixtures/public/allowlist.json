@@ -1882,7 +1882,7 @@
     "license": "CC0-1.0"
   },
   "fixtures/public/nuclear-size/detections.npz": {
-    "sha256": "6561fd92749de74883f03127d9c21f98c0fd1050a6af0b113c987d9e22f415a2",
+    "sha256": "fde1b389065966db3c3c42e28d461cf262d40725677f464605a2f41a1878e319",
     "source": "Outlines that Fiji/StarDist found in the adjacent crops, and those that S-BSST265 publishes; adjacent manifest.json (test_crops)",
     "license": "CC-BY-4.0"
   },
@@ -1945,5 +1945,15 @@
     "sha256": "5461621c32ac40d727a6023bc17ed12d301653d8caf40476e5937d8cd3b08a10",
     "source": "Made with the code of commit dd8677f58 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
     "license": "AGPL-3.0"
+  },
+  "fixtures/public/nuclear-size/jpeg-blocks.tif": {
+    "sha256": "e94b0133201f043de417077d86e2b48ffe8f3bf131253d4b58d77e3799d40d6c",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3275 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/counted-photons.tif": {
+    "sha256": "2b4dcb355c0291bc9e9a62b90a8be94b6b8f9f37f0e9f48a37cd9c9b7975cf94",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1610 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
   }
 }
