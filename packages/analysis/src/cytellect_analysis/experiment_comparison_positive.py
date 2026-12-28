@@ -103,7 +103,7 @@ def ledger(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
 
 def notes(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
     """That the nuclei of an experiment do not divide into two populations, and where its limit is from; that a control was named that
-    holds no nuclei; and the experiments in which hardly any nucleus is positive, or none: the staining can have failed there. With
+    holds no nuclei; that there is no other experiment with which a limit could be compared, so that its histogram has to be looked at; and the experiments in which hardly any nucleus is positive, or none: the staining can have failed there. With
     these the images that hold the few."""
     decision = judged.decision
     found: list[dict[str, Any]] = []
@@ -114,6 +114,8 @@ def notes(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
         found.append({"code": "control_without_nuclei", "conditions": [nuclei.control]})
     if decision.shift is not None or not decision.measured:
         return found
+    if nuclei.control not in nuclei.groups and (len(decision.units) == 1 or not nuclei.decision.comparable):
+        found.append({"code": "limit_unconfirmed"})
     # Counted where one limit was found: in each experiment, or in all of them together. The others would hide it.
     unit, counted = nuclei.unit[nuclei.image], np.array(nuclei.groups)[nuclei.image] != nuclei.control
     parts = [([], counted)] if decision.one_limit else [([nuclei.units[index][0]], counted & (unit == index)) for index in np.unique(unit[counted])]

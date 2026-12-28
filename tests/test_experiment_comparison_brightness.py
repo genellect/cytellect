@@ -21,7 +21,7 @@ from cytellect_analysis.region_measurement_v2 import RegionMeasurementSpecV3, me
 from cytellect_analysis.region_policy import RawIntensityPolicy
 from cytellect_analysis.regions import ObservedChannelSpec, RegionSetSpec
 from pydantic import ValidationError
-from test_positive_nuclei import PLATES, runs
+from test_positive_nuclei import PLATES, only, runs
 
 STAIN = ObservedChannelSpec(channel_id="edu", label="EdU", stain="EdU", identity_source="filename")
 RECIPE = {"id": "region-2d", "version": "1.0.0", "region_set_id": "nuclei", "label": "Nuclei", "source": "manual", "defining_channel_id": None}
@@ -73,7 +73,7 @@ def compared(images, metric="mean", *, more=None, **settings):
 
 def light(brightness, exposure=100.0, **more):
     """What a camera records of a sample that gives ``brightness`` in 100 ms, on an offset of 100."""
-    return {"values": np.array(brightness) * exposure / 100, "background": 100, "settings": {"exposure_ms": exposure}, **more}
+    return {"values": np.array(brightness) * exposure / 100, "background": 100, "settings": {"exposure_ms": exposure, "scanned": False}, **more}
 
 
 EIGHT = {"dtype": np.uint8, "exposure": 50.0, "background": 10}
@@ -270,20 +270,37 @@ def test_the_slider_moves_all_limits_together_and_a_count_is_one_of_whole_nuclei
                for key, value in units(higher).items())
 
 
-def test_another_exposure_and_other_bits_of_one_plate_change_nothing_and_are_not_said():
+def test_another_exposure_and_other_bits_of_one_plate_change_no_share(tmp_path):
     """Every plate has its own limit. Within a plate the groups have to be taken alike, as for a brightness."""
     alike = compared(plates(), "positive_fraction")
-    images = plates(lambda group, plate: {"settings": {"exposure_ms": 100.0 if plate == PLATES[0] else 400.0, "gain": 2.0 if plate == PLATES[1] else 1.0}})
+    images = plates(lambda group, plate: {"settings": {"exposure_ms": 100.0 if plate == PLATES[0] else 400.0, "gain": 2.0 if plate == PLATES[1] else 1.0, "scanned": False}})
     for (_, plate), image in images.items():
         if plate != PLATES[0]:
             image["values"] = image["values"] * 4
     result = compared(images, "positive_fraction", dtype=np.uint32)
-    assert units(result) == units(alike) and noted(result) == [] and result["p_value"]["shown"]
+    # The plates were taken with different gains, so no limit says anything of another one: that is all that is said.
+    assert units(result) == units(alike) and noted(result) == [("limit_unconfirmed", [], [])] and result["p_value"]["shown"]
+    assert "No other experiment confirms any of the limits: they were taken with different settings, so that their brightness cannot be compared." in told(result, tmp_path)[0]
     group = result["spec"]["conditions"][1]
-    images[group, PLATES[2]]["settings"] = {"exposure_ms": 400.0, "gain": 2.0}
+    images[group, PLATES[2]]["settings"] = {"exposure_ms": 400.0, "gain": 2.0, "scanned": False}
     result = compared(images, "positive_fraction", dtype=np.uint32)
-    assert noted(result) == [("settings_differ_in_units", [group], [PLATES[2]])]
+    assert noted(result) == [("limit_unconfirmed", [], []), ("settings_differ_in_units", [group], [PLATES[2]])]
     assert {row["experimental_unit"] for row in result["unit_summary"] if row["other_settings"]} == {PLATES[2]}
+
+
+def test_a_limit_of_one_experiment_alone_is_said_to_be_confirmed_by_none(tmp_path):
+    """Dark nuclei alone can divide among themselves: with other experiments beside them that is seen, here only in the histogram."""
+    images = {key: image for key, image in plates().items() if key[1] == PLATES[0]}
+    result = compared(images, "positive_fraction")
+    assert ("limit_unconfirmed", [], []) in noted(result) and min(units(result).values()) >= 0
+    assert "No other experiment confirms the limit: there is none." in told(result, tmp_path)[0]
+    # A control confirms it, and what the researcher set needs nobody.
+    assert "limit_unconfirmed" not in [note["code"] for note in compared(images, "positive_fraction", more={"shift": 0})["notes"]]
+    images["2nd only", PLATES[0]] = {"values": only("EdU", False)[:60].round(), "background": 500}
+    report, config = saved(images)
+    request = asked([group for group, _ in images if group != "2nd only"], "positive_fraction")
+    request["selection"]["positivity"]["negative_control"] = "2nd only"
+    assert "limit_unconfirmed" not in [note["code"] for note in analyze_region_comparison(report, config, request)["notes"]]
 
 
 def test_a_plate_that_does_not_divide_has_the_limit_at_the_place_of_the_others(tmp_path):
@@ -344,13 +361,13 @@ def test_a_control_without_nuclei_is_said_and_one_that_lifts_a_limit_too(tmp_pat
     request["selection"]["positivity"]["negative_control"] = "2nd onyl"
     result = analyze_region_comparison(report, config, request)
     assert ("control_without_nuclei", ["2nd onyl"], []) in noted(result) and units(result) == units(analyze_region_comparison(report, config, asked(request["conditions"], "positive_fraction")))
-    assert "2nd onyl, named as the control without the first antibody, holds no nucleus with this stain and was not used." in told(result, tmp_path / "missing")[0]
+    assert "The group 2nd onyl, named as the control without the first antibody, holds no nucleus with this stain and was not used." in told(result, tmp_path / "missing")[0]
     images.update({("2nd only", plate): {"values": np.random.default_rng(1).lognormal(np.log(2000), .4, 60).round(), "background": 500} for plate in PLATES})
     report, config = saved(images)
     request["selection"]["positivity"]["negative_control"] = "2nd only"
     result = analyze_region_comparison(report, config, request)
     assert {(own["found_from"], own["divided"]) for own in result["positive"]["units"]} == {("control", True)}
-    assert "The limit is the upper end of the control without the first antibody, or of nuclei that are no brighter." in told(result, tmp_path / "bright")[0]
+    assert "The limit is the upper end of the control without the first antibody." in told(result, tmp_path / "bright")[0]
 
 
 def test_one_population_gives_no_share_until_the_researcher_sets_the_limit(tmp_path):
@@ -512,8 +529,8 @@ def renamed(report, config, fid, new="ch02"):
 
 @pytest.mark.parametrize("metric", ["mean", "integrated", "positive_fraction"])
 def test_a_stain_with_another_id_in_one_image_is_read_there(metric, tmp_path):
-    images = plates(lambda group, plate: {"settings": {"exposure_ms": 100.0}})
-    images["Compound", PLATES[0]].update(settings={"exposure_ms": 200.0}, values=images["Compound", PLATES[0]]["values"] * 2)
+    images = plates(lambda group, plate: {"settings": {"exposure_ms": 100.0, "scanned": False}})
+    images["Compound", PLATES[0]].update(settings={"exposure_ms": 200.0, "scanned": False}, values=images["Compound", PLATES[0]]["values"] * 2)
     report, config = saved(images)
     request = asked(list(dict.fromkeys(group for group, _ in images)), metric)
     usual = analyze_region_comparison(report, config, request)

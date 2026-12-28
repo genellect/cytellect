@@ -1747,7 +1747,7 @@ compared because of their settings, nothing is marked.
 **About the images themselves** two lines are added. `exported_pictures` counts pictures that were made for looking at (red,
 green and blue in a format of pictures, any JPEG): their brightness may have been changed when they were written.
 `exposure_differs` names the experiments whose exposure lies more than 10% from the usual one (the legend lists every exposure);
-for positive nuclei it is not said, because every experiment has its own limit. The order of the lines is n, `one_population`, `control_without_nuclei`, `few_positive`,
+for positive nuclei it is not said, because every experiment has its own limit. The order of the lines is n, `one_population`, `control_without_nuclei`, `limit_unconfirmed`, `few_positive`,
 the types of the numbers, settings and pixel sizes, exported pictures, exposure, days.
 
 Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its
@@ -1972,7 +1972,8 @@ reads no pixel. The compared brightness of a region is `(measured − background
 - **Crowded images.** Where nuclei and their surroundings (8 px) leave little place free, the darkest one holds light of the cells. When the background was found in
   less than 40% of the blocks of an image (`blocks_used` of [its record](#background-level-200-2026-12-25), without the empty
   ones), the image takes the middle background of the images beside it that show more: images of the
-  same experiment, taken with the same settings. Where there is none, its own is subtracted and the legend names how many images
+  same experiment, taken with the same settings. But light of cells makes no level lower: when the levels of all crowded images lie below
+  those of all the others, the background of the others is really higher, and every image keeps its own. Where there is none, its own is subtracted and the legend names how many images
   that are (`crowded`). Without this, a treatment that thins the cells makes a difference of the background. Pieces of 256 px of
   public images against the open pieces (40% or more) of the same picture; error of the found background in percent of the brightest nuclei:
 
@@ -1983,12 +1984,23 @@ reads no pixel. The compared brightness of a region is `(measured − background
   | Other colours, below 20% | 96 | 39% | 0% |
   | Other colours, 20 to 40% | 220 | 23% | 0% |
 
-  The bound was chosen on these pictures; there is no separate set. 25 and 7 pictures hold no open piece: nothing makes up for it there. A background that
-  really is higher in a crowded image (light from out of focus) is taken too low by this.
+  The bound was chosen on these pictures; there is no separate set. 25 and 7 pictures hold no open piece: nothing makes up for it there.
 
-  The image takes that background also where its own is lower. Taking the lower of the two (until 2026-12-29) made a crowded group
-  brighter where backgrounds differ from image to image: in 500 simulated studies without a difference (one group crowded, four experiments, ten images
-  each, backgrounds with a standard deviation of 10) 33% found one at a signal of 50, 19% at 100 and 4% at 1,000; now 4, 6 and 4%.
+  500 simulated studies without a difference in the signal (one group crowded, the other open, four experiments, a P value below 0.05). Taking
+  always the middle one of the others found a difference in 94 and 100% of the third and fourth row, taking the lower of the two in 33% of the first:
+
+  | Signal; spread of the backgrounds from image to image; images of each group | Really different | Found | Mean change |
+  |---|---|---|---|
+  | 50; 10; 10 and 10 | nothing | 5% | 0% |
+  | 50; 10; 5 crowded and 1 open, or 1 and 1 | nothing | 5%, 8% | +5%, +12% |
+  | 100; 5; 5 and 5 | background of the open images 20 higher | 5% | −1% |
+  | 100; 5; 5 and 5 | the same, 40 higher | 6% | 0% |
+  | 100; 5; 5 and 5 | the same, 10 higher | 16% | −5% |
+  | 100; 5; 5 and 5 | light of cells, 30, in the crowded images | 5% | 0% |
+  | 100; 5; 5 and 5 | both: 20 higher and light of 10; 40 and 20 | 66%, 96% | −15%, −21% |
+
+  The last row cannot be told from its parts by the levels alone. In the EBOV organoids (Zenodo 17586960) the one crowded image has a level of 82 and the open
+  ones beside it 305 to 460: it keeps its own.
 - **A colour with another ID in some images** is read under the ID that it has there ([one colour of many images](#values-of-any-type-any-number-of-channels-any-size-2026-12-25)): its background, settings, saturation and pixels. Images without it
   take no part, neither in this decision nor in the limits between positive and negative nuclei, and the result names them.
 - **All images above their background, or none.** An image without a level of its own gets the middle one of the images of the
@@ -1998,12 +2010,13 @@ reads no pixel. The compared brightness of a region is `(measured − background
   divided by that of the image. The usual one is that of most images. It is never done without a background, for exported
   pictures, or when an exposure is not known; then the exposure is a setting that differs. A file that lacks its exposure
   gets that of its experiment when all others there agree.
-- **A sign of scanning is enough.** When the file does not say what the microscope was but records a pinhole or a detector that only
-  scanners have (PMT, HyD, GaAsP, APD, Airyscan), nothing is divided by the time; a difference is one of the settings that are left. A spinning
-  disk, which has a pinhole and an exposure, is divided when its file says that it did not scan.
+- **Only the exposure of a camera is divided by.** Every image has to say that it was no scanner (`scanned: false`: the kind of microscope in
+  CZI and OME, the settings of a camera in LIF, the name or binning of a camera in ND2, MetaMorph). Where a file does not say it, the exposure is
+  one of the settings that are left. So it is with every record from before 2026-12-25, none of which says it: images of a camera that were
+  imported before with several exposures are compared as they are, and the difference is named.
 - **A scanning microscope has no exposure** (`scanned`). It writes the time of the whole image, and the light of a pixel does
   not grow with it. In Zenodo 7950222 (Nikon A1, ND2) the files of one experiment say 3 s for one group, whose colours were
-  scanned one after the other, and 1 s for the others; the nuclear stain is equally bright in both (median 0.8 to 1.1
+  scanned one after the other, and 1 s for the others, which earlier records hold as their exposure; the nuclear stain is equally bright in both (median 0.8 to 1.1
   thousand and 0.4 to 1.1 thousand above the background). Dividing would make a threefold difference that is not there.
 - **Stacks.** With a background the brightness is the sum of the planes times their distance, so it does not depend on how
   finely the depth was cut; without one it is the mean of the planes. Stacks that show a depth differing by more than 25%, and
@@ -2089,9 +2102,8 @@ through, one of 15% takes the share from nine in ten studies with 80 and 90%.
 1. **A control without the first antibody** (`negative_control`, the name of its group). Its upper end is the least limit of its
    experiment, and of every experiment without one when a brightness means the same in all: `t + 2.326` spreads, and at least
    the brightness below which 95% of its nuclei lie. `t` is the brightness at the top of the density (smoothed twice as wide), the
-   spread is `1.4826 × median(t − x)` over the nuclei below it, on an asinh scale that turns at `t`. When the middle of
-   nuclei that make one population lies above that end, the end is the limit; else they are the negative ones, and
-   the limit is their own upper end if that is higher (`control`). The control is no group of the comparison and is not in the figure.
+   spread is `1.4826 × median(t − x)` over the nuclei below it, on an asinh scale that turns at `t`. Nuclei
+   that make one population, or whose own limit is lower, have that end as their limit (`control`). The control is no group of the comparison and is not in the figure.
 2. Otherwise **it is not known whether all nuclei are positive or none, and no share is given** (`measured: false`, `undivided`). The live answer
    (`LiveUndivided`) holds the histogram and the reason `positive_nuclei_not_divided`, on the screen 「陽性と陰性に分かれない。スライダーで境目を決める」; a job refuses
    with the same reason. `found_from: "undivided"` marks the experiments that it is about. The brightness of the same nuclei is measured all the same. Their slider starts
@@ -2188,9 +2200,14 @@ nuclei divide in 83 to 87% (never before 2026-12-27), three dark and nine bright
 
 **What it does not do.**
 
-- **One experiment alone, or experiments that were taken differently, have nobody to be compared with.** Dark nuclei can then divide among themselves:
-  of 100 dark EdU nuclei drawn from each of the three plates, in 60, 17 and 8 of 60 draws. In simulated experiments without any positive EdU nucleus up
-  to 15% of an experiment were called positive, also with three experiments: weakly stained nuclei above a very dark majority.
+- **One experiment alone, or experiments that were taken differently, have nobody to be compared with.** Dark nuclei can then divide among
+  themselves: of 100 real dark EdU nuclei of one plate, drawn 60 times, a share was given 20, 60 and 1 times (three plates; the middle share 18, 24 and
+  11%), of those of three pRb plates never and of plate 368 twice (34%). The share stays, and a line and the legend say that no other experiment
+  confirms the limit (`limit_unconfirmed`): the histogram has to be looked at.
+- **When no experiment holds a positive nucleus** they can confirm each other in the same mistake: three EdU plates with dark nuclei alone were given
+  a share in 37 to 45 of 60 draws, the middle one 16 to 24%, at most 25%; pRb plates never.
+- **A dark experiment whose own limit is less than tenfold away** from the others is believed: the dark nuclei of pRb plate 368 beside two whole
+  plates in 5 of 60 draws (the middle share 41%), those of the other plates in 0 to 2.
 - **Tell all positive from none.** Pax6, a protein that every cell makes, a dish in which every cell is infected and a stain that did not
   work give the same picture of the values: one population. The brightness of the nucleus against a ring around it (3 to 6 px
   from the nucleus) was looked at as a sign and not taken: it says where a protein is, not whether it is there. In 17

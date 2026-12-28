@@ -186,7 +186,7 @@ def brightness_sentences(result: dict[str, Any], *, said: bool = False) -> list[
         sentences.append(f"The background was not subtracted from any image, because it is not known for {len(found['without_background'])} of the {count}.")
     if exposures := found["exposures"]:
         listed = _listed(f"{own['exposure_ms']:g} ms in {_images(len(own['field_ids']))}" for own in exposures)
-        sentences.append(f"The exposure was {listed}; " + (f"the brightness above the background was scaled to {found['exposure_ms']:g} ms." if found["exposure_ms"] is not None
+        sentences.append(f"The {'' if found['exposure_ms'] is not None else 'recorded '}exposure was {listed}; " + (f"the brightness above the background was scaled to {found['exposure_ms']:g} ms." if found["exposure_ms"] is not None
                                                            else "this was not corrected for."))
     if stacks := found["stacks"]:
         above = found["basis"] == "above_background"
@@ -223,11 +223,14 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
             sentences.append(f"The nuclei of {f'every {one}' if len(own) == len(units) > 1 else _listed(own)} do not divide into two populations; the limit {told}.")
     controlled = [name for name, unit in zip(called, units, strict=True) if unit["found_from"] == "control"]
     if controlled:
-        sentences.append(f"The limit {'' if len(controlled) == len(units) else f'of {_listed(controlled)} '}is the upper end of the control without the first antibody, or of nuclei that are no brighter.")
+        sentences.append(f"The limit {'' if len(controlled) == len(units) else f'of {_listed(controlled)} '}is the upper end of the control without the first antibody.")
     for note in result["notes"]:
         inside = f"of {_listed(note['units'])} " if note["units"] else ""
         if note["code"] == "control_without_nuclei":
-            sentences.append(f"{_listed(note['conditions'])}, named as the control without the first antibody, holds no nucleus with this stain and was not used.")
+            sentences.append(f"The group {_listed(note['conditions'])}, named as the control without the first antibody, holds no nucleus with this stain and was not used.")
+        elif note["code"] == "limit_unconfirmed":
+            sentences.append(f"No other {one} confirms {'the limit' if len(units) == 1 else 'any of the limits'}: " + (
+                "there is none." if len(units) == 1 else "they were taken with different settings, so that their brightness cannot be compared."))
         elif note["code"] == "few_positive":
             sentences.append(f"Only {note['share']:.1%} of the nuclei {inside}were positive." if note["share"] else f"No nucleus {inside}was positive.")
     if found["shift"] and any(own["found_from"] != "undivided" for own in units):

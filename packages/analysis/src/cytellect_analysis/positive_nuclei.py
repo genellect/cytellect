@@ -335,9 +335,7 @@ def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *,
             source: Source = "own" if own.limit is not None and not together else "all_units"
             found[unit] = (believed[unit], source) if believed[unit] >= end else (end, "control")
         elif beside[unit]:
-            # The control says what the only population is: positive when most of it is brighter than the control, else negative, and
-            # then its own dark side says how far it reaches.
-            found[unit] = (end if own.middle > end else max(end, min(own.end, own.brightest))), "control"
+            found[unit] = end, "control"
         else:
             # The slider starts at its own limit, though it is not believed, else at that of the others or at the upper end of the
             # only population.

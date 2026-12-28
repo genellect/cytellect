@@ -233,12 +233,13 @@ class ComparisonNote(RegionModel):
     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
     negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it).
     ``control_without_nuclei``: the group that was named as the control without the first antibody (``conditions``) holds no nucleus
-    with this stain, and says nothing. ``few_positive``: only this ``share`` of the nuclei of the ``units`` (without them: of all, which
+    with this stain, and says nothing. ``limit_unconfirmed``: the limits between positive and negative nuclei were found in one experiment alone, or in experiments
+    whose brightness cannot be compared: dark nuclei can have been divided among themselves, and the histogram shows it. ``few_positive``: only this ``share`` of the nuclei of the ``units`` (without them: of all, which
     have one limit) is positive, or none (0); they lie in these ``images``, those with the most first. ``exported_pictures``: so many ``fields`` are pictures
     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
     exposure than the others; what the brightness does about it is in ``BrightnessDecision``."""
     code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
-                  "one_population", "control_without_nuclei", "few_positive", "threshold_types_differ", "storage_differs", "nuclear_stains_differ", "settings_differ", "settings_differ_in_units", "settings_differ_in_part",
+                  "one_population", "control_without_nuclei", "limit_unconfirmed", "few_positive", "threshold_types_differ", "storage_differs", "nuclear_stains_differ", "settings_differ", "settings_differ_in_units", "settings_differ_in_part",
                   "exported_pictures", "exposure_differs", "pixel_sizes_differ", "pixel_sizes_differ_in_part", "days_differ", "not_recorded", "without_pixel_size"]
     conditions: list[str] = Field(default_factory=list)
     units: list[str] = Field(default_factory=list)
