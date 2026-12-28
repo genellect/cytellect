@@ -839,11 +839,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Edit
-         * @description `adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them
-         *     is closed by then, unless it uses other ones than those of this revision.
-         */
+        /** Edit */
         post: operations["edit_v1_revisions__rid__region_edits_post"];
         delete?: never;
         options?: never;
@@ -860,31 +856,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Reconfigure
-         * @description `adopt`: as for `region-edits`, of a revision of one field.
-         */
+        /** Reconfigure */
         post: operations["reconfigure_v1_revisions__rid__region_reconfigure_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/workspaces/{wid}/waiting-edits": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Waiting Edits
-         * @description The corrections asked for with `adopt` that are not measured yet, or were kept and can still be adopted, oldest first.
-         */
-        get: operations["waiting_edits_v1_workspaces__wid__waiting_edits_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9031,31 +9004,6 @@ export interface components {
             largest: number;
         };
         /**
-         * WaitingEdit
-         * @description A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is
-         *     not measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away
-         *     outlines that were adopted while it waited.
-         */
-        WaitingEdit: {
-            /** Job Id */
-            job_id: string;
-            /** Revision Id */
-            revision_id: string;
-            /** Corrected Revision Id */
-            corrected_revision_id: string;
-            /** Field Id */
-            field_id: string;
-            /** Target */
-            target: string | null;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "queued" | "running" | "kept";
-            /** Waiting */
-            waiting: string | null;
-        };
-        /**
          * WithoutPicture
          * @description Files that gave no picture, for one reason.
          */
@@ -11293,9 +11241,7 @@ export interface operations {
     };
     edit_v1_revisions__rid__region_edits_post: {
         parameters: {
-            query?: {
-                adopt?: boolean;
-            };
+            query?: never;
             header?: never;
             path: {
                 rid: string;
@@ -11330,9 +11276,7 @@ export interface operations {
     };
     reconfigure_v1_revisions__rid__region_reconfigure_post: {
         parameters: {
-            query?: {
-                adopt?: boolean;
-            };
+            query?: never;
             header?: never;
             path: {
                 rid: string;
@@ -11352,37 +11296,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    waiting_edits_v1_workspaces__wid__waiting_edits_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                wid: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WaitingEdit"][];
                 };
             };
             /** @description Validation Error */

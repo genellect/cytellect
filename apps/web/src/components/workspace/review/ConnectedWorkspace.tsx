@@ -51,8 +51,6 @@ import {NuclearPicker} from "./NuclearPicker";
 import {automaticSetup,placedByFolders,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
 import {Elapsed} from "./Elapsed";
-import {editsLine} from "@/lib/workspace/waiting-edits";
-import {WaitingEditLine} from "./WaitingEditLine";
 import {ADDING_NOTE,INCOMPLETE_NOTE,blockedSend,chosenNotAdded,fitComposer,heldSend,leftToAdd,opensWorkspace,sendsText} from "./composer";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/context-pick";
@@ -363,7 +361,7 @@ function Workspace({runtime:r,initialMode,first,dropProblem}:{runtime:Runtime;in
   const sources=useMemo(()=>fields.map(value=>({fieldId:value.id,label:value.label,result:value.results[sourceTarget],metadata:{...emptyMetadata,...Object.fromEntries(Object.keys(emptyMetadata).map(key=>[key,value.metadata?.[key]??null]))},excluded:!!value.exclusionReason,unread:!!value.error?.includes(RESULTS_FAILED),
     pixelSize:value.pixelSizeUm??null,acquiredOn:value.acquiredOn??null})),[fields,sourceTarget]);
   // An action chosen while the nuclei are still being detected says that it follows (#347).
-  const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation||editsLine(r.edits,id=>{const known=fields.find(value=>value.id===id);return known?shortName(known):"視野";});
+  const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation;
   const sideSwitch=<div className={styles.sideSwitch} role="group" aria-label="右の列の切替" data-side-switch>
     <button type="button" aria-pressed={!ai} onClick={()=>dispatchPanel("work")}>設定</button><button type="button" aria-pressed={ai} onClick={()=>dispatchPanel("open-ai")}>AI</button></div>;
   const canSend=!actionBusy&&aiAccess.available&&!!instruction.trim();
@@ -1025,7 +1023,6 @@ function Workspace({runtime:r,initialMode,first,dropProblem}:{runtime:Runtime;in
           </div>
           {assignments&&<AssignmentEditor key={field.id} field={field} runtime={r} onSave={saveStains} onDone={()=>setAssignments(false)} onError={setLocalError}/>}
           {picker&&<div className={styles.comparisonPicker}>{planes.map(value=><label key={value.key}><input type="checkbox" checked={picked.includes(value.key)} onChange={e=>setPicked(previous=>e.target.checked?[...previous,value.key]:previous.filter(key=>key!==value.key))}/>{value.field.label} · {value.channel.stain||value.channel.id}</label>)}<button className={styles.icon} aria-label="比較対象を閉じる" onClick={()=>setPicker(false)}><Icon name="close"/></button></div>}
-          {!pairActive&&<WaitingEditLine runtime={r} field={field.id} target={target}/>}
           {pairActive?<PairStage shortName={shortName} design={experiment!} fields={fields} runtime={r} target={target} channel={actualChannel} selectedField={field.id} region={region} historical={historical} onSelect={(id,ch,n)=>{setSelected(id);setChannel(ch);setRegion(n);}} onEditing={setEditing} runId={pairRunId} linked={pairLinked} tables={pairTables} onDisplay={setPairDisplay} composite={pairMerged} overlay={overlay} demo={demo} requested={pairRequest} onControl={demo?undefined:id=>void act(()=>r.saveExperiment({...experiment!,control_group_id:id}))} controlDisabled={actionBusy}
             colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={partitionFor}/>:<ImageStage planes={visible} target={target} fieldId={field.id} region={region} rows={rows} unread={unread} onRegion={setRegion} onSelect={(id,ch,n)=>{setSelected(id);setChannel(ch);setRegion(n);}} onOpen={openField} runtime={r} editing={editing} onEditing={setEditing} colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={colorShown==="compartments"?partitionFor(field):undefined} historical={historical} backgrounds={backgrounds} backgroundDraw={backgroundDraw?{field:backgroundDraw.field,requestId:backgroundDraw.id,onSave:saveBackground,onCancel:()=>setBackgroundDraw(null)}:undefined} viewport={viewport} onViewport={(fid,value)=>setViewport(previous=>({...previous,[fid]:value}))} composite={merged} demo={demo} rowsField={rowsField} nucleusTable={nucleusTableSource} sideTable={!table&&(!!result||!!nucleusTableSource)} onSideTable={setSideRoom}
             requested={pairRequest} first={requestFirst} overlay={overlay}/>}
@@ -1210,11 +1207,11 @@ function ImageStage({planes,target,fieldId,region,rows,unread,rowsField,onRegion
           contours={value?.masks.regions||[]} classification={old||candidate?undefined:states(plane.field.id)} colorBy={colorBy} legend={old||candidate?undefined:legend(plane.field.id)} fills={old||candidate?undefined:fills(plane.field.id)} selected={plane.field.id===fieldId?region:undefined}
           label={`${plane.field.label} ${plane.channel.stain||plane.channel.id}`}
           onSelect={n=>onSelect(plane.field.id,plane.channel.id,n)} onOpen={!single?()=>onOpen(plane.field.id,plane.channel.id):undefined}
-          editingKey={`${plane.field.id}:${target}:${value?.revision||"none"}`} editDisabled={r.busy||!editable||!!r.waitingEdit(plane.field.id,target)}
+          editingKey={`${plane.field.id}:${target}:${value?.revision||"none"}`} editDisabled={r.busy||!editable}
           onEdit={editable?(operation,polygon,n,merged)=>r.editMask(plane.field.id,target,value!.revision,operation,polygon,n,merged):undefined}
           onDelete={editable?n=>r.correct(plane.field.id,target,value!.revision,"delete",n):undefined}
           onUndo={editable?()=>r.undo(plane.field.id,target):undefined} onRedo={editable?()=>r.redo(plane.field.id,target):undefined}
-          canUndo={!r.busy&&!r.waitingEdit(plane.field.id,target)&&r.canUndo(plane.field.id,target)} canRedo={!r.busy&&!r.waitingEdit(plane.field.id,target)&&r.canRedo(plane.field.id,target)}
+          canUndo={!r.busy&&r.canUndo(plane.field.id,target)} canRedo={!r.busy&&r.canRedo(plane.field.id,target)}
           backgroundPolygon={backgrounds[plane.field.id]?.[plane.channel.id]?.polygon} backgroundEdit={single&&backgroundDraw?.field===plane.field.id?backgroundDraw:undefined} onEditingChange={onEditing} viewport={viewport[plane.field.id]} onViewportChange={value=>onViewport(plane.field.id,value)}
           style={{width:tile.width,height:tile.imageHeight,flex:"none"}}
           outlineTone={target==="nuclei"||target==="cell"?"nuclear":"marker"}

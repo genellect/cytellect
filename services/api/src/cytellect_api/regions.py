@@ -50,11 +50,11 @@ from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
-from sqlalchemy import Text, and_, cast, or_, select, update
+from sqlalchemy import select, update
 
 from .acquisition import current_report, file_calibration, read_missing_records
 from .capacity import check_room, ended_by_full_disk, require_disk
-from .db import CommitUnanswered, fields, jobs, next_position, row_order, uid, workspaces
+from .db import CommitUnanswered, fields, next_position, uid, workspaces
 from .files import STORAGE_FAULTS
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -71,7 +71,6 @@ from .region_ome import register_region_ome_routes
 from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json
-from .workspace_selection import selection_at, still_adopted
 
 
 class RegionFieldView(BaseModel):
@@ -91,19 +90,6 @@ class RegionFieldView(BaseModel):
     @property
     def axis_note(self) -> str | None:
         return None if self.image_info.reading is None else axis_note(self.image_info.reading.model_dump())
-
-
-class WaitingEdit(BaseModel):
-    """A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is
-    not measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away
-    outlines that were adopted while it waited."""
-    job_id: str
-    revision_id: str
-    corrected_revision_id: str
-    field_id: str
-    target: str | None
-    state: Literal["queued", "running", "kept"]
-    waiting: str | None
 
 
 def is_region(value):
@@ -585,9 +571,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                         "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}})
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
-    def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner, adopt: bool = False):
-        """`adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them
-        is closed by then, unless it uses other ones than those of this revision."""
+    def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner):
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
@@ -602,11 +586,10 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 raise HTTPException(409, "stale_region_mask")
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         config.update(reuse_revision=rid, region_edit=body.model_dump(mode="json"))
-        return child_revision(parent, config, body.field_id if adopt else None)
+        return child_revision(parent, config)
 
     @api.post("/v1/revisions/{rid}/region-reconfigure", status_code=202)
-    def reconfigure(rid: str, body: Checked[RegionAnalysisRequest], who: Owner, adopt: bool = False):
-        """`adopt`: as for `region-edits`, of a revision of one field."""
+    def reconfigure(rid: str, body: Checked[RegionAnalysisRequest], who: Owner):
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.recipe.model_dump(mode="json") != parent["config"]["recipe"]:
@@ -626,22 +609,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             inherit_plan_resolution(config, parent["config"])
         bind_revision_plan(config, workspace(parent["workspace_id"], who).get("analysis_plan"),
                            parent_config=parent["config"])
-        return child_revision(parent, config, parent["config"]["field_ids"][0] if adopt else None)
-
-    @api.get("/v1/workspaces/{wid}/waiting-edits", response_model=list[WaitingEdit])
-    def waiting_edits(wid: str, who: Owner):
-        """The corrections asked for with `adopt` that are not measured yet, or were kept and can still be adopted, oldest first."""
-        workspace(wid, who)
-        with store.read() as conn:
-            found = conn.execute(select(jobs.c.id, jobs.c.revision_id, jobs.c.payload, jobs.c.state, jobs.c.waiting).where(
-                jobs.c.workspace_id == wid, jobs.c.kind == "analysis",
-                or_(jobs.c.state.in_(["queued", "running"]), and_(jobs.c.state == "succeeded", cast(jobs.c.payload, Text).contains('"kept"'))),
-            ).order_by(*row_order(jobs))).all()
-            edits = [(job, job.payload["adopt"]) for job in found if job.payload.get("adopt")]
-            selection = selection_at(conn, wid) if any(edit.get("kept") for _, edit in edits) else None
-        return [{"job_id": job.id, "revision_id": job.revision_id, "corrected_revision_id": edit["corrected"], "field_id": edit["field_id"],
-                 "target": edit["target"], "state": "kept" if edit.get("kept") else job.state, "waiting": job.waiting if job.state == "queued" else None}
-                for job, edit in edits if not edit.get("kept") or still_adopted(selection, edit)]
+        return child_revision(parent, config)
 
     @api.post("/v1/revisions/{rid}/region-metadata", status_code=202)
     def metadata(rid: str, body: Checked[RegionMetadataEdit], who: Owner):

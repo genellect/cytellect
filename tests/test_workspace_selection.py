@@ -1,7 +1,6 @@
 """Cross-tab adoption, no silent omission and immutable comparison provenance."""
 import copy
 
-import pytest
 from cytellect_api.db import revisions
 from fastapi.testclient import TestClient
 from sqlalchemy import update
@@ -49,100 +48,6 @@ def test_undo_is_shared_and_stale_tab_cannot_overwrite_or_compare(tmp_path):
     foreign = TestClient(app)
     foreign.post("/v1/invitations/redeem", headers=HEADERS, json={"token": app.state.store.invite()})
     assert foreign.get(path).status_code == 404
-
-
-def ask_for_edit(client, app, wid, revision, *, adopt=True, route="region-edits"):
-    client.post(f"/v1/workspaces/{wid}/current", headers=HEADERS, json={"revision_id": revision})
-    config = app.state.store.one(revisions, id=revision)["config"]
-    body = ({"field_id": config["field_ids"][0], "region_set_id": config["recipe"]["region_set_id"], "operation": "add", "polygon": [[7, 7], [9, 7], [9, 9], [7, 9]]}
-            if route == "region-edits" else {key: config[key] for key in ("field_ids", "recipe", "measurement", "backgrounds")} | {"exclusions": []})
-    queued = client.post(f"/v1/revisions/{revision}/{route}{'?adopt=true' if adopt else ''}", headers=HEADERS, json=body)
-    assert queued.status_code == 202, queued.text
-    return queued.json()
-
-
-@pytest.mark.parametrize("route", ["region-edits", "region-reconfigure"])
-def test_a_correction_is_adopted_as_it_finishes_and_only_then(tmp_path, route):
-    """No screen has to be open: in the Web service it can wait for days."""
-    client, app, settings, wid, body, _ = setup_cohort(tmp_path)
-    path, waiting = f"/v1/workspaces/{wid}/selection", f"/v1/workspaces/{wid}/waiting-edits"
-    before = save(client, wid, client.get(path).json())
-    fid, original = body["sources"][0]["field_id"], body["sources"][0]["revision_id"]
-    queued = ask_for_edit(client, app, wid, original, route=route)
-    assert client.get(path).json() == before and client.get(waiting).json() == [{
-        **queued, "corrected_revision_id": original, "field_id": fid, "target": None, "state": "queued", "waiting": None}]
-    finish_analysis(app, settings)
-    after = client.get(path).json()
-    assert after["version"] == before["version"] + 1 and client.get(waiting).json() == []
-    assert after["entries"] == [{**before["entries"][0], "revision_id": queued["revision_id"]}, before["entries"][1]]
-    # An undo stays.
-    after["entries"][0]["revision_id"] = original
-    undone = save(client, wid, after)
-    assert client.get(path).json() == undone and client.get(waiting).json() == []
-    foreign = TestClient(app)
-    foreign.post("/v1/invitations/redeem", headers=HEADERS, json={"token": app.state.store.invite()})
-    assert foreign.get(waiting).status_code == 404
-
-
-def test_a_correction_does_not_replace_what_was_chosen_since_or_what_a_screen_adopts(tmp_path):
-    client, app, settings, wid, body, _ = setup_cohort(tmp_path)
-    path, original = f"/v1/workspaces/{wid}/selection", body["sources"][0]["revision_id"]
-    save(client, wid, client.get(path).json())
-    first = ask_for_edit(client, app, wid, original)
-    second = ask_for_edit(client, app, wid, original)  # Another screen corrects the same outlines meanwhile.
-    finish_analysis(app, settings)
-    adopted = client.get(path).json()
-    assert adopted["entries"][0]["revision_id"] == first["revision_id"]
-    finish_analysis(app, settings)
-    assert app.state.store.one(revisions, id=second["revision_id"])["state"] == "succeeded" and client.get(path).json() == adopted
-    # Asked for as a PC's screen does, which adopts it itself.
-    ask_for_edit(client, app, wid, first["revision_id"], adopt=False)
-    assert client.get(f"/v1/workspaces/{wid}/waiting-edits").json() == []
-    finish_analysis(app, settings)
-    assert client.get(path).json() == adopted
-
-
-@pytest.mark.parametrize("since", [False, True])
-def test_a_correction_of_nuclei_keeps_nucleoli_that_were_adopted_while_it_waited(tmp_path, monkeypatch, since):
-    """Those that were there when it was asked for go, as with every correction of their nuclei. Later ones stay, and it can be adopted by hand."""
-    client, app, settings, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch)
-    path, waiting, store = f"/v1/workspaces/{wid}/selection", f"/v1/workspaces/{wid}/waiting-edits", app.state.store
-    fid, nuclei = body["sources"][0]["field_id"], body["sources"][0]["revision_id"]
-    recipe = {"source": "fiji_nuclear_compartment", "compartment": "nucleoli", "nuclear_revision_id": nuclei, "nuclear_channel_id": "ch1"}
-    with store.transaction() as conn:
-        conn.execute(revisions.insert().values(id="nucleoli", workspace_id=wid, state="succeeded", reviewed=False, created=1.0,
-                                               config={"field_ids": [fid], "recipe": recipe}))
-    save(client, wid, client.get(path).json())
-
-    def adopt(rid):
-        selection = client.get(path).json()
-        selection["entries"][0]["revision_id"] = rid
-        return save(client, wid, selection)["entries"][0]["target_revisions"]
-
-    adopt(nuclei)
-    if not since:
-        assert adopt("nucleoli") == {"nuclei": nuclei, "nucleoli": "nucleoli"}
-    corrected = ask_for_edit(client, app, wid, nuclei)["revision_id"]
-    if since:
-        adopt("nucleoli")
-    finish_analysis(app, settings)
-    entry = client.get(path).json()["entries"][0]
-    if not since:
-        assert entry["target_revisions"] == {"nuclei": corrected} and client.get(waiting).json() == []
-        return
-    assert entry["target_revisions"] == {"nuclei": nuclei, "nucleoli": "nucleoli"} and entry["revision_id"] == "nucleoli"
-    [kept] = client.get(waiting).json()
-    assert (kept["revision_id"], kept["corrected_revision_id"], kept["target"], kept["state"]) == (corrected, nuclei, "nuclei", "kept")
-    assert adopt(corrected) == {"nuclei": corrected} and client.get(waiting).json() == []
-
-
-def test_a_correction_that_could_not_be_measured_is_not_adopted(tmp_path):
-    client, app, _settings, wid, body, _ = setup_cohort(tmp_path)
-    path, store, source = f"/v1/workspaces/{wid}/selection", app.state.store, body["sources"][0]
-    before = save(client, wid, client.get(path).json())
-    for ending in ({"error": "worker_interrupted"}, {"result_dir": "results/none", "outcome": {"measured": [], "masks": {}, "failures": {source["field_id"]: "no_regions"}}}):
-        ask_for_edit(client, app, wid, source["revision_id"])
-        assert store.finish(store.claim(), **ending) and client.get(path).json() == before
 
 
 def test_a_failed_upload_never_blocks_the_cohort_and_its_record_is_kept(tmp_path):

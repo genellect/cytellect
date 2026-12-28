@@ -1,6 +1,4 @@
 "use client";
-/* eslint-disable react-hooks/immutability, react-hooks/purity, react-hooks/refs -- these belong to the React compiler, which the
- * build does not use. They have never read this view: they gave up on it silently at a loop that it no longer has. */
 
 import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {shortFieldNames} from "@/lib/workspace/field-names";
@@ -13,7 +11,7 @@ import {commonWarnings} from "@/lib/common-statistics";
 import {descriptiveWarning} from "@/lib/descriptive-view";
 import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortStratum,type CompartmentLedgerEntry,type Metadata,type ComparisonSource,type GfpSelectionChoice} from "@/lib/workspace/comparison-adapter";
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
-import {comparisonPollDelay,followJob,resultPath} from "@/lib/workspace/api-adapter";
+import {comparisonPollDelay,readJob,resultPath} from "@/lib/workspace/api-adapter";
 import {isPartial,measuredChannels} from "@/lib/workspace/result-regions";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
@@ -23,7 +21,6 @@ import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKi
 import styles from "./connected-results.module.css";
 import {ContactLink} from "./ContactLink";
 import {SESSION_ENDED} from "@/lib/cloud-messages";
-import {useSteps,type Step} from "./held-steps";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AutomaticBackground} from "./AutomaticBackground";
 import {Elapsed} from "./Elapsed";
@@ -242,8 +239,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     try{saved=await onSaveDraft?.(draft);}finally{ownSpec.current={saving:false,saved};}}
   const [selectedSeries,setSelectedSeries]=useState("");
   const [pointSource,setPointSource]=useState<{job:string;source:FigureSource}|null>(null);
-  const [held,setSaved]=useState<Saved|null>(null),[said,setError]=useState("");
-  const {lock,busy,setBusy,beside,begin}=useSteps();
+  const [held,setSaved]=useState<Saved|null>(null),[busy,setBusy]=useState(""),[said,setError]=useState("");
   // What stopped a calculation speaks of the images, groups and settings it was given (`of`): with others it is over.
   const [stopped,setStopped]=useState<{of:string;text:string}|null>(null);
   // Images that never became a field, from the selection saved with this comparison (#284 W1): counted in the n
@@ -258,7 +254,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const [recordedGate,setRecordedGate]=useState<{identity:string;revision:string;filter:ChannelGateFilter;result:ChannelGateResult}|null>(null);
   const [rawExport,setRawExport]=useState<{revision:string;included:boolean}|null>(null);
   const includeRaw=!!held&&rawExport?.revision===held.revision&&rawExport.included;
-  const renderCache=useRef(new Map<string,{job:string;figure:ResultPayload["figure"]}>()),renderIds=useRef(new Map<string,string>());
+  const lock=useRef(false),renderCache=useRef(new Map<string,{job:string;figure:ResultPayload["figure"]}>()),renderIds=useRef(new Map<string,string>());
   useEffect(()=>{if(!workspace)return;let live=true;void request<Job[]>(`/v1/workspaces/${workspace}/jobs`).then(async jobs=>{
     // One entry per result: a result redrawn many times does not push the others out, and is read once.
     const completed=savedResultJobs(jobs).slice(0,200);
@@ -413,9 +409,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const inputsKey=`${identity}\n${requestIdentity}`,error=said||(stopped?.of===inputsKey?stopped.text:"");
   const stale=!!saved&&!saved.historical&&(saved.identity!==identity||saved.requestIdentity!==requestIdentity||(design.inference===false&&tested(saved))||described(saved));
   const excludedCount=items.filter(item=>item.excluded).length;
-  // What is asked for these images and choices waits for the Web service: it is not asked again, and all else is free.
-  const waitingHere=beside[inputsKey]??"",doing=busy||waitingHere;
-  const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&!waitingHere&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
+  const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
   const svgFiles=figurePages(saved?.figure.source_files||[]);
   const fieldCheck=!!saved?.figure.source_files.includes("fields.svg");
   // Publication figures list their forms; the saved presentation tells which one is drawn.
@@ -426,7 +420,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const pairedRuns=saved?.result.spec?.design?.kind==="paired";
   // The run hierarchy is drawn as a publication figure; a run-value form keeps its own drawing.
   const layered=figureKind==="superplot"||figureKind==="unit-mean-bar";
-  const canRender=!!saved&&!stale&&!disabled&&!busy&&!beside.figure;
+  const canRender=!!saved&&!stale&&!disabled&&!busy;
   const pointRows=saved&&pointSource?.job===saved.figureJob?(saved.result.plot_data||saved.result.y_source?.plot_data||[]).filter(row=>RUN_KEYS.every(key=>!(key in pointSource.source)||row[key]===pointSource.source[key])):[];
   function openPoint(source:FigureSource){if(!saved)return;if(source.field_id){if(!resultSources(saved.result).some(field=>field.field_id===source.field_id))return;onSource(source.field_id,source.region_id??source.nucleus_id,saved.revision,saved.target,savedChannel,savedStructure);}else if(source.experimental_unit){setPointSource({job:saved.figureJob,source});}}
   const series=saved?.historical?(saved.operation==="distribution"?(saved.sources||[]).map(source=>source.field):saved.result.spec?.conditions||[]):resultSeries(operation,sources.map(source=>source.field),conditions,contrasts);
@@ -453,20 +447,21 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     const shown=draft?.plot??{...plot(),kind:figureKind},presentation=(shown as {presentation?:Presentation|null}).presentation??plot().presentation;
     await saveOwn({figure:{...draft,plot:{...shown,presentation:{version:"1.0.0",...presentation,composition}},composition_by:"researcher"}});savedDraft.current="";
   }
-  async function waitJob(id:string,step:Step,text:string) {
-    const started=Date.now(),wait=(ms?:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-    const job=await followJob({request,wait},workspace,id,step.telling(text),()=>comparisonPollDelay(Date.now()-started));
-    if(!job)throw new Error("保存された処理が見つかりません。");if(job.state!=="succeeded")throw new Error(job.error||"処理が中止されました。");
-    return job;
+  async function waitJob(id:string) {
+    const started=Date.now();
+    for(;;){const job=await readJob({request},workspace,id);
+      if(!job)throw new Error("保存された処理が見つかりません。");if(job.state==="succeeded")return job;
+      if(job.state==="failed"||job.state==="cancelled")throw new Error(job.error||"処理が中止されました。");
+      await new Promise(resolve=>setTimeout(resolve,comparisonPollDelay(Date.now()-started)));}
   }
   async function classifyForResults(){
-    if(lock.current||disabled||busy||beside.gate||!channelGate||!sources.length||missing||!ledgerReady)return;
-    const step=begin("gate","分類記録を確認中…");setError("");const requested=gateIdentity;
+    if(lock.current||disabled||busy||!channelGate||!sources.length||missing||!ledgerReady)return;
+    lock.current=true;setBusy("分類記録を確認中…");setError("");const requested=gateIdentity;
     try{
       await persist();
       let adopted=beforePrepare?await beforePrepare():selection;
       if(!beforePrepare){adopted=await adapter.selectRevisions(workspace,sources);}
-      const revision=await comparison.cohort(workspace,sources,fields,adopted,compartment&&unresolved?MISSING_POLICY:null,true,stratumRequest,step.telling("分類記録を確認中…"));
+      const revision=await comparison.cohort(workspace,sources,fields,adopted,compartment&&unresolved?MISSING_POLICY:null,true,stratumRequest);
       const result=await adapter.channelGate(workspace,channelGateRequest({...channelGate,reference_sha256:null},sources.map(source=>({fieldId:source.field,label:source.label,revisionId:revision}))));
       if(gateCurrent.current!==requested)return;
       // The compared fields' decision stays with this comparison (and its saved result). The workspace keeps the decision
@@ -474,7 +469,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       const filter=recordedChannelGate(result);
       if(gateCurrent.current===requested)setRecordedGate({identity:requested,revision,filter,result});
     }catch(cause){if(gateCurrent.current===requested)setError(fail(cause));}
-    finally{step.end();}
+    finally{lock.current=false;setBusy("");}
   }
   // The image's next step asked to judge the compared fields again (MV-09); it runs once the cohort is ready.
   const pendingReclassify=useRef(0);
@@ -497,7 +492,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     runPendingReclassify();
   },[reclassifyRequest,currentGate,channelGate,busy,disabled,sources.length,missing,ledgerReady,mode,metric]);
   async function calculate(automatic=false){
-    if(lock.current||!ready)return;const step=begin(inputsKey,"解析中…");setError("");setStopped(null);setUnrecorded("");const startedFor=choiceNow.current,given=inputsKey;
+    if(lock.current||!ready)return;lock.current=true;setBusy("解析中…");setError("");setStopped(null);setUnrecorded("");const startedFor=choiceNow.current,given=inputsKey;
     try{
       // The public demo calculates with the default figure (recorded for every result); a width the
       // visitor chose beforehand is drawn right after (below).
@@ -524,17 +519,17 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       const requestedStratum=stratumRequest;
       // A measure in µm² or per mm² goes through a cohort, which reads the field's current pixel size: the measurement
       // itself may hold none, or another one.
-      const revision=currentGate?.revision??(sources.length===1&&!requestedStratum&&(demo||!physical)?sources[0].revision:await comparison.cohort(workspace,sources,fields,adopted,keepMissing?MISSING_POLICY:null,sources.length===1,requestedStratum,step.telling("解析中…")));
+      const revision=currentGate?.revision??(sources.length===1&&!requestedStratum&&(demo||!physical)?sources[0].revision:await comparison.cohort(workspace,sources,fields,adopted,keepMissing?MISSING_POLICY:null,sources.length===1,requestedStratum));
       // For inferential requests the cohort persists the entered experimental metadata.
       if(operation!=="distribution"&&sources.length<2)throw new Error("統計解析には複数視野の測定結果と実験情報が必要です。");
       await comparison.review(revision,stated.regions,keepMissing?unresolvedFields:null);
       // The job draws the SVG the screen shows; PDF and PNG are drawn when the figure is saved (#317 SP-08). The demo's
       // recorded requests keep their paths.
       const accepted=await post<{job_id:string}>(`/v1/revisions/${revision}/${operation==="distribution"?"descriptive":`common-statistics${demo?"":"?figure=screen"}`}`,spec);
-      const calculatedJob=await waitJob(accepted.job_id,step,"解析中…");
+      const calculatedJob=await waitJob(accepted.job_id);
       const result=await request<ResultPayload>(demo&&operation!=="distribution"?`/v1/jobs/${accepted.job_id}/common-statistics`:resultPath(accepted.job_id));
       if(result.revision_id!==revision)throw new Error("結果の解析版が一致しません。");
-      await step.settled();const current=choiceNow.current===startedFor;
+      const current=choiceNow.current===startedFor;
       if(current){setFigureKind(chosenKind);if(demo){restorePresentation((display as RenderPlot).presentation);}
         if(observations&&!(result.figure.forms||[]).some(form=>form.observations===observations))setObservations(null);}
       // A design, stratum or source changed while this ran: its result is not shown as current.
@@ -543,32 +538,28 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       if(current){openedLatest.current=created.job;setSaved(created);}setHistory(previous=>[created,...previous.filter(value=>value.job!==created.job)]);
     // In the demo, a choice the recording cannot answer (after an AI example changed the detection, say) is told as
     // the demo's limit on the condition's card, not as an error.
-    }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setStopped({of:given,text:fail(cause)});}finally{step.end();}
+    }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setStopped({of:given,text:fail(cause)});}finally{lock.current=false;setBusy("");}
   }
-  const shownJob=useRef<string|undefined>(undefined);
-  useLayoutEffect(()=>{shownJob.current=saved?.job;});
   /** The shown settings drawn from the saved result by a figure-render job, in every format (SVG, PDF, PNG). */
-  async function drawFigure(source:Saved,step:Step,doing="図を更新中…"){
+  async function drawFigure(source:Saved){
     if(!source.historical)await persist();else await persistComposition();const display={...plot(),kind:figureKind};const key=JSON.stringify([source.job,display]);let rendered=renderCache.current.get(key);
     if(!rendered){let requestId=renderIds.current.get(key);if(!requestId){requestId=crypto.randomUUID();renderIds.current.set(key,requestId);}
-      const accepted=await post<{job_id:string}>(`/v1/jobs/${source.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id,step,doing);
+      const accepted=await post<{job_id:string}>(`/v1/jobs/${source.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id);
       const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(demo?`/v1/jobs/${accepted.job_id}/figure-render`:resultPath(accepted.job_id));
       if(output.source_job_id!==source.job)throw new Error("図の元データが一致しません。");rendered={job:accepted.job_id,figure:output.figure};renderCache.current.set(key,rendered);}
-    await step.settled();
-    const updated={...source,plot:display,figureJob:rendered.job,figure:rendered.figure,created:Date.now()/1000};
-    // Another result may have been opened while the drawing waited: this one is then in the list.
-    if(shownJob.current===source.job){baseline.current={job:rendered.job,signature:JSON.stringify(display)};failedSignature.current="";setSaved(updated);}setHistory(previous=>[updated,...previous.filter(value=>value.figureJob!==updated.figureJob)]);
+    baseline.current={job:rendered.job,signature:JSON.stringify(display)};failedSignature.current="";
+    const updated={...source,plot:display,figureJob:rendered.job,figure:rendered.figure,created:Date.now()/1000};setSaved(updated);setHistory(previous=>[updated,...previous.filter(value=>value.figureJob!==updated.figureJob)]);
     return rendered;
   }
   async function render(downloadZip=false){
-    if(lock.current||!saved||!canRender)return;const step=begin("figure","図を更新中…");setError("");setSavedNote("");
-    try{const rendered=await drawFigure(saved,step);
-      if(downloadZip){step.next(`zip:${saved.job}`,"保存ファイルを作成中…");try{const exported=await post<{job_id:string}>(`/v1/revisions/${saved.revision}/export${includeRaw?"?include_raw=true":""}`,{});await waitJob(exported.job_id,step,"保存ファイルを作成中…");const packaged=await post<{job_id:string}>(`/v1/jobs/${rendered.job}/publication-package`,{analysis_job_id:exported.job_id,request_id:crypto.randomUUID()});await waitJob(packaged.job_id,step,"保存ファイルを作成中…");await download(`/v1/jobs/${packaged.job_id}/files/publication.zip`,"Cytellect-publication.zip");}catch(cause){
+    if(lock.current||!saved||!canRender)return;lock.current=true;setBusy("図を更新中…");setError("");setSavedNote("");
+    try{const rendered=await drawFigure(saved);
+      if(downloadZip){setBusy("保存ファイルを作成中…");try{const exported=await post<{job_id:string}>(`/v1/revisions/${saved.revision}/export${includeRaw?"?include_raw=true":""}`,{});await waitJob(exported.job_id);const packaged=await post<{job_id:string}>(`/v1/jobs/${rendered.job}/publication-package`,{analysis_job_id:exported.job_id,request_id:crypto.randomUUID()});await waitJob(packaged.job_id);await download(`/v1/jobs/${packaged.job_id}/files/publication.zip`,"Cytellect-publication.zip");}catch(cause){
         // The public demo records the publication package for the guided result only; any other
         // result saves the figure it shows, which is recorded.
         if(!demo||!(cause instanceof ApiError)||cause.code!=="showcase_action_not_recorded")throw cause;
         const file=rendered.figure.source_files.find(name=>name.endsWith(".svg"))||"figure-001.svg";await download(`/v1/jobs/${rendered.job}/files/${encodeURIComponent(file)}`,"Cytellect-figure.svg");setSavedNote("図（SVG）を保存しました。論文用パッケージ（ZIP）の作成には、Windows 版とお手元の画像が必要です。");}}
-    }catch(cause){failedSignature.current=signature;setError(fail(cause));}finally{step.end();}
+    }catch(cause){failedSignature.current=signature;setError(fail(cause));}finally{lock.current=false;setBusy("");}
   }
   /** The drawn figure as an image on the clipboard, for a slide (FU-08). A figure drawn for the screen has its SVG only
    * (SP-08): its PNG is drawn first, from the same saved result. The clipboard is given the image as it arrives, so the
@@ -576,13 +567,12 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
    * the answer stands beside that button: the pages are read by scrolling. One copy runs at a time, so the clipboard holds
    * the page pressed last. */
   async function copyPng(page?:string){if(!saved||lock.current)return;const source=saved,shown=page??svgFiles[0],drawn=pagePng(source.figure.source_files,shown);
-    if(!drawn&&beside.figure)return;
-    const step=begin("figure",drawn?"PNG をコピー中…":"PNG を作成中…");setError("");setSavedNote("");setPageNote(null);
+    lock.current=true;setBusy(drawn?"PNG をコピー中…":"PNG を作成中…");setError("");setSavedNote("");setPageNote(null);
     let job=source.figureJob;const tell=(text:string,failed:boolean)=>page?setPageNote({job,page,text,failed}):failed?setError(text):setSavedNote(text);
-    try{const png=(drawn?Promise.resolve(drawn):drawFigure(source,step,"PNG を作成中…").then(rendered=>{job=rendered.job;return pagePng(rendered.figure.source_files,shown);}))
+    try{const png=(drawn?Promise.resolve(drawn):drawFigure(source).then(rendered=>{job=rendered.job;return pagePng(rendered.figure.source_files,shown);}))
         .then(file=>{if(!file)throw new Error("この図の PNG がありません。");return fetchBlob(`/v1/jobs/${job}/files/${encodeURIComponent(file)}`);}).then(blob=>blob.type==="image/png"?blob:new Blob([blob],{type:"image/png"}));
       await navigator.clipboard.write([new ClipboardItem({"image/png":png})]);tell("PNG をコピーしました。",false);}
-    catch(cause){tell(fail(cause),true);}finally{step.end();}}
+    catch(cause){tell(fail(cause),true);}finally{lock.current=false;setBusy("");}}
   function editMetadata(id:string,key:keyof Metadata,value:string){setMetadata(previous=>({...previous,[id]:{...sources.find(source=>source.field===id)?.metadata??emptyMetadata,[key]:value||null}}));setTypedRuns(null);}
   function restoreSize(plot:{width_inches:number;height_inches:number}){const kept=demo?{width:plot.width_inches*25.4,height:plot.height_inches*25.4}:chosenSize(plot);setWidth(kept.width);setHeight(kept.height);}
   function restoreFigure(selected:Saved){
@@ -623,8 +613,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     if(baseline.current?.job!==saved.figureJob){if(!signature)return;
       const asked=compositionChanged.current&&(saved.plot.presentation?.composition??"quantification")!==composition;
       baseline.current={job:saved.figureJob,signature:asked?"":signature};if(!asked)return;}
-    if(!signature||signature===baseline.current.signature||signature===failedSignature.current||busy||beside.figure||stale||disabled)return;
-    const timer=setTimeout(()=>void render(),350);return()=>clearTimeout(timer);},[signature,saved?.figureJob,busy,beside.figure,stale,disabled]);// eslint-disable-line react-hooks/exhaustive-deps
+    if(!signature||signature===baseline.current.signature||signature===failedSignature.current||busy||stale||disabled)return;
+    const timer=setTimeout(()=>void render(),350);return()=>clearTimeout(timer);},[signature,saved?.figureJob,busy,stale,disabled]);// eslint-disable-line react-hooks/exhaustive-deps
   const openingTarget=useRef<ReviewTarget|null>(null),openingCommit=useRef(false);
   // Counts the opening steps, so that the chosen condition is looked at again once the commit of each is over.
   const [opened,setOpened]=useState(0),beginOpening=()=>{openingCommit.current=true;setOpened(value=>value+1);};
@@ -808,7 +798,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       <p className={styles.current}>{mode==="figure"&&saved?(saved.historical?resultMetricLabel(saved.result,shownMetric,stainName):measureLabel(shownMetric,shownTarget,stainOf(shownChannel))):choiceLabel}{roleMark(shownRole)}</p>
       {positivityMissing&&<p role="status">陽性核数・陽性率には核の分類が必要です。「画像」で色分けを「陽性・陰性」にし、染色を選んで分類してください。</p>}
       {channelGate&&<div><p>{currentGate?`${channelGateName(currentGate.result)}の分類記録：確認済み。` :"集計対象・実験情報の変更後は、分類記録の確認が必要です。"}</p>
-        <button type="button" disabled={disabled||!!busy||!!beside.gate||!sources.length||!!missing||!ledgerReady} onClick={()=>void classifyForResults()}>現在の実験情報で再分類</button>
+        <button type="button" disabled={disabled||!!busy||!sources.length||!!missing||!ledgerReady} onClick={()=>void classifyForResults()}>現在の実験情報で再分類</button>
         <small>計算には判定記録の確認が必要です。陽性率の分母は、選別前に判定できた核です。</small>
         {currentGate&&<><table aria-label="核の分類の内訳"><thead><tr><th>視野</th><th>陽性</th><th>陰性</th><th>未判定</th><th>除外</th><th>対照</th></tr></thead>
           <tbody>{Object.entries(currentGate.result.field_counts).map(([fid,row])=><tr key={fid}><th scope="row">{sources.find(source=>source.field===fid)?.label||fid}</th>{(["positive","negative","unclassified","excluded","control"] as const).map(key=><td key={key}>{row.nuclei===null?"—":row[key]}</td>)}</tr>)}</tbody></table>
@@ -841,7 +831,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
         {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
-        {!demo&&!pending&&!(remaining&&!busy)&&<button className={saved&&!stale&&!before?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{doing||"計算"}</button>}
+        {!demo&&!pending&&!(remaining&&!busy)&&<button className={saved&&!stale&&!before?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>}
       </>:pending?null:<>
         <nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
         {part==="figure"&&<>
@@ -863,35 +853,34 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {part==="x"&&<fieldset className={styles.plain}><label>横軸ラベル<input value={xLabel} maxLength={120} onChange={event=>setXLabel(event.target.value)}/></label><AxisControls axis="x" value={xAxis} onChange={setXAxis} numeric={(saved?.operation||operation)==="association"}/></fieldset>}
         {part==="y"&&<fieldset className={styles.plain}><label>縦軸ラベル<input value={yLabel} maxLength={120} onChange={event=>setYLabel(event.target.value)}/></label><AxisControls axis="y" value={{...yAxis,min:yMin,max:yMax}} onChange={value=>{setYAxis(value);setYMin(value.min);setYMax(value.max);}} scale={!(layered&&saved?.operation==="comparison")}/></fieldset>}
         {part==="series"&&<><fieldset className={styles.plain}><label>系列<select value={selectedSeries||series[0]||""} onChange={event=>setSelectedSeries(event.target.value)}>{(order.length?seriesOrder(order,series):series).map(key=><option key={key} value={key}>{sources.find(source=>source.field===key)?.label||key}</option>)}</select></label><label>色<input type="color" value={colors[selectedSeries||series[0]]||"#0072b2"} onChange={event=>setColors(previous=>({...previous,[selectedSeries||series[0]]:event.target.value}))}/></label><label>点の大きさ<input type="number" min={1} max={400} value={pointSize??""} placeholder="自動" onChange={event=>setPointSize(event.target.value?Number(event.target.value):null)}/></label><div className={styles.row}>{[-1,1].map(direction=><button key={direction} onClick={()=>{const current=order.length?seriesOrder(order,series):[...series];const index=current.indexOf(selectedSeries||series[0]);if(index+direction<0||index+direction>=current.length)return;[current[index],current[index+direction]]=[current[index+direction],current[index]];setOrder(current);}}>{direction<0?"前へ":"後へ"}</button>)}</div></fieldset>{operation==="distribution"&&<button onClick={()=>onSource(selectedSeries||series[0],undefined,saved?.revision,saved?.target,savedChannel,savedStructure)}>元の視野を表示</button>}</>}
-        {(busy||beside.figure)&&<p role="status" className={styles.figureHint}>{busy||beside.figure}{!demo&&<> · <Elapsed/></>}</p>}
+        {busy&&<p role="status" className={styles.figureHint}>{busy}{!demo&&<> · <Elapsed/></>}</p>}
         {!saved&&<p>図の編集には、統計での計算結果が必要です。</p>}
       </>}
       {savedNote&&<p role="status" className={styles.demoNote}>{savedNote}</p>}
-      {!!saved&&!!beside[`zip:${saved.job}`]&&<p role="status" className={styles.figureHint}>保存ファイル · {beside[`zip:${saved.job}`]}</p>}
       {!demo&&unadopted.length>0&&(remaining?.kind!=="candidates"||!!saved&&!pending)&&<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>}
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {!noticesAbove&&notices}
-      {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||!!beside.figure||!!beside[`zip:${saved.job}`]||stale||disabled} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,svgFiles[0]))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||stale||disabled} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,svgFiles[0]))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
       {/* Always there, so that what it says is read out when it appears; the clock beside it is not. */}
-      {!demo&&<div className={styles.earlier} data-shown={before||undefined}><p role="status">{before?mode==="figure"?"変更する前の図です":"変更する前の結果です":""}</p>{before&&doing&&<span>{doing} · <Elapsed/></span>}</div>}
+      {!demo&&<div className={styles.earlier} data-shown={before||undefined}><p role="status">{before?mode==="figure"?"変更する前の図です":"変更する前の結果です":""}</p>{before&&busy&&<span>{busy} · <Elapsed/></span>}</div>}
       {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
       {mode==="statistics"&&operation!=="distribution"&&(<NeededDetails className={styles.metadata} summary="実験情報" arrived={saved?.job} needed={!demo&&!experiment&&!comparable||!saved&&!experiment}>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></NeededDetails>)}
       {loading&&!demo&&saved?.historical?<p className={styles.current} role="status">読み込み中…</p>:pending?<>
         {recorded.length>0&&savedChips}
         {/* A condition without a result keeps the result's card and figure frame in place: its name and 計算 (plan 4.1). */}
-        <div className={styles.resultGrid} data-columns={doing||demo?2:1}>
-          <section className={`${styles.summary} ${styles.pendingCard}`} aria-label="選択中の条件" aria-busy={!!doing}><h3>{choiceLabel}</h3>
-            {doing?<p role="status">{doing}{!demo&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>onImages?.()}/>:mode==="statistics"||ready?
+        <div className={styles.resultGrid} data-columns={busy||demo?2:1}>
+          <section className={`${styles.summary} ${styles.pendingCard}`} aria-label="選択中の条件" aria-busy={!!busy}><h3>{choiceLabel}</h3>
+            {busy?<p role="status">{busy}{!demo&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>onImages?.()}/>:mode==="statistics"||ready?
               // 計算 saves the settings itself. Pressing it leaves the settings without the save on leaving them, which
               // would hold the workspace busy (and the button disabled) while the click lands.
               <button className={styles.primary} data-calculate="" disabled={!ready} onMouseDown={event=>event.preventDefault()} onClick={()=>void calculate()}>計算</button>:onStatistics&&<button type="button" onClick={onStatistics}>統計で計算</button>}</section>
-          {(doing||demo)&&<div className={styles.pendingFrame} aria-hidden="true">{busy?<span>図を描いています…</span>:null}</div>}
+          {(busy||demo)&&<div className={styles.pendingFrame} aria-hidden="true">{busy?<span>図を描いています…</span>:null}</div>}
         </div>
       </>:saved?<>
         {saved.result.stratum&&<p className={styles.current}>層：{saved.result.stratum.label}（{saved.result.stratum.levels.map(value=>`${value.factor}：${value.level}`).join("、")}）· 割り当て {saved.result.stratum.field_ids.length} 視野のうち解析 {saved.result.stratum.analysed_field_ids.length}{saved.result.stratum.excluded_fields.length?`、除外 ${saved.result.stratum.excluded_fields.length}`:""}。ほかの層は含みません。{saved.result.stratum.declared_stratum_count&&saved.result.stratum.declared_stratum_count>1?`宣言した層：${saved.result.stratum.declared_stratum_count}。層ごとに検定し、層の数に対する多重性の補正はしていません。`:""}</p>}

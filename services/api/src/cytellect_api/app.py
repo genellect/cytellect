@@ -94,7 +94,7 @@ from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
 from .views import FieldView, FileLink, JobView, MasksView, RevisionView, SessionView, WorkspaceView
 from .workspace_runs import register_workspace_run_routes
-from .workspace_selection import edit_to_adopt, register_workspace_selection_routes
+from .workspace_selection import register_workspace_selection_routes
 
 
 class InviteInput(BaseModel):
@@ -850,8 +850,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             jid = queue(c, rev["workspace_id"], rid, "export", export_payload(c, rid, include_raw))
         return {"job_id": jid}
 
-    def child_revision(parent, config, adopt=None):
-        """`adopt`: the field that uses the new revision once it is there."""
+    def child_revision(parent, config):
         rid = uid()
         with store.transaction() as conn:
             w = (
@@ -873,8 +872,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            payload = {"adopt": edit_to_adopt(conn, parent, adopt)} if adopt else {}
-            jid = queue(conn, w["id"], rid, "analysis", payload, config)
+            jid = queue(conn, w["id"], rid, "analysis", {}, config)
             conn.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 

@@ -548,9 +548,6 @@ or the installation: `apps/web/src/lib/cloud-messages.ts`, read before the table
 the Web service has gets its text there, one that the PC edition has too in `api.ts`. The screens say that the AI is
 usable, stopped or cannot be read, and offer no set-up and no check of its service. A run's step that the service
 holds back (`waiting`) says why for its field, and in the header unless a chosen action waits behind the detection.
-A correction says so in the header and at its field, where it can be withdrawn; a result says so in place of 「解析中…」.
-Both are followed until they are done, for days if need be, and the rest of the workspace stays usable. A correction is
-shown again when the analysis is opened.
 `cloud-messages.test.ts` reads every code of both tables and of the
 [contract](drafts/cloud-migration/contracts.md#83-失敗のコード); it fails on a word of the PC edition, and on a
 sentence that differs from the contract's.
