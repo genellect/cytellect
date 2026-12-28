@@ -7,15 +7,40 @@ import hashlib
 import json
 import shutil
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
 from cytellect_api.cloud.bundle import job_bundle
 from cytellect_api.cloud.outputs import kept_files
+from cytellect_api.db import attempts, jobs
 from cytellect_worker import supervision
 from cytellect_worker.cloud.run import run_bundle
+from sqlalchemy import update
 
 DONE: list[str] = []  # The kind of each job that was done so.
+# The tests that CI runs so (.github/workflows/ci.yml, job `bundle`): those that let the worker do jobs to their end.
+FILES = (
+    "test_api_worker", "test_automatic_background_statistics", "test_capacity", "test_channel_gate_api", "test_common_statistics_api",
+    "test_compartment_missing_api", "test_descriptive_pages_api", "test_descriptive_summary_seed", "test_experiment_layout",
+    "test_experiment_strata", "test_field_display_names", "test_figure_render", "test_gfp_gated_statistics_api",
+    "test_installed_region_acceptance", "test_lifecycle", "test_live_comparison", "test_mask_corrections", "test_numeric_export",
+    "test_outcomes", "test_planning_api", "test_preview_display", "test_primary_outcome", "test_region_api", "test_region_area_api",
+    "test_region_comparison_api", "test_region_metadata", "test_region_raw_measurement", "test_region_rgb_input",
+    "test_region_sensitivity", "test_resegment_consistency", "test_trial_batch")
+# These change or look at files that only a PC keeps, or at the process of a job.
+LEFT_OUT = {
+    "test_the_statistics_job_draws_the_representative_images_it_was_asked_for": "deletes an array, which a container makes again",
+    "test_images_of_any_type_have_the_same_answer_at_once_and_saved": "writes arrays that are not those of the image's file",
+    "test_workspace_expiry_stops_active_tree_fences_result_and_then_cleans": "starts the process of the job itself",
+}
+
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        if reason := LEFT_OUT.get(item.originalname):
+            item.add_marker(pytest.mark.skip(reason=f"with bundles: {reason}"))
 
 
 def sources(store, bundle):
@@ -42,10 +67,24 @@ def work_of(store, job, seconds=600):
 
 
 def execute(store, settings, job, session=None, extra=None):
-    """In place of supervision.execute."""
-    root = Path(tempfile.mkdtemp(prefix="bundle-"))
+    """In place of supervision.execute. Meanwhile the store of the test is told that the job goes on, and stops it when it does not."""
+    root, ended_here, cancel = Path(tempfile.mkdtemp(prefix="bundle-")), threading.Event(), threading.Event()
+
+    def heartbeat():
+        while not ended_here.wait(1):
+            if not store.heartbeat(job):
+                cancel.set()
+                return
+
+    with store.transaction() as conn:  # As supervision.execute does before and after.
+        conn.execute(attempts.insert().values(id=job["lease"], workspace_id=job["workspace_id"], job_id=job["id"], created=time.time()))
+    beating = threading.Thread(target=heartbeat, daemon=True)
+    beating.start()
     try:
-        ended = run_bundle(root, work_of(store, job, settings.job_timeout_seconds), memory_mb=settings.worker_memory_mb)
+        # A container finds its engine where its image says; this one has that of the test, or none.
+        with pytest.MonkeyPatch.context() as place:
+            place.setenv("CYTELLECT_FIJI_EXECUTABLE", settings.fiji_executable)
+            ended = run_bundle(root, work_of(store, job, settings.job_timeout_seconds), cancel=cancel, memory_mb=settings.worker_memory_mb)
         DONE.append(job["kind"])
         place = None
         if ended.error is None:
@@ -57,6 +96,10 @@ def execute(store, settings, job, session=None, extra=None):
             place = store.files.publish_run(job, attempt / "output")
         return store.finish(job, place, ended.error, ended.outcome)
     finally:
+        ended_here.set()
+        beating.join()
+        with store.transaction() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == job["id"], jobs.c.lease == job["lease"]).values(lease_until=0))
         shutil.rmtree(root, ignore_errors=True)
 
 
