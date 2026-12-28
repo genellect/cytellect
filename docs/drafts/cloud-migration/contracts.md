@@ -479,7 +479,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 
 ## 9. 記録（W22）
 
-- 1 行に 1 つの JSON。残してよい項目は次だけ：`time`、`severity`、`event`、`route`（番号を入れる前の型）、`method`、`status`、`ms`、`request_id`、`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`version`、`instance`、`count`、`bytes`、`seconds`、`error`（例外の型の名前）、`where`（自分たちのコードのファイルと行）、`tick` の数（`returned`、`handed`、`running`、`waiting`、`originals`、`uploads_expired`）。
+- 1 行に 1 つの JSON。残してよい項目は次だけ：`time`、`severity`、`event`、`route`（番号を入れる前の型）、`method`、`status`、`ms`、`request_id`、`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`version`、`instance`、`count`、`bytes`、`seconds`、`error`（例外の型の名前）、`where`（自分たちのコードのファイルと行）、`tick` の数（`returned`、`handed`、`expired`、`running`、`waiting`、`originals`、`uploads_expired`）。
 - `job_id`、`workspace_id`、`lab_id`、`request_id` は、UUID の形だけを通す。ほかの文字は、英数字と `-_.:/{}` だけで 200 文字まで。外れた値は `"invalid"` にする。URL の番号の所に書かれた文字が、そのまま残るのを防ぐ。
 - 残さない：ファイル名、フォルダー名、目的、条件、群の名前、測定値、画像、メールアドレス、利用者の IP アドレス、依頼の本文と問い合わせ文字列、例外の文と変数の中身。
 - 一覧にない項目を渡すと、`local` の試験では例外、`cloud` では項目を捨てて `event = "log_field_dropped"` を残す。
@@ -495,7 +495,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `db_lock_wait`（100 ミリ秒以上待った時。`ms`） | K2-2（`Store.on_lock_wait`）が渡し、W22 が記録する | 待ち（5 秒以上の時だけ） |
 | `cross_lab_refused` | W06-1 が呼び、W22 が記録する | 研究室 |
 | `lab_mismatch` | K5、K12 | 研究室 |
-| `dispatch_failed`（202 の前に、2 回とも渡せなかった時。`error`）、`spawn_failed`（台を頼めなかった時。1 回ごと。`error`） | K6-1 が、例外の型の名前だけを標準の `logging` で出し、W22 がこの形に替える | — |
+| `dispatch_failed`（202 の前に、2 回とも渡せなかった時。`error`）、`spawn_failed`（台を頼めなかった時。1 回ごと。`error`） | K6-1（例外の型と場所だけ） | — |
 | `cost_over_plan` | K20-2 | 費用 |
 | `nightly_step`（段ごと。`code` に `purge`、`sweep`、`database_dump`、`backup`、`stored_bytes` など） | K16-2、K19 | — |
 | `nightly_done`（書き出しとバックアップが成功した時）、`nightly_failed`（どれかの段が失敗した時） | K19-1 | バックアップ（`nightly_failed` だけ） |

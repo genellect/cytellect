@@ -271,6 +271,7 @@ READS_THE_ENVIRONMENT = {
     "services/api/src/cytellect_api/config.py": "checks the settings that the service needs",
     "services/api/src/cytellect_api/cloud/dispatch.py": "a ticket of one environment opens nothing in the other",
     "services/api/src/cytellect_api/cloud/app.py": "tells the layer that reads the statements",
+    "services/api/src/cytellect_api/cloud/logs.py": "names it to the service for errors",
     "services/api/src/cytellect_api/cloud/identity.py": "a statement for one environment opens nothing in the other",
 }
 

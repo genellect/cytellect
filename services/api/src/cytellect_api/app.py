@@ -145,9 +145,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         expose_headers=[PREVIEW_DISPLAY_HEADER],
     )
     principal = make_principal(store, settings)
-    # Called with a workspace that someone asks for who is not its owner; the answer is as if there were none. The Web service will
-    # log it (W22 of the cloud migration plan).
+    # Called with a workspace that someone asks for who is not its owner; the answer is as if there were none. The second with an error
+    # that the answer does not name. The Web service logs both (cloud/logs.py); here nobody does.
     api.state.refused = lambda wid: None
+    api.state.failed = lambda request, error: None
     api.add_middleware(UploadGuardMiddleware, store=store, settings=settings, principal=principal,
                        refused=lambda wid: api.state.refused(wid))
     attempts: dict[str, list[float]] = {}
@@ -178,6 +179,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             response = JSONResponse({"detail": "busy_try_again"}, status_code=503)
         except Exception as error:
             # Never send exception details or request payloads to public logs.
+            api.state.failed(request, error)
             full = ended_by_full_disk(store, error)
             response = JSONResponse({"detail": "disk_full" if full else "internal_error"}, status_code=413 if full else 500)
         response.headers["Cache-Control"] = "no-store"
@@ -195,6 +197,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         read."""
         if error.__cause__ is not None and ended_by_full_disk(store, error.__cause__):
             error = HTTPException(413, "disk_full")
+        if error.status_code >= 500:
+            api.state.failed(request, error.__cause__ or error)
         return await http_exception_handler(request, error)
 
     @api.exception_handler(RequestValidationError)
@@ -207,12 +211,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
 
     @api.exception_handler(CommitUnanswered)
-    async def unanswered(_request, _error):
+    async def unanswered(request, error):
         """Sent again, a request with a key of its own finds what the first one saved."""
+        api.state.failed(request, error)
         return JSONResponse({"detail": "busy_try_again"}, status_code=503)
 
     @api.exception_handler(ValueError)
-    async def invalid_input(_request, _error):
+    async def invalid_input(request, error):
+        api.state.failed(request, error)
         return JSONResponse({"detail": "invalid_analysis_input"}, status_code=422)
 
     def owner(request: Request):

@@ -10,7 +10,6 @@ dispatch() is called before an answer that says that a job was queued (cloud/app
 its place to the next job, and by the maintenance.
 """
 
-import logging
 import threading
 import time
 from collections.abc import Callable, Collection
@@ -24,11 +23,11 @@ from ..config import Settings
 from ..db import Store, jobs
 from ..workspace_runs import advance_workspace_runs
 from . import job_queue, tickets
+from .logs import described, log
 
 AT_ONCE = 8
 SPAWN_SECONDS = 10.0  # for the provider to answer
 AGAIN_SECONDS = 1.0  # until it is asked for the second and last time
-log = logging.getLogger(__name__)
 
 
 class Spawner(Protocol):
@@ -57,7 +56,7 @@ def asked[T](call: Callable[[], T]) -> T | None:
         try:
             return answer.result(SPAWN_SECONDS)
         except Exception as error:
-            log.warning("spawn_failed %s", type(error).__name__)  # Its text could hold the ticket.
+            log("spawn_failed", "WARNING", **described(error))
             if wait is not None:
                 time.sleep(wait)
     return None

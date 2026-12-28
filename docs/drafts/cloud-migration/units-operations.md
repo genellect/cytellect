@@ -363,7 +363,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 
 **変えるもの**
 - `api/cloud/logs.py`（新規）：下の 4 つの関数。`worker/cloud/` も、これを使う。
-- `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ。`attach` は、W06-1 が用意した `api.state.refused` を、`cross_lab_refused` を記録する関数に、K2-2 が用意した `api.state.store.on_lock_wait` を、100 ミリ秒以上の時だけ `db_lock_wait` を記録する関数に替える。
+- `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ（呼ぶのは `cloud/app.py` の `install`。依頼の番号を付ける層より内側に入れる）。`attach` は、W06-1 が用意した `api.state.refused` を、`cross_lab_refused` を記録する関数に、K2-2 が用意した `api.state.store.on_lock_wait` を、100 ミリ秒以上の時だけ `db_lock_wait` を記録する関数に替える。
 - `services/app-worker/src/log.ts`（新規）と `wrangler.toml` の `[observability]`。
 - `pyproject.toml` の任意の依存 `cloud` に `sentry-sdk>=3.1,<4`。
 - `tests/test_cloud_logs.py`、`services/app-worker/src/log.test.ts`（新規）。
@@ -378,6 +378,8 @@ def attach(api: FastAPI) -> None: ...                                 # 依頼 1
 ```
 
 - 残してよい項目、値の形、一覧にない項目の扱いは、[契約 §9](contracts.md#9-記録w22)のとおり。値も確かめるのは、名前が正しくても、中身が研究データのことがあるため（試作では、存在しない解析の番号として URL に書いた目印が、そのまま記録に出た）。
+- `described` が受け取る例外は、`app.py` と `cloud/app.py` の、例外を答えに変える所が `api.state.failed` に渡す。422 に変わる `ValueError` も渡す（自分たちのコードの誤りも、この答えになるため）。`request` の行に、型と場所が付く。
+- 番号（`request_id`、`job_id`、`attempt`、`workspace_id`、`lab_id`）のほかの、文字の項目には、自分たちのコードの決まった語だけを渡す。値の形だけでは、ファイル名と区別できない。
 - `route` は、番号を入れる前の型（`/v1/workspaces/{wid}/fields`）。`scope["route"].path` から取る。合う道がなければ `unmatched`。問い合わせ文字列は読まない。
 - `where` は、通った行のうち、`services/` か `packages/` の中の最後の 1 行（例：`cytellect_api/regions.py:212`）。例外の文は、どこにも書かない。
 - `install()` は、すべてのライブラリの記録を `event="library"`、`code=<記録した部品の名前>` に替え、文を捨てる。`warnings`、`sys.excepthook`、`threading.excepthook` も同じ。

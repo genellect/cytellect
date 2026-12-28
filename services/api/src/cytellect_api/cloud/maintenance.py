@@ -3,7 +3,6 @@ call: jobs whose containers have gone wait again, and those that wait are handed
 
 import base64
 import json
-import logging
 import time
 from collections.abc import Sequence
 
@@ -16,10 +15,10 @@ from ..db import Store, jobs, workspaces
 from ..purge import purge_workspace
 from . import job_queue
 from .dispatch import dispatch
+from .logs import log
 
 AT_ONCE = 5  # Workspaces that one call removes.
 REMOVING_SECONDS = 60.0  # after which it begins no further one: the clock waits for 120 seconds.
-log = logging.getLogger(__name__)
 
 
 def caller(headers: Headers) -> str | None:
@@ -74,5 +73,5 @@ def connect_maintenance(api: FastAPI, settings: Settings, store: Store) -> None:
             running, waiting = (conn.execute(select(func.count()).select_from(jobs).where(jobs.c.state == state)).scalar_one()
                                 for state in ("running", "queued"))
         done = {"returned": returned, "handed": handed, "expired": expired, "running": running, "waiting": waiting}
-        log.info("tick %s", json.dumps(done))
+        log("tick", "INFO", **done)
         return done
