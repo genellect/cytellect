@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, fieldsIn} from "./experiment-design";
-import {applySuggestions, mergeSuggestions, planSuggestions, runChanges, suggestAssignments, suggestedGroups} from "./assignment-suggestions";
+import {applySuggestions, mergeSuggestions, planSuggestions, runChanges, suggestAssignments, suggestedGroups, unusedMarks} from "./assignment-suggestions";
 
 /** DS6a's layout (Issue input 4): one run folder, two group folders, one field each (names only; no pixels). */
 const ds6a = [
@@ -48,6 +48,8 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     expect(of(null, ...["WT", "KO"].flatMap(group => [1, 2].map(at => `${group}/mouse${at}/1.tif`)))).toEqual(["mouse1 WT: WT", "mouse2 WT: WT", "mouse1 KO: KO", "mouse2 KO: KO"]);
     // What can mean several things is left to the researcher.
     expect(of(pair, "P1/1.tif", "P2/1.tif")).toEqual([]);
+    const named = (...paths: string[]) => unusedMarks(paths.map(path => ({id: path, paths: [path]})));
+    expect(named("WT_P7_1.tif", "WT_P14_1.tif", "KO_P7_1.tif", "KO_P14_1.tif")).toEqual(["P7", "P14"]);expect(named("WT_1.tif", "WT_2.tif", "KO_1.tif")).toEqual([]);expect(named("P1/1.tif", "P2/1.tif")).toEqual([]);
     // Images added later are read beside those that are there.
     const names = ["WT_1.tif", "KO_1.tif", "WT_2.tif"].map(path => ({id: path, label: path, paths: [path]}));
     expect(suggestAssignments(pair, names.slice(2), names)).toEqual([{fieldId: "WT_2.tif", runLabel: "R", groupLabel: "WT"}]);

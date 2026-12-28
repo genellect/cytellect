@@ -146,7 +146,7 @@ stand beside it (above 1050 px). The public demo shows none of these. The input 
 Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
 known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups that the names tell (「群と実験回：フォルダー名 変える」, or ファイル名, opens
-実験) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
+実験; marks that can mean several things and tell images of one group apart are named there: 「使わなかった印：P7、P14」) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
 one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
 it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
 `対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in

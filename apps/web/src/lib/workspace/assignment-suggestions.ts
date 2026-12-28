@@ -19,6 +19,12 @@ function readingOf(fields: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>) {
   if (last?.key !== key) last = {key, reading: readExperiment(named), shared: sharedPlace(named)};
   return last;
 }
+/** What differs in the names of images that are put together, and was not used because it can mean several things (P7, P14, P28; #1, #2), as it
+ * is written: the screen names it beside the groups, so that no difference that the names tell is hidden in a mean. */
+export function unusedMarks(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>): string[] {
+  const {reading} = readingOf(among);
+  return reading.groups.length ? [...new Set(reading.unread.filter(({why}) => why !== "order").flatMap(({marks}) => marks))] : [];
+}
 /** `among`: all images of the workspace, whose names are read together. */
 export function suggestAssignments(design: ExperimentDesign | null, fields: readonly FieldPaths[], among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">> = fields): Suggestion[] {
   if (!fields.length) return [];

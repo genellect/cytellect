@@ -25,7 +25,7 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "ff7b8e5734c4717a78872a89d70797e68cdae8186b87f2693ad6ed542689c806",
+    "sha256": "4c8a3b0313c6636b9738b55af4d64b22c2511b219166ba875505b13dfc126e0c",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
