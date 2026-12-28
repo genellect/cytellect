@@ -140,8 +140,9 @@ export function wildOf(labels: readonly string[], at: number): boolean {
   const most = (has: (other: string) => boolean) => others.filter(has).length * 2 >= others.length;
   // Written on to a name, it is of this one alone: Stat2 is not Stat1.
   if (onto) return most(other => new RegExp(`(?<![\\p{L}\\d])${onto.toLowerCase()}(?!\\d)`, "u").test(other));
-  const shared = others.filter(other => rest.some(word => other.split(/[^\p{L}\p{N}]+/u).includes(word))).length;
-  return !shared || others.length < 2 || shared * 2 > others.length;
+  // How a picture was made (raw) is no name of a protein or a line: half of the others are not enough then.
+  const sharing = (words: readonly string[]) => others.filter(other => words.some(word => other.split(/[^\p{L}\p{N}]+/u).includes(word))).length, shared = sharing(rest);
+  return !shared || shared * 2 > others.length || sharing(rest.filter(word => !isProcessing(word))) * 2 >= others.length;
 }
 /** The one group whose name means a control, or null when none or several do: then nothing is guessed. */
 export function controlGroup(labels: readonly string[]): string | null {

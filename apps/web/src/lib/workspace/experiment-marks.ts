@@ -6,7 +6,7 @@
  *
  * Some characters are written as escapes: the bundled font covers the words of the screen, and these are only compared.
  */
-import {ACQUISITION, CHANNEL_MARKER, OTHER_MARKER, controlGroup, isAntibody, isNuclei, isProcessing} from "./channel-words";
+import {ACQUISITION, CHANNEL_MARKER, OTHER_MARKER, controlGroup, isAntibody, isNuclei, isProcessing, wordKind} from "./channel-words";
 import {tokens, type Token} from "./name-parts";
 
 /** `image` counts what lies below a run or an animal (a field, a section, a well); `mark` is a letter with a number, or a
@@ -92,14 +92,17 @@ interface Unit {kind: string; size: number; length: number}
 /** The kind and size of a unit. A single letter is one only where it is commonly used so (24h, 20x, 37C, 1M). `sure`: behind a number with a point. */
 function unitOf(word: string, sure = false): Unit | null {
   const text = fold(word), {length} = word;
-  if (initial(word) && !(sure ? /^[hdswxXMCHDWVJgTml]$/ : /^[hdswxXMCHDW]$/).test(word)) return null;
+  if (initial(word) && !(sure ? /^[hdswxXMCHDWVJgTmlU]$/ : /^[hdswxXMCHDW]$/).test(word)) return null;
+  const spelled = /^(femto|pico|nano|micro|milli)(m|molar|mol|g|grams?|l|lit(?:er|re)s?)$/.exec(text);
+  if (spelled) return {kind: spelled[2] === "molar" ? "m" : spelled[2].replace(/^(g|l).*/, "$1"), size: PREFIX[spelled[1] === "micro" ? "u" : spelled[1][0]], length};
+  if (word === "U") return {kind: "unit", size: 1, length};
   if (Object.hasOwn(TIMES, text)) return {kind: "time", size: TIMES[text], length};
   if (/^[m\u00b5\u03bc]T$/.test(word) || sure && word === "T") return {kind: "t", size: word === "T" ? 1 : word[0] === "m" ? 1e-3 : 1e-6, length};
   if (text === "x" || text === "\u500d") return {kind: "x", size: 1, length};
   if (/^(?:o?c|deg(?:rees?)?c?|\u5ea6)$/.test(text)) return {kind: "\u00b0c", size: 1, length};
   const [, prefix, base, per = ""] = UNIT.exec(text) ?? [];
   if (base) return {kind: base + per.replace(/^(?:per|[-_ ])/, ""), size: PREFIX[prefix], length};
-  return /^(?:mmhg|moi|rpm|px|bp|kb|kda|nt|fps|units?|\u679a)$/.test(text) ? {kind: text, size: 1, length} : null;
+  return /^(?:mmhg|moi|rpm|rcf|px|bp|kb|kda|nt|fps|pp[mb]|[cp]fu|dyne?|units?|\u679a)$/.test(text) ? {kind: text.replace(/^units$/, "unit"), size: 1, length} : null;
 }
 /** The unit that a word begins with, also where the next word is written on to it (15minAL140, 0mMIPTG, 20xWater). */
 function unitIn(word: string, sure = false): Unit | null {
@@ -188,6 +191,16 @@ export function isColour(text: string): boolean {
 const initial = (text: string) => /^[\p{Lu}\p{Ll}]$/u.test(text);
 /** The pieces of a name as the plan cuts them, with the minus signs as they are typed: which of them says something is decided here. */
 const cutOf = (name: string): Token[] => tokens(name).map(token => token.text.includes("\u2212") ? {...token, text: token.text.replaceAll("\u2212", "-")} : token);
+/** Digits, a point and digits are one number, whatever stands behind them (1.5, 1\u00b75). Three of them are a day or the number of a version. */
+const POINT = /^[.\u00b7\u2219\u30fb\uff65]$/;
+const pointed = (cut: readonly Token[]): Token[] => {
+  const point = (at: number) => cut[at]?.kind === "between" && POINT.test(cut[at].text) && digits(cut[at - 1]) && digits(cut[at + 1]), whole: Token[] = [];
+  for (let at = 0; at < cut.length; at++) {
+    if (!digits(cut[at]) || !point(at + 1) || point(at - 1) || point(at + 3) || /\D/.test(cut[at].text + cut[at + 2].text)) {whole.push(cut[at]);continue;}
+    whole.push({...cut[at], text: `${cut[at].text}.${cut[at + 2].text}`, end: cut[at + 2].end});at += 2;
+  }
+  return whole;
+};
 const digits = (token: Token | undefined) => token?.kind === "number", wordy = (token: Token | undefined) => token?.kind === "word" || token?.kind === "known";
 /** A plus sign says something (WT+dox, +/-, Dox+). So may a minus sign that stands on one side of a word (-Dox, Dox-_1,
  * -/-), beside names that have a plus there; between two words it is a hyphen. */
@@ -205,6 +218,45 @@ function signOf(text: string, at: number, cut: readonly Token[]): {key: string; 
 
 /** Words that say something else than what they count: they take the place of no group. */
 const COUNTING = [SEVERAL, GROUP, NUMBER, FIGURE, TIME_BEFORE, LEVEL, SIDE];
+/** Words that say what they are: a number in front of one is no amount of it. */
+const said = (word: string) => initial(word) || !!wordKind(word) || counts(word) !== null || isControl(word) || isProcessing(word) || isColour(word) || OTHER_MARKER.test(word) || CHANNEL_MARKER.test(word) || unitIn(word) !== null || [...COUNTING, MADE, CHOSEN, ENLARGED, HELD].some(pattern => pattern.test(fold(word)));
+const HELD = /^(?:ko|kd|oe|het|hets|hom|homo|mut|mutant|tg|null|of|and|the|in|on|at|for|from|by|to|with|or)$/;
+/** The numbers that are amounts of something unknown, as far as the names of a selection show it. Two different numbers beside one word that nobody
+ * knows (5 foo, 10 foo) are two amounts of it, and so are those at one place of which some have a point (WT_0.5, WT_5). Numbers that count
+ * (1, 2, 3; 1.1, 1.2, 2.1) are none, nor those that only the images of a name have, one each (WT_3_x, WT_7_x), nor those that take turns with
+ * the word (5 of WT, 5 of KO). */
+function amountsOf(levels: ReadonlyArray<readonly string[]>, found: Set<string>): void {
+  const words = new Map<string, {numbers: Map<string, number>; spaced: boolean}>(), places = new Map<string, Set<string>>(), after = new Map<string, Set<string>>(), parts = new Set<number>(), broken = (number: string) => number.includes(".");
+  levels.forEach((names, level) => {
+    const times = new Map<string, number>();
+    for (const name of names) times.set(name, (times.get(name) ?? 0) + 1);
+    for (const [name, count] of times) {
+      const cut = pointed(cutOf(name));
+      cut.forEach((token, at) => {
+        if (!digits(token) || /^0\d/.test(token.text) || /\.\D|[^\d.]/.test(token.text)) return;
+        const next = cut[at + 1]?.kind === "between" ? at + 2 : at + 1, sign = next === at + 2 ? cut[at + 1].text : "", word = wordy(cut[next]) && /^[ _-]?$/.test(sign) ? fold(cut[next].text) : "";
+        const before = cut[at - 1]?.kind === "between" ? at - 2 : at - 1, place = before < 0 ? cut.length > 1 ? "^" : "^$" : digits(cut[before]) ? "#" : wordy(cut[before]) ? fold(cut[before].text) : "";
+        const part = /^[1-9]\d*\.([1-9]\d*)$/.exec(token.text);
+        if (word && !said(cut[next].text) && !(at > 0 && (cut[at - 1].kind !== "between" || cut[at - 1].text.endsWith("#")))) {
+          const own = words.get(word) ?? {numbers: new Map<string, number>(), spaced: false}, rest = `${level} ${fold(name.slice(0, token.start))}\u0000${fold(name.slice(cut[next].end)).replace(/\d+/g, "0")}`;
+          own.numbers.set(token.text, (own.numbers.get(token.text) ?? 0) + (level < levels.length - 1 ? count : 1));own.spaced ||= sign !== "_";words.set(word, own);
+          for (const turn of [`${rest}\u0000${token.text}`, ...broken(token.text) ? [] : [rest]]) places.set(turn, (places.get(turn) ?? new Set()).add(word));
+        } else if (!word || !unitIn(cut[next].text, true) || digits(cut[next + 1])) {
+          if (part) parts.add(Number(part[1]));
+          if (/^[#^]/.test(place) || place && !said(cut[before].text) || place && isControl(cut[before].text) || HELD.test(place)) after.set(place, (after.get(place) ?? new Set()).add(token.text));
+        }
+      });
+    }
+  });
+  const nested = parts.size > 1 && counting([...parts]), turning = new Set([...places.values()].flatMap(own => own.size > 1 ? [...own] : []));
+  if (nested) found.add("nested");
+  for (const [word, {numbers, spaced}] of words) {
+    const own = [...numbers.keys()], often = [...numbers.values()].filter(count => count > 1).length * 2 >= own.length;
+    if (own.length < 2 || turning.has(word) || !own.every(number => broken(number) || Number(number) < 100 || Number(number) % 25 === 0)) continue;
+    if (own.some(broken) || !counting(own.map(Number)) && (spaced || often)) found.add(`amount ${word}`);
+  }
+  for (const [place, numbers] of after) if (numbers.size > 1 && [...numbers].some(number => broken(number) && (!nested || number.startsWith("0"))) && [...numbers].every(number => Number(number) < 1900)) found.add(`after ${place}`);
+}
 /** What the names of a selection show about each other, for `marksOf`. `levels`: the names of the folders and of the files, level
  * by level. */
 export function shownBy(levels: ReadonlyArray<readonly string[]>): ReadonlySet<string> {
@@ -215,7 +267,8 @@ export function shownBy(levels: ReadonlyArray<readonly string[]>): ReadonlySet<s
   // One capital alone behind different numbers is their unit (0.1 M, 1 M; 1 J, 5 J), and not males and females (1M, 2M, 3F).
   const units = new Map<string, Set<string>>();
   for (const name of all.flat()) for (const [, number, letter] of name.matchAll(/(\d+(?:[.,]\d+)?)[ _-]?(\p{Lu})(?![\p{L}\d])/gu)) units.set(letter, (units.get(letter) ?? new Set()).add(number));
-  for (const [letter, numbers] of units) if (units.size === 1 && /^[MJVT]$/.test(letter) && numbers.size > 1 && ([...numbers].some(number => /\D/.test(number)) || !counting([...numbers].map(Number)))) found.add(`unit ${letter}`);
+  for (const [letter, numbers] of units) if (units.size === 1 && /^[MJVTU]$/.test(letter) && numbers.size > 1 && ([...numbers].some(number => /\D/.test(number)) || !counting([...numbers].map(Number)))) found.add(`unit ${letter}`);
+  amountsOf(levels.map(own => own.map(plain)), found);
   // The letters of the panels of a figure (Figure3C, Figure3H) say nothing about the letters behind other numbers.
   const behind = new Map<string, Set<string>>();
   for (const name of names) for (const [, number, letter] of name.replace(/(?<![a-z])(?:fig(?:ure)?s?|panels?|tables?)[ _.-]*(?:s|ev|ed)?\d+[ _.-]?[a-z]?(?![a-z])/g, " ").matchAll(/(\d+) ?([a-z])(?![a-z0-9])/g)) behind.set(number, (behind.get(number) ?? new Set()).add(letter));
@@ -259,8 +312,8 @@ export function shownBy(levels: ReadonlyArray<readonly string[]>): ReadonlySet<s
 
 /** The pieces of a name. The type of a file that is written on to a number is left out (photo2tif), and a Roman numeral
  * behind a counting word is a number (Dataset II, DishIV). */
-function piecesOf(text: string): Token[] {
-  const all = cutOf(text).filter(({text, start}, at, all) => !(/^(?:tiff?|jpe?g|png|czi|lif)$/i.test(text) && digits(all[at - 1]) && all[at - 1].end === start));
+function piecesOf(text: string, nested: boolean): Token[] {
+  const all = (nested ? cutOf(text) : pointed(cutOf(text))).filter(({text, start}, at, all) => !(/^(?:tiff?|jpe?g|png|czi|lif)$/i.test(text) && digits(all[at - 1]) && all[at - 1].end === start));
   const counting = (word: string) => {const own = fold(word);return counts(own) !== null || SEVERAL.test(own) || GROUP.test(own);};
   return all.flatMap((token, at): Token[] => {
     if (token.kind !== "word") return [token];
@@ -281,7 +334,7 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     const own = text.slice(start, end);
     found.push({says, text: own, start, end, key: spelt(own), name: "", value: NaN, glued: found.at(-1)?.end === start, ...more});
   };
-  const cut = piecesOf(even).filter(token => !dates.some(({start, end}) => token.start < end && token.end > start));
+  const cut = piecesOf(even, named.has("nested")).filter(token => !dates.some(({start, end}) => token.start < end && token.end > start));
   const start = (index: number) => cut[index].start, end = (index: number) => cut[index].end, word = (index: number) => wordy(cut[index]) ? cut[index].text : "";
   const number = (index: number) => ROMAN.test(cut[index].text) ? roman(cut[index].text) : Number(cut[index].text.normalize("NFKC").replace(/[^\d.]/g, "") || NaN);
   /** The next piece that is no separator. */
@@ -324,12 +377,11 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
   const decimal = (index: number): {last: number; value: number; sure?: boolean} => {
     const sign = cut[index + 3]?.kind === "between" ? cut[index + 3].text : "", behind = /^[ _-]$/.test(sign) ? index + 4 : index + 3;
     // 1e-5 M and 10^-6 M.
-    const power = /^(\d+(?:e-?\d+|\^-?\d+))[ _-]?(?=\p{L}+(?![\p{L}\d]))/iu.exec(even.slice(start(index)));
+    const power = /^(?:(\d+(?:[.,\u00b7]\d+)?) ?(?:e|[x\u00d7*] ?10 ?(?:\^|e)?(?=-|\d))|(10)\^)(-?\d+)[ _-]?(?=\p{L}+(?![\p{L}\d]))/iu.exec(even.slice(start(index)));
     if (power) {
-      const last = cut.findIndex(token => token.end === start(index) + power[1].length), [a, b] = power[1].split(/[e^]/i).map(Number);
-      if (last > index && digits(cut[last]) && word(cut[last + 1]?.kind === "between" ? last + 2 : last + 1)) return {last, value: /e/i.test(power[1]) ? a * 10 ** b : a ** b, sure: true};
+      const last = cut.findIndex(token => token.end === start(index) + power[0].replace(/[ _-]$/, "").length), factor = Number((power[1] ?? "1").replace(/[,\u00b7]/, "."));
+      if (last > index && digits(cut[last]) && word(cut[last + 1]?.kind === "between" ? last + 2 : last + 1)) return {last, value: factor * 10 ** Number(power[3]), sure: true};
     }
-    // The plan has some of them in one piece already.
     const whole = /^\d+\.\d+$/.test(cut[index].text), beside = cut[index + 1]?.kind === "between" && /^[ _-]$/.test(cut[index + 1].text) ? index + 2 : index + 1;
     if (whole && word(beside) && !channel(beside) && (beside === index + 1 || open(beside)) && unitIn(word(beside), true)) return {last: index, value: number(index), sure: true};
     if (/^[.,]$/.test(cut[index + 1]?.kind === "between" ? cut[index + 1].text : "") && digits(cut[index + 2]) && (/^[ _-]?[%\u00b0]/.test(sign) || !!word(behind) && !channel(behind) && (behind === index + 3 || open(behind)) && !!unitIn(word(behind), true))) {
@@ -351,6 +403,13 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     // A stage with a Roman numeral behind its number (2-III).
     if (space === "-" && ROMAN.test(behind) && open(after)) {add("word", start(index), end(after));return after + 1;}
     const sign = cut[last + 1]?.kind === "between" ? cut[last + 1].text : "";
+    // An area behind the unit (6 J/cm2, 0.6 jcm2).
+    if (space === "" || space === " ") {
+      const area = /cm$/i.test(behind) ? after : word(after + 2) === "cm" && cut[after + 1].kind === "between" && /^[/_ -]$/.test(cut[after + 1].text) ? after + 2 : 0, own = area > after ? `${behind} cm2` : `${behind}2`, unit = area && cut[area + 1]?.text === "2" && onto(area + 1) && open(area + 1) ? unitOf(own) : null;
+      if (unit) {add("amount", start(index), end(area + 1), {name: unit.kind, value: value * unit.size, key: `${Number((value * unit.size).toPrecision(12))}${unit.kind}`});return area + 2;}
+    }
+    // Per cent of the weight or the volume (5 wt%).
+    if (/^[ _-]?$/.test(space ?? "x") && /^(?:wt|vol|mol|[vw])$/i.test(behind) && cut[after + 1]?.kind === "between" && cut[after + 1].text.startsWith("%")) {add("amount", start(index), end(after) + 1, {name: `${fold(behind)}%`, value, key: `${value}${fold(behind)}%`});return after + 1;}
     if (/^[ _-]?%/.test(sign)) {add("amount", start(index), end(last) + sign.indexOf("%") + 1, {name: "%", value, key: `${value}%`});return last + 1;}
     if (/^[ _-]?\u00b0/.test(sign) && behind.toLowerCase() === "c") {add("amount", start(index), end(after), {name: "\u00b0c", value, key: `${value}\u00b0c`});return after + 1;}
     /** What is written on to a unit or a counting word begins a stretch of its own. */
@@ -389,6 +448,10 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
       if (behind.length > 1 && behind === behind.toLowerCase() && open(after) && !cut[after].says) {add("amount", start(index), end(after), {name: fold(behind), value, key: `${value}${fold(behind)}`});return after + 1;}
       return name(index);
     }
+    // An amount of something that nobody knows (amountsOf).
+    if (behind && /^[ _-]?$/.test(space ?? "x") && named.has(`amount ${fold(behind)}`)) {add("amount", start(index), end(after), {name: fold(behind), value, key: `${value}${fold(behind)}`});return after + 1;}
+    const ahead = index === 0 ? -1 : cut[index - 1].kind === "between" ? index - 2 : index - 1, place = ahead < 0 ? cut.length > 1 ? "^" : "^$" : digits(cut[ahead]) ? "#" : fold(word(ahead));
+    if (/^\d+\.\d+$/.test(cut[index].text) && last === index || place && named.has(`after ${place}`)) {add("amount", start(index), end(last), {name: "", value, key: `${value}`});return last + 1;}
     const hash = index > 0 && cut[index - 1].kind === "between" && /#$/.test(cut[index - 1].text), one = hash || /^#/.test(sign) || named.has(`#${fold(word(onto(index) ? index - 1 : index - 2))}`);
     add(one ? "mark" : "number", start(index) - (hash ? 1 : 0), end(last), {name: one ? "#" : "", value, key: `${value}`});return last + 1;
   };
@@ -438,6 +501,8 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     if (says === "run" && /^(?:19[89]|20[0-3])\d$/.test(cut[at].text) && open(at) && digits(cut[next(at)]) && open(next(at)) && /^[_-]$/.test(gap(at, next(at)) ?? "")) {add("run", split, end(next(at)), {name: family(own), value: number(next(at)), key: `${number(at)}-${number(next(at))}`});return next(at) + 1;}
     const unit = digits(cut[at]) && onto(at + 1) && !apart(at + 1) ? word(at + 1) : "";
     // F1 and F2 may be generations as well; f01 is a field.
+    // An amino acid that was changed (T199A, F508L), not the part of a time or a field.
+    if (/^[TF]$/.test(own) && space === "" && number(at) > 9 && /^[ACDEFGHIKLMNPQRSTVWY]$/.test(unit) && open(at + 1)) return null;
     if (own === "F" && /^[1-9]$/.test(cut[at]?.text ?? "")) return null;
     // The number of `mouse 12w` and `exp 200ms` belongs to its unit, and `T_1` is the first of the treated: a single letter
     // counts only what is written on to it (z3, t=5). Times are read as such (t0, T24).
@@ -480,6 +545,7 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     // A letter alone counts like a number (A, B, C), until the others show that it does not.
     if (!count && (!onto(index) || person(index)) && open(index) && /^[a-z]$/.test(text)) {add("number", start(index), end(index), {name: "letter", value: text.charCodeAt(0) - 96, key: text});return index + 1;}
     // Embryonic days with their half; a whole number may count other things (E14).
+    if (word(index) === "E" && count && /^\d+[.\u00b7]5$/.test(cut[at].text)) {add("amount", start(index), end(at), {name: "e", value: number(at), key: `e${number(at)}`});return at + 1;}
     if (word(index) === "E" && count && cut[at + 1]?.text === "." && cut[at + 2]?.text === "5") {const value = Number(`${number(at)}.5`);add("amount", start(index), end(at + 2), {name: "e", value, key: `e${value}`});return at + 3;}
     if (count && open(at)) {add("mark", start(index), end(at), {name: text, value: number(at), key: `${text}${number(at)}`});return at + 1;}
     return null;

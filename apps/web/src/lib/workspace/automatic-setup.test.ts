@@ -306,6 +306,47 @@ describe("images that come after the workspace was opened again", () => {
   });
 });
 
+describe("images that are added in steps", () => {
+  const field = (path: string, added: boolean): SetupField => ({id: path, label: path, paths: [path], channels: channels("nuclear"), added});
+  /** `open`: the images that wait stay new until they have a place, as on the screen; else only the last ones are new. */
+  const steps = (parts: ReadonlyArray<readonly string[]>, open: boolean, change = (design: ExperimentDesign) => design) => {
+    let design: ExperimentDesign | null = null, all: string[] = [];
+    parts.forEach((part, at) => {all = [...all, ...part];const made: ExperimentDesign | null = automaticSetup(all.map(path => field(path, part.includes(path) || open && !design?.fields?.[path])), design)?.design ?? design;design = made && at === 0 ? change(made) : made;});
+    return design as ExperimentDesign | null;
+  };
+  const RUNS = [["Rep1", "Rep2"], ["Exp1", "Exp2"], ["exp 1", "exp 2"], ["20240512", "20240519"], ["240512", "240519"], ["2024-05-12", "2024-05-19"], ["2024年5月12日", "2024年5月19日"], ["N=1", "N=2"], ["n=1", "n=2"], ["n1", "n2"], ["N1", "N2"], ["N 1", "N 2"], ["1回目", "2回目"], ["第1回", "第2回"],
+    ["実験1", "実験2"], ["\u4e00回目", "\u4e8c回目"], ["#1", "#2"], ["0512", "0519"], ["R1", "R2"], ["batch1", "batch2"], ["Trial1", "Trial2"], ["1", "2"], ["Set1", "Set2"], ["mouse1", "mouse2"], ["1st", "2nd"], ["Replicate 1", "Replicate 2"], ["biorep1", "biorep2"], ["Plate1", "Plate2"], ["May12", "May19"]];
+  const NAMES: Array<(run: string, group: string, image: number) => string> = [(r, g, i) => `${r}/${g}/${i}.tif`, (r, g, i) => `${r}_${g}_${i}.tif`, (r, g, i) => `${g}/${r}_${i}.tif`, (r, g, i) => `data/${g}_${r}_${i}.tif`];
+  // The runs, the groups, every folder or every image as one step, forwards and backwards, for all ways to write a run.
+  it.each(RUNS)("two runs (%s, %s) are never one, and no group holds another one", (first, second) => {
+    for (const name of NAMES) for (const groups of [["WT", "KO"], ["WT"]]) {
+      const all = [first, second].flatMap(run => groups.flatMap(group => [1, 2].map(image => ({run, group, path: name(run, group, image)})))), by = (key: (own: (typeof all)[number]) => string) => [...new Set(all.map(key))].map(own => all.filter(one => key(one) === own).map(({path}) => path));
+      for (const parts of [by(({run}) => run), by(({run, group}) => `${run} ${group}`), [...by(({run, group}) => run === first ? run : `${run} ${group}`)], by(({path}) => path)]) for (const order of [parts, [...parts].reverse()]) for (const [open, change] of [[true, undefined], [false, (design: ExperimentDesign) => ({...design, groups: design.groups.map((group, at) => at ? group : {...group, label: "by hand"})})]] as const) {
+        const design = steps(order, open, change), said = `${order.map(part => part.join(" ")).join(" >> ")}`;
+        for (const [key, of] of [["run_id", "run"], ["group_id", "group"]] as const) {
+          const held = new Map<string, Set<string>>();
+          for (const own of all) {const at = design?.fields?.[own.path]?.[key];if (at) held.set(at, (held.get(at) ?? new Set()).add(own[of]));}
+          for (const own of held.values()) expect([...own], said).toHaveLength(1);
+        }
+      }
+    }
+  });
+  it("come where all of them come at once, also those that had to wait, and the control is found", () => {
+    const labels = (design: ExperimentDesign | null) => design && Object.fromEntries(Object.entries(design.fields ?? {}).sort(([a], [b]) => a < b ? -1 : 1).map(([id, place]) => [id, `${design.runs!.find(run => run.id === place.run_id)!.label} ${design.groups.find(group => group.id === place.group_id)!.label}`]));
+    for (const [run1, run2] of [["N=1", "N=2"], ["batch1", "batch2"], ["1", "2"], ["Rep1", "Rep2"]]) {
+      const cell = (run: string, group: string) => [1, 2].map(image => `${run}/${group}/${image}.tif`), all = [[...cell(run1, "WT"), ...cell(run1, "KO")], cell(run2, "WT"), cell(run2, "KO")], own = steps(all, true);
+      expect(labels(own)).toEqual(labels(steps([all.flat()], true)));expect(own!.runs!.map(({label}) => label)).toEqual([run1, run2]);
+    }
+    // The wild type first, then the knockout: the one group becomes two, and keeps its id.
+    const one = steps([["Rep1/WT/1.tif", "Rep1/WT/2.tif"]], true)!, two = steps([["Rep1/WT/1.tif", "Rep1/WT/2.tif"], ["Rep1/KO/1.tif", "Rep1/KO/2.tif"]], true)!;
+    expect(two.layout).toBe("pair");expect(two.groups.map(({label}) => label).sort()).toEqual(["KO", "WT"]);expect(two.groups.find(({label}) => label === "WT")!.id).toBe(one.groups[0].id);expect(two.control_group_id).toBe(one.groups[0].id);
+  });
+  it("leave a design alone that the researcher changed, and wait where their names say something that is not there", () => {
+    const first = ["N=1/WT/1.tif", "N=1/WT/2.tif", "N=1/KO/1.tif", "N=1/KO/2.tif"], own = steps([first, ["N=2/WT/1.tif"]], true, design => ({...design, runs: design.runs!.map(run => ({...run, label: "1 回目"}))}))!;
+    expect(own.runs!.map(({label}) => label)).toEqual(["1 回目"]);expect(Object.keys(own.fields!)).toEqual(first);
+  });
+});
+
 describe("images that come to a design of the version before, which took the folder above a file for its group", () => {
   const X = (text: string): string[] => {const found = /\{([^{}]*)\}/.exec(text);return found ? found[1].split("|").flatMap(own => X(text.slice(0, found.index) + own + text.slice(found.index + found[0].length))) : [text];};
   const field = (path: string, added: boolean): SetupField => ({id: path, label: path, paths: [path], channels: channels("nuclear"), added}), placed = (design: ExperimentDesign) => Object.fromEntries(Object.entries(design.fields ?? {}).map(([id, place]) => [id, `${design.groups.find(group => group.id === place.group_id)!.label} @ ${design.runs!.find(run => run.id === place.run_id)!.label}`]));

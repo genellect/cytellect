@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {isControl, marksOf} from "./experiment-marks";
+import {isControl, marksOf, shownBy} from "./experiment-marks";
 
 /** What a name says alone: each stretch with its kind. The other names of the same choice decide the rest. */
 const said = (name: string) => marksOf(name).map(({says, text}) => `${says} ${text}`).join(" · ");
@@ -50,6 +50,18 @@ describe("what one name says about the experiment", () => {
   it("letters and numbers in one piece that no software writes are the name of cells or marks", () => all([
     ["C2C12_3", "word C2C12 · number 3"], ["H9c2_1", "word H9c2 · number 1"], ["m21_R1p5", "mark m21 · mark R1 · mark p5"], ["D2M1", "mark D2 · mark M1"], ["F2_1", "mark F2 · number 1"],
   ]));
+  it("a number is never cut: digits, a point and digits are one, whatever stands behind them", () => {
+    all([["1.5E-6M", "amount 1.5E-6M"], ["1.5E-6 M", "amount 1.5E-6 M"], ["1.5x10-6 M", "amount 1.5x10-6 M"], ["1\u00b75 uM", "amount 1\u00b75 uM"], ["1.5 wt%", "amount 1.5 wt%"], ["5vol%", "amount 5vol%"], ["10 ppm", "amount 10 ppm"], ["10 microM", "amount 10 microM"], ["5 dyn", "amount 5 dyn"], ["0.6 jcm2", "amount 0.6 jcm2"], ["E13.5", "amount E13.5"]]);
+    expect(marksOf("1.5E-6M")[0].value).toBeCloseTo(1.5e-6, 12);expect(marksOf("10 microM")[0].value).toBeCloseTo(marksOf("10 uM")[0].value, 12);expect(marksOf("Drug 1.5").map(({text}) => text)).toEqual(["Drug", "1.5"]);
+  });
+  it("different numbers beside a word that nobody knows are amounts of it, unless they count or are the numbers of the samples", () => {
+    const amounts = (...names: string[]) => {const shown = shownBy([names, names.map((_, at) => `${at}`)]);return names.map(name => marksOf(name, shown).filter(({says}) => says === "amount").map(({text}) => text).join("|"));};
+    expect(amounts("Drug 5 foo", "Drug 10 foo")).toEqual(["5 foo", "10 foo"]);expect(amounts("Drug 0.5_foo", "Drug 5_foo")).toEqual(["0.5_foo", "5_foo"]);
+    expect(amounts("IL2 0.5 U", "IL2 5 U")).toEqual(["0.5 U", "5 U"]);expect(amounts("Drug 0.5", "Drug 5")).toEqual(["0.5", "5"]);
+    expect(amounts("1 foo", "2 foo", "3 foo")).toEqual(["", "", ""]);expect(amounts("13512_liver", "13514_liver")).toEqual(["", ""]);expect(amounts("5 WT", "10 WT")).toEqual(["", ""]);
+    expect(amounts("5 sham", "8 MCAO")).toEqual(["", ""]);expect(amounts("slice 1.1", "slice 1.2", "slice 2.1")).toEqual(["", "", ""]);
+  });
+  it("an amino acid that was changed is a word", () => all([["T199A", "word T199A"], ["S125A", "word S125A"], ["F508L", "word F508L"]]));
   it("the stage of an embryo is an amount, the number of a cell is none", () => all([["2-cell_WT", "amount 2-cell · word WT"], ["cell 2", "image cell 2"], ["WT_3_cell5", "word WT · number 3 · image cell5"]]));
   it("a mark that can mean several things stays what it is; numbers that belong to a name are part of it", () => all([
     ["P3", "mark P3"], ["#1", "mark #1"], ["C1", "mark C1"], ["n=2", "mark n=2"], ["No. 3", "mark No. 3"], ["con1c2", "word con · number 1 · image c2"],

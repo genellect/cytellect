@@ -882,7 +882,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
-      {unused&&<p className={styles.acquisitionNote}>{unused}{onEditExperiment&&<> <button type="button" className={styles.unusedChange} aria-label="群と実験回を変える" onClick={onEditExperiment}>変える</button></>}</p>}
+      {unused&&<p className={styles.acquisitionNote}>{unused}{onEditExperiment&&<> <button type="button" className={styles.unusedChange} onClick={onEditExperiment}>群と実験回を変える</button></>}</p>}
       {/* Always there, so that what it says is read out when it appears; the clock beside it is not. */}
       {!demo&&<div className={styles.earlier} data-shown={before||undefined}><p role="status">{before?mode==="figure"?"変更する前の図です":"変更する前の結果です":""}</p>{before&&busy&&<span>{busy} · <Elapsed/></span>}</div>}
       {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}

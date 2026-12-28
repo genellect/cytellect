@@ -1,6 +1,6 @@
 "use client";
 import {useMemo, useState} from "react";
-import type {UnusedMarks} from "@/lib/workspace/assignment-suggestions";
+import {UNUSED, type UnusedMarks} from "@/lib/workspace/assignment-suggestions";
 import {placesFor, type MoveTarget} from "@/lib/workspace/move-targets";
 import type {ExperimentDesign} from "@/lib/workspace/experiment-design";
 import {FieldImage} from "./FieldImage";
@@ -39,7 +39,7 @@ export function MoveFields({design, fields, unused, locked, onSave}: Props) {
   const group = (kind: MoveTarget["kind"], label: string) => {const own = targets.filter(value => value.kind === kind);return own.length > 0 && <optgroup label={label}>{own.map(({key, label: name}) => <option key={key} value={key}>{name}</option>)}</optgroup>;};
   return <section className={styles.move} aria-label="画像の移動">
     <p className={styles.recorded}>
-      {total > 0 && <>使わなかった印：{listed.map(({where, marks}, index) => <span key={index} className={styles.unusedPlace} role="group" aria-label={where || undefined}>
+      {total > 0 && <>{UNUSED}：{listed.map(({where, marks}, index) => <span key={index} className={styles.unusedPlace} role="group" aria-label={where || undefined}>
         {twice && where && <span className={styles.where}>{where}</span>}
         {marks.map(({mark, ids}) => <button key={mark} type="button" className={styles.unused} disabled={locked} aria-pressed={open && ids.every(id => chosen.has(id))} onClick={() => {setOpen(true);pick(ids);}}>{mark}</button>)}
       </span>)}{total > MARKS && "など "}</>}

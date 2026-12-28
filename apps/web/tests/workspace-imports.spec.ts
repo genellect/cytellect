@@ -257,7 +257,7 @@ test("the groups and runs come from the meaning of the names: a stain or a place
   await open(page,"/workspace?id=w");
   await page.getByTestId("file-input").setInputFiles(["N=1","N=2"].flatMap(run=>["対照","NCL"].flatMap(group=>["P1","P2"].map(mark=>chosenFile(`${run}_${group}_${mark}_XY01.tif`)))));
   await expect(cards(page)).toHaveCount(8);
-  await expect(page.getByText("群と実験回：ファイル名（使わなかった印：P1、P2）")).toBeVisible();
+  await expect(page.getByText("群と実験回：ファイル名（名前にあり、群に使っていない印：P1、P2）")).toBeVisible();
   await page.getByRole("button",{name:"群と実験回を変える",exact:true}).click();
   for(const name of ["対照","NCL","N=1","N=2"])await expect(page.locator(`input[value="${name}"]`).first()).toBeVisible();
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
@@ -273,7 +273,7 @@ test("the groups and runs come from the meaning of the names: a stain or a place
   await expect.poll(()=>design().runs!.map(({label})=>label)).toEqual(["N=1","N=2","P2"]);
   expect(Object.values(design().fields!).filter(({run_id})=>run_id===design().runs!.at(-1)!.id).map(({group_id})=>design().groups.find(({id})=>id===group_id)!.label).sort()).toEqual(["NCL","NCL","対照","対照"]);
   // The mark has a run now, so nothing is left to name; other images are found by a part of their names.
-  await expect(move.getByText("使わなかった印")).toHaveCount(0);
+  await expect(move.getByText("名前にあり、群に使っていない印")).toHaveCount(0);
   await move.getByRole("searchbox").fill("P2");await move.getByRole("button",{name:"すべて選択"}).click();await where.selectOption({label:"N=2 · NCL"});await go.click();
   const target=()=>`${design().runs!.find(({label})=>label==="N=2")!.id} ${design().groups.find(({label})=>label==="NCL")!.id}`;
   await expect.poll(()=>Object.values(design().fields!).filter(({run_id,group_id})=>`${run_id} ${group_id}`===target()).length).toBe(5);
@@ -285,7 +285,7 @@ test("the groups and runs come from the meaning of the names: a stain or a place
   // A figure of images that may be two conditions says so as well, and leads to where they are moved.
   for(const view of ["統計","グラフ"]){
     await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:view,exact:true}).click();
-    await expect(page.getByRole("paragraph").filter({hasText:"使わなかった印：P1、P2"})).toBeVisible();
+    await expect(page.getByRole("paragraph").filter({hasText:"名前にあり、群に使っていない印：P1、P2"})).toBeVisible();
   }
   await page.getByRole("button",{name:"群と実験回を変える",exact:true}).click();await expect(move).toBeVisible();
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);

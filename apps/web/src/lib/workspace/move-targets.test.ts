@@ -24,6 +24,17 @@ describe("where picked images can be moved in one step", () => {
     // All images of a group that move leave it empty: it takes the new name.
     expect(target(design, ["0522/KO_1.tif", "0523/KO_1.tif"], "新しい群：群 3").apply().groups.map(({label}) => label)).toEqual(["対照", "群 3"]);
   });
+  it("images of several runs make a run for each of them first, then one together", () => {
+    const names = ["N=1", "N=2"].flatMap(run => ["P1", "P2"].map(mouse => `${run}/WT_${mouse}.tif`)), two = addRun(addRun(emptyDesign("pair"), {label: "N=1"}), {label: "N=2"}), marks = [{where: "WT_□", marks: ["P1", "P2"].map(mark => ({mark, ids: names.filter(id => id.includes(mark))}))}];
+    const own = assignEach(two, names.map(id => [id, {run_id: two.runs![id.startsWith("N=1") ? 0 : 1].id, group_id: "group-1"}])), offered = placesFor(own, marks[0].marks[1].ids, marks);
+    expect(offered.slice(0, 2).map(({label}) => label)).toEqual(["新しい実験回：N=1 P2、N=2 P2", "新しい実験回：P2"]);
+    expect(placed(offered[0].apply())).toEqual({"N=1/WT_P1.tif": "N=1 対照", "N=1/WT_P2.tif": "N=1 P2 対照", "N=2/WT_P1.tif": "N=2 対照", "N=2/WT_P2.tif": "N=2 P2 対照"});
+    expect(placesFor(own, [names[0], names[2]], [])[0].label).toBe("新しい実験回：N=1 2、N=2 2");
+  });
+  it("an empty group that the researcher named keeps its name", () => {
+    const named = {...design, groups: [design.groups[0], {...design.groups[1], label: "KO (later)"}], fields: Object.fromEntries(Object.entries(design.fields!).filter(([, {group_id}]) => group_id === "group-1"))};
+    expect(placesFor(named, ["0522/WT_1.tif"], unused).filter(({kind}) => kind === "group").map(({label}) => label)).toEqual(["KO (later)"]);
+  });
   it("without a mark the run has the next number, and thousands are taken out at once", () => {
     expect(placesFor(design, [paths[0], paths[3]], unused)[0].label).toBe("新しい実験回：実験回 2");
     const ids = Array.from({length: 5000}, (_, at) => `i${at}`), large = assignEach(base, ids.map(id => [id, {run_id: run, group_id: "group-1"}])), started = process.cpuUsage();

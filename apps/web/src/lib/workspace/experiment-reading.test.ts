@@ -102,7 +102,12 @@ describe("the studies evaluated first, on which the rules were corrected since",
   it("what is left unread there", () => check([
     ["zenodo.7005090: C is the control, P the compression", "{24hr|48hr}_{C1|C2|P1|P2}_{72|73|74}_MIP_ACB.tif", "no groups; one run; unread mark: C1 C2 P1 P2; unread word: 24hr 48hr; offered as 2 groups: C P"],
     ["S-BIAD1824: M is the mutant, W the wild type", "{104dpf/B6_104|211dpf/B8_211}_{M2|M4|W2|W4}_lb.tif", "no groups; one run; unread mark: M2 M4 W2 W4; unread word: 104dpf 211dpf; offered as 2 groups: M W"],
-    ["zenodo.15795268: concentrations without a unit are the groups, the days a further difference", "{day1|day4|day7}-{1.95|3.91|62.5|control}.tif", "day1 | day1-control | day4 | day4-control | day7 | day7-control; one run; unread mark: 1 3 62"],
+    ["zenodo.15795268: concentrations without a unit are the groups, the days a further difference", "{day1|day4|day7}-{1.95|3.91|62.5|control}.tif", "control* | 1.95 | 3.91 | 62.5 × day1 | day4 | day7; one run"],
+  ]));
+  it("what was read wrongly there, and is right since a number is never cut and one beside an unknown word is an amount", () => check([
+    ["S-BIAD1666: per cent in a word, with a point and without", "{0.5percent/0.5percent|1.0percent/1percent|2.0percent/2percent|2.5percent/2.5percent|5percent/5percent|NoDiol/NoDiol}_image{1|2|3}_mask.png", "0.5percent | 1.0percent | 2.0percent | 2.5percent | 5percent | NoDiol; one run"],
+    ["S-BIAD1269: doses with a unit that is not known", ["20230524_UV_unsync/WL UV - high density/{0 jcm2/CHO_unsync_UV-live-01-Scene-01-P10-A01|6 jcm2/CHO_unsync_UV-live-01-Scene-11-P1-A02|60 jcm2/CHO_unsync_UV-live-01-Scene-31-P10-A04}.czi",
+      "20230620_unsync_UV_night/WL UV - high density/{0 jcm2/CHO_UV_live-01-Scene-01-P6-A01|6 jcm2/CHO_UV_live-01-Scene-11-P6-A02}.czi"], "0 jcm2 | 6 jcm2 | 60 jcm2 × UV_unsync | unsync_UV_night; 2 runs across groups: 20230524, 20230620; unread order: unsync_UV"],
   ]));
   it("what is read wrongly there, but not without a word", () => {
     const wrong: Row[] = [
@@ -145,10 +150,7 @@ describe("the studies of the second evaluation, read once after the rules were f
       ["S-BIAD2807: a word that only one of the experiments has is no further difference", ["Exp1-20241015/Supp-Fig5_Exp1-20241015_{wa|wb|xb}-A1-{02|03}.tif", "Exp2-20251009/Supp-Fig5_Exp2-20251009_Dox1-{wa|wb|xb}-A{01|02}.tif", "Exp3-20251013/Supp-Fig5_Exp3-20251013_{wa|wb|xb}-{02|03}.tif"],
         "wa | wb | xb × Supp-Fig5 | Supp Fig5 Dox1; 3 runs across groups: Exp1, Exp2, Exp3; unread mark: 02 03 A1; unread place: A01 A02"],
       ["zenodo.5059552: two coverslips with a Roman numeral", ["20160725", "20160731"].flatMap(day => ["Control", "shTRF1"].map(line => `Samples ${day}/HeLaS_${line}/20160804_${line}_53BP1_IF_FISH_${day}_{I_1|I_2|II_20|II_21}.lsm`)), "Control* | shTRF1 × 53BP1 IF FISH I | 53BP1 IF FISH II; 2 runs across groups: 20160725, 20160731"],
-      ["S-BIAD1666: 2.5percent stands among 5percent, with a 2 that is told", "{0.5percent/0.5percent|1.0percent/1percent|2.0percent/2percent|2.5percent/2.5percent|5percent/5percent|NoDiol/NoDiol}_image{1|2|3}_mask.png", "1percent | 2percent | 0.5percent | 5percent | NoDiol; one run; unread mark: 1 2"],
       ["S-BIAD3059: twelve patients of two cohorts", ["EXT-{F|G|H|L}_{1|2|3}.tif", "PAT-{1|2|3|4|5}_{1|2|3}.tif"], "EXT-F | EXT-G | EXT-H | EXT-L | PAT-1 | PAT-2 | PAT-3 | PAT-4 | PAT-5; one run"],
-      ["S-BIAD1269: doses with a unit that is not known", ["20230524_UV_unsync/WL UV - high density/{0 jcm2/CHO_unsync_UV-live-01-Scene-01-P10-A01|6 jcm2/CHO_unsync_UV-live-01-Scene-11-P1-A02|60 jcm2/CHO_unsync_UV-live-01-Scene-31-P10-A04}.czi",
-        "20230620_unsync_UV_night/WL UV - high density/{0 jcm2/CHO_UV_live-01-Scene-01-P6-A01|6 jcm2/CHO_UV_live-01-Scene-11-P6-A02}.czi"], "UV_unsync | unsync_UV_night; one run; unread order: unsync_UV; unread unit: 20230524 20230620; unread mark: 0 6 60"],
       ["S-BIAD2528: ages like P7", ["P7/Repeat_Recoverin", "P14/Repeat_Recoverin", "P28"].map(folder => `${folder}/Afadin{Ctrl|cKO}_${folder.split("/")[0]}_rbRecoverin_gtChx10_msSMI32_{1|2}.czi`),
         "AfadincKO | AfadinCtrl | Repeat_Recoverin AfadincKO | Repeat_Recoverin AfadinCtrl × P7 | P14 | P28; one run"],
     ];
@@ -339,7 +341,7 @@ describe("what the plan reads as a colour, a height or a time is no group and no
     ["the forms that a program writes", "{WT|KO}/r0{1|2}c01f01p01-<ch1|ch2>sk1fk1fl1.tiff", "WT* | KO; one run; unread place: r01 r02"],
     ["a folder for each image, with files called by their marker alone", "{WT|KO}/{m1|m2|m3}/{1|2}/<DAPI|GFAP|Iba1>.tif", "WT* | KO; one run; unread mark: m1 m2 m3; offered as 6 animals: m1 m2 m3"],
     ["such folders, and runs", "exp{1|2|3}/{WT|KO}_{1|2}/<DAPI|GFAP|Iba1>.tif", "WT* | KO; 3 runs across groups: exp1, exp2, exp3"],
-    ["S-BIAD1261, one day: a folder for each slice", "2019.03.07/{Kontrolle|OGD}/{Hippo|KH} {MMF 10|MMF 12.5|OB} {1|2}/<DAPI|PI>.tif", "MMF 10 | MMF 12.5 | OB × Kontrolle · Hippo | Kontrolle · KH | OGD · Hippo | OGD · KH; one run"],
+    ["S-BIAD1261, one day: a folder for each slice", "2019.03.07/{Kontrolle|OGD}/{Hippo|KH} {MMF 10|MMF 12.5|OB} {1|2}/<DAPI|PI>.tif", "OB | MMF 10 | MMF 12.5 × Kontrolle · Hippo | Kontrolle · KH | OGD · Hippo | OGD · KH; one run"],
   ]));
   it("colours that the plan does not decide are told, or kept apart, and never are the groups beside others", () => check([
     ["S-BIAD1246, a channel written on to a number", ["{con|pal}{1|2}c{1|2|3}.tif", "pal_pk27c3 ({1|2|3}).tif"], "con* | pal | pal_pk27; one run; unread mark: c1 c2 c3"],

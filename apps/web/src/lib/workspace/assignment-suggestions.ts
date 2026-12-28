@@ -58,8 +58,10 @@ export function marksText({marks}: UnusedMarks): string {
   if (texts.length < 5) return texts.join("、");
   return texts.every(text => /^\d+$/.test(text)) && numbers.at(-1)! - numbers[0] === texts.length - 1 ? `${texts[0]}〜${texts.at(-1)}` : `${texts.slice(0, 3).join("、")} など`;
 }
+/** What the marks are called on every screen. */
+export const UNUSED = "名前にあり、群に使っていない印";
 /** The line that every screen has: what was not used, at three places of the names. */
-export const unusedText = (unused: readonly UnusedMarks[]) => `使わなかった印：${unused.slice(0, 3).map(marksText).join(" / ")}${unused.length > 3 ? " など" : ""}`;
+export const unusedText = (unused: readonly UnusedMarks[]) => `${UNUSED}：${unused.slice(0, 3).map(marksText).join(" / ")}${unused.length > 3 ? " など" : ""}`;
 /** Whether the names of an image say something beside its group that those of the images that stand there do not (N=2, 0519, P2, a word): it may be
  * of another run or another group, and waits. Images added in steps so come where they come all at once, or nowhere. A run that is read says itself
  * where the image belongs. `units`: asks for a day, a run or an animal alone. */

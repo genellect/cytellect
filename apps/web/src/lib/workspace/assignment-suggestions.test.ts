@@ -55,9 +55,9 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     const all = ["P1/1.tif", "P1/2.tif", "P2/1.tif", "P2/2.tif"], one = {...pair, fields: Object.fromEntries(all.map(id => [id, {group_id: "group-1", run_id: pair.runs![0].id, sample: null, acquired_on: null}]))};
     expect(unusedMarks(all.map(path => ({id: path, paths: [path]})), one).flatMap(({marks}) => marks.map(({mark, ids}) => `${mark} ${ids.length}`))).toEqual(["P1 2", "P2 2"]);
     // The same number at two places is two marks; the ones that count come last.
-    const many = ["WT", "KO"].flatMap(group => [1, 2].flatMap(mouse => ["0.1", "1"].flatMap(dose => [1, 2].flatMap(slice => [1, 2].map(at => `Rep1/${group}/${mouse}/${dose}_s${slice}_${at}.tif`))))), places = unusedMarks(many.map(path => ({id: path, paths: [path]})));
-    expect(places.map(({where, marks}) => `${where} ${marks.map(({mark, ids}) => `${mark}:${ids.length}`).join(" ")}`)).toEqual(["□_s1_1 0.1:16 1:16", "0.1_□_1 s1:16 s2:16", "□/ 1:16 2:16"]);
-    expect(unusedText(places)).toBe("使わなかった印：0.1、1 / s1、s2 / 1、2");expect(marksText({where: "", marks: Array.from({length: 24}, (_, at) => ({mark: `${at + 1}`, ids: []}))})).toBe("1〜24");
+    const many = ["WT", "KO"].flatMap(group => [1, 2].flatMap(mouse => ["x3", "x8"].flatMap(dose => [1, 2].flatMap(slice => [1, 2].map(at => `Rep1/${group}/${mouse}/${dose}_s${slice}_${at}.tif`))))), places = unusedMarks(many.map(path => ({id: path, paths: [path]})));
+    expect(places.map(({where, marks}) => `${where} ${marks.map(({mark, ids}) => `${mark}:${ids.length}`).join(" ")}`)).toEqual(["□_s1_1 x3:16 x8:16", "x3_□_1 s1:16 s2:16", "□/ 1:16 2:16"]);
+    expect(unusedText(places)).toBe("名前にあり、群に使っていない印：x3、x8 / s1、s2 / 1、2");expect(marksText({where: "", marks: Array.from({length: 24}, (_, at) => ({mark: `${at + 1}`, ids: []}))})).toBe("1〜24");
     // A day that was not used gives a new run its name, and what is not the same for all gives none.
     const days = ["240512/WT_1.tif", "240512/WT_2.tif", "240512/KO_1.tif", "240519/WT_1.tif", "240519/WT_2.tif"].map(path => ({id: path, paths: [path]}));
     expect(sharedName(days, ["240519/WT_1.tif", "240519/WT_2.tif"])).toEqual({run: "240519", group: "WT"});expect(sharedName(days, ["240512/WT_1.tif", "240519/WT_1.tif"]).run).toBeNull();
