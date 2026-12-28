@@ -338,7 +338,7 @@ def _unchanged(store, source: dict, workspace_id: str, fid: str, image_info: Reg
                 != image_content(image_info.model_dump(mode="json"))):
             return None
         saved = partial(store.files.get, source["result_dir"])
-        if read_json(saved("provenance.json"))["software"]["source_sha256"] != software_identity()["source_sha256"]:
+        if read_json(saved("provenance.json"))["software"] != software_identity():
             return None
         if not checked:
             checked_outlines(saved("measurements.json"), source["config"])

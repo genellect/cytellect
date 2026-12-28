@@ -292,18 +292,22 @@ def spoiled(change):
     return spoil
 
 
-def other_code(space):
-    path = space.store.safe_path("results", "nuclei", "provenance.json")
-    record = read_json(path)
-    write_json(path, {**record, "software": {**record["software"], "source_sha256": "0" * 64}})
+def other_software(**changes):
+    """The table was made by another code, or by the same code with another Python or, of another commit, other libraries."""
+    def spoil(space):
+        path = space.store.safe_path("results", "nuclei", "provenance.json")
+        record = read_json(path)
+        write_json(path, {**record, "software": {**record["software"], **changes}})
+    return spoil
 
 
 @pytest.mark.parametrize("spoil", [
     spoiled(lambda table: table["channel_provenance"].reverse()),
     spoiled(lambda table: table["channel_provenance"][1].update(pixel_sha256="0" * 64)),
     spoiled(lambda table: table.update(mask_sha256="0" * 64)),
-    spoiled(lambda table: table["calibration"].update(pixel_size_x_um=0.108 * (1 + 1e-15))), other_code,
-], ids=["order of the channels", "pixels", "outlines", "pixel size", "other code"])
+    spoiled(lambda table: table["calibration"].update(pixel_size_x_um=0.108 * (1 + 1e-15))),
+    other_software(source_sha256="0" * 64), other_software(git_commit="0" * 40), other_software(python="3.0.0"),
+], ids=["order of the channels", "pixels", "outlines", "pixel size", "other code", "other commit", "other Python"])
 def test_a_table_of_something_else_is_not_used(spoil, corrected_nucleus, monkeypatch):
     space, config = corrected_nucleus
     spoil(space)
