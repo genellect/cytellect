@@ -264,6 +264,7 @@ ANY_ORDER = {
     "workspace_selection.py save_selection": ["a set"],
     "workspace_selection.py selection_at": ["whether an image has one alone, or the active one"],
     "build.py example_discussion": ["whether it is the one that is stored"],
+    "run.py _begin": ["deletes all that is there"],
     "ledger.py settle": ["one row, by its key"],
     "ledger.py spent_usd": ["one sum"],
     "purge.py purge_workspace": ["whether there is one", "folders, each deleted by itself", "a set", "a set"],
@@ -345,6 +346,8 @@ def test_store_one_is_asked_by_a_key():
     for path in sorted((ROOT / "services").rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "one" and node.args):
+                if path.name in ("bundle.py", "bundle_store.py") and ast.unparse(node.args[0]) == "table":
+                    continue  # Whichever table a job asks for, by the number that it asks for (cloud/bundle.py, row).
                 table, names = ast.unparse(node.args[0]).split(".")[-1], {keyword.arg for keyword in node.keywords}
                 assert any(key <= names for key in key_of(getattr(db, table))), f"{path.name}:{node.lineno}"
                 asked += 1

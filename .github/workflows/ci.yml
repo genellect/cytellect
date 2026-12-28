@@ -109,6 +109,24 @@ jobs:
       - run: uv sync --locked --dev --extra cloud
       - name: Half of the suite, as four parallel shards on this runner
         run: uv run python scripts/run_test_shards.py tests -m "not fiji" --shards 4 --part ${{ matrix.part }}/2 --shard-output /tmp/postgres-shards
+  # The jobs of these tests, each done with nothing but the rows and files that a container of the Web service gets for it
+  # (tests/bundle_plugin.py): one that begins to read something new fails here. Not on a push to main, as the images below.
+  bundle-tests:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env: {PYTHONPATH: tests}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - name: Install Japanese figure font for required rendering checks
+        run: bash scripts/install_figure_font.sh
+      - run: python -m pip install uv==0.12.2
+      - run: uv sync --locked --dev
+      - run: uv run python scripts/run_test_shards.py $(uv run python tests/bundle_files.py) -p bundle_plugin -m "not fiji" --shards 4
   # The images of the Web service (infra/Dockerfile.python, stages cloud-api and cloud-check), started as Cloud Run starts them.
   # Not on a push to main: the PC version is released only after a run there without a failure, and has nothing of them.
   cloud-image:
@@ -233,8 +251,8 @@ jobs:
   python:
     # Required check and release gate. A skipped or cancelled job counts as passed for the branch
     # protection, so this one always runs and fails unless each part passed; only the suite may be
-    # skipped, and only when the change does not select it, and the images on a push (cloud-image).
-    needs: [changes, python-tests, postgres-tests, cloud-image, python-checks, security-scans]
+    # skipped, and only when the change does not select it, and what only the Web service has on a push.
+    needs: [changes, python-tests, postgres-tests, cloud-image, bundle-tests, python-checks, security-scans]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -244,10 +262,10 @@ jobs:
           SELECTED: ${{ needs.changes.outputs.python }}
           RESULTS: ${{ needs.changes.result }} ${{ needs.python-checks.result }} ${{ needs.security-scans.result }} ${{ needs.python-tests.result }} ${{ needs.postgres-tests.result }}
           EVENT: ${{ github.event_name }}
-          IMAGE: ${{ needs.cloud-image.result }}
+          CLOUD: ${{ needs.cloud-image.result }} ${{ needs.bundle-tests.result }}
         run: |
-          echo "changes, checks, scans, tests, tests on PostgreSQL: $RESULTS (suite selected: $SELECTED); images: $IMAGE ($EVENT)"
-          if [ "$SELECTED" = true ] && [ "$EVENT" != push ]; then test "$IMAGE" = success; else test "$IMAGE" = skipped; fi
+          echo "changes, checks, scans, tests, tests on PostgreSQL: $RESULTS (suite selected: $SELECTED); images, bundles: $CLOUD ($EVENT)"
+          if [ "$SELECTED" = true ] && [ "$EVENT" != push ]; then test "$CLOUD" = "success success"; else test "$CLOUD" = "skipped skipped"; fi
           case "$SELECTED" in
             true) test "$RESULTS" = "success success success success success" ;;
             false) test "$RESULTS" = "success success success skipped skipped" ;;

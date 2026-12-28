@@ -383,11 +383,11 @@ class Objects:                                            # boto3 は作る時�
 - 新規 `api/cloud/bundle.py`、`worker/cloud/__init__.py`、`worker/cloud/bundle_store.py`、`worker/cloud/run.py`。
 - 変更 `worker/supervision.py`：`execute(store, settings, job, session=None, extra=None)`。`extra` は `request.json` に足す項目で、いまの呼び方では何も変わらない。
 - 変更 `worker/child.py`：`request.json` に `bundle` があれば、`Store` の代わりに `BundleStore` を開く。セッション（`session`）では、仕事ごとに開き直す。処理の後に `store.missing` が空でなければ、`bundle_incomplete` で失敗にする（1 枚ごとの失敗として飲み込まれた読み取りも、見逃さないため）。`worker/cloud/` は、`bundle` がある時だけ読み込む。`ERROR_CODES` に `bundle_incomplete`、`bundle_file_damaged`、`stored_file_damaged`、`image_reader_changed` を足す。
-- 新規 `tests/bundle_plugin.py`、`tests/test_cloud_bundle.py`、`tests/test_cloud_run.py`。変更 `.github/workflows/ci.yml`。
+- 新規 `tests/bundles.py`、`tests/bundle_plugin.py`、`tests/bundle_files.py`、`tests/test_cloud_bundle.py`、`tests/test_cloud_run.py`。変更 `.github/workflows/ci.yml`、`worker/figure_render.py`（保存先が台の手元の時は `share_unchanged` を呼ばない）。
 
 **仕様**
 
-`job_bundle(store, job) -> Bundle`（`rows`、`files`、`absent`）。行は `store.one()`、`store.rows()`、`store.read()` で読む。保存した結果も読むので、書き込みの取引の外で呼ぶ。どの仕事にも、その `jobs` の 1 行と、`title`、`owner`、`created_by`、`analysis_plan` を空にした `workspaces` の 1 行を入れる。版の行は、`outcome`（K2-1）も含めてそのまま入れる。
+`job_bundle(store, job) -> Bundle`（`rows`、`files`、`absent_rows`、`absent_files`）。行は `store.one()`、`store.rows()`、`store.read()` で読む。保存した結果も読むので、書き込みの取引の外で呼ぶ。どの仕事にも、その `jobs` の 1 行と、`title`、`owner`、`created_by`、`analysis_plan` を空にした `workspaces` の 1 行を入れる。版の行は、`outcome`（K2-1）も含めてそのまま入れる。
 
 | 仕事 | ほかの行 | ファイル |
 |---|---|---|
@@ -409,7 +409,7 @@ class Objects:                                            # boto3 は作る時�
 
 **試験**
 - `tests/bundle_plugin.py` は、`PYTHONPATH=tests` と `-p bundle_plugin` で読み込むと、試験の中の `supervision.execute` を「束を作り、空のフォルダーで `run_bundle` を動かし、`kept_files` だけを戻す」形に替える。既存の試験をそのまま使えるので、処理が新しい行を読むようになった時に気づける。
-- JB-10：CI に、変更が `services/` か `packages/analysis/` にある時の仕事 `bundle` を足し、`scripts/run_test_shards.py`（`-p` はそのまま `pytest` に渡る）の 4 並列で、解析を最後まで動かす 24 の試験のファイル（一覧は `tests/bundle_plugin.py` に置く）を動かす。手元の試作では、K2-1 を当てる前も後も、150 件のうち 148 件が合格した。残る 2 件は、残さないと決めたファイルを直接見る試験（`tests/test_common_statistics_api.py::test_the_statistics_job_draws_the_representative_images_it_was_asked_for`、`tests/test_gfp_gated_statistics_api.py::test_gated_comparison_description_and_export_through_jobs`）で、理由を書いて外す。
+- JB-10：CI に、Python に関わる変更で動く仕事 `bundle-tests` を足し、仕事を最後まで行う 48 の試験のファイル（一覧は `tests/bundle_files.py`）を、束だけで動かす。台を通さずに仕事の関数を直接呼ぶ試験（核小体、核質、まとめ、書き出し）も、同じプロセスの中で束だけを渡して動かす。配列を直接書き換える試験など、PC だけにあるものを見る 13 の試験は、`tests/bundle_plugin.py` に理由を書いて外す。
 - `tests/test_cloud_bundle.py`：表の行ごとに、足りない行かファイルを 1 つ抜くと `bundle_incomplete` になる。ほかの解析の番号を条件に入れても、その行が束に入らない。ログイン、招待、AI との会話の表が束に入らない。仕事の処理が `store.read()` で直接問い合わせる所が、いまの 5 か所（`common_statistics.py`、`descriptive.py`、`region_comparisons.py`）から増えたら失敗する。
 - `tests/test_cloud_run.py`：作ってから 2 日たった解析の仕事が、束だけで終わる。公開画像で、核、核小体、核質、まとめ、編集の 5 つの解析と統計を、いまの動かし方と束の両方で動かし、残すファイルが 1 バイトも違わない。書き出しと図は、時刻の入る ZIP と描画の記録を除いて中身を比べる。
 
