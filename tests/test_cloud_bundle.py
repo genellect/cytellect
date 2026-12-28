@@ -222,7 +222,7 @@ def test_a_report_that_cannot_be_read_goes_along_as_it_is(plasm, name, content):
     store, job = plasm
     store.files.get("results/nuclear", name).write_text(content, encoding="utf-8")
     bundle = job_bundle(store, {**job, "revision_id": "nuclear", "kind": "statistics"})
-    assert ("results/nuclear", name) in bundle.files
+    assert ("results/nuclear", name) in {(place.replace("\\", "/"), file) for place, file in bundle.files}
 
 
 def test_of_a_saved_comparison_an_export_reads_what_was_saved_without_observations(plasm):
