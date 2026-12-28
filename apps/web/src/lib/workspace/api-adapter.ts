@@ -142,7 +142,7 @@ export interface CompartmentSummaryFile {
   corrected_channels?: Record<string, {protocol: string; rows: CompartmentSummaryRow[]; missing_reason?: string | null}>;
 }
 export type RunTarget = "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
-export interface WorkspaceRun {id:string; workspace_id:string;spec_version:number;/** From the run list: the run answers the saved specification (same version, or same content apart from the primary-measure declaration). */spec_current?:boolean;target:RunTarget;state:"queued"|"running"|"succeeded"|"failed"|"cancelled"|"adopted";created:number;updated:number;/** Which changes of the steps this reading holds; asked with, the API answers with the later ones. */sequence?:number;steps:Array<{field_id:string;target:RunTarget;/** What a finished step measured, without its regions. */result?:FieldResult|null;/** `running`: a worker is executing the step's job (#317 A3). */state:"pending"|"queued"|"running"|"succeeded"|"reused"|"failed"|"blocked";revision_id:string|null;job_id:string|null;recipe:Recipe|null;error:string|null;background_pending?:boolean;/** When the step's job started and when the run recorded its end (epoch seconds). */started?:number;finished?:number}>}
+export interface WorkspaceRun {/** Of a run that was just adopted: its fields that kept newer outlines. */kept?:string[];id:string; workspace_id:string;spec_version:number;/** From the run list: the run answers the saved specification (same version, or same content apart from the primary-measure declaration). */spec_current?:boolean;target:RunTarget;state:"queued"|"running"|"succeeded"|"failed"|"cancelled"|"adopted";created:number;updated:number;/** Which changes of the steps this reading holds; asked with, the API answers with the later ones. */sequence?:number;steps:Array<{field_id:string;target:RunTarget;/** What a finished step measured, without its regions. */result?:FieldResult|null;/** `running`: a worker is executing the step's job (#317 A3). */state:"pending"|"queued"|"running"|"succeeded"|"reused"|"failed"|"blocked";revision_id:string|null;job_id:string|null;recipe:Recipe|null;error:string|null;background_pending?:boolean;/** When the step's job started and when the run recorded its end (epoch seconds). */started?:number;finished?:number}>}
 export interface RevisionRecord {id: string; state: string; created: number; config: {recipe: Recipe; field_ids: string[]; exclusions?: SavedResult["exclusions"];measurement?:SavedResult["measurement"];backgrounds?:SavedResult["backgrounds"];confirmed_channel_ids?:string[]}}
 export interface Transport {
   /** Waits before the next poll: `ms` when given (a followed run), otherwise the usual 1.2 s. */
@@ -180,7 +180,7 @@ export async function readJob(client: Pick<Transport, "request">, workspace: str
 export const heldBack = (job: {state: string; waiting?: string | null}): string | undefined => job.state === "queued" ? WAITING_MESSAGES[String(job.waiting)] : undefined;
 /** How often a job that is held back is read: it can be for days, until the month's budget is back. */
 export const HELD_POLL_MS = 5000;
-const unanswered = (error: unknown) => connectionLost(error) || error instanceof ApiError && error.status >= 500;
+const unanswered = (error: unknown) => connectionLost(error) || error instanceof ApiError && (error.status >= 500 || error.status === 429);
 /** Follows a job to its end; undefined when there is none. The next request of the screen can depend on it, so one that is
  * held back is followed as well, however long, and a read that got no answer meanwhile (the computer slept, the service was
  * replaced) is repeated. `onJob` gets each reading, `delay` the wait before the next one. */
@@ -200,6 +200,8 @@ export async function followJob(client: Pick<Transport, "request" | "wait">, wor
     await client.wait(held ? HELD_POLL_MS : delay?.());
   }
 }
+/** Said wherever what is saved is no longer what this screen shows, whoever changed it. */
+export const SELECTION_CHANGED = "採用した輪郭か除外が、画面に出ているものから変わっています。再読み込みしてください。";
 class TerminalJobError extends Error {}
 /** A correction that was accepted: its job, the revision it makes and the field it is of; and one that waits, as the API lists it. */
 export type AcceptedEdit = Pick<WaitingEdit, "job_id" | "revision_id" | "field_id">;
@@ -272,7 +274,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   }
   async function assertSelection(workspace: string) {
     if (!selection) await loadSelection(workspace);
-    if (!await upToDate(workspace)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
+    if (!await upToDate(workspace)) throw new Error(SELECTION_CHANGED);
   }
   async function adopt(workspace: string, result: SavedResult) {
     // Re-adopting the already adopted revision is not a change and writes nothing.
@@ -298,7 +300,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     const saved = await measured(workspace, edit, recipe, onJob);
     if (!CLOUD_MODE) return adopt(workspace, saved);
     const row = (await loadSelection(workspace)).entries.find(entry => entry.field_id === saved.field);
-    if (!adoptedIn(row).includes(saved.revision)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
+    if (!adoptedIn(row).includes(saved.revision)) throw new Error(SELECTION_CHANGED);
     return saved;
   }
   async function readResult(revision: string, field: string, recipe?: Recipe): Promise<SavedResult> {
@@ -448,7 +450,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         const row = selection!.entries.find(entry => entry.field_id === field);
         if (row?.revision_id === revision) continue;
         // A correction that was adopted since these sources were read is not taken back.
-        if (CLOUD_MODE && row?.target_revisions && !adoptedIn(row).includes(revision)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
+        if (CLOUD_MODE && row?.target_revisions && !adoptedIn(row).includes(revision)) throw new Error(SELECTION_CHANGED);
         await assertSelection(workspace);
         await adopt(workspace, await readResult(revision, field));
       }

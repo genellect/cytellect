@@ -100,5 +100,5 @@
 .editLine{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:6px 14px;border-bottom:1px solid var(--line);background:#fff;font-size:13px;color:#3b4656;white-space:normal}
 .editLine span{flex:0 1 auto;min-width:min(100%,18em);line-height:1.5}.editLine span:focus{outline:none}
 /* Why something waits: in the header where it has the room, else above the work. */
-.heldLine{display:none;margin:0;padding:6px 14px;border-bottom:1px solid var(--line);background:#fff;font-size:13px;line-height:1.5}
+.heldLine{display:none;margin:0;padding:6px 14px;border-bottom:1px solid var(--line);background:#fff;font-size:13px;line-height:1.5}.heldLine[data-run]{display:block}
 @media(max-width:1050px){.status[data-held]{visibility:hidden;width:0}.heldLine{display:block}}

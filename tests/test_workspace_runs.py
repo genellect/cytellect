@@ -479,6 +479,18 @@ def test_background_pending_preview_cannot_be_adopted_as_confirmed_measurement(t
     assert client.get(f"/v1/workspaces/{wid}/selection").json()["entries"][0]["revision_id"] is None
 
 
+def test_a_field_that_was_corrected_since_keeps_its_outlines_and_the_others_are_adopted(growing):
+    growing.add(2, 3, 4)
+    run, late = growing.start(2, 3, 4), growing.start(3)
+    growing.finish()
+    growing.ask("POST", f"runs/{late}/accept")  # Another window, or a correction, was faster for the third.
+    newer = {row["field_id"]: row["revision_id"] for row in growing.ask("GET", "selection")["entries"]}
+    accepted = growing.ask("POST", f"runs/{run}/accept")
+    [kept] = accepted["kept"]
+    now = {row["field_id"]: row["revision_id"] for row in growing.ask("GET", "selection")["entries"]}
+    assert accepted["state"] == "adopted" and now[kept] == newer[kept] is not None and growing.adopted() == {2, 3, 4}
+
+
 def test_changed_adoption_ledger_refuses_complete_candidate(tmp_path):
     client, app, settings, wid, fid, path, body = setup(tmp_path)
     run = client.post(path, headers=HEADERS, json=body).json()

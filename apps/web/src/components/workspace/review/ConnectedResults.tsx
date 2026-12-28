@@ -856,7 +856,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
         {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
-        {!demo&&!pending&&!(remaining&&!busy)&&<button className={saved&&!stale&&!before?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{doing||"計算"}</button>}
+        {!demo&&!pending&&!(remaining&&!busy)&&<button className={saved&&!stale&&!before?undefined:styles.primary} disabled={!ready} onClick={()=>void calculate()}>{busy||"計算"}</button>}
       </>:pending?null:<>
         <nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
         {part==="figure"&&<>
@@ -887,7 +887,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {!noticesAbove&&notices}
-      {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||!!beside.figure||!!beside[`zip:${saved.job}`]||stale||disabled} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,svgFiles[0]))} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||!!beside.figure||!!beside[`zip:${saved.job}`]||stale||disabled} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale||!!beside.figure)&&!pagePng(saved.figure.source_files,svgFiles[0])} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
@@ -900,13 +900,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       {loading&&!demo&&saved?.historical?<p className={styles.current} role="status">読み込み中…</p>:pending?<>
         {recorded.length>0&&savedChips}
         {/* A condition without a result keeps the result's card and figure frame in place: its name and 計算 (plan 4.1). */}
-        <div className={styles.resultGrid} data-columns={doing||demo?2:1}>
+        <div className={styles.resultGrid} data-columns={busy||demo?2:1}>
           <section className={`${styles.summary} ${styles.pendingCard}`} aria-label="選択中の条件" aria-busy={!!doing}><h3>{choiceLabel}</h3>
             {doing?<p role="status">{doing}{!demo&&!!busy&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>onImages?.()}/>:mode==="statistics"||ready?
               // 計算 saves the settings itself. Pressing it leaves the settings without the save on leaving them, which
               // would hold the workspace busy (and the button disabled) while the click lands.
               <button className={styles.primary} data-calculate="" disabled={!ready} onMouseDown={event=>event.preventDefault()} onClick={()=>void calculate()}>計算</button>:onStatistics&&<button type="button" onClick={onStatistics}>統計で計算</button>}</section>
-          {(doing||demo)&&<div className={styles.pendingFrame} aria-hidden="true">{busy?<span>図を描いています…</span>:null}</div>}
+          {(busy||demo)&&<div className={styles.pendingFrame} aria-hidden="true">{busy?<span>図を描いています…</span>:null}</div>}
         </div>
       </>:saved?<>
         {saved.result.stratum&&<p className={styles.current}>層：{saved.result.stratum.label}（{saved.result.stratum.levels.map(value=>`${value.factor}：${value.level}`).join("、")}）· 割り当て {saved.result.stratum.field_ids.length} 視野のうち解析 {saved.result.stratum.analysed_field_ids.length}{saved.result.stratum.excluded_fields.length?`、除外 ${saved.result.stratum.excluded_fields.length}`:""}。ほかの層は含みません。{saved.result.stratum.declared_stratum_count&&saved.result.stratum.declared_stratum_count>1?`宣言した層：${saved.result.stratum.declared_stratum_count}。層ごとに検定し、層の数に対する多重性の補正はしていません。`:""}</p>}
@@ -935,7 +935,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
             {fieldCheck&&<Folded className={styles.fieldCheck} summary="視野ごとの分布">{()=><VectorFigure key={`${saved.figureJob}:fields`} alt="視野ごとの測定値と中央値" path={`/v1/jobs/${saved.figureJob}/files/fields.svg`}/>}</Folded>}</div>
         </div>:svgFiles.map((file,index)=>mode==="figure"?<div key={`${saved.figureJob}:${file}`} className={styles.figureFrame} style={saved.figure.style?.width_mm?{maxWidth:`${Math.round(saved.figure.style.width_mm*8)}px`}:undefined}>
           {/* Several pages are shown one below another, often more than one at a time: each has its own copy button. */}
-          {svgFiles.length>1&&<div className={styles.pageHead}><span>{index+1} / {svgFiles.length} ページ</span><button type="button" aria-label={`PNG をコピー：${index+1} ページ`} disabled={!!busy||(stale&&!pagePng(saved.figure.source_files,file))} onClick={()=>void copyPng(file)}>PNG をコピー</button>
+          {svgFiles.length>1&&<div className={styles.pageHead}><span>{index+1} / {svgFiles.length} ページ</span><button type="button" aria-label={`PNG をコピー：${index+1} ページ`} disabled={!!busy||(stale||!!beside.figure)&&!pagePng(saved.figure.source_files,file)} onClick={()=>void copyPng(file)}>PNG をコピー</button>
             {pageNote?.job===saved.figureJob&&pageNote.page===file&&<span role={pageNote.failed?"alert":"status"}>{pageNote.text}</span>}</div>}
           <EditableFigure path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`} onSelect={setPart} onSource={openPoint}/></div>:<VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
         {mode==="figure"&&saved.figure.source_files.includes("figure-legend.md")&&<FigureLegend key={saved.job} path={`/v1/jobs/${saved.figureJob}/files/figure-legend.md`} gaps={saved.figure.legend_gaps||[]} terms={initialSpec?.figure_presentation?.legend_terms??null}/>}

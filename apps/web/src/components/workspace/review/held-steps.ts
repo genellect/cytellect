@@ -1,6 +1,7 @@
 "use client";
 import {useRef,useState} from "react";
 import {heldBack} from "@/lib/workspace/api-adapter";
+import {waitingInFull} from "@/lib/cloud-messages";
 import type {Job} from "@/lib/types";
 
 /** The requests of a view that follow one another: one chain at a time closes its buttons (`lock`, `busy`). While the Web
@@ -15,7 +16,7 @@ export function useSteps(){
       /** The next part of the chain. */
       next(name:string,text:string){if(aside)setBeside(without(key));key=name;say(text);},
       /** What a followed job of the chain says: what is being done, or why it waits. */
-      telling:(text:string)=>(job:Job)=>{const why=heldBack(job);if(why&&!aside){aside=true;lock.current=false;setBusy("");}say(why??text);},
+      telling:(text:string)=>(job:Job)=>{const why=heldBack(job);if(why&&!aside){aside=true;lock.current=false;setBusy("");}say(why?waitingInFull(why):text);},
       /** Before the chain changes what is shown: until no other one is at it. */
       async settled(){while(aside&&lock.current)await new Promise(resolve=>setTimeout(resolve,100));},
       end(){if(aside)setBeside(without(key));else{lock.current=false;setBusy("");}},

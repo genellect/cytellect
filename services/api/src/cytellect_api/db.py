@@ -1003,11 +1003,10 @@ class Store:
         # An already completed artifact stays immutable; only the running
         # attempt is rejected when another tab changed its selected inputs.
         if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
-            from .workspace_selection import same_selection, selection_at
+            from .workspace_selection import same_sources, selection_at
 
             source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
-            adoption = source["config"].get("workspace_selection") if source else None
-            if adoption and not same_selection(selection_at(c, job["workspace_id"]), adoption):
+            if source and source["config"].get("workspace_selection") and not same_sources(source["config"], selection_at(c, job["workspace_id"])):
                 state, error, result_dir = "failed", "workspace_selection_changed", None
         result = c.execute(
             update(jobs)

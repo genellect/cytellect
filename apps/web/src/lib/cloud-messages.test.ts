@@ -188,7 +188,14 @@ describe("why the Web service holds back a step of a run", () => {
   const measurement = (extra: object = {}) => [step("a", "nuclei", "succeeded"), step("a", "nucleoli", "queued", extra), step("b", "nuclei", "queued", extra), step("b", "nucleoli", "pending")];
 
   it("is said in the header and for the field", () => {
-    const reasons = {budget: "待機中：サービス全体の今月の枠", paused: "待機中：点検", workers: "待機中：解析の計算機に接続できません。つながると、自動で始まります。", storage: "待機中：画像の保管先に接続できません。つながると、自動で始まります。"};
+    const reasons = {budget: "待機中：今月の計算枠", paused: "待機中：点検", workers: "待機中：解析の計算機に接続できません", storage: "待機中：画像の保管先に接続できません"};
+    // Where there is room, the line goes on: what helps, and until when.
+    const full = {budget: "待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも 1月1日）。", paused: "待機中：点検中です。終わると、自動で始まります。",
+      workers: "待機中：解析の計算機に接続できません。つながると、自動で始まります。", storage: "待機中：画像の保管先に接続できません。つながると、自動で始まります。"};
+    const december = new Date(Date.UTC(2026, 11, 29));
+    expect(Object.values(reasons).map(line => cloud.own.waitingInFull(`${line} · 核 · 0/2 視野`, december))).toEqual(Object.values(full));
+    for (const edition of [local, web]) expect(edition.own.waitingInFull(full.budget, december)).toBe(full.budget);
+    for (const text of Object.values(full)) expect(text).not.toMatch(PC_EDITION);
     expect(cloud.own.WAITING_MESSAGES).toEqual(reasons);
     for (const [waiting, text] of Object.entries(reasons)) {
       expect(text).not.toMatch(PC_EDITION);
@@ -198,8 +205,8 @@ describe("why the Web service holds back a step of a run", () => {
   });
   it("follows the step that runs, whose field says what it does", () => {
     const steps = [step("a", "nuclei", "running", {started: 10}), step("b", "nuclei", "queued", {waiting: "budget"})];
-    expect(lines(cloud, steps)).toEqual({header: "核を検出中 · 0/2 視野 · 10 秒 · 待機中：サービス全体の今月の枠", fields: {a: "核を検出中", b: "待機中：サービス全体の今月の枠"}});
-    expect(lines(cloud, [...steps, step("a", "nucleoli", "pending"), step("b", "nucleoli", "pending")]).header).toBe("核 0/2 · 核小体 0/2 · a：核 · 10 秒 · 待機中：サービス全体の今月の枠");
+    expect(lines(cloud, steps)).toEqual({header: "核を検出中 · 0/2 視野 · 10 秒 · 待機中：今月の計算枠", fields: {a: "核を検出中", b: "待機中：今月の計算枠"}});
+    expect(lines(cloud, [...steps, step("a", "nucleoli", "pending"), step("b", "nucleoli", "pending")]).header).toBe("核 0/2 · 核小体 0/2 · a：核 · 10 秒 · 待機中：今月の計算枠");
   });
   it("reads as any other wait without a reason, with one that has no text, and once the run has ended", () => {
     for (const steps of [detection, measurement]) {

@@ -469,7 +469,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `stored_file_damaged` | 500、結果 | 保存した画像か結果を読めませんでした。お問い合わせください。 |
 | `image_reader_changed` | 500、結果 | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `bundle_incomplete`、`bundle_file_damaged`、`compression_failed`、`output_missing`、`output_not_allowed`、`cellpose_answer_missing` | 結果 | 解析を続けられませんでした。もう一度実行してください。 |
-| `service_budget_exhausted` | 429 | サービス全体の今月の枠を使い切りました。再開日：{日付} |
+| `service_budget_exhausted` | 429 | 今月の計算枠（全利用者の合計）を使い切りました。再開日：{日付} |
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |

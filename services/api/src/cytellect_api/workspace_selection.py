@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
 from sqlalchemy import select
 
-from .db import FIELD_ORDER, fields, revisions, rows_by_id, workspace_selections, workspaces
+from .db import FIELD_ORDER, fields, jobs, revisions, rows_by_id, workspace_selections, workspaces
 from .request_body import Checked
 
 Target = Literal["nuclei", "gfp", "ncl", "nucleoli", "nucleoplasm", "cell"]
@@ -197,6 +197,31 @@ def same_selection(one, other) -> bool:
         entry for entry in other["entries"] if says_something(entry)]
 
 
+def outlines_of(row) -> set[str]:
+    """The outlines a field's row has adopted, of every target. Which of them was chosen last (`revision_id`) changes nothing about them."""
+    return {rid for rid in (row.get("revision_id"), *(row.get("target_revisions") or {}).values()) if rid}
+
+
+def same_sources(config, selection) -> bool:
+    """Whether a comparison or an association still stands on what is adopted: every field of its set (`config`) has the outlines that it
+    reads, and the same fields are left out for the same reason. The rest of the record does not count: its version, the target
+    that is shown, outlines of another target, images that were added. A set reads no more of it than that: its nuclei that are left out
+    are part of the outlines' revision, nucleoli and nucleoplasm go from the record with the nuclei they were made from, and groups, runs and
+    pixel sizes were written into the set when it was put together."""
+    rows, pins, stratum = {row["field_id"]: row for row in selection["entries"] if row["field_id"]}, config["cohort_sources"], config.get("stratum")
+    scope = set(stratum["field_ids"]) if stratum else None
+    for before in config["workspace_selection"]["entries"]:
+        fid = before["field_id"]
+        if fid is None or fid not in pins and (not before.get("exclusion_reason") or scope is not None and fid not in scope):
+            continue
+        now = rows.get(fid)
+        if now is None or (now.get("exclusion_reason") or None) != (before.get("exclusion_reason") or None):
+            return False
+        if fid in pins and pins[fid]["revision_id"] not in outlines_of(now):
+            return False
+    return True
+
+
 def assert_selection(conn, wid, expected):
     if not same_selection(selection_at(conn, wid), expected):
         raise HTTPException(409, "workspace_selection_changed")
@@ -243,6 +268,15 @@ def adopt_edit(conn, wid, edit, rid) -> bool:
     write_selection(conn, wid, {"version": current["version"] + 1,
                                 "entries": [entry if one is before else one for one in current["entries"]]})
     return False
+
+
+def give_up_edit(conn, jid) -> bool:
+    """A correction that was kept unadopted is not wanted: it is offered no more. Its result stays saved."""
+    payload = conn.execute(select(jobs.c.payload).where(jobs.c.id == jid)).scalar() or {}
+    if not (payload.get("adopt") or {}).get("kept"):
+        return False
+    conn.execute(jobs.update().where(jobs.c.id == jid).values(payload={key: value for key, value in payload.items() if key != "adopt"}))
+    return True
 
 
 def register_workspace_selection_routes(api, store, owner, workspace, touch):

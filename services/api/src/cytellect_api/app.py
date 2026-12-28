@@ -94,7 +94,7 @@ from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
 from .views import FieldView, FileLink, JobView, MasksView, RevisionView, SessionView, WorkspaceView
 from .workspace_runs import register_workspace_run_routes
-from .workspace_selection import edit_to_adopt, register_workspace_selection_routes
+from .workspace_selection import edit_to_adopt, give_up_edit, register_workspace_selection_routes
 
 
 class InviteInput(BaseModel):
@@ -1134,7 +1134,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 c.execute(
                     update(revisions).where(revisions.c.id == j["revision_id"]).values(state="cancelled")
                 )
-        return {"cancelled": bool(result.rowcount)}
+            given_up = not result.rowcount and give_up_edit(c, jid)
+        return {"cancelled": bool(result.rowcount) or given_up}
 
     register_job_result_routes(api, store, owner, job_record)
 

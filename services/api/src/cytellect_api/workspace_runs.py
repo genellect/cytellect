@@ -33,7 +33,13 @@ from .mask_dependencies import can_rebind_compartment
 from .outcomes import ensure_outcomes
 from .region_enqueue import RunContext, enqueue_region
 from .request_body import Checked
-from .workspace_selection import adopted_revisions, revision_target, selection_at, update_target_adoption
+from .workspace_selection import (
+    adopted_revisions,
+    outlines_of,
+    revision_target,
+    selection_at,
+    update_target_adoption,
+)
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
 DONE = {"succeeded", "reused", "failed", "blocked"}
@@ -160,7 +166,7 @@ def rows_by_field(selection) -> dict[str, dict]:
 def adoption(entry) -> bytes:
     """What a row of the selection says of its field's results (the adopted ones, and whether the field is excluded), to be
     compared with another row."""
-    said = [entry.get("revision_id"), entry.get("target_revisions") or {}, entry.get("exclusion_reason")]
+    said = [sorted(outlines_of(entry)), entry.get("exclusion_reason")]
     return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).digest()
 
 
@@ -777,14 +783,20 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             ):
                 raise HTTPException(409, "analysis_spec_changed")
             current = selection_at(conn, wid)
-            if changed := same_for_fields(run, current, assignments_at(conn, wid)):
+            # Outlines that a field was given since the run began (a correction, another window) are newer than the run's: it keeps them,
+            # and the others are adopted. A field that was left out since is for the researcher to decide.
+            assignments, own = assignments_at(conn, wid), {step["field_id"] for step in run["steps"]}
+            now, before = rows_by_field(current), rows_by_field(run["selection_snapshot"])
+            kept = {fid for fid in own if (newer := outlines_of(now.get(fid, {}))) and newer != outlines_of(before.get(fid, {}))}
+            if changed := same_for_fields(run, current, assignments, own - kept):
                 raise HTTPException(409, changed)
+            steps = [step for step in run["steps"] if step["field_id"] not in kept]
             entries = [dict(entry) for entry in current["entries"]]
             of_field = {entry["field_id"]: entry for entry in reversed(entries) if entry.get("field_id")}
-            if any(step["field_id"] not in of_field for step in run["steps"]):  # read in another way since: the outlines belong to the old image
+            if any(step["field_id"] not in of_field for step in steps):  # read in another way since: the outlines belong to the old image
                 raise HTTPException(409, "workspace_selection_changed")
-            known = adopted_revisions(conn, [*(of_field[step["field_id"]] for step in run["steps"]), *run["steps"]])
-            for step in run["steps"]:
+            known = adopted_revisions(conn, [*(of_field[step["field_id"]] for step in steps), *steps])
+            for step in steps:
                 entry = of_field[step["field_id"]]
                 before = dict(entry)
                 entry["revision_id"] = step["revision_id"]
@@ -801,7 +813,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 .values(state="adopted", updated=time.time())
             )
             touch(conn, wid)
-            return run_view({**dict(run), "state": "adopted"})
+            return {**run_view({**dict(run), "state": "adopted"}), **({"kept": sorted(kept)} if kept else {})}
 
     @api.post("/v1/workspaces/{wid}/runs/{run_id}/cancel")
     def cancel_run(wid: str, run_id: str, who: Owner):

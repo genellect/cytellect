@@ -11,7 +11,7 @@ import {ConnectedResults} from "./ConnectedResults";
 import {WaitingEditLine} from "./WaitingEditLine";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
-const BUDGET = "待機中：サービス全体の今月の枠", FIELDS = ["f1", "f2"], figure = {source_files: ["figure.svg"], forms: []};
+const BUDGET = "待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも ", FIELDS = ["f1", "f2"], figure = {source_files: ["figure.svg"], forms: []};
 const metadata = (id: string) => ({condition: id === "f1" ? "A" : "B", experimental_unit: id, sample: id, pair: null, acquisition_date: null, repeat_length: null});
 const comparison = {revision_id: "cohort", analysis_kind: "region-comparison", source_kind: "region-2d", metric: "mean", unit: "", source_job_id: "compared", channel: {channel_id: "c1", label: "GFP", stain: "GFP"}, warnings: [], counts: [], field_summary: [], summary: [], comparisons: [], figure,
   spec: {version: "2.1.0", test: "none", conditions: ["A", "B"], selection: {source: "region", region_set_id: "nuclei", metric: "mean", channel_id: "c1"}, design: {kind: "independent", runs: "not_stated"}, contrasts: [["A", "B"]], comparison_family: {contrasts: [["A", "B"]]}},
@@ -61,7 +61,7 @@ async function openResults(mode: "statistics" | "figure", metric = "mean", outli
 it("a comparison says why its fields wait, and is calculated when the budget is back", async () => {
   held.add("together");
   await openResults("statistics");
-  expect(posts).toEqual(["region-cohorts"]);expect(host.textContent).toContain(BUDGET);expect(host.textContent).not.toContain("図を描いています…");expect(host.querySelector("[role=alert]")).toBeNull();
+  expect(posts).toEqual(["region-cohorts"]);expect(host.textContent).toContain(BUDGET);expect(host.querySelector("[class*=pendingFrame]")).toBeNull();expect(host.querySelector("[role=alert]")).toBeNull();
   expect(host.querySelector<HTMLSelectElement>("select[disabled]")).toBeNull();
   await pass(3 * DAY / 100);
   expect(posts).toEqual(["region-cohorts"]);
@@ -115,6 +115,8 @@ it("a figure that waits is drawn once at a time, with the last settings", async 
   const font = [...host.querySelectorAll("label")].find(value => value.textContent!.startsWith("文字"))!.querySelector("input")!;
   const type = async (value: string) => {await act(async () => {Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(font, value);font.dispatchEvent(new Event("input", {bubbles: true}));});await pass(6000);};
   await type("8");await type("9");await type("10");
+  // Its PNG is made with the drawing: the button does not promise it before.
+  expect([...host.querySelectorAll("button")].filter(value => ["PNG をコピー", "保存"].includes(value.textContent!)).map(value => value.disabled)).toEqual([true, true]);
   expect(posts).toEqual(["figure-render"]);expect(host.textContent).toContain(BUDGET);
   held.clear();await pass(6000);await pass(6000);
   expect(posts).toEqual(["figure-render", "figure-render"]);expect(api.post.mock.calls.at(-1)![1].plot.font_size).toBe(10);expect(host.textContent).not.toContain(BUDGET);
@@ -127,7 +129,7 @@ it("a table says why its result waits, and shows it when the budget is back", as
   Object.defineProperty(input, "files", {value: [new File(["condition,value\nA,1"], "table.csv")]});
   await act(async () => {input.dispatchEvent(new Event("change", {bubbles: true}));});
   await pass(1000);
-  expect(posts).toEqual(["descriptive"]);expect(host.textContent).toContain(BUDGET);expect(host.textContent).not.toContain("解析中…");
+  expect(posts).toEqual(["descriptive"]);expect(host.textContent).toContain(BUDGET);expect(host.textContent).not.toContain("解析中…");expect(host.textContent).not.toContain("数値表の読み込み");
   expect(input.disabled).toBe(false);await pass(20_000);expect(posts).toEqual(["descriptive"]);
   held.clear();await pass(6000);
   expect(host.textContent).not.toContain(BUDGET);expect(host.querySelector("td")).not.toBeNull();expect(posts).toHaveLength(1);
@@ -151,12 +153,13 @@ it("a table shows the p value of its own choice of the runs alone, also after go
 it("the field says that its correction waits, with a way to withdraw it, or to adopt one that was kept", async () => {
   const edit = {job_id: "e", field_id: "f1", target: "nuclei", state: "queued", waiting: "budget"}, runtime = {busy: false, resultRecipe: (_field: string, target: string) => target === "nucleoli" ? {} : undefined, waitingEdit: () => edit as object | undefined, keptEdit: () => undefined as object | undefined, withdrawEdit: vi.fn(async () => true), adoptEdit: vi.fn(async () => undefined)};
   await show(WaitingEditLine as never, {runtime, field: "f1", target: "nuclei"});
-  expect(host.textContent).toBe(`核の直しは保存済みです。画像では点線で示し、ほかの輪郭と測定値は直す前のものです。${BUDGET}。測定が終わると、自動で替わります。取り消す`);
-  await press("取り消す");expect(runtime.withdrawEdit).toHaveBeenCalledWith(edit);
+  expect(host.textContent).toEqual(expect.stringContaining(`核の直しを保存しました（点線）。測定待ちのため、表の値は直す前のものです。${BUDGET}`));expect(host.textContent).toContain("この画面を閉じても進みます。");
+  await press("直しを取り消す");expect(runtime.withdrawEdit).toHaveBeenCalledWith(edit);
   // The button is gone with the correction: the focus is on what was done.
   await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined}, field: "f1", target: "nuclei"});
   expect([host.textContent, document.activeElement?.textContent]).toEqual(["直しを取り消しました。", "直しを取り消しました。"]);
   const kept = {...edit, state: "kept", waiting: null};
   await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined, keptEdit: () => kept}, field: "f1", target: "nuclei"});
   expect(host.textContent).toContain("待つ間に核小体を採用したため");await press("採用");expect(runtime.adoptEdit).toHaveBeenCalledWith(kept);
+  await press("使わない");expect(runtime.withdrawEdit).toHaveBeenLastCalledWith(kept);
 });

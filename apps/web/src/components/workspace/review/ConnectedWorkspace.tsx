@@ -50,6 +50,7 @@ import {NuclearPicker} from "./NuclearPicker";
 import {automaticSetup,placedByFolders,rolesOf,takenAs,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
 import {Elapsed} from "./Elapsed";
+import {waitingInFull} from "@/lib/cloud-messages";
 import {editsLine} from "@/lib/workspace/waiting-edits";
 import {WaitingEditLine} from "./WaitingEditLine";
 import {blockedSend,fitComposer,heldSend,opensWorkspace,sendsText} from "./composer";
@@ -390,7 +391,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   // An action chosen while the nuclei are still being detected says that it follows (#347).
   const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation||editsLine(r.edits,id=>{const known=fields.find(value=>value.id===id);return known?shortName(known):"視野";});
   // The Web service holds something back: said in full on every screen, and not counted in seconds.
-  const heldLine=operationText.includes("待機中：")||!r.operation&&!!operationText;
+  const heldRun=r.busy&&waitingInFull(operationText)!==operationText,heldLine=heldRun||!r.operation&&!!operationText;
   const sideSwitch=<div className={styles.sideSwitch} role="group" aria-label="右の列の切替" data-side-switch>
     <button type="button" aria-pressed={!ai} onClick={()=>dispatchPanel("work")}>設定</button><button type="button" aria-pressed={ai} onClick={()=>dispatchPanel("open-ai")}>AI</button></div>;
   const canSend=!actionBusy&&aiAccess.available&&!!instruction.trim();
@@ -1017,8 +1018,9 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
         count={current||proposed?`${targets[target]} ${regionCount(current||proposed!)}`:waitingDetection(value.id)?"核の画像を選択":"未測定"}/>;})}</div>{demo&&showcase.dataset&&<SideCredit dataset={showcase.dataset}/>}<div className={styles.addMenu}><button disabled={intakeDisabled} onClick={()=>chooseFiles()}><Icon name="plus"/>画像</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダー</button></div></>:<div className={styles.resultOptions}><SubjectMetricSelect metric={metric} target={target} calibrated={calibrated} offered={resultMetricOffered} onSubject={chooseSubject} onMetric={chooseMetric} declaration={demo?undefined:{declared:declaredNow,disabled:r.busy,onToggle:()=>void declare()}}/>{<NucleolarStressList stains={(demo?field?.channels||data?.channels||[]:everyChannel).map(ch=>({id:ch.id,name:channelName(ch)}))} marker={colourHere(r.settings.nucleolarDefinition.marker||"")||null} unavailable={demo?"公開デモに記録のない組み合わせです":"このワークスペースでは、まだ選べません"} chosen={row=>rowVariants(row).includes(metric)&&metricStructure(metric,target)===row.subject&&(row.channel===null||row.channel===(demo?actualChannel:resultChannel))} offered={row=>!!themeVariant(row)} onChoose={row=>{const chosenVariant=themeVariant(row);if(!chosenVariant)return;chooseMetric(chosenVariant,row.subject,row.channel??channelFor(row.subject));if(row.channel)setStain({channel:row.channel});}}/>}{metricUsesChannel(metric)&&<label>染色<select value={resultChannel} onChange={e=>{setStain({channel:e.target.value});ask(metric,metricStructure(metric,target),e.target.value);}}>{everyChannel.filter(ch=>resultChannelOffered(ch.id)).map(ch=><option value={ch.id} key={ch.id}>{channelLabel(ch,everyChannel)}</option>)}</select></label>}</div>}</aside>
 
     <div className={styles.body}>
-      {/* The header has no room for it on a narrow screen, where this stands in its place, unless the image says it already. */}
-      {heldLine&&!(mode==="image"&&!r.operation&&r.edits.every(edit=>edit.state==="kept"||edit.field_id===field?.id))&&<p className={styles.heldLine} role="status">{operationText}</p>}
+      {/* The header has no room for it on a narrow screen, where this stands in its place, unless the image says it already.
+          A run has no other place for the whole of the reason. */}
+      {heldLine&&!(mode==="image"&&!r.operation&&r.edits.every(edit=>edit.state==="kept"||edit.field_id===field?.id))&&<p className={styles.heldLine} role="status" data-run={heldRun||undefined}>{heldRun?waitingInFull(operationText):operationText}</p>}
       {/* The empty workspace has a heading of its own (EmptyStart). */}
       {CLOUD_MODE&&(!!field||mode!=="image")&&<h1 className={styles.title}>画像解析</h1>}
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}

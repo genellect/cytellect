@@ -105,8 +105,8 @@ def test_a_correction_does_not_replace_what_was_chosen_since_or_what_a_screen_ad
     assert client.get(path).json() == adopted
 
 
-@pytest.mark.parametrize("since", [False, True])
-def test_a_correction_of_nuclei_keeps_nucleoli_that_were_adopted_while_it_waited(tmp_path, monkeypatch, since):
+@pytest.mark.parametrize(("since", "wanted"), [(False, True), (True, True), (True, False)])
+def test_a_correction_of_nuclei_keeps_nucleoli_that_were_adopted_while_it_waited(tmp_path, monkeypatch, since, wanted):
     """Those that were there when it was asked for go, as with every correction of their nuclei. Later ones stay, and it can be adopted by hand."""
     client, app, settings, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch)
     path, waiting, store = f"/v1/workspaces/{wid}/selection", f"/v1/workspaces/{wid}/waiting-edits", app.state.store
@@ -136,6 +136,11 @@ def test_a_correction_of_nuclei_keeps_nucleoli_that_were_adopted_while_it_waited
     assert entry["target_revisions"] == {"nuclei": nuclei, "nucleoli": "nucleoli"} and entry["revision_id"] == "nucleoli"
     [kept] = client.get(waiting).json()
     assert (kept["revision_id"], kept["corrected_revision_id"], kept["target"], kept["state"]) == (corrected, nuclei, "nuclei", "kept")
+    if not wanted:
+        assert client.post(f"/v1/jobs/{kept['job_id']}/cancel", headers=HEADERS).json() == {"cancelled": True}
+        assert client.get(waiting).json() == [] and client.post(f"/v1/jobs/{kept['job_id']}/cancel", headers=HEADERS).json() == {"cancelled": False}
+        assert client.get(path).json()["entries"][0] == entry
+        return
     assert adopt(corrected) == {"nuclei": corrected} and client.get(waiting).json() == []
 
 
@@ -234,7 +239,7 @@ def test_an_unmeasured_field_requires_a_reasoned_exclusion_and_the_selection_is_
     assert client.get(f"/v1/revisions/{rid}/workspace-selection").json() == selection
     # Changing adoption after preparation also invalidates inference submission.
     client.post(f"/v1/revisions/{rid}/review", headers=HEADERS, json={})
-    selection["entries"][-1]["exclusion_reason"] = None
+    next(entry for entry in selection["entries"] if entry["field_id"] == failed_field)["exclusion_reason"] = None
     save(client, wid, selection)
     request = common_request()
     request["selection"].update(metric="area_px", channel_id=None)
@@ -311,6 +316,75 @@ def test_selection_change_after_enqueue_stops_worker_before_calculation(tmp_path
     assert app.state.store.finish(job, error="workspace_selection_changed")
     assert app.state.store.one(jobs, id=job["id"])["state"] == "failed"
     assert client.get(f"/v1/jobs/{job['id']}/common-statistics").status_code == 404
+
+
+def cell_outlines(app, wid, fid, rid="cells"):
+    with app.state.store.transaction() as conn:
+        conn.execute(revisions.insert().values(id=rid, workspace_id=wid, state="succeeded", reviewed=False, created=1.0,
+                                               config={"field_ids": [fid], "recipe": {"source": "manual", "region_set_id": "cell"}}))
+    return rid
+
+
+@pytest.mark.parametrize("change", ["another target", "the same again", "another image", "other outlines", "left out", "taken back in"])
+def test_waiting_statistics_stop_only_for_a_change_of_what_they_read(tmp_path, change):
+    """In the Web service they can wait for days, and the researcher goes on: another target in the statistics, other images."""
+    client, app, wid, rid, selection, spec = selected_four_field_comparison(tmp_path)
+    store, first = app.state.store, selection["entries"][0]
+    if change == "taken back in":  # The set was put together without the image.
+        with store.transaction() as conn:
+            config = store.one(revisions, id=rid)["config"]
+            fid = first["field_id"]
+            config = {**config, "cohort_sources": {key: value for key, value in config["cohort_sources"].items() if key != fid},
+                      "workspace_selection": {**selection, "entries": [{**first, "exclusion_reason": "blurred"}, *selection["entries"][1:]]}}
+            conn.execute(update(revisions).where(revisions.c.id == rid).values(config=config))
+        assert client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=spec).json()["detail"] == "workspace_selection_changed"
+        return
+    queued = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=spec)
+    before, outlines = selection["version"], first["revision_id"]
+    if change in ("another target", "the same again"):
+        nuclei = store.one(revisions, id=outlines)["config"]
+        with store.transaction() as conn:
+            conn.execute(update(revisions).where(revisions.c.id == outlines).values(config={
+                **nuclei, "recipe": {**nuclei["recipe"], "source": "stardist_nuclear", "region_set_id": "nuclei"}}))
+        first["revision_id"] = cell_outlines(app, wid, first["field_id"])
+        selection = save(client, wid, selection)
+    if change == "the same again":
+        selection["entries"][0]["revision_id"] = outlines
+        selection = save(client, wid, selection)
+    if change == "another image":
+        added = make_field(client, wid).json()["id"]
+        selection = client.get(f"/v1/workspaces/{wid}/selection").json()
+        selection["entries"][-1]["revision_id"] = cell_outlines(app, wid, added)
+        selection = save(client, wid, selection)
+    if change == "other outlines":
+        old = store.one(revisions, id=outlines)
+        with store.transaction() as conn:
+            conn.execute(revisions.insert().values(**{**old, "id": "corrected"}))
+        first["revision_id"] = "corrected"
+        first.pop("target_revisions", None)
+        selection = save(client, wid, selection)
+    if change == "left out":
+        first["exclusion_reason"] = "blurred"
+        selection = save(client, wid, selection)
+    assert selection["version"] > before
+    real = change in ("other outlines", "left out")
+    again = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=spec)
+    assert (again.status_code, again.json()) == ((409, {"detail": "workspace_selection_changed"}) if real else (202, queued.json()))
+    from cytellect_worker.common_statistics import run_common_statistics
+
+    job = store.claim()
+    output = store.safe_path("results", job["id"])
+    if real:
+        with pytest.raises(ValueError, match="workspace_selection_changed"):
+            run_common_statistics(store, job, output)
+        output.mkdir(parents=True, exist_ok=True)
+    else:
+        run_common_statistics(store, job, output)
+    assert store.finish(job, store.relative_path(output))
+    from cytellect_api.db import jobs
+
+    ended = store.one(jobs, id=job["id"])
+    assert (ended["state"], ended["error"]) == (("failed", "workspace_selection_changed") if real else ("succeeded", None))
 
 
 def test_selection_change_during_calculation_is_fenced_without_removing_prior_artifact(tmp_path, monkeypatch):

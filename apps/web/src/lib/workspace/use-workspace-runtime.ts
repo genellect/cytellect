@@ -5,7 +5,7 @@ import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
+import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
@@ -507,7 +507,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function checkCurrent(){const id=workspace();
     // A correction that waited may have been adopted a moment ago: that is read, and the action goes on.
-    if(!await adapter.isSelectionCurrent(id)){if(known.size&&await adapter.changedByEdits(id,[...known.values()].map(value=>value.edit)))await refresh(id);else throw new Outdated("別の画面で採用状態が変わりました。再読み込みしてください。");}if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Outdated("染色設定が変更されています。再読み込みしてください。");}
+    if(!await adapter.isSelectionCurrent(id)){if(known.size&&await adapter.changedByEdits(id,[...known.values()].map(value=>value.edit)))await refresh(id);else throw new Outdated(SELECTION_CHANGED);}if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Outdated("染色設定が変更されています。再読み込みしてください。");}
   function currentSpecification(target:ReviewTarget){
     const saved:Record<string,unknown>={...specification.spec};
     if(requestedChoice!==undefined){if(requestedChoice)saved.requested_metric=requestedChoice;else delete saved.requested_metric;}
@@ -594,7 +594,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
    * changes nothing for them. */
   let entries:{of:unknown;byField:ReadonlyMap<string|null|undefined,SelectionEntry>}|null=null;
   function adoptionRecord(field:string){const selection=adapter.selection?.();if(!entries||entries.of!==selection)entries={of:selection,byField:new Map([...selection?.entries??[]].reverse().map(value=>[value.field_id,value]))};
-    const entry=entries.byField.get(field);return fingerprint([entry?.revision_id??null,Object.entries(entry?.target_revisions??{}).sort(),entry?.exclusion_reason??null]);}
+    const entry=entries.byField.get(field);return fingerprint([[...new Set([entry?.revision_id,...Object.values(entry?.target_revisions??{})].filter(Boolean))].sort(),entry?.exclusion_reason??null]);}
   /** The candidates of `target` one action adopts together: the run holding the most of them (a run is adopted whole),
    * or the fields' own candidates when they were made without a run. Where these can be adopted, so are those of the other runs
    * that can: images that came later were looked at in a run of their own. */
@@ -618,9 +618,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(excluded.length||brokenRuns().has(runId)||values.some((value,index)=>value.record!==undefined&&value.record!==adoptionRecord(ids[index])))return {fields:ids,state:"changed",blocking:excluded};
     return {fields:ids,state:"ready",blocking:[]};
   }
+  /** Adopts a run. Its fields that were given newer outlines since it began (a correction, another window) keep those, and the screen says so. */
+  async function acceptOthers(id:string):Promise<ReadonlySet<string>>{
+    const {kept=[],steps}=await adapter.acceptWorkspaceRun(workspace(),id)??{},others=new Set(steps?.map(step=>step.field_id)).size-kept.length;
+    if(kept.length)publish({error:[state.error,`${kept.map(shortName).join("、")}：この解析の間に輪郭が新しくなったため、新しい方を残しました。${others>0?`ほかの ${others} 視野には、解析の結果を採用しました。`:""}`].filter(Boolean).join("\n")});
+    return new Set(kept);
+  }
   async function acceptPrepared(field:string,target:ReviewTarget){
     if(!candidate(field,target))return false;
-    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;await adapter.acceptWorkspaceRun(workspace(),serverRun);rememberRunAdoption(run,id=>Object.values(candidateStore.get(id)??{}).some(value=>value?.runId===serverRun));
+    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;const kept=await acceptOthers(serverRun);rememberRunAdoption(run,id=>!kept.has(id)&&Object.values(candidateStore.get(id)??{}).some(value=>value?.runId===serverRun));
       // The run adopts all its fields: none of them keeps its candidates on screen (#326 D4).
       for(const [id,values] of [...candidateStore])if(id===field||Object.values(values).some(value=>value?.runId===serverRun))candidateStore.delete(id);
       await refresh(workspace());return true;}
@@ -923,7 +929,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       }
       if(!preview){const adopted=run.steps.map(step=>step.field_id).filter((id,index,all)=>all.indexOf(id)===index);
         publish({progress:progressOf(adopted,"採用中")});
-        await adapter.acceptWorkspaceRun(workspace(),run.id);rememberRunAdoption(run);for(const id of adopted)candidateStore.delete(id);
+        const kept=await acceptOthers(run.id);rememberRunAdoption(run,id=>!kept.has(id));for(const id of adopted)candidateStore.delete(id);
         // 採用中 stays until the adopted results are read, so a field never shows 未測定 in between.
         await refresh(workspace());
         const progress={...state.progress};for(const id of adopted)delete progress[id];publish({progress});}
@@ -1303,7 +1309,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     keptEdit(field:string,target:ReviewTarget){return state.edits.findLast(edit=>edit.state==="kept"&&edit.field_id===field&&edit.target===target&&currentTargets.get(field)?.[target]?.result.revision===edit.corrected_revision_id);},
     /** The correction that the image of these outlines draws: one that waits, or was kept. */
     drawnEdit(field:string,target:ReviewTarget){const edit=waitingEdit(field,target)??runtime.keptEdit(field,target);return edit?.target===target?edit:undefined;},
-    /** Withdraws one correction that waits: whether it did. One that has ended just before is shown. */
+    /** Withdraws one correction that waits, or gives up one that was kept: whether it did. One that has ended just before is shown. */
     async withdrawEdit(edit:WaitingEdit){
       try{const cancelled=await adapter.cancelJob(edit.job_id);if(cancelled)known.delete(edit.job_id);await followEdits();return cancelled;}catch(error){publish({error:message(error)});return undefined;}},
     /** Adopts a correction that was kept; what was made from the old outlines is no longer adopted, as after any correction. */

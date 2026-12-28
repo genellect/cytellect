@@ -627,7 +627,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | `cellpose_remote_failed`、`_output_invalid`、`_unreachable` | 核小体・細胞の検出に失敗しました。もう一度実行してください。 |
 | `cellpose_remote_disabled` | 核小体・細胞の検出：停止中 |
 | `upload_body_limit` | 送る内容が大きいため、受け付けられません。 |
-| 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：サービス全体の今月の枠」、`paused`「待機中：点検」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」 |
+| 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも {日付}）。」、`paused`「待機中：点検中です。終わると、自動で始まります。」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」。上の行と視野の一覧には始めの部分だけを出す：「待機中：今月の計算枠」「待機中：点検」「待機中：解析の計算機に接続できません」「待機中：画像の保管先に接続できません」 |
 | `stored_file_damaged` | 保存した画像か結果を読めませんでした。お問い合わせください。 |
 | `image_reader_changed`（K5-1） | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `cellpose_runtime_missing`、`cellpose_model_missing`、`_identity_mismatch`、`_integrity_failed`、`cellpose_gpu_unavailable`、`cellpose_remote_url_invalid`、`_rejected`、`_version_mismatch`、`_revoked`、`_quota_exceeded`、`_auth_required`、`fiji_not_configured`、`fiji_temporary_path_invalid`、`_too_long` | 検出を実行できませんでした。続く場合は、お問い合わせください。 |
@@ -1171,7 +1171,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 
 - 量は 10 億バイトを 1 GB とし、小数 1 桁。金額は出さない（料金が決まる段階 5 で W26 が足す）。
 - 枠の 80% を超えた項目があれば、解析の一覧の上に「画像の枠：{割合}% を使用。使い切ると、{月日} まで新しい解析が待ちます。」のように 1 行出す。100% なら「画像の枠：使い切り。再開日：{月日}」。
-- 待っている工程の理由（`jobs.waiting`）に、`lab_images`「待機中：今月の画像の枠。再開日：{月日}」を足す（ほかの理由は W09-2 が作った）。`budget` にも「再開日：{月日}」を続ける。
+- 待っている工程の理由（`jobs.waiting`）に、`lab_images`「待機中：今月の画像の枠。再開日：{月日}」を足す（ほかの理由は W09-2 が作った）。
 - 429 `lab_limit_reached` の `{日付}` は、`GET /v1/usage` の `resets` で埋める。
 
 **試験** `usage.test.ts`：上限が `null`、0、使い切り、月の境目。画面の数が、2 つの窓口の答えと同じ。コマンド：`pnpm --filter @cytellect/web test`

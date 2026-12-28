@@ -6,7 +6,7 @@ import {editLine} from "./waiting-edits";
 import type {ChannelDefinition} from "./grouping";
 import type {ReviewData} from "./review-preview";
 
-const BUDGET = "待機中：サービス全体の今月の枠", stain: ChannelDefinition = {token: "c1", stain: "DAPI", role: "nuclear", evidence: "user"};
+const BUDGET = "待機中：今月の計算枠", stain: ChannelDefinition = {token: "c1", stain: "DAPI", role: "nuclear", evidence: "user"};
 const result = (revision: string) => ({revision, field: "f1", rows: [], masks: {regions: [{id: 7, points: [[1, 1], [3, 1], [3, 3]]}], metadata: {mask_revision_id: revision}}, exclusions: [], measurement: null, backgrounds: {}}) as unknown as SavedResult;
 const square = [[1, 1], [3, 1], [3, 3]] as [number, number][];
 
@@ -53,7 +53,7 @@ async function service(mode: "cloud" | "local", readings: Array<object | Error |
     if (path.endsWith("/selection")) {selection = {...body as WorkspaceSelection, version: selection.version + 1};return structuredClone(selection);}
     if (/region-(edits|reconfigure)/.test(path)) {const sent = body as {field_id?: string; field_ids?: string[]}, job = `edit${++made}`;wait_for(job, sent.field_id ?? sent.field_ids![0]);return {job_id: job, revision_id: `r${made}`};}
     if (path.endsWith("/region-cohorts")) return {job_id: "cohort", revision_id: "together"};
-    if (path.endsWith("/cancel")) {const job = path.split("/").at(-2)!;if (ended.has(job)) return {cancelled: false};set(job, "cancelled");return {cancelled: true};}
+    if (path.endsWith("/cancel")) {const job = path.split("/").at(-2)!;if (waiting.some(edit => edit.job_id === job && edit.state === "kept")) {waiting = waiting.filter(edit => edit.job_id !== job);return {cancelled: true};}if (ended.has(job)) return {cancelled: false};set(job, "cancelled");return {cancelled: true};}
     return {};
   });
   const wait = async (ms?: number) => {waits.push(ms);await new Promise(resolve => setTimeout(resolve, 2));};
@@ -84,7 +84,7 @@ describe("a correction that waits for the budget", () => {
     expect([selection().entries[0].revision_id, adapter.selection()]).toEqual(["r2", selection()]);
   });
   it("is still followed after a night without a connection, and after the service was replaced", async () => {
-    const {adapter, recipe} = await service("cloud", [HELD, new TypeError("Failed to fetch"), {fails: 503}, HELD, DONE]);
+    const {adapter, recipe} = await service("cloud", [HELD, new TypeError("Failed to fetch"), {fails: 503}, {fails: 429}, HELD, DONE]);
     expect((await adapter.editMask("w", result("r1"), recipe, "add", square)).revision).toBe("r2");
     const refused = await service("cloud", [HELD, {fails: 401}]);
     await expect(refused.adapter.editMask("w", result("r1"), recipe, "add", square)).rejects.toMatchObject({status: 401});
@@ -159,6 +159,32 @@ describe("the workspace while corrections wait", () => {
     const excluded = runtime.excludeField("f2", "blurred");await vi.waitFor(() => expect(now().waiting).not.toBe(""));
     end();await detected;await excluded;
     await vi.waitFor(() => expect(adopted()).toBe("r2"));expect([now().error, selection().entries[1].exclusion_reason, runtime.canUndo("f1", "nuclei")]).toEqual(["", "blurred", true]);
+  });
+  it.each(["one of three", "the only one"])("adopts a run without the field whose correction came first, and says so (%s)", async fields => {
+    const {runtime, adapter, now, edit, set, adopted, change} = await service("cloud", [HELD]);
+    await runtime.load("w");await edit();
+    const ids = fields === "the only one" ? ["f1"] : ["f1", "f2", "f3"], steps = ids.map(field_id => ({field_id, target: "nuclei", state: "succeeded", revision_id: `run-${field_id}`}));
+    let end = () => undefined as void;const begun = vi.fn(async () => ({id: "run", state: "running", steps: steps.map(step => ({...step, state: "running", revision_id: null}))}));
+    Object.assign(adapter, {startWorkspaceRun: begun, waitWorkspaceRun: async () => {await new Promise<void>(resolve => {end = resolve as never;});return {id: "run", state: "succeeded", steps: []};},
+      // As accept_run (workspace_runs.py) does.
+      acceptWorkspaceRun: async () => {for (const {field_id, revision_id} of steps) if (field_id !== "f1") change(field_id, {revision_id});return {id: "run", state: "adopted", steps, kept: ["f1"]};}});
+    const run = runtime.run("nuclei", ids);await vi.waitFor(() => expect(now().busy).toBe(true));
+    set("edit2", "succeeded");await vi.waitFor(() => expect(now().edits).toEqual([]));end();await run;
+    await vi.waitFor(() => expect(adopted()).toBe("r2"));
+    expect([adopted("f2"), begun.mock.calls.length, runtime.canUndo("f1", "nuclei")]).toEqual([fields === "the only one" ? "r1-f2" : "run-f2", 1, true]);
+    expect(now().error).toBe(`A01：この解析の間に輪郭が新しくなったため、新しい方を残しました。${fields === "the only one" ? "" : "ほかの 2 視野には、解析の結果を採用しました。"}`);
+  });
+  it("gives up one that was kept", async () => {
+    const {runtime, wait_for, set, adopted, now} = await service("cloud", [HELD]);
+    wait_for("edit2");await runtime.load("w");set("edit2", "kept");await vi.waitFor(() => expect(runtime.keptEdit("f1", "nuclei")).toBeDefined());
+    expect(await runtime.withdrawEdit(runtime.keptEdit("f1", "nuclei")!)).toBe(true);
+    expect([runtime.keptEdit("f1", "nuclei"), adopted(), now().error]).toEqual([undefined, "r1", ""]);
+  });
+  it("goes on asking when the service says that it was asked too often", async () => {
+    const {runtime, adapter, wait_for, set, adopted} = await service("cloud", [HELD]), {ApiError} = await import("../api"), {followEdits} = adapter;
+    let asked = 0;adapter.followEdits = (id, told) => followEdits(id, edits => {if (asked++ === 1) throw new ApiError("rate_limited", 429);return told(edits);});
+    wait_for("edit2");await runtime.load("w");await vi.waitFor(() => expect(asked).toBeGreaterThan(2));
+    set("edit2", "succeeded");await vi.waitFor(() => expect(adopted()).toBe("r2"));
   });
   it("looks again for what was adopted when the service did not answer", async () => {
     const {runtime, adapter, change, adopted} = await service("cloud", [DONE]), ask = adapter.isSelectionCurrent, {ApiError} = await import("../api");

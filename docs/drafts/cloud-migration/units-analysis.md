@@ -703,7 +703,7 @@
    | 所 | いま | 直した後 |
    |---|---|---|
    | 工程を待ち行列に入れる時 | 染色の設定の全部が同じ | その画像の染色が同じ |
-   | `accept_run` | 採用の記録と染色の全部が同じ | 実行に入っている画像の分が同じ。違えば、いまと同じ 409 `workspace_selection_changed` か `channel_assignments_changed` |
+   | `accept_run` | 採用の記録と染色の全部が同じ | 実行に入っている画像の分が同じ。除外か染色が違えば、いまと同じ 409 `workspace_selection_changed` か `channel_assignments_changed`。輪郭だけが新しくなった画像は、それを残し、ほかの画像を採用する（K6-2 の画面の PR から） |
    | `GET …/runs` の `spec_current` | 染色の設定の全部が同じ | 実行に入っている画像の分が同じ |
    | `same_detection_spec` | `channel_assignment_version` も比べる | 比べない（染色は画像ごとに比べるため） |
 
