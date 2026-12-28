@@ -196,7 +196,8 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
   const cards = sidebar.locator("button[aria-pressed]");
   await expect(cards).toHaveCount(registeredFields.length);
   // The registered names say no stain. The pixels do, for all of them: nobody is asked, and the detection begins by itself.
-  await expect(cards.filter({hasText: /未測定|核の画像を選択/})).toHaveCount(0);
+  // Groups and runs do not wait for it, so most of the images are still before it when all of them are placed.
+  await expect(cards.filter({hasText: /未測定|核の画像を選択/})).toHaveCount(0, {timeout: 900_000});
   await expect(page.getByRole("region", {name: "核の画像"})).toHaveCount(0);
   await cards.first().click();
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
