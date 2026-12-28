@@ -100,6 +100,19 @@ def test_it_is_not_placed_with_an_image_that_can_change(load):
         load(**{**GIVEN, "CYTELLECT_WORKER_IMAGE": "ghcr.io/somebody/an-image:latest"})
 
 
+@pytest.mark.parametrize("mode", ["push", "pull", "off", "Pull", "pull ", "both"])
+def test_it_is_placed_with_the_ways_to_get_jobs_that_the_api_knows(load, mode):
+    """Another one would give the containers the shorter time without a word."""
+    from cytellect_api.config import CLOUD_OPTIONAL
+
+    given = {**GIVEN, "CYTELLECT_DISPATCH_MODE": mode}
+    if CLOUD_OPTIONAL["CYTELLECT_DISPATCH_MODE"](mode, "staging"):
+        assert load(**given).asked["timeout"] == (1200 if mode == "pull" else 600)
+    else:
+        with pytest.raises(SystemExit, match="modal_analysis_dispatch_mode_unknown"):
+            load(**given)
+
+
 @pytest.fixture
 def container(load, tmp_path, monkeypatch):
     """The object that Modal makes in a container, with another program in the place of the runner."""
