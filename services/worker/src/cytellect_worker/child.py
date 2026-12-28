@@ -12,19 +12,17 @@ import psutil
 from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, jobs, workspaces
-from cytellect_api.files import ReaderChanged, StorageError, StoredFileDamaged
 from cytellect_api.storage import read_json, write_json
 
-from .errors import ERROR_CODES, SAFE_ERRORS
+from .errors import ERROR_CODES, SAFE_ERRORS, storage_code
 from .main import run_analysis, run_export, run_statistics, run_table_statistics
 from .supervision import SIGN, terminate_tree
 
 
 def error_code(error: Exception) -> str:
     """What is saved of the error that ended a job. The text of a fault of the storage is the storage's own."""
-    for fault, code in ((StorageError, "storage_unavailable"), (StoredFileDamaged, "stored_file_damaged"), (ReaderChanged, "image_reader_changed")):
-        if isinstance(error, fault):
-            return code
+    if (code := storage_code(error)) is not None:
+        return code
     return str(error) if str(error) in ERROR_CODES | SAFE_ERRORS else "analysis_failed"
 
 

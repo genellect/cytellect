@@ -99,8 +99,8 @@ def send(upload: Mapping[str, Any], path: Path, waits: tuple[float, ...] = WAITS
 class Runner:
     """The jobs of one container, one after another. An engine that runs, and the files, stay for the next job of the same analysis."""
 
-    def __init__(self, root: Path, *, waits: tuple[float, ...] = WAITS, memory_mb: int = 4096, warm: bool = True):
-        self.root, self.waits, self.memory_mb = root, waits, memory_mb
+    def __init__(self, folder: Path, *, waits: tuple[float, ...] = WAITS, memory_mb: int = 4096, warm: bool = True):
+        self.folder, self.waits, self.memory_mb = folder, waits, memory_mb
         self.worker = {"image": os.environ.get("MODAL_IMAGE_ID"), "version": os.environ.get("CYTELLECT_CODE_REVISION"), "cpu": None, "gpu": None}
         self._session = AnalysisSession(short_engine=True) if warm else None
         self._workspace: str | None = None
@@ -113,8 +113,8 @@ class Runner:
         """Nothing of another analysis stays, neither in a process nor on the disk."""
         if workspace != self._workspace:
             self.close()
-            shutil.rmtree(self.root, ignore_errors=True)
-            self.root.mkdir(parents=True)
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self.folder.mkdir(parents=True)
             self._workspace = workspace
 
     def do(self, ticket: str, base: str, boot_seconds: float = 0.0) -> Said:
@@ -145,7 +145,7 @@ class Runner:
         ended: Ended | None = None
         try:
             self._begin(work["rows"]["workspaces"][0]["id"])
-            ended = run_bundle(self.root, work, self._session, cancel, self.memory_mb)
+            ended = run_bundle(self.folder, work, self._session, cancel, self.memory_mb)
             error = "job_cancelled" if cancel.is_set() else ended.error
             if error is None:
                 error = self._send(service, work, ended, cancel)
@@ -171,7 +171,7 @@ class Runner:
     def _send(self, service: Service, work: Mapping[str, Any], ended: Ended, cancel: threading.Event) -> str | None:
         """The files of a result to their objects. The code of what went wrong, or None."""
         job = work["rows"]["jobs"][0] if len(work["rows"]["jobs"]) == 1 else next(row for row in work["rows"]["jobs"] if row["id"] == work["job"])
-        folder = self.root / "packed"
+        folder = self.folder / "packed"
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir()
         assert ended.output is not None

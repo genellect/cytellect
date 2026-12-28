@@ -206,7 +206,7 @@ def test_the_place_of_a_cancelled_job_goes_to_the_next_one(tmp_path, storage):
 
 def test_a_job_whose_bundle_cannot_be_made_fails_and_says_why(web, monkeypatch):
     def damaged(store, job):
-        raise StoredFileDamaged("stored_file_damaged")
+        raise StoredFileDamaged("lab_mismatch")
 
     queued = web.analysis()
     monkeypatch.setattr(worker_routes, "job_bundle", damaged)

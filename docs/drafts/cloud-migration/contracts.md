@@ -318,7 +318,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 | 窓口 | 依頼 | 応答 |
 |---|---|---|
-| `POST start` | `{"worker": {"image", "version", "cpu", "gpu", "nonce"}}` | `{"session", "heartbeat_seconds", "run_seconds", "job", "rows", "files", "absent"}` |
+| `POST start` | `{"worker": {"image", "version", "cpu", "gpu", "nonce"}}` | `{"session", "heartbeat_seconds", "run_seconds", "job", "rows", "files", "absent_rows", "absent_files"}` |
 | `POST claim` | 同上（`pull` だけ） | 同上。仕事がなければ 204 |
 | `POST heartbeat` | `{}` | `{"continue": true}` |
 | `POST outputs` | `{"files": [{"path", "bytes", "sha256", "stored_bytes"}]}` | `{"uploads": [{"path", "url", "headers"}]}` |
@@ -327,7 +327,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
 - `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。API は、その時は新しい台を起こさない。
-- `absent` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
+- `absent_rows` と `absent_files` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
 - `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
 - `outcome` は、`revisions.outcome` に入れる。
 - `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。

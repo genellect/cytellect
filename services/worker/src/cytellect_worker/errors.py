@@ -6,6 +6,7 @@ from cytellect_analysis.experiment_strata import SAFE_ERROR_CODES as STRATUM_ERR
 from cytellect_analysis.plan_adoption import SAFE_ERROR_CODES as PLAN_ADOPTION_ERRORS
 from cytellect_analysis.planning import SAFE_ERROR_CODES as PLANNING_ERRORS
 from cytellect_analysis.region_comparison import SAFE_ERROR_CODES as REGION_COMPARISON_ERRORS
+from cytellect_api.files import ReaderChanged, StorageError, StoredFileDamaged
 
 SAFE_ERRORS = frozenset(
     {
@@ -195,3 +196,11 @@ RUN_ERRORS = frozenset({
     "job_time_limit", "job_memory_limit", "job_resource_monitor_failed", "job_cancelled", "worker_process_failed", "worker_process_start_failed",
     "worker_process_stop_failed", "worker_supervision_failed", "worker_interrupted", "storage_unavailable", "output_not_allowed",
     "output_missing", "compression_failed"})
+
+
+def storage_code(error: Exception) -> str | None:
+    """What a job says whose files could not be read. By the kind of the error: its text is for the log."""
+    for fault, code in ((StorageError, "storage_unavailable"), (StoredFileDamaged, "stored_file_damaged"), (ReaderChanged, "image_reader_changed")):
+        if isinstance(error, fault):
+            return code
+    return None

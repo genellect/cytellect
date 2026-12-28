@@ -270,6 +270,7 @@ def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeyp
 READS_THE_ENVIRONMENT = {
     "services/api/src/cytellect_api/config.py": "checks the settings that the service needs",
     "services/api/src/cytellect_api/cloud/dispatch.py": "a ticket of one environment opens nothing in the other",
+    "services/api/src/cytellect_api/cloud/worker_routes.py": "a ticket of one environment opens nothing in the other",
     "services/api/src/cytellect_api/cloud/app.py": "tells the layer that reads the statements",
     "services/api/src/cytellect_api/cloud/logs.py": "names it to the service for errors",
     "services/api/src/cytellect_api/cloud/identity.py": "a statement for one environment opens nothing in the other",
@@ -305,6 +306,9 @@ def test_the_calculations_do_not_know_where_they_run():
 
 # The routes
 
+ASKED_BY_CONTAINERS = ("start", "heartbeat", "outputs", "finish")  # services/app-worker/src/route.ts lets these through
+
+
 def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):
     here, there = create_app(Settings(tmp_path / "pc")), service(tmp_path / "service")
     removed = {("POST", "/v1/invitations/redeem"): 404, ("DELETE", "/v1/session"): 405,
@@ -312,8 +316,10 @@ def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):
               ("POST", "/v1/workspaces/{wid}/imports"): 405}
     assert operations(here) - operations(there) == set(removed)
     assert operations(there) - operations(here) == {("GET", "/v1/ready"), ("GET", "/v1/jobs/{jid}/files/{name}/link"),
-                                                      ("POST", "/v1/internal/maintenance/tick")}
-    assert [route.path for route in there.routes if not route.include_in_schema] == ["/v1/ready", "/v1/internal/maintenance/tick"]  # No screen asks for them.
+                                                      ("POST", "/v1/internal/maintenance/tick"),
+                                                      *(("POST", f"/v1/internal/worker/{name}") for name in ASKED_BY_CONTAINERS)}
+    assert [route.path for route in there.routes if not route.include_in_schema] == [  # No screen asks for them.
+        "/v1/ready", "/v1/internal/maintenance/tick", *(f"/v1/internal/worker/{name}" for name in ASKED_BY_CONTAINERS)]
     client = signed_in(there)
     wid = client.post("/v1/workspaces", json={"title": "w"}).json()["id"]
     for (method, path), status in removed.items():

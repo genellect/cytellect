@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..config import Settings
 from ..db import Store, attempts, jobs, revisions
-from ..files import STORAGE_FAULTS, StorageError
+from ..files import StorageError
 from . import job_queue, tickets
 from .bundle import job_bundle
 from .dispatch import dispatch
@@ -132,10 +132,12 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         except StorageError:
             raise  # Asked again it may answer. If not, the job is taken back when nobody is heard of.
         except Exception as error:
-            code = str(error) if isinstance(error, STORAGE_FAULTS) else "analysis_failed"
-            noted("job_failed", job, claims["attempt"], "ERROR", code=_error_of(code), **described(error))
+            from cytellect_worker.errors import storage_code
+
+            code = storage_code(error) or "analysis_failed"
+            noted("job_failed", job, claims["attempt"], "ERROR", code=code, **described(error))
             with store.transaction() as conn:
-                job_queue.finish(store, conn, job["id"], claims["attempt"], job["stage"], result_dir=None, error=_error_of(code), outcome=None,
+                job_queue.finish(store, conn, job["id"], claims["attempt"], job["stage"], result_dir=None, error=code, outcome=None,
                                  seconds=None, now=store.now(conn))
             hand_over(job["workspace_id"])
             raise HTTPException(409, "ticket_superseded") from None
