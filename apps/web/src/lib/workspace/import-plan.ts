@@ -70,10 +70,16 @@ function read(paths: readonly string[]): Read[] {
   return paths.map(path => found.get(path)!);
 }
 
+/** The groups are read from the same names right after the fields. */
+let latest: {key: string; read: Read[][]} | null = null;
 /** The pictures among some files, as their names read. */
 function readings(paths: Iterable<string>): Read[][] {
   // Read in one order, so that the same files always make the same fields.
-  const pictures = [...paths].filter(path => PICTURE.test(path) && !NONE.test(path)).sort();
+  const pictures = [...paths].filter(path => PICTURE.test(path) && !NONE.test(path)).sort(), key = pictures.join("\u0000");
+  if (latest?.key !== key) latest = {key, read: formatsOf(pictures)};
+  return latest.read;
+}
+function formatsOf(pictures: readonly string[]): Read[][] {
   // Pictures that were saved in two formats (A01_DAPI.tif, A01_DAPI.jpg) are read format by format.
   const formats = new Map<string, string[]>(), stems = new Set<string>();let twice = false;
   for (const path of pictures) {

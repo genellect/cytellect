@@ -182,27 +182,33 @@ function fit(a: Column, b: Column): number {
  * the place of a short one (H3K4me3 over DAPI). */
 const LEFT_OUT = -0.4, LEFT_TOO = -0.1;
 
+/** The best scores of the first i columns of `a` and j of `b`, in one row for each i, by what stands at the end: two laid over each other, one of
+ * `a` alone, or one of `b`. Names that everybody writes in another way are compared by the thousand, so this is written for speed. */
+function scoresOf(a: readonly Column[], b: readonly Column[]): {width: number; ends: readonly [over: Float64Array, left: Float64Array, right: Float64Array]} {
+  const width = b.length + 1, size = (a.length + 1) * width, over = new Float64Array(size), left = new Float64Array(size), right = new Float64Array(size);
+  for (let i = 0, at = 0; i <= a.length; i++) for (let j = 0; j < width; j++, at++) {
+    const both = i && j ? Math.max(over[at - width - 1], left[at - width - 1], right[at - width - 1]) : -Infinity;
+    over[at] = both > -Infinity ? both + fit(a[i - 1], b[j - 1]) : at ? -Infinity : 0;
+    left[at] = i ? Math.max(over[at - width] + LEFT_OUT, left[at - width] + LEFT_TOO, right[at - width] + LEFT_OUT) : -Infinity;
+    right[at] = j ? Math.max(over[at - 1] + LEFT_OUT, left[at - 1] + LEFT_OUT, right[at - 1] + LEFT_TOO) : -Infinity;
+  }
+  return {width, ends: [over, left, right]};
+}
+const scoreOf = (a: readonly Column[], b: readonly Column[]) => Math.max(...scoresOf(a, b).ends.map(scores => scores.at(-1)!));
 /** Lays the columns `b` over the columns `a`: for each step the column of each side, or null where one has none. */
-function overlay(a: readonly Column[], b: readonly Column[]): {score: number; steps: Array<[number | null, number | null]>} {
-  // The best of the first i and j columns that ends with two laid over each other (0), with one of `a` alone (1), or of `b` (2).
-  const best = [0, 1, 2].map(() => Array.from({length: a.length + 1}, () => new Array<number>(b.length + 1).fill(-Infinity)));
-  const before = (end: number, i: number, j: number): [score: number, end: number] => {
-    let found: [number, number] = [-Infinity, 0];
-    for (const other of [0, 1, 2]) {const score = best[other][i][j] + (end ? other === end ? LEFT_TOO : LEFT_OUT : 0);if (score > found[0]) found = [score, other];}
+function overlay(a: readonly Column[], b: readonly Column[]): Array<[number | null, number | null]> {
+  const {width, ends} = scoresOf(a, b), last = ends.map(scores => scores.at(-1)!), steps: Array<[number | null, number | null]> = [];
+  /** What stood before a column that ends so. */
+  const before = (end: number, at: number) => {
+    let found = 0, most = -Infinity;
+    for (const other of [0, 1, 2]) {const score = ends[other][at] + (end ? other === end ? LEFT_TOO : LEFT_OUT : 0);if (score > most) [most, found] = [score, other];}
     return found;
   };
-  best[0][0][0] = 0;
-  for (let i = 0; i <= a.length; i++) for (let j = 0; j <= b.length; j++) {
-    if (i && j) best[0][i][j] = before(0, i - 1, j - 1)[0] + fit(a[i - 1], b[j - 1]);
-    if (i) best[1][i][j] = before(1, i - 1, j)[0];
-    if (j) best[2][i][j] = before(2, i, j - 1)[0];
-  }
-  const last = [0, 1, 2].map(end => best[end][a.length][b.length]), score = Math.max(...last), steps: Array<[number | null, number | null]> = [];
-  for (let i = a.length, j = b.length, end = last.indexOf(score); i || j;) {
-    const [, other] = before(end, end === 2 ? i : i - 1, end === 1 ? j : j - 1);
+  for (let i = a.length, j = b.length, end = last.indexOf(Math.max(...last)); i || j;) {
+    const other = before(end, (end === 2 ? i : i - 1) * width + (end === 1 ? j : j - 1));
     steps.push([end === 2 ? null : --i, end === 1 ? null : --j]);end = other;
   }
-  return {score, steps: steps.reverse()};
+  return steps.reverse();
 }
 
 /** Numbers of one length written without a gap may hold several counts (001001003): they are cut where they change, each
@@ -231,13 +237,14 @@ function cutLongNumbers(rows: ReadonlyArray<readonly Token[]>): ReadonlyArray<re
 
 /** How much of a name has to fit for it to be laid over others: less where both are set apart by the same separators, as one
  * word may be cut into many pieces (GFP_H3K4me1 over GFP_DAPI). And how many ways of writing are compared with each other: in
- * a folder of names that are nearly all written differently there is little to compare. */
-const ALIKE = 0.45, SPACED_ALIKE = 0.25, WAYS = 48;
+ * a folder of names that are nearly all written differently there is little to compare, and less the longer they are (sentences). */
+const ALIKE = 0.45, SPACED_ALIKE = 0.25, WAYS = 48, CELLS = 60_000;
 interface Way {names: number[]; rows: ReadonlyArray<readonly Token[]>; columns: Column[]; own: number; gaps: string}
 
 /** Lays names over each other, each given as its stretches. Names cut into the same kinds of stretches lie over each other at
- * once. The others follow from the most alike to the least, and names that fit nowhere start a layout of their own. */
-export function layouts(cut: ReadonlyArray<readonly Token[]>): Layout[] {
+ * once. The others follow from the most alike to the least, and names that fit nowhere start a layout of their own. `whole`: only
+ * whether one layout holds all of them is asked, and the second one ends the search. */
+export function layouts(cut: ReadonlyArray<readonly Token[]>, whole = false): Layout[] {
   const shapes = new Map<string, number[]>();
   cut.forEach((row, index) => {const shape = row.map(token => token.kind[0]).join(""), members = shapes.get(shape);if (members) members.push(index);else shapes.set(shape, [index]);});
   const ways: Way[] = [...shapes.values()].sort((a, b) => b.length - a.length).map(members => {
@@ -245,26 +252,31 @@ export function layouts(cut: ReadonlyArray<readonly Token[]>): Layout[] {
     return {names: members, rows, columns, own: columns.reduce((sum, column) => sum + fit(column, column), 0), gaps: rows[0].filter(token => token.kind === "between").map(token => token.text).join("\u0000")};
   });
   // A long word in the place of a short one (A01_H3K9me3, A01_actin) does not make two names different.
-  const share = (a: Way, b: Way) => a.own && b.own ? overlay(a.columns, b.columns).score / Math.min(a.own, b.own) / (a.gaps === b.gaps ? SPACED_ALIKE : ALIKE) : 0;
+  const share = (a: Way, b: Way) => a.own && b.own ? scoreOf(a.columns, b.columns) / Math.min(a.own, b.own) / (a.gaps === b.gaps ? SPACED_ALIKE : ALIKE) : 0;
   const result: Layout[] = [], waiting = new Set(ways);
   while (waiting.size) {
     const [first] = waiting;
     waiting.delete(first);
     let layout: Layout = {names: [...first.names], rows: first.rows}, columns = first.columns;
-    const near = new Map([...waiting].slice(0, WAYS).map(way => [way, share(first, way)]));
+    let cells = 0;
+    const near = new Map([...waiting].slice(0, WAYS).filter((way, at) => (cells += first.columns.length * way.columns.length) < CELLS || at < 3).map(way => [way, share(first, way)]));
     for (;;) {
       const next = [...near.entries()].filter(([way, value]) => waiting.has(way) && value >= 1).sort((a, b) => b[1] - a[1])[0]?.[0];
       if (!next) break;
-      const {steps} = overlay(columns, next.columns);
+      const steps = overlay(columns, next.columns);
       waiting.delete(next);
       layout = {names: [...layout.names, ...next.names], rows: [...layout.rows.map(row => steps.map(([a]) => a === null ? null : row[a])), ...next.rows.map(row => steps.map(([, b]) => b === null ? null : row[b]))]};
       columns = describe(layout.rows);
       for (const [way, value] of near) if (waiting.has(way)) near.set(way, Math.max(value, share(next, way)));
     }
     result.push(layout);
+    if (whole && result.length > 1) break;
   }
   return result;
 }
+
+/** The layout that holds all names, or null. */
+export function layoutOfAll(cut: ReadonlyArray<readonly Token[]>): Layout | null {const [first, ...others] = layouts(cut, true);return others.length ? null : first;}
 
 /** A part: neighbouring columns that change together, and with a number the marker that says what it counts. */
 export interface Part {from: number; to: number; marker: number | null}

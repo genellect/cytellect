@@ -566,9 +566,11 @@ function read(all: readonly Named[]): ExperimentReading {
   const words = said.filter(column => !habits.includes(column)), chosen = telling(words, size), odd = new Map([...strangers(words, joint(size, ...chosen.map(({ids}) => ids))), ...remarks(words, folders)]);
   if (odd.size) return beside(all, odd);
 
-  let factors = factorsOf(words, chosen, size);
+  // Free sentences differ in dozens of words, and which of them belong together is not worth the search: they are notes in any case.
+  const free = chosen.length > 12 && distinct(joint(size, ...chosen.map(({ids}) => ids))) > size / 2;
+  let factors = free ? [] : factorsOf(words, chosen, size);
   // Names of which nearly every one says something else are notes, not conditions.
-  const notes = factors.some(factor => factor.columns.length > 2 && distinct(factor.ids) > Math.max(12, size / 3)) || factors.length > 3 && distinct(joint(size, ...factors.map(({ids}) => ids))) > size / 2;
+  const notes = free || factors.some(factor => factor.columns.length > 2 && distinct(factor.ids) > Math.max(12, size / 3)) || factors.length > 3 && distinct(joint(size, ...factors.map(({ids}) => ids))) > size / 2;
   if (notes) factors = [];
   // Right and left are two groups of one animal where the names tell no others; beside others they are taken together.
   const sides = factors.length || notes ? [] : varied.filter(({kind, marks}) => kind === "side" && marks.filter(Boolean).length >= 0.9 * size).slice(0, 1);

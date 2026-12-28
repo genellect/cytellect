@@ -13,7 +13,7 @@
  * has the same partners.
  */
 import {isAntibody, isNuclei, ACQUISITION, CARRIER, CHANNEL_MARKER, COUNTED, OTHER_MARKER, UNIT, isControl, isPlainLight, isProcessing, isWavelength, stainIn, stainOf, wordKind} from "./channel-words";
-import {GAP, layouts, partTokens, parts, signed, span, splitPath, tokens, type Cut, type Layout, type Part, type Range, type Token} from "./name-parts";
+import {GAP, layoutOfAll, layouts, partTokens, parts, signed, span, splitPath, tokens, type Cut, type Layout, type Part, type Range, type Token} from "./name-parts";
 
 /** The colour of one file and the field it belongs to. */
 export interface Placement {
@@ -287,8 +287,9 @@ function folderNames(folders: readonly string[], level: number): Stretch {
 function folderStretches(folders: readonly string[], level: number): Stretch[] {
   const texts = [...new Set(folders)], row = new Map(texts.map((text, index) => [text, index]));
   if (texts.length < 2) return [];
-  const [layout, ...others] = layouts(texts.map(tokens)), order = new Map(layout.names.map((name, index) => [name, index]));
-  if (others.length) return [folderNames(folders, level)];
+  const layout = layoutOfAll(texts.map(tokens));
+  if (!layout) return [folderNames(folders, level)];
+  const order = new Map(layout.names.map((name, index) => [name, index]));
   const at = folders.map(folder => order.get(row.get(folder)!)!);
   return stretchesOf(texts, layout, texts.map(tokens), level).map(({values, cuts, marked}) => ({level, values: at.map(index => values[index]), cuts: at.map(index => cuts[index]), marked: at.map(index => marked[index])}));
 }
