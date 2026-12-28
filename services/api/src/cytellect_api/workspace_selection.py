@@ -207,11 +207,9 @@ def outlines_of(row) -> set[str]:
 
 def family_outlines(known, row, target) -> set[str]:
     """Those of them that belong with the outlines of `target`: cells stand alone, and nuclei, nucleoli and nucleoplasm are made from
-    one another, as `update_target_adoption` treats them. `known`: the revisions that the row names."""
-    def of_cells(rid):
-        return known[rid]["config"].get("recipe", {}).get("region_set_id") == "cell"
-
-    return {rid for rid in outlines_of(row) if rid in known and of_cells(rid) == (target == "cell")}
+    one another, as `update_target_adoption` treats them. The nuclei that the recipe of Cellpose cells names do not make them one family:
+    the detection of cells does not read them (docs/methods.md). `known`: the revisions that the row names."""
+    return {rid for rid in outlines_of(row) if rid in known and (revision_target(known[rid]) == "cell") == (target == "cell")}
 
 
 def same_sources(config, selection) -> bool:

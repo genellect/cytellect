@@ -1133,6 +1133,22 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     expect(acceptWorkspaceRun.mock.calls.map(call=>call[1])).toEqual(["measure"]);
     expect(runtime.candidateResult("f2","nuclei")?.revision).toBe("rev-f2");
   });
+  it.each(["accept","measure"] as const)("keeps the candidates of cells for their own conditions when nuclei of the same images are adopted: %s",async way=>{
+    const {runtime,adapter,startWorkspaceRun,acceptWorkspaceRun}=three(recipe=>[step(recipe,"f3")]),start=startWorkspaceRun.getMockImplementation()!;
+    const cells={id:"cells",workspace_id:"w",spec_version:1,target:"cell",state:"succeeded",created:1,updated:1,
+      steps:[step({id:"region-2d",version:"1.0.0",source:"manual",region_set_id:"cell",label:"細胞ROI",defining_channel_id:"c4"} as Recipe,"f3","succeeded",{target:"cell",revision_id:"rev-cells"})]} as Run;
+    startWorkspaceRun.mockImplementation(async(w,body)=>(body as {target?:string}).target==="cell"?cells:await start(w,body));
+    const wait=(adapter as unknown as {waitWorkspaceRun:(w:string,id:string)=>Promise<Run>}),waited=wait.waitWorkspaceRun;wait.waitWorkspaceRun=async(w,id)=>id==="cells"?cells:await waited(w,id);
+    await runtime.load("w");await runtime.preview("f3","cell");
+    expect(runtime.candidateResult("f3","cell")?.revision).toBe("rev-cells");
+    if(way==="accept"){await runtime.preview("f3","nuclei");await runtime.acceptRun("nuclei");}else await runtime.run("nuclei",["f3"]);
+    expect(acceptWorkspaceRun.mock.calls.map(call=>call[1])).toEqual([way==="accept"?"preview":"measure"]);
+    expect(runtime.candidateResult("f3","nuclei")).toBeUndefined();
+    // The saved target is part of the conditions: asked for cells again, the screen has them while the run starts.
+    expect(runtime.candidateResult("f3","cell")).toBeUndefined();
+    startWorkspaceRun.mockImplementation(()=>new Promise(()=>{}));void runtime.preview("f3","cell").catch(()=>undefined);
+    await vi.waitFor(()=>expect(runtime.candidateResult("f3","cell")?.revision).toBe("rev-cells"));
+  });
   it("says why a run cannot be adopted instead of offering it: a failed field, a background region, a change since",async()=>{
     const failed=three(recipe=>[step(recipe,"f1"),step(recipe,"f2"),step(recipe,"f3","failed")],"failed");
     await failed.runtime.load("w");await failed.runtime.preview("f1","nuclei").catch(()=>undefined);

@@ -546,6 +546,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** What such a text, or an `adoptionRecord`, says for one target. Nuclei, nucleoli and nucleoplasm are made from one another and share the
    * third line; cells have the fourth, and what is adopted of the ones changes nothing for the others (`family_outlines` of the service). */
   const saysOf=(text:string,target:ReviewTarget)=>{const lines=text.split("\n");lines.splice(target==="cell"?2:3,1);return lines.join("\n");};
+  const sameOutlines=(key:string,target:ReviewTarget)=>(key==="cell")===(target==="cell");
+  /** Lets go of a field's candidates of a target and of those made from the same outlines. The others stay, for when the conditions they
+   * were made under, of which the target is one, are in use again. */
+  function dropCandidates(field:string,target:ReviewTarget){
+    const left=Object.entries(candidateStore.get(field)??{}).filter(([key])=>!sameOutlines(key,target));
+    if(left.length)candidateStore.set(field,Object.fromEntries(left));else candidateStore.delete(field);
+  }
   let conditions:{of:unknown[];text:string;stains:Map<string,string>}|null=null;
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value&&saysOf(value.settingsFingerprint,target)===saysOf(candidateSignature(field),target)?value:undefined;}
   /** The candidate to show (display only, never adopted from here). Applying an answer changes the settings that candidates
@@ -558,7 +565,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Whether a field's candidates are being replaced: a run is about to start over them, or it finished the field and its
    * results are still being read. The field keeps saying 検出候補 meanwhile, never 未測定. */
-  const replacing=(field:string,target:ReviewTarget)=>state.busy&&(activeRunId?activeTargets.has(target)&&candidateStore.get(field)?.[target]?.runId!==activeRunId:background===null&&candidateStore.has(field));
+  const replacing=(field:string,target:ReviewTarget)=>state.busy&&(activeRunId?activeTargets.has(target)&&candidateStore.get(field)?.[target]?.runId!==activeRunId:background===null&&Object.keys(candidateStore.get(field)??{}).some(key=>sameOutlines(key,target)));
   /** The regions the run being followed detects. */
   let activeTargets:ReadonlySet<string>=new Set();
   /** Ends the background detection early (other stains were saved while it ran): what it finished is reused by the
@@ -636,12 +643,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(!candidate(field,target))return false;
     const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;const kept=await acceptOthers(serverRun);rememberRunAdoption(run,id=>!kept.has(id)&&Object.values(candidateStore.get(id)??{}).some(value=>value?.runId===serverRun));
       // The run adopts all its fields: none of them keeps its candidates on screen (#326 D4).
-      for(const [id,values] of [...candidateStore])if(id===field||Object.values(values).some(value=>value?.runId===serverRun))candidateStore.delete(id);
+      for(const [id,values] of [...candidateStore])if(id===field||Object.values(values).some(value=>value?.runId===serverRun))dropCandidates(id,target);
       await refresh(workspace());return true;}
     const ordered:ReviewTarget[]=target==="cell"?["cell"]:target==="nuclei"?["nuclei"]:target==="nucleoli"?["nuclei","nucleoli"]:["nuclei","nucleoli","nucleoplasm"];
     const prepared=ordered.flatMap(key=>{const value=candidate(field,key);return value?[{key,value}]:[];});
     for(const {key,value} of prepared){const previous=currentTargets.get(field)?.[key];const result=await adapter.selectRevision(workspace(),value.result.revision,field);if(previous){history(field,key).undo.push(previous);history(field,key).redo=[];}adopted(field,key,result,value.recipe);}
-    candidateStore.delete(field);const progress={...state.progress};delete progress[field];publish({progress});return true;
+    dropCandidates(field,target);const progress={...state.progress};delete progress[field];publish({progress});return true;
   }
   async function runField(field:string,target:ReviewTarget,preview=false){
     if(!preview && await acceptPrepared(field,target))return;
@@ -937,7 +944,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       }
       if(!preview){const adopted=run.steps.map(step=>step.field_id).filter((id,index,all)=>all.indexOf(id)===index);
         publish({progress:progressOf(adopted,"採用中")});
-        const kept=await acceptOthers(run.id);rememberRunAdoption(run,id=>!kept.has(id));for(const id of adopted)candidateStore.delete(id);
+        const kept=await acceptOthers(run.id);rememberRunAdoption(run,id=>!kept.has(id));for(const id of adopted)dropCandidates(id,target);
         // 採用中 stays until the adopted results are read, so a field never shows 未測定 in between.
         await refresh(workspace());
         const progress={...state.progress};for(const id of adopted)delete progress[id];publish({progress});}

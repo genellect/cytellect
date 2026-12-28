@@ -525,7 +525,9 @@ def test_only_newer_outlines_of_the_same_family_keep_a_field_from_a_run(growing,
             conn.execute(update(workspace_selections).values(entries=json.loads(json.dumps(selections).replace("drawn-nuclei", "earlier-nuclei"))))
     # A run whose results are there, as it began: before the other window.
     with store.transaction() as conn:
-        found = {"nuclei": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c0"}, "cell": {"source": "manual", "region_set_id": "cell"}}[ran]
+        found = {"nuclei": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c0"},
+                 # Found by Cellpose while the earlier nuclei were adopted.
+                 "cell": {"source": "cellpose_cell", "region_set_id": "cell", "nuclear_revision_id": "earlier-nuclei", "nuclear_channel_id": "c0"}}[ran]
         conn.execute(revisions.insert().values(id="found", workspace_id=growing.wid, state="succeeded", reviewed=False, created=1.0, config={"field_ids": [fid], "recipe": found}))
     version = growing.save_conditions()
     run = growing.ask("POST", "runs", {"request_id": "run", "spec_version": version, "target": "nuclei", "field_ids": [fid]}, status=202)["id"]
@@ -1249,14 +1251,18 @@ def test_cells_found_by_cellpose_survive_a_run_of_nuclei_and_statistics(growing,
     found = run("cell")
     assert found["target_revisions"] == {"nuclei": nuclei, "cell": found["revision_id"]} and len(asked) == 1
     growing.ask("POST", "current", {"revision_id": found["revision_id"]})
-    edit = growing.client.post(f"/v1/revisions/{found['revision_id']}/region-edits", headers=HEADERS, json={
+    edit = growing.client.post(f"/v1/revisions/{found['revision_id']}/region-edits?adopt=true", headers=HEADERS, json={
         "field_id": fid, "region_set_id": "cell", "operation": "delete", "ids": [2], "polygon": [],
         "expected_mask_revision_id": found["revision_id"]})
     assert edit.status_code == 202, edit.text
-    growing.finish()
     corrected = edit.json()["revision_id"]
-    assert choose(corrected) == {"nuclei": nuclei, "cell": corrected}
-    # 統計 of the nuclei uses the nuclei; the corrected cells stay, and are read with them.
+    [waiting] = growing.ask("GET", "waiting-edits")
+    assert (waiting["target"], waiting["state"], waiting["corrected_revision_id"]) == ("cell", "queued", found["revision_id"])
+    # 統計 of the nuclei while the correction waits: it is adopted all the same.
+    assert choose(nuclei) == {"nuclei": nuclei, "cell": found["revision_id"]}
+    growing.finish()
+    assert row()["target_revisions"] == {"nuclei": nuclei, "cell": corrected} and growing.ask("GET", "waiting-edits") == []
+    # The corrected cells stay, and are read with the nuclei.
     assert choose(nuclei) == {"nuclei": nuclei, "cell": corrected}
     assert {(result["revision_id"], result["regions"]) for result in growing.ask("GET", "adopted-results")} == {(nuclei, 1), (corrected, 1)}
     # The same conditions again find the corrected cells in use: nothing is detected.
