@@ -9113,7 +9113,7 @@ export interface components {
          * WaitingEdit
          * @description A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is
          *     not measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away
-         *     outlines that were adopted while it waited.
+         *     outlines that were adopted while it waited. `operation`, `ids` and `polygon`: what was corrected, as it was asked for.
          */
         WaitingEdit: {
             /** Job Id */
@@ -9133,6 +9133,18 @@ export interface components {
             state: "queued" | "running" | "kept";
             /** Waiting */
             waiting: string | null;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "add" | "replace" | "delete" | "merge" | "split" | "exclude";
+            /** Ids */
+            ids: number[];
+            /** Polygon */
+            polygon: [
+                number,
+                number
+            ][];
         };
         /**
          * WithoutPicture

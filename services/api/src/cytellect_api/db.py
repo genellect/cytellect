@@ -549,6 +549,19 @@ def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=Non
     return job["id"]
 
 
+def statistics_under_way(conn, revision_id, payload) -> str | None:
+    """The job that already calculates exactly this and has not ended. In the Web service it can wait for days, and each opening of
+    the statistics asks again: they all get the one."""
+    def asked(value):
+        return {**value, "_source_review": {**value["_source_review"], "confirmed_at": None}} if "_source_review" in value else value
+
+    for jid, waiting in conn.execute(select(jobs.c.id, jobs.c.payload).where(
+            jobs.c.revision_id == revision_id, jobs.c.kind == "statistics", jobs.c.state.in_(["queued", "running"])).order_by(*row_order(jobs))):
+        if asked(waiting) == asked(payload):
+            return jid
+    return None
+
+
 def rows_by_id(conn, table, ids, *columns) -> dict[str, dict]:
     """The rows of `table` with these ids, by id and in the order of `ids`: all columns, or only the ones given (and the
     id)."""

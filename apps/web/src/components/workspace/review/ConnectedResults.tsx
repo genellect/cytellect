@@ -416,7 +416,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const nowOther=(fieldIds:string[])=>!demo&&!loading&&otherImages(fieldIds,items,controls);
   const overtaken=!!held&&!held.historical&&!demo&&held.requestIdentity===requestIdentity&&(held.identity!==identity||nowOther((held.sources??[]).map(source=>source.field)));
   const saved:Saved|null=overtaken?{...held,historical:true}:held;
-  const inputsKey=`${identity}\n${requestIdentity}`,error=said||(stopped?.of===inputsKey?stopped.text:"");
+  // Whether the design determines the test is part of what is asked: a description does not answer a choice that is tested now.
+  const inputsKey=`${identity}\n${requestIdentity}\n${testable&&design.inference!==false?"tested":"described"}`,error=said||(stopped?.of===inputsKey?stopped.text:"");
   const stale=!!saved&&!saved.historical&&(saved.identity!==identity||saved.requestIdentity!==requestIdentity||(design.inference===false&&tested(saved))||described(saved));
   const excludedCount=items.filter(item=>item.excluded).length;
   // What is asked for these images and choices waits for the Web service: it is not asked again, and all else is free.
@@ -544,7 +545,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       const calculatedJob=await waitJob(accepted.job_id,step,"解析中…");
       const result=await request<ResultPayload>(demo&&operation!=="distribution"?`/v1/jobs/${accepted.job_id}/common-statistics`:resultPath(accepted.job_id));
       if(result.revision_id!==revision)throw new Error("結果の解析版が一致しません。");
-      await step.settled();const current=choiceNow.current===startedFor;
+      await step.settled();const current=choiceNow.current===startedFor&&inputsNow.current===given;
       if(current){setFigureKind(chosenKind);if(demo){restorePresentation((display as RenderPlot).presentation);}
         if(observations&&!(result.figure.forms||[]).some(form=>form.observations===observations))setObservations(null);}
       // A design, stratum or source changed while this ran: its result is not shown as current.
@@ -724,8 +725,8 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       if(!change)break;next=change.operation;reason||=change.reason;}
     if(next===operation)return;setOperation(next);setSwitched(reason?{reason,key:measureKey}:null);},[operation,comparable,canAssociate,unconfirmed,describedOnly,metric]);// eslint-disable-line react-hooks/exhaustive-deps
   // The current condition, read when a calculation ends: a result calculated for an earlier choice is kept, not shown.
-  const choiceNow=useRef(choiceKey);
-  useLayoutEffect(()=>{choiceNow.current=choiceKey;});
+  const choiceNow=useRef(choiceKey),inputsNow=useRef(inputsKey);
+  useLayoutEffect(()=>{choiceNow.current=choiceKey;inputsNow.current=inputsKey;});
   const appliedChoice=useRef("");
   useEffect(()=>{
     const key=`${choiceKey}\n${available.current?.job??""}`;
@@ -877,7 +878,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {part==="x"&&<fieldset className={styles.plain}><label>横軸ラベル<input value={xLabel} maxLength={120} onChange={event=>setXLabel(event.target.value)}/></label><AxisControls axis="x" value={xAxis} onChange={setXAxis} numeric={(saved?.operation||operation)==="association"}/></fieldset>}
         {part==="y"&&<fieldset className={styles.plain}><label>縦軸ラベル<input value={yLabel} maxLength={120} onChange={event=>setYLabel(event.target.value)}/></label><AxisControls axis="y" value={{...yAxis,min:yMin,max:yMax}} onChange={value=>{setYAxis(value);setYMin(value.min);setYMax(value.max);}} scale={!(layered&&saved?.operation==="comparison")}/></fieldset>}
         {part==="series"&&<><fieldset className={styles.plain}><label>系列<select value={selectedSeries||series[0]||""} onChange={event=>setSelectedSeries(event.target.value)}>{(order.length?seriesOrder(order,series):series).map(key=><option key={key} value={key}>{sources.find(source=>source.field===key)?.label||key}</option>)}</select></label><label>色<input type="color" value={colors[selectedSeries||series[0]]||"#0072b2"} onChange={event=>setColors(previous=>({...previous,[selectedSeries||series[0]]:event.target.value}))}/></label><label>点の大きさ<input type="number" min={1} max={400} value={pointSize??""} placeholder="自動" onChange={event=>setPointSize(event.target.value?Number(event.target.value):null)}/></label><div className={styles.row}>{[-1,1].map(direction=><button key={direction} onClick={()=>{const current=order.length?seriesOrder(order,series):[...series];const index=current.indexOf(selectedSeries||series[0]);if(index+direction<0||index+direction>=current.length)return;[current[index],current[index+direction]]=[current[index+direction],current[index]];setOrder(current);}}>{direction<0?"前へ":"後へ"}</button>)}</div></fieldset>{operation==="distribution"&&<button onClick={()=>(saved?openAt:onSource)(selectedSeries||series[0])}>元の視野を表示</button>}</>}
-        {(busy||beside.figure)&&<p role="status" className={styles.figureHint}>{busy||beside.figure}{!demo&&<> · <Elapsed/></>}</p>}
+        {(busy||beside.figure)&&<p role="status" className={styles.figureHint}>{busy||beside.figure}{!demo&&!!busy&&<> · <Elapsed/></>}</p>}
         {!saved&&<p>図の編集には、統計での計算結果が必要です。</p>}
       </>}
       {savedNote&&<p role="status" className={styles.demoNote}>{savedNote}</p>}
@@ -892,7 +893,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     </div>
     <div className={styles.output} ref={outputRef}>
       {/* Always there, so that what it says is read out when it appears; the clock beside it is not. */}
-      {!demo&&<div className={styles.earlier} data-shown={before||undefined}><p role="status">{before?mode==="figure"?"変更する前の図です":"変更する前の結果です":""}</p>{before&&doing&&<span>{doing} · <Elapsed/></span>}</div>}
+      {!demo&&<div className={styles.earlier} data-shown={before||undefined}><p role="status">{before?mode==="figure"?"変更する前の図です":"変更する前の結果です":""}</p>{before&&doing&&<span>{doing}{!!busy&&<> · <Elapsed/></>}</span>}</div>}
       {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
       {mode==="statistics"&&operation!=="distribution"&&(<NeededDetails className={styles.metadata} summary="実験情報" arrived={saved?.job} needed={!demo&&!experiment&&!comparable||!saved&&!experiment}>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></NeededDetails>)}
@@ -901,7 +902,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {/* A condition without a result keeps the result's card and figure frame in place: its name and 計算 (plan 4.1). */}
         <div className={styles.resultGrid} data-columns={doing||demo?2:1}>
           <section className={`${styles.summary} ${styles.pendingCard}`} aria-label="選択中の条件" aria-busy={!!doing}><h3>{choiceLabel}</h3>
-            {doing?<p role="status">{doing}{!demo&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>onImages?.()}/>:mode==="statistics"||ready?
+            {doing?<p role="status">{doing}{!demo&&!!busy&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>onImages?.()}/>:mode==="statistics"||ready?
               // 計算 saves the settings itself. Pressing it leaves the settings without the save on leaving them, which
               // would hold the workspace busy (and the button disabled) while the click lands.
               <button className={styles.primary} data-calculate="" disabled={!ready} onMouseDown={event=>event.preventDefault()} onClick={()=>void calculate()}>計算</button>:onStatistics&&<button type="button" onClick={onStatistics}>統計で計算</button>}</section>

@@ -16,25 +16,30 @@ const metadata = (id: string) => ({condition: id === "f1" ? "A" : "B", experimen
 const comparison = {revision_id: "cohort", analysis_kind: "region-comparison", source_kind: "region-2d", metric: "mean", unit: "", source_job_id: "compared", channel: {channel_id: "c1", label: "GFP", stain: "GFP"}, warnings: [], counts: [], field_summary: [], summary: [], comparisons: [], figure,
   spec: {version: "2.1.0", test: "none", conditions: ["A", "B"], selection: {source: "region", region_set_id: "nuclei", metric: "mean", channel_id: "c1"}, design: {kind: "independent", runs: "not_stated"}, contrasts: [["A", "B"]], comparison_family: {contrasts: [["A", "B"]]}},
   source_fields: FIELDS.map(field_id => ({field_id, region_set: {region_set_id: "nuclei", mask_revision_id: `r-${field_id}`}, metadata: metadata(field_id)}))};
-let host: HTMLDivElement, root: Root, posts: string[], held: Set<string>;
+let host: HTMLDivElement, root: Root, posts: string[], held: Set<string>, cohorts: number, asked: string[], comparable: boolean;
 const saved: object[] = [];
 beforeEach(() => {
-  vi.useFakeTimers();posts = [];held = new Set();saved.length = 0;host = document.createElement("div");document.body.append(host);root = createRoot(host);
+  vi.useFakeTimers();posts = [];asked = [];cohorts = 0;comparable = false;held = new Set();saved.length = 0;host = document.createElement("div");document.body.append(host);root = createRoot(host);
   api.download.mockReset();api.fetchBlob.mockImplementation(async () => new Blob(["<svg xmlns='http://www.w3.org/2000/svg'/>"], {type: "image/svg+xml"}));
   api.request.mockImplementation(async (path: string) => {
     if (path.endsWith("/jobs")) return saved;
     if (path === "/v1/workspaces/w") return {id: "w", active_revision: null};
-    if (path.endsWith("/tables")) return {table_id: "t", row_count: 4, metadata: {conditions: ["A"], unit: "", assay: ""}, design: {comparable: false, paired: false, units: {}, runs: [], dates: [], undated_rows: 4}};
+    if (path.endsWith("/tables")) return comparable ? {table_id: "t", row_count: 6, metadata: {conditions: ["A", "B"], unit: "", assay: ""}, design: {comparable: true, paired: false, units: {A: ["1", "2", "3"], B: ["4", "5", "6"]}, runs: [], dates: [], undated_rows: 6}} : {table_id: "t", row_count: 4, metadata: {conditions: ["A"], unit: "", assay: ""}, design: {comparable: false, paired: false, units: {}, runs: [], dates: [], undated_rows: 4}};
     const job = /\/jobs\/([^/?]+)$/.exec(path)?.[1];
     if (job) return held.has(job) ? {id: job, state: "queued", waiting: "budget"} : {id: job, state: "succeeded", waiting: null};
     if (path.startsWith("/v1/jobs/described/")) return {table_id: "t", spec: {mode: "descriptive"}, field_summary: [{field_id: "A", selected_rows: 4, median: 1, q1: 1, q3: 1}], figure};
     if (path.startsWith("/v1/jobs/drawn/")) return {source_job_id: "compared", figure};
+    const table = /\/jobs\/table(\d)\/result/.exec(path);
+    if (table) return {table_id: "t", spec: {mode: "experimental-unit"}, comparisons: asked[Number(table[1])] === "separate" ? [{p_value: .0123, ci_low: 1, ci_high: 2}] : [], differences: [{group_a: "B", group_b: "A", mean_a: 2, mean_b: 1, difference: 1, runs: []}], figure};
+    const later = /\/jobs\/compared2\/result/.test(path);
+    if (later) return {...structuredClone(comparison), revision_id: "cohort2", source_job_id: "compared2", source_fields: comparison.source_fields.map(field => ({...field, region_set: {...field.region_set, mask_revision_id: `r-${field.field_id}x`}}))};
     if (path.startsWith("/v1/jobs/compared/result")) return structuredClone(comparison);
     throw new Error(`not in this API: ${path}`);
   });
-  api.post.mockImplementation(async (path: string) => {
+  api.post.mockImplementation(async (path: string, body?: {runs: string}) => {
     posts.push(path.split("?")[0].split("/").at(-1)!);
-    return path.endsWith("/region-cohorts") ? {job_id: "together", revision_id: "cohort"} : path.includes("/common-statistics") ? {job_id: "compared"} : path.endsWith("/descriptive") ? {job_id: "described"}
+    if (path.endsWith("/tables/t/statistics")) return {job_id: `table${asked.push(body!.runs) - 1}`};
+    return path.endsWith("/region-cohorts") ? ++cohorts > 1 ? {job_id: "together2", revision_id: "cohort2"} : {job_id: "together", revision_id: "cohort"} : path.includes("cohort2/common-statistics") ? {job_id: "compared2"} : path.includes("/common-statistics") ? {job_id: "compared"} : path.endsWith("/descriptive") ? {job_id: "described"}
       : path.endsWith("/figure-render") ? {job_id: "drawn"} : path.includes("/export") ? {job_id: "exported"} : path.endsWith("/publication-package") ? {job_id: "packaged"} : {};
   });
 });
@@ -43,9 +48,9 @@ const pass = (ms: number) => act(async () => {await vi.advanceTimersByTimeAsync(
 const show = (view: ComponentType<never>, props: object) => act(async () => {root.render(createElement(view as ComponentType<object>, props));});
 const press = (name: string) => act(async () => {[...host.querySelectorAll("button")].find(value => value.textContent === name && !value.disabled)!.click();});
 const DAY = 24 * 3600 * 1000;
-async function openResults(mode: "statistics" | "figure", metric = "mean") {
-  const items = FIELDS.map(id => ({fieldId: id, label: id.toUpperCase(), result: {regionSet: "nuclei", revision: `r-${id}`, field: id, rows: [{region_id: 1, channel_id: "c1", area_px: 10, mean: 5, median: 5, integrated: 50, storage_limit_fraction: 0}],
-    masks: {regions: [], metadata: {mask_revision_id: `r-${id}`}}, exclusions: [], protocol: "3.0.0", measurement: {version: "1.1.0", mode: "raw_intensity"}}}));
+async function openResults(mode: "statistics" | "figure", metric = "mean", outlines = "") {
+  const items = FIELDS.map(id => ({fieldId: id, label: id.toUpperCase(), result: {regionSet: "nuclei", revision: `r-${id}${outlines}`, field: id, rows: [{region_id: 1, channel_id: "c1", area_px: 10, mean: 5, median: 5, integrated: 50, storage_limit_fraction: 0}],
+    masks: {regions: [], metadata: {mask_revision_id: `r-${id}${outlines}`}}, exclusions: [], protocol: "3.0.0", measurement: {version: "1.1.0", mode: "raw_intensity"}}}));
   const initialSpec = {statistics: {method: {kind: "comparison", test: "welch-t", omnibus: null, association: null, x: null, y: null}, metric: "mean", channel_id: "c1", design: "independent", unit_definition: "", pairing_basis: "", conditions: ["A", "B"], comparisons: [["A", "B"]],
     field_metadata: Object.fromEntries(FIELDS.map(id => [id, metadata(id)]))}};
   await show(ConnectedResults as never, {adapter: {selectRevisions: async () => ({version: 1, entries: []}), comparisonSelection: async () => null}, workspace: "w", selection: {version: 1, entries: []}, target: "nuclei", metric, channel: metric === "mean" ? "c1" : null,
@@ -78,6 +83,15 @@ it("another measure is calculated while one waits, and each is shown for its own
   expect(posts).toHaveLength(asked + 2);expect(host.textContent).toContain(BUDGET);
   held.clear();await pass(12_000);
   expect(host.textContent).not.toContain(BUDGET);expect(host.querySelector("img")).not.toBeNull();expect(posts).toHaveLength(asked + 2);
+}, 30_000);
+
+it.each([["together", "together2"], ["together2", "together"]])("a result of earlier outlines never takes the place of the present one (%s ends first)", async (first, second) => {
+  held.add("together");held.add("together2");
+  await openResults("statistics");await openResults("statistics", "mean", "x");await pass(3000);
+  expect(posts).toEqual(["region-cohorts", "region-cohorts"]);
+  for (const job of [first, second]) {held.delete(job);await pass(8000);await pass(8000);}
+  const drawn = () => api.fetchBlob.mock.calls.map(call => String(call[0])).filter(path => path.includes("figure.svg")).at(-1);
+  expect(drawn()).toContain("compared2");expect(host.textContent).not.toContain("変更する前の結果です");expect(posts).toHaveLength(6);
 }, 30_000);
 
 it("a ZIP is put together and saved when the budget is back", async () => {
@@ -119,11 +133,30 @@ it("a table says why its result waits, and shows it when the budget is back", as
   expect(host.textContent).not.toContain(BUDGET);expect(host.querySelector("td")).not.toBeNull();expect(posts).toHaveLength(1);
 });
 
+it("a table shows the p value of its own choice of the runs alone, also after going back and forth", async () => {
+  comparable = true;await show(ConnectedCsvResults as never, {workspace: "w", mode: "statistics", onImages: () => undefined});
+  const input = host.querySelector<HTMLInputElement>("input[type=file]")!;
+  Object.defineProperty(input, "files", {value: [new File(["x"], "table.csv")]});
+  await act(async () => {input.dispatchEvent(new Event("change", {bubbles: true}));});await pass(3000);
+  const card = () => host.querySelector("section[aria-label='結果のまとめ']")?.textContent ?? "", figures = () => host.querySelectorAll("img").length;
+  const choose = async (name: string) => {const label = [...host.querySelectorAll<HTMLElement>("label,button")].find(value => value.textContent!.startsWith(name))!;await act(async () => {(label.querySelector("input") ?? label).click();});await pass(3000);};
+  await choose("別々");expect([asked, card().includes("Welch")]).toEqual([["not_stated", "separate"], true]);
+  held.add("table2");await choose("同じ");
+  expect([asked.at(-1), card(), figures()]).toEqual(["shared", "", 0]);expect(host.textContent).toContain(BUDGET);
+  await choose("別々");expect([card().includes("Welch"), asked.length]).toEqual([true, 3]);
+  held.clear();await pass(9000);expect(card()).toContain("Welch");
+  await choose("同じ");expect([card() !== "", card().includes("Welch"), asked.length]).toEqual([true, false, 3]);
+});
+
 it("the field says that its correction waits, with a way to withdraw it, or to adopt one that was kept", async () => {
-  const edit = {job_id: "e", field_id: "f1", target: "nuclei", state: "queued", waiting: "budget"}, runtime = {busy: false, waitingEdit: () => edit as object | undefined, keptEdit: () => undefined as object | undefined, withdrawEdit: vi.fn(async () => undefined), adoptEdit: vi.fn(async () => undefined)};
+  const edit = {job_id: "e", field_id: "f1", target: "nuclei", state: "queued", waiting: "budget"}, runtime = {busy: false, resultRecipe: (_field: string, target: string) => target === "nucleoli" ? {} : undefined, waitingEdit: () => edit as object | undefined, keptEdit: () => undefined as object | undefined, withdrawEdit: vi.fn(async () => true), adoptEdit: vi.fn(async () => undefined)};
   await show(WaitingEditLine as never, {runtime, field: "f1", target: "nuclei"});
-  expect(host.textContent).toBe(`核の直し · ${BUDGET}取り消す`);await press("取り消す");expect(runtime.withdrawEdit).toHaveBeenCalledWith(edit);
+  expect(host.textContent).toBe(`核の直しは保存済みです。画像では点線で示し、ほかの輪郭と測定値は直す前のものです。${BUDGET}。測定が終わると、自動で替わります。取り消す`);
+  await press("取り消す");expect(runtime.withdrawEdit).toHaveBeenCalledWith(edit);
+  // The button is gone with the correction: the focus is on what was done.
+  await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined}, field: "f1", target: "nuclei"});
+  expect([host.textContent, document.activeElement?.textContent]).toEqual(["直しを取り消しました。", "直しを取り消しました。"]);
   const kept = {...edit, state: "kept", waiting: null};
   await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined, keptEdit: () => kept}, field: "f1", target: "nuclei"});
-  await press("採用");expect(runtime.adoptEdit).toHaveBeenCalledWith(kept);
+  expect(host.textContent).toContain("待つ間に核小体を採用したため");await press("採用");expect(runtime.adoptEdit).toHaveBeenCalledWith(kept);
 });

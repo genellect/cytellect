@@ -51,11 +51,12 @@ def test_undo_is_shared_and_stale_tab_cannot_overwrite_or_compare(tmp_path):
     assert foreign.get(path).status_code == 404
 
 
-def ask_for_edit(client, app, wid, revision, *, adopt=True, route="region-edits"):
+def ask_for_edit(client, app, wid, revision, *, adopt=True, route="region-edits", left_out=()):
     client.post(f"/v1/workspaces/{wid}/current", headers=HEADERS, json={"revision_id": revision})
     config = app.state.store.one(revisions, id=revision)["config"]
     body = ({"field_id": config["field_ids"][0], "region_set_id": config["recipe"]["region_set_id"], "operation": "add", "polygon": [[7, 7], [9, 7], [9, 9], [7, 9]]}
-            if route == "region-edits" else {key: config[key] for key in ("field_ids", "recipe", "measurement", "backgrounds")} | {"exclusions": []})
+            if route == "region-edits" else {key: config[key] for key in ("field_ids", "recipe", "measurement", "backgrounds")}
+            | {"exclusions": [*config["exclusions"], *({"field_id": config["field_ids"][0], "region_id": rid, "reason": "out of focus"} for rid in left_out)]})
     queued = client.post(f"/v1/revisions/{revision}/{route}{'?adopt=true' if adopt else ''}", headers=HEADERS, json=body)
     assert queued.status_code == 202, queued.text
     return queued.json()
@@ -67,16 +68,18 @@ def test_a_correction_is_adopted_as_it_finishes_and_only_then(tmp_path, route):
     client, app, settings, wid, body, _ = setup_cohort(tmp_path)
     path, waiting = f"/v1/workspaces/{wid}/selection", f"/v1/workspaces/{wid}/waiting-edits"
     before = save(client, wid, client.get(path).json())
-    fid, original = body["sources"][0]["field_id"], body["sources"][0]["revision_id"]
-    queued = ask_for_edit(client, app, wid, original, route=route)
+    fid, original, left_out = body["sources"][1]["field_id"], body["sources"][1]["revision_id"], [17]
+    queued = ask_for_edit(client, app, wid, original, route=route, left_out=left_out)
     assert client.get(path).json() == before and client.get(waiting).json() == [{
-        **queued, "corrected_revision_id": original, "field_id": fid, "target": None, "state": "queued", "waiting": None}]
+        **queued, "corrected_revision_id": original, "field_id": fid, "target": None, "state": "queued", "waiting": None,
+        **({"operation": "add", "ids": [], "polygon": [[7, 7], [9, 7], [9, 9], [7, 9]]} if route == "region-edits"
+           else {"operation": "exclude", "ids": left_out, "polygon": []})}]
     finish_analysis(app, settings)
     after = client.get(path).json()
     assert after["version"] == before["version"] + 1 and client.get(waiting).json() == []
-    assert after["entries"] == [{**before["entries"][0], "revision_id": queued["revision_id"]}, before["entries"][1]]
+    assert after["entries"] == [before["entries"][0], {**before["entries"][1], "revision_id": queued["revision_id"]}]
     # An undo stays.
-    after["entries"][0]["revision_id"] = original
+    after["entries"][1]["revision_id"] = original
     undone = save(client, wid, after)
     assert client.get(path).json() == undone and client.get(waiting).json() == []
     foreign = TestClient(app)

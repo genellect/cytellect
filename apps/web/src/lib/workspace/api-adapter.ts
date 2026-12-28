@@ -406,7 +406,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       for (let edits: WaitingEdit[] = [];;) {
         try {edits = await client.request<WaitingEdit[]>(`/v1/workspaces/${workspace}/waiting-edits`); if (!await told(edits)) return;}
         catch (error) {if (!unanswered(error)) throw error;}
-        await client.wait(edits.some(edit => edit.state !== "kept" && !heldBack(edit)) ? undefined : HELD_POLL_MS);
+        await client.wait(edits.some(edit => edit.state === "running" || edit.state === "queued" && !heldBack(edit)) ? undefined : HELD_POLL_MS);
       }
     },
     /** Why a correction that has ended is not there, in the words for an edit; undefined where it was measured, or withdrawn. */
@@ -415,7 +415,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       try {await measured(workspace, edit); return undefined;} catch (error) {return error;}
     },
     /** Whether what is saved differs from what is held here by nothing but these corrections, which the API has adopted since. */
-    async changedByEdits(workspace: string, edits: readonly WaitingEdit[]) {
+    async changedByEdits(workspace: string, edits: readonly AcceptedEdit[]) {
       const now = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`), known = new Map(selection?.entries.map(entry => [entry.id, entry]));
       return now.entries.length === known.size && now.entries.every(entry => JSON.stringify(entry) === JSON.stringify(known.get(entry.id))
         || edits.some(edit => edit.field_id === entry.field_id && adoptedIn(entry).includes(edit.revision_id)));

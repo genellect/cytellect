@@ -379,6 +379,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         processing=preserveLegacyMarker||preserveHistoricalCellpose?processing:specification.spec.processing;
       }
       settings=visibleNucleolarSettings(settings,processing);
+      // A correction that is adopted by now can be undone, whichever reading brought it.
+      for(const value of known.values()){const {edit,source}=value,target=edit.target as ReviewTarget;
+        if(source&&targets.get(edit.field_id)?.[target]?.result.revision===edit.revision_id){history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];value.source=undefined;}}
       delete next.source;
       publish({assignments,settings,processing,activeTarget:recordedSpecification.spec?.target??state.activeTarget,unread:unreadImages(saved.selection?.entries??[])});replaceData(next);
     }catch(error){releasePreview(next,state.data);throw error;}
@@ -504,7 +507,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function checkCurrent(){const id=workspace();
     // A correction that waited may have been adopted a moment ago: that is read, and the action goes on.
-    if(!await adapter.isSelectionCurrent(id)){if(state.edits.length&&await adapter.changedByEdits(id,state.edits))await refreshEdited(state.edits);else throw new Outdated("別の画面で採用状態が変わりました。再読み込みしてください。");}if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Outdated("染色設定が変更されています。再読み込みしてください。");}
+    if(!await adapter.isSelectionCurrent(id)){if(known.size&&await adapter.changedByEdits(id,[...known.values()].map(value=>value.edit)))await refresh(id);else throw new Outdated("別の画面で採用状態が変わりました。再読み込みしてください。");}if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Outdated("染色設定が変更されています。再読み込みしてください。");}
   function currentSpecification(target:ReviewTarget){
     const saved:Record<string,unknown>={...specification.spec};
     if(requestedChoice!==undefined){if(requestedChoice)saved.requested_metric=requestedChoice;else delete saved.requested_metric;}
@@ -814,60 +817,60 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
    * so a field has one at a time for them, and one for its cells. */
   const waitingEdit=(field:string,target:ReviewTarget)=>state.edits.find(edit=>edit.state!=="kept"&&edit.field_id===field&&(edit.target==="cell")===(target==="cell"));
   function assertNoEditWaits(field:string,target:ReviewTarget){if(waitingEdit(field,target))throw new Error("この視野の前の直しが待機中です。取り消すか、終わってから直してください。");}
+  /** Corrections that this screen knows of and whose end it has not shown yet; `source`: what each corrects, for the undo.
+   * `listed`: the API has been asked since it was accepted, so that one missing there has ended. */
+  const known=new Map<string,{edit:Pick<WaitingEdit,"job_id"|"revision_id"|"corrected_revision_id"|"field_id"|"target">;source?:TargetResult;listed:boolean}>();
+  let reader={},behind=false;
   /** Sends a correction and adopts it. One that the Web service holds back is let go of: the API adopts it, `followEdits` says
    * why it waits and shows it when it is there, and everything else goes on. */
   async function edited(field:string,target:ReviewTarget,source:TargetResult,send:(onJob:(job:Job)=>void)=>Promise<SavedResult>){
     let held:Job|undefined;
     try{const result=await send(job=>{if(heldBack(job)){held=job;throw new Error("");}});history(field,target).undo.push(source);history(field,target).redo=[];adopted(field,target,result,source.recipe);await refresh(workspace());}
     catch(error){if(!held)throw error;
-      publish({edits:[...state.edits,{job_id:held.id,revision_id:held.revision_id,corrected_revision_id:source.result.revision,field_id:field,target,state:"queued",waiting:held.waiting??null}]});void followEdits();}
+      known.set(held.id,{edit:{job_id:held.id,revision_id:held.revision_id,corrected_revision_id:source.result.revision,field_id:field,target},source,listed:false});
+      // The line at the field is there when the drawing goes.
+      await Promise.race([followEdits(),pause(3000)]);}
   }
-  // One reader of the corrections at a time, for the workspace that is open.
-  let following:object|null=null,ended:WaitingEdit[]=[],landed=false,followed="";
-  async function followEdits(){
-    const place=state.data?.workspaceId;if(!place||following&&followed===place||!("followEdits" in adapter))return;
-    const own={};following=own;followed=place;const here=()=>!closed&&following===own&&state.data?.workspaceId===place;let first=true;
-    try{await adapter.followEdits(place,async edits=>{
+  /** Reads the corrections that wait, again and again as long as one does or the end of one is not shown yet. Asked again, for
+   * a new one, it starts anew. Settles after the first reading. */
+  function followEdits():Promise<void>{
+    const place=state.data?.workspaceId,own=reader={},here=()=>!closed&&reader===own&&state.data?.workspaceId===place;let compared=false;
+    if(!place||!("followEdits" in adapter))return Promise.resolve();
+    return new Promise(read=>{void adapter.followEdits(place,async edits=>{
       if(!here())return false;
+      for(const value of known.values())value.listed=true;
+      for(const edit of edits)if(edit.state!=="kept"&&!known.has(edit.job_id)){const source=currentTargets.get(edit.field_id)?.[edit.target as ReviewTarget];
+        known.set(edit.job_id,{edit,source:source?.result.revision===edit.corrected_revision_id?source:undefined,listed:true});}
+      if(JSON.stringify(edits)!==JSON.stringify(state.edits))publish({edits});
+      read();
       // What the service adopted while the workspace was being read is not in what was read.
-      if(first){first=false;if(!await adapter.isSelectionCurrent(place)){if(!here())return false;landed=true;}}
-      const waits=(list:readonly WaitingEdit[])=>list.filter(edit=>edit.state!=="kept"),open=new Set(waits(edits).map(edit=>edit.job_id));
-      // One asked for while this was read is not in it yet: it stays until the next reading.
-      const gone=waits(state.edits).filter(edit=>!open.has(edit.job_id)&&seenEdits.has(edit.job_id)),fresh=waits(state.edits).filter(edit=>!open.has(edit.job_id)&&!seenEdits.has(edit.job_id));
-      for(const edit of [...edits,...fresh])seenEdits.add(edit.job_id);
-      ended.push(...gone);const next=[...edits,...fresh];
-      if(JSON.stringify(next)!==JSON.stringify(state.edits))publish({edits:next});
+      if(!compared){const same=await adapter.isSelectionCurrent(place);compared=true;if(!here())return false;behind||=!same;}
       showEnded();
-      if(waits(next).length)return true;
-      following=null;return false;
-    });}catch{/* the next opening, or the next look at this tab, reads them again */}
-    finally{if(following===own)following=null;}
+      return known.size>0||behind;
+    }).catch(()=>undefined/* the next opening, or the next look at this tab, reads them again */).finally(read);});
   }
-  const seenEdits=new Set<string>();
-  /** Reads the workspace again; a correction that is adopted by now can be undone. */
-  async function refreshEdited(edits:readonly WaitingEdit[]){
-    const before=edits.map(edit=>currentTargets.get(edit.field_id)?.[edit.target as ReviewTarget]);await refresh(workspace());
-    edits.forEach((edit,index)=>{const target=edit.target as ReviewTarget,previous=before[index];
-      if(previous&&previous.result.revision!==edit.revision_id&&currentTargets.get(edit.field_id)?.[target]?.result.revision===edit.revision_id){history(edit.field_id,target).undo.push(previous);history(edit.field_id,target).redo=[];}});
-  }
-  /** Reads the workspace again once a correction has ended and nothing else is under way, and says of one that is not there why. */
+  /** Reads the workspace again once a correction has ended and nothing else is under way, and says of one that is not there why.
+   * Nobody asked for it: no button closes, and an action that comes meanwhile waits for it, as for a save of the design. */
   function showEnded(){
-    if(!ended.length&&!landed||state.busy||state.waiting||closed||!state.data?.workspaceId)return;
-    const done=ended,said=state.error;ended=[];landed=false;
-    void exclusive("直した結果を読み込み中",async()=>{
-      await refreshEdited(done);
+    if(state.busy||state.waiting||arranging||closed||!state.data?.workspaceId)return;
+    const open=new Set(state.edits.filter(edit=>edit.state!=="kept").map(edit=>edit.job_id)),ended=[...known.values()].filter(({edit,listed})=>listed&&!open.has(edit.job_id)).map(value=>value.edit);
+    if(!ended.length&&!behind)return;
+    const shown=(async()=>{
+      await fetching;await refresh(workspace());behind=false;
       const lost:string[]=[];
-      for(const edit of done){
+      for(const edit of ended){
+        known.delete(edit.job_id);
         const now=currentTargets.get(edit.field_id)?.[edit.target as ReviewTarget];
-        if(now?.result.revision===edit.revision_id||state.edits.some(value=>value.job_id===edit.job_id)||withdrawn.has(edit.job_id))continue;
+        if(now?.result.revision===edit.revision_id||state.edits.some(value=>value.job_id===edit.job_id))continue;
         const failure=await adapter.editFailure(workspace(),edit);
         if(failure)lost.push(`${shortName(edit.field_id)}：${message(failure)}`);
         else if(now&&now.result.revision!==edit.corrected_revision_id)lost.push(`${shortName(edit.field_id)}：待っていた直しは使っていません。待つ間に、別の輪郭が採用されました。`);
       }
-      if(lost.length||said)publish({error:[said,...lost].filter(Boolean).join("\n")});
-    }).catch(()=>undefined);
+      if(lost.length)publish({error:[state.error,...lost].filter(Boolean).join("\n")});
+    })();arranging=shown;
+    // Read again by the next reading of the corrections where this one failed.
+    shown.then(()=>{arranging=null;publish({});saveDeferredRequest();},()=>{arranging=null;publish({});});
   }
-  const withdrawn=new Set<string>();
   /** The header's name of a field: the part that differs, so the line stays readable (#326 U09, U16). */
   const shortName=(id:string)=>{const known=index();known.short??=shortFieldNames(known.fields);return known.short.get(id)??fieldName(id);};
   const fieldName=(id:string)=>fieldOf(id)?.label||"視野";
@@ -1069,7 +1072,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // left behind has no workspace to work on, and would say that the opening was over: what waits for it would start.
       const own=++loads,left=()=>closed||own!==loads;
       // Another workspace: the answers held for the previous one are neither applied nor continued here.
-      if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;ended=[];landed=false;}
+      if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;}
       publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[],edits:[],looked:null}:{})});
       if(savingMeasure)await measureSaved();
       // What is shown first loads first: a two-group design opens side by side on the first run's field
@@ -1104,7 +1107,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Hide the last message (used for demo notices, which need no reload). */
     dismissError(){if(state.error)publish({error:""});},
-    newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;beforeFigure=null;runRequests.clear();warmedAt=0;histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();displayed=new Set();cards=new Set();seen=[];unread.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null});answers.clear();resultCache.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;replaceData(emptyData());},
+    newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;beforeFigure=null;runRequests.clear();warmedAt=0;histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();displayed=new Set();cards=new Set();seen=[];unread.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null});answers.clear();resultCache.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;replaceData(emptyData());},
     dispose(){closed=true;++epoch;if(state.data)releasePreview(state.data);},
     nclDetector(field:string){
       try {const recipe=runtimeNucleolarRecipe(nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing);return recipe.detector?.engine==="cytellect-ncl-objects"?recipe.detector:undefined;}catch{return undefined;}
@@ -1298,14 +1301,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     waitingEdit,
     /** The correction of these outlines that was measured and kept, while what it corrects is still adopted. */
     keptEdit(field:string,target:ReviewTarget){return state.edits.findLast(edit=>edit.state==="kept"&&edit.field_id===field&&edit.target===target&&currentTargets.get(field)?.[target]?.result.revision===edit.corrected_revision_id);},
-    /** Withdraws one correction that waits. */
+    /** The correction that the image of these outlines draws: one that waits, or was kept. */
+    drawnEdit(field:string,target:ReviewTarget){const edit=waitingEdit(field,target)??runtime.keptEdit(field,target);return edit?.target===target?edit:undefined;},
+    /** Withdraws one correction that waits: whether it did. One that has ended just before is shown. */
     async withdrawEdit(edit:WaitingEdit){
-      try{const cancelled=await adapter.cancelJob(edit.job_id);withdrawn.add(edit.job_id);publish({edits:state.edits.filter(value=>value.job_id!==edit.job_id)});
-        // It was adopted just before.
-        if(!cancelled){landed=true;showEnded();}}catch(error){publish({error:message(error)});}},
+      try{const cancelled=await adapter.cancelJob(edit.job_id);if(cancelled)known.delete(edit.job_id);await followEdits();return cancelled;}catch(error){publish({error:message(error)});return undefined;}},
     /** Adopts a correction that was kept; what was made from the old outlines is no longer adopted, as after any correction. */
     adoptEdit(edit:WaitingEdit){return exclusive("直した輪郭を採用中",async()=>{await checkCurrent();const target=edit.target as ReviewTarget,source=bound(edit.field_id,target,edit.corrected_revision_id),result=await adapter.selectRevision(workspace(),edit.revision_id,edit.field_id);
-      history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];adopted(edit.field_id,target,result,source.recipe);publish({edits:state.edits.filter(value=>value.job_id!==edit.job_id)});await refresh(workspace());});},
+      history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];adopted(edit.field_id,target,result,source.recipe);await refresh(workspace());void followEdits();});},
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
     excludeField(field:string,reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const entry=adapter.selection()?.entries.find(value=>value.field_id===field);if(!entry)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entry.id,reason);await refresh(workspace());});},
     applyProposal,canUndoProposal:()=>beforeProposal!==null||beforeFigure!==null,

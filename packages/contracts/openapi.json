@@ -26200,6 +26200,42 @@
               }
             ],
             "title": "Waiting"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "add",
+              "replace",
+              "delete",
+              "merge",
+              "split",
+              "exclude"
+            ],
+            "title": "Operation"
+          },
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Ids"
+          },
+          "polygon": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Polygon"
           }
         },
         "type": "object",
@@ -26210,10 +26246,13 @@
           "field_id",
           "target",
           "state",
-          "waiting"
+          "waiting",
+          "operation",
+          "ids",
+          "polygon"
         ],
         "title": "WaitingEdit",
-        "description": "A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is\nnot measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away\noutlines that were adopted while it waited."
+        "description": "A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is\nnot measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away\noutlines that were adopted while it waited. `operation`, `ids` and `polygon`: what was corrected, as it was asked for."
       },
       "WithoutPicture": {
         "properties": {

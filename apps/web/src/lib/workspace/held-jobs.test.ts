@@ -20,7 +20,7 @@ async function service(mode: "cloud" | "local", readings: Array<object | Error |
   let selection: WorkspaceSelection = {version: 1, entries: ids.map(id => ({id, field_id: id, revision_id: id === "f1" ? "r1" : `r1-${id}`, exclusion_reason: null}))}, made = 1, waiting: WaitingEdit[] = [];
   const adoptedOf = (id: string) => selection.entries.find(entry => entry.field_id === id)!.revision_id!;
   const change = (id: string, values: Partial<SelectionEntry>) => {selection = {version: selection.version + 1, entries: selection.entries.map(entry => entry.field_id === id ? {...entry, ...values} : entry)};};
-  const wait_for = (job: string, field = "f1") => {waiting.push({job_id: job, revision_id: job.replace("edit", "r"), corrected_revision_id: adoptedOf(field), field_id: field, target: "nuclei", state: "queued", waiting: "budget"});};
+  const wait_for = (job: string, field = "f1") => {waiting.push({job_id: job, revision_id: job.replace("edit", "r"), corrected_revision_id: adoptedOf(field), field_id: field, target: "nuclei", state: "queued", waiting: "budget", operation: "add", ids: [], polygon: square});};
   const set = (job: string, state: "running" | "succeeded" | "failed" | "cancelled" | "kept") => {
     const edit = waiting.find(value => value.job_id === job)!;
     if (state === "running" || state === "kept") {Object.assign(edit, {state, waiting: null});return;}
@@ -34,7 +34,7 @@ async function service(mode: "cloud" | "local", readings: Array<object | Error |
     if (path.endsWith("/runs/current")) return null;
     if (path.endsWith("/assistant-messages")) return {messages: []};
     if (path.endsWith("/region-fields")) return ids.map(id => ({id, workspace_id: "w", metadata: {}, image_info: {shape: [10, 10], channels: [{channel_id: "c1", label: "DAPI", stain: "DAPI"}]}}));
-    if (path.endsWith("/adopted-results")) return ids.map(id => ({revision_id: adoptedOf(id), field_id: id, recipe, stains: {c1: "DAPI"}}));
+    if (path.endsWith("/adopted-results")) return ids.filter(adoptedOf).map(id => ({revision_id: adoptedOf(id), field_id: id, recipe, stains: {c1: "DAPI"}}));
     if (path === "/v1/workspaces/w") return {id: "w", active_revision: null};
     const revision = /^\/v1\/revisions\/([^/]+)\/region-result\?field_id=(.+)$/.exec(path);
     if (revision) return {report: {revision_id: revision[1], field_failures: [], field_tables: {[revision[2]]: {rows: []}}, exclusions: []}, masks: result(revision[1]).masks, config: {recipe}};
@@ -58,7 +58,7 @@ async function service(mode: "cloud" | "local", readings: Array<object | Error |
   });
   const wait = async (ms?: number) => {waits.push(ms);await new Promise(resolve => setTimeout(resolve, 2));};
   const transport = {request, post, wait} as never, adapter = createApiAdapter(transport), channels = [{id: "c1", label: "DAPI", stain: "DAPI", role: "nuclear" as const}];
-  const loadPreview = async () => ({workspaceId: "w", title: "", channels, fields: ids.map((id, index) => ({id, label: `A0${index + 1}`, width: 10, height: 10, channels, previews: {}, nuclearChannelId: "c1", exclusionReason: selection.entries[index].exclusion_reason, results: {nuclei: {...result(adoptedOf(id)), field: id}}}))}) as unknown as ReviewData;
+  const loadPreview = async () => ({workspaceId: "w", title: "", channels, fields: ids.map((id, index) => ({id, label: `A0${index + 1}`, width: 10, height: 10, channels, previews: {}, nuclearChannelId: "c1", exclusionReason: selection.entries[index].exclusion_reason, results: adoptedOf(id) ? {nuclei: {...result(adoptedOf(id)), field: id}} : {}}))}) as unknown as ReviewData;
   const runtime = runtimes.createWorkspaceRuntime({adapter, loadPreview, releasePreview: () => undefined, readSpecification: async () => ({version: 0, spec: null}), writeSpecification: async (_id, value) => ({...value, version: value.version + 1})});
   const now = () => runtime.getSnapshot(), adopted = (id = "f1") => runtime.currentResult(id, "nuclei")?.revision;
   return {adapter, comparison: createComparisonAdapter(transport), runtime, recipe, posts, waits, change, wait_for, set, now, adopted, selection: () => selection,
@@ -135,8 +135,36 @@ describe("the workspace while corrections wait", () => {
     await runtime.withdrawEdit(runtime.waitingEdit("f1", "nuclei")!);await edit();
     expect(runtime.waitingEdit("f1", "nuclei")?.job_id).toBe("edit3");
     // Withdrawn in the moment in which it was adopted: what is adopted is shown.
-    const late = runtime.waitingEdit("f1", "nuclei")!;set("edit3", "succeeded");await runtime.withdrawEdit(late);await idle();
-    expect(adopted()).toBe("r3");
+    const late = runtime.waitingEdit("f1", "nuclei")!;set("edit3", "succeeded");expect(await runtime.withdrawEdit(late)).toBe(false);
+    await vi.waitFor(() => expect(adopted()).toBe("r3"));await idle();
+  });
+  it("shows one that was adopted while something else was under way, and lets the next action go on", async () => {
+    const {runtime, adapter, now, edit, set, idle, adopted, change} = await service("cloud", [HELD]);
+    change("f3", {revision_id: null});await runtime.load("w");await edit();
+    // Another action takes a while.
+    let end = () => undefined as void;Object.assign(adapter, {excludeField: () => new Promise<void>(resolve => {end = resolve as never;})});
+    const slow = runtime.excludeField("f2", "blurred");
+    await vi.waitFor(() => expect(now().busy).toBe(true));set("edit2", "succeeded");await vi.waitFor(() => expect(now().edits).toEqual([]));
+    const next = slow.then(() => runtime.saveResultDraft({} as never));end();await next;await idle();
+    await vi.waitFor(() => expect(adopted()).toBe("r2"));
+    expect([now().error, runtime.canUndo("f1", "nuclei")]).toEqual(["", true]);
+  });
+  it("lets an action go on that waited for the detection of the nuclei while a correction was adopted", async () => {
+    const {runtime, adapter, now, edit, set, adopted, change, selection} = await service("cloud", [HELD]);
+    change("f3", {revision_id: null});await runtime.load("w");await edit();
+    let end = () => undefined as void;const run = {id: "run", state: "running", steps: [{field_id: "f3", target: "nuclei", state: "running", revision_id: null}]};
+    Object.assign(adapter, {startWorkspaceRun: async () => run, waitWorkspaceRun: async () => {await new Promise<void>(resolve => {end = resolve as never;});return {...run, state: "succeeded", steps: []};}});
+    const detected = runtime.detectNuclei(["f3"]);await vi.waitFor(() => expect(now().busy).toBe(true));
+    set("edit2", "succeeded");await vi.waitFor(() => expect(now().edits).toEqual([]));
+    const excluded = runtime.excludeField("f2", "blurred");await vi.waitFor(() => expect(now().waiting).not.toBe(""));
+    end();await detected;await excluded;
+    await vi.waitFor(() => expect(adopted()).toBe("r2"));expect([now().error, selection().entries[1].exclusion_reason, runtime.canUndo("f1", "nuclei")]).toEqual(["", "blurred", true]);
+  });
+  it("looks again for what was adopted when the service did not answer", async () => {
+    const {runtime, adapter, change, adopted} = await service("cloud", [DONE]), ask = adapter.isSelectionCurrent, {ApiError} = await import("../api");
+    // Once for the comparison, and once for the reading of the workspace.
+    let failed = 0;adapter.isSelectionCurrent = async id => {if (!failed++) {change("f1", {revision_id: "r2"});throw new ApiError("busy_try_again", 503);}return ask(id);};
+    await runtime.load("w");await vi.waitFor(() => expect(adopted()).toBe("r2"));expect(failed).toBeGreaterThan(1);
   });
   it("says what became of one that is not there", async () => {
     const {runtime, now, wait_for, set, change, idle} = await service("cloud", [HELD]);
@@ -148,7 +176,8 @@ describe("the workspace while corrections wait", () => {
     const {runtime, now, wait_for, set, adopted, line} = await service("cloud", [HELD]);
     wait_for("edit2");await runtime.load("w");set("edit2", "kept");
     await vi.waitFor(() => expect(runtime.keptEdit("f1", "nuclei")).toBeDefined());
-    expect([line(), editLine(runtime.keptEdit("f1", "nuclei")!), runtime.waitingEdit("f1", "nuclei")]).toEqual(["", "直した核：測定済み（待つ間に採用した領域を残しています）", undefined]);
+    expect([line(), runtime.waitingEdit("f1", "nuclei"), runtime.drawnEdit("f1", "nuclei")?.polygon]).toEqual(["", undefined, square]);
+    expect(editLine(runtime.keptEdit("f1", "nuclei")!, ["nucleoli"])).toBe("核の直しは測定済みです。画像の輪郭と測定値は、直す前のものです（待つ間に核小体を採用したため）。「採用」で、直した核に替わります。核小体は採用から外れます。");
     await vi.waitFor(() => expect(now().busy).toBe(false));await runtime.adoptEdit(runtime.keptEdit("f1", "nuclei")!);
     expect([adopted(), runtime.keptEdit("f1", "nuclei"), runtime.canUndo("f1", "nuclei"), now().error]).toEqual(["r2", undefined, true, ""]);
   });

@@ -1,13 +1,19 @@
 "use client";
+import {useEffect,useRef,useState} from "react";
 import {editLine} from "@/lib/workspace/waiting-edits";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import type {useWorkspaceRuntime} from "@/lib/workspace/use-workspace-runtime";
 import styles from "./connected-workspace.module.css";
 
-/** At a field whose correction waits: why, and the way to withdraw it. At one whose correction was measured and kept: the way to adopt it. */
+/** What was made from the outlines of a target. */
+const DERIVED:Partial<Record<string,ReviewTarget[]>>={nuclei:["nucleoli","nucleoplasm"],nucleoli:["nucleoplasm"]};
+/** At a field whose correction waits: what the image shows, why it waits, and the way to withdraw it. At one whose correction was
+ * measured and kept: the way to adopt it. What was done stands in its place, and has the focus that the button had. */
 export function WaitingEditLine({runtime,field,target}:{runtime:ReturnType<typeof useWorkspaceRuntime>;field:string;target:ReviewTarget}){
-  const waits=runtime.waitingEdit(field,target),edit=waits??runtime.keptEdit(field,target);
-  if(!edit)return null;
-  return <div className={styles.editLine}><span role="status">{editLine(edit)}</span>{waits?<button type="button" onClick={()=>void runtime.withdrawEdit(edit)}>取り消す</button>
-    :<button type="button" disabled={runtime.busy} onClick={()=>void runtime.adoptEdit(edit).catch(()=>undefined)}>採用</button>}</div>;
+  const waits=runtime.waitingEdit(field,target),edit=waits??runtime.keptEdit(field,target),[done,setDone]=useState(""),told=useRef<HTMLSpanElement>(null);
+  useEffect(()=>{if(done&&!edit)told.current?.focus();},[done,edit]);
+  if(!edit)return done?<div className={styles.editLine}><span role="status" tabIndex={-1} ref={told}>{done}</span></div>:null;
+  const derived=(DERIVED[edit.target??""]??[]).filter(value=>runtime.resultRecipe(field,value));
+  return <div className={styles.editLine}><span role="status">{editLine(edit,derived)}</span>{waits?<button type="button" onClick={()=>void runtime.withdrawEdit(edit).then(withdrawn=>{if(withdrawn!==undefined)setDone(withdrawn?"直しを取り消しました。":"直しの測定は、取り消す前に終わっていました。");})}>取り消す</button>
+    :<button type="button" disabled={runtime.busy} onClick={()=>void runtime.adoptEdit(edit).then(()=>setDone("直した輪郭を採用しました。"),()=>undefined)}>採用</button>}</div>;
 }

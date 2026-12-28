@@ -56,7 +56,17 @@ from sqlalchemy import Text, and_, cast, or_, select, update
 
 from .acquisition import current_report, file_calibration, read_missing_records
 from .capacity import check_room, ended_by_full_disk, require_disk
-from .db import CommitUnanswered, fields, jobs, next_position, row_order, uid, workspaces
+from .db import (
+    CommitUnanswered,
+    fields,
+    jobs,
+    next_position,
+    revisions,
+    row_order,
+    rows_by_id,
+    uid,
+    workspaces,
+)
 from .files import STORAGE_FAULTS
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -98,7 +108,7 @@ class RegionFieldView(BaseModel):
 class WaitingEdit(BaseModel):
     """A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is
     not measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away
-    outlines that were adopted while it waited."""
+    outlines that were adopted while it waited. `operation`, `ids` and `polygon`: what was corrected, as it was asked for."""
     job_id: str
     revision_id: str
     corrected_revision_id: str
@@ -106,6 +116,18 @@ class WaitingEdit(BaseModel):
     target: str | None
     state: Literal["queued", "running", "kept"]
     waiting: str | None
+    operation: Literal["add", "replace", "delete", "merge", "split", "exclude"]
+    ids: list[int]
+    polygon: list[tuple[float, float]]
+
+
+def what_was_corrected(config, corrected) -> dict:
+    """Of a revision that a correction makes. One without an edit of outlines leaves out regions that the one it corrects has."""
+    if edit := config.get("region_edit"):
+        return {key: edit[key] for key in ("operation", "ids", "polygon")}
+    before = {(one["field_id"], one["region_id"]) for one in corrected["exclusions"]}
+    return {"operation": "exclude", "polygon": [], "ids": [one["region_id"] for one in config["exclusions"]
+                                                           if one["region_id"] is not None and (one["field_id"], one["region_id"]) not in before]}
 
 
 def is_region(value):
@@ -642,8 +664,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             ).order_by(*row_order(jobs))).all()
             edits = [(job, job.payload["adopt"]) for job in found if job.payload.get("adopt")]
             selection = selection_at(conn, wid) if any(edit.get("kept") for _, edit in edits) else None
+            configs = {rid: found["config"] for rid, found in rows_by_id(conn, revisions, [
+                rid for job, edit in edits for rid in (job.revision_id, edit["corrected"])], revisions.c.config).items()}
         return [{"job_id": job.id, "revision_id": job.revision_id, "corrected_revision_id": edit["corrected"], "field_id": edit["field_id"],
-                 "target": edit["target"], "state": "kept" if edit.get("kept") else job.state, "waiting": job.waiting if job.state == "queued" else None}
+                 "target": edit["target"], "state": "kept" if edit.get("kept") else job.state, "waiting": job.waiting if job.state == "queued" else None,
+                 **what_was_corrected(configs[job.revision_id], configs[edit["corrected"]])}
                 for job, edit in edits if not edit.get("kept") or still_adopted(selection, edit)]
 
     @api.post("/v1/revisions/{rid}/region-metadata", status_code=202)

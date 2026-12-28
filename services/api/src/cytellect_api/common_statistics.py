@@ -16,6 +16,7 @@ from pydantic import Discriminator, Tag, TypeAdapter
 
 from .analysis_spec import require_source_strata
 from .channel_gates import require_gate_source
+from .db import statistics_under_way
 from .files import STORAGE_FAULTS
 from .regions import is_region, require_compartment_revision
 from .request_body import Checked
@@ -87,9 +88,9 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
             require_source_strata(conn, rev)
             if config.get("workspace_selection"):
                 assert_selection(conn, rev["workspace_id"], config["workspace_selection"])
-            jid = queue(conn, rev["workspace_id"], rid, "statistics",
-                        {**body.model_dump(mode="json"), "_source_review": accepted,
-                         **({"_figure_formats": list(SCREEN_FORMATS)} if figure == "screen" else {})})
+            payload = {**body.model_dump(mode="json"), "_source_review": accepted,
+                       **({"_figure_formats": list(SCREEN_FORMATS)} if figure == "screen" else {})}
+            jid = statistics_under_way(conn, rid, payload) or queue(conn, rev["workspace_id"], rid, "statistics", payload)
         return {"job_id": jid}
 
     @api.get("/v1/jobs/{jid}/common-statistics", response_model=CommonStatisticsView)
