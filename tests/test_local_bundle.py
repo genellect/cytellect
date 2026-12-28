@@ -382,7 +382,10 @@ def test_the_pc_and_docker_versions_do_not_install_what_only_the_web_service_use
         return {line.split("==")[0] for line in lines if "==" in line}
 
     assert exported("--extra", "cloud") - exported() == {
-        "psycopg", "psycopg-binary", "boto3", "botocore", "certifi", "jmespath", "s3transfer", "sentry-sdk", "urllib3"}
+        "psycopg", "psycopg-binary", "boto3", "botocore", "certifi", "jmespath", "s3transfer", "sentry-sdk", "urllib3",
+        # modal and what it needs
+        "modal", "aiohappyeyeballs", "aiohttp", "aiosignal", "attrs", "cbor2", "frozenlist", "grpclib", "h2", "hpack", "hyperframe", "markdown-it-py",
+        "mdurl", "multidict", "propcache", "protobuf", "pygments", "rich", "synchronicity", "toml", "types-certifi", "types-toml", "watchfiles", "yarl"}
     stages = {stage.split("\n", 1)[0].split(" AS ")[-1]: stage for stage in
               (root / "infra/Dockerfile.python").read_text(encoding="utf-8").split("\nFROM ")}
     assert "uv sync --frozen --no-dev" in stages["base"]

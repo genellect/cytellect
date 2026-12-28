@@ -23,6 +23,7 @@ from .identity import IdentityLayer, load_keys
 from .logs import REQUEST_ID, UUID, described, log
 from .maintenance import connect_maintenance
 from .objects import StorageError
+from .spawner import spawner_of
 from .worker_routes import connect_worker_routes
 
 RUNS = re.compile(r"/v1/workspaces/([^/]+)/runs")
@@ -169,8 +170,7 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
             raise HTTPException(503, refused)
         return {"status": "ready", "version": settings.code_revision, "schema": schema}
 
-    # What starts the containers (cloud/dispatch.py, Spawner). Nothing does yet: until K12-3 of the plan the jobs wait.
-    api.state.spawner = None
+    api.state.spawner = spawner_of(settings)
     connect_maintenance(api, settings, store)
     connect_worker_routes(api, settings, store)
     api.add_middleware(HandsOver, api=api, settings=settings, store=store)

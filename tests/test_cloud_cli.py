@@ -178,7 +178,8 @@ def check(tmp_path, monkeypatch, capsys):
 
 
 def test_check_passes_and_leaves_nothing_in_the_database(check, tmp_path):
-    assert check() == (0, PASSED, "")
+    assert check("--skip-workers") == (0, PASSED, "")
+    assert check() == (1, "", "cloud_check_failed: workers: modal_token_missing\n")
     assert Store(tmp_path, workspace_retention_mode="manual").rows(events) == []
 
 

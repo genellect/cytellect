@@ -204,6 +204,31 @@ def test_the_place_of_a_cancelled_job_goes_to_the_next_one(tmp_path, storage):
     assert len(web.tickets.asked) == 3 and web.job(ones[1]["job_id"])["state"] == "cancelled"
 
 
+def test_a_container_that_fetches_its_job_gets_one_at_a_time_and_none_while_all_are_busy(tmp_path, storage):
+    web = Web(tmp_path, storage, cpu_containers=1)
+    web.app.state.spawner = None
+    ones = [web.analysis()["job_id"] for _ in range(2)]
+
+    def claim(status=200, nonce="n", **changed):
+        ticket = tickets.make(KEY, {"use": "claim", "env": "staging", "pool": "cpu", "probe": False, "exp": 9e9, **changed})
+        answer = web.client.post(WORKER + "claim", json={"worker": {"nonce": nonce}}, headers={"authorization": f"Bearer {ticket}"})
+        assert answer.status_code == status, answer.text
+        return answer.json() if status != 204 else None
+
+    first, again = claim(), claim()
+    assert first["job"] == again["job"] == ones[0] and web.job(ones[1])["state"] == "queued"
+    claim(204, nonce="another container")  # One runs at once.
+    for wrong in ({"use": "start"}, {"env": "production"}, {"exp": 1}):
+        claim(401, **wrong)
+    web.ask("finish", first["session"], error="job_memory_limit", next=True)
+    following = claim(nonce="the next")
+    assert following["job"] == ones[1]
+    # Those that wait for the storage are tried only by a container that the maintenance has started.
+    web.ask("finish", following["session"], error="storage_unavailable", next=True)
+    claim(204, nonce="third")
+    assert claim(nonce="third", probe=True)["job"] == ones[1]
+
+
 def test_a_job_whose_bundle_cannot_be_made_fails_and_says_why(web, monkeypatch):
     def damaged(store, job):
         raise StoredFileDamaged("lab_mismatch")

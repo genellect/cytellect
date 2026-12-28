@@ -91,7 +91,9 @@ class Provider:
         self.calls.append((pool, ticket))
         return self._answer(ticket)
 
-    def wake(self, pool, count):
+    def wake(self, pool, count, ticket):
+        claims = tickets.read(KEY, ticket, use="claim", environment="production", now=0)
+        assert claims["pool"] == pool and "job" not in claims
         self.woken.append((pool, count))
         self._answer(None)
 

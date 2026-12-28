@@ -210,3 +210,47 @@ def test_the_program_takes_its_jobs_from_its_input_and_has_no_key(web, tmp_path)
     assert done.stdout == "ok\nrefused\n" and done.returncode == 0, done.stderr
     ((attempt,), (paid,)) = rows(web, queued["job_id"])
     assert paid["seconds"] > 40 and attempt["worker"]["nonce"]
+
+
+@pytest.mark.parametrize("at_work", [True, False])
+def test_a_container_that_is_told_to_end_gives_its_job_back(web, tmp_path, at_work):
+    queued = web.analysis()
+    web.app.state.spawner = None  # Whoever gets it next would change it again.
+    slow = tmp_path / "slow.py"
+    slow.write_text("""
+import sys
+from cytellect_worker.cloud import runner
+def waits(root, work, session, cancel, memory_mb):
+    print("begun", file=sys.stderr, flush=True)
+    assert cancel.wait(60)
+    return runner.Ended("job_cancelled", None, None, 0)
+runner.run_bundle = waits
+sys.exit(runner.main([]))
+""")
+    process = subprocess.Popen([sys.executable, str(slow)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               env={"CYTELLECT_DATA_DIR": str(tmp_path / "job"), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    try:
+        if at_work:
+            process.stdin.write(json.dumps({"ticket": web.tickets.asked.pop(), "base": web.base}) + "\n")
+            process.stdin.flush()
+            assert process.stderr.readline() == "begun\n"
+        else:
+            time.sleep(3)
+        process.terminate()
+        assert process.wait(20) == 0
+        job = web.job(queued["job_id"])
+        assert (job["state"], job["error"], job["attempts"]) == (("queued", None, 1) if at_work else ("running", None, 1))
+    finally:
+        process.kill()
+        web.app.state.spawner = web.tickets
+        web.post(f"jobs/{queued['job_id']}/cancel", 200)
+        if not at_work:  # Its place is free again.
+            Runner(tmp_path / "other", waits=QUICK, warm=False).do(web.tickets.asked.pop(), web.base)
+
+
+def test_the_test_of_the_image_says_what_is_missing(tmp_path):
+    done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner", "--self-test"], capture_output=True, text=True, timeout=120, env={
+        "CYTELLECT_DATA_DIR": str(tmp_path / "job"), "TMPDIR": str(tmp_path / "tmp"), "MPLCONFIGDIR": str(tmp_path / "m"), "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path)})
+    found = json.loads(done.stdout)
+    assert done.returncode == 1 and (found["engine"], found["folders"], found["no_model"], found["revision"]) == (False, True, True, False)

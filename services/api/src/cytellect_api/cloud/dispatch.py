@@ -27,6 +27,7 @@ from .logs import described, log
 
 AT_ONCE = 8
 SPAWN_SECONDS = 10.0  # for the provider to answer
+CLAIM_SECONDS = 900.0  # for which a container that fetches its jobs may ask for them
 AGAIN_SECONDS = 1.0  # until it is asked for the second and last time
 
 
@@ -36,8 +37,8 @@ class Spawner(Protocol):
     def spawn(self, pool: str, ticket: str) -> str:
         """One container for the job of this ticket. The provider's number of the call."""
 
-    def wake(self, pool: str, count: int) -> None:
-        """Containers that fetch their jobs themselves."""
+    def wake(self, pool: str, count: int, ticket: str) -> None:
+        """Containers that fetch their jobs themselves, all with this ticket."""
 
 
 def asked[T](call: Callable[[], T]) -> T | None:
@@ -75,9 +76,12 @@ def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspac
     containers = {"cpu": settings.cpu_containers, "gpu": settings.gpu_containers}
     if settings.dispatch_mode == "pull":
         with store.transaction() as conn:
-            wanted = job_queue.wanted(conn, store.now(conn), containers=containers, probe=probe, budget=settings.budget_usd)
+            now = store.now(conn)
+            wanted = job_queue.wanted(conn, now, containers=containers, probe=probe, budget=settings.budget_usd)
         for pool, count in wanted.items():
-            asked(partial(spawner.wake, pool, count))
+            ticket = tickets.make(settings.ticket_key, {"use": "claim", "env": settings.environment, "pool": pool, "probe": probe,
+                                                        "exp": int(now + CLAIM_SECONDS)})
+            asked(partial(spawner.wake, pool, count, ticket))
         return sum(wanted.values())
 
     with store.transaction() as conn:
