@@ -125,26 +125,26 @@ class _Collected:
                 self._files[place, name] = self._has(place, name)
 
     def _has(self, place: str, name: str) -> bool:
-        parts = place.split("/")
-        if parts[0] == "workspaces" and parts[2:3] == ["fields"]:
-            return self.store.files.field_has(parts[1], parts[3], name)
-        if parts[0] != "workspaces":
-            return self.store.files.has(place, name)
+        parts, files = place.split("/"), self.store.files
+        if parts[0] != "workspaces" or parts[2] not in ("fields", "tables"):
+            return files.has(place, name)
+        if parts[2] == "fields":
+            return files.field_has(parts[1], parts[3], name)
         try:
-            self.store.files.table(parts[1], parts[3], name)
+            files.table(parts[1], parts[3], name)
         except FileNotFoundError:
             return False
         return True
 
-    def pixels(self, number: str, only: str = "") -> None:
-        """An image with the files that are kept of it. An array that is made from one of them is made again in the container. `only`:
-        those whose names begin so."""
+    def pixels(self, number: str, saved: Mapping[str, Any] | None = None, only: str = "") -> None:
+        """An image with the files that are kept of it. An array that is made from one of them is made again in the container. `saved`:
+        what the revision says of the image, whose files the job asks for. `only`: those whose names begin so."""
         row = self.image(number)
         if row is None:
             return
         info, place = row["image_info"] or {}, image_place(self.workspace, number)
         if info.get("kind") == "region-2d":
-            names = list(kept_files(info))
+            names = [*kept_files(info), *kept_files((saved or {}).get("image_info") or info)]
         else:  # An image of the first releases, whose arrays nobody makes again.
             names = [*(f"{role}.tif" for role in info.get("inputs", ())), "synthetic-truth.npz",
                      *(f"{role}.npy" for role in info.get("channel_roles", ("dapi", "ncl", "gfp")))]
@@ -240,7 +240,7 @@ def _analysis(found: _Collected, job: Mapping[str, Any]) -> None:
     config = revision["config"]
     images, recipe = config["field_ids"], config.get("recipe") or {}
     for image in images:
-        found.pixels(image)
+        found.pixels(image, config.get("field_snapshot", {}).get(image))
     if config.get("reuse_revision"):
         if (before := found.revision(config["reuse_revision"])) is not None:
             found.outlines(before, [image for image in images if image in before["config"].get("field_snapshot", {})])
@@ -325,10 +325,8 @@ def _export(found: _Collected, job: Mapping[str, Any]) -> None:
     region = config.get("analysis_kind") == "region-2d"
     found.outlines(revision, report.get("field_masks", {}) if region else config["field_ids"])
     for image in config["field_ids"]:
-        if job["payload"].get("include_raw"):
-            found.pixels(image)
-        elif region:
-            found.pixels(image, only="outline-")
+        if job["payload"].get("include_raw") or region:
+            found.pixels(image, config.get("field_snapshot", {}).get(image), only="" if job["payload"].get("include_raw") else "outline-")
     specs = []
     for row in found.store.rows(jobs, revision_id=revision["id"], kind="statistics", state="succeeded"):
         found.add(jobs, row)
