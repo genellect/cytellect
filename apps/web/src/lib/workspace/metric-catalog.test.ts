@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {METRIC_QUESTIONS, SUBJECT_METRICS, SUBJECTS, metricChoice, metricForSubject, metricLabel, metricSubject, metricTarget, metricUsesChannel, subjectEntry, type MetricSubject} from "./metric-catalog";
+import {METRIC_QUESTIONS, SUBJECT_METRICS, SUBJECTS, metricChoice, metricForSubject, metricLabel, metricSubject, metricTarget, metricUsesChannel, subjectEntry, withReading, type MetricSubject} from "./metric-catalog";
 
 describe("metric catalog", () => {
   it("offers each metric once, under the question it answers, with a definition", () => {
@@ -14,6 +14,11 @@ describe("metric catalog", () => {
     expect(metricTarget("mean", "nucleoli")).toBe("nucleoli");
     expect([metricUsesChannel("area_um2"), metricUsesChannel("nucleus_count"), metricUsesChannel("log2_nucleoplasm_over_nucleolus")]).toEqual([false, false, true]);
     expect(metricLabel("area_um2")).toBe("面積（µm²）");
+  });
+  it("says beside the name of a brightness how the images were read, inside the parenthesis the name ends in", () => {
+    expect(withReading("核の平均輝度（NPM1）", "Z 14 枚の合計")).toBe("核の平均輝度（NPM1、Z 14 枚の合計）");
+    expect(withReading("核ごと · すべての染色", "Z 14 枚の合計")).toBe("核ごと · すべての染色（Z 14 枚の合計）");
+    for (const note of [null, undefined, ""]) expect(withReading("核の平均輝度（NPM1）", note)).toBe("核の平均輝度（NPM1）");
   });
 });
 

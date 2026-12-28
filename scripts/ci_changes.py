@@ -85,8 +85,6 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     # The web job runs the browser tests of the Web service on it.
     ("scripts/cloud_stack.py", frozenset({"python", "web"})),
     ("scripts/*", frozenset({"python", "fiji", "windows"})),
-    # The web job compares the browser's judgement of an image with registration's.
-    ("tests/test_browser_intake.py", PY_STACK),
     ("tests/*", frozenset({"python", "fiji", "windows"})),
     ("validation/*", frozenset({"python"})),
     ("fixtures/public/allowlist.json", frozenset({"python", "lp"})),

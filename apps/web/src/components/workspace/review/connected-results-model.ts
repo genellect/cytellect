@@ -92,14 +92,14 @@ export function associationAxes(metric: string, channel: string|null, xChannel: 
  * off, so they are at least as bright as measured. It is said beside the choice and holds back no analysis. `unknown`: regions of
  * images whose files do not say where that limit lies. */
 export interface AtLimit {group: string; count: number; of: number; unknown: number}
-export function regionsAtLimit(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null): AtLimit[] {
+export function regionsAtLimit(sources: Array<{field: string; result?: {rows: MeasurementRow[]; exclusions?: Array<{region_id: number | null}>}}>, fields: Record<string, {condition?: string | null}>, metric: string, channel: string | null, channelIn: (field: string, stain: string) => string | null = (_field, stain) => stain): AtLimit[] {
   const groups = new Map<string, AtLimit>();
   if (!channel || !metricUsesChannel(metric)) return [];
   for (const source of sources) {
-    const group = fields[source.field]?.condition?.trim(), excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
-    if (!group) continue;
+    const group = fields[source.field]?.condition?.trim(), measured = channelIn(source.field, channel), excluded = new Set((source.result?.exclusions ?? []).map(item => item.region_id));
+    if (!group || measured === null) continue;
     const own = groups.get(group) ?? {group, count: 0, of: 0, unknown: 0};
-    for (const row of source.result?.rows ?? []) if (row.channel_id === channel && !excluded.has(row.region_id)) {
+    for (const row of source.result?.rows ?? []) if (row.channel_id === measured && !excluded.has(row.region_id)) {
       own.of++;
       if ((row.storage_limit_fraction ?? 0) > 0 || (row.acquisition_saturation_fraction ?? 0) > 0) own.count++;
       else if (row.storage_limit_fraction == null && row.acquisition_saturation_fraction == null) own.unknown++;
@@ -108,9 +108,9 @@ export function regionsAtLimit(sources: Array<{field: string; result?: {rows: Me
   }
   return [...groups.values()];
 }
-/** The same of the regions that a saved result analysed, as the service counted them. */
+/** The same of the regions that a saved result analysed, as the service counted them, in the order of its groups. */
 export interface Saturation {condition: string | null; regions: number; saturated: number; unknown: number}
-export const resultAtLimit = (saturation: readonly Saturation[] | null | undefined): AtLimit[] => (saturation ?? []).map(({condition, regions, saturated, unknown}) => ({group: condition ?? "", count: saturated, of: regions, unknown}));
+export const resultAtLimit = (saturation: readonly Saturation[] | null | undefined, order: readonly string[] = []): AtLimit[] => [...saturation ?? []].sort((one, other) => order.indexOf(one.condition ?? "") - order.indexOf(other.condition ?? "")).map(({condition, regions, saturated, unknown}) => ({group: condition ?? "", count: saturated, of: regions, unknown}));
 /** 「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」; empty when no group has any. Of a group whose limit is known for some
  * regions alone, both are said, as in the figure's Methods: 「DMSO 3 個（1%）と不明 150 個（50%）」. */
 export function atLimitLine(groups: readonly AtLimit[], region: string): string {

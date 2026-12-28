@@ -107,17 +107,17 @@ describe("marker smoothing protocol compatibility without images",()=>{
     runtime.dispose();
   });
   // 2026-11-21: marker 2.2.0 failed its pre-registered acceptance criteria and is not the default;
-  // nuclear-size/1.2.0 (2026-12-25) is the default for new nuclei and saved nuclei keep their protocol.
-  it("builds marker 2.1.0 and nuclear-size/1.2.0 for new runs and keeps the scale of saved nuclei",()=>{
+  // nuclear-size/1.3.0 (2026-12-27) is the default for new nuclei and saved nuclei keep their protocol.
+  it("builds marker 2.1.0 and nuclear-size/1.3.0 for new runs and keeps the scale of saved nuclei",()=>{
     const settings={...defaultRuntimeSettings(),nucleolarDefinition:definition};
     const detector=runtimeRecipe("nucleoli",nuclear,settings,{nuclei:{recipe:base,result:record("n")}},null).detector;
     expect(detector).toMatchObject({protocol_version:"2.1.0"});
     expect(detector).not.toHaveProperty("minimum_contrast_snr");
     expect(detector).not.toHaveProperty("minimum_area_um2");
-    expect(base).toMatchObject({version:"1.9.0",detection_scale:"nuclear-size/1.2.0"});
+    expect(base).toMatchObject({version:"1.9.0",detection_scale:"nuclear-size/1.3.0"});
     const again=(recipe:Recipe)=>runtimeRecipe("nuclei",nuclear,defaultRuntimeSettings(),{nuclei:{recipe,result:record("n")}},null);
-    for(const detection_scale of ["nuclear-size/1.0.0","nuclear-size/1.1.0"] as const){
-      const saved:Recipe={...base,version:"1.7.0",detection_scale};
+    for(const [version,detection_scale] of [["1.7.0","nuclear-size/1.0.0"],["1.7.0","nuclear-size/1.1.0"],["1.9.0","nuclear-size/1.2.0"]] as const){
+      const saved:Recipe={...base,version,detection_scale};
       expect(sameRuntimeRecipe(again(saved),saved)).toBe(true);
     }
     // The API writes an absent nucleus diameter as null; a given one stays with its nuclei.

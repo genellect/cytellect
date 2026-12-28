@@ -349,6 +349,17 @@ def parse_descriptive_request(value: Any) -> DescriptiveRequestType:
     return model.model_validate(value)
 
 
+class OtherStain(StrictModel):
+    """Images that a result does not hold, because the colour that it reads is another stain there, or missing (None)."""
+    channel_id: Id
+    stain: str | None
+    # They have a colour without a name, which nobody knows to be this one.
+    unnamed: bool = Field(default=False, exclude_if=lambda value: not value)
+    # They have it, but the other groups of their experiment do not, and the values are compared within experiments.
+    unpaired: bool = Field(default=False, exclude_if=lambda value: not value)
+    field_ids: Annotated[list[str], Field(min_length=1)]
+
+
 class DescriptiveResult(StrictModel):
     analysis_kind: Literal["descriptive"] = "descriptive"
     descriptive_version: Literal["1.0.0"] = "1.0.0"
@@ -366,6 +377,8 @@ class DescriptiveResult(StrictModel):
     source_fields: list[dict[str, Any]]
     excluded_failed_fields: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[str]
+    # Images that hold another stain under the ID of a colour that was read, or no such colour; the result is that of the others.
+    other_stains: list[OtherStain] = Field(default_factory=list, exclude_if=lambda value: not value)
     independence_status: Literal["not_assessed_in_descriptive_analysis"] = "not_assessed_in_descriptive_analysis"
     source_review: Literal["automatic_unreviewed"] | None = None
     # Present only for a revision reviewed under the unresolved-nucleoli policy (absent from older results).
