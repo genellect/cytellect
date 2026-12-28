@@ -9,12 +9,13 @@ The limits are found from all nuclei, those of all groups together, by one rule 
    looked for once, in the nuclei of all of them. Each experiment only says how strongly it was stained: the factor by which its
    nuclei have to be multiplied to lie on those of the others (``_stained``). So the limit stands at the same place in all of
    them, also where the populations overlap and a single experiment would show them today and not tomorrow.
-3. Where that shows nothing either, an experiment that does not divide takes the limit of those that do.
-4. A control without the first antibody gives a least limit. With it, nuclei that make one population can be called: those
+   An experiment that does not show both populations itself (nearly all of its nuclei positive, or nearly none) looks the same
+   however it was stained: it keeps this limit only where one half as high and one twice as high say the same.
+3. A control without the first antibody gives a least limit. With it, nuclei that make one population can be called: those
    above the upper end of the control are positive.
-5. Without all this nothing tells whether all nuclei are positive or none, and no share is given (``measured`` is false). The
-   limit then stands at the upper end of the only population, where the slider starts; once the researcher has moved it, the
-   shares are those of the limit that the researcher chose.
+4. Without all this nothing tells whether all nuclei of an experiment are positive or none, and no share is given
+   (``measured`` is false). Its limit then stands where the slider starts; once the researcher has set the slider, also to
+   0, the shares are those of the limit that the researcher chose.
 
 The place between two populations hardly depends on how many nuclei each of them has, as Otsu's threshold does. One number
 moves the limits of all experiments together: it multiplies every limit, counted from the background, so it means the same
@@ -51,6 +52,8 @@ EMPTY, EMPTY_CHANCE = math.log(4), 1e-3
 APART, DEPTH = math.log(2.5), .8
 # An experiment shows both populations when its nuclei are this much less dense at the limit than on both sides of it.
 VISIBLE = .85
+# The share of positive nuclei of an experiment is known when half and twice the limit change it by no more than this.
+SAME = .05
 # How strongly an experiment was stained beside the others: factors of up to three are tried, in steps of 4%, and those near 1 are
 # preferred as if days differed by about 30%. At most so many nuclei of an experiment, evenly drawn, are used for it.
 FACTORS, USUAL, ENOUGH, ROUNDS = math.log(3), .3, 1500, 12
@@ -211,32 +214,32 @@ def _shows_both(places: Values, cut: float) -> bool:
     return .05 < float((places > cut).mean()) < .95 and density[at] <= VISIBLE * min(density[:at].max(), density[at:].max())
 
 
-def _at_one_place(nuclei: Sequence[Values], above_background: bool) -> list[float] | None:
-    """The limits of several experiments at the same place between the populations that all their nuclei make together, or None."""
+def _is_certain(values: Values, limit: float) -> bool:
+    """Whether the share of positive nuclei stays the same, if an experiment was stained half or twice as strongly as was thought."""
+    shares = [float((values > limit * times).mean()) for times in (.5, 1, 2)]
+    return max(shares) - min(shares) <= SAME
+
+
+def _at_one_place(nuclei: Sequence[Values], above_background: bool) -> list[tuple[float, bool]] | None:
+    """The limits of several experiments at the same place between the populations that all their nuclei make together, and whether
+    each of them is known; None where they make none."""
     scale = statistics.median(_scale(own) for own in nuclei)
-
-    def together(factors: Values) -> tuple[list[Values], Values]:
-        places = [np.arcsinh(own * math.exp(-factor) / scale) for own, factor in zip(nuclei, factors, strict=True)]
-        return places, np.sort(np.concatenate(places))
-
     # A factor needs a brightness that is counted from the background.
     factors = _stained(nuclei, scale) if above_background else np.zeros(len(nuclei))
-    places, every = together(factors)
-    cut = _between(every) if every.size >= FEWEST else None
-    if cut is None:
-        cut = _overlapping(every)
-        # Populations of the nuclei and not of the days: more than half of the experiments show both.
-        if cut is not None and 2 * sum(_shows_both(own, cut) for own in places) <= len(places):
-            cut = None
-    elif 2 * sum(_shows_both(own, cut) for own in places) <= len(places) and len({float(np.median(own)) > cut for own in places}) > 1:
-        cut = None
-    if cut is None:
-        factors = np.zeros(len(nuclei))
-        places, every = together(factors)
-        cut = _between(every) if every.size >= FEWEST else None
-        if cut is None or len({float(np.median(own)) > cut for own in places}) > 1:
-            return None
-    return [scale * math.sinh(cut) * math.exp(factor) for factor in factors]
+    places = [np.arcsinh(own * math.exp(-factor) / scale) for own, factor in zip(nuclei, factors, strict=True)]
+    every = np.sort(np.concatenate(places))
+    if every.size < FEWEST:
+        return None
+    cut = _between(every)
+    overlap = cut is None
+    if cut is None and (cut := _overlapping(every)) is None:
+        return None
+    both = [_shows_both(own, cut) for own in places]
+    # Populations of the nuclei and not of the days: more than half of the experiments show both.
+    if 2 * sum(both) <= len(places) and (overlap or len({float(np.median(own)) > cut for own in places}) > 1):
+        return None
+    limits = [scale * math.sinh(cut) * math.exp(factor) for factor in factors]
+    return [(limit, shown or _is_certain(own, limit)) for own, limit, shown in zip(nuclei, limits, both, strict=True)]
 
 
 def _end(below: Values, middle: float) -> float:
@@ -271,15 +274,6 @@ def _end_of_control(values: Values) -> float:
     return max(populations(values).end, float(np.quantile(values, KNOWN)))
 
 
-def _borrowed(own: Populations, divided: Sequence[Populations], comparable: bool) -> float | None:
-    """The limit of nuclei that divide, for an experiment whose own do not."""
-    if comparable:
-        return statistics.median(other.limit for other in divided if other.limit is not None)
-    # As far above its negative nuclei as in the others, measured by how far the negative nuclei themselves reach.
-    times = [(other.limit - other.middle) / (other.end - other.middle) for other in divided if other.limit is not None and other.end > other.middle]
-    return min(own.middle + statistics.median(times) * (own.end - own.middle), own.brightest) if times else None
-
-
 @dataclass(frozen=True)
 class Found:
     """The limits of all experiments as the rule finds them, and what is needed to move them: the slider changes nothing of it."""
@@ -309,26 +303,25 @@ def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *,
     every = np.concatenate(list(nuclei.values()))
     if together:
         seen = dict.fromkeys(seen, populations(every))
-    divided = [own for own in seen.values() if own.limit is not None]
+    divided = [own.limit for own in seen.values() if own.limit is not None]
     one_place = (dict(zip(nuclei, limits, strict=True)) if comparable and not together and len(nuclei) > 1 and len(divided) < len(nuclei)
                  and (limits := _at_one_place(list(nuclei.values()), above_background)) else {})
+    known = divided or [limit for limit, sure in one_place.values() if sure]
     found: dict[str, tuple[float, Source]] = {}
     for unit, own in seen.items():
         beside = [controls[unit]] if unit in controls else list(controls.values()) if comparable else []
         end = max(beside, default=-math.inf)
-        limit, source = one_place.get(unit), "all_units"
-        if limit is None:
-            limit, source = own.limit, "all_units" if together else "own"
-        if limit is None and divided:
-            limit, source = _borrowed(own, divided, comparable), "other_units"
-        if limit is not None:
-            found[unit] = (limit, source) if limit >= end else (end, "control")  # type: ignore[assignment]
+        limit, sure = one_place.get(unit, (own.limit, True))
+        if limit is not None and (sure or own.limit is not None):
+            source: Source = "all_units" if one_place or together else "own"
+            found[unit] = (limit, source) if limit >= end else (end, "control")
         elif beside:
             # The control says what the only population is: positive when most of it is brighter than the control, else negative, and
             # then its own dark side says how far it reaches.
             found[unit] = (end if own.middle > end else max(end, min(own.end, own.brightest))), "control"
         else:
-            found[unit] = min(own.end, own.brightest), "undivided"
+            # The slider starts at the limit of those that are known, or at the upper end of the only population.
+            found[unit] = statistics.median(known) if known and comparable else min(own.end, own.brightest), "undivided"
     # Where the brightness is counted from: the background, or without one the darkest nuclei.
     darkest = {unit: float(np.quantile(every if together else own, DARKEST)) for unit, own in nuclei.items()}
     axis, place = _axis(nuclei, [limit for limit, _ in found.values()])  # it stays where it is while the slider moves
@@ -337,18 +330,18 @@ def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *,
                  all(source != "undivided" for _, source in found.values()), together, axis, place)
 
 
-def place_limits(found: Found, shift: float = 0.0) -> PositiveDecision:
-    """``shift``: what the slider says, 0 where it stands at first."""
-    measured, units = found.measured or shift != 0, []
+def place_limits(found: Found, shift: float | None = None) -> PositiveDecision:
+    """``shift``: what the slider says, None as long as the researcher has not set it."""
+    measured, units, moved = found.measured or shift is not None, [], shift or 0.0
     for unit, groups, own, limit, zero, source, divided in found.units:
-        at = _written(zero + (limit - zero) * 2 ** shift, zero)
+        at = _written(zero + (limit - zero) * 2 ** moved, zero)
         units.append(PositiveUnit(unit=unit, conditions=groups, nuclei=own.size, positive=int((own > at).sum()) if measured else None, limit=at, found=limit, zero=zero,
                                   found_from=source, divided=divided, counts=np.histogram(own, found.axis.edges)[0].tolist(), limit_at=found.place(at)))
     return PositiveDecision(shift=shift, measured=measured, one_limit=found.one_limit, units=units, axis=found.axis)
 
 
 def decide_positive(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *, above_background: bool, comparable: bool = True,
-                    control: str | None = None, shift: float = 0.0) -> PositiveDecision:
+                    control: str | None = None, shift: float | None = None) -> PositiveDecision:
     """``find_limits``, moved by the slider."""
     return place_limits(find_limits(values, above_background=above_background, comparable=comparable, control=control), shift)
 

@@ -31,7 +31,7 @@ from test_region_comparison_api import comparison_request, reviewed_units
 
 SELECTION = {**comparison_request()["selection"], "metric": "mean"}
 POSITIVE = {"source": "field-summary", "region_set_id": "objects", "metric": "positive_count",
-            "positivity": {"gate_protocol": "positive-nuclei/1.0.0", "channel_id": "marker", "shift": 0}}
+            "positivity": {"gate_protocol": "positive-nuclei/1.0.0", "channel_id": "marker"}}
 
 
 @pytest.fixture(scope="module")
@@ -379,13 +379,15 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
     positive = measure(selection=POSITIVE)
     found = live(experiment, positive)["comparisons"][0]
     decided = found["positive"]
-    assert [path.name for path in read] == ["measurements.json", "provenance.json"] and decided["shift"] == 0
+    assert [path.name for path in read] == ["measurements.json", "provenance.json"] and decided["shift"] is None
     # Four cultures with one nucleus each: nothing says whether they are positive, so there is no share and no figure of one.
     assert found.keys() == {"reason", "images", "positive"} and found["reason"] == "positive_nuclei_not_divided" and decided["nuclei"]["positive"] is None
     assert {own["positive"] for own in decided["units"]} == {None}
     assert [(own["unit"], own["conditions"], own["nuclei"], own["divided"], sum(own["counts"])) for own in decided["units"]] == [
         (f"culture {number}", [group], 1, False, 1) for number, group in zip("1234", "AABB", strict=True)]
     assert len(decided["axis"]["edges"]) == len(decided["units"][0]["counts"]) + 1
+    agreed = live(experiment, measure(selection={**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": 0}}))["comparisons"][0]
+    assert agreed["positive"]["shift"] == 0 and [own["limit"] for own in agreed["positive"]["units"]] == [own["limit"] for own in decided["units"]]
     lower = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": -2}}
     moved = live(experiment, measure(selection=lower))["comparisons"][0]
     assert len(read) == 2 and moved["positive"]["axis"] == decided["axis"] and moved["brightness"]["basis"] == "above_background"

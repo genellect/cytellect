@@ -154,9 +154,9 @@ def test_a_run_that_does_not_divide_has_its_limit_at_the_place_of_the_others():
         assert shares(found)["plate 887"] == share and sources(found) == {"plate 849": ("all_units", True), "plate 863": ("all_units", True), "plate 887": ("all_units", False)}
         # The gap is wide: the others keep their nuclei, but for a few that lie in it.
         assert all(shares(found)[name] == pytest.approx(shares(decided(values))[name], abs=.02) for name in ("plate 849", "plate 863"))
-    # Where a brightness means another thing in every run, the limit lies as far above the negative nuclei as in the others.
+    # Where a brightness means another thing in every run, the others say nothing of it.
     brighter = {**values, "plate 887": {"CDK4/6 Inhibitor Control": only("EdU", False)[:60] * 300}}
-    assert shares(decided(brighter, comparable=False))["plate 887"] < .05 and shares(decided(brighter))["plate 887"] == 1
+    assert not decided(brighter, comparable=False).measured and shares(decided(brighter))["plate 887"] == 1
 
 
 def test_thirty_nuclei_a_run_show_two_populations_together():
@@ -201,6 +201,42 @@ def test_overlapping_populations_have_one_place_for_the_limit_in_every_experimen
             for group, nuclei_of_group in own.items():
                 assert np.mean(nuclei_of_group > limits(found)[run]) == pytest.approx(truth[run][group], abs=.15)
     assert known >= 6
+
+
+def beside_mixed(seed, apart, last):
+    """Three experiments with a half and 70 % positive nuclei, and one ("z") whose groups have the shares ``last``; days differ by 20 %."""
+    rng = np.random.default_rng(seed)
+
+    def draw(share, stain):
+        positive = rng.random(150) < share
+        return stain * 100 * np.where(positive, apart * np.exp(rng.normal(0, .35, 150)), np.exp(rng.normal(0, .3, 150)))
+    values = {}
+    for run in "123z":
+        stain = np.exp(rng.normal(0, .2))
+        values[run] = {group: draw(share, stain) for group, share in zip("ab", last if run == "z" else (.5, .7), strict=True)}
+    return values
+
+
+@pytest.mark.parametrize("last", [(.95, .97), (.03, .03)])
+def test_an_experiment_of_nearly_one_kind_is_known_only_where_its_staining_does_not_matter(last):
+    """Its nuclei look the same whether they are bright ones of a weak day or dark ones of a strong day: 97 % positive could be called 3 %."""
+    unknown = 0
+    for apart in (3.5, 4.5):
+        for seed in range(10):
+            found = decided(beside_mixed(seed, apart, last))
+            # Now and then it divides by itself: then it is right.
+            assert shares(found)["z"] == pytest.approx(np.mean(last), abs=.06) if found.measured else set(shares(found).values()) == {None}
+            unknown += not found.measured and found.units[-1].unit == "z" and found.units[-1].found_from == "undivided"
+    assert unknown >= 18
+    for seed in range(10):  # wide apart no staining turns them over
+        assert shares(decided(beside_mixed(seed, 15, last)))["z"] == pytest.approx(np.mean(last), abs=.06)
+
+
+def test_agreeing_with_the_proposed_limit_is_setting_it():
+    values = beside_mixed(0, 4.5, (.95, .97))
+    proposed, agreed = decided(values), decided(values, shift=0)
+    assert proposed.shift is None and not proposed.measured and agreed.shift == 0 and agreed.measured
+    assert limits(agreed) == limits(proposed) and sources(agreed) == sources(proposed) and None not in shares(agreed).values()
 
 
 def test_a_few_nuclei_far_apart_divide():

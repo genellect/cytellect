@@ -206,7 +206,7 @@ class LiveNuclei(RegionModel):
 
 
 class LivePositive(RegionModel):
-    shift: float
+    shift: float | None
     axis: BrightnessAxis
     units: list[LivePositiveUnit]
     nuclei: LiveNuclei
@@ -243,9 +243,9 @@ class LiveComparison(RegionModel):
 
 
 class LiveUndivided(RegionModel):
-    """The answer about positive nuclei whose nuclei make one population: whether all of them are positive or none is not known, so
-    there is no share. The histogram and the limit where the slider starts are there; any other place of the slider, or a
-    control without the first antibody (``negative_control``), gives a ``LiveComparison``. The brightness is measured all the same."""
+    """The answer about positive nuclei whose nuclei make one population in an experiment ("undivided" in ``positive.units``): whether
+    all of them are positive or none is not known, so there is no share. The histogram and the limit where the slider starts are
+    there; once the researcher sets the slider, also to 0, or names a control without the first antibody (``negative_control``), there is a ``LiveComparison``. The brightness is measured all the same."""
     reason: Literal["positive_nuclei_not_divided"] = "positive_nuclei_not_divided"
     images: list[str]
     positive: LivePositive

@@ -19,6 +19,9 @@ from .field_summary_source import field_observations
 from .positive_nuclei import Found, find_limits, place_limits
 from .positive_nuclei_contracts import PositiveDecision
 
+# Fewer nuclei of one kind than this are named beside the figure.
+FEW = .05
+
 
 @dataclass(frozen=True)
 class Nuclei:
@@ -36,6 +39,7 @@ class Nuclei:
     groups: list[str]  # of every image
     # All images of the analysis with all their nuclei, also those that are not judged.
     fields: list[FieldInput]
+    control: str | None  # the group without the first antibody
     # The limits as the rule finds them: a slider that moves does not look for them again.
     found: Found
 
@@ -64,10 +68,10 @@ def nuclei_of(decision: BrightnessDecision, selected: Sequence[Mapping[str, Any]
     values = {str(index): {name: brightness[(unit[image] == index) & (group == name)] for name in own} for index, (_, own) in enumerate(units)}
     found = find_limits(values, above_background=decision.basis == "above_background", comparable=decision.comparable, control=control)
     return Nuclei(decision, images, image, np.array([row["region_id"] for row in selected]), np.array([row["measured"] for row in selected], dtype=np.float64),
-                  brightness, units, unit, groups, fields, found)
+                  brightness, units, unit, groups, fields, control, found)
 
 
-def judge(nuclei: Nuclei, shift: float) -> Judged:
+def judge(nuclei: Nuclei, shift: float | None) -> Judged:
     """Moves the limits of all experiments by the slider, and says of every nucleus on which side it lies. An experiment that holds
     only the control has no limit, and no nucleus of it is positive."""
     found = place_limits(nuclei.found, shift)
@@ -100,10 +104,19 @@ def ledger(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
                 judged.positive.tolist(), strict=True) if np.isfinite(judged.limits[unit])]
 
 
-def notes(decision: PositiveDecision) -> list[dict[str, Any]]:
-    """That the nuclei of an experiment do not divide into two populations, and where its limit is from."""
-    found = []
+def notes(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
+    """That the nuclei of an experiment do not divide into two populations, and where its limit is from; and that hardly any
+    nucleus is of one kind, with the images that hold these: they can be outlines on empty places, or debris."""
+    decision = judged.decision
+    found: list[dict[str, Any]] = []
     for source in dict.fromkeys(own.found_from for own in decision.units if not own.divided and own.found_from not in ("own", "all_units")):
         units = [own.unit for own in decision.units if not own.divided and own.found_from == source]
         found.append({"code": "one_population", "limit_from": source, "units": [] if len(units) == len(decision.units) else units})
+    counted = np.array(nuclei.groups)[nuclei.image] != nuclei.control
+    positive = float(judged.positive[counted].mean())
+    if decision.shift is None and 0 < (share := min(positive, 1 - positive)) <= FEW:
+        few = judged.positive == (positive <= .5)
+        images = np.bincount(nuclei.image[counted & few], minlength=len(nuclei.images))
+        found.append({"code": "few_of_one_kind", "kind": "positive" if positive <= .5 else "negative", "share": share,
+                      "images": [nuclei.images[index] for index in np.argsort(-images, kind="stable") if images[index]]})
     return found

@@ -1699,7 +1699,7 @@ compared because of their settings, nothing is marked.
 **About the images themselves** two lines are added. `exported_pictures` counts pictures that were made for looking at (red,
 green and blue in a format of pictures, any JPEG): their brightness may have been changed when they were written.
 `exposure_differs` names the experiments whose exposure lies more than 10% from the usual one (the legend lists every exposure);
-for positive nuclei it is not said, because every experiment has its own limit. The order of the lines is n, `one_population`,
+for positive nuclei it is not said, because every experiment has its own limit. The order of the lines is n, `one_population`, `few_of_one_kind`,
 the types of the numbers, settings and pixel sizes, exported pictures, exposure, days.
 
 Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its
@@ -1926,7 +1926,7 @@ reads no pixel. The compared brightness of a region is `(measured − background
   ones), the image takes the middle background of the images beside it that show more, if that is lower: images of the
   same experiment, taken with the same settings. Where there is none, its own is subtracted and the legend names how many images
   that are (`crowded`). Without this, a treatment that thins the cells makes a difference of the background. Pieces of 256 px of
-  public images, crowded against open ones of the same picture, difference of the found background in percent of the brightest nuclei:
+  public images against the open pieces (40% or more) of the same picture; error of the found background in percent of the brightest nuclei:
 
   | Free part | Pieces | Too high by more than 10%, before | Now |
   |---|---|---|---|
@@ -1935,7 +1935,8 @@ reads no pixel. The compared brightness of a region is `(measured − background
   | Other colours, below 20% | 96 | 39% | 0% |
   | Other colours, 20 to 40% | 220 | 23% | 0% |
 
-  15 more pictures hold crowded pieces only (11 and 4): there nothing makes up for it. Only one study design was tried: pieces of one picture.
+  The bound was chosen on these pictures; there is no separate set. 25 and 7 pictures hold no open piece: nothing makes up for it there. A background that
+  really is higher in a crowded image (light from out of focus) is taken too low by this.
 - **All images above their background, or none.** An image without a level of its own gets the middle one of the images of the
   same experiment that were taken with the same settings. When one is still missing, all values stay as recorded
   (`basis: "as_recorded"`), because a mixture would compare a corrected with an uncorrected image.
@@ -1996,20 +1997,29 @@ a density at the limit of at most 85% of the smaller top): else the two populati
 that place times its factor (`found_from: "all_units"`). The groups play no part, so the limit does not follow the difference
 that is looked for. Without a background there are no factors.
 
+**An experiment of nearly one kind** beside others that hold both looks the same with bright nuclei on a weak day and with dark
+ones on a strong day; its factor is then a guess that can turn 97% positive into 3%. An experiment that does not divide by itself and does not
+show both populations at its limit (as above) therefore keeps the limit only when half and twice that limit change its share
+by at most 5 points. Otherwise it is not known, and neither is the comparison.
+
 **What still has no limit**, in this order:
 
-1. When other experiments divide, their limit (the median): as it is when a brightness means the same in all of them,
-   else as far above the negative nuclei as there, in units of how far these reach (`other_units`).
-2. **A control without the first antibody** (`negative_control`, the name of its group). Its upper end is the least limit of its
+1. **A control without the first antibody** (`negative_control`, the name of its group). Its upper end is the least limit of its
    experiment, and of every experiment without one when a brightness means the same in all: `t + 2.326` spreads, and at least
    the brightness below which 95% of its nuclei lie. `t` is the brightness at the top of the density (smoothed twice as wide), the
    spread is `1.4826 × median(t − x)` over the nuclei below it, on an asinh scale that turns at `t`. When the middle of
    nuclei that make one population lies above that end, the end is the limit; else they are the negative ones, and
    the limit is their own upper end if that is higher (`control`). The control is no group of the comparison and is not in the figure.
-3. Otherwise **it is not known whether all nuclei are positive or none, and no share is given** (`measured: false`, `undivided`). The live answer
+2. Otherwise **it is not known whether all nuclei are positive or none, and no share is given** (`measured: false`, `undivided`). The live answer
    (`LiveUndivided`) holds the histogram and the reason `positive_nuclei_not_divided`, on the screen 「陽性と陰性に分かれない。スライダーで境目を決める」; a job refuses
-   with the same reason. The brightness of the same nuclei is measured all the same. The slider starts at the upper end of the only population,
-   and once it has been moved the shares are those of the limit that the researcher set, which the legend says.
+   with the same reason. `found_from: "undivided"` marks the experiments that it is about. The brightness of the same nuclei is measured all the same. Their slider starts
+   at the median limit of the experiments that are known, or, without any, at the upper end of the only population. `shift` is empty until
+   the researcher sets the slider. Any number, also 0 for the proposed place, is a limit that the researcher set: the shares are those
+   of that limit, and the legend says whose choice it is.
+
+**Hardly any nucleus of one kind.** When at most 5% of all nuclei are positive, or negative, by the limits as they were found, a line
+says so (`few_of_one_kind`, with the kind, its share and the images that hold these nuclei, those with the most first), and nothing is withheld. Outlines on
+empty places or on a scale bar and clumps of debris make such a second population out of one.
 
 **Animals that hold one group each** have one limit from all nuclei together when a brightness means the same in all.
 
@@ -2065,20 +2075,32 @@ group in one experiment, in points.
 
 | True shares, gap, n | Before: called | Apart | Error | Now: called | Apart | Error | No share given |
 |---|---|---|---|---|---|---|---|
-| 50 / 70%, 3, 300 | 13 / 19% | 82% | 44 | 48 / 65% | 2% | 4 | 25% |
-| 60 / 80%, 4, 150 | 22 / 29% | 15% | 46 | 60 / 79% | 2% | 3 | 8% |
-| 50 / 50%, 3, 300 | 35 / 35% | 40% | 15 | 46 / 47% | 0% | 4 | 33% |
+| 50 / 70%, 3, 300 | 13 / 19% | 82% | 44 | 47 / 65% | 0% | 4 | 60% |
+| 60 / 80%, 4, 150 | 22 / 29% | 15% | 46 | 59 / 79% | 2% | 3 | 23% |
+| 50 / 50%, 3, 300 | 35 / 35% | 40% | 15 | 48 / 49% | 0% | 4 | 72% |
 | 40 / 60%, 4, 300 | 39 / 58% | 0% | 3 | 39 / 58% | 2% | 3 | 0% |
 | 30 / 30%, 8, 200 | 30 / 30% | 0% | 3 | 30 / 30% | 0% | 3 | 0% |
-| 30 / 30%, 3, 200 | 27 / 27% | 2% | 4 | 26 / 28% | 0% | 6 | 97% |
+| 30 / 30%, 3, 200 | 27 / 27% | 2% | 4 | – | – | – | 100% |
 
-"Now: called", "Apart" and "Error" are those of the studies that were given a share.
+"Now: called", "Apart" and "Error" are those of the studies that were given a share. The care for experiments of nearly one kind costs
+shares: without it 25, 8 and 33% of the first three rows had none. What it is for (40 studies each: three experiments with 50 and 70% positive
+nuclei, 150 for each group, and a fourth with 95 and 97%; staining differs by 20%):
+
+| Populations apart | Fourth experiment wrong by more than 50 points, without it | With it | Share given, with it |
+|---|---|---|---|
+| 3.5-fold | 29 of 40 | 0 | 0 of 40 |
+| 4.5-fold | 11 of 40 | 0 | 0 of 40 |
+| 6-fold | 1 of 40 | 0 | 12 of 40 |
+| 15-fold | 0 of 40 | 0 | 40 of 40 |
+
+Judging every experiment by its own nuclei alone, without any factor, was tried as the simpler rule. It is never wrong here either, but gives a share to
+13 of 40 studies in the second row of the first table instead of 37, to 1 instead of 17 in the first row, and none for the pRb plates.
 
 **One population is not divided.** Simulated studies with one population (60 each; broad tails, days that differ by 30% or
 threefold, a treatment that makes all nuclei 1.5 or 2 times as bright) never gave a share; one that makes all nuclei three
-times as bright did in 15%, as two populations. Random halves of p21 and c-Fos never did, of Pax6 3 in 100. Of single pieces of
+times as bright did in 3%, as two populations. Random halves of p21, c-Fos and Pax6 never did. Of single pieces of
 p21, c-Fos and Pax6 with 12 to 100 nuclei at most 0.3% were divided on average, 1% of those with 15 nuclei on the worst plate (p21). Five dark and nine 15-fold brighter
-nuclei divide in 87% (never before 2026-12-27), three dark and nine bright in 4%.
+nuclei divide in 83 to 87% (never before 2026-12-27), three dark and nine bright in 4%.
 100,000 nuclei take 0.02 s, one place for five experiments with overlapping populations about 0.4 s, once: the slider does not repeat it.
 
 **What it does not do.**

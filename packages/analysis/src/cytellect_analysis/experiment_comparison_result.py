@@ -442,8 +442,8 @@ def compare_source(source: Source, request, *, judged: positives.Judged | None =
     if decision is not None:
         ahead = sum(note["code"].startswith((THRESHOLD, STORAGE, SETTINGS, PIXELS)) for note in notes)
         notes[ahead:ahead] = _pictures(decision, notes, units, selected, exposure=judged is None)
-    if judged is not None:
-        notes = [*positives.notes(judged.decision), *notes]
+    if judged is not None and source.nuclei is not None:
+        notes = [*positives.notes(source.nuclei, judged), *notes]
     compared, tested = ({(unit.group, unit.unit) for unit in own} for own in ([unit for own in shown.values() for unit in own], found["tested"]))
     p_value = {"shown": bool(tested), "reason": found["reason"], "from_two": found["from_two"]}
     lines = _lines(found, p_value, request, units, compared, images, unit_ledger)

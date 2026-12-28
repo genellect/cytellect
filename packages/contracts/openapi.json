@@ -9601,6 +9601,7 @@
               "units_without_value",
               "images_without_unit",
               "one_population",
+              "few_of_one_kind",
               "threshold_types_differ",
               "storage_differs",
               "settings_differ",
@@ -9657,7 +9658,6 @@
               {
                 "type": "string",
                 "enum": [
-                  "other_units",
                   "control",
                   "undivided"
                 ]
@@ -9667,6 +9667,39 @@
               }
             ],
             "title": "Limit From"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "positive",
+                  "negative"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images"
           }
         },
         "additionalProperties": false,
@@ -9675,7 +9708,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from (\"undivided\": the researcher set it). ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from (\"undivided\": the researcher set it).\n``few_of_one_kind``: only this ``share`` of all nuclei is of this ``kind``, and they lie in these ``images``, those with the most\nfirst. They can be outlines on empty places or debris. ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
       },
       "ComparisonRecord": {
         "properties": {
@@ -15272,7 +15305,14 @@
       "LivePositive": {
         "properties": {
           "shift": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Shift"
           },
           "axis": {
@@ -15350,7 +15390,6 @@
             "type": "string",
             "enum": [
               "own",
-              "other_units",
               "all_units",
               "control",
               "undivided"
@@ -15400,7 +15439,7 @@
           "positive"
         ],
         "title": "LiveUndivided",
-        "description": "The answer about positive nuclei whose nuclei make one population: whether all of them are positive or none is not known, so\nthere is no share. The histogram and the limit where the slider starts are there; any other place of the slider, or a\ncontrol without the first antibody (``negative_control``), gives a ``LiveComparison``. The brightness is measured all the same."
+        "description": "The answer about positive nuclei whose nuclei make one population in an experiment (\"undivided\" in ``positive.units``): whether\nall of them are positive or none is not known, so there is no share. The histogram and the limit where the slider starts are\nthere; once the researcher sets the slider, also to 0, or names a control without the first antibody (``negative_control``), there is a ``LiveComparison``. The brightness is measured all the same."
       },
       "LiveUnit": {
         "properties": {
@@ -18853,7 +18892,14 @@
             "default": "positive-nuclei/1.0.0"
           },
           "shift": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Shift"
           },
           "measured": {
@@ -18904,11 +18950,18 @@
             "type": "string"
           },
           "shift": {
-            "default": 0.0,
-            "maximum": 10,
-            "minimum": -10,
-            "title": "Shift",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 10,
+                "minimum": -10,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shift"
           },
           "negative_control": {
             "anyOf": [
@@ -18976,7 +19029,6 @@
             "type": "string",
             "enum": [
               "own",
-              "other_units",
               "all_units",
               "control",
               "undivided"

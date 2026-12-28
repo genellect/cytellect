@@ -208,13 +208,13 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
     names = Counter(own["unit"] for own in units)
     called = [own["unit"] if names[own["unit"]] == 1 else f"{own['unit']} ({', '.join(own['conditions'])})" for own in units]
     how = (f"the same for all {several}" if found["one_limit"] and len(units) > 1 else f"found in each {one} between the two populations of its nuclei"
-           if all(own["found_from"] == "own" for own in units) else f"found between the two populations that the nuclei of all {several} make together, for each {one} by how strongly it was stained"
+           if all(own["found_from"] == "own" for own in units) else f"found between the two populations that the nuclei of all {several} make together{', for each ' + one + ' by how strongly it was stained' if len({own['found'] for own in units}) > 1 else ''}"
            if all(own["found_from"] == "all_units" for own in units) else f"found for each {one}, the same for all its groups"
            if any(own["found_from"] != "undivided" for own in units) else f"that the researcher set, for each {one} by how bright its nuclei are")
     limits = [_grouped(_number(own["limit"])) for own in units]
     values = limits[0] if len(set(limits)) == 1 else _listed(f"{limit} in {name}" for limit, name in zip(limits, called, strict=True))
     sentences = [f"A nucleus was positive when its mean {stain} brightness was above a limit {how} ({values}); {sum(own['nuclei'] for own in units):,} nuclei were judged."]
-    where = {"other_units": f"is that of the other {several}", "control": "is from the control without the first antibody", "undivided": "is the choice of the researcher"}
+    where = {"control": "is from the control without the first antibody", "undivided": "is the choice of the researcher"}
     for source, told in where.items():
         if own := [name for name, unit in zip(called, units, strict=True) if not unit["divided"] and unit["found_from"] == source]:
             sentences.append(f"The nuclei of {f'every {one}' if len(own) == len(units) > 1 else _listed(own)} do not divide into two populations; the limit {told}.")
@@ -261,12 +261,13 @@ def positive_methods(result: dict[str, Any]) -> list[str]:
     from .figure_annotations import _grouped, _number
 
     one, several, _ = words(result)
+    scaled = ", after a factor for each of them that lays its nuclei on those of the others" if result["brightness"]["basis"] == "above_background" else ""
     lines = [f"Positive nuclei ({found['version']}): the brightness inside every nucleus, as it is compared, was looked at on a scale that is linear around the background and "
              f"logarithmic above it. The nuclei of all groups of one {one} were taken together. The limit is the middle of the widest gap between two populations. A gap holds at most "
-             "half as many nuclei as the top of the smaller population, and this one counts as a population only when it is improbable (below 1 in 10,000) as the end of the larger "
-             f"one. Where the nuclei of one {one} do not divide by themselves, the gap is looked for in the nuclei of all {several} together, after a factor for each of them that lays its "
-             f"nuclei on those of the others; two populations that overlap count when the nuclei between them are at most 80% as dense as at the smaller top, their tops lie at least 2.5-fold apart, "
-             f"and more than half of the {several} show both. The groups do not enter the limit. Without two populations and without a control no share of positive nuclei is given until "
+             "half as many nuclei as the top of the smaller population, and this one counts as a population only when it is improbable as the end of the larger "
+             f"one: below 1 in 10,000, or 1 in 1,000 where no nucleus lies between them over a fourfold distance. Where the nuclei of one {one} do not divide by themselves, the gap is looked for in the nuclei of all {several} together{scaled}; two populations that overlap count when the nuclei between them are at most 80% as dense as at the smaller top, their tops lie at least 2.5-fold apart, "
+             f"and more than half of the {several} show both. One that does not show both itself keeps this limit only where half and twice the limit change its share by at most "
+             "5 points. The groups do not enter the limit. Without two populations and without a control no share of positive nuclei is given until "
              "the researcher sets the limit.", *positive_sentences(result)]
     if found["shift"]:
         lines.append("Limits as found: " + ", ".join(f"{own['unit']} {_grouped(_number(own['found']))}" for own in found["units"]) + ".")

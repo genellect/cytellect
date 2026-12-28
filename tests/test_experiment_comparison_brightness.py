@@ -57,7 +57,7 @@ def saved(images, *, version="1.3.0", places=None, dtype=np.uint16):
 
 def asked(conditions, metric="mean", **more):
     selection = ({"source": "field-summary", "region_set_id": "nuclei", "metric": metric,
-                  "positivity": {"gate_protocol": "positive-nuclei/1.0.0", "channel_id": "edu", "shift": more.pop("shift", 0)}} if metric.startswith("positive_")
+                  "positivity": {"gate_protocol": "positive-nuclei/1.0.0", "channel_id": "edu", "shift": more.pop("shift", None)}} if metric.startswith("positive_")
                  else {"source": "region", "region_set_id": "nuclei", "channel_id": "edu", "metric": metric})
     return {"mode": "region-experimental-unit", "version": "3.0.0", "conditions": list(conditions), "control": conditions[0], "selection": selection, **more}
 
@@ -261,7 +261,7 @@ def test_every_nucleus_is_judged_by_the_limit_of_its_plate(tmp_path):
 
 def test_the_slider_moves_all_limits_together_and_a_count_is_one_of_whole_nuclei():
     images = plates()
-    here, higher = (compared(images, "positive_count", more={"shift": shift}) for shift in (0, 1.0))
+    here, higher = (compared(images, "positive_count", more={"shift": shift}) for shift in (None, 1.0))
     for before, after in zip(here["positive"]["units"], higher["positive"]["units"], strict=True):
         assert after["found"] == before["found"] == pytest.approx(before["limit"], rel=1e-3) and after["limit"] == pytest.approx(2 * before["limit"], rel=2e-3)
         assert after["positive"] < before["positive"] and after["counts"] == before["counts"]
@@ -294,7 +294,38 @@ def test_a_plate_that_does_not_divide_has_the_limit_at_the_place_of_the_others(t
     result = compared(images, "positive_fraction")
     assert noted(result) == [] and {own["found_from"] for own in result["positive"]["units"]} == {"all_units"}
     assert max(value for (_, plate), value in units(result).items() if plate == PLATES[2]) == 0
-    assert "between the two populations that the nuclei of all experiments make together, for each experiment by how strongly it was stained" in told(result, tmp_path)[0]
+    legend, methods = told(result, tmp_path)
+    assert "between the two populations that the nuclei of all experiments make together, for each experiment by how strongly it was stained" in legend
+    assert "below 1 in 10,000, or 1 in 1,000 where no nucleus lies between them over a fourfold distance" in methods
+
+
+def test_without_a_background_no_staining_is_said_to_have_been_used(tmp_path):
+    images = plates()
+    for (_, plate), image in images.items():
+        image["background"] = 1
+        if plate == PLATES[2]:
+            image["values"] = image["values"][image["values"] < 150]
+    report, config = saved(images)
+    for table in report["field_tables"].values():
+        for entry in table["channel_provenance"]:
+            entry["background"].update(status="not_established", level=None, blocks_used=0, reason="background_level_no_free_block")
+    result = analyze_region_comparison(report, config, asked(list(dict.fromkeys(group for group, _ in images)), "positive_fraction"))
+    assert result["brightness"]["basis"] == "as_recorded" and {own["found_from"] for own in result["positive"]["units"]} == {"all_units"}
+    assert not any("stained" in text or "after a factor" in text for text in told(result, tmp_path))
+
+
+def test_a_few_nuclei_of_the_other_kind_are_named_with_their_images():
+    """Outlines on empty places make two populations out of one: 98 % positive. The line says how few there are and where."""
+    images = {key: {**image, "values": np.append(image["values"][image["values"] > 3500], [4.0, 5, 6, 7, 8, 9]) if key[0] == "Compound" else image["values"][image["values"] > 3500]}
+              for key, image in plates().items()}
+    result = compared(images, "positive_fraction")
+    note = next(note for note in result["notes"] if note["code"] == "few_of_one_kind")
+    assert (note["code"], note["kind"]) == ("few_of_one_kind", "negative") and 0 < note["share"] < .05
+    dark = {row["field_id"] for row in result["nucleus_ledger"] if not row["positive"]}
+    assert set(note["images"]) == dark and len(dark) == 3
+    moved = compared(images, "positive_fraction", more={"shift": .1})  # the limit is the researcher's own
+    assert "few_of_one_kind" not in [note["code"] for note in moved["notes"]]
+    assert noted(compared(plates(), "positive_fraction")) == []
 
 
 def test_one_population_gives_no_share_until_the_researcher_sets_the_limit(tmp_path):
@@ -304,6 +335,8 @@ def test_one_population_gives_no_share_until_the_researcher_sets_the_limit(tmp_p
                   for key, image in plates().items()}
         with pytest.raises(ValueError, match="^positive_nuclei_not_divided$"):
             compared(images, "positive_fraction")
+    agreed = compared(images, "positive_fraction", more={"shift": 0})  # the proposed limit, as the researcher's own
+    assert "the limit is the choice of the researcher." in told(agreed, tmp_path / "agreed")[0]
     result = compared(images, "positive_fraction", more={"shift": -6.0})
     note = next(note for note in result["notes"] if note["code"] == "one_population")
     assert (note["units"], note["limit_from"]) == ([], "undivided") and min(units(result).values()) > .9

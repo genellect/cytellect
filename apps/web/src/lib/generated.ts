@@ -3325,7 +3325,9 @@ export interface components {
          *     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
          *     them (``compared`` of their unit is false).
          *     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
-         *     negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it). ``exported_pictures``: so many ``fields`` are pictures
+         *     negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it).
+         *     ``few_of_one_kind``: only this ``share`` of all nuclei is of this ``kind``, and they lie in these ``images``, those with the most
+         *     first. They can be outlines on empty places or debris. ``exported_pictures``: so many ``fields`` are pictures
          *     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
          *     exposure than the others; what the brightness does about it is in ``BrightnessDecision``.
          */
@@ -3334,7 +3336,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "threshold_types_differ" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "few_of_one_kind" | "threshold_types_differ" | "storage_differs" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -3344,7 +3346,13 @@ export interface components {
             /** Fields */
             fields?: number | null;
             /** Limit From */
-            limit_from?: ("other_units" | "control" | "undivided") | null;
+            limit_from?: ("control" | "undivided") | null;
+            /** Kind */
+            kind?: ("positive" | "negative") | null;
+            /** Share */
+            share?: number | null;
+            /** Images */
+            images?: string[];
         };
         /**
          * ComparisonRecord
@@ -5339,7 +5347,7 @@ export interface components {
         /** LivePositive */
         LivePositive: {
             /** Shift */
-            shift: number;
+            shift: number | null;
             axis: components["schemas"]["BrightnessAxis"];
             /** Units */
             units: components["schemas"]["LivePositiveUnit"][];
@@ -5370,13 +5378,13 @@ export interface components {
              * Found From
              * @enum {string}
              */
-            found_from: "own" | "other_units" | "all_units" | "control" | "undivided";
+            found_from: "own" | "all_units" | "control" | "undivided";
         };
         /**
          * LiveUndivided
-         * @description The answer about positive nuclei whose nuclei make one population: whether all of them are positive or none is not known, so
-         *     there is no share. The histogram and the limit where the slider starts are there; any other place of the slider, or a
-         *     control without the first antibody (``negative_control``), gives a ``LiveComparison``. The brightness is measured all the same.
+         * @description The answer about positive nuclei whose nuclei make one population in an experiment ("undivided" in ``positive.units``): whether
+         *     all of them are positive or none is not known, so there is no share. The histogram and the limit where the slider starts are
+         *     there; once the researcher sets the slider, also to 0, or names a control without the first antibody (``negative_control``), there is a ``LiveComparison``. The brightness is measured all the same.
          */
         LiveUndivided: {
             /**
@@ -6774,7 +6782,7 @@ export interface components {
              */
             version: "positive-nuclei/1.0.0";
             /** Shift */
-            shift: number;
+            shift: number | null;
             /** Measured */
             measured: boolean;
             /** One Limit */
@@ -6798,9 +6806,9 @@ export interface components {
             channel_id: string;
             /**
              * Shift
-             * @default 0
+             * @default null
              */
-            shift: number;
+            shift: number | null;
             /**
              * Negative Control
              * @default null
@@ -6830,7 +6838,7 @@ export interface components {
              * Found From
              * @enum {string}
              */
-            found_from: "own" | "other_units" | "all_units" | "control" | "undivided";
+            found_from: "own" | "all_units" | "control" | "undivided";
             /** Divided */
             divided: boolean;
             /** Counts */
