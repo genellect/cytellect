@@ -43,4 +43,5 @@ def read_secrets() -> None:
 def prepare() -> None:
     logs.install()
     read_secrets()
+    logs.connect()  # Its address is among the secrets.
     check_cloud_settings()
