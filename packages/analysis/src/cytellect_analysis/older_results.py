@@ -1,23 +1,39 @@
-"""What results say now beside their numbers, and the saved ones of earlier versions do not: how many of the regions have saturated
-pixels, and that the images hold different types of numbers. An export calculates every saved result again and compares the two, so
-an older one is calculated without this, as it was then."""
+"""What results say now, and the saved ones of earlier versions do not. An export calculates every saved result again and compares the
+two, so an older one is calculated as it was then. ``TIMES`` names what came when, the latest last."""
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-_SAID: ContextVar[bool] = ContextVar("said_beside_the_numbers", default=True)
+# Beside the numbers: how many of the regions have saturated pixels, and that the images hold different types of numbers (#425).
+SAID = 1
+# The type of the numbers is that of each image and not of its plane, and a threshold given by hand is asked of the images that are
+# compared (#442).
+TYPES_OF_IMAGES = 2
+# No mean of values on different scales (#417).
+MEANS_OF_ONE_SCALE = 3
+TIMES = (0, SAID, TYPES_OF_IMAGES, MEANS_OF_ONE_SCALE)
+_TIME: ContextVar[int] = ContextVar("time_of_the_result", default=TIMES[-1])
 
 
 def said_now() -> bool:
-    return _SAID.get()
+    return _TIME.get() >= SAID
+
+
+def types_of_images() -> bool:
+    return _TIME.get() >= TYPES_OF_IMAGES
+
+
+def means_of_one_scale() -> bool:
+    return _TIME.get() >= MEANS_OF_ONE_SCALE
 
 
 @contextmanager
-def as_before() -> Iterator[None]:
-    token = _SAID.set(False)
+def as_before(time: int = 0) -> Iterator[None]:
+    """As results were calculated at one of the ``TIMES``."""
+    token = _TIME.set(time)
     try:
         yield
     finally:
-        _SAID.reset(token)
+        _TIME.reset(token)

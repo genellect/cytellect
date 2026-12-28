@@ -3,6 +3,7 @@ import copy
 
 import pytest
 from cytellect_analysis.common_statistics import analyze_region_comparison
+from cytellect_analysis.common_statistics_contracts import FigurePresentation
 from cytellect_analysis.common_statistics_figures import render_common_statistics
 from cytellect_analysis.contracts import PlotSpec
 from pydantic import ValidationError
@@ -15,6 +16,12 @@ def test_style_is_opt_in_and_rejects_unregistered_versions_or_external_colors():
     for style in ({"version": "2.0.0"}, {"version": "1.0.0", "series_colors": {"A": "url(https://example.com)"}}):
         with pytest.raises(ValidationError):
             PlotSpec(style=style)
+
+
+def test_the_colour_and_the_image_of_a_group_can_be_chosen_for_every_name_a_design_gives():
+    group = "L" * 80 + " · " + "G" * 80
+    assert PlotSpec(style={"version": "1.0.0", "series_colors": {group: "#123456"}}).style.series_colors == {group: "#123456"}
+    assert FigurePresentation(version="1.0.0", image_fields={group: "f1"}).image_fields == {group: "f1"}
 
 
 def test_axes_reject_category_numeric_bounds_and_nonpositive_log_limits():

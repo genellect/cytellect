@@ -33,6 +33,7 @@ from .gfp_gate import (
     control_thresholds,
     exploratory_thresholds,
 )
+from .older_results import types_of_images
 from .one_colour import GATED, ids_of
 from .region_measurement_v2 import require_region_metric
 from .region_metadata import image_content
@@ -200,7 +201,7 @@ def threshold_types(record, sources, report):
     where the images that are compared have one type. None for a threshold that was calculated from the images: it depends on
     all that share it, whether they are compared or not."""
     gate = record["filter"]
-    if gate.get("method") != "manual":
+    if gate.get("method") != "manual" or not types_of_images():
         return None
     ids = ids_of(report, gate.get("channel_id") or gate.get("gfp_channel_id"))
     return {field["field_id"]: image_type(item["dtype"], field.get("image_info"), item["channel"]["channel_id"]) for field in sources

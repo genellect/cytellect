@@ -47,9 +47,11 @@ from .experiment_comparison import (
     unit_value,
 )
 from .experiment_comparison_images import DAYS, DYE, PIXELS, SETTINGS, STORAGE, THRESHOLD, Taken
+from .experiment_layout import UNGROUPED
 from .gfp_selection import gate_record_key, gate_warnings, threshold_types
 from .group_comparison_contracts import metric_scale
 from .nuclear_features import reads_no_stain, samples_space
+from .older_results import means_of_one_scale, types_of_images
 from .one_colour import (
     colour_read,
     measured_ids,
@@ -225,11 +227,14 @@ def _how_taken(record, found, taken) -> list[dict[str, Any]]:
     record["differences"], record["shifts"] = found["taken"], found["shifts"]
     record["units_with_other_settings"] = sorted({name for item in found["taken"] if item["code"] == SETTINGS + "_in_units" for name in item["units"]})
     record["test_withheld"] = [WITHHELD[code] for code in WITHHELD if code in {own.state for own in found["differences"].values()} | {found["omnibus_state"]}]
+    pairs = [[*own.own.first, *own.own.second] for own in found["differences"].values() if own.own.why is None]
+    if not types_of_images():
+        if not all(taken.on_one_scale(pair, [STORAGE]) for pair in pairs):
+            record["types_differ_between_units"] = True
     # A mean of values on different scales says nothing: these groups are drawn without one.
-    if apart := [group for group, own in found["shown"].items() if not taken.on_one_scale(own)]:
+    elif apart := [group for group, own in found["shown"].items() if not taken.on_one_scale(own)]:
         record["without_mean"] = apart
-        compared = [[*own.own.first, *own.own.second] for own in found["differences"].values() if own.own.why is None]
-        together = [*compared, *([[unit for unit in found["tested"]]] if found["omnibus"] else [])]
+        together = [*pairs, *([[unit for unit in found["tested"]]] if found["omnibus"] else [])]
         for code, name in ((STORAGE, "types_differ_between_units"), (DYE, "nuclear_stains_differ_between_units")):
             if any(not taken.on_one_scale(own, [code]) for own in found["shown"].values()):
                 record[name] = found["kind"] == "paired" and any(not taken.on_one_scale(own, [code]) for own in together)
@@ -311,7 +316,7 @@ def analyze_experiment_comparison(report, config, request, observed):
     lines = _lines(found, p_value, request, units, compared, images, unit_ledger)
     if any(row["reason"] == "calibration_unknown" for row in missing):
         notes.append({"code": "without_pixel_size", "fields": len({row["field_id"] for row in missing if row["reason"] == "calibration_unknown"})})
-    changes = {(a, b): {"group_a": a, "group_b": b, "mean_a": mean(unit.value for unit in own.own.first), "mean_b": mean(unit.value for unit in own.own.second),
+    changes = {(a, b): {"group_a": a, "group_b": b, **_means(taken, mean_a=own.own.first, mean_b=own.own.second),
                         "change": _change(own, metric), "through": [own.own.through] if own.own.through else []} for (a, b), own in found["differences"].items()}
     comparisons = [{**own.row, **changes[pair]} for pair, own in found["differences"].items() if own.row]
     untested = {pair: own for pair, own in found["differences"].items() if own.state and own.state not in WITHHELD}
@@ -355,7 +360,7 @@ def analyze_experiment_comparison(report, config, request, observed):
                    for group in groups],
         "selection": selection, "missingness": missing, "excluded_failed_fields": failed, "acquisition": acquisition,
         "changes": list(changes.values()), "comparisons": comparisons, "omnibus": found["omnibus"],
-        "means": [{"condition": group, "mean": mean(unit.value for unit in own), "n": len(own), "ci_low": None, "ci_high": None,
+        "means": [{"condition": group, **_means(taken, mean=own), "n": len(own), "ci_low": None, "ci_high": None,
                    "interval": "not requested"} for group, own in shown.items()],
         "method_settings": {"test": test, "omnibus": found["omnibus_test"], "correction": "Holm", "family_id": FAMILY,
                             "family_size": len(contrasts), "aggregation": AGGREGATION, "method": request.method, "p_from": request.p_from,
@@ -367,6 +372,12 @@ def analyze_experiment_comparison(report, config, request, observed):
         "compartment_missing": None if unresolved is None else CompartmentMissingSummary.model_validate(unresolved).model_dump(mode="json"),
         "stratum": config.get("stratum"), "warnings": gate_warnings(gate) if gate is not None else [],
         "p_value": p_value, "notes": [*lines, *notes]}).model_dump(mode="json")
+
+
+def _means(taken: Taken, **values) -> dict[str, Any]:
+    """The mean of these values under each name. There is none of brightnesses on different scales, and then the reason is with them."""
+    found = {name: mean(unit.value for unit in own) if taken.on_one_scale(own) or not means_of_one_scale() else None for name, own in values.items()}
+    return {**found, **({"mean_missing_reason": "values_on_different_scales"} if None in found.values() else {})}
 
 
 def _lines(found, p_value, request, units, compared, images, unit_ledger) -> list[dict[str, Any]]:
@@ -415,27 +426,64 @@ def _saturated(report, request, selected) -> dict[str, Any]:
     return {"saturated_observations": len(hit), "saturated_fields": len({fid for fid, _ in hit}), **({"saturation": counts} if counts else {})}
 
 
-def with_record(result, report, config, provenance):
-    """Adds what the saved analysis knows about how the values came about: what the researcher left out and corrected by hand,
-    and how the nuclei were found. ``config["left_out"]``: the images that the set of results does not hold, with their places."""
-    from .mask_corrections import mask_correction_summary
-    from .nuclear_scale import TARGET_DIAMETER_PX
+def _left_out(result, config) -> dict[str, Any]:
+    """The images that the researcher left out, by their experiment, else by their group, and whether these are all. Some are
+    in the results and excluded there. Those that a set of results does not hold stand in ``config["left_out"]`` with their
+    places, or only in the selection that the set was made of. A set of results is made of every image of the workspace that is
+    not left out; any other analysis can have been made of a part of them, for a reason that it does not know."""
+    rows = {row["field_id"]: row for row in result["source_field_ledger"]}
+    named = {fid for fid, field in config["field_snapshot"].items() if (own := field.get("metadata") or {}).get("pair") or own.get("experimental_unit")}
+    scope = (config.get("stratum") or {}).get("field_ids")
+    absent = {entry["field_id"]: {"condition": None} for entry in (config.get("workspace_selection") or {}).get("entries", [])
+              if entry["exclusion_reason"] and entry["field_id"] and (scope is None or entry["field_id"] in scope)}
+    absent.update({row["field_id"]: row for row in config.get("left_out") or []})
+    places = [(row["condition"], row["experimental_unit"] if fid in named else None, row["explicitly_excluded"]) for fid, row in rows.items()]
+    places += [(row["condition"], row.get("pair") or row.get("experimental_unit"), True) for fid, row in absent.items() if fid not in rows]
+    conditions, found, elsewhere = result["spec"]["conditions"], defaultdict[tuple[str | None, str | None], Counter[str]](Counter), 0
+    for condition, unit, excluded in places:
+        if condition is not None and condition not in conditions:
+            elsewhere += excluded
+            continue
+        group = None if conditions == [UNGROUPED] else condition  # one name for all images says nothing
+        found[(unit, None) if unit and condition is not None else (None, group)]["images" if excluded else "kept"] += 1
+    order = {None: len(conditions), **{name: index for index, name in enumerate(conditions)}}
+    listed = sorted(((unit, group, own) for (unit, group), own in found.items() if own["images"]), key=lambda item: (item[0] is None, item[0] or "", order[item[1]]))
+    return {"left_out": [{"unit": unit, "condition": group, "images": own["images"], "kept": own["kept"]} for unit, group, own in listed],
+            "left_out_complete": not elsewhere and ("cohort_sources" in config or config.get("left_out") is not None)}
 
-    images, shown = result["source_field_ledger"], {row["field_id"] for row in result["source_field_ledger"] if row["status"] == "selected"}
+
+def corrected_by_hand(report, provenance, shown: set[str]) -> tuple[int, bool]:
+    """In how many of the images shown the researcher corrected outlines, and whether the history of all of them is known."""
+    from .mask_corrections import mask_correction_summary
+
+    rows = [row for row in mask_correction_summary(report, provenance)["fields"] if row["field_id"] in shown]
+    return sum(bool(row["edit_revision_ids"]) for row in rows), all(row["status"] != "not_recorded" for row in rows)
+
+
+def _left_out_earlier(result, config) -> dict[str, Any]:
+    """As results that were saved before 2026-12-27 have it: images without an experiment were not counted, and nothing said so."""
     units: dict[str, Counter[str]] = defaultdict(Counter)
-    for row in [*images, *({**row, "explicitly_excluded": True} for row in config.get("left_out", []))]:
+    for row in [*result["source_field_ledger"], *({**row, "explicitly_excluded": True} for row in config.get("left_out") or [])]:
         if row["condition"] in result["spec"]["conditions"] and (unit := row["pair"] or row["experimental_unit"]):
             units[unit]["images" if row["explicitly_excluded"] else "kept"] += 1
+    return {"left_out": [{"unit": unit, "images": own["images"], "kept": own["kept"]} for unit, own in sorted(units.items()) if own["images"]]}
+
+
+def with_record(result, report, config, provenance, saved: Mapping[str, Any] | None = None):
+    """Adds what the saved analysis knows about how the values came about: what the researcher left out and corrected by hand,
+    and how the nuclei were found. ``saved``: the record of a saved result that is calculated again, whose form it gets."""
+    from .nuclear_scale import TARGET_DIAMETER_PX
+
+    shown = {row["field_id"] for row in result["source_field_ledger"] if row["status"] == "selected"}
     recipe, engines = config.get("recipe") or {}, [((provenance.get("fields", {}).get(fid) or {}).get("detector") or {}).get("engine") or {} for fid in sorted(shown)]
     versions = {found[1] for engine in engines for part in engine.get("artifacts", []) if (found := re.search(r"StarDist_-(.+)\.jar$", part["path"]))}
     nuclear = [item for fid in sorted(shown) for item in config["field_snapshot"][fid]["image_info"]["channels"]
                if item["channel_id"] == nuclei_in(config, fid)]
     named = of_all(nuclear) if nuclear else {}
     stain = named.get("stain") or named.get("label")
-    edited = {row["field_id"] for row in mask_correction_summary(report, provenance)["fields"] if row["edit_revision_ids"]}
+    earlier, (corrected, known) = saved is not None and "left_out_complete" not in saved, corrected_by_hand(report, provenance, shown)
     result["record"] = ComparisonRecord.model_validate({
-        "left_out": [{"unit": unit, "images": own["images"], "kept": own["kept"]} for unit, own in sorted(units.items()) if own["images"]],
-        "corrected": len(edited & shown), "images": len(shown),
+        **(_left_out_earlier if earlier else _left_out)(result, config), "corrected": corrected if known or earlier else None, "images": len(shown),
         "detector": {"model": recipe["detector"]["model"], "versions": sorted(versions), "stain": stain,
                      "diameter_px": TARGET_DIAMETER_PX if recipe.get("detection_scale") else None}
         if recipe.get("source") == "stardist_nuclear" and stain else None}).model_dump(mode="json")

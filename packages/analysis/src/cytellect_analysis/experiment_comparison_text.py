@@ -24,6 +24,9 @@ TESTS = {
     "kruskal-wallis": "Kruskal–Wallis test", "friedman": "Friedman test"}
 # The tests within experiments (or animals).
 WITHIN = frozenset({"paired-t", "wilcoxon", "joined-welch-t", "block-anova", "friedman"})
+# The names in the legend, for readers; Methods have the exact ones (SCALES and COUNTING).
+PLAIN_SCALES = {"log": "the logarithms of the values", "arcsine": "transformed proportions", "plain": "the values"}
+COUNTING, PLAIN_COUNTING = "chance in counting the cells", "random error of the cell counts"
 SCALES = {"log": "the logarithms of the values", "arcsine": "the arcsines of the square roots of the values", "plain": "the values"}
 VALUES = {
     "nucleus_count": "the mean number of nuclei per image", "nucleus_density_per_mm2": "all its nuclei divided by the whole area imaged",
@@ -248,19 +251,19 @@ def _by_counting(row: dict[str, Any]) -> bool:
 
 
 def _named(result: dict[str, Any], row: dict[str, Any], test: str) -> str:
-    """What gave a P value."""
-    return "chance in counting the cells" if _by_counting(row) else TESTS[test].format(units=words(result)[1])
+    """What gave a P value, in the words of the legend."""
+    return PLAIN_COUNTING if _by_counting(row) else TESTS[test].format(units=words(result)[1])
 
 
 def _tests(result: dict[str, Any], *, calculated: bool = False) -> list[str]:
-    """The names of the tests and the scale; with their differences, where there are several. ``calculated``: also the test whose P
-    value is not given, because that of chance in counting the cells is larger."""
+    """The names of the tests and the scale; with their differences, where there are several. ``calculated``: for Methods, with the
+    exact names, and also the test whose P value is not given, because that of chance in counting the cells is larger."""
     told: dict[str, list[str]] = defaultdict(list)
     for row in result["comparisons"] or [{**result["omnibus"], "test": result["spec"]["omnibus"], "group_a": "", "group_b": ""}]:
         both = calculated and _by_counting(row)
         told[(TESTS[row["test"]].format(units=words(result)[1]) if both else _named(result, row, row["test"]))
-             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") and (both or not _by_counting(row)) else f" on {SCALES[row['method_settings']['scale']]}")
-             + (", but with the P value of chance in counting the cells, which is larger" if both else "")].append(_pair(row))
+             + ("" if row["test"] in ("mann-whitney-u", "kruskal-wallis", "friedman") or _by_counting(row) and not both else f" on {(SCALES if calculated else PLAIN_SCALES)[row['method_settings']['scale']]}")
+             + (f", but with the P value of {COUNTING}, which is larger" if both else "")].append(_pair(row))
     return [*told] if len(told) == 1 else [f"{name} ({_listed(own)})" for name, own in told.items()]
 
 
@@ -297,10 +300,10 @@ def _overall(result: dict[str, Any]) -> list[str]:
     return [f"{'All groups' if len(groups) == len(result['spec']['conditions']) else _listed(groups)} together: {p_text(omnibus['p_value'])}{told}"]
 
 
-def _turns(result: dict[str, Any]) -> list[str]:
+def _turns(result: dict[str, Any], scales: dict[str, str] = PLAIN_SCALES) -> list[str]:
     # Either already the plain means of the values compared do so, or those of other experiments do it.
     return [f"In the figure the means of {row['group_a']} and {row['group_b']} stand the other way round, because "
-            + (f"the difference is calculated from {SCALES[row['method_settings']['scale']]}, and the lines are plain means" if not row["through"] and _against(row, row["mean_a"], row["mean_b"])
+            + (f"the difference is calculated from {scales[row['method_settings']['scale']]}, and the lines are plain means" if not row["through"] and _against(row, row["mean_a"], row["mean_b"])
                else f"the two also have values in different {words(result)[1]}")
             for row in result["comparisons"] if _turned(result, row)]
 
@@ -357,18 +360,27 @@ def _count(number: int, one: str, several: str) -> str:
 
 
 def by_hand(result: dict[str, Any], *, always: bool = False) -> list[str]:
-    """What the researcher left out and corrected, from the saved record; ``always``: also that there was nothing."""
+    """What the researcher left out and corrected, from the saved record; ``always``: also that there was nothing, where that is known."""
     if not (record := result.get("record")):
         return []
     one, several, _ = words(result)
-    whole, part = ([own for own in record["left_out"] if bool(own["kept"]) == kept] for kept in (False, True))
+    known = [own for own in record["left_out"] if own["unit"] is not None]
+    whole, part = ([own for own in known if bool(own["kept"]) == kept] for kept in (False, True))
     names = [f"{own['unit']}, {own['images']} image{'' if own['images'] == 1 else 's'}" for own in whole]
     told = [f"{_count(len(whole), one, several)} ({'; '.join(names)}) {'was' if len(whole) == 1 else 'were'} left out by the researcher"] if whole else []
-    if images := sum(own["images"] for own in part):
-        told.append(f"{_count(images, 'image', 'images')} of {_listed(own['unit'] for own in part)} {'was' if images == 1 else 'were'} left out by the researcher")
+    for places in ([(own["unit"], own["images"]) for own in part], [(own["condition"], own["images"]) for own in record["left_out"] if own["unit"] is None and own.get("condition")]):
+        if images := sum(count for _, count in places):
+            told.append(f"{_count(images, 'image', 'images')} of {_listed(name for name, _ in places)} {'was' if images == 1 else 'were'} left out by the researcher")
+    if images := sum(own["images"] for own in record["left_out"] if own["unit"] is None and not own.get("condition")):
+        told.append(f"{_count(images, 'further image' if told else 'image', 'further images' if told else 'images')} {'was' if images == 1 else 'were'} left out by the researcher")
+    # That there was nothing is said only where it is known, and in Methods.
+    if not told and always and record.get("left_out_complete"):
+        told.append("no image was left out by the researcher")
     if record["corrected"]:
         told.append(f"outlines were corrected by hand in {record['corrected']} of {record['images']} images")
-    return [_capital("; ".join(told))] if told and (always or whole or part) else ["No image was left out by the researcher, and no outline was corrected by hand"] if always else []
+    elif record["corrected"] == 0 and always:
+        told.append("no outline was corrected by hand")
+    return [_capital("; ".join(told))] if told and (always or record["left_out"] or record["corrected"]) else []
 
 
 def acquisition_sentences(result: dict[str, Any]) -> list[str]:
@@ -417,7 +429,7 @@ def methods(result: dict[str, Any], sources: list[str]) -> str:
         if rows and omnibus:
             groups = "All groups" if len(omnibus["conditions"]) == len(spec["conditions"]) else _listed(omnibus["conditions"])
             paper.append(f"{groups} together were compared by the {TESTS[spec['omnibus']].format(units=words(result)[1])}"
-                         + (", and the P value is that of chance in counting the cells, which is larger." if _by_counting(omnibus) else "."))
+                         + (f", and the P value is that of {COUNTING}, which is larger." if _by_counting(omnibus) else "."))
         if any("chance_in_counting" in row["method_settings"] for row in (*rows, omnibus or rows[0])):
             paper.append("No P value is smaller, and no confidence interval narrower, than chance in counting so many cells allows.")
         paper += [f"{sentence}." for sentence in _limits(result)]
@@ -432,7 +444,7 @@ def methods(result: dict[str, Any], sources: list[str]) -> str:
         lines.append(f"Not used: {'; '.join(missing)}." + (" The size and the total brightness of a cell cut by the edge would be too small."
                                                             if result["selection"].get("cut_by_image_edge") else ""))
     lines += [sentence for sentence in acquisition_sentences(result) if sentence.rstrip(".") not in by_hand(result)]
-    lines += [f"{sentence}." for sentence in (*_turns(result), *_pale(result))]
+    lines += [f"{sentence}." for sentence in (*_turns(result, SCALES), *_pale(result))]
     if not result["p_value"]["shown"]:
         return "\n\n".join([*lines, *(f"{_pair(row)}: {_size(result, row)}." for row in result["changes"] if row["change"])]) + "\n"
     lines.append(_how(result))
