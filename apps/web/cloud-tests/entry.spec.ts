@@ -304,8 +304,12 @@ test("a region that is drawn and not yet saved outlasts the end of the session, 
   await page.getByRole("button", { name: "設定パネル" }).click();
   await page.locator("select", { has: page.locator("option[value=confirmed_roi]") }).last().selectOption("confirmed_roi");
   await page.getByRole("button", { name: "背景ROIを描画" }).click();
-  const image = (await page.getByRole("group", { name: /^A01 / }).boundingBox())!;
-  for (const [x, y] of [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6]]) await page.mouse.click(image.x + image.width * x, image.y + image.height * y);
+  // A point is there when the image shows it. The page can move meanwhile, as when it says that the detection was stopped.
+  for (const [at, [x, y]] of [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6]].entries()) await expect(async () => {
+    const image = page.getByRole("group", { name: /^A01 / }), place = (await image.boundingBox())!;
+    await page.mouse.click(place.x + place.width * x, place.y + place.height * y);
+    await expect.poll(async () => new Set((await image.locator("polyline, polygon").evaluateAll(all => all.map(one => one.getAttribute("points")).join(" "))).split(/\s+/).filter(Boolean)).size, { timeout: 1000 }).toBeGreaterThan(at);
+  }).toPass();
   const save = page.getByRole("button", { name: "描画を保存" }), notice = page.getByText("ログインの期限が切れました。");
   await expect(save).toBeEnabled();
   await context.clearCookies();
