@@ -2,6 +2,7 @@ import {describe, expect, it} from "vitest";
 import {addRun, emptyDesign, type ExperimentDesign} from "./experiment-design";
 import {automaticSetup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedBy, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
 import {controlGroup} from "./channel-words";
+import RELEASED from "./released-designs.json";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
 // runs in folders (Rep1/未処理/…).
@@ -298,6 +299,38 @@ describe("images that come after the workspace was opened again", () => {
     expect(own["240512_KO_3"]).toBe("2026-12-28 欠損");expect(own["240519_KO_1"]).toBe("240519 欠損");expect(own["240512_KO_1"]).toBe("2026-12-28 欠損");
     const {["240512_KO_1"]: moved, ...rest} = saved.fields!, out = {...saved, fields: rest} as ExperimentDesign;
     expect(moved).toBeDefined();expect(after(out, "240512_WT_3")).not.toHaveProperty("240512_KO_1");
+  });
+});
+
+describe("images that come to a design of the version before, which took the folder above a file for its group", () => {
+  const X = (text: string): string[] => {const found = /\{([^{}]*)\}/.exec(text);return found ? found[1].split("|").flatMap(own => X(text.slice(0, found.index) + own + text.slice(found.index + found[0].length))) : [text];};
+  const field = (path: string, added: boolean): SetupField => ({id: path, label: path, paths: [path], channels: channels("nuclear"), added}), placed = (design: ExperimentDesign) => Object.fromEntries(Object.entries(design.fields ?? {}).map(([id, place]) => [id, `${design.groups.find(group => group.id === place.group_id)!.label} @ ${design.runs!.find(run => run.id === place.run_id)!.label}`]));
+  /** `design`: as the released code made it of the names in `before` (released-designs.json); then more images come. */
+  const after = (before: string, more: string, change = (design: ExperimentDesign) => design) => {
+    const design = change((RELEASED as unknown as Record<string, ExperimentDesign>)[before]);
+    return placed(automaticSetup([...X(before).map(path => field(path, false)), ...X(more).map(path => field(path, true))], design)?.design ?? design);
+  };
+  it("two groups are never put into one group and run", () => {
+    for (const [before, ...more] of [["{WT|KO}/Rep1/{1|2}.tif", "{WT|KO}/Rep2/{1|2}.tif", "WT/Rep2/{1|2}.tif"], ["{WT|KO}/{Rep1|Rep2}/{1|2}.tif", "{WT|KO}/Rep3/{1|2}.tif", "KO/Rep3/1.tif"], ["{WT|KO}/20240512/{1|2}.tif", "{WT|KO}/20240519/{1|2}.tif"], ["{WT|KO}/{20240512|20240519}/{1|2}.tif", "{WT|KO}/20240526/{1|2}.tif"]]) for (const names of more) {
+      const own = after(before, names);
+      expect(Object.keys(own), `${before} and ${names}`).toHaveLength(X(before).length);
+    }
+  });
+  it("an image goes to those of the same group and run, wherever the design has them", () => {
+    expect(after("{WT|KO}/Rep1/{1|2}.tif", "{WT|KO}/Rep1/3.tif")).toMatchObject({"WT/Rep1/3.tif": "Rep1 @ WT", "KO/Rep1/3.tif": "Rep1 @ KO"});
+    expect(after("Rep1/{WT|KO}/{1|2}.tif", "Rep2/{WT|KO}/{1|2}.tif")).toMatchObject({"Rep2/WT/1.tif": "WT @ Rep2", "Rep2/KO/1.tif": "KO @ Rep2"});
+    expect(after("20240512/{WT|KO}/{1|2}.tif", "20240519/{WT|KO}/{1|2}.tif")).toMatchObject({"20240519/KO/1.tif": "KO @ 20240519"});
+  });
+  it("groups that the researcher put together stay together", () => {
+    const joined = (design: ExperimentDesign) => ({...design, fields: Object.fromEntries(Object.entries(design.fields!).map(([id, place]) => [id, {...place, group_id: design.groups[0].id}]))}) as ExperimentDesign;
+    const own = after("Rep1/{WT|KO}/{1|2}.tif", "Rep2/{WT|KO}/{1|2}.tif", joined);
+    expect(new Set(Object.values(own))).toEqual(new Set(["WT @ Rep1", "WT @ Rep2"]));expect(Object.keys(own)).toHaveLength(8);
+  });
+  it("images of a mark that was moved go where all with it stand now", () => {
+    const before = X("Rep1/{WT|KO}_P{1|2}_{1|2}.tif"), design = automaticSetup(before.map(path => field(path, true)), null)!.design!, other = design.groups.find(({label}) => label === "KO")!.id;
+    const moved = {...design, fields: Object.fromEntries(Object.entries(design.fields!).map(([id, place]) => [id, id.includes("WT_P2") ? {...place, group_id: other} : place]))} as ExperimentDesign;
+    const own = placed(automaticSetup([...before.map(path => field(path, false)), ...X("{Rep1|Rep2}/WT_P{1|2}_3.tif").map(path => field(path, true))], moved)!.design!);
+    expect(own).toMatchObject({"Rep1/WT_P2_3.tif": "KO @ Rep1", "Rep1/WT_P1_3.tif": "WT @ Rep1", "Rep2/WT_P2_3.tif": "KO @ Rep2", "Rep2/WT_P1_3.tif": "WT @ Rep2"});
   });
 });
 

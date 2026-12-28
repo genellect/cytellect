@@ -407,6 +407,9 @@ describe("one reading for the colours, the places, the groups, the runs and the 
     ["the same numbers in every group count", "{WT|KO}{1|2|3}.tif", "WT* | KO; one run"], ["several in every group count", ["WT{1|2}.tif", "KO{1|2|3}.tif"], "WT* | KO; one run"], ["numbers that go on count", ["WT{1|2}.tif", "KO{3|4}.tif"], "WT* | KO; one run"],
     ["a name that is there without a number as well", "{ctrl|drug|drug_1|drug_2}.tif", "ctrl* | drug; one run"], ["a control that was taken several times", "{ctrl1|ctrl2|drug}.tif", "ctrl* | drug; one run"], ["one group alone", "KO{1|2|3}.tif", "no groups; one run"],
   ]));
+  it("a single capital behind different numbers is their unit, and not where others stand behind them", () => {
+    expect(told("{1 J|5 J}/{1|2}.tif")).toBe("1 J | 5 J; one run");expect(told("{1M|2M|3F|4F}_{1|2}.tif")).toMatch(/^no groups/);
+  });
   it("the day of 1000_Day_1 is the first, and the thousand are something else", () => expect(told("{1000|3000}_Day_{1|2|3}.tif")).toBe("Day_1 | Day_2 | Day_3 × 1000 | 3000; one run"));
   it("a mark that is not explained and parts every group is a further difference, unless it counts something", () => check([
     ["S-BIAD2528, ages", "{WT|KO}_P{7|14|28}_{1|2}.tif", "WT* | KO × P7 | P14 | P28; one run"], ["S-BIAD468", "{control|drug}_H{1|2|3}_{a|b}.tif", "control* | drug × H1 | H2 | H3; one run"],
@@ -432,7 +435,6 @@ describe("one reading for the colours, the places, the groups, the runs and the 
     ["persons of two groups by a letter", "{患者|健常}{A|B|C}_{1|2}.tif", "健常* | 患者; one run; unread mark: A B C; offered as 6 animals: A B C"],
     ["a folder of images that were added", ["images/{DMSO|ActD}_{1|2}.tif", "追加/ActD_3.tif"], "DMSO* | ActD; one run; unread word: images 追加"],
     ["doses with a point, and a blank before the unit", "Rep1/{DMSO|1.5 uM|2.5 uM}/{1|2}.tif", "DMSO* | 1.5 uM | 2.5 uM; 1 run across groups: Rep1"], ["times with a point", "{0 h|1.5 h}/{1|2}.tif", "0 h | 1.5 h; one run"],
-    ["a single capital behind different numbers", "{1 J|5 J}/{1|2}.tif", "1 J | 5 J; one run"],
     ["wells", "{B02_DMSO|C02_Noc}_{1|2}.tif", "DMSO* | Noc; one run"],
     ["signs in brackets", "Dox({-|+})_{1|2}.tif", "Dox(-) | Dox(+); one run"], ["signs in front", "HeLa_{+|-}Dox_{1|2}.tif", "-Dox | +Dox; one run"],
     ["a negative control beside a positive one", "{陰性対照|陽性対照|化合物A}_{1|2}.tif", "陰性対照* | 化合物A | 陽性対照; one run"],

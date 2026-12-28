@@ -8,7 +8,7 @@ const all = (rows: Array<[name: string, marks: string]>) => {for (const [name, m
 describe("amounts, however they are written", () => {
   const said = (text: string) => marksOf(text).filter(({says}) => says === "amount").map(({text, value}) => `${text}=${Number(value.toPrecision(6))}`);
   it("the unit belongs to the whole number, whatever stands between them", () => {
-    for (const unit of ["uM", "µM", "mM", "nM", "h", "cm", "mm", "kPa", "ng/ml", "%", "°C", "M", "J", "mT", "\u6642\u9593"]) for (const gap of ["", " ", "_", "-"]) for (const number of ["1.5", "2.5", "12.5", "0.5", "1,5", "1.0"])
+    for (const unit of ["uM", "µM", "mM", "nM", "h", "cm", "mm", "kPa", "ug", "%", "°C", "M", "J", "mT", "\u6642\u9593"]) for (const gap of ["", " ", "_", "-"]) for (const number of ["1.5", "2.5", "12.5", "0.5", "1,5", "1.0"])
       for (const text of [`${number}${gap}${unit}`, `drug ${number}${gap}${unit}`, `drug_${number}${gap}${unit}_1`]) expect(said(text).map(own => own.split("=")[0]), text).toEqual([`${number}${gap}${unit}`]);
   });
   it("thousands, powers and ranges", () => {

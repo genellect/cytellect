@@ -48,21 +48,53 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
     const own = reading.fields.get(id), groupLabel = own && (own.group !== null || own.second !== null) ? group(own) : reading.groups.length ? null : shared.group;
     return {groupLabel, runLabel: own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : reading.units.kind === "single" ? only ?? shared.run : null};
   };
-  // Images that the names put together with others go where these stand, whatever the researcher calls it now.
-  const stands = {group: new Map<string, Set<string>>(), run: new Map<string, Set<string>>()};
-  for (const {id} of among) {
-    const place = design?.fields?.[id], {groupLabel, runLabel} = place ? read(id) : {}, note = (known: Map<string, Set<string>>, label: string | null | undefined, own: string | null | undefined) => {if (label && own) known.set(label, (known.get(label) ?? new Set()).add(own));};
-    if (place) {note(stands.group, groupLabel, place.group_id);note(stands.run, runLabel, place.run_id);}
-  }
+  // Images that the names put together with others go where these stand, whatever the researcher calls it now. Where those stand in several places
+  // because some were moved, the ones with the same mark tell it (all P2 in another group).
+  interface Placed {id: string; groupLabel: string | null; runLabel: string | null; group: string; run: string}
+  const placed = among.flatMap(({id}): Placed[] => {const place = design?.fields?.[id];return place?.group_id && place.run_id ? [{id, ...read(id), group: place.group_id, run: place.run_id}] : [];}), marks = reading.unread.map(({of}) => of);
+  const by = (key: (own: Placed) => string) => {const found = new Map<string, Placed[]>();for (const own of placed) {const at = found.get(key(own));if (at) at.push(own);else found.set(key(own), [own]);}return found;};
+  const cellOf = (groupLabel: string | null, runLabel: string | null) => `${groupLabel}\u0000${runLabel}`, alikes = by(own => cellOf(own.groupLabel, own.runLabel)), ofGroup = by(own => `${own.groupLabel}`), ofRun = by(own => `${own.runLabel}`);
+  /** For some placed images and each mark: the one place where all with it stand, or null. Worked out once for all images that ask. */
+  const places = new Map<string, {all: string | null; marked: Array<Map<string, string | null>>}>();
+  const standing = (name: string, others: readonly Placed[] | undefined, at: (own: Placed) => string, id: string): string | null => {
+    if (!others) return null;
+    let known = places.get(name);
+    if (!known) {
+      const one = (before: string | null | undefined, own: string) => before === undefined || before === own ? own : null;
+      let all: string | null | undefined;
+      const marked = marks.map(() => new Map<string, string | null>());
+      for (const own of others) {all = one(all, at(own));marks.forEach((of, index) => {const text = of.get(own.id);if (text !== undefined) marked[index].set(text, one(marked[index].get(text), at(own)));});}
+      places.set(name, known = {all: all ?? null, marked});
+    }
+    if (known.all !== null) return known.all;
+    const told = new Set(marks.flatMap((of, index) => known.marked[index].get(of.get(id) ?? "\u0000") ?? []));
+    return told.size === 1 ? [...told][0] : null;
+  };
   // A day, a run or an animal that the names tell and that is not used (a day with one group) may be another run than the one that is there.
-  const others = reading.unread.filter(({why}) => why === "unit").map(({of}) => ({of, there: new Set(among.flatMap(({id}) => design?.fields?.[id] ? [of.get(id)] : []))})), apart = (id: string) => others.some(({of, there}) => there.size > 0 && of.has(id) && !there.has(of.get(id)));
-  const called = (known: ReadonlyMap<string, ReadonlySet<string>>, label: string, labels: ReadonlyArray<{id: string; label: string}>) => {const own = [...known.get(label) ?? []];return own.length === 1 ? labels.find(({id}) => id === own[0])?.label ?? label : label;};
+  const others = reading.unread.filter(({why}) => why === "unit").map(({of}) => ({of, there: new Set(placed.map(({id}) => of.get(id)))})), apart = (id: string) => others.some(({of, there}) => there.size > 0 && of.has(id) && !there.has(of.get(id)));
+  const labelOf = (labels: ReadonlyArray<{id: string; label: string}>, id: string | null) => labels.find(own => own.id === id)?.label;
+  // Two groups of the names come into one group and run only where such ones share one already: a design can hold the runs as groups and the
+  // groups as runs, as the rule before this one made it of WT/Rep1 and KO/Rep1.
+  const held = new Map<string, Set<string>>(), share = new Set<string>(), hold = (cell: string, told: string | null) => {if (told) held.set(cell, (held.get(cell) ?? new Set()).add(told));};
+  const fold = (text: string) => text.trim().toLowerCase(), key = (group: string | undefined, run: string | undefined) => `${fold(group ?? "")}\u0000${fold(run ?? "")}`, pairs = (told: ReadonlySet<string>) => [...told].sort().flatMap((a, at, all) => all.slice(at + 1).map(b => `${a}\u0000${b}`));
+  for (const {groupLabel, group, run} of placed) hold(key(labelOf(groups, group), labelOf(runs, run)), groupLabel);
+  for (const told of held.values()) for (const pair of pairs(told)) share.add(pair);
+  const shares = (a: string, b: string) => a === b || share.has([a, b].sort().join("\u0000")), inGroup = new Map<string, Set<string>>();
+  for (const {groupLabel, group} of placed) if (groupLabel) inGroup.set(group, (inGroup.get(group) ?? new Set()).add(groupLabel));
+  const wanted: Array<Suggestion & {told: string}> = [];
   for (const field of fields) {
     const {groupLabel, runLabel} = read(field.id);
     if (!reading.fields.get(field.id)?.unit && apart(field.id)) continue;
-    if (groupLabel && runLabel) push({fieldId: field.id, runLabel: called(stands.run, runLabel, runs), groupLabel: called(stands.group, groupLabel, groups)});
-    else if (runs.length === 1 && groups.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: groups[0].label});
+    if (groupLabel && runLabel) {
+      const cell = cellOf(groupLabel, runLabel), [group, run] = standing(`cell ${cell}`, alikes.get(cell), own => `${own.group}\u0000${own.run}`, field.id)?.split("\u0000")
+        ?? [standing(`group ${groupLabel}`, ofGroup.get(groupLabel), own => own.group, field.id), standing(`run ${runLabel}`, ofRun.get(runLabel), own => own.run, field.id)];
+      // A group of the design that holds this one and another one apart, in runs of their own, is none of the names.
+      if (!alikes.has(cell) && group && [...inGroup.get(group) ?? []].some(own => !shares(own, groupLabel))) continue;
+      wanted.push({fieldId: field.id, runLabel: labelOf(runs, run) ?? runLabel, groupLabel: labelOf(groups, group) ?? groupLabel, told: groupLabel});
+    } else if (runs.length === 1 && groups.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: groups[0].label});
   }
+  for (const {groupLabel, runLabel, told} of wanted) hold(key(groupLabel, runLabel), told);
+  for (const {told, ...own} of wanted) if ([...held.get(key(own.groupLabel, own.runLabel))!].every(other => shares(other, told))) push(own);
   return result;
 }
 
