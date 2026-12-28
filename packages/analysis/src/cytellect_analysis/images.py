@@ -367,6 +367,8 @@ def _gray(plane: np.ndarray, low: float, high: float, gain: float) -> tuple[np.n
 
 
 # The longest side of a small picture: for a list of images, and for one that is open while its full size is on its way.
+# The range of a list's picture: a few very bright or dark pixels (a scale bar, a defect of the camera) do not hide the rest of it.
+LIST_RANGE = (0.2, 99.8)
 REDUCED_SIDES = {"small": 256, "reduced": 1024}
 
 

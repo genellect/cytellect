@@ -47,16 +47,18 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
     releaseInitialization();
   }
   await expect(page.getByTestId("file-input")).toBeEnabled();
-  const uploaded = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/region-fields") && response.request().method() === "POST");
   await page.getByTestId("file-input").setInputFiles(bytes.map((buffer, index) => ({name: `a9_c${index + 1}.tif`, mimeType: "image/tiff", buffer})));
-  await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+  // Two files of one colour each are one image, as their names say.
+  await expect(page.getByRole("status").filter({hasText: "画像を 1 枚追加"})).toBeVisible({timeout: 120000});
   // One screen: the experiment view holds one run and one group (#284 W5, W6).
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByRole("button",{name:/^1 画面/}).click();
   // Its only run and group take the images added in this session, without a step of their own (#337).
   await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toHaveCount(0);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
-  const upload = await uploaded; expect(upload.status()).toBe(201); const field = await upload.json();
+  const workspace = new URL(page.url()).searchParams.get("id")!;
+  const [field] = await (await page.request.get(`${api}/v1/workspaces/${workspace}/region-fields`)).json();
+  expect(field.image_info.channels.map((value: {channel_id: string}) => value.channel_id)).toEqual(["c1", "c2"]);
   expect(field.image_info.channels.map((value: {stain: string | null}) => value.stain)).toEqual([null, null]);
   await page.getByRole("button", {name: "設定パネル", exact: true}).click();
   const method = page.getByRole("complementary", {name: "画像解析", exact: true});

@@ -19,6 +19,7 @@ from pydantic import Field, FiniteFloat
 
 from .import_words import summed
 from .older_results import said_now, types_of_images
+from .one_colour import provenance_of
 from .regions import Id, RegionModel
 
 VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
@@ -261,6 +262,12 @@ def image_type(dtype: str, info: Mapping[str, Any] | None, channel_id: str) -> s
     return number_type(dtype, None if not info or summed(info) else (info.get("recorded_bits") or {}).get(channel_id))
 
 
+def own_type(field: Mapping[str, Any], channel_id: str | None) -> str | None:
+    """The same for the colour that a result reads in one of its images, whatever its ID is there."""
+    read = provenance_of(field, channel_id)
+    return None if read is None else image_type(read["dtype"], field.get("image_info"), read["channel"]["channel_id"])
+
+
 def scales_may_differ(infos: Iterable[Mapping[str, Any]], channel_id: str) -> bool:
     """Whether some of these images hold only values from 0 to 1, as one does that was divided by its largest value, and the background
     of others lies above 1. It is a sign, and no proof: ratio images of one kind can lie on both sides of 1. So it is said, and
@@ -277,8 +284,7 @@ def types_differ(types: Iterable[str]) -> bool:
 
 def value_types(fields: Iterable[Mapping[str, Any]], used: Collection[str], channel_id: str) -> set[str]:
     """The types of the images of this channel in the measured fields that are used."""
-    return {image_type(provenance["dtype"], field.get("image_info"), channel_id) for field in fields if field["field_id"] in used
-            for provenance in field["channel_provenance"] if provenance["channel"]["channel_id"] == channel_id}
+    return {own_type(field, channel_id) or "" for field in fields if field["field_id"] in used}
 
 
 def dates_disjoint(a: Iterable[str | None], b: Iterable[str | None]) -> bool:

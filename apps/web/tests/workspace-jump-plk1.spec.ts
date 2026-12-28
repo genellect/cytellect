@@ -142,10 +142,9 @@ test("C1: two groups × three runs of public JUMP images reach a paired comparis
     const chooser = page.waitForEvent("filechooser");
     await target.getByRole("button", {name: "画像を追加", exact: true}).click();
     await (await chooser).setFiles(imagesOf(inputs!, run, GROUPS[groupIndex].well));
-    // The cell's files are listed with their run and group; 追加 registers them (#284 W5).
-    await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+    // The images stand in the cell as they come, each from its four files; the next ones are added when all are there.
     await expect(target).toContainText(`${GROUPS[groupIndex].label} · ${SITES.length} 視野`, {timeout: 300_000});
-    await expect(page.getByRole("status").filter({hasText: "画像を登録中"})).toHaveCount(0, {timeout: 120_000});
+    await expect(page.locator("footer").getByRole("status").filter({hasText: "画像"})).toHaveText(/^画像を \d+ 枚追加$/, {timeout: 120_000});
   };
   const combinations = RUNS.flatMap(run => GROUPS.map((_, groupIndex) => [run, groupIndex] as const));
   // Durations only, kept with the installed release's receipt: how long the product takes on that PC (#317).

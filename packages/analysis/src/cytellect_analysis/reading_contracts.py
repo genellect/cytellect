@@ -84,7 +84,7 @@ class ColourRead(RegionModel):
     # ``shade``: one of the two files, or both, say of it only the colour in which it is shown ("Green").
     # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
     # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
-    matched: Literal["new", "name", "shade", "wavelength", "number", "position"] = "new"
+    matched: Literal["new", "name", "nuclear", "shade", "wavelength", "number", "position"] = "new"
 
 
 class PlanesNotRead(RegionModel):
@@ -138,6 +138,8 @@ class FieldReading(RegionModel):
     # The names of the files could be read in two ways, and their pixels were asked (same_place.py): they are the colours of this one
     # place, or pictures of several places, of which this is one. Undecided: the pixels do not tell, and the files stay apart.
     how: Literal["one_place", "several_places", "undecided"] | None = Field(default=None, exclude_if=_absent)
+    # Where no name says which colour shows the nuclei: the one that does by its pixels (nuclear_colour.py), if they tell.
+    nuclei: Id | None = Field(default=None, exclude_if=_absent)
 
 
 class HeightsChoice(RegionModel):
