@@ -362,7 +362,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 - 入口の Worker はまだ記録しない。中継サービスは、決めたコードだけを 2 か所で出す（`relay/index.ts:312`、`relay/cloud.ts:562`）。
 
 **変えるもの**
-- `api/cloud/logs.py`（新規）：下の 4 つの関数。`worker/cloud/` も、これを使う。
+- `api/cloud/logs.py`（新規）：下の 5 つの関数。`worker/cloud/` も、これを使う。
 - `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ（呼ぶのは `cloud/app.py` の `install`。依頼の番号を付ける層より内側に入れる）。`attach` は、W06-1 が用意した `api.state.refused` を、`cross_lab_refused` を記録する関数に、K2-2 が用意した `api.state.store.on_lock_wait` を、100 ミリ秒以上の時だけ `db_lock_wait` を記録する関数に替える。
 - `services/app-worker/src/log.ts`（新規）と `wrangler.toml` の `[observability]`。
 - `pyproject.toml` の任意の依存 `cloud` に `sentry-sdk>=3.1,<4`。
@@ -374,6 +374,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 def log(event: str, severity: str = "INFO", **fields) -> None: ...   # 1 行の JSON を標準出力へ
 def described(error: BaseException) -> dict[str, str]: ...            # {"error": 型の名前, "where": 自分のコードの場所}
 def install() -> None: ...                                            # ライブラリの記録、警告、捕まえていない例外を log に通す
+def connect() -> None: ...                                            # CYTELLECT_ERROR_DSN があれば、エラーの連絡を始める。read_secrets() の後
 def attach(api: FastAPI) -> None: ...                                 # 依頼 1 件に 1 行。番号は K7 の ContextVar から読む
 ```
 
@@ -388,7 +389,7 @@ def attach(api: FastAPI) -> None: ...                                 # 依頼 1
 
 出来事の名前は、[契約 §9](contracts.md#9-記録w22)の表が正本。足す作業は、その表も同じ PR で直す。
 
-エラーの連絡（Sentry）。環境変数 `CYTELLECT_ERROR_DSN` がある時だけ、API とジョブから送る。解析の台と入口からは送らない（台の失敗は、コードと仕事の番号で API の記録に残る）。設定は `default_integrations=False`、`auto_enabling_integrations=False`、`max_breadcrumbs=0`、`server_name=""`、`data_collection={"user_info": False, "stack_frame_variables": False, "frame_context_lines": 0}`、`send_client_reports=False`、`auto_session_tracking=False`。
+エラーの連絡（Sentry）。環境変数 `CYTELLECT_ERROR_DSN` がある時だけ、API とジョブから送る。解析の台と入口からは送らない（台の失敗は、コードと仕事の番号で API の記録に残る）。設定は `default_integrations=False`、`auto_enabling_integrations=False`、`max_breadcrumbs=0`、`server_name=""`、`data_collection={"user_info": False, "stack_frame_variables": False, "frame_context_lines": 0}`、`send_client_reports=False`、`auto_session_tracking=False`。宛先は `CYTELLECT_SECRETS` の中で届くので、`prepare()` は、`install()`、`read_secrets()`、`connect()`（宛先があれば送り始める）の順に呼ぶ。送るのは別のスレッドなので、サーバーとプロセスの終わりに、送り終わるのを最長 1.5 秒待つ（`flush`）。
 
 `before_send` は、受け取った内容を消していくのではなく、新しい内容を組み立てて返す。残すのは、番号、時刻、版、環境、例外の型、自分のコードの場所だけ。例外のない連絡は `None` を返して捨てる。試作（`sentry-sdk` 3.1.0、送信なし）では、目印のファイル名が、既定の設定で 8 か所、変数を送らない設定だけで 4 か所、組み立て直す形で 0 か所に出た。
 
