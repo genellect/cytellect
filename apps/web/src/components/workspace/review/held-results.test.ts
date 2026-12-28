@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+/** Results of the Web service while the month's budget is used up: the view says why they wait, and asks for the next step of
+ * what was started as soon as the one before it is there. The real views, with a small API in memory. */
+import {act, createElement, type ComponentType} from "react";
+import {createRoot, type Root} from "react-dom/client";
+import {afterEach, beforeEach, expect, it, vi} from "vitest";
+const api = vi.hoisted(() => {process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE = "cloud";return {request: vi.fn(), post: vi.fn(), fetchBlob: vi.fn(), download: vi.fn()};});
+vi.mock("@/lib/api", async original => ({...await original<typeof import("@/lib/api")>(), request: api.request, post: api.post, fetchBlob: api.fetchBlob, download: api.download}));
+import {ConnectedCsvResults} from "./ConnectedCsvResults";
+import {ConnectedResults} from "./ConnectedResults";
+(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+
+const BUDGET = "待機中：サービス全体の今月の枠", FIELDS = ["f1", "f2"], figure = {source_files: ["figure.svg"], forms: []};
+const metadata = (id: string) => ({condition: id === "f1" ? "A" : "B", experimental_unit: id, sample: id, pair: null, acquisition_date: null, repeat_length: null});
+const comparison = {revision_id: "cohort", analysis_kind: "region-comparison", source_kind: "region-2d", metric: "mean", unit: "", source_job_id: "compared", channel: {channel_id: "c1", label: "GFP", stain: "GFP"}, warnings: [], counts: [], field_summary: [], summary: [], comparisons: [], figure,
+  spec: {version: "2.1.0", test: "none", conditions: ["A", "B"], selection: {source: "region", region_set_id: "nuclei", metric: "mean", channel_id: "c1"}, design: {kind: "independent", runs: "not_stated"}, contrasts: [["A", "B"]], comparison_family: {contrasts: [["A", "B"]]}},
+  source_fields: FIELDS.map(field_id => ({field_id, region_set: {region_set_id: "nuclei", mask_revision_id: `r-${field_id}`}, metadata: metadata(field_id)}))};
+let host: HTMLDivElement, root: Root, posts: string[], held: Set<string>;
+const saved: object[] = [];
+beforeEach(() => {
+  vi.useFakeTimers();posts = [];held = new Set();saved.length = 0;host = document.createElement("div");document.body.append(host);root = createRoot(host);
+  api.download.mockReset();api.fetchBlob.mockImplementation(async () => new Blob(["<svg xmlns='http://www.w3.org/2000/svg'/>"], {type: "image/svg+xml"}));
+  api.request.mockImplementation(async (path: string) => {
+    if (path.endsWith("/jobs")) return saved;
+    if (path === "/v1/workspaces/w") return {id: "w", active_revision: null};
+    if (path.endsWith("/tables")) return {table_id: "t", row_count: 4, metadata: {conditions: ["A"], unit: "", assay: ""}, design: {comparable: false, paired: false, units: {}, runs: [], dates: [], undated_rows: 4}};
+    const job = /\/jobs\/([^/?]+)$/.exec(path)?.[1];
+    if (job) return held.has(job) ? {id: job, state: "queued", waiting: "budget"} : {id: job, state: "succeeded", waiting: null};
+    if (path.startsWith("/v1/jobs/described/")) return {table_id: "t", spec: {mode: "descriptive"}, field_summary: [{field_id: "A", selected_rows: 4, median: 1, q1: 1, q3: 1}], figure};
+    if (path.startsWith("/v1/jobs/drawn/")) return {source_job_id: "compared", figure};
+    if (path.startsWith("/v1/jobs/compared/result")) return structuredClone(comparison);
+    throw new Error(`not in this API: ${path}`);
+  });
+  api.post.mockImplementation(async (path: string) => {
+    posts.push(path.split("?")[0].split("/").at(-1)!);
+    return path.endsWith("/region-cohorts") ? {job_id: "together", revision_id: "cohort"} : path.includes("/common-statistics") ? {job_id: "compared"} : path.endsWith("/descriptive") ? {job_id: "described"}
+      : path.endsWith("/figure-render") ? {job_id: "drawn"} : path.includes("/export") ? {job_id: "exported"} : path.endsWith("/publication-package") ? {job_id: "packaged"} : {};
+  });
+});
+afterEach(() => {act(() => root.unmount());host.remove();vi.useRealTimers();});
+const pass = (ms: number) => act(async () => {await vi.advanceTimersByTimeAsync(ms);});
+const show = (view: ComponentType<never>, props: object) => act(async () => {root.render(createElement(view as ComponentType<object>, props));});
+const press = (name: string) => act(async () => {[...host.querySelectorAll("button")].find(value => value.textContent === name && !value.disabled)!.click();});
+const DAY = 24 * 3600 * 1000;
+async function openResults(mode: "statistics" | "figure") {
+  const items = FIELDS.map(id => ({fieldId: id, label: id.toUpperCase(), result: {regionSet: "nuclei", revision: `r-${id}`, field: id, rows: [{region_id: 1, channel_id: "c1", area_px: 10, mean: 5, median: 5, integrated: 50, storage_limit_fraction: 0}],
+    masks: {regions: [], metadata: {mask_revision_id: `r-${id}`}}, exclusions: [], protocol: "3.0.0", measurement: {version: "1.1.0", mode: "raw_intensity"}}}));
+  const initialSpec = {statistics: {method: {kind: "comparison", test: "welch-t", omnibus: null, association: null, x: null, y: null}, metric: "mean", channel_id: "c1", design: "independent", unit_definition: "", pairing_basis: "", conditions: ["A", "B"], comparisons: [["A", "B"]],
+    field_metadata: Object.fromEntries(FIELDS.map(id => [id, metadata(id)]))}};
+  await show(ConnectedResults as never, {adapter: {selectRevisions: async () => ({version: 1, entries: []}), comparisonSelection: async () => null}, workspace: "w", selection: {version: 1, entries: []}, target: "nuclei", metric: "mean", channel: "c1",
+    mode, shown: true, onSource: () => undefined, onSaveDraft: async () => undefined, items, initialSpec});
+  await pass(1500);
+}
+
+it("a comparison says why its fields wait, and is calculated when the budget is back", async () => {
+  held.add("together");
+  await openResults("statistics");
+  expect(posts).toEqual(["region-cohorts"]);expect(host.textContent).toContain(BUDGET);expect(host.textContent).not.toContain("図を描いています…");expect(host.querySelector("[role=alert]")).toBeNull();
+  await pass(3 * DAY / 100);
+  expect(posts).toEqual(["region-cohorts"]);
+  held.clear();held.add("compared");await pass(6000);
+  expect(posts).toEqual(["region-cohorts", "review", "common-statistics"]);expect(host.textContent).toContain(BUDGET);
+  held.clear();await pass(6000);
+  expect(host.textContent).not.toContain(BUDGET);expect(host.querySelector("img")).not.toBeNull();
+  expect(posts).toHaveLength(3);
+}, 30_000);
+
+it("a ZIP is put together and saved when the budget is back", async () => {
+  saved.push({id: "compared", kind: "statistics", state: "succeeded", created: 1, calculated_at: 1, analysis_mode: "region-experimental-unit", analysis_version: "2.1.0"});
+  await openResults("figure");held.add("exported");
+  await press("保存");await pass(20_000);
+  expect(posts).toEqual(["figure-render", "export"]);expect(host.textContent).toContain(BUDGET);
+  held.clear();await pass(6000);
+  expect(posts).toEqual(["figure-render", "export", "publication-package"]);
+  expect(api.download).toHaveBeenCalledWith("/v1/jobs/packaged/files/publication.zip", "Cytellect-publication.zip");expect(host.textContent).not.toContain(BUDGET);
+}, 30_000);
+
+it("a table says why its result waits, and shows it when the budget is back", async () => {
+  held.add("described");
+  await show(ConnectedCsvResults as never, {workspace: "w", mode: "statistics", onImages: () => undefined});
+  const input = host.querySelector<HTMLInputElement>("input[type=file]")!;
+  Object.defineProperty(input, "files", {value: [new File(["condition,value\nA,1"], "table.csv")]});
+  await act(async () => {input.dispatchEvent(new Event("change", {bubbles: true}));});
+  await pass(1000);
+  expect(posts).toEqual(["descriptive"]);expect(host.textContent).toContain(BUDGET);expect(host.textContent).not.toContain("解析中…");
+  held.clear();await pass(6000);
+  expect(host.textContent).not.toContain(BUDGET);expect(host.querySelector("td")).not.toBeNull();expect(posts).toHaveLength(1);
+});

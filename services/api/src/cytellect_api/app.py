@@ -850,7 +850,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             jid = queue(c, rev["workspace_id"], rid, "export", export_payload(c, rid, include_raw))
         return {"job_id": jid}
 
-    def child_revision(parent, config):
+    def child_revision(parent, config, payload=None):
         rid = uid()
         with store.transaction() as conn:
             w = (
@@ -872,7 +872,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(conn, w["id"], rid, "analysis", {}, config)
+            jid = queue(conn, w["id"], rid, "analysis", payload or {}, config)
             conn.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 

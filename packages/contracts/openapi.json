@@ -2402,6 +2402,7 @@
     "/v1/revisions/{rid}/region-edits": {
       "post": {
         "summary": "Edit",
+        "description": "`adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them\nis closed by then, unless it uses other ones than those of this revision.",
         "operationId": "edit_v1_revisions__rid__region_edits_post",
         "parameters": [
           {
@@ -2411,6 +2412,16 @@
             "schema": {
               "type": "string",
               "title": "Rid"
+            }
+          },
+          {
+            "name": "adopt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Adopt"
             }
           }
         ],
@@ -2449,6 +2460,7 @@
     "/v1/revisions/{rid}/region-reconfigure": {
       "post": {
         "summary": "Reconfigure",
+        "description": "`adopt`: as for `region-edits`, of a revision of one field.",
         "operationId": "reconfigure_v1_revisions__rid__region_reconfigure_post",
         "parameters": [
           {
@@ -2458,6 +2470,16 @@
             "schema": {
               "type": "string",
               "title": "Rid"
+            }
+          },
+          {
+            "name": "adopt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Adopt"
             }
           }
         ],
@@ -2477,6 +2499,50 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/waiting-edits": {
+      "get": {
+        "summary": "Waiting Edits",
+        "description": "The corrections asked for with `adopt` that are not measured yet, oldest first.",
+        "operationId": "waiting_edits_v1_workspaces__wid__waiting_edits_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WaitingEdit"
+                  },
+                  "title": "Response Waiting Edits V1 Workspaces  Wid  Waiting Edits Get"
+                }
               }
             }
           },
@@ -25835,6 +25901,30 @@
         ],
         "title": "ValueRange",
         "description": "The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it."
+      },
+      "WaitingEdit": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "field_id": {
+            "type": "string",
+            "title": "Field Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "revision_id",
+          "field_id"
+        ],
+        "title": "WaitingEdit",
+        "description": "A correction of a field's outlines that was accepted: its job and the revision it makes."
       },
       "WithoutPicture": {
         "properties": {

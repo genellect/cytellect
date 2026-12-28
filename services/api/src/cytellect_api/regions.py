@@ -54,7 +54,7 @@ from sqlalchemy import select, update
 
 from .acquisition import current_report, file_calibration, read_missing_records
 from .capacity import check_room, ended_by_full_disk, require_disk
-from .db import CommitUnanswered, fields, next_position, uid, workspaces
+from .db import CommitUnanswered, fields, jobs, next_position, row_order, uid, workspaces
 from .files import STORAGE_FAULTS
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
@@ -90,6 +90,18 @@ class RegionFieldView(BaseModel):
     @property
     def axis_note(self) -> str | None:
         return None if self.image_info.reading is None else axis_note(self.image_info.reading.model_dump())
+
+
+class WaitingEdit(BaseModel):
+    """A correction of a field's outlines that was accepted: its job and the revision it makes."""
+    job_id: str
+    revision_id: str
+    field_id: str
+
+
+def adopting(corrected, field_id):
+    """What the job of a correction holds so that its end adopts it (Store.finish_in)."""
+    return {"adopt": {"field_id": field_id, "corrected": corrected["id"]}}
 
 
 def is_region(value):
@@ -571,7 +583,9 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                         "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}})
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
-    def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner):
+    def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner, adopt: bool = False):
+        """`adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them
+        is closed by then, unless it uses other ones than those of this revision."""
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
@@ -586,10 +600,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 raise HTTPException(409, "stale_region_mask")
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         config.update(reuse_revision=rid, region_edit=body.model_dump(mode="json"))
-        return child_revision(parent, config)
+        return child_revision(parent, config, adopting(parent, body.field_id) if adopt else None)
 
     @api.post("/v1/revisions/{rid}/region-reconfigure", status_code=202)
-    def reconfigure(rid: str, body: Checked[RegionAnalysisRequest], who: Owner):
+    def reconfigure(rid: str, body: Checked[RegionAnalysisRequest], who: Owner, adopt: bool = False):
+        """`adopt`: as for `region-edits`, of a revision of one field."""
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.recipe.model_dump(mode="json") != parent["config"]["recipe"]:
@@ -609,7 +624,16 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             inherit_plan_resolution(config, parent["config"])
         bind_revision_plan(config, workspace(parent["workspace_id"], who).get("analysis_plan"),
                            parent_config=parent["config"])
-        return child_revision(parent, config)
+        return child_revision(parent, config, adopting(parent, parent["config"]["field_ids"][0]) if adopt else None)
+
+    @api.get("/v1/workspaces/{wid}/waiting-edits", response_model=list[WaitingEdit])
+    def waiting_edits(wid: str, who: Owner):
+        """The corrections asked for with `adopt` that are not measured yet, oldest first."""
+        workspace(wid, who)
+        with store.read() as conn:
+            found = conn.execute(select(jobs.c.id, jobs.c.revision_id, jobs.c.payload).where(
+                jobs.c.workspace_id == wid, jobs.c.kind == "analysis", jobs.c.state.in_(["queued", "running"])).order_by(*row_order(jobs))).all()
+        return [{"job_id": job.id, "revision_id": job.revision_id, "field_id": job.payload["adopt"]["field_id"]} for job in found if job.payload.get("adopt")]
 
     @api.post("/v1/revisions/{rid}/region-metadata", status_code=202)
     def metadata(rid: str, body: Checked[RegionMetadataEdit], who: Owner):

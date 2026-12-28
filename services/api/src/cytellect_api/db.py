@@ -1014,6 +1014,11 @@ class Store:
                 .where(revisions.c.id == job["revision_id"])
                 .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
             )
+            edit = job["payload"].get("adopt")
+            if edit and not error and edit["field_id"] not in (outcome or {}).get("failures", {}):
+                from .workspace_selection import adopt_edit
+
+                adopt_edit(c, job["workspace_id"], edit["field_id"], edit["corrected"], job["revision_id"])
         c.execute(
             events.insert().values(
                 id=uid(),

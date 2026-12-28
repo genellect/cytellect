@@ -1,4 +1,6 @@
 "use client";
+/* eslint-disable react-hooks/immutability, react-hooks/purity, react-hooks/refs -- these belong to the React compiler, which the
+ * build does not use. They have never read this view: they gave up on it silently at a loop that it no longer has. */
 
 import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {shortFieldNames} from "@/lib/workspace/field-names";
@@ -11,7 +13,7 @@ import {commonWarnings} from "@/lib/common-statistics";
 import {descriptiveWarning} from "@/lib/descriptive-view";
 import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortStratum,type CompartmentLedgerEntry,type Metadata,type ComparisonSource,type GfpSelectionChoice} from "@/lib/workspace/comparison-adapter";
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
-import {comparisonPollDelay,readJob,resultPath} from "@/lib/workspace/api-adapter";
+import {comparisonPollDelay,followJob,heldBack,resultPath} from "@/lib/workspace/api-adapter";
 import {isPartial,measuredChannels} from "@/lib/workspace/result-regions";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
 import {measureLabel,metricStructure,metricUsesChannel,nucleusPositivity} from "@/lib/workspace/metric-catalog";
@@ -447,12 +449,13 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     const shown=draft?.plot??{...plot(),kind:figureKind},presentation=(shown as {presentation?:Presentation|null}).presentation??plot().presentation;
     await saveOwn({figure:{...draft,plot:{...shown,presentation:{version:"1.0.0",...presentation,composition}},composition_by:"researcher"}});savedDraft.current="";
   }
-  async function waitJob(id:string) {
-    const started=Date.now();
-    for(;;){const job=await readJob({request},workspace,id);
-      if(!job)throw new Error("保存された処理が見つかりません。");if(job.state==="succeeded")return job;
-      if(job.state==="failed"||job.state==="cancelled")throw new Error(job.error||"処理が中止されました。");
-      await new Promise(resolve=>setTimeout(resolve,comparisonPollDelay(Date.now()-started)));}
+  /** What is being done, or, while the Web service holds its job back, why it waits. */
+  const telling=(doing:string)=>(job:Job)=>setBusy(heldBack(job)??doing);
+  async function waitJob(id:string,doing:string) {
+    const started=Date.now(),wait=(ms?:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+    const job=await followJob({request,wait},workspace,id,telling(doing),()=>comparisonPollDelay(Date.now()-started));
+    if(!job)throw new Error("保存された処理が見つかりません。");if(job.state!=="succeeded")throw new Error(job.error||"処理が中止されました。");
+    return job;
   }
   async function classifyForResults(){
     if(lock.current||disabled||busy||!channelGate||!sources.length||missing||!ledgerReady)return;
@@ -461,7 +464,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       await persist();
       let adopted=beforePrepare?await beforePrepare():selection;
       if(!beforePrepare){adopted=await adapter.selectRevisions(workspace,sources);}
-      const revision=await comparison.cohort(workspace,sources,fields,adopted,compartment&&unresolved?MISSING_POLICY:null,true,stratumRequest);
+      const revision=await comparison.cohort(workspace,sources,fields,adopted,compartment&&unresolved?MISSING_POLICY:null,true,stratumRequest,telling("分類記録を確認中…"));
       const result=await adapter.channelGate(workspace,channelGateRequest({...channelGate,reference_sha256:null},sources.map(source=>({fieldId:source.field,label:source.label,revisionId:revision}))));
       if(gateCurrent.current!==requested)return;
       // The compared fields' decision stays with this comparison (and its saved result). The workspace keeps the decision
@@ -519,14 +522,14 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       const requestedStratum=stratumRequest;
       // A measure in µm² or per mm² goes through a cohort, which reads the field's current pixel size: the measurement
       // itself may hold none, or another one.
-      const revision=currentGate?.revision??(sources.length===1&&!requestedStratum&&(demo||!physical)?sources[0].revision:await comparison.cohort(workspace,sources,fields,adopted,keepMissing?MISSING_POLICY:null,sources.length===1,requestedStratum));
+      const revision=currentGate?.revision??(sources.length===1&&!requestedStratum&&(demo||!physical)?sources[0].revision:await comparison.cohort(workspace,sources,fields,adopted,keepMissing?MISSING_POLICY:null,sources.length===1,requestedStratum,telling("解析中…")));
       // For inferential requests the cohort persists the entered experimental metadata.
       if(operation!=="distribution"&&sources.length<2)throw new Error("統計解析には複数視野の測定結果と実験情報が必要です。");
       await comparison.review(revision,stated.regions,keepMissing?unresolvedFields:null);
       // The job draws the SVG the screen shows; PDF and PNG are drawn when the figure is saved (#317 SP-08). The demo's
       // recorded requests keep their paths.
       const accepted=await post<{job_id:string}>(`/v1/revisions/${revision}/${operation==="distribution"?"descriptive":`common-statistics${demo?"":"?figure=screen"}`}`,spec);
-      const calculatedJob=await waitJob(accepted.job_id);
+      const calculatedJob=await waitJob(accepted.job_id,"解析中…");
       const result=await request<ResultPayload>(demo&&operation!=="distribution"?`/v1/jobs/${accepted.job_id}/common-statistics`:resultPath(accepted.job_id));
       if(result.revision_id!==revision)throw new Error("結果の解析版が一致しません。");
       const current=choiceNow.current===startedFor;
@@ -541,10 +544,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setStopped({of:given,text:fail(cause)});}finally{lock.current=false;setBusy("");}
   }
   /** The shown settings drawn from the saved result by a figure-render job, in every format (SVG, PDF, PNG). */
-  async function drawFigure(source:Saved){
+  async function drawFigure(source:Saved,doing="図を更新中…"){
     if(!source.historical)await persist();else await persistComposition();const display={...plot(),kind:figureKind};const key=JSON.stringify([source.job,display]);let rendered=renderCache.current.get(key);
     if(!rendered){let requestId=renderIds.current.get(key);if(!requestId){requestId=crypto.randomUUID();renderIds.current.set(key,requestId);}
-      const accepted=await post<{job_id:string}>(`/v1/jobs/${source.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id);
+      const accepted=await post<{job_id:string}>(`/v1/jobs/${source.job}/figure-render`,{request_id:requestId,plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null}});await waitJob(accepted.job_id,doing);
       const output=await request<{source_job_id:string;figure:ResultPayload["figure"]}>(demo?`/v1/jobs/${accepted.job_id}/figure-render`:resultPath(accepted.job_id));
       if(output.source_job_id!==source.job)throw new Error("図の元データが一致しません。");rendered={job:accepted.job_id,figure:output.figure};renderCache.current.set(key,rendered);}
     baseline.current={job:rendered.job,signature:JSON.stringify(display)};failedSignature.current="";
@@ -554,7 +557,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   async function render(downloadZip=false){
     if(lock.current||!saved||!canRender)return;lock.current=true;setBusy("図を更新中…");setError("");setSavedNote("");
     try{const rendered=await drawFigure(saved);
-      if(downloadZip){setBusy("保存ファイルを作成中…");try{const exported=await post<{job_id:string}>(`/v1/revisions/${saved.revision}/export${includeRaw?"?include_raw=true":""}`,{});await waitJob(exported.job_id);const packaged=await post<{job_id:string}>(`/v1/jobs/${rendered.job}/publication-package`,{analysis_job_id:exported.job_id,request_id:crypto.randomUUID()});await waitJob(packaged.job_id);await download(`/v1/jobs/${packaged.job_id}/files/publication.zip`,"Cytellect-publication.zip");}catch(cause){
+      if(downloadZip){setBusy("保存ファイルを作成中…");try{const exported=await post<{job_id:string}>(`/v1/revisions/${saved.revision}/export${includeRaw?"?include_raw=true":""}`,{});await waitJob(exported.job_id,"保存ファイルを作成中…");const packaged=await post<{job_id:string}>(`/v1/jobs/${rendered.job}/publication-package`,{analysis_job_id:exported.job_id,request_id:crypto.randomUUID()});await waitJob(packaged.job_id,"保存ファイルを作成中…");await download(`/v1/jobs/${packaged.job_id}/files/publication.zip`,"Cytellect-publication.zip");}catch(cause){
         // The public demo records the publication package for the guided result only; any other
         // result saves the figure it shows, which is recorded.
         if(!demo||!(cause instanceof ApiError)||cause.code!=="showcase_action_not_recorded")throw cause;
@@ -569,7 +572,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   async function copyPng(page?:string){if(!saved||lock.current)return;const source=saved,shown=page??svgFiles[0],drawn=pagePng(source.figure.source_files,shown);
     lock.current=true;setBusy(drawn?"PNG をコピー中…":"PNG を作成中…");setError("");setSavedNote("");setPageNote(null);
     let job=source.figureJob;const tell=(text:string,failed:boolean)=>page?setPageNote({job,page,text,failed}):failed?setError(text):setSavedNote(text);
-    try{const png=(drawn?Promise.resolve(drawn):drawFigure(source).then(rendered=>{job=rendered.job;return pagePng(rendered.figure.source_files,shown);}))
+    try{const png=(drawn?Promise.resolve(drawn):drawFigure(source,"PNG を作成中…").then(rendered=>{job=rendered.job;return pagePng(rendered.figure.source_files,shown);}))
         .then(file=>{if(!file)throw new Error("この図の PNG がありません。");return fetchBlob(`/v1/jobs/${job}/files/${encodeURIComponent(file)}`);}).then(blob=>blob.type==="image/png"?blob:new Blob([blob],{type:"image/png"}));
       await navigator.clipboard.write([new ClipboardItem({"image/png":png})]);tell("PNG をコピーしました。",false);}
     catch(cause){tell(fail(cause),true);}finally{lock.current=false;setBusy("");}}
@@ -880,7 +883,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
               // 計算 saves the settings itself. Pressing it leaves the settings without the save on leaving them, which
               // would hold the workspace busy (and the button disabled) while the click lands.
               <button className={styles.primary} data-calculate="" disabled={!ready} onMouseDown={event=>event.preventDefault()} onClick={()=>void calculate()}>計算</button>:onStatistics&&<button type="button" onClick={onStatistics}>統計で計算</button>}</section>
-          {(busy||demo)&&<div className={styles.pendingFrame} aria-hidden="true">{busy?<span>図を描いています…</span>:null}</div>}
+          {(busy||demo)&&<div className={styles.pendingFrame} aria-hidden="true">{busy&&!busy.startsWith("待機中：")?<span>図を描いています…</span>:null}</div>}
         </div>
       </>:saved?<>
         {saved.result.stratum&&<p className={styles.current}>層：{saved.result.stratum.label}（{saved.result.stratum.levels.map(value=>`${value.factor}：${value.level}`).join("、")}）· 割り当て {saved.result.stratum.field_ids.length} 視野のうち解析 {saved.result.stratum.analysed_field_ids.length}{saved.result.stratum.excluded_fields.length?`、除外 ${saved.result.stratum.excluded_fields.length}`:""}。ほかの層は含みません。{saved.result.stratum.declared_stratum_count&&saved.result.stratum.declared_stratum_count>1?`宣言した層：${saved.result.stratum.declared_stratum_count}。層ごとに検定し、層の数に対する多重性の補正はしていません。`:""}</p>}

@@ -5,7 +5,7 @@ import {defaultFigureEdits} from "../figure-controls";
 import {comparisonMethod, type CommonComparisonRequest, type CommonPlotKind} from "../common-statistics";
 import type {components} from "../generated";
 import type {Job} from "../types";
-import {assertWorkspaceConnection, comparisonPollDelay, readJob, refusedWrite, type SavedResult, type Transport, type WorkspaceSelection} from "./api-adapter";
+import {assertWorkspaceConnection, comparisonPollDelay, followJob, refusedWrite, type SavedResult, type Transport, type WorkspaceSelection} from "./api-adapter";
 import type {ChannelGateFilter} from "./channel-gate";
 
 /** The stratum a cohort holds, bound to the saved design by its hash (experiment design 1.1.0). */
@@ -125,7 +125,7 @@ export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
   const client = {request, post, blob: fetchBlob, wait: (ms = 500) => new Promise<void>(resolve => setTimeout(resolve, ms)), ...overrides};
   const pending = new Map<string, {job_id: string; revision_id?: string} | "uncertain">();
   const check = () => {if (typeof window !== "undefined") assertWorkspaceConnection(window.location.hostname, API);};
-  async function accepted(workspace: string, path: string, body: unknown, identity: unknown = body) {
+  async function accepted(workspace: string, path: string, body: unknown, identity: unknown = body, onJob?: (job: Job) => void) {
     check(); const key = JSON.stringify([path, identity]); let record = pending.get(key);
     if (record === "uncertain") throw new Error("受付状態が不明です。再読み込みで保存済みの処理を確認してください。");
     if (!record) {
@@ -133,13 +133,10 @@ export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
       record = await client.post<{job_id: string; revision_id?: string}>(path, body).catch(error => {if (refusedWrite(error)) pending.delete(key); throw error;});
       pending.set(key, record);
     }
-    for (const started = Date.now();;) {
-      const job = await readJob(client, workspace, record.job_id);
-      if (!job) throw new Error("保存された処理が見つかりません。");
-      if (job.state === "succeeded") return record;
-      if (job.state === "failed" || job.state === "cancelled") {pending.delete(key); throw new Error(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");}
-      await client.wait(comparisonPollDelay(Date.now() - started));
-    }
+    const started = Date.now(), job = await followJob(client, workspace, record.job_id, onJob, () => comparisonPollDelay(Date.now() - started));
+    if (!job) throw new Error("保存された処理が見つかりません。");
+    if (job.state !== "succeeded") {pending.delete(key); throw new Error(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");}
+    return record;
   }
   return {
     async metadata(workspace: string, sources: ComparisonSource[], selection: WorkspaceSelection | null = null) {
@@ -163,10 +160,10 @@ export function createComparisonAdapter(overrides: Partial<Transport> = {}) {
       check(); return (await client.request<CompartmentLedger>(`/v1/revisions/${revision}/compartment-ledger?field_id=${encodeURIComponent(field)}`)).fields;
     },
     /** ``stratum``: the one declared stratum of a stratified design (experiment design 1.1.0); the API checks it against the saved design. */
-    async cohort(workspace: string, sources: ComparisonSource[], metadata: Record<string, Metadata>, selection: WorkspaceSelection | null = null, missingPolicy: typeof MISSING_POLICY | null = null, allowSingle=false, stratum: CohortStratum | null = null) {
+    async cohort(workspace: string, sources: ComparisonSource[], metadata: Record<string, Metadata>, selection: WorkspaceSelection | null = null, missingPolicy: typeof MISSING_POLICY | null = null, allowSingle=false, stratum: CohortStratum | null = null, onJob?: (job: Job) => void) {
       if (sources.length < (allowSingle?1:2) || new Set(sources.map(source => source.field)).size !== sources.length) throw new Error(allowSingle?"採用した視野を選択してください。":"異なる視野を2件以上選択してください。");
       check(); const current = await client.request<{active_revision: string | null}>(`/v1/workspaces/${workspace}`);
-      const result = await accepted(workspace, `/v1/workspaces/${workspace}/region-cohorts`, {expected_active_revision_id: current.active_revision, ...(selection ? {workspace_selection: selection} : {}), sources: sources.map(source => ({field_id: source.field, revision_id: source.revision})), metadata, ...(missingPolicy ? {compartment_missing: missingPolicy} : {}), ...(stratum ? {stratum} : {})}, {sources: sources.map(source => [source.field, source.revision]), metadata, selection, missingPolicy, stratum});
+      const result = await accepted(workspace, `/v1/workspaces/${workspace}/region-cohorts`, {expected_active_revision_id: current.active_revision, ...(selection ? {workspace_selection: selection} : {}), sources: sources.map(source => ({field_id: source.field, revision_id: source.revision})), metadata, ...(missingPolicy ? {compartment_missing: missingPolicy} : {}), ...(stratum ? {stratum} : {})}, {sources: sources.map(source => [source.field, source.revision]), metadata, selection, missingPolicy, stratum}, onJob);
       if (!result.revision_id) throw new Error("集合の解析版がありません。");
       return result.revision_id;
     },

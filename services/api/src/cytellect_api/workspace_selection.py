@@ -202,6 +202,30 @@ def assert_selection(conn, wid, expected):
         raise HTTPException(409, "workspace_selection_changed")
 
 
+def write_selection(conn, wid, updated):
+    if conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
+        conn.execute(workspace_selections.update().where(workspace_selections.c.workspace_id == wid).values(**updated))
+    else:
+        conn.execute(workspace_selections.insert().values(workspace_id=wid, **updated))
+    return updated
+
+
+def adopt_edit(conn, wid, fid, corrected, rid):
+    """Adopts the correction `rid` of a field as it finishes, if the revision that was `corrected` is still adopted there. What
+    somebody has chosen since stays; an undo comes after this and stays too, because a correction finishes once."""
+    current = selection_at(conn, wid)
+    before = next((entry for entry in current["entries"] if entry["field_id"] == fid), None)
+    if before is None or corrected not in (before["revision_id"], *(before.get("target_revisions") or {}).values()):
+        return
+    entry = {**before, "revision_id": rid}
+    try:
+        update_target_adoption(adopted_revisions(conn, [before, entry]), wid, entry, before)
+    except HTTPException:
+        return  # The outlines it was made from are no longer adopted.
+    write_selection(conn, wid, {"version": current["version"] + 1,
+                                "entries": [entry if one is before else one for one in current["entries"]]})
+
+
 def register_workspace_selection_routes(api, store, owner, workspace, touch):
     Owner = Annotated[str, Depends(owner)]
 
@@ -235,9 +259,4 @@ def register_workspace_selection_routes(api, store, owner, workspace, touch):
             known = adopted_revisions(conn, [row for pair in changed for row in pair if row])
             for entry, before in changed:
                 update_target_adoption(known, wid, entry, before)
-            updated = {"version": body.version + 1, "entries": entries}
-            if conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
-                conn.execute(workspace_selections.update().where(workspace_selections.c.workspace_id == wid).values(**updated))
-            else:
-                conn.execute(workspace_selections.insert().values(workspace_id=wid, **updated))
-            return updated
+            return write_selection(conn, wid, {"version": body.version + 1, "entries": entries})

@@ -839,7 +839,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Edit */
+        /**
+         * Edit
+         * @description `adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them
+         *     is closed by then, unless it uses other ones than those of this revision.
+         */
         post: operations["edit_v1_revisions__rid__region_edits_post"];
         delete?: never;
         options?: never;
@@ -856,8 +860,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reconfigure */
+        /**
+         * Reconfigure
+         * @description `adopt`: as for `region-edits`, of a revision of one field.
+         */
         post: operations["reconfigure_v1_revisions__rid__region_reconfigure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/waiting-edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Waiting Edits
+         * @description The corrections asked for with `adopt` that are not measured yet, oldest first.
+         */
+        get: operations["waiting_edits_v1_workspaces__wid__waiting_edits_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9004,6 +9031,18 @@ export interface components {
             largest: number;
         };
         /**
+         * WaitingEdit
+         * @description A correction of a field's outlines that was accepted: its job and the revision it makes.
+         */
+        WaitingEdit: {
+            /** Job Id */
+            job_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Field Id */
+            field_id: string;
+        };
+        /**
          * WithoutPicture
          * @description Files that gave no picture, for one reason.
          */
@@ -11241,7 +11280,9 @@ export interface operations {
     };
     edit_v1_revisions__rid__region_edits_post: {
         parameters: {
-            query?: never;
+            query?: {
+                adopt?: boolean;
+            };
             header?: never;
             path: {
                 rid: string;
@@ -11276,7 +11317,9 @@ export interface operations {
     };
     reconfigure_v1_revisions__rid__region_reconfigure_post: {
         parameters: {
-            query?: never;
+            query?: {
+                adopt?: boolean;
+            };
             header?: never;
             path: {
                 rid: string;
@@ -11296,6 +11339,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    waiting_edits_v1_workspaces__wid__waiting_edits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingEdit"][];
                 };
             };
             /** @description Validation Error */

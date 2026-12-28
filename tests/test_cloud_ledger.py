@@ -12,11 +12,13 @@ from cytellect_api.db import (
     Store,
     direct_jobs_waiting,
     direct_refusal,
+    fields,
     jobs,
     usage_ledger,
 )
 from cytellect_api.workspace_runs import run_view
-from fake_containers import cloud, do, job, step, workspace
+from cytellect_api.workspace_selection import selection_at, write_selection
+from fake_containers import analysis, cloud, do, job, step, workspace
 from sqlalchemy import event, update
 from test_cloud_job_queue import NOW, PLACES, cancel, claim, finish, row, start, taken
 
@@ -193,6 +195,21 @@ def test_a_probe_takes_a_job_that_the_budget_can_pay_for(store):
     for jid, handed in ((large, 1.0), (small, 2.0)):
         do(store, lambda conn: conn.execute(update(jobs).where(jobs.c.id == jid).values(waiting="workers", handed=handed)))
     assert taken(claim(store, probe=True, budget=ONE)) == [small] and row(store, large, "waiting") == "workers"
+
+
+def test_a_correction_that_waited_for_the_budget_is_adopted_with_no_screen_open(store):
+    wid = workspace(store, "lab")
+    config = {"field_ids": ["image"], "analysis_kind": "region-2d", "recipe": {"source": "manual", "region_set_id": "cell"}}
+    before = analysis(store, wid, config, "succeeded", {"measured": ["image"], "masks": {}, "failures": {}})
+    after = analysis(store, wid, {**config, "reuse_revision": before})
+    do(store, lambda conn: conn.execute(fields.insert().values(id="image", workspace_id=wid, metadata={}, image_info={}, position=1)))
+    do(store, write_selection, wid, {"version": 3, "entries": [{"id": "image", "field_id": "image", "revision_id": before, "exclusion_reason": None}]})
+    jid = job(store, wid, kind="analysis", rid=after, payload={"adopt": {"field_id": "image", "corrected": before}})
+    assert claim(store, budget=0.0) == [] and row(store, jid, "waiting") == "budget"
+    [one] = claim(store, budget=MOST)
+    assert start(store, one) and finish(store, one, outcome={"measured": ["image"], "masks": {}, "failures": {}})
+    adopted = do(store, selection_at, wid)
+    assert (adopted["version"], adopted["entries"][0]["revision_id"]) == (4, after)
 
 
 def test_jobs_that_only_wait_for_their_turn_no_longer_wait_for_the_budget(store):
