@@ -46,7 +46,7 @@ class FigurePresentation(RegionModel):
     # Representative images beside the quantification (panel a), one field per condition.
     composition: Literal["quantification", "images-quantification"] = "quantification"
     # The researcher's field for a condition; an omitted condition uses the rule (closest to the mean of runs).
-    image_fields: dict[Annotated[str, Field(min_length=1, max_length=80)],
+    image_fields: dict[Annotated[str, Field(min_length=1, max_length=200)],
                        Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=dict, max_length=30)
     outlines: bool = True
 
@@ -237,13 +237,18 @@ class ChangeSize(RegionModel):
     high: FiniteFloat | None = None
 
 
+MeanMissing = Literal["values_on_different_scales"]
+
+
 class ComparedChange(RegionModel):
     """What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and
     ``mean_b`` are their plain means. The figure can show others: a group can have further experiments."""
     group_a: str
     group_b: str
-    mean_a: FiniteFloat
-    mean_b: FiniteFloat
+    mean_a: FiniteFloat | None
+    mean_b: FiniteFloat | None
+    # Why a mean is absent: the images behind its values hold different types of numbers. ``change`` compares them by ratios all the same.
+    mean_missing_reason: MeanMissing | None = Field(default=None, exclude_if=_omit_none)
     # None where the images of the two were taken differently: the values cannot be compared.
     change: ChangeSize | None
     # The third group that joins the two, where too few experiments hold both; else empty.
@@ -251,8 +256,11 @@ class ComparedChange(RegionModel):
 
 
 class LeftOutUnit(RegionModel):
-    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared."""
-    unit: str
+    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared. It can hold
+    several groups, so its group is not named. ``unit`` None: images of a group (``condition``) whose experiment is not known;
+    without either, images of which nothing is known."""
+    unit: str | None
+    condition: str | None = Field(default=None, exclude_if=_omit_none)
     images: int
     kept: int
 
@@ -268,8 +276,11 @@ class NucleusDetector(RegionModel):
 class ComparisonRecord(RegionModel):
     """What the saved analysis knows about how the compared values came about, for the legend and Methods."""
     left_out: list[LeftOutUnit]
-    # Images whose outlines were corrected by hand, among the ``images`` compared.
-    corrected: int
+    # Whether these are all: only a set of results is made of every image of the workspace that was not left out. Not where images
+    # of groups that are not in the figure were left out too. None in results that were saved before this was told.
+    left_out_complete: bool | None = Field(default=None, exclude_if=_omit_none)
+    # Images whose outlines were corrected by hand, among the ``images`` compared; None where the history of one is not known.
+    corrected: int | None
     images: int
     detector: NucleusDetector | None
 

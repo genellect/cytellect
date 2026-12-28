@@ -1080,6 +1080,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/live-comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare */
+        post: operations["compare_v1_workspaces__wid__live_comparison_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plans/preview": {
         parameters: {
             query?: never;
@@ -1884,7 +1901,7 @@ export interface components {
             figure?: components["schemas"]["FigureDraft"] | null;
             figure_presentation?: components["schemas"]["DraftFigurePresentation"] | null;
             /** Experiment */
-            experiment?: (components["schemas"]["ExperimentDesign"] | components["schemas"]["StratifiedExperimentDesign"]) | null;
+            experiment?: (components["schemas"]["ExperimentDesign"] | components["schemas"]["StratifiedExperimentDesign"] | components["schemas"]["ExperimentLayout"]) | null;
             primary_outcome?: components["schemas"]["PrimaryOutcome"] | null;
             requested_metric?: components["schemas"]["RequestedMetric"] | null;
             /** Threshold Reset */
@@ -3043,9 +3060,11 @@ export interface components {
             /** Group B */
             group_b: string;
             /** Mean A */
-            mean_a: number;
+            mean_a: number | null;
             /** Mean B */
-            mean_b: number;
+            mean_b: number | null;
+            /** Mean Missing Reason */
+            mean_missing_reason?: "values_on_different_scales" | null;
             change: components["schemas"]["ChangeSize"] | null;
             /** Through */
             through?: string[];
@@ -3075,6 +3094,17 @@ export interface components {
              * @constant
              */
             runs: "separate";
+        };
+        /**
+         * ComparedGroup
+         * @description One group of the figure: a group, in one level when there is a further difference. A level alone while no image has a
+         *     group, and all images while no image has either.
+         */
+        ComparedGroup: {
+            /** Group Id */
+            group_id?: string | null;
+            /** Level Id */
+            level_id?: string | null;
         };
         /** ComparisonDesign */
         ComparisonDesign: {
@@ -3191,8 +3221,10 @@ export interface components {
         ComparisonRecord: {
             /** Left Out */
             left_out: components["schemas"]["LeftOutUnit"][];
+            /** Left Out Complete */
+            left_out_complete?: boolean | null;
             /** Corrected */
-            corrected: number;
+            corrected: number | null;
             /** Images */
             images: number;
             detector: components["schemas"]["NucleusDetector"] | null;
@@ -3908,6 +3940,42 @@ export interface components {
             label: string;
         };
         /**
+         * ExperimentLabel
+         * @description A group, a level of the further difference, a run or an animal.
+         */
+        ExperimentLabel: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            read_from?: components["schemas"]["LabelSource"] | null;
+        };
+        /** ExperimentLayout */
+        ExperimentLayout: {
+            /**
+             * Version
+             * @constant
+             */
+            version: "2.0.0";
+            /** Groups */
+            groups: components["schemas"]["ExperimentLabel"][];
+            /** Control Group Id */
+            control_group_id?: string | null;
+            second?: components["schemas"]["FurtherDifference"] | null;
+            /**
+             * Unit
+             * @default run
+             * @enum {string}
+             */
+            unit: "run" | "animal";
+            /** Units */
+            units?: components["schemas"]["ExperimentLabel"][];
+            /** Fields */
+            fields?: {
+                [key: string]: components["schemas"]["ImagePlace"];
+            };
+        };
+        /**
          * ExperimentNote
          * @description What the researcher wrote about the experiment (by default, the goal of the analysis proposal).
          */
@@ -4331,6 +4399,16 @@ export interface components {
              */
             show_legend: boolean;
         };
+        /**
+         * FurtherDifference
+         * @description What differs between the images beside the groups (a cell line, a genotype, a time).
+         */
+        FurtherDifference: {
+            /** Label */
+            label?: string | null;
+            /** Levels */
+            levels: components["schemas"]["ExperimentLabel"][];
+        };
         /** GfpGateField */
         GfpGateField: {
             /** Field Id */
@@ -4493,6 +4571,18 @@ export interface components {
             channel_dtypes?: {
                 [key: string]: string;
             };
+        };
+        /**
+         * ImagePlace
+         * @description What is known of an image; None where nothing says it.
+         */
+        ImagePlace: {
+            /** Group Id */
+            group_id?: string | null;
+            /** Level Id */
+            level_id?: string | null;
+            /** Unit Id */
+            unit_id?: string | null;
         };
         /**
          * ImportArrangement
@@ -4760,12 +4850,29 @@ export interface components {
             source_job_id?: string | null;
         };
         /**
+         * LabelSource
+         * @description Where a name was read, as it is written there. The researcher's own words have none.
+         */
+        LabelSource: {
+            /**
+             * Place
+             * @enum {string}
+             */
+            place: "folder" | "name" | "table";
+            /** Text */
+            text: string;
+        };
+        /**
          * LeftOutUnit
-         * @description An experiment (or animal) of which the researcher left images out, and how many of its images are compared.
+         * @description An experiment (or animal) of which the researcher left images out, and how many of its images are compared. It can hold
+         *     several groups, so its group is not named. ``unit`` None: images of a group (``condition``) whose experiment is not known;
+         *     without either, images of which nothing is known.
          */
         LeftOutUnit: {
             /** Unit */
-            unit: string;
+            unit: string | null;
+            /** Condition */
+            condition?: string | null;
             /** Images */
             images: number;
             /** Kept */
@@ -4828,6 +4935,231 @@ export interface components {
              * @enum {string}
              */
             metric: "ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release";
+        };
+        /**
+         * LiveChange
+         * @description What changes from b to a, whether or not it is tested, with the means of both over the values that this difference
+         *     compares. The lines of the figure (``means``) can be others: a group can have further units, which another difference
+         *     compares or none, so a line can even stand below another one of which its group is higher in every experiment.
+         */
+        LiveChange: {
+            /** Group A */
+            group_a: string;
+            /** Group B */
+            group_b: string;
+            /** Mean A */
+            mean_a: number | null;
+            /** Mean B */
+            mean_b: number | null;
+            /** Mean Missing Reason */
+            mean_missing_reason: "values_on_different_scales" | null;
+            change: components["schemas"]["ChangeSize"] | null;
+            /** Through */
+            through: string[];
+        };
+        /** LiveComparison */
+        LiveComparison: {
+            spec: components["schemas"]["RegionComparisonRequestV3"];
+            /** Measured In */
+            measured_in: string;
+            /** Images */
+            images: string[];
+            /** Units */
+            units: components["schemas"]["LiveUnit"][];
+            points: components["schemas"]["LivePoints"];
+            /** Means */
+            means: components["schemas"]["LiveMean"][];
+            /** Counts */
+            counts: components["schemas"]["LiveCount"][];
+            /** Changes */
+            changes: components["schemas"]["LiveChange"][];
+            /** Comparisons */
+            comparisons: components["schemas"]["LiveDifference"][];
+            omnibus: components["schemas"]["LiveOmnibus"] | null;
+            /** Left Out */
+            left_out: components["schemas"]["LiveLeftOut"][];
+            /** Saturated Observations */
+            saturated_observations: number;
+            /** Saturated Fields */
+            saturated_fields: number;
+            p_value: components["schemas"]["PValueState"];
+            /** Notes */
+            notes: components["schemas"]["ComparisonNote"][];
+            /** Legend */
+            legend: string[];
+        };
+        /** LiveComparisonAnswer */
+        LiveComparisonAnswer: {
+            /** Experiment Sha256 */
+            experiment_sha256: string;
+            /** Groups */
+            groups: components["schemas"]["LiveGroup"][];
+            /** Comparisons */
+            comparisons: (components["schemas"]["LiveComparison"] | string)[];
+            /** Without Result */
+            without_result: string[];
+            /** Measured Otherwise */
+            measured_otherwise: string[];
+        };
+        /** LiveComparisonRequest */
+        LiveComparisonRequest: {
+            experiment: components["schemas"]["ExperimentLayout"];
+            /** Images */
+            images: components["schemas"]["LiveImage"][];
+            /** Left Out */
+            left_out?: string[] | null;
+            /** Measures */
+            measures: components["schemas"]["LiveMeasure"][];
+            /** Contrasts */
+            contrasts?: components["schemas"]["ComparedGroup"][][] | null;
+        };
+        /**
+         * LiveCount
+         * @description What stands in one group of the figure.
+         */
+        LiveCount: {
+            /** Condition */
+            condition: string;
+            /** Observations */
+            observations: number;
+            /** Selected Fields */
+            selected_fields: number;
+            /** Experimental Units */
+            experimental_units: number;
+            /** Cut Observations */
+            cut_observations: number;
+        };
+        /**
+         * LiveDifference
+         * @description The difference a − b with its test.
+         */
+        LiveDifference: {
+            /** Group A */
+            group_a: string;
+            /** Group B */
+            group_b: string;
+            /** Mean A */
+            mean_a: number | null;
+            /** Mean B */
+            mean_b: number | null;
+            /** Mean Missing Reason */
+            mean_missing_reason: "values_on_different_scales" | null;
+            change: components["schemas"]["ChangeSize"] | null;
+            /** Through */
+            through: string[];
+            /** N A */
+            n_a: number;
+            /** N B */
+            n_b: number;
+            /** P Value */
+            p_value: number;
+            /** P Holm */
+            p_holm: number;
+        };
+        /**
+         * LiveGroup
+         * @description A group of the figure with the name it has there.
+         */
+        LiveGroup: {
+            /** Group Id */
+            group_id?: string | null;
+            /** Level Id */
+            level_id?: string | null;
+            /** Condition */
+            condition: string;
+        };
+        /**
+         * LiveImage
+         * @description An image with the result to read.
+         */
+        LiveImage: {
+            /** Field Id */
+            field_id: string;
+            /** Revision Id */
+            revision_id: string;
+        };
+        /**
+         * LiveLeftOut
+         * @description A group that is drawn and not tested, and how many experiments or animals it lacks.
+         */
+        LiveLeftOut: {
+            /** Condition */
+            condition: string;
+            /** Units */
+            units: number;
+            /** Needed */
+            needed: number;
+        };
+        /**
+         * LiveMean
+         * @description The line of a group: the mean over the units that are ``compared``. A group whose values lie on different scales has none, and is
+         *     drawn without a line.
+         */
+        LiveMean: {
+            /** Condition */
+            condition: string;
+            /** Mean */
+            mean: number | null;
+            /** Mean Missing Reason */
+            mean_missing_reason: "values_on_different_scales" | null;
+        };
+        /**
+         * LiveMeasure
+         * @description What is measured, and the choices a researcher can make about its test (RegionComparisonRequestV3).
+         */
+        LiveMeasure: {
+            /** Selection */
+            selection: components["schemas"]["RegionSelection"] | components["schemas"]["CompartmentSummarySelection"] | components["schemas"]["CompartmentSummarySelectionV11"] | components["schemas"]["FieldSummarySelection"];
+            /**
+             * Method
+             * @default automatic
+             * @enum {string}
+             */
+            method: "automatic" | "rank";
+            /**
+             * P From
+             * @default 3
+             * @enum {integer}
+             */
+            p_from: 2 | 3;
+        };
+        /** LiveOmnibus */
+        LiveOmnibus: {
+            /** Method */
+            method: string;
+            /** P Value */
+            p_value: number;
+        };
+        /**
+         * LivePoints
+         * @description Every value shown, column by column: the unit and the image by their place in ``units`` and ``images``.
+         */
+        LivePoints: {
+            /** Unit */
+            unit: number[];
+            /** Image */
+            image: number[];
+            /** Region */
+            region: (number | null)[];
+            /** Value */
+            value: number[];
+        };
+        /** LiveUnit */
+        LiveUnit: {
+            /** Condition */
+            condition: string;
+            /** Unit */
+            unit: string;
+            /** Pair */
+            pair: string | null;
+            /** Value */
+            value: number;
+            /** Observations */
+            observations: number;
+            /** Images */
+            images: number;
+            /** Compared */
+            compared: boolean;
         };
         /** MaskEdit */
         MaskEdit: {
@@ -6637,9 +6969,11 @@ export interface components {
             /** Sources */
             sources: components["schemas"]["CohortSource"][];
             /** Metadata */
-            metadata: {
+            metadata?: {
                 [key: string]: components["schemas"]["RegionFieldMetadata"];
-            };
+            } | null;
+            /** Experiment Sha256 */
+            experiment_sha256?: string | null;
             /** Expected Active Revision Id */
             expected_active_revision_id: string | null;
             workspace_selection?: components["schemas"]["WorkspaceSelection"] | null;
@@ -11372,6 +11706,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommonComparisonView"] | components["schemas"]["ExperimentComparisonView"] | components["schemas"]["AssociationView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_v1_workspaces__wid__live_comparison_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveComparisonRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveComparisonAnswer"];
                 };
             };
             /** @description Validation Error */

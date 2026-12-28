@@ -364,29 +364,36 @@ importing.main()
     assert set(bench.fields()) == {"a", "r", "s"} and ids < {row["id"] for row in bench.fields().values()} and not view["without_picture"]
 
 
+def until(true, seconds=60):
+    deadline = time.monotonic() + seconds
+    while not true() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert true()
+
+
 def test_a_process_that_cannot_start_is_tried_again_ever_more_seldom_and_an_import_at_once(bench, monkeypatch):
-    begun, whole = [], worker.Reader.__init__
-
-    def begin(self, settings):
-        begun.append(time.monotonic())
-        whole(self, settings)
-
-    monkeypatch.setattr(worker.Reader, "__init__", begin)
+    """The clock of the worker stands still unless the test moves it, so that a busy computer changes nothing."""
+    clock, begun, ended = [100.0], [], []
+    begin, stop = worker.Reader.__init__, worker.Reader.stop
+    monkeypatch.setattr(worker, "time", SimpleNamespace(**{**vars(time), "monotonic": lambda: clock[0]}))
+    monkeypatch.setattr(worker.Reader, "__init__", lambda self, settings: begun.append(clock[0] - 100) or begin(self, settings))
+    monkeypatch.setattr(worker.Reader, "stop", lambda self: (stop(self), ended.append(clock[0] - 100))[0])
     monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", "raise SystemExit(1)"))
     stopped = threading.Event()
-    thread = threading.Thread(target=worker.import_loop, args=(bench.store, bench.client.app.state.settings, stopped, 0.05))
+    thread = threading.Thread(target=worker.import_loop, args=(bench.store, bench.client.app.state.settings, stopped, 0.01))
     thread.start()
     try:
-        time.sleep(4.5)
-        assert 2 <= len(begun) <= 3  # after 0, 1 and 3 seconds, the next one after 7
+        for tries, after in enumerate((0, 1, 3), 1):
+            clock[0] = 100.0 + after
+            until(lambda: len(ended) == tries)  # it has ended, and the pause until the next one has begun
+            clock[0] += {1: 0.9, 2: 1.9, 3: 3.9}[tries]
+            time.sleep(0.2)  # some rounds of the loop, in which nothing may start
+            assert begun == [0, 1, 3][:tries]
         monkeypatch.setattr(worker.Reader, "PROGRAM", ("-m", "cytellect_analysis.importing"))
-        asked = time.monotonic()
         view = bench.choose([("a.tif", tiff(16, 16)[0])])
-        deadline = asked + 60
-        while bench.view(view["id"])["state"] not in ("done", "failed") and time.monotonic() < deadline:
-            time.sleep(0.05)
+        until(lambda: bench.view(view["id"])["state"] in ("done", "failed"))
         assert bench.view(view["id"])["state"] == "done" and set(bench.fields()) == {"a"}
-        assert next(at for at in begun if at >= asked) - asked < 1.5
+        assert begun[3] == pytest.approx(6.9)  # before the next try, which would have come after 7 seconds
     finally:
         stopped.set()
         thread.join(20)

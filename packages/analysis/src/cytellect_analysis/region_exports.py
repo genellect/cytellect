@@ -33,7 +33,7 @@ from .nuclear_detection import (
 from .nuclear_detection import PROTOCOL as SIZED_PROTOCOL
 from .nuclear_features import compute_features, selections_of
 from .nuclear_scale import TARGET_DIAMETER_PX
-from .older_results import as_before
+from .older_results import TIMES, as_before
 from .plan_adoption import planning_methods, validate_revision_plan
 from .region_contracts import (
     AdoptedNuclearRecipe,
@@ -598,13 +598,15 @@ def _descriptive_shapes(result, dependencies, config):
 
 def _recompute_statistics(report, config, result, dependencies=None, provenance=None, features=None):
     """A saved result, calculated again: by the rules of today, or by those of its time if it was saved before (older_results.py)."""
-    calculated = _calculate_statistics(report, config, result, dependencies, provenance, features)
-    if not _matches(result, calculated):
-        with as_before():
+    today = _calculate_statistics(report, config, result, dependencies, provenance, features)
+    if _matches(result, today):
+        return today
+    for time in reversed(TIMES[:-1]):
+        with as_before(time):
             older = _calculate_statistics(report, config, result, dependencies, provenance, features)
         if _matches(result, older):
             return older
-    return calculated
+    return today
 
 
 def _matches(saved, calculated) -> bool:
@@ -682,7 +684,7 @@ def _calculate_statistics(report, config, result, dependencies, provenance, feat
 
         if provenance is None:
             raise ValueError("region_export_statistics_source_mismatch")
-        with_record(calculated, report, config, provenance)
+        with_record(calculated, report, config, provenance, result["record"])
     if set(result) - (set(calculated) | {"figure"}):
         raise ValueError("region_export_statistics_unrecognized_fields")
     return calculated
