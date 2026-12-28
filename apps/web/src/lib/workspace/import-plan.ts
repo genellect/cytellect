@@ -7,6 +7,7 @@
  * are seen by nobody. A field whose files may be samples as well as colours (WT_c1, WT_c2) says so: `sure: false`.
  */
 import type {components} from "@/lib/generated";
+import {wordKind} from "./channel-words";
 import {countsOf} from "./name-axes";
 import {forgetNames, splitPath} from "./name-parts";
 import {colourOf, readNames} from "./name-reading";
@@ -44,10 +45,26 @@ function written(path: string): Read | null {
   return null;
 }
 
+/** MetaXpress writes the number of the light and its name behind that of the image (exp 2_w1LED Cy5, exp 2_w2LED GFP): plainly the colour
+ * where one image has several, each number has one name in all of them, and one of the names is that of a colour. */
+const LIGHT = /^(?<name>.+)_w(?<count>\d)(?<colour>\p{L}[^_]*)$/u, LAMP = /^(?:led|tl)[ -]/i;
+function lights(paths: readonly string[]): Map<string, Read> {
+  const images = new Map<string, string[]>(), names = new Map<string, Set<string>>(), found = new Map<string, Read>();
+  for (const path of paths) {
+    const {folders, stem} = splitPath(path), own = LIGHT.exec(stem)?.groups;
+    if (!own) continue;
+    const key = [...folders, own.name].join("\u0000").toLowerCase();
+    images.set(key, [...images.get(key) ?? [], own.count]);names.set(own.count, (names.get(own.count) ?? new Set()).add(own.colour.toLowerCase()));
+    found.set(path, {path, key: `\u0001${key}`, name: own.name, rest: [...folders, own.name], ...colourOf(own.colour.replace(LAMP, "")), z: null, t: null});
+  }
+  const several = [...images.values()].filter(own => new Set(own).size > 1).length, plain = [...names.values()].every(own => own.size === 1) && [...names.values()].flatMap(own => [...own]).some(name => !!wordKind(name.replace(LAMP, "")));
+  return plain && several * 2 > images.size && [...images.values()].every(own => new Set(own).size === own.length) ? found : new Map();
+}
+
 /** Reads the names of one format. */
 function read(paths: readonly string[]): Read[] {
-  const found = new Map<string, Read>(), others: string[] = [];
-  for (const path of paths) {const own = written(path);if (own) found.set(path, own);else others.push(path);}
+  const found = lights(paths), others: string[] = [];
+  for (const path of paths) {if (found.has(path)) continue;const own = written(path);if (own) found.set(path, own);else others.push(path);}
   const counts = countsOf(others), cuts = new Map([...counts.values()].map(({rest, cuts}) => [rest, cuts])), places = readNames([...cuts.keys()], cuts);
   for (const path of others) {const {z, t, rest} = counts.get(path)!;found.set(path, {path, ...places.get(rest)!, z, t});}
   return paths.map(path => found.get(path)!);

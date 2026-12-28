@@ -518,8 +518,8 @@ function unsaid(names: Names, columns: readonly Column[], cells: Values, named: 
 /* ---- The reading ---- */
 
 /** `path`: the folders and the name, as they are written. `taken`: what the plan took out of a picture that is a field alone.
- * `holds`: how much its files hold of what was seen. */
-interface Named {id: string; path: readonly string[]; taken: string | null; file: string; ending: string; holds: number}
+ * `holds`: how much its files hold of what was seen. `joined`: whether it lies in several files. */
+interface Named {id: string; path: readonly string[]; taken: string | null; file: string; ending: string; holds: number; joined: boolean}
 const ENDING = /\.[a-z][a-z0-9]{1,4}$/i;
 /** The files in which microscopes save a whole recording, and those of single pictures. */
 const RECORDED = /\.(?:czi|zvi|lsm|nd2|lif|lof|oib|oif|oir|vsi|ims|dv|r3d|sld|scn|svs|ndpi|mrxs|qptiff|dm[34])$/i, SINGLE = /\.(?:tiff?|btf|tf[28]|stk|c01)$/i;
@@ -532,7 +532,7 @@ function namesOf(fields: readonly NamedField[]): Named[] {
   const rest = restOf(new Set(fields.flatMap(({paths}) => paths)));
   return fields.map(({id, paths}) => {
     const [first = ""] = [...paths].sort(), {folders, stem, ending: known} = splitPath(first), ending = known || (ENDING.exec(stem)?.[0] ?? ""), own = rest.get(first), taken = paths.length < 2 && own?.taken || null;
-    return {id, path: own?.names ?? [...folders, stem.replace(ENDING, "")], taken, file: stem + known, ending, holds: holdsOf(ending, paths.length, taken)};
+    return {id, path: own?.names ?? [...folders, stem.replace(ENDING, "")], taken, file: stem + known, ending, holds: holdsOf(ending, paths.length, taken), joined: paths.length > 1};
   });
 }
 export function readExperiment(fields: readonly NamedField[]): ExperimentReading {
@@ -583,7 +583,9 @@ function read(all: readonly Named[]): ExperimentReading {
   const differences = factors.map(factor => differenceOf(factor, labels(factor), columns)), [first = null] = differences.map((difference, index) => ({difference, rank: rank(difference), index})).sort((a, b) => a.rank - b.rank || b.index - a.index).map(({difference}) => difference);
   // One word that some names have and the others have not is a remark as well as a group: nobody knows the other group. So
   // are words that most names have none of.
-  const bare = first ? first.at.filter(at => at < 0).length : 0, groups = first && differences.length < 2 && (first.values.length < 2 && bare > 0 || bare > size / 2) ? null : first, further = [...differences.filter(difference => difference !== first && !isChannel(difference)), ...scaled(names)];
+  // Where the colours of every image are known already, such a word says what its cells express (WT_GFP_1_DAPI, WT_mCherry_1_DAPI).
+  const joined = all.every(({joined}) => joined);
+  const bare = first ? first.at.filter(at => at < 0).length : 0, groups = first && differences.length < 2 && (first.values.length < 2 && bare > 0 || bare > size / 2) ? null : first, further = [...differences.filter(difference => difference !== first && (joined || !isChannel(difference))), ...scaled(names)];
   const group = joint(size, ...groups ? [groups.at] : []), further_ = (field: number) => further.map(({values, at}) => values[at[field]]).filter(Boolean).join(" \u00b7 ");
   const placed = () => {
     const second = numbered(all.map((_, field) => alias(further_(field)) || null)), cells = joint(size, group, second);
@@ -592,7 +594,7 @@ function read(all: readonly Named[]): ExperimentReading {
   };
   // A mark of which nobody knows what it is, and that parts every group in the same few, is a further difference: images that differ in it are
   // not put together. What it counts (runs, animals, images) is none.
-  const before_ = placed(), parting = groups && !notes ? varied.filter(column => column !== before_.units.column && parts(column, group)) : [];
+  const before_ = placed(), parting = groups && !notes ? varied.filter(column => column !== before_.units.column && parts(column, group)).filter(({ids}, at, all) => !all.slice(0, at).some(other => follows(ids, other.ids))) : [];
   for (const {marks, ids} of parting) {
     const keys = [...new Map(marks.flatMap(mark => mark ? [[mark.key, mark] as const] : [])).values()].sort((a, b) => a.value - b.value).map(({key}) => key);
     further.push({factor: {columns: [], ids: [...ids]}, values: keys.map(key => marks.find(mark => mark?.key === key)!.text), at: marks.map(mark => mark ? keys.indexOf(mark.key) : -1)});

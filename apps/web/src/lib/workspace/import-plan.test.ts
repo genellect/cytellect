@@ -208,6 +208,8 @@ const ORDINARY: Row[] = [
   ["what the antibody is against", "{対照|処理}_{1|2}_<核染色像|NPM1抗体>.tif", "核染色像 · NPM1抗体"],
   ["the first antibody and the second", "{WT|KO}{1|2}_<Nucleus|1st Ab|2nd Ab>.tif", "Nucleus · 1st Ab · 2nd Ab"],
   ["the same in Japanese", "p{1|2}_<核|1次抗体|2次抗体>.tif", "核 · 1次抗体 · 2次抗体"],
+  ["the light and its name, as MetaXpress writes them", "A3 {NI|SARS} 488 phall 647 dapi {1|2}_<w1LED Cy5|w2LED GFP|w4LED Dapi>.TIF", "Cy5 · GFP · Dapi"],
+  ["cells that express a protein, in two colours of which one is called like it", "{GFP|mCherry}_{1|2}_<DAPI|GFP>.tif", "DAPI · GFP"],
   ["the nuclei beside a protein that nobody knows", "{WT|KO}_{1|2}_<核|53BP1>.tif", "核 · 53BP1"],
   ["the same in a folder for each image", "{WT|KO}{1|2}/<核|抗体>.tif", "核 · 抗体"],
   ["the same with proteins", "{WT|KO}{1|2}/<核染色|GFAP|Iba1>.tif", "核染色 · GFAP · Iba1"],

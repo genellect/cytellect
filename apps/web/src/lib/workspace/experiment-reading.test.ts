@@ -150,7 +150,7 @@ describe("the studies of the second evaluation, read once after the rules were f
       ["S-BIAD1269: doses with a unit that is not known", ["20230524_UV_unsync/WL UV - high density/{0 jcm2/CHO_unsync_UV-live-01-Scene-01-P10-A01|6 jcm2/CHO_unsync_UV-live-01-Scene-11-P1-A02|60 jcm2/CHO_unsync_UV-live-01-Scene-31-P10-A04}.czi",
         "20230620_unsync_UV_night/WL UV - high density/{0 jcm2/CHO_UV_live-01-Scene-01-P6-A01|6 jcm2/CHO_UV_live-01-Scene-11-P6-A02}.czi"], "UV_unsync | unsync_UV_night; one run; unread order: unsync_UV; unread unit: 20230524 20230620; unread mark: 0 6 60"],
       ["S-BIAD2528: ages like P7", ["P7/Repeat_Recoverin", "P14/Repeat_Recoverin", "P28"].map(folder => `${folder}/Afadin{Ctrl|cKO}_${folder.split("/")[0]}_rbRecoverin_gtChx10_msSMI32_{1|2}.czi`),
-        "AfadincKO | AfadinCtrl | Repeat_Recoverin AfadincKO | Repeat_Recoverin AfadinCtrl; one run; unread mark: P7 P14 P28"],
+        "AfadincKO | AfadinCtrl | Repeat_Recoverin AfadincKO | Repeat_Recoverin AfadinCtrl × P7 | P14 | P28; one run"],
     ];
     for (const [study, names, expected] of wrong) expect(told(names), study).toBe(expected);
   });
@@ -395,6 +395,9 @@ describe("one reading for the colours, the places, the groups, the runs and the 
       expect(read(names).groups, names).toEqual(groups);
       expect(planOf(pathsOf(names)).fields, names).toEqual([]);
     }
+    // What the cells express, beside the colours of every image.
+    expect(told("{GFP|mCherry}_{1|2}_<DAPI|GFP>.tif")).toBe("GFP | mCherry; one run");expect(told("{WT|KO}_{GFP|mCherry}_{1|2}_<DAPI|GFP>.tif")).toBe("WT* | KO × GFP | mCherry; one run");
+    expect(told("{NI|SARS}_Day {1|2}_<w1LED Cy5|w2LED mCherry|w4LED Dapi>.TIF")).toBe("NI | SARS × Day 1 | Day 2; one run");
   });
   it("a number belongs to the name of the condition, unless something says that it counts", () => check([
     ["beside a word without one", "{WT|KO1|KO2}.tif", "WT* | KO1 | KO2; one run"], ["siRNAs, each by its number", "{siNT|siCDK1|siCEP192|siNIN|siODF2}.tif", "siNT* | siCDK1 | siCEP192 | siNIN | siODF2; one run"],

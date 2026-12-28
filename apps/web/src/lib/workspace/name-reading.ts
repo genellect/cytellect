@@ -902,7 +902,10 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
       varied.set(file, {family, index});
       const holds = ({main, reading}: ColourPart) => {const value = main.values[index];
         return isColour(reading, value) && !(value.look === "index" && !main.level && (family.notChannels[index].has(main.cuts[index]![0]) || both[file]));};
-      const possible = own.filter(holds), plainly = possible.filter(({reading}) => reading.level > 3), part = possible.length === 1 ? possible[0] : plainly.length === 1 ? plainly[0] : null;
+      const possible = own.filter(holds), plainly = possible.filter(({reading}) => reading.level > 3);
+      // Beside a part that holds a dye, one of nothing but proteins says what the cells express (GFP_1_DAPI, GFP_1_GFP, mCherry_1_DAPI).
+      const dyed = possible.filter(({main, reading}) => !reading.count && reading.level === 2 && looksOf(main).has("dye")), express = possible.every(own => dyed.includes(own) || !own.reading.count && own.reading.level < 2);
+      const part = possible.length === 1 ? possible[0] : plainly.length === 1 ? plainly[0] : express && dyed.length === 1 ? dyed[0] : null;
       if (!part) {if (possible.length) torn.add(file);return;}
       const says = decided(sources[file], family, index, part, said[file], samples);
       if (says === "folder") inFolder(file);else if (says && says !== "part") put(file, without(file, says), colourOf(says.text, says.level > 1));else if (!says) torn.add(file);
