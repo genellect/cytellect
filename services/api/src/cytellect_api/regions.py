@@ -20,6 +20,7 @@ from cytellect_analysis.gfp_gate import (
     control_thresholds,
     exploratory_thresholds,
 )
+from cytellect_analysis.gfp_selection import binding_kind, outlines_cells
 from cytellect_analysis.images import (
     LIST_RANGE,
     REDUCED_SIDES,
@@ -161,12 +162,10 @@ def require_gfp_gate_source(rev, selection):
     gate = getattr(selection, "gfp_gate", None)
     if gate is None:
         return
-    from cytellect_analysis.gfp_selection import binding_kind
-
     try:
         binding_kind(rev["config"].get("recipe"))
         recipe = rev["config"].get("recipe", {})
-        if (recipe.get("source") == "manual" and recipe.get("region_set_id") == "cell") != (getattr(gate, "unit", "nucleus") == "cell_roi"):
+        if outlines_cells(recipe) != (getattr(gate, "unit", "nucleus") == "cell_roi"):
             raise ValueError("gfp_gate_nuclear_source_invalid")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
@@ -518,7 +517,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         for item in body.fields:
             rev = region_revision(item.revision_id, who)
             recipe = rev["config"].get("recipe", {})
-            expected_source = (recipe.get("source") in ("manual", "cellpose_cell") and recipe.get("region_set_id") == "cell") if body.unit == "cell_roi" else recipe.get("source") == "stardist_nuclear"
+            expected_source = outlines_cells(recipe) if body.unit == "cell_roi" else recipe.get("source") == "stardist_nuclear"
             if rev["workspace_id"] != wid or not expected_source or item.field_id not in rev["config"]["field_ids"]:
                 raise HTTPException(409, "gfp_gate_requires_nuclear_revision")
             report = read_json(result_file(store, rev, "measurements.json"))

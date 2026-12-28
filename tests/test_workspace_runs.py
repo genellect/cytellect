@@ -1206,3 +1206,62 @@ def test_an_analysis_keeps_the_way_in_which_its_nuclei_were_sized(tmp_path, monk
     for view in client.get(f"/v1/workspaces/{wid}/runs").json():
         assert client.post(f"/v1/workspaces/{wid}/runs/{view['id']}/cancel", headers=HEADERS).status_code == 200
     assert run(wid, [first], "begun-again", 2, earlier)[1] == [way]
+
+
+def test_cells_found_by_cellpose_survive_a_run_of_nuclei_and_statistics(growing, monkeypatch):
+    """The whole way: nuclei, cells and a correction of them, statistics of the nuclei, other nuclei, their undo."""
+    asked = []
+
+    def cells(image, *args, **kwargs):
+        asked.append(image.shape)
+        labels = np.zeros(image.shape, np.uint32)
+        labels[1:8, 1:9] = 1
+        labels[1:8, 10:15] = 2
+        return labels, {"engine": "synthetic-test"}
+
+    monkeypatch.setattr("cytellect_worker.regions.detect_cellpose", cells)
+    growing.add(3)
+    fid = growing.fields[3]
+    marker = growing.ask("GET", "region-fields")[0]["image_info"]["channels"][1]["channel_id"]
+
+    def run(target, probability=.5):
+        version = growing.ask("PUT", "analysis-spec", {"version": growing.ask("GET", "analysis-spec")["version"], "spec": {
+            "channel_assignment_version": growing.ask("GET", "channel-assignments")["version"], "target": target,
+            "settings": {"nuclearMaxSide": 128, "nuclearProbability": probability,
+                         "cellDefinition": {"source": "cellpose", "channel": marker}}}})["version"]
+        made = growing.ask("POST", "runs", {"request_id": f"{target}-{version}", "spec_version": version, "target": target,
+                                            "field_ids": [fid]}, status=202)["id"]
+        growing.finish()
+        assert growing.steps(made) == {3: "succeeded"} or growing.steps(made) == {3: "reused"}
+        growing.ask("POST", f"runs/{made}/accept")
+        return row()
+
+    def row():
+        return growing.ask("GET", "selection")["entries"][0]
+
+    def choose(rid):
+        selection = growing.ask("GET", "selection")
+        selection["entries"][0]["revision_id"] = rid
+        growing.ask("POST", "selection", selection)
+        return row()["target_revisions"]
+
+    nuclei = run("nuclei")["revision_id"]
+    found = run("cell")
+    assert found["target_revisions"] == {"nuclei": nuclei, "cell": found["revision_id"]} and len(asked) == 1
+    growing.ask("POST", "current", {"revision_id": found["revision_id"]})
+    edit = growing.client.post(f"/v1/revisions/{found['revision_id']}/region-edits", headers=HEADERS, json={
+        "field_id": fid, "region_set_id": "cell", "operation": "delete", "ids": [2], "polygon": [],
+        "expected_mask_revision_id": found["revision_id"]})
+    assert edit.status_code == 202, edit.text
+    growing.finish()
+    corrected = edit.json()["revision_id"]
+    assert choose(corrected) == {"nuclei": nuclei, "cell": corrected}
+    # 統計 of the nuclei uses the nuclei; the corrected cells stay, and are read with them.
+    assert choose(nuclei) == {"nuclei": nuclei, "cell": corrected}
+    assert {(result["revision_id"], result["regions"]) for result in growing.ask("GET", "adopted-results")} == {(nuclei, 1), (corrected, 1)}
+    # The same conditions again find the corrected cells in use: nothing is detected.
+    assert run("cell")["target_revisions"] == {"nuclei": nuclei, "cell": corrected} and len(asked) == 1
+    other = run("nuclei", .6)
+    assert other["revision_id"] != nuclei
+    assert other["target_revisions"] == {"nuclei": other["revision_id"], "cell": corrected}
+    assert choose(nuclei) == {"nuclei": nuclei, "cell": corrected}
