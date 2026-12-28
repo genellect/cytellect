@@ -8,6 +8,7 @@ const api = vi.hoisted(() => {process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE = "clou
 vi.mock("@/lib/api", async original => ({...await original<typeof import("@/lib/api")>(), request: api.request, post: api.post, fetchBlob: api.fetchBlob, download: api.download}));
 import {ConnectedCsvResults} from "./ConnectedCsvResults";
 import {ConnectedResults} from "./ConnectedResults";
+import {WaitingEditLine} from "./WaitingEditLine";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
 const BUDGET = "待機中：サービス全体の今月の枠", FIELDS = ["f1", "f2"], figure = {source_files: ["figure.svg"], forms: []};
@@ -42,12 +43,12 @@ const pass = (ms: number) => act(async () => {await vi.advanceTimersByTimeAsync(
 const show = (view: ComponentType<never>, props: object) => act(async () => {root.render(createElement(view as ComponentType<object>, props));});
 const press = (name: string) => act(async () => {[...host.querySelectorAll("button")].find(value => value.textContent === name && !value.disabled)!.click();});
 const DAY = 24 * 3600 * 1000;
-async function openResults(mode: "statistics" | "figure") {
+async function openResults(mode: "statistics" | "figure", metric = "mean") {
   const items = FIELDS.map(id => ({fieldId: id, label: id.toUpperCase(), result: {regionSet: "nuclei", revision: `r-${id}`, field: id, rows: [{region_id: 1, channel_id: "c1", area_px: 10, mean: 5, median: 5, integrated: 50, storage_limit_fraction: 0}],
     masks: {regions: [], metadata: {mask_revision_id: `r-${id}`}}, exclusions: [], protocol: "3.0.0", measurement: {version: "1.1.0", mode: "raw_intensity"}}}));
   const initialSpec = {statistics: {method: {kind: "comparison", test: "welch-t", omnibus: null, association: null, x: null, y: null}, metric: "mean", channel_id: "c1", design: "independent", unit_definition: "", pairing_basis: "", conditions: ["A", "B"], comparisons: [["A", "B"]],
     field_metadata: Object.fromEntries(FIELDS.map(id => [id, metadata(id)]))}};
-  await show(ConnectedResults as never, {adapter: {selectRevisions: async () => ({version: 1, entries: []}), comparisonSelection: async () => null}, workspace: "w", selection: {version: 1, entries: []}, target: "nuclei", metric: "mean", channel: "c1",
+  await show(ConnectedResults as never, {adapter: {selectRevisions: async () => ({version: 1, entries: []}), comparisonSelection: async () => null}, workspace: "w", selection: {version: 1, entries: []}, target: "nuclei", metric, channel: metric === "mean" ? "c1" : null,
     mode, shown: true, onSource: () => undefined, onSaveDraft: async () => undefined, items, initialSpec});
   await pass(1500);
 }
@@ -56,6 +57,7 @@ it("a comparison says why its fields wait, and is calculated when the budget is 
   held.add("together");
   await openResults("statistics");
   expect(posts).toEqual(["region-cohorts"]);expect(host.textContent).toContain(BUDGET);expect(host.textContent).not.toContain("図を描いています…");expect(host.querySelector("[role=alert]")).toBeNull();
+  expect(host.querySelector<HTMLSelectElement>("select[disabled]")).toBeNull();
   await pass(3 * DAY / 100);
   expect(posts).toEqual(["region-cohorts"]);
   held.clear();held.add("compared");await pass(6000);
@@ -65,14 +67,43 @@ it("a comparison says why its fields wait, and is calculated when the budget is 
   expect(posts).toHaveLength(3);
 }, 30_000);
 
+it("another measure is calculated while one waits, and each is shown for its own choice", async () => {
+  held.add("compared");
+  await openResults("statistics");
+  const asked = posts.length;expect(posts.at(-1)).toBe("common-statistics");
+  await openResults("statistics", "area_px");
+  expect(posts.slice(asked)).toEqual(["review", "common-statistics"]);expect(host.textContent).toContain(BUDGET);
+  // Back to the first one: it still waits, and is not asked for again.
+  await openResults("statistics");await pass(20_000);
+  expect(posts).toHaveLength(asked + 2);expect(host.textContent).toContain(BUDGET);
+  held.clear();await pass(12_000);
+  expect(host.textContent).not.toContain(BUDGET);expect(host.querySelector("img")).not.toBeNull();expect(posts).toHaveLength(asked + 2);
+}, 30_000);
+
 it("a ZIP is put together and saved when the budget is back", async () => {
   saved.push({id: "compared", kind: "statistics", state: "succeeded", created: 1, calculated_at: 1, analysis_mode: "region-experimental-unit", analysis_version: "2.1.0"});
   await openResults("figure");held.add("exported");
   await press("保存");await pass(20_000);
   expect(posts).toEqual(["figure-render", "export"]);expect(host.textContent).toContain(BUDGET);
+  // Only this ZIP waits: its button is closed, the settings of the figure are not, and a change is drawn meanwhile.
+  expect([...host.querySelectorAll("button")].find(value => value.textContent === "保存")!.disabled).toBe(true);
+  const font = [...host.querySelectorAll("label")].find(value => value.textContent!.startsWith("文字"))!.querySelector("input")!;
+  await act(async () => {Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(font, "9");font.dispatchEvent(new Event("input", {bubbles: true}));});
+  await pass(1500);expect(posts).toEqual(["figure-render", "export", "figure-render"]);
   held.clear();await pass(6000);
-  expect(posts).toEqual(["figure-render", "export", "publication-package"]);
+  expect(posts).toEqual(["figure-render", "export", "figure-render", "publication-package"]);
   expect(api.download).toHaveBeenCalledWith("/v1/jobs/packaged/files/publication.zip", "Cytellect-publication.zip");expect(host.textContent).not.toContain(BUDGET);
+}, 30_000);
+
+it("a figure that waits is drawn once at a time, with the last settings", async () => {
+  saved.push({id: "compared", kind: "statistics", state: "succeeded", created: 1, calculated_at: 1, analysis_mode: "region-experimental-unit", analysis_version: "2.1.0"});
+  await openResults("figure");held.add("drawn");
+  const font = [...host.querySelectorAll("label")].find(value => value.textContent!.startsWith("文字"))!.querySelector("input")!;
+  const type = async (value: string) => {await act(async () => {Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(font, value);font.dispatchEvent(new Event("input", {bubbles: true}));});await pass(6000);};
+  await type("8");await type("9");await type("10");
+  expect(posts).toEqual(["figure-render"]);expect(host.textContent).toContain(BUDGET);
+  held.clear();await pass(6000);await pass(6000);
+  expect(posts).toEqual(["figure-render", "figure-render"]);expect(api.post.mock.calls.at(-1)![1].plot.font_size).toBe(10);expect(host.textContent).not.toContain(BUDGET);
 }, 30_000);
 
 it("a table says why its result waits, and shows it when the budget is back", async () => {
@@ -83,6 +114,16 @@ it("a table says why its result waits, and shows it when the budget is back", as
   await act(async () => {input.dispatchEvent(new Event("change", {bubbles: true}));});
   await pass(1000);
   expect(posts).toEqual(["descriptive"]);expect(host.textContent).toContain(BUDGET);expect(host.textContent).not.toContain("解析中…");
+  expect(input.disabled).toBe(false);await pass(20_000);expect(posts).toEqual(["descriptive"]);
   held.clear();await pass(6000);
   expect(host.textContent).not.toContain(BUDGET);expect(host.querySelector("td")).not.toBeNull();expect(posts).toHaveLength(1);
+});
+
+it("the field says that its correction waits, with a way to withdraw it, or to adopt one that was kept", async () => {
+  const edit = {job_id: "e", field_id: "f1", target: "nuclei", state: "queued", waiting: "budget"}, runtime = {busy: false, waitingEdit: () => edit as object | undefined, keptEdit: () => undefined as object | undefined, withdrawEdit: vi.fn(async () => undefined), adoptEdit: vi.fn(async () => undefined)};
+  await show(WaitingEditLine as never, {runtime, field: "f1", target: "nuclei"});
+  expect(host.textContent).toBe(`核の直し · ${BUDGET}取り消す`);await press("取り消す");expect(runtime.withdrawEdit).toHaveBeenCalledWith(edit);
+  const kept = {...edit, state: "kept", waiting: null};
+  await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined, keptEdit: () => kept}, field: "f1", target: "nuclei"});
+  await press("採用");expect(runtime.adoptEdit).toHaveBeenCalledWith(kept);
 });

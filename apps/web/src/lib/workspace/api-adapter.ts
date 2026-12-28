@@ -183,9 +183,10 @@ export async function readJob(client: Pick<Transport, "request">, workspace: str
 }
 /** Why the Web service holds a job back (`waiting`), in the words that a held step of a run has; undefined where it only
  * waits for its turn, and always in the other editions. */
-export const heldBack = (job: Pick<Job, "state" | "waiting">): string | undefined => job.state === "queued" ? WAITING_MESSAGES[String(job.waiting)] : undefined;
+export const heldBack = (job: {state: string; waiting?: string | null}): string | undefined => job.state === "queued" ? WAITING_MESSAGES[String(job.waiting)] : undefined;
 /** How often a job that is held back is read: it can be for days, until the month's budget is back. */
 export const HELD_POLL_MS = 5000;
+const unanswered = (error: unknown) => connectionLost(error) || error instanceof ApiError && error.status >= 500;
 /** Follows a job to its end; undefined when there is none. The next request of the screen can depend on it, so one that is
  * held back is followed as well, however long, and a read that got no answer meanwhile (the computer slept, the service was
  * replaced) is repeated. `onJob` gets each reading, `delay` the wait before the next one. */
@@ -194,7 +195,7 @@ export async function followJob(client: Pick<Transport, "request" | "wait">, wor
     let job: Job | undefined;
     try {job = await readJob(client, workspace, id);}
     catch (error) {
-      if (!held || !connectionLost(error) && !(error instanceof ApiError && error.status >= 500)) throw error;
+      if (!held || !unanswered(error)) throw error;
       await client.wait(HELD_POLL_MS);
       continue;
     }
@@ -206,8 +207,10 @@ export async function followJob(client: Pick<Transport, "request" | "wait">, wor
   }
 }
 class TerminalJobError extends Error {}
-/** A correction that was accepted: its job, the revision it makes and the field it is of. */
+/** A correction that was accepted: its job, the revision it makes and the field it is of; and one that waits, as the API lists it. */
+export type AcceptedEdit = Pick<WaitingEdit, "job_id" | "revision_id" | "field_id">;
 export type WaitingEdit = components["schemas"]["WaitingEdit"];
+const adoptedIn = (row: SelectionEntry | undefined): Array<string | null> => row ? [row.revision_id, ...Object.values(row.target_revisions ?? {})] : [];
 const ADOPTED_BY_API = CLOUD_MODE ? "?adopt=true" : "";
 /** The server answered and refused the write (4xx), so nothing was accepted and it may be sent again. */
 export const refusedWrite = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -308,13 +311,16 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     if (job.state !== "succeeded") throw new TerminalJobError(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");
     return job;
   }
+  /** What a correction made, once it is measured. */
+  const measured = (workspace: string, edit: AcceptedEdit, recipe?: Recipe, onJob?: (job: Job) => void) =>
+    editOutcome(async () => {await waitJob(workspace, edit.job_id, onJob); return readResult(edit.revision_id, edit.field_id, recipe);});
   /** The corrected field once it is measured and adopted. In the Web service the correction can wait for days, also with no
    * screen open: the API adopts it as it finishes (`adopt=true`), if what was corrected is adopted then, and only that is read here. */
-  async function corrected(workspace: string, edit: WaitingEdit, recipe?: Recipe, onJob?: (job: Job) => void): Promise<SavedResult> {
-    const saved = await editOutcome(async () => {await waitJob(workspace, edit.job_id, onJob); return readResult(edit.revision_id, edit.field_id, recipe);});
+  async function corrected(workspace: string, edit: AcceptedEdit, recipe: Recipe, onJob?: (job: Job) => void): Promise<SavedResult> {
+    const saved = await measured(workspace, edit, recipe, onJob);
     if (!CLOUD_MODE) return adopt(workspace, saved);
     const row = (await loadSelection(workspace)).entries.find(entry => entry.field_id === saved.field);
-    if (row?.revision_id !== saved.revision && !Object.values(row?.target_revisions ?? {}).includes(saved.revision)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
+    if (!adoptedIn(row).includes(saved.revision)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
     return saved;
   }
   async function readResult(revision: string, field: string, recipe?: Recipe): Promise<SavedResult> {
@@ -500,12 +506,29 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       const adopted = await loadSelection(workspace);
       return {record, fields, revisions, results, selection: adopted};
     },
-    /** The corrections that wait to be calculated, or are, with nobody following them (null in the editions that have none:
-     * their screen adopts a correction itself). */
-    async waitingEdits(workspace: string): Promise<WaitingEdit[] | null> {return CLOUD_MODE ? client.request<WaitingEdit[]>(`/v1/workspaces/${workspace}/waiting-edits`) : null;},
-    /** Follows such a correction until it is adopted. */
-    async resume(workspace: string, edit: WaitingEdit, onJob?: (job: Job) => void) {return corrected(workspace, edit, undefined, onJob);},
-    async cancelJob(id: string) {await client.post(`/v1/jobs/${id}/cancel`, {});},
+    /** Reads the corrections that wait, are measured or were kept (`WaitingEdit`), again and again until `told` says no. The other
+     * editions have none: their screen adopts a correction itself. */
+    async followEdits(workspace: string, told: (edits: WaitingEdit[]) => boolean | Promise<boolean>) {
+      if (!CLOUD_MODE) return;
+      for (let edits: WaitingEdit[] = [];;) {
+        try {edits = await client.request<WaitingEdit[]>(`/v1/workspaces/${workspace}/waiting-edits`); if (!await told(edits)) return;}
+        catch (error) {if (!unanswered(error)) throw error;}
+        await client.wait(edits.some(edit => edit.state !== "kept" && !heldBack(edit)) ? undefined : HELD_POLL_MS);
+      }
+    },
+    /** Why a correction that has ended is not there, in the words for an edit; undefined where it was measured, or withdrawn. */
+    async editFailure(workspace: string, edit: AcceptedEdit): Promise<unknown> {
+      if ((await readJob(client, workspace, edit.job_id))?.state === "cancelled") return undefined;
+      try {await measured(workspace, edit); return undefined;} catch (error) {return error;}
+    },
+    /** Whether what is saved differs from what is held here by nothing but these corrections, which the API has adopted since. */
+    async changedByEdits(workspace: string, edits: readonly WaitingEdit[]) {
+      const now = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`), known = new Map(selection?.entries.map(entry => [entry.id, entry]));
+      return now.entries.length === known.size && now.entries.every(entry => JSON.stringify(entry) === JSON.stringify(known.get(entry.id))
+        || edits.some(edit => edit.field_id === entry.field_id && adoptedIn(entry).includes(edit.revision_id)));
+    },
+    /** Whether it was still to be cancelled: false for one that has ended. */
+    async cancelJob(id: string) {return (await client.post<{cancelled: boolean}>(`/v1/jobs/${id}/cancel`, {})).cancelled;},
     async correct(workspace: string, result: SavedResult, kind: "exclude" | "delete", region: number, recipe: Recipe, onJob?: (job: Job) => void) {
       await assertSelection(workspace);
       await client.post(`/v1/workspaces/${workspace}/current`, {revision_id: result.revision});
@@ -529,7 +552,10 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     async selectRevisions(workspace: string, sources: readonly {revision: string; field: string}[]) {
       await assertSelection(workspace);
       for (const {revision, field} of sources) {
-        if (selection!.entries.some(entry => entry.field_id === field && entry.revision_id === revision)) continue;
+        const row = selection!.entries.find(entry => entry.field_id === field);
+        if (row?.revision_id === revision) continue;
+        // A correction that was adopted since these sources were read is not taken back.
+        if (CLOUD_MODE && row?.target_revisions && !adoptedIn(row).includes(revision)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
         await assertSelection(workspace);
         await adopt(workspace, await readResult(revision, field));
       }

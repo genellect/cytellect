@@ -880,7 +880,7 @@ export interface paths {
         };
         /**
          * Waiting Edits
-         * @description The corrections asked for with `adopt` that are not measured yet, oldest first.
+         * @description The corrections asked for with `adopt` that are not measured yet, or were kept and can still be adopted, oldest first.
          */
         get: operations["waiting_edits_v1_workspaces__wid__waiting_edits_get"];
         put?: never;
@@ -9032,15 +9032,28 @@ export interface components {
         };
         /**
          * WaitingEdit
-         * @description A correction of a field's outlines that was accepted: its job and the revision it makes.
+         * @description A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is
+         *     not measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away
+         *     outlines that were adopted while it waited.
          */
         WaitingEdit: {
             /** Job Id */
             job_id: string;
             /** Revision Id */
             revision_id: string;
+            /** Corrected Revision Id */
+            corrected_revision_id: string;
             /** Field Id */
             field_id: string;
+            /** Target */
+            target: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "kept";
+            /** Waiting */
+            waiting: string | null;
         };
         /**
          * WithoutPicture

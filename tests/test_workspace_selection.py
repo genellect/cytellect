@@ -69,7 +69,8 @@ def test_a_correction_is_adopted_as_it_finishes_and_only_then(tmp_path, route):
     before = save(client, wid, client.get(path).json())
     fid, original = body["sources"][0]["field_id"], body["sources"][0]["revision_id"]
     queued = ask_for_edit(client, app, wid, original, route=route)
-    assert client.get(path).json() == before and client.get(waiting).json() == [{**queued, "field_id": fid}]
+    assert client.get(path).json() == before and client.get(waiting).json() == [{
+        **queued, "corrected_revision_id": original, "field_id": fid, "target": None, "state": "queued", "waiting": None}]
     finish_analysis(app, settings)
     after = client.get(path).json()
     assert after["version"] == before["version"] + 1 and client.get(waiting).json() == []
@@ -99,6 +100,40 @@ def test_a_correction_does_not_replace_what_was_chosen_since_or_what_a_screen_ad
     assert client.get(f"/v1/workspaces/{wid}/waiting-edits").json() == []
     finish_analysis(app, settings)
     assert client.get(path).json() == adopted
+
+
+@pytest.mark.parametrize("since", [False, True])
+def test_a_correction_of_nuclei_keeps_nucleoli_that_were_adopted_while_it_waited(tmp_path, monkeypatch, since):
+    """Those that were there when it was asked for go, as with every correction of their nuclei. Later ones stay, and it can be adopted by hand."""
+    client, app, settings, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch)
+    path, waiting, store = f"/v1/workspaces/{wid}/selection", f"/v1/workspaces/{wid}/waiting-edits", app.state.store
+    fid, nuclei = body["sources"][0]["field_id"], body["sources"][0]["revision_id"]
+    recipe = {"source": "fiji_nuclear_compartment", "compartment": "nucleoli", "nuclear_revision_id": nuclei, "nuclear_channel_id": "ch1"}
+    with store.transaction() as conn:
+        conn.execute(revisions.insert().values(id="nucleoli", workspace_id=wid, state="succeeded", reviewed=False, created=1.0,
+                                               config={"field_ids": [fid], "recipe": recipe}))
+    save(client, wid, client.get(path).json())
+
+    def adopt(rid):
+        selection = client.get(path).json()
+        selection["entries"][0]["revision_id"] = rid
+        return save(client, wid, selection)["entries"][0]["target_revisions"]
+
+    adopt(nuclei)
+    if not since:
+        assert adopt("nucleoli") == {"nuclei": nuclei, "nucleoli": "nucleoli"}
+    corrected = ask_for_edit(client, app, wid, nuclei)["revision_id"]
+    if since:
+        adopt("nucleoli")
+    finish_analysis(app, settings)
+    entry = client.get(path).json()["entries"][0]
+    if not since:
+        assert entry["target_revisions"] == {"nuclei": corrected} and client.get(waiting).json() == []
+        return
+    assert entry["target_revisions"] == {"nuclei": nuclei, "nucleoli": "nucleoli"} and entry["revision_id"] == "nucleoli"
+    [kept] = client.get(waiting).json()
+    assert (kept["revision_id"], kept["corrected_revision_id"], kept["target"], kept["state"]) == (corrected, nuclei, "nuclei", "kept")
+    assert adopt(corrected) == {"nuclei": corrected} and client.get(waiting).json() == []
 
 
 def test_a_correction_that_could_not_be_measured_is_not_adopted(tmp_path):

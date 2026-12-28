@@ -17,6 +17,7 @@ import type {RequestedMetric} from "@/lib/workspace/requested-metric";
 import {ConnectedNucleusTable,type NucleusTableSource} from "./NucleusTable";
 import {pairPaneLayout} from "./image-stage-layout";
 import {NextStep,TableHeading,type ColorView} from "./ColorView";
+import {WaitingEditLine} from "./WaitingEditLine";
 import styles from "./pair-stage.module.css";
 
 type Runtime=ReturnType<typeof useWorkspaceRuntime>;
@@ -164,7 +165,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
       // The run's state of the field, as the header and the field list say it (#317 A3).
       const progress=field?progressText(r.progressOf(field.id,target),r.stageOf(field.id)):"";
       return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested?"":undefined}>
-        <header className={styles.paneHead}>
+        <div><header className={styles.paneHead}>
           <strong title={pane.group.label}>{pane.group.label}</strong>{onControl?<button type="button" className={styles.control} aria-pressed={pane.group.id===design.control_group_id} disabled={controlDisabled||pane.group.id===design.control_group_id} title="差は、処理 − 対照で示します" onClick={()=>onControl(pane.group.id)}>{pane.group.id===design.control_group_id?"対照":"対照にする"}</button>:pane.group.id===design.control_group_id&&<span className={styles.badge}>対照</span>}
           {stratumName&&<span className={styles.badge} title="この実験回・この層の視野のみ表示">層：{stratumName}</span>}
           {pane.ids.length>1&&<select title={field?.label} aria-label={`${pane.group.label} の視野`} value={field?.id} onChange={event=>{const id=event.target.value;setChosen(previous=>({...previous,[pane.key]:id}));
@@ -173,6 +174,7 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?shortName(known):`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
           <small>{pane.ids.length} 視野{count===null?progress?"":" · 未測定":` · ${targets[target]} ${count}${basis?`（${basis}）`:""}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
+        {field&&<WaitingEditLine runtime={r} field={field.id} target={target}/>}</div>
         {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shownNucleus} onSelect={selectNucleus}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
         <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&layout.scale>0?<ReviewImageCanvas
@@ -186,11 +188,11 @@ export function PairStage({design,fields,runtime:r,target,channel,selectedField,
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
           selected={shown} label={`${pane.group.label} ${field.label}`}
           onSelect={select} editingKey={`${field.id}:${target}:${value?.revision||"none"}`}
-          editDisabled={r.busy||!editable}
+          editDisabled={r.busy||!editable||!!r.waitingEdit(field.id,target)}
           onEdit={editable?(operation,polygon,n,merged)=>r.editMask(field.id,target,value!.revision,operation,polygon,n,merged):undefined}
           onDelete={editable?n=>r.correct(field.id,target,value!.revision,"delete",n):undefined}
           onUndo={editable?()=>r.undo(field.id,target):undefined} onRedo={editable?()=>r.redo(field.id,target):undefined}
-          canUndo={!r.busy&&r.canUndo(field.id,target)} canRedo={!r.busy&&r.canRedo(field.id,target)} onEditingChange={onEditing}
+          canUndo={!r.busy&&!r.waitingEdit(field.id,target)&&r.canUndo(field.id,target)} canRedo={!r.busy&&!r.waitingEdit(field.id,target)&&r.canRedo(field.id,target)} onEditingChange={onEditing}
           viewport={view??null} onViewportChange={next=>setViewport(previous=>linked?{...previous,shared:next}:{...previous,[field.id]:next})}
           outlineTone={target==="nuclei"||target==="cell"?"nuclear":"marker"}
           // The whole field at the scale both panes share (V-01), so neither view is chosen by its content.

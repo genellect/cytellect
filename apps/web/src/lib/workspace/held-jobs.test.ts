@@ -1,7 +1,8 @@
 /** A job that the Web service holds back (`waiting`, contracts.md 6.2) can wait for days. What the researcher asked for is
  * finished all the same: the screen says why it waits and follows it, and an analysis that is opened again takes up its corrections. */
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
-import type {SavedResult, WaitingEdit, WorkspaceSelection} from "./api-adapter";
+import type {SavedResult, SelectionEntry, WaitingEdit, WorkspaceSelection} from "./api-adapter";
+import {editLine} from "./waiting-edits";
 import type {ChannelDefinition} from "./grouping";
 import type {ReviewData} from "./review-preview";
 
@@ -9,53 +10,62 @@ const BUDGET = "待機中：サービス全体の今月の枠", stain: ChannelDe
 const result = (revision: string) => ({revision, field: "f1", rows: [], masks: {regions: [{id: 7, points: [[1, 1], [3, 1], [3, 3]]}], metadata: {mask_revision_id: revision}}, exclusions: [], measurement: null, backgrounds: {}}) as unknown as SavedResult;
 const square = [[1, 1], [3, 1], [3, 3]] as [number, number][];
 
-/** A small service. `readings`: what each reading of a job finds, in turn; the last one stays. A correction is adopted by
- * the service as its job ends, unless something else was chosen (`other`). */
-async function service(mode: "cloud" | "local", readings: Array<object | Error | {fails: number}>, other?: string) {
+/** A small service with the images f1 to f3. `readings`: what each reading of a job finds, in turn; the last one stays. `set`
+ * says what became of a correction that waits: once it is measured it is adopted, unless something else was chosen. */
+async function service(mode: "cloud" | "local", readings: Array<object | Error | {fails: number}>) {
   vi.resetModules();
   vi.stubEnv("NEXT_PUBLIC_CYTELLECT_WEB_MODE", mode);
-  const [{createApiAdapter}, {createComparisonAdapter}, runtimes, {ApiError}] = await Promise.all([import("./api-adapter"), import("./comparison-adapter"), import("./use-workspace-runtime"), import("../api")]);
-  const recipe = (await import("./api-adapter")).nuclearRecipe(stain), left = [...readings], posts: string[] = [], waits: Array<number | undefined> = [];
-  let selection: WorkspaceSelection = {version: 1, entries: [{id: "f1", field_id: "f1", revision_id: "r1", exclusion_reason: null}]}, made = 1;
-  const waiting: WaitingEdit[] = [], choose = (revision_id: string) => {selection = {version: selection.version + 1, entries: [{...selection.entries[0], revision_id}]};};
+  const [{createApiAdapter, nuclearRecipe}, {createComparisonAdapter}, runtimes, {ApiError}, {editsLine}] = await Promise.all([import("./api-adapter"), import("./comparison-adapter"), import("./use-workspace-runtime"), import("../api"), import("./waiting-edits")]);
+  const recipe = nuclearRecipe(stain), ids = ["f1", "f2", "f3"], left = [...readings], posts: string[] = [], waits: Array<number | undefined> = [], ended = new Map<string, object>();
+  let selection: WorkspaceSelection = {version: 1, entries: ids.map(id => ({id, field_id: id, revision_id: id === "f1" ? "r1" : `r1-${id}`, exclusion_reason: null}))}, made = 1, waiting: WaitingEdit[] = [];
+  const adoptedOf = (id: string) => selection.entries.find(entry => entry.field_id === id)!.revision_id!;
+  const change = (id: string, values: Partial<SelectionEntry>) => {selection = {version: selection.version + 1, entries: selection.entries.map(entry => entry.field_id === id ? {...entry, ...values} : entry)};};
+  const wait_for = (job: string, field = "f1") => {waiting.push({job_id: job, revision_id: job.replace("edit", "r"), corrected_revision_id: adoptedOf(field), field_id: field, target: "nuclei", state: "queued", waiting: "budget"});};
+  const set = (job: string, state: "running" | "succeeded" | "failed" | "cancelled" | "kept") => {
+    const edit = waiting.find(value => value.job_id === job)!;
+    if (state === "running" || state === "kept") {Object.assign(edit, {state, waiting: null});return;}
+    waiting = waiting.filter(value => value !== edit);ended.set(job, {id: job, state, error: state === "failed" ? "worker_interrupted" : null});
+    if (state === "succeeded" && adoptedOf(edit.field_id) === edit.corrected_revision_id) change(edit.field_id, {revision_id: edit.revision_id});
+  };
   const request = vi.fn(async (path: string) => {
     if (path.endsWith("/selection")) return structuredClone(selection);
     if (path.endsWith("/waiting-edits")) return structuredClone(waiting);
     if (path.endsWith("/channel-assignments")) return {version: 1, assignments: [{channel_id: "c1", stain: "DAPI", role: "nuclear"}]};
     if (path.endsWith("/runs/current")) return null;
     if (path.endsWith("/assistant-messages")) return {messages: []};
-    if (path.endsWith("/region-fields")) return [{id: "f1", workspace_id: "w", metadata: {}, image_info: {shape: [10, 10], channels: [{channel_id: "c1", label: "DAPI", stain: "DAPI"}]}}];
-    if (path.endsWith("/adopted-results")) return [{revision_id: selection.entries[0].revision_id, field_id: "f1", recipe, stains: {c1: "DAPI"}}];
+    if (path.endsWith("/region-fields")) return ids.map(id => ({id, workspace_id: "w", metadata: {}, image_info: {shape: [10, 10], channels: [{channel_id: "c1", label: "DAPI", stain: "DAPI"}]}}));
+    if (path.endsWith("/adopted-results")) return ids.map(id => ({revision_id: adoptedOf(id), field_id: id, recipe, stains: {c1: "DAPI"}}));
     if (path === "/v1/workspaces/w") return {id: "w", active_revision: null};
-    const revision = /^\/v1\/revisions\/([^/]+)\/region-result/.exec(path);
-    if (revision) return {report: {revision_id: revision[1], field_failures: [], field_tables: {f1: {rows: []}}, exclusions: []}, masks: result(revision[1]).masks, config: {recipe}};
-    const job = /^\/v1\/jobs\/([^/]+)$/.exec(path);
+    const revision = /^\/v1\/revisions\/([^/]+)\/region-result\?field_id=(.+)$/.exec(path);
+    if (revision) return {report: {revision_id: revision[1], field_failures: [], field_tables: {[revision[2]]: {rows: []}}, exclusions: []}, masks: result(revision[1]).masks, config: {recipe}};
+    const job = /^\/v1\/jobs\/([^/]+)$/.exec(path)?.[1];
     if (!job) throw new Error(`not in this service: ${path}`);
+    if (ended.has(job)) return ended.get(job);
     const now = left.length > 1 ? left.shift()! : left[0];
     if (now instanceof Error) throw now;
     if ("fails" in now) throw new ApiError("request_failed", now.fails as number);
-    const read = {id: job[1], ...now} as {id: string; state: string};
-    if (mode === "cloud" && read.state === "succeeded" && read.id.startsWith("edit") && waiting.some(edit => edit.job_id === read.id)) {waiting.length = 0;choose(other ?? read.id.replace("edit", "r"));}
+    const read = {id: job, revision_id: job.replace("edit", "r"), ...now} as {id: string; revision_id: string; state?: string};
+    if (mode === "cloud" && read.state === "succeeded" && waiting.some(edit => edit.job_id === job)) set(job, "succeeded");
     return read;
   });
   const post = vi.fn(async (path: string, body: unknown) => {
     posts.push(path);
     if (path.endsWith("/selection")) {selection = {...body as WorkspaceSelection, version: selection.version + 1};return structuredClone(selection);}
-    if (/region-(edits|reconfigure)/.test(path)) {const accepted = {job_id: `edit${++made}`, revision_id: `r${made}`};waiting.push({...accepted, field_id: "f1"});return accepted;}
+    if (/region-(edits|reconfigure)/.test(path)) {const sent = body as {field_id?: string; field_ids?: string[]}, job = `edit${++made}`;wait_for(job, sent.field_id ?? sent.field_ids![0]);return {job_id: job, revision_id: `r${made}`};}
     if (path.endsWith("/region-cohorts")) return {job_id: "cohort", revision_id: "together"};
-    if (path.endsWith("/cancel")) {left.splice(0, left.length, {state: "cancelled"});return {cancelled: true};}
+    if (path.endsWith("/cancel")) {const job = path.split("/").at(-2)!;if (ended.has(job)) return {cancelled: false};set(job, "cancelled");return {cancelled: true};}
     return {};
   });
-  /** Set to hold the screen at its next wait. */
-  const gate: {closed?: Promise<void>} = {};
-  const wait = async (ms?: number) => {waits.push(ms);await gate.closed;};
-  const transport = {request, post, wait} as never, adapter = createApiAdapter(transport);
-  const field = {id: "f1", label: "A01", width: 10, height: 10, channels: [{id: "c1", label: "DAPI", stain: "DAPI", role: "nuclear" as const}], previews: {}, nuclearChannelId: "c1"};
-  const loadPreview = async () => ({workspaceId: "w", title: "", channels: field.channels, fields: [{...field, results: {nuclei: result(selection.entries[0].revision_id!)}}]}) as unknown as ReviewData;
-  const runtime = runtimes.createWorkspaceRuntime({adapter, loadPreview, releasePreview: () => undefined, readSpecification: async () => ({version: 0, spec: null}), writeSpecification: async (_id, value) => value});
-  const lines: string[] = [];
-  runtime.subscribe(() => {const line = runtime.getSnapshot().operation;if (line && lines.at(-1) !== line) lines.push(line);});
-  return {adapter, comparison: createComparisonAdapter(transport), runtime, recipe, posts, waits, waiting, lines, gate, choose, selection: () => selection};
+  const wait = async (ms?: number) => {waits.push(ms);await new Promise(resolve => setTimeout(resolve, 2));};
+  const transport = {request, post, wait} as never, adapter = createApiAdapter(transport), channels = [{id: "c1", label: "DAPI", stain: "DAPI", role: "nuclear" as const}];
+  const loadPreview = async () => ({workspaceId: "w", title: "", channels, fields: ids.map((id, index) => ({id, label: `A0${index + 1}`, width: 10, height: 10, channels, previews: {}, nuclearChannelId: "c1", exclusionReason: selection.entries[index].exclusion_reason, results: {nuclei: {...result(adoptedOf(id)), field: id}}}))}) as unknown as ReviewData;
+  const runtime = runtimes.createWorkspaceRuntime({adapter, loadPreview, releasePreview: () => undefined, readSpecification: async () => ({version: 0, spec: null}), writeSpecification: async (_id, value) => ({...value, version: value.version + 1})});
+  const now = () => runtime.getSnapshot(), adopted = (id = "f1") => runtime.currentResult(id, "nuclei")?.revision;
+  return {adapter, comparison: createComparisonAdapter(transport), runtime, recipe, posts, waits, change, wait_for, set, now, adopted, selection: () => selection,
+    /** The header while nothing else is under way. */
+    line: () => editsLine(now().edits, id => now().data!.fields.find(field => field.id === id)!.label),
+    edit: (id = "f1") => runtime.editMask(id, "nuclei", adopted(id)!, "add", square),
+    idle: () => vi.waitFor(() => expect([now().busy, now().edits.filter(edit => edit.state !== "kept")]).toEqual([false, []]))};
 }
 const HELD = {state: "queued", waiting: "budget"}, RUNNING = {state: "running", waiting: null}, DONE = {state: "succeeded", waiting: null};
 
@@ -79,60 +89,93 @@ describe("a correction that waits for the budget", () => {
     const refused = await service("cloud", [HELD, {fails: 401}]);
     await expect(refused.adapter.editMask("w", result("r1"), recipe, "add", square)).rejects.toMatchObject({status: 401});
   });
-  it("does not replace what was chosen meanwhile", async () => {
-    const {adapter, recipe, posts, selection} = await service("cloud", [HELD, DONE], "chosen");
-    await expect(adapter.editMask("w", result("r1"), recipe, "add", square)).rejects.toThrow("別のタブで採用状態が更新されました");
-    expect(selection().entries[0].revision_id).toBe("chosen");expect(posts.some(path => path.endsWith("/selection"))).toBe(false);
-  });
   it("is adopted by the screen in the Windows edition, as before", async () => {
     const {adapter, recipe, posts, waits, selection} = await service("local", [HELD, DONE]);
     await adapter.editMask("w", result("r1"), recipe, "add", square);
     expect([posts.slice(1), waits, selection().entries[0].revision_id]).toEqual([["/v1/revisions/r1/region-edits", "/v1/workspaces/w/selection"], [undefined], "r2"]);
-    expect(await adapter.waitingEdits("w")).toBeNull();
+    const told = vi.fn(() => false);await adapter.followEdits("w", told);expect(told).not.toHaveBeenCalled();
   });
-  it("says why in the header while it waits, and is shown when it is there", async () => {
-    const {runtime, lines} = await service("cloud", [HELD, RUNNING, DONE]);
-    await runtime.load("w");lines.length = 0;
-    await runtime.editMask("f1", "nuclei", "r1", "add", square);
-    expect(lines).toEqual(["領域を保存・再測定中", `${BUDGET} · 領域を保存・再測定中`, "領域を保存・再測定中"]);
-    expect([runtime.currentResult("f1", "nuclei")?.revision, runtime.canUndo("f1", "nuclei"), runtime.getSnapshot().busy, runtime.getSnapshot().error]).toEqual(["r2", true, false, ""]);
+});
+
+describe("the workspace while corrections wait", () => {
+  it("is free: the correction is let go of, said in the header, and shown when it is there", async () => {
+    const {runtime, now, line, edit, set, idle, adopted} = await service("cloud", [HELD]);
+    await runtime.load("w");await edit();
+    expect([now().busy, now().operation, line(), adopted()]).toEqual([false, "", `${BUDGET} · 直し：A01`, "r1"]);
+    set("edit2", "running");await vi.waitFor(() => expect(line()).toBe("測定中 · 直し：A01"));
+    set("edit2", "succeeded");await idle();
+    expect([adopted(), runtime.canUndo("f1", "nuclei"), line(), now().error]).toEqual(["r2", true, "", ""]);
+    await runtime.undo("f1", "nuclei");expect(adopted()).toBe("r1");
   });
-  it("is withdrawn with 実行を中止", async () => {
-    const {runtime, posts, gate} = await service("cloud", [HELD]);let open = () => undefined as void;
-    await runtime.load("w");gate.closed = new Promise(resolve => {open = resolve;});
-    const edit = runtime.editMask("f1", "nuclei", "r1", "add", square).catch(error => (error as Error).message);
-    await vi.waitFor(() => expect(runtime.getSnapshot().operation).toContain(BUDGET));
-    runtime.stop();open();
-    expect(await edit).toBe("処理を中止しました。");expect(posts.at(-1)).toBe("/v1/jobs/edit2/cancel");
-    expect([runtime.currentResult("f1", "nuclei")?.revision, runtime.getSnapshot().busy]).toEqual(["r1", false]);
+  it("lets the researcher do everything else, also in the moment in which one is adopted", async () => {
+    const {runtime, now, edit, set, idle, adopted, selection, posts} = await service("cloud", [HELD]);
+    await runtime.load("w");await edit();
+    await runtime.excludeField("f2", "blurred");await runtime.saveResultDraft({} as never);await runtime.reload();
+    expect([now().error, selection().entries[1].exclusion_reason, now().edits]).toEqual(["", "blurred", [expect.objectContaining({job_id: "edit2"})]]);
+    // It is adopted between two readings, and the next action does not know yet.
+    set("edit2", "succeeded");await runtime.excludeField("f3", "blurred");
+    expect([now().error, adopted(), selection().entries[2].exclusion_reason]).toEqual(["", "r2", "blurred"]);
+    await idle();expect(posts.filter(path => path.endsWith("/cancel"))).toEqual([]);expect(runtime.canUndo("f1", "nuclei")).toBe(true);
+  });
+  it("says of several in one line; each is withdrawn at its own field, and the others go on", async () => {
+    const {runtime, now, line, edit, set, idle, adopted, posts} = await service("cloud", [HELD]);
+    await runtime.load("w");await edit("f1");await edit("f2");await edit("f3");
+    expect(line()).toBe(`${BUDGET} · 直し：A01、A02 ほか 1 視野`);
+    runtime.stop();expect(posts.some(path => path.endsWith("/cancel"))).toBe(false);
+    await runtime.withdrawEdit(runtime.waitingEdit("f2", "nuclei")!);
+    expect([posts.at(-1), line(), runtime.waitingEdit("f2", "nuclei")]).toEqual(["/v1/jobs/edit3/cancel", `${BUDGET} · 直し：A01、A03`, undefined]);
+    set("edit2", "succeeded");set("edit4", "succeeded");await idle();
+    expect([adopted("f1"), adopted("f2"), adopted("f3"), now().error]).toEqual(["r2", "r1-f2", "r4", ""]);
+  });
+  it("has one correction of the same outlines at a time, and says at the field that it waits", async () => {
+    const {runtime, edit, posts, set, idle, adopted} = await service("cloud", [HELD]);
+    await runtime.load("w");await edit();const before = posts.length;
+    await expect(edit()).rejects.toThrow("この視野の前の直しが待機中です");await expect(runtime.undo("f1", "nuclei")).rejects.toThrow("待機中");
+    expect(posts).toHaveLength(before);expect([runtime.waitingEdit("f1", "nucleoli")?.job_id, runtime.waitingEdit("f1", "cell")]).toEqual(["edit2", undefined]);
+    await runtime.withdrawEdit(runtime.waitingEdit("f1", "nuclei")!);await edit();
+    expect(runtime.waitingEdit("f1", "nuclei")?.job_id).toBe("edit3");
+    // Withdrawn in the moment in which it was adopted: what is adopted is shown.
+    const late = runtime.waitingEdit("f1", "nuclei")!;set("edit3", "succeeded");await runtime.withdrawEdit(late);await idle();
+    expect(adopted()).toBe("r3");
+  });
+  it("says what became of one that is not there", async () => {
+    const {runtime, now, wait_for, set, change, idle} = await service("cloud", [HELD]);
+    wait_for("edit2");wait_for("edit3", "f2");await runtime.load("w");await vi.waitFor(() => expect(now().edits).toHaveLength(2));
+    change("f1", {revision_id: "chosen"});set("edit2", "succeeded");set("edit3", "failed");await idle();
+    await vi.waitFor(() => expect(now().error).toContain("A01：待っていた直しは使っていません。"));expect(now().error).toContain("A02：");
+  });
+  it("offers one that was kept beside outlines that were adopted meanwhile, and adopts it when asked", async () => {
+    const {runtime, now, wait_for, set, adopted, line} = await service("cloud", [HELD]);
+    wait_for("edit2");await runtime.load("w");set("edit2", "kept");
+    await vi.waitFor(() => expect(runtime.keptEdit("f1", "nuclei")).toBeDefined());
+    expect([line(), editLine(runtime.keptEdit("f1", "nuclei")!), runtime.waitingEdit("f1", "nuclei")]).toEqual(["", "直した核：測定済み（待つ間に採用した領域を残しています）", undefined]);
+    await vi.waitFor(() => expect(now().busy).toBe(false));await runtime.adoptEdit(runtime.keptEdit("f1", "nuclei")!);
+    expect([adopted(), runtime.keptEdit("f1", "nuclei"), runtime.canUndo("f1", "nuclei"), now().error]).toEqual(["r2", undefined, true, ""]);
   });
 });
 
 describe("an analysis that is opened again", () => {
-  it("takes up a correction that still waits, says why, and shows it when it is there", async () => {
-    const {runtime, waiting, lines, gate, posts} = await service("cloud", [HELD, DONE]);let open = () => undefined as void;
-    waiting.push({job_id: "edit2", revision_id: "r2", field_id: "f1"});gate.closed = new Promise(resolve => {open = resolve;});
-    const loaded = runtime.load("w");
-    await vi.waitFor(() => expect(runtime.getSnapshot().operation).toContain(BUDGET));
-    // Its images and results are there to look at meanwhile.
-    expect([runtime.getSnapshot().loading, runtime.currentResult("f1", "nuclei")?.revision]).toEqual([false, "r1"]);
-    open();await loaded;
-    expect(lines.slice(-2)).toEqual([`${BUDGET} · 保存した処理を再開中 · A01：領域を保存・再測定中`, "保存した処理を再開中 · A01：領域を保存・再測定中"]);
-    expect([runtime.currentResult("f1", "nuclei")?.revision, runtime.getSnapshot().busy, posts]).toEqual(["r2", false, []]);
+  it("is free as well, says that a correction waits, and shows it when it is there", async () => {
+    const {runtime, now, wait_for, set, line, idle, adopted, posts} = await service("cloud", [HELD]);
+    wait_for("edit2");await runtime.load("w");
+    await vi.waitFor(() => expect(line()).toBe(`${BUDGET} · 直し：A01`));
+    expect([now().busy, now().loading, adopted()]).toEqual([false, false, "r1"]);
+    await runtime.excludeField("f2", "blurred");
+    set("edit2", "succeeded");await idle();
+    expect([adopted(), now().error, posts]).toEqual(["r2", "", ["/v1/workspaces/w/selection"]]);
   });
   it("reads what the service adopted while it was being opened", async () => {
-    const {runtime, adapter, choose} = await service("cloud", [DONE]), ask = adapter.waitingEdits;
-    adapter.waitingEdits = async id => {choose("r2");return ask(id);};
+    const {runtime, adapter, change, adopted} = await service("cloud", [DONE]), ask = adapter.followEdits;
+    adapter.followEdits = async (id, told) => {change("f1", {revision_id: "r2"});return ask(id, told);};
     await runtime.load("w");
-    expect(runtime.currentResult("f1", "nuclei")?.revision).toBe("r2");
+    await vi.waitFor(() => expect(adopted()).toBe("r2"));
   });
-  it("follows a correction no longer once its screen is closed", async () => {
-    const {runtime, waiting, waits, gate} = await service("cloud", [HELD]);let open = () => undefined as void;
-    waiting.push({job_id: "edit2", revision_id: "r2", field_id: "f1"});gate.closed = new Promise(resolve => {open = resolve;});
-    const loaded = runtime.load("w");
-    await vi.waitFor(() => expect(waits).toHaveLength(1));
-    runtime.dispose();open();await loaded;
-    expect(waits).toHaveLength(1);
+  it("reads the corrections no longer once its screen is closed", async () => {
+    const {runtime, wait_for, waits} = await service("cloud", [HELD]);
+    wait_for("edit2");await runtime.load("w");await vi.waitFor(() => expect(waits.length).toBeGreaterThan(2));
+    expect(new Set(waits)).toEqual(new Set([5000]));runtime.dispose();
+    await new Promise(resolve => setTimeout(resolve, 20));const read = waits.length;
+    await new Promise(resolve => setTimeout(resolve, 30));expect(waits).toHaveLength(read);
   });
 });
 

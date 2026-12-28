@@ -1018,7 +1018,8 @@ class Store:
             if edit and not error and edit["field_id"] not in (outcome or {}).get("failures", {}):
                 from .workspace_selection import adopt_edit
 
-                adopt_edit(c, job["workspace_id"], edit["field_id"], edit["corrected"], job["revision_id"])
+                if adopt_edit(c, job["workspace_id"], edit, job["revision_id"]):
+                    c.execute(update(jobs).where(jobs.c.id == job["id"]).values(payload={**job["payload"], "adopt": {**edit, "kept": True}}))
         c.execute(
             events.insert().values(
                 id=uid(),

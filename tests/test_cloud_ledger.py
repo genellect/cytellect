@@ -204,7 +204,7 @@ def test_a_correction_that_waited_for_the_budget_is_adopted_with_no_screen_open(
     after = analysis(store, wid, {**config, "reuse_revision": before})
     do(store, lambda conn: conn.execute(fields.insert().values(id="image", workspace_id=wid, metadata={}, image_info={}, position=1)))
     do(store, write_selection, wid, {"version": 3, "entries": [{"id": "image", "field_id": "image", "revision_id": before, "exclusion_reason": None}]})
-    jid = job(store, wid, kind="analysis", rid=after, payload={"adopt": {"field_id": "image", "corrected": before}})
+    jid = job(store, wid, kind="analysis", rid=after, payload={"adopt": {"field_id": "image", "corrected": before, "target": "cell", "targets": {}}})
     assert claim(store, budget=0.0) == [] and row(store, jid, "waiting") == "budget"
     [one] = claim(store, budget=MOST)
     assert start(store, one) and finish(store, one, outcome={"measured": ["image"], "masks": {}, "failures": {}})

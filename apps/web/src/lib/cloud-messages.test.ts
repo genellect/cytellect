@@ -89,7 +89,8 @@ describe("the Web service's texts for a failure", () => {
     expect(asking.size).toBeGreaterThanOrEqual(5);
   });
   it("say of a step that is gone what helps here", async () => {
-    const gone = ({adapter, api}: Edition) => adapter.createApiAdapter({request: async <T,>(): Promise<T> => {throw new api.ApiError("job_not_found", 404);}}).resume("w", {job_id: "j", revision_id: "r", field_id: "f"});
+    const gone = ({adapter, api}: Edition) => adapter.createApiAdapter({request: async <T,>(): Promise<T> => {throw new api.ApiError("job_not_found", 404);}, post: async <T,>() => ({job_id: "j"}) as T})
+      .figure("w", {revision: "r"} as never, {width: 89, height: 60} as never);
     await expect(gone(cloud)).rejects.toThrow("処理が見つかりません。画面を再読み込みしてください。");
     for (const edition of [local, web]) await expect(gone(edition)).rejects.toThrow("処理が見つかりません。作業の保存期限を確認してください。");
   });

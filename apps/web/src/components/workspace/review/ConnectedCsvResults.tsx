@@ -1,12 +1,13 @@
 "use client";
 import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {ApiError,download,errorCodeMessage,errorMessage,post,request} from "@/lib/api";
-import {followJob,heldBack} from "@/lib/workspace/api-adapter";
+import {followJob} from "@/lib/workspace/api-adapter";
 import {usePrivateImage} from "@/lib/usePrivateImage";
 import {formatValue} from "@/lib/types";
 import {checkedPlot,numericFigureFiles} from "./connected-results-model";
 import {EditableFigure,type FigurePart} from "./EditableFigure";
 import styles from "./connected-results.module.css";
+import {useSteps,type Step} from "./held-steps";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AxisControls,axisPlotOptions,emptyAxis,type AxisState} from "./AxisControls";
 import {RunChoice,runsName} from "./RunChoice";
@@ -22,10 +23,10 @@ interface Difference {group_a:string;group_b:string;mean_a:number;mean_b:number;
 interface NumericResult {table_id:string;spec:{mode:string;paired?:boolean;runs?:string};differences?:Difference[];figure:{source_files:string[];formats?:string[]};comparisons?:Array<Record<string,unknown>>;field_summary?:Array<{field_id:string;selected_rows:number;median:number|null;q1:number|null;q3:number|null}>}
 /** Descriptive observations and declared experimental-unit comparisons share saved table identity. */
 export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSwitch=null}:{workspace:string;mode:"statistics"|"figure";onImages:()=>void;aiOpen?:boolean;sideSwitch?:ReactNode}){
-  const [table,setTable]=useState<NumericTable|null>(null),[saved,setSaved]=useState<{job:string;figureJob:string;result:NumericResult}|null>(null);
+  const [table,setTable]=useState<NumericTable|null>(null),[saved,setSaved]=useState<{of:string;job:string;figureJob:string;result:NumericResult}|null>(null);
   const [baseline,setBaseline]=useState(""),[comparisons,setComparisons]=useState<string[]>([]),[paired,setPaired]=useState(false),[runs,setRuns]=useState<RunPreparation|null>(null);
   const [operation,setOperation]=useState<"distribution"|"comparison">("distribution");
-  const [busy,setBusy]=useState(""),[error,setError]=useState("");
+  const {lock,busy,beside,begin}=useSteps(),[error,setError]=useState("");
   const [width,setWidth]=useState(183),[height,setHeight]=useState(100),[font,setFont]=useState(7),[x,setX]=useState(""),[y,setY]=useState(""),[min,setMin]=useState(""),[max,setMax]=useState("");
   const [part,setPart]=useState<FigurePart>("figure"),[colors,setColors]=useState<Record<string,string>>({}),[legend,setLegend]=useState(true),[pointSize,setPointSize]=useState(18);
   const [groupOrder,setGroupOrder]=useState<string[]>([]),[seriesKey,setSeriesKey]=useState("");
@@ -34,7 +35,6 @@ export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSw
   const outputRef=useRef<HTMLDivElement>(null),scrollPositions=useRef<Record<string,number>>({});
   useLayoutEffect(()=>{const element=outputRef.current,positions=scrollPositions.current;if(!element)return;element.scrollTop=positions[mode]??0;return()=>{positions[mode]=element.scrollTop;};},[mode]);
   const displayPlot=()=>({...checkedPlot(width,height,font,x,y,min,max),...axisPlotOptions(emptyAxis(),{...yAxis,min,max},false),point_size:pointSize,group_order:ordered,style:{version:"1.0.0" as const,series_colors:colors,show_legend:legend}});
-  const lock=useRef(false);
   const showcase=useShowcaseUi();
   const failure=(cause:unknown)=>cause instanceof ApiError?errorMessage(cause):cause instanceof Error?errorCodeMessage(cause.message):"処理を完了できませんでした。";
   // The runs a test counts: the pairs, or the units of the smallest compared group.
@@ -42,21 +42,24 @@ export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSw
   const runNames=table?(table.design.paired?table.design.runs:[...new Set(compared.flatMap(group=>units[group]??[]))]):[];
   const runCount=paired?table?.design.runs.length??0:Math.min(...(compared.length?compared.map(group=>units[group]?.length??0):[0]));
   const comparable=!!table?.design.comparable;
-  /** Follows a job and says what is being done, or, while the Web service holds the job back, why it waits. */
-  async function wait(id:string,doing:string){
-    const job=await followJob({request,wait:(ms=1000)=>new Promise(resolve=>setTimeout(resolve,ms))},workspace,id,value=>setBusy(heldBack(value)??doing));
+  async function wait(id:string,step:Step,doing:string){
+    const job=await followJob({request,wait:(ms=1000)=>new Promise(resolve=>setTimeout(resolve,ms))},workspace,id,step.telling(doing));
     if(!job)throw new Error("保存された処理が見つかりません。");if(job.state!=="succeeded")throw new Error(job.error||"処理が中止されました。");
   }
-  async function upload(file:File){if(lock.current)return;lock.current=true;setBusy("CSV を読み込み中…");setError("");try{const body=new FormData();body.append("file",file);body.append("mode","descriptive");const result=await request<NumericTable>(`/v1/workspaces/${workspace}/tables`,{method:"POST",body});setTable(result);setSaved(null);
+  async function upload(file:File){if(lock.current)return;const step=begin("table","CSV を読み込み中…");setError("");try{const body=new FormData();body.append("file",file);body.append("mode","descriptive");const result=await request<NumericTable>(`/v1/workspaces/${workspace}/tables`,{method:"POST",body});setTable(result);setSaved(null);
     // Groups the table names are compared at once, against the one named as a control, else in the order given.
     const groups=result.metadata.conditions,control=controlGroup(groups)??groups[0]??"";
-    setOperation(result.design.comparable?"comparison":"distribution");setBaseline(control);setComparisons(groups.filter(group=>group!==control));setGroupOrder([control,...groups.filter(group=>group!==control)]);setPaired(result.design.paired);setRuns(null);setY(result.metadata.unit);}catch(cause){setError(failure(cause));}finally{lock.current=false;setBusy("");}}
-  async function calculate(){if(lock.current||!table||(operation==="comparison"&&!comparisons.length))return;lock.current=true;setBusy("解析中…");setError("");try{const distribution=operation==="distribution";const payload=distribution?{mode:"descriptive",selection:{source:"numerical",metric:"value"},group_by:"field",figure_policy:{version:"2.0.0",layout:"field-pages"},plot:{...displayPlot(),kind:"distribution"}}:{metric:"value",mode:"experimental-unit",baseline,comparisons:comparisons.map(group=>[group,baseline]),paired,runs:runs??"not_stated",comparison_family:"baseline",plot:{...displayPlot(),kind:paired?"paired":"distribution"}};const accepted=await post<{job_id:string}>(`/v1/tables/${table.table_id}/${distribution?"descriptive":"statistics"}`,payload);await wait(accepted.job_id,"解析中…");const result=await request<NumericResult>(`/v1/jobs/${accepted.job_id}/result`);if(result.table_id!==table.table_id)throw new Error("入力表と結果が一致しません。");setSaved({job:accepted.job_id,figureJob:accepted.job_id,result});}catch(cause){setError(failure(cause));}finally{lock.current=false;setBusy("");}}
-  async function render(savePackage=false){if(lock.current||!saved)return;lock.current=true;setBusy("図を更新中…");setError("");try{const display=displayPlot();const accepted=await post<{job_id:string}>(`/v1/jobs/${saved.job}/figure-render`,{request_id:crypto.randomUUID(),plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null,kind:saved.result.spec.mode==="descriptive"?"distribution":paired?"paired":"distribution"}});await wait(accepted.job_id,"図を更新中…");const result=await request<NumericResult>(`/v1/jobs/${accepted.job_id}/figure-render`);setSaved({...saved,figureJob:accepted.job_id,result});if(savePackage){setBusy("保存ファイルを作成中…");const packaged=await post<{job_id:string}>(`/v1/jobs/${accepted.job_id}/publication-package`,{analysis_job_id:saved.job,request_id:crypto.randomUUID()});await wait(packaged.job_id,"保存ファイルを作成中…");await download(`/v1/jobs/${packaged.job_id}/files/publication.zip`,"Cytellect-publication.zip");}}catch(cause){setError(failure(cause));}finally{lock.current=false;setBusy("");}}
+    setOperation(result.design.comparable?"comparison":"distribution");setBaseline(control);setComparisons(groups.filter(group=>group!==control));setGroupOrder([control,...groups.filter(group=>group!==control)]);setPaired(result.design.paired);setRuns(null);setY(result.metadata.unit);}catch(cause){setError(failure(cause));}finally{step.end();}}
+  async function calculate(){if(lock.current||!table||(operation==="comparison"&&!comparisons.length))return;const given=wanted,step=begin(given,"解析中…");setError("");try{const distribution=operation==="distribution";const payload=distribution?{mode:"descriptive",selection:{source:"numerical",metric:"value"},group_by:"field",figure_policy:{version:"2.0.0",layout:"field-pages"},plot:{...displayPlot(),kind:"distribution"}}:{metric:"value",mode:"experimental-unit",baseline,comparisons:comparisons.map(group=>[group,baseline]),paired,runs:runs??"not_stated",comparison_family:"baseline",plot:{...displayPlot(),kind:paired?"paired":"distribution"}};const accepted=await post<{job_id:string}>(`/v1/tables/${table.table_id}/${distribution?"descriptive":"statistics"}`,payload);await wait(accepted.job_id,step,"解析中…");const result=await request<NumericResult>(`/v1/jobs/${accepted.job_id}/result`);if(result.table_id!==table.table_id)throw new Error("入力表と結果が一致しません。");await step.settled();
+    // Another choice made while it waited has a result of its own.
+    if(now.current.wanted===given)setSaved({of:given,job:accepted.job_id,figureJob:accepted.job_id,result});}catch(cause){setError(failure(cause));}finally{step.end();}}
+  async function render(savePackage=false){if(lock.current||!saved||beside.figure)return;const step=begin("figure","図を更新中…");setError("");try{const display=displayPlot();const accepted=await post<{job_id:string}>(`/v1/jobs/${saved.job}/figure-render`,{request_id:crypto.randomUUID(),plot:{...display,y_min:display.y_min??null,y_max:display.y_max??null,kind:saved.result.spec.mode==="descriptive"?"distribution":paired?"paired":"distribution"}});await wait(accepted.job_id,step,"図を更新中…");const result=await request<NumericResult>(`/v1/jobs/${accepted.job_id}/figure-render`);await step.settled();if(now.current.job===saved.job)setSaved({...saved,figureJob:accepted.job_id,result});if(savePackage){step.next("figure","保存ファイルを作成中…");const packaged=await post<{job_id:string}>(`/v1/jobs/${accepted.job_id}/publication-package`,{analysis_job_id:saved.job,request_id:crypto.randomUUID()});await wait(packaged.job_id,step,"保存ファイルを作成中…");await download(`/v1/jobs/${packaged.job_id}/files/publication.zip`,"Cytellect-publication.zip");}}catch(cause){setError(failure(cause));}finally{step.end();}}
   // The table's own groups need no further step: the result follows the settings, once per choice.
-  const wanted=table&&(operation==="distribution"||comparisons.length)?JSON.stringify([table.table_id,operation,baseline,comparisons,paired,runs]):"",done=useRef("");
+  const wanted=table&&(operation==="distribution"||comparisons.length)?JSON.stringify([table.table_id,operation,baseline,comparisons,paired,runs]):"",done=useRef(""),waitingHere=beside[wanted]??"",answered=saved?.of===wanted;
+  const now=useRef({wanted:"",job:""});
+  useLayoutEffect(()=>{now.current={wanted,job:saved?.job??""};});
   const recalculate=useEffectEvent(()=>{done.current=wanted;void calculate();});
-  useEffect(()=>{if(!wanted||busy||mode!=="statistics"||done.current===wanted)return;const timer=setTimeout(recalculate,300);return()=>clearTimeout(timer);},[wanted,busy,mode]);
+  useEffect(()=>{if(!wanted||busy||waitingHere||answered||mode!=="statistics"||done.current===wanted)return;const timer=setTimeout(recalculate,300);return()=>clearTimeout(timer);},[wanted,busy,waitingHere,answered,mode]);
   const p=saved?.result.comparisons?.length===1?saved.result.comparisons[0]:null,shown=saved?.result.differences?.length===1?saved.result.differences[0]:null,unit=table?.metadata.unit?` ${table.metadata.unit}`:"";
   const signed=(value:number)=>`${value>0?"+":value<0?"−":""}${formatNumber(Math.abs(value))}`;
   return <section className={styles.root} data-ai={aiOpen||undefined} aria-label="数値表の統計解析"><div className={styles.settings}>
@@ -73,14 +76,14 @@ export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSw
       {table&&comparable&&(runCount>=2||!comparisons.length)&&<RunChoice name={runsName(runNames)} value={runs} disabled={!!busy} onChange={setRuns}
         dates={table.design.undated_rows===table.row_count?"記録なし":`${runDatesText([{label:"",dates:table.design.dates}]).trim()}${table.design.undated_rows?"（日付のない行あり）":""}`}
         outcome={runs!=="separate"?"「別々に用意した」で p 値を計算":`p 値：あり（n = ${runCount} 回）`}/>}</>}
-      <button className={styles.primary} disabled={!!busy||!table||(operation==="comparison"&&!comparisons.length)} onClick={()=>void calculate()}>{busy||"計算"}</button>
+      <button className={styles.primary} disabled={!!busy||!!waitingHere||!table||(operation==="comparison"&&!comparisons.length)} onClick={()=>void calculate()}>{busy||waitingHere||"計算"}</button>
     </>:<><nav className={styles.figureParts} aria-label="図の設定対象">{([["figure","図"],["x","横軸"],["y","縦軸"],["series","系列"]] as const).map(([key,label])=><button key={key} aria-pressed={part===key} onClick={()=>setPart(key)}>{label}</button>)}</nav>
       {part==="x"&&<label>横軸ラベル<input value={x} onChange={event=>setX(event.target.value)}/></label>}
       {part==="y"&&<><label>縦軸ラベル<input value={y} onChange={event=>setY(event.target.value)}/></label><AxisControls axis="y" value={{...yAxis,min,max}} onChange={value=>{setYAxis(value);setMin(value.min);setMax(value.max);}}/></>}
       {part==="figure"&&<><label>幅<select value={String(width)} onChange={event=>setWidth(Number(event.target.value))}><option value="89">1段 · 89 mm</option><option value="183">2段 · 183 mm</option></select></label><label>高さ / mm<input type="number" min={25.4} max={170} value={height} onChange={event=>setHeight(Number(event.target.value))}/></label><label>文字 / pt<input type="number" value={font} onChange={event=>setFont(Number(event.target.value))}/></label><label className={styles.check}><input type="checkbox" checked={legend} onChange={event=>setLegend(event.target.checked)}/>凡例を表示</label></>}
       {part==="series"&&<><label>系列<select value={activeSeries} onChange={event=>setSeriesKey(event.target.value)}>{ordered.map(group=><option key={group}>{group}</option>)}</select></label><label>色<input type="color" value={colors[activeSeries]||"#0072b2"} onChange={event=>setColors(previous=>({...previous,[activeSeries]:event.target.value}))}/></label><label>点の大きさ<input type="number" min={1} max={400} value={pointSize} onChange={event=>setPointSize(Number(event.target.value))}/></label><div className={styles.row}>{[-1,1].map(direction=><button key={direction} onClick={()=>{const next=[...ordered],index=next.indexOf(activeSeries);if(index<0||index+direction<0||index+direction>=next.length)return;[next[index],next[index+direction]]=[next[index+direction],next[index]];setGroupOrder(next);}}>{direction<0?"前へ":"後へ"}</button>)}</div></>}
-      <button disabled={!!busy||!saved} onClick={()=>void render()}>{busy||"図を更新"}</button></>}
-    {!aiOpen&&error&&<ErrorText text={error}/>}{saved&&<div className={styles.downloads}><button disabled={!!busy} onClick={()=>void render(true)}>保存</button></div>}
+      <button disabled={!!busy||!!beside.figure||!saved} onClick={()=>void render()}>{busy||beside.figure||"図を更新"}</button></>}
+    {!aiOpen&&error&&<ErrorText text={error}/>}{saved&&<div className={styles.downloads}><button disabled={!!busy||!!beside.figure} onClick={()=>void render(true)}>保存</button></div>}
   </div><div className={styles.output} ref={outputRef}>{aiOpen&&error&&<ErrorText text={error}/>}{mode==="statistics"&&operation==="comparison"&&shown&&<section className={styles.summary} aria-label="結果のまとめ">
       <h3 className={styles.headline}>{shown.group_b} {formatNumber(shown.mean_b)} → {shown.group_a} {formatNumber(shown.mean_a)}{unit}</h3>
       <ul className={styles.points}><li>平均の差（{shown.group_a} − {shown.group_b}）：{signed(shown.difference)}{unit}</li></ul>

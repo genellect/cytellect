@@ -210,20 +210,39 @@ def write_selection(conn, wid, updated):
     return updated
 
 
-def adopt_edit(conn, wid, fid, corrected, rid):
-    """Adopts the correction `rid` of a field as it finishes, if the revision that was `corrected` is still adopted there. What
-    somebody has chosen since stays; an undo comes after this and stays too, because a correction finishes once."""
+def edit_to_adopt(conn, corrected, fid):
+    """What the job of a correction holds, so that its end adopts it (Store.finish_in): what is corrected, and what the field had
+    adopted when it was asked for."""
+    entry: dict = next((entry for entry in selection_at(conn, corrected["workspace_id"])["entries"] if entry["field_id"] == fid), {})
+    return {"field_id": fid, "corrected": corrected["id"], "target": revision_target(corrected), "targets": entry.get("target_revisions") or {}}
+
+
+def still_adopted(selection, edit):
+    """The field's row, if it still has the revision that was corrected."""
+    row = next((entry for entry in selection["entries"] if entry["field_id"] == edit["field_id"]), None)
+    return row if row and edit["corrected"] in (row["revision_id"], *(row.get("target_revisions") or {}).values()) else None
+
+
+def adopt_edit(conn, wid, edit, rid) -> bool:
+    """Adopts the correction `rid` as it finishes, if what it corrects is still adopted. What somebody has chosen since stays; an undo
+    comes after this and stays too, because a correction finishes once. True where the correction is kept unadopted instead,
+    because it would take away outlines that were adopted since: those of other targets that were made from the old ones."""
     current = selection_at(conn, wid)
-    before = next((entry for entry in current["entries"] if entry["field_id"] == fid), None)
-    if before is None or corrected not in (before["revision_id"], *(before.get("target_revisions") or {}).values()):
-        return
+    before = still_adopted(current, edit)
+    if before is None:
+        return False
     entry = {**before, "revision_id": rid}
     try:
         update_target_adoption(adopted_revisions(conn, [before, entry]), wid, entry, before)
     except HTTPException:
-        return  # The outlines it was made from are no longer adopted.
+        return False  # The outlines it was made from are no longer adopted.
+    after = entry.get("target_revisions") or {}
+    if any(target != edit["target"] and edit["targets"].get(target) != chosen and after.get(target) != chosen
+           for target, chosen in (before.get("target_revisions") or {}).items()):
+        return True
     write_selection(conn, wid, {"version": current["version"] + 1,
                                 "entries": [entry if one is before else one for one in current["entries"]]})
+    return False
 
 
 def register_workspace_selection_routes(api, store, owner, workspace, touch):
