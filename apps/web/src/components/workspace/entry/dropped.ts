@@ -3,16 +3,17 @@
 import {useEffect, useState} from "react";
 import {droppedFiles, FOLDER_UNREADABLE, NO_IMAGES} from "@/lib/workspace/dropped-files";
 
-/** `files`: all that were dropped or chosen on this page so far, in order. `over`: something is held over the page now. */
-export interface Dropped {files: File[]; over: boolean; problem: string}
-const NOTHING: Dropped = {files: [], over: false, problem: ""};
+/** `files`: all that were dropped or chosen on this page so far, in order; `unopened`: what the browser could not open of them. `over`: something is held over the page now. */
+export interface Dropped {files: File[]; unopened: string[]; over: boolean; problem: string}
+const NOTHING: Dropped = {files: [], unopened: [], over: false, problem: ""};
 const holdsFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
 
 /** Keeps what is dropped, also while the page still asks who is signed in or fetches the next screen, until there is a screen
  * that takes it. What a part of the page takes itself (`preventDefault`) is not kept here. */
-export function useDropped(): [Dropped, (files: File[]) => void] {
+export function useDropped(): [Dropped, (files: File[], unopened?: string[]) => void] {
   const [dropped, setDropped] = useState(NOTHING);
-  const take = (files: File[]) => setDropped(before => files.length ? {...before, files: [...before.files, ...files], problem: ""} : {...before, problem: NO_IMAGES});
+  const take = (files: File[], unopened: string[] = []) => setDropped(before => files.length ? {...before, files: [...before.files, ...files], unopened: [...before.unopened, ...unopened], problem: ""}
+    : {...before, problem: unopened.length ? FOLDER_UNREADABLE : NO_IMAGES});
   useEffect(() => {
     const over = (value: boolean) => setDropped(before => before.over === value ? before : {...before, over: value});
     const onOver = (event: DragEvent) => {
@@ -25,7 +26,7 @@ export function useDropped(): [Dropped, (files: File[]) => void] {
       if (event.defaultPrevented || !holdsFiles(event)) return;
       event.preventDefault();
       setDropped(before => ({...before, problem: ""}));
-      void droppedFiles(event.dataTransfer!).then(take, () => setDropped(before => ({...before, problem: FOLDER_UNREADABLE})));
+      void droppedFiles(event.dataTransfer!).then(({files, unopened}) => take(files, unopened));
     };
     // A page that 「戻る」 brings back may have another person in front of it.
     const back = (event: PageTransitionEvent) => {if (event.persisted) setDropped(NOTHING);};

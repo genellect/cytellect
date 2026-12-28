@@ -1,5 +1,4 @@
 import {afterEach, expect, it, vi} from "vitest";
-import {keepIntakePath} from "./workspace/dropped-files";
 
 const api = vi.hoisted(() => ({request: vi.fn(), fetchBlob: vi.fn()}));
 vi.mock("./api", () => api);
@@ -52,7 +51,7 @@ it("writes the day and the facts as a card shows them", () => {
 });
 
 it("names a new analysis after the one folder of its images, else after the day", () => {
-  const now = new Date(2026, 0, 5), file = (path: string) => {const value = new File([], path.split("/").at(-1)!); keepIntakePath(value, path); return value;};
+  const now = new Date(2026, 0, 5), file = (path: string) => Object.defineProperty(new File([], path.split("/").at(-1)!), "webkitRelativePath", {value: path});
   expect(newTitle([file("EdU_inhibitor/a/1.tif"), file("EdU_inhibitor/2.tif")], now)).toBe("EdU_inhibitor");
   for (const files of [["1.tif"], ["A/1.tif", "B/1.tif"], ["A/1.tif", "2.tif"], [" /1.tif"]]) expect(newTitle(files.map(file), now)).toBe("2026-01-05 の解析");
   expect([...newTitle([file(`${"𠮷".repeat(120)}/1.tif`)], now)].length).toBe(100);

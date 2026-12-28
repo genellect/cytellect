@@ -16,6 +16,7 @@ from .descriptive_contracts import RegionSelection
 from .field_summary import FieldInput, field_summary_values
 from .gfp_selection import finish_gated_description, gate_record_key, gate_source_observations
 from .group_comparison_contracts import FieldSummarySelection
+from .one_colour import READ, of_one_colour
 
 UNITS = {"nucleus_count": "nuclei per field", "nucleus_density_per_mm2": "nuclei per mm²",
          "positive_count": "positive nuclei per field", "positive_fraction": "fraction of evaluable nuclei"}
@@ -137,6 +138,9 @@ def describe_field_summary(report, field_snapshot, request, nuclear=None):
     from .descriptive import _finish, _request
 
     request = _request(request, "field-summary")
+    if READ not in report:
+        report, own, aside = of_one_colour(report, {"field_snapshot": field_snapshot}, [request.selection])
+        return {**describe_field_summary(report, own["field_snapshot"], request, nuclear), **({"other_stains": aside} if aside else {})}
     observations, fields, unit, excluded, gate_record = prepare_field_summary_observations(
         report, field_snapshot, request.selection, nuclear, with_gate_record=True)
     keys = ("evaluable_count", "positive_count", "negative_count", "unclassified_count") if gate_record is not None else ()

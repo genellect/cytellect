@@ -15,7 +15,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   const origin = process.env.CYTELLECT_WEB_URL!;
   for (const value of [python, output, api, origin, process.env.CYTELLECT_TEST_DATA_DIR]) expect(value).toBeTruthy();
   await mkdir(output, {recursive: true});
-  execFileSync(python, ["-B", "-c", ["import sys,numpy as np,tifffile", "from pathlib import Path", "from cytellect_analysis.synthetic import synthetic_field", "root=Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)", "for i in range(4):", " channels,_,_=synthetic_field(seed=i)", " tifffile.imwrite(root/f'f{i+1}_c1.tif',channels['dapi'])", " tifffile.imwrite(root/f'f{i+1}_c2.tif',(channels['gfp'].astype(np.uint32)+i*500).astype(np.uint16))"].join("\n"), path.join(output, "inputs")], {env: process.env, stdio: "pipe"});
+  execFileSync(python, ["-B", "-c", ["import sys,numpy as np,tifffile", "from pathlib import Path", "from cytellect_analysis.synthetic import synthetic_field", "root=Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)", "for i in range(4):", " channels,_,_=synthetic_field(seed=i)", " tifffile.imwrite(root/f'f{i+1}_ch1.tif',channels['dapi'])", " tifffile.imwrite(root/f'f{i+1}_ch2.tif',(channels['gfp'].astype(np.uint32)+i*500).astype(np.uint16))"].join("\n"), path.join(output, "inputs")], {env: process.env, stdio: "pipe"});
   const resume = process.env.CYTELLECT_COMPARISON_RESUME;
   if (resume) {
     // Recovery is limited to this exact four-field synthetic fixture by raw-byte hashes.
@@ -24,28 +24,27 @@ test("synthetic fields reach real independent-unit comparison and editable expor
       "store=Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl'));wid=sys.argv[1];w=store.one(workspaces,id=wid)",
       "assert w and not w['deleted']; fs=store.rows(fields,workspace_id=wid);assert len(fs)==4",
       "hashes=lambda files: sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in files)",
-      "assert hashes(store.safe_path('workspaces',wid,'fields').glob('*/*.tif'))==hashes(Path(sys.argv[2]).glob('*.tif'))",
+      "assert sorted(source['sha256'] for f in fs for source in f['image_info']['reading']['sources'])==hashes(Path(sys.argv[2]).glob('*.tif'))",
       "token=secrets.token_urlsafe(32)", "with store.transaction() as conn: conn.execute(sessions.insert().values(digest=digest(token),owner=w['owner'],expires=time.time()+1800,revoked=False))", "print(token)"
     ].join("\n"), resume, path.join(output, "inputs")], {encoding: "utf8", env: process.env, stdio: ["ignore", "pipe", "ignore"]}).trim();
     await page.context().addCookies([{name: "cytellect_dev", value: session, url: api, httpOnly: true, sameSite: "Strict"}]);
   }
   const writes: string[] = []; page.on("request", request => {if (request.method() === "POST") writes.push(new URL(request.url()).pathname);});
-  const files = [1,2,3,4].flatMap(i => [1,2].map(c => path.join(output, "inputs", `f${i}_c${c}.tif`)));
+  const files = [1,2,3,4].flatMap(i => [1,2].map(c => path.join(output, "inputs", `f${i}_ch${c}.tif`)));
   await page.goto(resume ? `/workspace?id=${resume}` : await openEmptyWorkspace(page, "Synthetic comparison"));
   if (!resume) {
     await expect(page.getByTestId("file-input")).toBeEnabled();
     await page.getByTestId("file-input").setInputFiles(files);
-    // Unpaired groups with typed independent units: registered without a form, groups are entered in statistics.
-    await page.getByRole("region",{name:"取り込みの一覧"}).getByRole("button",{name:"追加",exact:true}).click();
+    // Unpaired groups with typed independent units: added without a form, groups are entered in statistics.
     await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/未測定|核の画像を選択/})).toHaveCount(4, {timeout:120000});
-    await page.getByRole("region", {name:"核の画像"}).getByRole("button", {name:"c1", exact:true}).click();
+    await page.getByRole("region", {name:"核の画像"}).getByRole("button", {name:"ch1", exact:true}).click();
     // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
     await page.locator("summary[aria-label='画像の設定']").click();
     await page.getByRole("button", {name:"染色対応", exact:true}).click();
-    await page.getByLabel("c1の染色名", {exact:true}).fill("DAPI");
-    await page.getByLabel("c1の役割", {exact:true}).selectOption("nuclear");
-    await page.getByLabel("c2の染色名", {exact:true}).fill("GFP");
-    await page.getByLabel("c2の役割", {exact:true}).selectOption("measure");
+    await page.getByLabel("ch1の染色名", {exact:true}).fill("DAPI");
+    await page.getByLabel("ch1の役割", {exact:true}).selectOption("nuclear");
+    await page.getByLabel("ch2の染色名", {exact:true}).fill("GFP");
+    await page.getByLabel("ch2の役割", {exact:true}).selectOption("measure");
     await page.getByRole("button", {name:"保存", exact:true}).click();
     await expect(page.getByRole("button", {name:"測定", exact:true})).toBeEnabled({timeout:900000});
     await page.getByLabel("測定する視野", {exact:true}).selectOption("all");
@@ -61,7 +60,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   const options=page.getByRole("complementary", {name:"解析対象"});
   await options.getByRole("radiogroup", {name:"対象",exact:true}).getByRole("radio", {name:"核",exact:true}).click();
   await options.getByRole("combobox", {name:"指標",exact:true}).selectOption("mean");
-  await options.getByRole("combobox", {name:"染色",exact:true}).selectOption("c2");
+  await options.getByRole("combobox", {name:"染色",exact:true}).selectOption("ch2");
   await panel.getByRole("combobox", {name:"解析",exact:true}).selectOption("comparison");
   await panel.getByLabel("実験単位（任意）", {exact:true}).fill("Synthetic independent-unit execution fixture; not biological replicates");
   for (let i = 0; i < 4; i++) {
@@ -107,7 +106,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   expect(result.counts.map((row: {experimental_units: number}) => row.experimental_units)).toEqual([2,2]);
   const report = await (await page.request.get(`${api}/v1/revisions/${job.revision_id}/region-measurements`)).json();
   for (const field of result.field_summary) {
-    const values = report.field_tables[field.field_id].rows.filter((row: {channel_id: string}) => row.channel_id === "c2").map((row: {mean: number}) => row.mean).sort((a: number,b: number) => a-b);
+    const values = report.field_tables[field.field_id].rows.filter((row: {channel_id: string}) => row.channel_id === "ch2").map((row: {mean: number}) => row.mean).sort((a: number,b: number) => a-b);
     const median = values.length % 2 ? values[(values.length - 1)/2] : (values[values.length/2-1]+values[values.length/2])/2;
     expect(field.value ?? field.median ?? field.field_median).toBeCloseTo(median, 10);
   }

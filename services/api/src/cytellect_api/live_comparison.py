@@ -24,8 +24,8 @@ from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonRequestV3,
     WithoutOtherSettings,
 )
-from cytellect_analysis.compartment_review import comparable_region_recipe
-from cytellect_analysis.descriptive_contracts import positive_nuclei_of
+from cytellect_analysis.compartment_review import comparable_region_recipe, recipe_of_field
+from cytellect_analysis.descriptive_contracts import OtherStain, positive_nuclei_of
 from cytellect_analysis.experiment_layout import (
     ComparedGroup,
     ExperimentLayout,
@@ -35,6 +35,7 @@ from cytellect_analysis.experiment_layout import (
 from cytellect_analysis.experiment_strata import design_sha256
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.nuclear_features import is_feature
+from cytellect_analysis.one_colour import common_nuclear
 from cytellect_analysis.positive_nuclei_contracts import BrightnessAxis, Source
 from cytellect_analysis.recalibration import recalibrated_report
 from cytellect_analysis.region_metadata import current_annotations
@@ -45,7 +46,7 @@ from pydantic import Field, model_validator
 from .acquisition import read_missing_records
 from .db import fields, revisions, rows_by_id
 from .files import STORAGE_FAULTS
-from .region_cohorts import channel_meanings
+from .region_cohorts import how_shown, images_of, nuclei_shown
 from .regions import is_region
 from .request_body import Checked
 from .storage import read_json
@@ -226,6 +227,8 @@ class LiveComparison(RegionModel):
     comparisons: list[LiveDifference]
     omnibus: LiveOmnibus | None
     left_out: list[LiveLeftOut]
+    # The images that it does not hold, because the stain that it is about is another one there, or missing.
+    other_stains: list[OtherStain]
     saturated_observations: int
     saturated_fields: int
     p_value: PValueState
@@ -249,6 +252,7 @@ class LiveUndivided(RegionModel):
     reason: Literal["positive_nuclei_not_divided"] = "positive_nuclei_not_divided"
     images: list[str]
     positive: LivePositive
+    other_stains: list[OtherStain]
 
 
 class LiveComparisonAnswer(RegionModel):
@@ -280,8 +284,10 @@ def _positive(judged, nuclei, place: dict[str, int]) -> dict[str, Any]:
                        "positive": judged.positive[shown].tolist() if judged.decision.measured else None}}
 
 
-def _undivided(judged, nuclei) -> LiveUndivided:
-    return LiveUndivided.model_validate({"images": nuclei.images, "positive": _positive(judged, nuclei, {fid: index for index, fid in enumerate(nuclei.images)})})
+def _undivided(judged, source) -> LiveUndivided:
+    nuclei = source.nuclei
+    return LiveUndivided.model_validate({"images": nuclei.images, "positive": _positive(judged, nuclei, {fid: index for index, fid in enumerate(nuclei.images)}),
+                                         "other_stains": source.other_stains})
 
 
 def _without(request: dict[str, Any], control: str | None) -> dict[str, Any]:
@@ -315,6 +321,7 @@ def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
         "comparisons": [_part(LiveDifference, row) for row in value["comparisons"]],
         "omnibus": _part(LiveOmnibus, value["omnibus"]) if value["omnibus"] else None,
         "left_out": [_part(LiveLeftOut, row) for row in value["method_settings"]["left_out"]],
+        "other_stains": value.get("other_stains", []),
         **{name: value["selection"].get(name, 0) for name in ("saturated_observations", "saturated_fields")},
         "p_value": value["p_value"], "notes": value["notes"], "legend": [
             *brightness_sentences(value), *positive_sentences(value), *saturation_lines(value["selection"]),
@@ -325,12 +332,12 @@ def _answer(value: dict[str, Any], judged=None, nuclei=None) -> LiveComparison:
 
 
 def way_of(result: dict[str, Any], report: dict[str, Any], fid: str) -> str:
-    """How the outlines and the values of an image came about: the settings of the detection, what was subtracted, and what its
-    colours were then said to show. A saved set of results (region_cohorts.py) holds images of one way only, so a figure of
-    several could not be kept."""
+    """How the outlines and the values of an image came about: the settings of the detection, what was subtracted, and whether
+    its pixels are those of a picture made for a screen. What its colours are is asked where one is read (one_colour.py). A saved
+    set of results (region_cohorts.py) holds images of one way only, so a figure of several could not be kept."""
     config = result["config"]
-    return json.dumps([report.get("protocol_version", "1.0.0"), config.get("measurement"), comparable_region_recipe(config["recipe"]), channel_meanings(config, fid)],
-                      sort_keys=True)
+    return json.dumps([report.get("protocol_version", "1.0.0"), config.get("measurement"), comparable_region_recipe(config["recipe"]),
+                       config["field_snapshot"][fid]["image_info"].get("input_mode", "native")], sort_keys=True)
 
 
 def supported(selection) -> bool:
@@ -450,10 +457,16 @@ def register_live_comparison_routes(api, store, owner, workspace):
             snapshot[fid] = {**original, "image_info": current_annotations(original["image_info"], current),
                              "metadata": places.get(fid, {})}
             exclusions += [item for item in result["config"].get("exclusions", []) if item["field_id"] == fid]
-        joint = {"analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_masks": masks, "field_failures": [],
+        # Each image shows its nuclei with a colour of its own, whatever ID that has there, as in a saved set of results.
+        order = sorted(tables, key=lambda fid: (registered[fid]["position"] is None, registered[fid]["position"], fid))
+        nuclei = {fid: nuclei_shown(found[fid][1]["config"], fid) for fid in order}
+        most = common_nuclear(images_of(order, snapshot, nuclei))
+        recipe = recipe if most is None else recipe_of_field(recipe, most)
+        shown = how_shown(order, nuclei, recipe)
+        joint = {**shown, "analysis_kind": "region-2d", "protocol_version": protocol, "revision_id": LIVE, "recipe": recipe, "field_tables": tables, "field_masks": masks, "field_failures": [],
                  "excluded_failed_fields": [], "exclusions": exclusions, **({"measurement": policy} if policy is not None else {})}
         # The shared code reads reviewed results only; here the researcher is looking at them.
-        config = {"recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
+        config = {**shown, "recipe": recipe, "field_ids": sorted(tables), "field_snapshot": snapshot, "exclusions": exclusions, "backgrounds": {},
                   "review_record": {"confirmed_at": time.time()}, **({"measurement": policy} if policy is not None else {})}
         if away is not None:
             config["left_out"] = [{"field_id": fid, **{name: places[fid][name] for name in ("condition", "experimental_unit", "pair")}} for fid in sorted(away)]
@@ -504,7 +517,7 @@ def register_live_comparison_routes(api, store, owner, workspace):
                     held, judged = read(), None
                 left = held.left
                 if judged is not None and not judged.decision.measured:
-                    answers.append(_undivided(judged, held.source.nuclei))
+                    answers.append(_undivided(judged, held.source))
                     continue
                 answers.append(_answer(held.told(compare_source(held.source, comparison, judged=judged, nuclei=False)), judged, held.source.nuclei))
             except ValueError as error:

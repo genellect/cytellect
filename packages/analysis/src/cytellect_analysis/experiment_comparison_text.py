@@ -14,6 +14,7 @@ from typing import Any
 from .acquisition_record import SCALES_MAY_DIFFER
 from .figure_style import p_stars, p_text, signed
 from .group_comparison_contracts import metric_scale
+from .one_colour import provenance_of
 
 # One independent unit, several, and the heading of the colours that tell them apart.
 WORDS = {"run": ("experiment", "experiments", "Experiment"), "animal": ("animal", "animals", "Animal")}
@@ -39,6 +40,7 @@ THRESHOLD = ("images that share a threshold hold different types of numbers, who
              "mean something else in each of them")
 APART = {"threshold_types_differ": THRESHOLD,
          "storage_differs": "the images of some groups hold another type of numbers than those of others, so that their values can lie on different scales",
+         "nuclear_stains_differ": "the nuclei of some groups were stained with another dye than those of others, so that their brightness cannot be compared",
          "settings_differ": "some groups were imaged with other settings of the microscope than others, so that a difference may come from the settings",
          "pixel_sizes_differ": "the images of some groups have another size of a pixel, or show another area, than those of others, so that a difference may come from this"}
 NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
@@ -227,9 +229,8 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
 def _where_from(result: dict[str, Any]) -> str:
     """What the background of an image is, by the way in which its table was measured."""
     stain = (result.get("channel") or {}).get("channel_id")
-    records = [item.get("background") for field in result["source_fields"] if field["field_id"] in result["brightness"]["images"]
-               for item in field["channel_provenance"] if item["channel"]["channel_id"] == stain]
-    if any(record is None for record in records):
+    records: list[Any] = [(provenance_of(field, stain) or {}).get("background") for field in result["source_fields"] if field["field_id"] in result["brightness"]["images"]]
+    if None in records:
         return "the median brightness of the place outside the cells that the researcher outlined"
     if any(record.get("background_source") == "automatic_candidate" for record in records):
         return "the median brightness of its automatic background candidate (cytellect-automatic-background 1.0.0)"
@@ -293,6 +294,7 @@ def _how_taken(result: dict[str, Any], codes: Iterable[str]) -> list[str]:
             clause = {
                 "threshold_types_differ": THRESHOLD,
                 "storage_differs": f"the type of the numbers is not the same in all images of {who} and of {whom}, so that their values can lie on different scales",
+                "nuclear_stains_differ": f"not all nuclei of {who} were stained with the same dye as those of {whom}, so that their brightness cannot be compared",
                 "settings_differ": f"{partly}, so that a difference may come from the settings",
                 "settings_differ_in_units": partly, "settings_differ_in_part": partly,
                 "pixel_sizes_differ": f"{sized}, so that a difference may come from this",
@@ -526,9 +528,12 @@ def acquisition_sentences(result: dict[str, Any]) -> list[str]:
     unsaid = tuple(APART) if result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
     sentences = [f"{_capital(clause)}." for clause in (*_how_taken(result, (*unsaid, *codes)), *_on_average(result), *_without(result))]
     saturated, images = result["selection"].get("saturated_observations", 0), result["selection"].get("saturated_fields", 0)
-    if apart := result["acquisition"].get("without_mean"):
-        sentences.append(f"The type of the numbers is not the same in all images of {_listed(apart)}, so that no mean is drawn for {'it' if len(apart) == 1 else 'them'}"
-                         + (f"; the groups are compared within the {words(result)[1]}." if result["acquisition"].get("types_differ_between_units") else "."))
+    apart, within = result["acquisition"].get("without_mean"), words(result)[1]
+    for name, why in (("types_differ_between_units", "The type of the numbers is not the same in all images of {}"),
+                      ("nuclear_stains_differ_between_units", "The nuclei were not stained with the same dye in all images of {}, and dyes differ in brightness")):
+        if apart and name in result["acquisition"]:
+            sentences.append(why.format(_listed(apart)) + f", so that no mean is drawn for {'it' if len(apart) == 1 else 'them'}"
+                             + (f"; the groups are compared within the {within}." if result["acquisition"][name] else "."))
     if result["acquisition"].get("scales_may_differ"):
         sentences.append(SCALES_MAY_DIFFER)
     # Of results that were saved before this was counted for every group (saturation.methods_lines).

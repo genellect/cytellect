@@ -249,6 +249,26 @@ of the whole field in every tile, and the joining of tiles with a stand-in for t
 - [Figures](figures.md): physical/vector/font/source checks.
 - [Browser evidence](web.md), [Fiji installation evidence](fiji.md), and [release path](deployment.md).
 
+## Which colour shows the nuclei
+
+Where no name says it, an import asks the pixels ([`nuclear_colour.py`](../packages/analysis/src/cytellect_analysis/nuclear_colour.py)):
+nuclei are compact parts that lie apart, in no other colour as convex, or in no other as even. In doubt nothing is said, and
+the researcher picks the picture. The answer decides where the detector looks first. The outlines are seen before they are used.
+
+Tried on 2026-12-27 with public images. The rule was made on the first two rows and then not changed any more:
+
+| Images | Right | Wrong | Not told |
+|---|---|---|---|
+| 39 fields whose files name DAPI, Hoechst or DRAQ (files of the makers, varied images) | 13 | 0 | 26 |
+| 69 fields without such a name, judged by eye where a colour was given | 10 | 0 | 59 |
+| 19 fields of ActD and BBBC007 (only the rule on evenness was made on them) | 15 | 0 | 4 |
+| Not seen before: 60 fields of a plate with DAPI and Cy5 | 29 | **1** | 30 |
+| Not seen before: 19 fields in five and two colours, judged by eye where a colour was given | 3 | 0 | 16 |
+
+The wrong one is a field with three cells at its edge. The images of one choice with the same colours are therefore asked together,
+and most of those that say anything decide: so asked, the plate gives DAPI. Not told are mostly sections full of nuclei, single
+cells, and colours that both show nuclei.
+
 ## One place or several
 
 Names such as `WT_c1` and `WT_c2` can mean two stains of one field or two coverslips. The import asks the pixels

@@ -485,6 +485,36 @@ def test_images_of_two_types_that_share_a_limit_are_not_compared():
     assert result["acquisition"]["test_withheld"] == ["acquisition_value_types_differ"] and len(units(result)) == len(images)
 
 
+# --- One colour under several IDs ---
+
+def renamed(report, config, fid, new="ch02"):
+    """The same image from a file that calls the stain otherwise: its table, its record and its description."""
+    field, table = config["field_snapshot"][fid], report["field_tables"][fid]
+    info = field["image_info"]
+    for channel in (*info["channels"], *(item["channel"] for item in table["channel_provenance"])):
+        channel["channel_id"] = new if channel["channel_id"] == "edu" else channel["channel_id"]
+    for row in table["rows"]:
+        row["channel_id"] = new if row["channel_id"] == "edu" else row["channel_id"]
+    if record := info.get("acquisition"):
+        record["channels"] = {new if cid == "edu" else cid: own for cid, own in record["channels"].items()}
+
+
+@pytest.mark.parametrize("metric", ["mean", "integrated", "positive_fraction"])
+def test_a_stain_with_another_id_in_one_image_is_read_there(metric, tmp_path):
+    images = plates(lambda group, plate: {"settings": {"exposure_ms": 100.0}})
+    images["Compound", PLATES[0]].update(settings={"exposure_ms": 200.0}, values=images["Compound", PLATES[0]]["values"] * 2)
+    report, config = saved(images)
+    request = asked(list(dict.fromkeys(group for group, _ in images)), metric)
+    usual = analyze_region_comparison(report, config, request)
+    fid = next(fid for fid, field in config["field_snapshot"].items() if field["metadata"]["condition"] == "Compound" and field["metadata"]["experimental_unit"] == PLATES[0])
+    renamed(report, config, fid)
+    result = analyze_region_comparison(report, config, request)
+    assert units(result) == units(usual) and result["brightness"] == usual["brightness"] and result["positive"] == usual["positive"]
+    assert result["selection"] == usual["selection"] and result["brightness"]["images"][fid]["factor"] == .5 and "other_stains" not in result
+    now, before = ([line for line in told(own, tmp_path / name)[1].splitlines() if own["source_fingerprint"] not in line] for own, name in ((result, "now"), (usual, "usual")))
+    assert now == before
+
+
 # --- Results from before ---
 
 def test_a_result_from_before_the_brightness_was_decided_is_calculated_as_it_was():

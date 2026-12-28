@@ -1,13 +1,7 @@
-import type {Outline} from "./model";
+export interface Outline {id: string; points: [number, number][]}
 
 type Contour = {outline: Outline; state: "included" | "excluded" | "deleted"};
 export type RegionAnnotation = {id: number; x: number; y: number};
-
-/** CSS-pixel fit with a small rounding allowance. Scientific coordinates are untouched. */
-export function imageFit(width: number, height: number, viewportWidth: number, viewportHeight: number) {
-  if (Math.min(width, height, viewportWidth, viewportHeight) <= 0) return 1;
-  return Math.max(0.001, Math.min(Math.max(1, viewportWidth - 2) / width, Math.max(1, viewportHeight - 2) / height));
-}
 
 /** Label anchors use even-odd interior spans, so holes do not acquire cell numbers. */
 export function regionAnnotations(contours: readonly Contour[]): RegionAnnotation[] {
@@ -38,18 +32,6 @@ export function regionAnnotations(contours: readonly Contour[]): RegionAnnotatio
     }
     return best ? [best] : [];
   });
-}
-
-/** Prioritize the selected number and omit overlapping labels at the displayed scale. */
-export function visibleRegionAnnotations(annotations: readonly RegionAnnotation[], zoom: number, selected?: number) {
-  const ordered = [...annotations].sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
-  const visible: RegionAnnotation[] = [];
-  for (const annotation of ordered) {
-    if (visible.length >= 60) break;
-    if (visible.some(other => Math.abs(annotation.x - other.x) * zoom < 14 + 4 * Math.max(String(annotation.id).length, String(other.id).length) && Math.abs(annotation.y - other.y) * zoom < 36)) continue;
-    visible.push(annotation);
-  }
-  return visible;
 }
 
 /** The screen size of a value written on the image (#317 B6): 12 px text, about 0.6 em a character, with a margin. */
@@ -121,14 +103,4 @@ export function placeValueLabels(items: readonly ValueLabelItem[], camera: {scal
     }
   }
   return {placed: placed.sort((a, b) => a.id - b.id), shown: screen.length};
-}
-
-export function scrollToRegion(anchor: RegionAnnotation, zoom: number, viewport: {width:number;height:number;left:number;top:number}, image: {width:number;height:number}) {
-  const x = anchor.x * zoom + Math.max(0, (viewport.width - image.width * zoom) / 2);
-  const y = anchor.y * zoom;
-  const margin = Math.min(32, viewport.width / 4, viewport.height / 4);
-  return {
-    left: x < viewport.left + margin || x > viewport.left + viewport.width - margin ? Math.max(0, x - viewport.width / 2) : viewport.left,
-    top: y < viewport.top + margin || y > viewport.top + viewport.height - margin ? Math.max(0, y - viewport.height / 2) : viewport.top,
-  };
 }

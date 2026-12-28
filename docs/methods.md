@@ -104,6 +104,35 @@ beside 16-bit originals). They are described with their means and runs, and the 
 threshold decided in images of different types which nuclei are positive, as when the control fields hold 16 bits and the others
 fractions (`gfp_gate_value_types_differ`, `channel_gate_value_types_differ`); where no nucleus is left for that, this is the reason.
 
+**One colour of many images** (`one_colour.py`). Images of several days name and number their colours differently. Whether two colours are
+the same is decided in one place, for the results, the sets of results, the gates, the names in figures and the list of stains on the screen. Every
+colour of every image belongs to exactly one class, so the answer does not depend on the order of the images or on their IDs:
+
+| A colour of an image | Its class |
+|---|---|
+| shows the nuclei in this image (by its recorded role, whatever its ID or name) | the nuclei. No other colour is ever one with it, also not under the same ID |
+| has a name: what was stained, with which dye ("NPM1-488") | all colours of that name, in any way to write it (EdU, edu; NCL, nucleolin). NPM1-488 and NPM1-568 are two |
+| has a part of a name: a dye, a line or a shade alone ("488", "Green"), or a target without its dye ("NPM1") | the one name of the analysis that it can be a part of, where there is exactly one, and none of the images holds both; else a class of its own |
+| has no name ("CH2", "c1") | that of the same place (its ID) in the images that were taken alike: as many colours, the nuclei under the same ID. If exactly one name is recorded for that place, it is that name |
+| has the name of another colour of its image | its place decides, as without a name |
+
+- A request names a channel ID. It stands for the nuclei where it shows them in most images, else for the class that most images have under that ID;
+  of equal numbers the first in the order of the images on the screen (`image_order`). Images that were left out decide nothing.
+  Where one ID holds several stains, each rarer one with a name is asked for by the ID and a mark of its name (`ch2--` and ten signs), so the
+  list on the screen offers all of them; rows and exports keep the plain ID.
+- `GFP` alone beside `GFP-NPM1` is one colour by this rule: an empty-vector control is compared with the fusion in one channel, which is what
+  it is made for.
+- Images that do not have the class are left out of that result alone, and the result names them (`other_stains`). Where values are compared within
+  experiments (2.x), an experiment that loses a group by this is left out as well, and said (`unpaired`).
+- The nuclei can have another ID in some images. They are compared by their role and by the way they were detected (the recipe without that ID). A
+  joined revision names one ID in its recipe and the others by field in `nuclear_channels`; every table, saved row and exported file keeps the ID of
+  its own image, and a result says which it read (`measured_channel_id`).
+- Different nuclear stains (DAPI beside Hoechst) show the same nuclei: area, count, shape and the other stains are compared as
+  ever. The mean and integrated brightness of the nuclear stain itself is described, but not tested, because the dyes do not
+  shine alike (`acquisition_nuclear_stains_differ`). Comparison 3.0.0 compares it by the ratios within the runs where every run
+  has one dye throughout.
+- Results that were saved before 2026-12-27 are calculated again without these rules: their images all had the same names.
+
 ### Saturated pixels (saturation/1.0.0)
 
 A pixel is saturated when it holds the largest value that the image can hold: the detector or the file could not go higher, and its
@@ -575,6 +604,18 @@ detection (`outsized`) and the Methods text say how many.
 
 Where the tissue lies beside a background with a texture of its own, more of that texture can be taken for nuclei than before
 ([validation](public-nuclear-size-validation.md#明るい帯のとなりの小さな核)).
+
+**A field without nuclei** (2026-12-28, `nuclear_noise.py`). The detector stretches every image to its own darkest and brightest pixels, so
+it outlines the noise of an empty field. To lose nuclei that can be seen is worse than to count some noise, so objects are taken away in one
+case only: on an enlarged copy, in which one pixel is as wide as a nucleus. Its nuclei count only when the usual one (the median) stands out
+from the noise of the image: its contrast `c` against its surroundings and its area `A` in pixels give `c × √A` of at least 10 times the
+noise of a pixel, which is the root of the squares of the noise (Immerkaer 1996, times √(π/2)) and of one step of the numbers; where
+neighbours differ more than 1.5 times as much across lines 8 px apart as elsewhere (a JPEG), in both directions, also of at least 3 × 8
+times the usual difference across these lines. Otherwise the result is that of 1.2.0.
+
+A size that the researcher gave is not put in doubt. The record names the objects that do not count (`noise`), Methods say why, and the field
+has 0 nuclei: it stays an image of its experiment. In every other empty field noise can be counted, as under 1.2.0:
+[validation](public-nuclear-size-validation.md#核のない視野の雑音).
 
 **Fields beyond 4,096 px.** The size is looked for once and used for the whole field. Up to three windows of 2,048 px are
 taken where neighbouring pixels differ most (mean standard deviation of blocks of 64 px, cut at its 99th percentile; a window
@@ -1672,6 +1713,8 @@ brightnesses of one image, nor for values that were divided by it (`Taken(exposu
 | as images of different types of numbers (8 and 16 bits, whole numbers and fractions) within a unit | not compared (`storage_differs`) |
 | as images of different types in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
 | as images of different types in different units that hold both groups | compared by the ratios within the units, and said for a brightness (`acquisition.types_differ_between_units`). A group whose values lie on more than one scale is drawn without a mean and without a box, an outline or a histogram (`acquisition.without_mean`), and no result, answer or table holds such a mean (`mean_missing_reason`). A group near zero, judged among the values of one type, has no ratios: it is not compared (`storage_differs`) |
+| the brightness of the nuclear stain itself, with different nuclear stains within a unit, or in different units as independent | not compared (`nuclear_stains_differ`) |
+| the same, with one stain in every unit and both groups in the units | compared by the ratios within the units, and said (`acquisition.nuclear_stains_differ_between_units`); a group with several of them is drawn without a mean, as with several types |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
 
 **The type of the numbers** (`acquisition_record.py`, `number_type`; the same in 2.x) is that of the file. Fractions are one type, of 16, 32 or 64
