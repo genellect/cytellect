@@ -297,7 +297,7 @@ class Runner:
             error = "worker_interrupted"
         seconds = boot_seconds + time.monotonic() - begun
         said = {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
-                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": goes_on() and not (on_gpu and error)}
+                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": not (on_gpu and error) and goes_on()}
         if len(json.dumps(said)) > LARGEST_BODY:
             said["outcome"] = None  # The service reads it from the report when somebody needs it.
         try:

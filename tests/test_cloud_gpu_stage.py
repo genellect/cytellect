@@ -93,6 +93,27 @@ def test_a_stopped_gpu_stage_is_repeated_once(web, container, gpu_server, monkey
     assert (row["state"], row["error"]) == ("failed", "worker_interrupted") and not web.tickets.asked
 
 
+def test_an_analysis_that_is_tried_again_gets_the_answers_of_its_own_try_alone(web, container, gpu_server):  # noqa: F811
+    gpu_server.start()
+
+    def answers(job):
+        return {place for place, name in job_bundle(web.store, job).files if name.startswith("gpu/")}
+
+    job = cells(web, 1)["job_id"]
+    assert container.do(web.tickets.asked.pop(), web.base) == "ok"
+    first = web.job(job)
+    assert answers(first) == {first["payload"]["gpu_result_dir"]}
+    web.post(f"jobs/{job}/cancel", 200)
+    assert container.do(web.tickets.asked.pop(), web.base) == "refused"  # and its place is free
+    again = web.job(web.client.post(f"/v1/jobs/{job}/retry").json()["job_id"])
+    assert again["stage"] == "gpu" and again["payload"]["gpu_result_dir"] == first["payload"]["gpu_result_dir"]
+    assert answers(again) == set()  # That stage reads none.
+    assert container.do(web.tickets.asked.pop(), web.base) == "ok"
+    again = web.job(again["id"])
+    assert answers(again) == {again["payload"]["gpu_result_dir"]} != answers(first)
+    assert container.do(web.tickets.asked.pop(), web.base) == "ok" and web.job(again["id"])["state"] == "succeeded"
+
+
 def test_a_container_that_fetches_its_jobs_takes_no_other_one_after_a_failure(web, container, gpu_server, monkeypatch):  # noqa: F811
     """Its server is started again first (infra/modal_analysis.py). The job that waits gets a container all the same."""
     monkeypatch.setenv("CYTELLECT_CELLPOSE_REMOTE_URL", "http://127.0.0.1:9")

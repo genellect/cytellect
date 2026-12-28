@@ -57,7 +57,8 @@ gpu_image = modal.Image.from_registry(GPU_IMAGE, setup_dockerfile_commands=["USE
     "COPY pyproject.toml uv.lock README.md LICENSE ./",
     "COPY packages/analysis packages/analysis",
     "COPY services services",
-    "RUN uv sync --frozen --no-dev --no-editable --extra cloud",
+    "RUN uv sync --frozen --no-dev --no-editable --extra cloud && rm /opt/venv/.lock "
+    "&& python -m compileall -q --invalidation-mode unchecked-hash -x '/tests?/' /opt/venv/lib",
     "COPY engines/cellpose engines/cellpose",
     "RUN install -d -o 10001 -g 10001 /work /work/tmp /work/matplotlib",
 ], context_dir=ROOT).env({
@@ -124,7 +125,7 @@ class GpuContainer(Container):
     """The same with the server that has the model."""
 
     server = None
-    stale = False  # whether the server may still calculate for a job that is over, or has ended
+    stale = False  # whether the server may still calculate for a job that is over, or does not run
 
     def begin_server(self):
         """Whether it answers in time. If not, the job says that it was interrupted, and has another container."""
@@ -156,10 +157,11 @@ class GpuContainer(Container):
     def ask(self, **asked):
         if self.stale:  # Only now: a container that gets no other job is not paid for another start.
             begun = time.monotonic()
-            self.begin_server()
+            self.stale = not self.begin_server()
             self.boot_seconds += time.monotonic() - begun
         answer = super().ask(**asked)
-        self.stale = answer not in ("ok", "refused")  # After a ticket that was refused nothing was calculated.
+        # After a ticket that was refused, or where there was no job, nothing was calculated: a server that did not start is still missing.
+        self.stale = self.stale or answer not in ("ok", "refused")
         return answer
 
     def end(self):
@@ -209,7 +211,7 @@ class Cpu(Container):
 class Gpu(GpuContainer):
     @modal.enter()
     def start(self):
-        self.begin_server()
+        self.stale = not self.begin_server()
         self.begin()
         self.boot_seconds = time.monotonic() - LOADED
 

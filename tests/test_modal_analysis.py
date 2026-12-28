@@ -64,13 +64,17 @@ def test_a_container_costs_what_is_asked_for_and_none_waits(load):
     assert load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"}).asked["timeout"] == 1200
 
 
-def test_the_gpu_image_starts_from_the_published_digest_and_has_the_packages_of_the_other():
+def test_the_gpu_image_starts_from_the_published_digest_and_has_the_packages_of_the_other(load, monkeypatch):
     source = (ROOT / "infra/modal_analysis.py").read_text(encoding="utf-8")
     [published] = re.findall(r'^IMAGE = "([^"]+)"$', (ROOT / "infra/modal_cellpose.py").read_text(encoding="utf-8"), re.M)
     assert re.findall(r'^GPU_IMAGE = "([^"]+)"$', source, re.M) == [published]
     stage = (ROOT / "infra/Dockerfile.python").read_text(encoding="utf-8").split(" AS cloud-packages\n")[1].split("\nFROM ")[0]
-    lines = [line.partition(" && ")[0].removesuffix(" \\") for line in stage.splitlines() if re.match("(ENV|RUN|COPY) ", line)]
-    assert len(lines) == 6 and [line for line in lines if f'"{line}",' not in source] == []
+    lines = [line for line in re.sub(r" \\\n\s*", " ", stage).splitlines() if re.match("(ENV|RUN|COPY) ", line)]
+    placed, image = [], pytest.importorskip("modal").Image
+    real = image.dockerfile_commands
+    monkeypatch.setattr(image, "dockerfile_commands", lambda self, commands, **asked: placed.extend(commands) or real(self, commands, **asked))
+    load(**GIVEN)
+    assert len(lines) == 6 and any("compileall" in line for line in lines) and [line for line in lines if line not in placed] == []
 
 
 def test_the_times_of_a_container_are_longer_than_those_of_a_job(load):
@@ -165,6 +169,20 @@ def test_a_runner_that_does_not_start_is_no_error(container, monkeypatch, capsys
     made.run("a ticket", "https://app.example")
     said = capsys.readouterr().out
     assert '"none"' in said and "/a/path" not in said
+
+
+def test_a_server_that_did_not_start_is_started_again_for_the_next_job(load, monkeypatch):
+    """Whatever was answered in between: for a ticket that was refused, or without a job, nobody needed it."""
+    module, begun, asked = load(**GIVEN), [], []
+    made = plain(module.Gpu, module.GpuContainer)
+    comes_up = iter([False, False, False, True])
+    monkeypatch.setattr(made, "begin_server", lambda: begun.append(1) or next(comes_up), raising=False)
+    monkeypatch.setattr(made, "begin", lambda: None)
+    monkeypatch.setattr(module.Container, "ask", lambda self, **said: asked.append(len(begun)) or said["ticket"])
+    made.start()
+    for answer in ("refused", "ok", "ok", "ok"):
+        made.pull(answer, "https://app.example")
+    assert asked == [2, 3, 4, 4] and not made.stale
 
 
 SERVER = """
