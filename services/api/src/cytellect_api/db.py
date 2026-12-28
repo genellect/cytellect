@@ -531,6 +531,10 @@ def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=Non
         from .cloud.job_queue import facts
 
         job |= facts(conn, workspace_id, kind, payload, config)
+        if job["pool"] == "gpu" and not settings.gpu_containers:
+            from fastapi import HTTPException
+
+            raise HTTPException(409, "gpu_detection_unavailable")
     conn.execute(jobs.insert().values(**job))
     return job["id"]
 

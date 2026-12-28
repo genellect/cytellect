@@ -232,7 +232,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         error = _error_of(body.get("error"))
         if error is None:
             row = store.one(attempts, id=attempt)
-            if row is None or not row["outputs"] or store.files.lacks(row["outputs"]):  # type: ignore[attr-defined]
+            if row is None or row["outputs"] is None or store.files.lacks(row["outputs"]):  # type: ignore[attr-defined]
                 error = "output_missing"
         revision = store.one(revisions, id=job["revision_id"]) if job["kind"] == "analysis" and error is None else None
         seconds = _seconds_of(body.get("usage"))

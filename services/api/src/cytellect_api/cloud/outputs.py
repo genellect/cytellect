@@ -63,7 +63,13 @@ KINDS = {
 }
 
 
+# What the detection on a GPU leaves for the stage after it: the answers, and the codes of the images that it failed for. There may be none.
+ANSWERS = Kind(r"gpu/[0-9a-f]{64}\.(npz|json)", needed=())
+
+
 def _kind(kind: str, stage: str | None) -> Kind | None:
+    if stage == "gpu":
+        return ANSWERS if kind == "analysis" else None
     return KINDS.get(kind) if stage in (None, "main") else None
 
 
@@ -109,7 +115,7 @@ def kept_files(kind: str, stage: str | None, output: Path) -> list[str]:
                 found.append(name)
             elif path.is_symlink() or not re.fullmatch(known.left_out, name):
                 raise ValueError("output_not_allowed")
-    if not {*known.needed} <= {*found} or not _named(kind, output) <= {*found}:
+    if not {*known.needed} <= {*found} or known is not ANSWERS and not _named(kind, output) <= {*found}:
         raise ValueError("output_missing")
     return sorted(found)
 

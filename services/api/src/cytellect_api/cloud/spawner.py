@@ -5,7 +5,7 @@ computer, for the tests and for a try without a provider. A container gets a tic
 import os
 import queue
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,19 +14,19 @@ from ..db import uid
 from .dispatch import Spawner
 
 APP = "cytellect-analysis"
-CLASSES = {"cpu": "Cpu"}  # of the app, by the pool whose jobs they do
+CLASSES = {"cpu": "Cpu", "gpu": "Gpu"}  # of the app, by the pool whose jobs they do
 
 
 def spawner_of(settings: Settings) -> Spawner | None:
     """None where the environment names no account: the jobs wait."""
-    return ModalSpawner(settings.app_origin) if os.environ.get("MODAL_TOKEN_ID") else None
+    return ModalSpawner(settings.app_origin, [pool for pool in CLASSES if pool != "gpu" or settings.gpu_containers]) if os.environ.get("MODAL_TOKEN_ID") else None
 
 
 class ModalSpawner:
     """The library reads the account and its environment from MODAL_TOKEN_ID, MODAL_TOKEN_SECRET and MODAL_ENVIRONMENT."""
 
-    def __init__(self, base: str):
-        self.base, self._classes, self._lock = base, dict[str, Any](), threading.Lock()
+    def __init__(self, base: str, pools: Sequence[str] = tuple(CLASSES)):
+        self.base, self.pools, self._classes, self._lock = base, pools, dict[str, Any](), threading.Lock()
 
     def _container(self, pool: str) -> Any:
         with self._lock:
@@ -44,11 +44,11 @@ class ModalSpawner:
             self._container(pool).pull.spawn(ticket, self.base)
 
     def check(self) -> None:
-        """Whether the containers of each pool are placed. An error of the library where one is not, or the account is refused."""
+        """Whether the containers of each pool are placed. Nothing asks for a GPU where the environment has none. An error of the library where one is not, or the account is refused."""
         import modal
 
-        for name in CLASSES.values():
-            modal.Cls.from_name(APP, name).hydrate()
+        for pool in self.pools:
+            modal.Cls.from_name(APP, CLASSES[pool]).hydrate()
 
 
 class LocalSpawner:

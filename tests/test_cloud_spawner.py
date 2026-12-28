@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -96,7 +97,7 @@ class Library:
     """As much of `modal` as is used."""
 
     def __init__(self):
-        self.calls, self.placed = [], {"Cpu"}
+        self.calls, self.placed = [], {"Cpu", "Gpu"}
         library = self
 
         class Method:
@@ -148,7 +149,8 @@ def test_the_check_says_whether_the_containers_are_placed(web, monkeypatch):  # 
         cli.check_workers(web.settings)
     monkeypatch.setenv("MODAL_TOKEN_ID", "ak-of-nobody")
     cli.check_workers(web.settings)
-    library.placed.clear()
+    library.placed.remove("Gpu")
+    cli.check_workers(replace(web.settings, gpu_containers=0))  # Nothing asks for one there.
     with pytest.raises(LookupError) as missing:
         cli.check_workers(web.settings)
     assert cli.described(missing.value) == "LookupError"  # and nothing of the account

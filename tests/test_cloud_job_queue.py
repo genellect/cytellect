@@ -198,7 +198,7 @@ def test_the_originals_are_made_smaller_when_no_other_job_can_go(store):
     others = [step(store, wid, 0), job(store, wid, 2.0)]
     assert taken(claim(store, limit=2)) == others[::-1]
     cells = step(store, wid, 1, config=CELLS)
-    assert taken(claim(store, containers={"cpu": 3, "gpu": 0})) == [smaller]  # The cells wait for a GPU: they do not stand in its way.
+    assert taken(claim(store, containers={"cpu": 3})) == [smaller]  # The cells wait for a GPU: they do not stand in its way.
     assert row(store, cells, "state") == "queued"
 
 

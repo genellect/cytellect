@@ -113,6 +113,8 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
     """The jobs whose turn it is, in this order, as long as a container of their pool is free and the budget can pay for them."""
     expire(conn, now)
     left = None if budget is None else budget - ledger.spent_usd(conn, now)
+    if containers.get("gpu") == 0:
+        _give_up_on_the_gpu(conn)
     queued = _queued(conn, now)
     if conn.execute(select(service_flags.c.value).where(service_flags.c.key == "accept_analysis")).scalar() is False:
         queued = [job for job in queued if job["images"] is None]
@@ -263,6 +265,13 @@ def _interrupted(conn: Connection, job: Mapping[Any, Any]) -> bool:
     if job["kind"] == "analysis":
         conn.execute(update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed"))
     return False
+
+
+def _give_up_on_the_gpu(conn: Connection) -> None:
+    """The jobs that wait for a GPU when the environment has none any more. Another detection can be chosen for their images."""
+    waiting = select(jobs.c.id).where(jobs.c.state == "queued", jobs.c.pool == "gpu")
+    conn.execute(update(revisions).where(revisions.c.id.in_(waiting.with_only_columns(jobs.c.revision_id))).values(state="failed"))
+    conn.execute(update(jobs).where(jobs.c.id.in_(waiting)).values(state="failed", error="gpu_detection_unavailable", waiting=None))
 
 
 def _wait(conn: Connection, job: Mapping[Any, Any], **values: Any) -> None:

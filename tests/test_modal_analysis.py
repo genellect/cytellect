@@ -2,14 +2,16 @@
 
 import importlib.util
 import json
+import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 GIVEN = {"CYTELLECT_WORKER_IMAGE": f"ghcr.io/somebody/an-image@sha256:{'0' * 64}", "REGISTRY_USERNAME": "somebody", "REGISTRY_PASSWORD": "a-password",
-         "CYTELLECT_CPU_CONTAINERS": "9"}
+         "CYTELLECT_CODE_REVISION": "0" * 40, "CYTELLECT_CPU_CONTAINERS": "9", "CYTELLECT_GPU_CONTAINERS": "4"}
 # In the place of the runner: answers each line with what it got, and ends when it is told to.
 ANSWERS = """
 import json, os, signal, sys
@@ -41,7 +43,7 @@ def load(monkeypatch):
         module = importlib.util.module_from_spec(specification)
         monkeypatch.setitem(sys.modules, specification.name, module)
         specification.loader.exec_module(module)
-        module.asked, module.images = options[0], images
+        module.asked, module.asked_gpu, module.images = *options, images
         return module
 
     return loaded
@@ -52,9 +54,22 @@ def test_a_container_costs_what_is_asked_for_and_none_waits(load):
     asked = {name: value for name, value in module.asked.items() if name != "image"}
     assert asked == {"cpu": (1.0, 1.0), "memory": (4096, 5120), "max_containers": 9, "min_containers": 0, "buffer_containers": 0, "retries": 0,
                      "scaledown_window": 10, "timeout": 600, "startup_timeout": 180, "restrict_modal_access": True}
-    [(tag, about)] = module.images
+    gpu = {name: value for name, value in module.asked_gpu.items() if name != "image"}
+    assert gpu == {**asked, "gpu": "L40S", "cpu": (2.0, 2.0), "memory": (8192, 10240), "max_containers": 4}
+    [(tag, about), (published, about_gpu)] = module.images
     assert tag == GIVEN["CYTELLECT_WORKER_IMAGE"] and about["secret"] is not None
+    assert published == module.GPU_IMAGE and "secret" not in about_gpu
+    assert load(**{**GIVEN, "CYTELLECT_GPU_CONTAINERS": "0"}).asked_gpu["max_containers"] == 1  # Modal takes no 0, and nothing asks.
     assert load(**GIVEN, CYTELLECT_DISPATCH_MODE="pull").asked["timeout"] == 1200
+
+
+def test_the_gpu_image_starts_from_the_published_digest_and_has_the_packages_of_the_other():
+    source = (ROOT / "infra/modal_analysis.py").read_text(encoding="utf-8")
+    [published] = re.findall(r'^IMAGE = "([^"]+)"$', (ROOT / "infra/modal_cellpose.py").read_text(encoding="utf-8"), re.M)
+    assert re.findall(r'^GPU_IMAGE = "([^"]+)"$', source, re.M) == [published]
+    stage = (ROOT / "infra/Dockerfile.python").read_text(encoding="utf-8").split(" AS cloud-packages\n")[1].split("\nFROM ")[0]
+    lines = [line.partition(" && ")[0].removesuffix(" \\") for line in stage.splitlines() if re.match("(ENV|RUN|COPY) ", line)]
+    assert len(lines) == 6 and [line for line in lines if f'"{line}",' not in source] == []
 
 
 def test_the_times_of_a_container_are_longer_than_those_of_a_job(load):
@@ -91,14 +106,14 @@ def container(load, tmp_path, monkeypatch):
     monkeypatch.setenv("MODAL_TASK_SECRET", "of Modal")
     monkeypatch.setenv("CYTELLECT_FAST_PATHS", "measurement")
     # Without Modal's wrapper: its methods are called as those of any object.
-    made = type("Plain", (), {name: (part.raw_f if hasattr(part, "raw_f") else part) for name, part in vars(user_class(module)).items()
-                              if name in ("start", "_begin", "_ask", "run", "pull", "stop")})()
+    made = plain(module.Cpu, module.Container)
     yield made, log, module
     made.stop()
 
 
-def user_class(module):
-    return module.Cpu._get_user_cls()
+def plain(placed, base):
+    return type("Plain", (base,), {name: getattr(part, "raw_f", part) for name, part in vars(placed._get_user_cls()).items()
+                                   if name in ("start", "run", "pull", "stop")})()
 
 
 def test_the_runner_sees_nothing_of_modal_and_the_start_is_counted_once(container):
@@ -129,3 +144,49 @@ def test_a_runner_that_does_not_start_is_no_error(container, monkeypatch, capsys
     made.run("a ticket", "https://app.example")
     said = capsys.readouterr().out
     assert '"none"' in said and "/a/path" not in said
+
+
+SERVER = """
+import http.server, sys, time
+class Answers(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/health" else 404); self.end_headers()
+    def log_message(self, *_): pass
+time.sleep(0.3)
+server = http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Answers)
+server.serve_forever()
+"""
+
+
+def test_the_container_with_a_gpu_waits_for_its_server_and_starts_it_again_after_a_failure(load, tmp_path, monkeypatch):
+    import socket
+
+    module = load(**GIVEN)
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    monkeypatch.setattr(module, "GPU_SERVER", f"http://127.0.0.1:{port}")
+    real, servers, log = module.subprocess.Popen, [], tmp_path / "asked.jsonl"
+
+    def begin(command, *, user, group, extra_groups, cwd, env, **options):
+        assert (user, group, extra_groups) == (10001, 10001, []) and not [name for name in env if name.startswith("MODAL_")]
+        if command[-1].endswith("server.py"):
+            assert env["CYTELLECT_REQUIRE_GPU"] == "1" and env["CYTELLECT_CELLPOSE_HOST"] == "127.0.0.1"
+            servers.append(real([sys.executable, "-c", SERVER, str(port)], env=env))
+            return servers[-1]
+        return real([sys.executable, "-c", ANSWERS, str(log)], env=env, **options)
+
+    monkeypatch.setattr(module.subprocess, "Popen", begin)
+    monkeypatch.setenv("MODAL_TASK_SECRET", "of Modal")
+    made = plain(module.Gpu, module.GpuContainer)
+    begun = time.monotonic()
+    made.start()
+    try:
+        assert time.monotonic() - begun > 0.3 and made.boot_seconds > 0
+        made.run("a ticket", "https://app.example")
+        assert len(servers) == 1 and servers[0].poll() is None
+        made.run("dies", "https://app.example")
+        assert len(servers) == 2 and servers[0].poll() is not None and servers[1].poll() is None
+    finally:
+        made.stop()
+    assert servers[1].wait(10) is not None

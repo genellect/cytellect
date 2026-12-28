@@ -5,6 +5,7 @@ import queue
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,26 @@ def _settings(data):
     return Settings(**data["settings"])
 
 
-def _run_job(store, settings, job, descriptor, bundle=None):
+@contextmanager
+def _answers_in(answers):
+    """For one job: where the answers of the GPU server are kept, or read instead of asking it (cellpose_engine.ANSWERS)."""
+    if answers is None:
+        yield
+        return
+    from cytellect_analysis.cellpose_engine import ANSWERS, ANSWERS_MODE, INTERRUPTED
+    chosen = {ANSWERS: answers["folder"], ANSWERS_MODE: answers["mode"], "CYTELLECT_CELLPOSE_REMOTE_URL": answers["url"]}
+    before = {name: os.environ.get(name) for name in chosen}
+    os.environ.update(chosen)
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            os.environ.pop(name) if value is None else os.environ.update({name: value})
+    if (Path(answers["folder"]) / INTERRUPTED).exists():
+        raise ValueError("worker_interrupted")
+
+
+def _run_job(store, settings, job, descriptor, bundle=None, answers=None):
     """One job's handler and its status file; unknown exception text is never persisted. With a `bundle` the job reads that alone."""
     output = descriptor.parent / "output"
     try:
@@ -68,7 +88,7 @@ def _run_job(store, settings, job, descriptor, bundle=None):
             raise ValueError("job_kind_not_allowlisted")
         from cytellect_analysis.steps import signs_go_to
         from cytellect_analysis.temporary_storage import scratch_ownership_scope
-        with scratch_ownership_scope(store.files.work("runs")), signs_go_to(descriptor.parent / SIGN):
+        with scratch_ownership_scope(store.files.work("runs")), signs_go_to(descriptor.parent / SIGN), _answers_in(answers):
             handlers[job["kind"]]()
         if bundle is not None and store.missing:  # Also what an image was only left out for.
             raise ValueError("bundle_incomplete")
@@ -107,7 +127,7 @@ def main():
 
     threading.Thread(target=watchdog, daemon=True).start()
     try:
-        _run_job(store, settings, job, descriptor, data.get("bundle"))
+        _run_job(store, settings, job, descriptor, data.get("bundle"), data.get("answers"))
     finally:
         stopped.set()
 
@@ -207,7 +227,7 @@ def session(parent_pid):
             with switching:
                 current["job"] = job
             try:
-                _run_job(store, settings, job, descriptor, data.get("bundle"))
+                _run_job(store, settings, job, descriptor, data.get("bundle"), data.get("answers"))
             finally:
                 with switching:
                     current["job"] = None

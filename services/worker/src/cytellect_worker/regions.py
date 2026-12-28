@@ -87,6 +87,8 @@ REGION_FIELD_ERRORS = {
     "cellpose_remote_version_mismatch", "cellpose_remote_input_too_large", "cellpose_remote_input_invalid",
     "cellpose_remote_gpu_required", "cellpose_remote_disabled", "cellpose_remote_quota_exceeded",
     "cellpose_remote_revoked", "cellpose_remote_auth_required",
+    # In the Web service, whose detection and measurement run in two containers (cellpose_engine.ANSWERS).
+    "cellpose_answer_recorded", "cellpose_answer_missing",
     "region_input_file_missing", "region_input_file_size_mismatch", "region_input_file_hash_mismatch",
     "region_source_array_invalid", "region_source_shape_or_dtype_invalid",
     "region_source_snapshot_missing", "region_source_snapshot_mismatch", "region_field_kind_mismatch",
