@@ -27,8 +27,8 @@ interface Props {
   /** The part of a field's name that differs from the others' (#326 U09). */
   shortName?:(field:{id:string;label:string})=>string;
   design:ExperimentDesign;fields:ReviewField[];runtime:Runtime;target:ReviewTarget;
-  /** Which channel shows the chosen stain in an image, and whether it is that stain: an image without it shows another one, on its own range. */
-  channelOf:(field:ReviewField)=>{channel:string;chosen:boolean};
+  /** Which channel shows the chosen stain in an image, and whether it is that stain: an image without it (`missing`) shows another one, on its own range. */
+  channelOf:(field:ReviewField)=>{channel:string;chosen:boolean;missing?:string};
   /** The stains of all images: what one is called there, and which channel shows it in an image (one_colour.py). */
   stains:{of:(fieldId:string,channel:string)=>string;in:(fieldId:string,stain:string)=>string|null};
   /** The selected field shows in its group's pane, with the selected region (the workspace's one selection). */
@@ -136,6 +136,8 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
   return <div className={styles.pair} data-placement={layout.placement} data-compact={demo?undefined:""}>
     {panes.map((pane,index)=>{
       const field=pane.field,channel=field?channelOf(field).channel:"";
+      // The merge shows the stains together, each in its colour.
+      const absent=field&&!(merged&&compositeLayers(field).length>1)?channelOf(field).missing:undefined,shownName=field?channelName(field.channels.find(ch=>ch.id===channel)??{id:channel}):"";
       // A detection preview (for example an AI proposal) is shown as in one field, read-only until adopted.
       const savedView=field&&historical?.target===target&&historical.result.field===field.id?historical:undefined,saved=savedView?.result;
       const candidate=field&&!saved?r.shownCandidate(field.id,target):undefined,value=field?saved||candidate||r.currentResult(field.id,target):undefined;
@@ -171,6 +173,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
       return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested?"":undefined}>
         <header className={styles.paneHead}>
           <strong title={pane.group.label}>{pane.group.label}</strong>{onControl?<button type="button" className={styles.control} aria-pressed={pane.group.id===design.control_group_id} disabled={controlDisabled||pane.group.id===design.control_group_id} title="差は、処理 − 対照で示します" onClick={()=>onControl(pane.group.id)}>{pane.group.id===design.control_group_id?"対照":"対照にする"}</button>:pane.group.id===design.control_group_id&&<span className={styles.badge}>対照</span>}
+          {field&&absent&&<span className={styles.absent} title={`この画像には${absent}がないため、${shownName}を表示しています`}>{absent}なし：{shownName}を表示</span>}
           {stratumName&&<span className={styles.badge} title="この実験回・この層の視野のみ表示">層：{stratumName}</span>}
           {pane.ids.length>1&&<select title={field?.label} aria-label={`${pane.group.label} の視野`} value={field?.id} onChange={event=>{const id=event.target.value;setChosen(previous=>({...previous,[pane.key]:id}));
             // The chosen field is also the selected one, so measuring and candidates act on what is shown.

@@ -145,7 +145,7 @@ describe("outlines that wait to be used", () => {
     const run = await adapter.startWorkspaceRun("w", {field_ids: ["f1"]}), again = {...run, id: "run-again", steps: run.steps.map(step => ({...step, revision_id: `${step.revision_id}-again`}))};
     adapter.startWorkspaceRun.mockResolvedValue(again);adapter.waitWorkspaceRun.mockResolvedValue(again);
     adapter.readResult.mockImplementation(async (revision: string, field: string) => ({...result(revision, field), masks: {regions: [{id: 1, points: [[0, 0], [9, 0], [9, 9]]}], metadata: {mask_revision_id: "another"}}}) as never);
-    await expect(runtime.acceptRun("nucleoli")).rejects.toThrow("輪郭を確かめてから");
+    await expect(runtime.acceptRun("nucleoli")).rejects.toThrow("いまの輪郭を確かめてください");
     expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(1);expect(runtime.candidateResult("f1", "nucleoli")?.masks.metadata.mask_revision_id).toBe("another");
     // What the researcher sees now is used at the next press.
     await runtime.acceptRun("nucleoli");expect(adapter.acceptWorkspaceRun).toHaveBeenCalledTimes(2);

@@ -479,7 +479,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const there=[...seen].filter(([id])=>!!fieldOf(id)&&!fieldOf(id)?.exclusionReason),again=there.filter(([id,{used}])=>currentTargets.get(id)?.[target]?.result.revision===used);
     const same=(one:SavedResult,other:SavedResult|undefined)=>!!other&&(one.masks.metadata.mask_revision_id===other.masks.metadata.mask_revision_id||JSON.stringify(one.masks.regions)===JSON.stringify(other.masks.regions));
     if(again.length)await runInternal(target,again.map(([id])=>id),true);
-    if(again.length<seen.size||again.some(([id,{found}])=>(Object.keys(found) as ReviewTarget[]).some(key=>!!found[key]&&!same(found[key].result,candidate(id,key)?.result))))throw new Error("ほかの画面での変更を読み込みました。輪郭を確かめてから、もう一度押してください。");
+    if(again.length<seen.size||again.some(([id,{found}])=>(Object.keys(found) as ReviewTarget[]).some(key=>!!found[key]&&!same(found[key].result,candidate(id,key)?.result))))throw new Error("ほかの画面での変更を読み込みました。いまの輪郭を確かめてください。");
     try{return await accept();}catch(error){throw outdated(error)?new Error("画像の染色か採用が、ほかの画面で変わりました。もう一度操作してください。"):error;}
   }
   async function checkCurrent(){const id=workspace();if(!await adapter.isSelectionCurrent(id))throw new Outdated("別の画面で採用状態が変わりました。再読み込みしてください。");if((await adapter.getChannelAssignments(id)).version!==state.assignments.version)throw new Outdated("染色設定が変更されています。再読み込みしてください。");}

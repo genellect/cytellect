@@ -4,7 +4,7 @@ import {defaultNucleolarMarker,nclObjectDetector,nextNucleolarBasis,nucleolarBas
 import {Fragment,Suspense,memo,useCallback,useContext,useEffect,useEffectEvent,useLayoutEffect,useMemo,useReducer,useRef,useState,useSyncExternalStore,type CSSProperties,type DragEvent,type ReactNode} from "react";
 import {useSearchParams} from "next/navigation";
 import {NUCLEAR_STAIN_MISSING,NUCLEAR_STAIN_REQUIRED,useWorkspaceRuntime,type RuntimeSettings} from "@/lib/workspace/use-workspace-runtime";
-import {askedColour,channelIn,colourIn,useColours,type ChosenStain} from "@/lib/workspace/use-colours";
+import {askedColour,channelIn,colourIn,colourOf,useColours,type ChosenStain} from "@/lib/workspace/use-colours";
 import {RESULTS_FAILED,channelChoice,channelName,listChannel,listImage,unreadRows,type ReviewField,type ReviewTarget} from "@/lib/workspace/review-preview";
 import {metricChoice,metricForSubject,metricStructure,metricTarget,metricUsesChannel,nucleusPositivity,withReading} from "@/lib/workspace/metric-catalog";
 import {MetricSelect} from "./MetricSelect";
@@ -289,10 +289,12 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   // The public demo keeps every stain, as recorded: the choice is the researcher's workspace's (display only).
   const overlay=field&&!demo?overlayChoice?.key===requestKey?overlayChoice.ids:overlayChannels(field,requestedIn(field.id),nucleolarMarker):null;
   const overlayShown=field?compositeLayers(field,overlay).map(layer=>layer.channel):[];
-  /** Side by side: what each image shows, and the stains of the merge as each of them holds them. */
+  /** Side by side: what each image shows, and the stains of the merge as each of them holds them. An image without the chosen stain shows
+   * another one and says so (`missing`): bright nuclei beside a dim stain would read as an effect of the treatment. */
+  const wanted=chosenStain?colourOf(colours,chosenStain):colourIn(colours,field?.id,actualChannel);
   const shownIn=(value:ReviewField)=>{const own=value.id===field?.id?actualChannel:channelOf(value),usual=markerChannel?value.channels.find(ch=>ch.id===markerChannel)?.id:undefined,nuclear=value.nuclearChannelId??value.channels.find(ch=>ch.role==="nuclear")?.id;
     const channel=own||(chosenStain?undefined:usual)||nuclear||value.channels[0]?.id||"";
-    return {channel,chosen:!colours.length||!!field&&colourIn(colours,value.id,channel)===colourIn(colours,field.id,actualChannel)};};
+    const chosen=!colours.length||colourIn(colours,value.id,channel)===wanted;return {channel,chosen,missing:chosen?undefined:wanted?.label};};
   const pairStains={of:(id:string,channel:string)=>colourIn(colours,id,channel)?.channel_id??channel,in:(id:string,stain:string)=>channelHere(id,stain)??(fields.find(value=>value.id===id)?.channels.some(ch=>ch.id===stain)&&!colourIn(colours,id,stain)?stain:null)};
   const overlayIn=(value:ReviewField)=>demo?null:!field||value.id===field.id?overlay:overlayChoice?.key===requestKey?overlayChoice.ids.flatMap(id=>pairStains.in(value.id,pairStains.of(field.id,id))??[]):overlayChannels(value,requestedIn(value.id),nucleolarMarker);
   function chooseOverlay(id:string,on:boolean){const next=on?[...new Set([...overlayShown,id])]:overlayShown.filter(value=>value!==id);if(next.length)setOverlayChoice({key:requestKey,ids:next});}
@@ -859,6 +861,9 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   // and groups of the folders and a control named as one. Each is shown with its source where it is changed (染色対応,
   // 実験, the panes' headers). Fields added in this session are also placed in a design that exists already.
   const [added,setAdded]=useState<ReadonlySet<string>>(new Set());
+  // An image is placed by its names once: one that stood in the design and was taken out stays out.
+  const placedIds=JSON.stringify(Object.keys(experiment?.fields??{}));
+  useEffect(()=>{const placed=new Set(JSON.parse(placedIds) as string[]);setAdded(previous=>[...previous].some(id=>placed.has(id))?new Set([...previous].filter(id=>!placed.has(id))):previous);},[placedIds]);
   // What another window brings is prepared by that one: two would save over each other.
   const theirs=new Set(imports.items.flatMap(item=>item.theirs?item.view?.fields.map(value=>value.field_id)??[]:[]));
   const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],...takenAs(value),
@@ -1038,7 +1043,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
           </div>
           {assignments&&<AssignmentEditor key={field.id} field={field} runtime={r} onSave={(values,alone)=>saveStains(values,field.id,alone)} onDone={()=>setAssignments(false)} onError={setLocalError}/>}
           {picker&&<div className={styles.comparisonPicker}>{planes.map(value=><label key={value.key}><input type="checkbox" checked={picked.includes(value.key)} onChange={e=>setPicked(previous=>e.target.checked?[...previous,value.key]:previous.filter(key=>key!==value.key))}/>{value.field.label} · {channelName(value.channel)}</label>)}<button className={styles.icon} aria-label="比較対象を閉じる" onClick={()=>setPicker(false)}><Icon name="close"/></button></div>}
-          {pairActive?<PairStage shortName={shortName} design={experiment!} fields={fields} runtime={r} target={target} channelOf={shownIn} stains={pairStains} selectedField={field.id} region={region} historical={historical} onSelect={(id,ch,n)=>{setSelected(id);setStain({channel:ch,field:id});setRegion(n);}} onEditing={setEditing} runId={pairRunId} linked={pairLinked} tables={pairTables} onDisplay={setPairDisplay} composite={pairMerged} overlay={overlayIn} demo={demo} requested={pairRequest} onControl={demo?undefined:id=>void act(()=>r.saveExperiment({...experiment!,control_group_id:id}))} controlDisabled={actionBusy}
+          {pairActive?<PairStage shortName={shortName} design={experiment!} fields={fields} runtime={r} target={target} channelOf={shownIn} stains={pairStains} selectedField={field.id} region={region} historical={historical} onSelect={(id,ch,n)=>{const value=fields.find(value=>value.id===id);setSelected(id);if(!value||shownIn(value).chosen)setStain({channel:ch,field:id});setRegion(n);}} onEditing={setEditing} runId={pairRunId} linked={pairLinked} tables={pairTables} onDisplay={setPairDisplay} composite={pairMerged} overlay={overlayIn} demo={demo} requested={pairRequest} onControl={demo?undefined:id=>void act(()=>r.saveExperiment({...experiment!,control_group_id:id}))} controlDisabled={actionBusy}
             colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={partitionFor}/>:<ImageStage planes={visible} target={target} fieldId={field.id} region={region} rows={rows} unread={unread} onRegion={setRegion} onSelect={(id,ch,n)=>{setSelected(id);setStain({channel:ch,field:id});setRegion(n);}} onOpen={openField} runtime={r} editing={editing} onEditing={setEditing} colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={colorShown==="compartments"?partitionFor(field):undefined} historical={historical} backgrounds={backgrounds} backgroundDraw={backgroundDraw?{field:backgroundDraw.field,requestId:backgroundDraw.id,onSave:saveBackground,onCancel:()=>setBackgroundDraw(null)}:undefined} viewport={viewport} onViewport={(fid,value)=>setViewport(previous=>({...previous,[fid]:value}))} composite={merged} demo={demo} rowsField={rowsField} nucleusTable={nucleusTableSource} sideTable={!table&&(!!result||!!nucleusTableSource)} onSideTable={setSideRoom}
             requested={pairRequest} first={requestFirst} overlay={overlay}/>}
           {/* Side by side, each pane lists its own measurements; this row then only carries the selected field's actions. */}
