@@ -1980,6 +1980,8 @@ reads no pixel. The compared brightness of a region is `(measured − background
 
   The bound was chosen on these pictures; there is no separate set. 25 and 7 pictures hold no open piece: nothing makes up for it there. A background that
   really is higher in a crowded image (light from out of focus) is taken too low by this.
+- **A colour with another ID in some images** is read under the ID that it has there ([one colour of many images](#values-of-any-type-any-number-of-channels-any-size-2026-12-25)): its background, settings, saturation and pixels. Images without it
+  take no part, neither in this decision nor in the limits between positive and negative nuclei, and the result names them.
 - **All images above their background, or none.** An image without a level of its own gets the middle one of the images of the
   same experiment that were taken with the same settings. When one is still missing, all values stay as recorded
   (`basis: "as_recorded"`), because a mixture would compare a corrected with an uncorrected image.
