@@ -5,21 +5,26 @@ container makes is made by the handlers of the worker in this process. tests/tes
 """
 
 import http.client
+import json
 import threading
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
 from cytellect_api.cloud import tickets, worker_routes
 from cytellect_api.cloud.outputs import packed_files
 from cytellect_api.db import Store, attempts, jobs, revisions, uid, usage_ledger
-from cytellect_api.files import StoredFileDamaged
+from cytellect_api.files import StorageError, StoredFileDamaged
 from cytellect_worker.cloud.run import run_bundle
 from fake_containers import KEY
 from fake_s3 import FakeS3
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from test_cloud_publish import analysis_of, registered
 from test_saved_files import Workspace
-from web_service import Service, fetched
+from web_service import ORIGIN, Service, fetched
 
 WORKER = "/v1/internal/worker/"
 
@@ -161,6 +166,30 @@ def test_an_undeclared_output_is_refused(web, tmp_path):
     assert web.client.post(WORKER + "outputs", content=b"[" * 100_000, headers={"authorization": f"Bearer {session}"}).status_code == 422
 
 
+def test_a_large_body_needs_no_more_than_the_ticket(web):
+    """A container is nobody who has signed in, as whoever asks with web.client is."""
+    queued = web.analysis()
+    headers = {"authorization": f"Bearer {web.start(web.tickets.asked[0])['session']}"}
+    container = TestClient(web.app, base_url=ORIGIN, headers=headers)
+    one = {"bytes": 1, "sha256": "0" * 64, "stored_bytes": 1}
+    files = [{"path": name, **one} for name in ("measurements.json", "provenance.json", *(f"{number}/labels.npy" for number in range(1000)))]
+    assert len(json.dumps(files)) > 64 * 1024
+    answer = container.post(WORKER + "outputs", json={"files": files})
+    assert answer.status_code == 200 and len(answer.json()["uploads"]) == 1002
+    assert container.post(WORKER + "outputs", content=b" " * (8 * 1024**2 + 1)).status_code == 413
+    assert container.post(WORKER + "finish", json={"error": "analysis_failed", "outcome": "a" * 100_000}).json() == {"accepted": True}
+    assert web.job(queued["job_id"])["state"] == "failed"
+
+
+def test_the_database_is_not_asked_for_a_ticket_that_is_not_ours(web, monkeypatch):
+    web.analysis()
+    (ticket,) = web.tickets.asked
+    monkeypatch.setattr(Store, "now", lambda *_arguments: pytest.fail("asked"))
+    for wrong in ("v1.a.b", ticket[:-2] + "AA", ""):
+        for route in ("start", "heartbeat", "outputs", "finish"):
+            assert web.ask(route, wrong, 401) == {"detail": "ticket_invalid"}
+
+
 def test_a_missing_output_fails_the_job(web, tmp_path):
     queued = web.analysis()
     work = web.start(web.tickets.asked[0])
@@ -209,9 +238,9 @@ def test_a_container_that_fetches_its_job_gets_one_at_a_time_and_none_while_all_
     web.app.state.spawner = None
     ones = [web.analysis()["job_id"] for _ in range(2)]
 
-    def claim(status=200, nonce="n", **changed):
+    def claim(status=200, nonce="n", following=False, **changed):
         ticket = tickets.make(KEY, {"use": "claim", "env": "staging", "pool": "cpu", "probe": False, "exp": 9e9, **changed})
-        answer = web.client.post(WORKER + "claim", json={"worker": {"nonce": nonce}}, headers={"authorization": f"Bearer {ticket}"})
+        answer = web.client.post(WORKER + "claim", json={"worker": {"nonce": nonce}, "next": following}, headers={"authorization": f"Bearer {ticket}"})
         assert answer.status_code == status, answer.text
         return answer.json() if status != 204 else None
 
@@ -226,7 +255,21 @@ def test_a_container_that_fetches_its_job_gets_one_at_a_time_and_none_while_all_
     # Those that wait for the storage are tried only by a container that the maintenance has started.
     web.ask("finish", following["session"], error="storage_unavailable", next=True)
     claim(204, nonce="third")
+    claim(204, nonce="third", following=True, probe=True)  # and by it only once
     assert claim(nonce="third", probe=True)["job"] == ones[1]
+
+
+def test_the_jobs_that_become_free_with_an_end_get_containers_besides_the_one_that_goes_on(tmp_path, storage):
+    web = Web(tmp_path, storage, cpu_containers=3)
+    ones = [web.analysis()["job_id"] for _ in range(3)]
+    session = web.start(web.tickets.asked[0])["session"]
+    with web.store.transaction() as conn:  # The other two are ready again.
+        conn.execute(update(jobs).where(jobs.c.id.in_(ones[1:])).values(state="queued", lease=None, lease_until=None, started=None))
+    object.__setattr__(web.settings, "dispatch_mode", "pull")
+    woken = []
+    web.app.state.spawner = SimpleNamespace(wake=lambda pool, ticket: woken.append(pool))
+    web.ask("finish", session, error="job_memory_limit", next=True)
+    assert woken == ["cpu"]
 
 
 def test_a_job_whose_bundle_cannot_be_made_fails_and_says_why(web, monkeypatch):
@@ -238,6 +281,30 @@ def test_a_job_whose_bundle_cannot_be_made_fails_and_says_why(web, monkeypatch):
     web.start(web.tickets.asked[0], 409)
     job = web.job(queued["job_id"])
     assert job["state"] == "failed" and job["error"] == "stored_file_damaged"
+
+
+@pytest.mark.parametrize("fault, status", [(HTTPException(503, "busy_try_again"), 503), (OperationalError("", {}, Exception()), 500)])
+def test_a_database_that_is_busy_ends_no_job(web, monkeypatch, fault, status):
+    def busy(store, job):
+        raise fault
+
+    queued = web.analysis()
+    (ticket,) = web.tickets.asked
+    with monkeypatch.context() as patched:
+        patched.setattr(worker_routes, "job_bundle", busy)
+        web.start(ticket, status)
+    assert web.job(queued["job_id"])["state"] == "running" and web.start(ticket)["job"] == queued["job_id"]
+
+
+def test_a_job_whose_bundle_the_storage_does_not_give_waits_for_it(web, monkeypatch):
+    def silent(store, job):
+        raise StorageError("ReadTimeoutError")
+
+    queued = web.analysis()
+    monkeypatch.setattr(worker_routes, "job_bundle", silent)
+    web.start(web.tickets.asked[0], 409)
+    job = web.job(queued["job_id"])
+    assert (job["state"], job["waiting"], job["attempts"]) == ("queued", "storage", 0)
 
 
 def test_an_outcome_speaks_of_the_images_of_its_analysis_alone():

@@ -39,9 +39,8 @@ class ModalSpawner:
     def spawn(self, pool: str, ticket: str) -> str:
         return self._container(pool).run.spawn(ticket, self.base).object_id
 
-    def wake(self, pool: str, count: int, ticket: str) -> None:
-        for _ in range(count):
-            self._container(pool).pull.spawn(ticket, self.base)
+    def wake(self, pool: str, ticket: str) -> None:
+        self._container(pool).pull.spawn(ticket, self.base)
 
     def check(self) -> None:
         """Whether the containers of each pool are placed. Nothing asks for a GPU where the environment has none. An error of the library where one is not, or the account is refused."""
@@ -64,9 +63,8 @@ class LocalSpawner:
         self._put("do", ticket)
         return uid()
 
-    def wake(self, pool: str, count: int, ticket: str) -> None:
-        for _ in range(count):
-            self._put("pull", ticket)
+    def wake(self, pool: str, ticket: str) -> None:
+        self._put("pull", ticket)
 
     def _put(self, how: str, ticket: str) -> None:
         with self._lock:

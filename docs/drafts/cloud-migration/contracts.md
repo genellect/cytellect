@@ -56,7 +56,7 @@
 | `CYTELLECT_IDENTITY_KEYS` | API | — | 身元の書類（§7）を確かめる公開鍵の JWKS |
 | `CYTELLECT_TICKET_KEY` | API | — | 解析の票（§6.3）の署名の鍵。32 バイトの base64url |
 | `CYTELLECT_MAINTENANCE_CALLERS` | API | — | 定期処理の窓口を呼べるサービスアカウント（カンマ区切り） |
-| `CYTELLECT_DISPATCH_MODE` | API | `push` | `push`（1 件ずつ渡す）、`pull`（台が取りに来る）、`off` |
+| `CYTELLECT_DISPATCH_MODE` | API、台を置く時 | `push` | `push`（1 件ずつ渡す）、`pull`（台が取りに来る）、`off`。`pull` に替える時は、先に台を置き直す（台の `timeout` が変わる） |
 | `CYTELLECT_CPU_CONTAINERS` / `CYTELLECT_GPU_CONTAINERS` | API、台を置く時 | `9` / `4` | 同時に動かす台の上限。GPU が `0` なら、GPU を使う検出を受け付けない |
 | `CYTELLECT_BUDGET_USD` | API | — | 用途ごとの月の枠（JSON：`{"production": …}`）。値は別紙 |
 | `CYTELLECT_LAB_LIMITS` | API | — | 段階 4 から。研究室ごとの枠の既定の値（JSON：`images_per_month`、`storage_bytes`、`concurrent_jobs`）。値は別紙 |
@@ -310,7 +310,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - 形：`v1.<中身の base64url>.<署名の base64url>`。署名は `HMAC-SHA256(CYTELLECT_TICKET_KEY, "cytellect-ticket.v1." + 中身)`。
 - 渡す時の票：`{"use", "env", "job", "attempt", "stage", "exp"}`。`exp` は受付の期限。台に渡すのは、この票と、呼び出し先の住所だけ。提供元に入力が残ることがあるため、画像、ファイル名、条件、結果は渡さない。
 - `start` が返す `session`：同じ形で、`exp` は開始 + `run_seconds` + 120 秒（最長 15 分）。`heartbeat`、`outputs`、`finish` に使う。
-- `pull` の時は、仕事を決めずに台を起こし、`claim` の票（`{"use", "env", "pool", "exp"}`、15 分）を渡す。台は `claim` で 1 件を受け取り、終わったら、次の `claim` を呼ぶ。仕事がないか、始めてから 600 秒を過ぎたら終わる。
+- `pull` の時は、仕事を決めずに台を起こし、`claim` の票（`{"use", "env", "pool", "exp"}`、15 分）を渡す。台は `claim` で 1 件を受け取り、終わったら、次の `claim` を呼ぶ。仕事がないか、始めてから 600 秒を過ぎるか、票の期限まで 60 秒を切ったら終わる。
 
 ### 6.4 台が呼ぶ窓口
 
@@ -319,14 +319,14 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 | 窓口 | 依頼 | 応答 |
 |---|---|---|
 | `POST start` | `{"worker": {"image", "version", "cpu", "gpu", "nonce"}}` | `{"session", "heartbeat_seconds", "run_seconds", "job", "rows", "files", "absent_rows", "absent_files"}` |
-| `POST claim` | 同上（`pull` だけ） | 同上。仕事がなければ 204 |
+| `POST claim` | 同上に `"next"` を足す（`pull` だけ） | 同上に `"claim_seconds"`（票の残りの秒数）を足す。仕事がなければ 204 |
 | `POST heartbeat` | `{}` | `{"continue": true}` |
 | `POST outputs` | `{"files": [{"path", "bytes", "sha256", "stored_bytes"}]}` | `{"uploads": [{"path", "url", "headers"}]}` |
 | `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}` | `{"accepted": true}` |
 
 - `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
-- `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。API は、その時は新しい台を起こさない。
+- `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。`finish` では、API は、その台が取る 1 件を除いた数だけ台を起こす。`claim` では、2 回目からの依頼を表し、印（`waiting`）の付いた仕事を渡さない。
 - `absent_rows` と `absent_files` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
 - `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
 - `outcome` は、`revisions.outcome` に入れる。

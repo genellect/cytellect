@@ -11,12 +11,13 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from cytellect_api.cloud import cli
+from cytellect_api.cloud import cli, tickets
 from cytellect_api.cloud.spawner import LocalSpawner, ModalSpawner, spawner_of
 from cytellect_api.db import attempts, jobs
 from cytellect_worker.cloud import runner as module
 from cytellect_worker.cloud.runner import Runner
-from sqlalchemy import select
+from fake_containers import KEY
+from sqlalchemy import select, update
 from test_cloud_publish import analysis_of, registered
 from test_cloud_runner import QUICK, container, service, web  # noqa: F401
 
@@ -82,11 +83,11 @@ def test_eighteen_images_are_done_once_each_by_nine_containers(web, tmp_path, mo
 def test_a_container_that_fetches_its_jobs_does_real_ones_until_there_is_none(web, container):  # noqa: F811
     object.__setattr__(web.settings, "dispatch_mode", "pull")
     woken = []
-    web.app.state.spawner = SimpleNamespace(wake=lambda pool, count, ticket: woken.append((pool, count, ticket)))
+    web.app.state.spawner = SimpleNamespace(wake=lambda pool, ticket: woken.append((pool, ticket)))
     try:
         ids = [web.analysis()["job_id"] for _ in range(3)]
-        (pool, count, ticket) = woken[0]
-        assert (pool, count) == ("cpu", 1)
+        (pool, ticket) = woken[0]
+        assert pool == "cpu"
         before = len(woken)
         web.front.lose.add("claim")  # Asked again it gets the job that it has.
         assert container.pull(ticket, web.base) == "ok"
@@ -96,6 +97,44 @@ def test_a_container_that_fetches_its_jobs_does_real_ones_until_there_is_none(we
     finally:
         web.app.state.spawner = web.tickets
         object.__setattr__(web.settings, "dispatch_mode", "push")
+
+
+def test_a_container_that_fetches_its_jobs_ends_before_its_ticket_does(web, container):  # noqa: F811
+    """Its last end says that it does not go on: another container is started for the jobs that wait."""
+    object.__setattr__(web.settings, "dispatch_mode", "pull")
+    woken = []
+    web.app.state.spawner = SimpleNamespace(wake=lambda pool, ticket: woken.append(ticket))
+    try:
+        first, second = (web.analysis()["job_id"] for _ in range(2))
+        with web.store.transaction() as conn:
+            now = web.store.now(conn)
+        short = tickets.make(KEY, {"use": "claim", "env": "staging", "pool": "cpu", "probe": False, "exp": int(now + 30)})
+        woken.clear()
+        assert container.pull(short, web.base) == "ok" and web.front.asked.count("claim") == 1
+        assert (web.job(first)["state"], web.job(second)["state"], len(woken)) == ("succeeded", "queued", 1)
+        assert container.pull(woken[0], web.base) == "ok" and web.job(second)["state"] == "succeeded"
+    finally:
+        web.app.state.spawner = web.tickets
+        object.__setattr__(web.settings, "dispatch_mode", "push")
+
+
+def test_a_container_that_tries_the_storage_tries_it_once(web, container, monkeypatch):  # noqa: F811
+    object.__setattr__(web.settings, "dispatch_mode", "pull")
+    monkeypatch.setattr(module, "send", lambda *_arguments: (_ for _ in ()).throw(module.StorageError("no_answer")))
+    web.app.state.spawner = None
+    try:
+        queued = web.analysis()["job_id"]
+        with web.store.transaction() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == queued).values(waiting="storage"))
+            now = web.store.now(conn)
+        probe = tickets.make(KEY, {"use": "claim", "env": "staging", "pool": "cpu", "probe": True, "exp": int(now + 900)})
+        assert container.pull(probe, web.base) == "ok"
+        assert web.front.asked.count("claim") == 2 and web.front.asked.count("finish") == 1
+        assert (web.job(queued)["state"], web.job(queued)["waiting"]) == ("queued", "storage")
+    finally:
+        web.app.state.spawner = web.tickets
+        object.__setattr__(web.settings, "dispatch_mode", "push")
+        web.post(f"jobs/{queued}/cancel", 200)
 
 
 class Library:
@@ -141,9 +180,9 @@ def test_modal_gets_a_ticket_and_an_address_and_is_loaded_when_it_is_needed(web,
     library = Library()
     monkeypatch.setitem(sys.modules, "modal", library)
     assert spawner.spawn("cpu", "a ticket") == "fc-1"
-    spawner.wake("cpu", 2, "another")
+    spawner.wake("cpu", "another")
     address = web.settings.app_origin
-    assert library.calls == [("cytellect-analysis/Cpu.run", "a ticket", address), *[("cytellect-analysis/Cpu.pull", "another", address)] * 2]
+    assert library.calls == [("cytellect-analysis/Cpu.run", "a ticket", address), ("cytellect-analysis/Cpu.pull", "another", address)]
 
 
 def test_the_check_says_whether_the_containers_are_placed(web, monkeypatch):  # noqa: F811

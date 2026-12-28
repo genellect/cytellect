@@ -1,10 +1,11 @@
 """The analysis containers of the Web service on Modal: each does the jobs that it gets a ticket for, and goes when there is none.
 
 Placed by the deployment (docs/drafts/cloud-migration/units-operations.md, W20-2), with the digest of the image, what reads the
-package, and how many containers may run at once:
+package, how many containers may run at once, and how they get their jobs (the last two as the API has them):
 
     CYTELLECT_WORKER_IMAGE=ghcr.io/…@sha256:… REGISTRY_USERNAME=… REGISTRY_PASSWORD=… CYTELLECT_CODE_REVISION=… \\
-        CYTELLECT_CPU_CONTAINERS=9 CYTELLECT_GPU_CONTAINERS=4 modal deploy --env staging infra/modal_analysis.py
+        CYTELLECT_CPU_CONTAINERS=9 CYTELLECT_GPU_CONTAINERS=4 CYTELLECT_DISPATCH_MODE=push \\
+        modal deploy --env staging infra/modal_analysis.py
 
 The image of `Cpu` is the stage `cloud-worker` of infra/Dockerfile.python. `Gpu` only detects with Cellpose: its image is that of the GPU
 server of the PC version (infra/modal_cellpose.py), to which Modal adds our packages when the app is placed. An image with the weights
@@ -26,7 +27,7 @@ import modal
 LOADED = time.monotonic()
 ROOT = Path(__file__).resolve().parents[1]
 NEEDED = ("CYTELLECT_WORKER_IMAGE", "REGISTRY_USERNAME", "REGISTRY_PASSWORD", "CYTELLECT_CODE_REVISION", "CYTELLECT_CPU_CONTAINERS",
-          "CYTELLECT_GPU_CONTAINERS")
+          "CYTELLECT_GPU_CONTAINERS", "CYTELLECT_DISPATCH_MODE")
 HANDED_ON = (
     "PATH", "HOME", "TMPDIR", "MPLCONFIGDIR", "TF_NUM_INTRAOP_THREADS", "TF_NUM_INTEROP_THREADS", "CYTELLECT_DATA_DIR", "CYTELLECT_FIJI_EXECUTABLE",
     "CYTELLECT_ENGINE_ASSETS", "CYTELLECT_CELLPOSE_ASSETS", "CYTELLECT_FAST_PATHS", "CYTELLECT_CODE_REVISION", "CYTELLECT_WORKER_IMAGE")
