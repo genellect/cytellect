@@ -15,8 +15,8 @@
  * The result depends neither on the order of the fields nor on anything but their names.
  */
 import {controlGroup, isNuclei, wordKind} from "./channel-words";
-import {columnsOf, counting, crossed, distinct, follows, holders, isNumber, isWord, joint, Names, numbered, repeated, STEM, varies, type Column, type Told, type Values} from "./experiment-columns";
-import {isColour, isControl, marksOf, ORIGINAL, REPEATED, SEVERAL, wordsOf, type Mark} from "./experiment-marks";
+import {columnsOf, crossed, distinct, follows, holders, isNumber, isWord, joint, Names, numbered, repeated, STEM, varies, type Column, type Told, type Values} from "./experiment-columns";
+import {counting, isColour, isControl, marksOf, ORIGINAL, REPEATED, SEVERAL, wordsOf, type Mark} from "./experiment-marks";
 import {restOf} from "./import-plan";
 import {forgetNames, splitPath} from "./name-parts";
 

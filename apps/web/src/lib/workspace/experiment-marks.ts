@@ -25,6 +25,11 @@ export interface Mark {
   glued: boolean;
 }
 
+/** Whether numbers count something: 1, 2, 3, with few left out, or a longer row that begins later (GL10, GL11, GL12). */
+export function counting(numbers: readonly number[]): boolean {
+  const own = [...new Set(numbers)].sort((a, b) => a - b), last = own.at(-1)!;
+  return own[0] <= 1 && last <= own.length + 1 || own.length > 2 && last - own[0] < 1.5 * own.length;
+}
 /** The text with full-width letters and digits written the usual way, character by character. */
 const plain = (text: string) => [...Array(text.length).keys()].map(at => {const own = text[at].normalize("NFKC");return own.length === 1 ? own : text[at];}).join("");
 const fold = (text: string) => text.normalize("NFKC").toLowerCase();
@@ -84,11 +89,12 @@ const TIME_BEFORE = /^(?:days?|div|weeks?|wk|months?|hours?)$/, LEVEL = /^(?:sta
 const PREFIX: Record<string, number> = {f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, "\u03bc": 1e-6, m: 1e-3, c: 1e-2, k: 1e3, "": 1};
 const UNIT = /^([fpnu\u03bcmck]?)(m|mol|g|l|gy|pa|j|w|v|hz|iu)((?:per|-|_| )?(?:ml|l|kg|cm2?|min))?$/;
 interface Unit {kind: string; size: number; length: number}
-/** The kind and size of a unit. A single letter is one only where it is commonly used so (24h, 20x, 37C, 1M). */
-function unitOf(word: string): Unit | null {
+/** The kind and size of a unit. A single letter is one only where it is commonly used so (24h, 20x, 37C, 1M). `sure`: behind a number with a point. */
+function unitOf(word: string, sure = false): Unit | null {
   const text = fold(word), {length} = word;
-  if (initial(word) && !/^[hdswxXMCHDW]$/.test(word)) return null;
+  if (initial(word) && !(sure ? /^[hdswxXMCHDWVJgTml]$/ : /^[hdswxXMCHDW]$/).test(word)) return null;
   if (Object.hasOwn(TIMES, text)) return {kind: "time", size: TIMES[text], length};
+  if (/^[m\u00b5\u03bc]T$/.test(word) || sure && word === "T") return {kind: "t", size: word === "T" ? 1 : word[0] === "m" ? 1e-3 : 1e-6, length};
   if (text === "x" || text === "\u500d") return {kind: "x", size: 1, length};
   if (/^(?:o?c|deg(?:rees?)?c?|\u5ea6)$/.test(text)) return {kind: "\u00b0c", size: 1, length};
   const [, prefix, base, per = ""] = UNIT.exec(text) ?? [];
@@ -96,9 +102,9 @@ function unitOf(word: string): Unit | null {
   return /^(?:mmhg|moi|rpm|px|bp|kb|kda|nt|fps|units?|\u679a)$/.test(text) ? {kind: text, size: 1, length} : null;
 }
 /** The unit that a word begins with, also where the next word is written on to it (15minAL140, 0mMIPTG, 20xWater). */
-function unitIn(word: string): Unit | null {
+function unitIn(word: string, sure = false): Unit | null {
   for (let length = word.length; length > 0; length--) {
-    const own = word.slice(0, length), unit = (length === word.length || /^\p{Lu}/u.test(word.slice(length)) && /\p{Ll}|^[munp]M$/u.test(own)) && unitOf(own);
+    const own = word.slice(0, length), unit = (length === word.length || /^\p{Lu}/u.test(word.slice(length)) && /\p{Ll}|^[munp]M$/u.test(own)) && unitOf(own, sure);
     if (unit) return unit;
   }
   return null;
@@ -199,6 +205,10 @@ export function shownBy(levels: ReadonlyArray<readonly string[]>): ReadonlySet<s
   const found = new Set<string>(), all = levels.map(own => [...new Set(own)].map(plain)), names = all.flat().map(name => name.toLowerCase());
   if (names.some(name => /(?<![a-z])neg(?![a-z])/.test(name))) found.add("pos");
   if (names.some(name => /(?<![a-z0-9])t0\d/.test(name))) found.add("t");
+  // One capital alone behind different numbers is their unit (0.1 M, 1 M; 1 J, 5 J), and not males and females (1M, 2M, 3F).
+  const units = new Map<string, Set<string>>();
+  for (const name of all.flat()) for (const [, number, letter] of name.matchAll(/(\d+(?:[.,]\d+)?)[ _-]?(\p{Lu})(?![\p{L}\d])/gu)) units.set(letter, (units.get(letter) ?? new Set()).add(number));
+  for (const [letter, numbers] of units) if (units.size === 1 && /^[MJVT]$/.test(letter) && numbers.size > 1 && ([...numbers].some(number => /\D/.test(number)) || !counting([...numbers].map(Number)))) found.add(`unit ${letter}`);
   // The letters of the panels of a figure (Figure3C, Figure3H) say nothing about the letters behind other numbers.
   const behind = new Map<string, Set<string>>();
   for (const name of names) for (const [, number, letter] of name.replace(/(?<![a-z])(?:fig(?:ure)?s?|panels?|tables?)[ _.-]*(?:s|ev|ed)?\d+[ _.-]?[a-z]?(?![a-z])/g, " ").matchAll(/(\d+) ?([a-z])(?![a-z0-9])/g)) behind.set(number, (behind.get(number) ?? new Set()).add(letter));
@@ -302,8 +312,23 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
   const person = (index: number) => /^[A-Z]$/.test(word(index)) && onto(index) && open(index) && named.has(`#${fold(word(index - 1))}`);
   /* Rules for a stretch that begins with a number. Each returns where the next one begins, or null. */
   type Rule = (index: number) => number | null;
-  /** 0.5, 2,5 uM, and 0_5uM or 1p5h as some write it: the last piece of a number, and its value. */
-  const decimal = (index: number): {last: number; value: number} => {
+  /** 0.5, 2,5 uM, 1.5 % and 1,000 nM, and 0_5uM or 1p5h as some write it: the last piece of a number, and its value. `sure`: a point and the
+   * unit behind it say that this is an amount. Without a unit the pieces may count one thing in another (mouse 1.2). */
+  const decimal = (index: number): {last: number; value: number; sure?: boolean} => {
+    const sign = cut[index + 3]?.kind === "between" ? cut[index + 3].text : "", behind = /^[ _-]$/.test(sign) ? index + 4 : index + 3;
+    // 1e-5 M and 10^-6 M.
+    const power = /^(\d+(?:e-?\d+|\^-?\d+))[ _-]?(?=\p{L}+(?![\p{L}\d]))/iu.exec(even.slice(start(index)));
+    if (power) {
+      const last = cut.findIndex(token => token.end === start(index) + power[1].length), [a, b] = power[1].split(/[e^]/i).map(Number);
+      if (last > index && digits(cut[last]) && word(cut[last + 1]?.kind === "between" ? last + 2 : last + 1)) return {last, value: /e/i.test(power[1]) ? a * 10 ** b : a ** b, sure: true};
+    }
+    // The plan has some of them in one piece already.
+    const whole = /^\d+\.\d+$/.test(cut[index].text), beside = cut[index + 1]?.kind === "between" && /^[ _-]$/.test(cut[index + 1].text) ? index + 2 : index + 1;
+    if (whole && word(beside) && !channel(beside) && (beside === index + 1 || open(beside)) && unitIn(word(beside), true)) return {last: index, value: number(index), sure: true};
+    if (/^[.,]$/.test(cut[index + 1]?.kind === "between" ? cut[index + 1].text : "") && digits(cut[index + 2]) && (/^[ _-]?[%\u00b0]/.test(sign) || !!word(behind) && !channel(behind) && (behind === index + 3 || open(behind)) && !!unitIn(word(behind), true))) {
+      const thousand = cut[index + 1].text === "," && /^\d{3}$/.test(cut[index + 2].text) && !/^0/.test(cut[index].text);
+      return {last: index + 2, value: Number(`${cut[index].text}${thousand ? "" : "."}${cut[index + 2].text}`), sure: true};
+    }
     const between = cut[index + 1]?.kind === "between" && digits(cut[index + 2]) ? cut[index + 1].text : "", zero = cut[index].text === "0", unit = !!word(index + 3) && onto(index + 3) && !!unitIn(word(index + 3));
     const point = /^[.,]$/.test(between) && (zero || unit) || /^[_-]$/.test(between) && zero && unit || /^p$/i.test(word(index + 1)) && digits(cut[index + 2]) && onto(index + 1) && onto(index + 2) && unit;
     return point ? {last: index + 2, value: Number(`${cut[index].text}.${cut[index + 2].text}`)} : {last: index, value: number(index)};
@@ -311,14 +336,16 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
   const amount = (index: number): number => {
     const filmed = film(index);
     if (filmed) return filmed;
-    const through = ranged(index);
+    const through = ranged(index), wide = index === 0 || cut[index - 1].kind === "between" && /^ $/.test(cut[index - 1].text) ? ranged(index, /^[-\u2013]$/) : 0, dose = wide ? word(next(wide)) : "";
+    // From one amount to another (10-20 uM).
+    if (dose && unitIn(dose, true) && unitIn(dose, true)!.kind !== "x" && open(next(wide)) && !named.has(`1${fold(dose)}`)) {add("amount", start(index), end(next(wide)), {name: unitIn(dose, true)!.kind, value: number(index) * unitIn(dose, true)!.size, key: spelt(even.slice(start(index), end(next(wide)))).replace(/^(\d+)/, "$1-")});return next(wide) + 1;}
     if (through && !unitIn(word(next(through)) || "-")) {add("number", start(index), end(through), {value: number(index), key: `${number(index)}-${number(through)}`});return through + 1;}
-    const {last, value} = decimal(index), after = next(last), space = gap(last, after), behind = channel(after) || apart(after) ? "" : word(after);
+    const {last, value, sure} = decimal(index), after = next(last), space = gap(last, after), behind = channel(after) || apart(after) ? "" : word(after);
     // A stage with a Roman numeral behind its number (2-III).
     if (space === "-" && ROMAN.test(behind) && open(after)) {add("word", start(index), end(after));return after + 1;}
     const sign = cut[last + 1]?.kind === "between" ? cut[last + 1].text : "";
-    if (/^ ?%/.test(sign)) {add("amount", start(index), end(last) + sign.indexOf("%") + 1, {name: "%", value, key: `${value}%`});return last + 1;}
-    if (/^ ?\u00b0/.test(sign) && behind.toLowerCase() === "c") {add("amount", start(index), end(after), {name: "\u00b0c", value, key: `${value}\u00b0c`});return after + 1;}
+    if (/^[ _-]?%/.test(sign)) {add("amount", start(index), end(last) + sign.indexOf("%") + 1, {name: "%", value, key: `${value}%`});return last + 1;}
+    if (/^[ _-]?\u00b0/.test(sign) && behind.toLowerCase() === "c") {add("amount", start(index), end(after), {name: "\u00b0c", value, key: `${value}\u00b0c`});return after + 1;}
     /** What is written on to a unit or a counting word begins a stretch of its own. */
     const rest = (length: number) => {if (length === behind.length) return after + 1;cut.splice(after, 1, {...cut[after], text: behind.slice(length), start: start(after) + length});return after;};
     if (space === "" && behind) for (const [says, pattern] of AFTER) {
@@ -327,11 +354,11 @@ export function marksOf(text: string, named: ReadonlySet<string> = new Set()): M
     }
     // The 2-cell stage of an embryo; `2_cell` and `cell 2` count cells.
     if (/^cells?$/i.test(behind) && (/^-?$/.test(space ?? "_") || space === " " && !digits(cut[next(after)])) && [1, 2, 4, 8, 16, 32].includes(value) && open(after)) {add("amount", start(index), end(after), {name: "cell", value, key: `${value}cell`});return after + 1;}
-    const near = space === "" || space === " " || /^[_-]$/.test(space ?? "") && behind.length > 1;
+    const near = sure || space === "" || space === " " || /^[_-]$/.test(space ?? "") && (behind.length > 1 || (/^(?:[hd]|\p{Lo})$/u.test(behind) || named.has(`unit ${behind}`)) && open(after));
     // The number of DU145_bp belongs to the word that it is written on to.
     // The day of 1000_Day_1 is the first one, and the thousand are something else.
-    const counted = !!space && value > 199 && TIME_BEFORE.test(fold(behind)) && open(after) && digits(cut[next(after)]) && /^[_ -]$/.test(gap(after, next(after)) ?? "");
-    const unit = behind && near && !counted && !(onto(index) && /^[_-]$/.test(space ?? "")) && !(behind.length === 1 && named.has(`1${fold(behind)}`)) && (!space || open(after)) && !(/^[MCHDW]$/.test(behind) && value < 10) ? unitIn(behind) : null;
+    const counted = !!space && value > 199 && TIME_BEFORE.test(fold(behind)) && !/s$/i.test(behind) && open(after) && digits(cut[next(after)]) && /^[_ -]$/.test(gap(after, next(after)) ?? "");
+    const unit = behind && near && !counted && !(onto(index) && /^[_-]$/.test(space ?? "")) && !(behind.length === 1 && named.has(`1${fold(behind)}`)) && (!space || open(after)) && (sure || named.has(`unit ${behind}`) || !(/^[MCHDW]$/.test(behind) && value < 10)) ? unitIn(behind, sure || named.has(`unit ${behind}`)) : null;
     if (unit?.kind === "x") {
       // 1024x1024 and 2x3 are the size of a picture. A tag that is there several times is a construct (3xFLAG); a lens has
       // its own numbers and may name its medium (20xWater).

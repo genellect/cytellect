@@ -431,6 +431,8 @@ describe("one reading for the colours, the places, the groups, the runs and the 
     ["persons by a letter", "{患者A|患者B|患者C}_{腫瘍部|正常部}_{1|2}.tif", "正常部 | 腫瘍部; 3 animals across groups: 患者A, 患者B, 患者C"],
     ["persons of two groups by a letter", "{患者|健常}{A|B|C}_{1|2}.tif", "健常* | 患者; one run; unread mark: A B C; offered as 6 animals: A B C"],
     ["a folder of images that were added", ["images/{DMSO|ActD}_{1|2}.tif", "追加/ActD_3.tif"], "DMSO* | ActD; one run; unread word: images 追加"],
+    ["doses with a point, and a blank before the unit", "Rep1/{DMSO|1.5 uM|2.5 uM}/{1|2}.tif", "DMSO* | 1.5 uM | 2.5 uM; 1 run across groups: Rep1"], ["times with a point", "{0 h|1.5 h}/{1|2}.tif", "0 h | 1.5 h; one run"],
+    ["a single capital behind different numbers", "{1 J|5 J}/{1|2}.tif", "1 J | 5 J; one run"],
     ["wells", "{B02_DMSO|C02_Noc}_{1|2}.tif", "DMSO* | Noc; one run"],
     ["signs in brackets", "Dox({-|+})_{1|2}.tif", "Dox(-) | Dox(+); one run"], ["signs in front", "HeLa_{+|-}Dox_{1|2}.tif", "-Dox | +Dox; one run"],
     ["a negative control beside a positive one", "{陰性対照|陽性対照|化合物A}_{1|2}.tif", "陰性対照* | 化合物A | 陽性対照; one run"],

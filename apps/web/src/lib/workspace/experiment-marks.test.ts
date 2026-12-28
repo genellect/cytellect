@@ -5,6 +5,18 @@ import {isControl, marksOf} from "./experiment-marks";
 const said = (name: string) => marksOf(name).map(({says, text}) => `${says} ${text}`).join(" · ");
 const all = (rows: Array<[name: string, marks: string]>) => {for (const [name, marks] of rows) expect(said(name), name).toBe(marks);};
 
+describe("amounts, however they are written", () => {
+  const said = (text: string) => marksOf(text).filter(({says}) => says === "amount").map(({text, value}) => `${text}=${Number(value.toPrecision(6))}`);
+  it("the unit belongs to the whole number, whatever stands between them", () => {
+    for (const unit of ["uM", "µM", "mM", "nM", "h", "cm", "mm", "kPa", "ng/ml", "%", "°C", "M", "J", "mT", "\u6642\u9593"]) for (const gap of ["", " ", "_", "-"]) for (const number of ["1.5", "2.5", "12.5", "0.5", "1,5", "1.0"])
+      for (const text of [`${number}${gap}${unit}`, `drug ${number}${gap}${unit}`, `drug_${number}${gap}${unit}_1`]) expect(said(text).map(own => own.split("=")[0]), text).toEqual([`${number}${gap}${unit}`]);
+  });
+  it("thousands, powers and ranges", () => {
+    expect(said("1,000 nM")).toEqual(["1,000 nM=0.000001"]);expect(said("1e-5 M")).toEqual(["1e-5 M=0.00001"]);expect(said("10^-6 M")).toEqual(["10^-6 M=0.000001"]);expect(said("drug 10-20 uM")).toEqual(["10-20 uM=0.00001"]);
+    // Beside the count of an image a lens is one alone, and numbers without a unit are two.
+    expect(said("mouse 1.2")).toEqual([]);expect(marksOf("8-60x").map(({text}) => text)).toEqual(["8", "60x"]);
+  });
+});
 describe("what one name says about the experiment", () => {
   it("a run is what the name calls one; a repeat of the measurement and a time of exposure are none", () => all([
     ["Rep1_DMSO_3", "run Rep1 · word DMSO · number 3"], ["Replicate 2", "run Replicate 2"], ["Exp3_WT", "run Exp3 · word WT"], ["Experiment 5", "run Experiment 5"], ["Rep B", "run Rep B"],

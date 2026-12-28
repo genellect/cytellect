@@ -4,7 +4,7 @@
  * experiment-marks.ts; here the others decide whether a number counts the images, belongs to a word (`KO1`, `KO2` beside
  * `WT`) or stays open. What the columns mean for the experiment is decided in experiment-reading.ts.
  */
-import {isControl, isLiving, marksOf, shownBy, spelt, type Mark, type Says} from "./experiment-marks";
+import {counting, isControl, isLiving, marksOf, shownBy, spelt, type Mark, type Says} from "./experiment-marks";
 import {layouts, type Token} from "./name-parts";
 
 /** What every field has in one respect, as a number; 0 where it has nothing. */
@@ -39,11 +39,6 @@ export function holders(values: Values): Map<number, number[]> {
 export function crossed(a: Values, b: Values): boolean {
   const beside = [...holders(a).values()].map(fields => new Set(fields.map(field => b[field]))).filter(own => own.size > 1);
   return beside.some((own, index) => beside.slice(index + 1).some(other => [...own].filter(value => other.has(value)).length > 1));
-}
-/** Whether numbers count something: 1, 2, 3, with few left out, or a longer row that begins later (GL10, GL11, GL12). */
-export function counting(numbers: readonly number[]): boolean {
-  const own = [...new Set(numbers)].sort((a, b) => a - b), last = own.at(-1)!;
-  return own[0] <= 1 && last <= own.length + 1 || own.length > 2 && last - own[0] < 1.5 * own.length;
 }
 
 export const isWord = ({says}: Mark) => says === "word" || says === "amount";
