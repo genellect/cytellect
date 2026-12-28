@@ -35,7 +35,7 @@ import numpy as np
 from .background_candidate import MAD_SCALE, Occupied, search_background
 from .gfp_gate import batch_otsu
 from .masks import region_boxes, validate_label_array
-from .one_colour import own_channel
+from .one_colour import ids_of
 from .pixel_values import is_plane, largest_value, numbers
 from .regions import NO_NUMBERS
 from .saturation import saturated as is_saturated
@@ -282,8 +282,10 @@ def compute_features(keys, report: dict[str, Any], field_snapshot: dict[str, Any
         if metric not in SIGNAL_METRICS or channel_id is None:
             raise ValueError("nuclear_features_unavailable")
         signals, backgrounds = {}, {}
+        ids = ids_of(report, channel_id, field_snapshot)
         for fid, field_labels in labels.items():
-            own = own_channel(report, fid, channel_id) or channel_id
+            if (own := ids.get(fid)) is None:  # no such colour: the image is in no result that reads it
+                continue
             image = np.asarray(channel_of(fid, own))
             if image.shape != field_labels.shape or not is_plane(image):
                 raise ValueError("nuclear_features_mismatch")

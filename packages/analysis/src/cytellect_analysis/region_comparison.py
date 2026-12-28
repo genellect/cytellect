@@ -10,17 +10,19 @@ import pandas as pd
 from scipy import stats
 
 from .acquisition_record import (
+    BRIGHTNESS,
     acquisition_dates,
     compare_settings,
     dates_disjoint,
     pixel_sizes,
+    scales_may_differ,
     types_differ,
     value_types,
 )
 from .descriptive import SAFE_ERROR_CODES as DESCRIPTIVE_ERRORS
 from .descriptive import _finite, prepare_region_observations
 from .nuclear_features import reads_no_stain, samples_space
-from .one_colour import colour_read, ids_of, provenance_of, stains_of_the_nuclei, under_one_id
+from .one_colour import colour_read, measured_ids, provenance_of, stains_of_the_nuclei, under_one_id
 from .region_comparison_contracts import RegionComparisonRequest, RegionComparisonResult, reads_records
 from .region_source import _measurement_policy, source_fingerprint
 from .saturation import by_condition, warnings_of
@@ -66,7 +68,7 @@ def _design_ledger(snapshot, observations, report, request, control_fields=None,
     historical ledger exactly (no gate keys or statuses are added). ``gate_types_differ``: the
     filter's threshold was applied to images with other types of numbers."""
     gated = control_fields is not None
-    control_fields = set(control_fields or ())
+    control_fields = set(control_fields or ()) & set(snapshot)
     excluded = {row["field_id"]: row["reason"] for row in report.get("exclusions", [])
                 if row.get("region_id") is None}
     excluded.update({row["field_id"]: row["reason"] for row in report.get("excluded_failed_fields", [])})
@@ -200,7 +202,7 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
     infos = {fid: field.get("image_info") or {} for fid, field in fields.items()}
     withheld, warnings = [], []
     sizes = pixel_sizes(infos)
-    settings = None
+    settings, scales = None, dict[str, bool]()
     dates = acquisition_dates(fields)
     if not area:
         channel = request.selection.channel_id
@@ -209,6 +211,8 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
         infos = under_one_id(infos, sources, channel)
         if len({*stains_of_the_nuclei(field for field in sources if field["field_id"] in used).values()}) > 1:
             withheld.append("acquisition_nuclear_stains_differ")
+        if metric in BRIGHTNESS and scales_may_differ(infos.values(), channel):
+            scales["scales_may_differ"] = True
         settings = compare_settings(infos, [channel])
         if settings["state"] == "different":
             withheld.append("acquisition_settings_differ")
@@ -231,7 +235,7 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
         withheld.append("acquisition_pixel_sizes_differ")
     return {"review": request.acquisition_review.model_dump(mode="json"), "field_batches": dates,
             "machine_verified_acquisition_equivalence": False, "settings": settings, "pixel_sizes": sizes,
-            "test_withheld": withheld,
+            "test_withheld": withheld, **scales,
             "note": "Settings read from the image files; no intensity normalization or batch adjustment."}, [*withheld, *warnings]
 
 
@@ -313,7 +317,7 @@ def compare_regions(report, config, request):
         snapshot, observations, report, request)
     acquisition, warnings = _acquisition(sources, snapshot, selected, ledger, request)
     saturation = ([] if reads_no_stain(request.selection.metric)
-                  else by_condition(selected, report["field_tables"], ids_of(report, request.selection.channel_id)))
+                  else by_condition(selected, report["field_tables"], measured_ids(report, request.selection.channel_id)))
     warnings.extend(warnings_of(saturation))
     frame = pd.DataFrame(selected)
     field_summary, sample_summary, units = aggregate_unit_observations(frame, "value")

@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from typing import Any
 
+from .acquisition_record import SCALES_MAY_DIFFER
 from .figure_style import p_stars, p_text, signed
 from .group_comparison_contracts import metric_scale
 
@@ -121,6 +122,8 @@ def _against(row: dict[str, Any], first: float, second: float) -> bool:
 
 def _turned(result: dict[str, Any], row: dict[str, Any]) -> bool:
     """The same for the lines of two groups in the figure."""
+    if {row["group_a"], row["group_b"]} & {*result["acquisition"].get("without_mean", [])}:
+        return False  # They have no line.
     drawn = {own["condition"]: own["mean"] for own in result["means"]}
     return _against(row, drawn[row["group_a"]], drawn[row["group_b"]])
 
@@ -158,7 +161,7 @@ def _how_taken(result: dict[str, Any], codes: Iterable[str]) -> list[str]:
             was = "was" if len(item["conditions"]) == 1 else "were"
             clause = {
                 "threshold_types_differ": THRESHOLD,
-                "storage_differs": f"not all images of {who} hold the same type of numbers as those of {whom}, so that their values can lie on different scales",
+                "storage_differs": f"the type of the numbers is not the same in all images of {who} and of {whom}, so that their values can lie on different scales",
                 "nuclear_stains_differ": f"not all nuclei of {who} were stained with the same dye as those of {whom}, so that their brightness cannot be compared",
                 "settings_differ": f"{partly}, so that a difference may come from the settings",
                 "settings_differ_in_units": partly, "settings_differ_in_part": partly,
@@ -375,14 +378,14 @@ def acquisition_sentences(result: dict[str, Any]) -> list[str]:
     unsaid = tuple(APART) if result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
     sentences = [f"{_capital(clause)}." for clause in (*_how_taken(result, (*unsaid, *codes)), *_on_average(result))]
     saturated, images = result["selection"].get("saturated_observations", 0), result["selection"].get("saturated_fields", 0)
-    if result["acquisition"].get("types_differ_between_units"):
-        several = words(result)[1]
-        sentences.append(f"The images of different {several} hold different types of numbers, so that the values of these {several} can lie on different "
-                         f"scales; the groups are compared within the {several}.")
-    if result["acquisition"].get("nuclear_stains_differ_between_units"):
-        several = words(result)[1]
-        sentences.append(f"The nuclei of different {several} were stained with different dyes, so that their brightness differs between the {several}; "
-                         f"the groups are compared within the {several}.")
+    apart, within = result["acquisition"].get("without_mean"), words(result)[1]
+    for name, why in (("types_differ_between_units", "The type of the numbers is not the same in all images of {}"),
+                      ("nuclear_stains_differ_between_units", "The nuclei were not stained with the same dye in all images of {}, and dyes differ in brightness")):
+        if apart and name in result["acquisition"]:
+            sentences.append(why.format(_listed(apart)) + f", so that no mean is drawn for {'it' if len(apart) == 1 else 'them'}"
+                             + (f"; the groups are compared within the {within}." if result["acquisition"][name] else "."))
+    if result["acquisition"].get("scales_may_differ"):
+        sentences.append(SCALES_MAY_DIFFER)
     # Of results that were saved before this was counted for every group (saturation.methods_lines).
     if saturated and "saturation" not in result["selection"]:
         sentences.append(f"In {saturated:,} of the cells shown ({images} image{'' if images == 1 else 's'}) some pixels had reached the upper limit of the camera or the file.")

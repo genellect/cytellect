@@ -207,7 +207,7 @@ def by_condition(selected: Iterable[Mapping[str, Any]], tables: Mapping[str, Map
     without nucleoplasm is in no table and has none."""
     if not said_now():
         return []
-    said = {(fid, row["region_id"]): saturated(row) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channels[fid]}
+    said = {(fid, row["region_id"]): saturated(row) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channels.get(fid)}
     counts: dict[Any, dict[str, Any]] = {}
     for one in selected:
         count = counts.setdefault(one.get("condition"), {"condition": one.get("condition"), "regions": 0, "saturated": 0, "unknown": 0})

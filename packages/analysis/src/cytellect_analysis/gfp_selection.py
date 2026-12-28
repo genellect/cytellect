@@ -23,7 +23,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any
 
-from .acquisition_record import acquisition_dates, types_differ
+from .acquisition_record import acquisition_dates, image_type, types_differ
 from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter
 from .gfp_gate import (
     MINIMUM_CONTROL_NUCLEI,
@@ -33,6 +33,7 @@ from .gfp_gate import (
     control_thresholds,
     exploratory_thresholds,
 )
+from .one_colour import GATED, ids_of
 from .region_measurement_v2 import require_region_metric
 from .region_metadata import image_content
 from .saturation import saturated, unknown_among
@@ -123,13 +124,12 @@ def _nuclear_tables(sources, measured_fields, error_prefix):
             raise ValueError(f"{error_prefix}_nuclear_source_invalid") from None
 
 
-def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, channel_id=None,
+def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, ids,
                   value_key="gfp_mean", saturation_key="gfp_saturated", error_prefix="gfp_gate",
                   include_excluded=False):
     """Validated raw GFP means per (field, nucleus) from the bound nuclear tables."""
     if not isinstance(nuclear, dict) or nuclear.get("binding") not in ("same_revision", "parent_nucleus"):
         raise ValueError(f"{error_prefix}_nuclear_source_unbound")
-    channel_id = gate.gfp_channel_id if channel_id is None else channel_id
     sources = nuclear.get("fields") or {}
     rows: dict[tuple[str, int], dict[str, Any]] = {}
     excluded_fields: set[str] = set()
@@ -146,6 +146,7 @@ def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, channel_id=None,
                                   "mean_corrected" if getattr(gate, "values", "raw") == "corrected" else "mean")
         except ValueError:
             raise ValueError(f"{error_prefix}_intensity_not_measured") from None
+        channel_id = ids[fid]
         declared = _channel(snapshot[fid].get("image_info"), channel_id)
         provenance = next((item for item in table.channel_provenance if item.channel.channel_id == channel_id), None)
         if declared is None or provenance is None or provenance.channel.model_dump(mode="json") != declared:
@@ -183,23 +184,37 @@ def _nuclear_rows(nuclear, snapshot, gate, measured_fields, *, channel_id=None,
     return rows, excluded_fields, records
 
 
-def mixed_value_types(nuclear, channel_id, groups):
+def mixed_value_types(nuclear, ids, groups):
     """What a record says when fields that share a threshold hold different types of numbers, such as controls of 16 bits and
     fractions: their values can lie on different scales, and the threshold then means something else in each of them."""
     types: dict[str | None, set[str]] = defaultdict(set)
     for fid, group in groups.items():
-        types[group].update(item["dtype"] for item in nuclear["fields"][fid]["table"]["channel_provenance"]
-                            if item["channel"]["channel_id"] == channel_id)
+        types[group].update(image_type(item["dtype"], nuclear["fields"][fid].get("image_info"), ids[fid])
+                            for item in nuclear["fields"][fid]["table"]["channel_provenance"]
+                            if item["channel"]["channel_id"] == ids[fid])
     return {"value_types_differ": True} if any(map(types_differ, types.values())) else {}
 
 
+def threshold_types(record, sources, report):
+    """The type of numbers of every image in the colour of a threshold that was given by hand: it is one number, and has one meaning
+    where the images that are compared have one type. None for a threshold that was calculated from the images: it depends on
+    all that share it, whether they are compared or not."""
+    gate = record["filter"]
+    if gate.get("method") != "manual":
+        return None
+    ids = ids_of(report, gate.get("channel_id") or gate.get("gfp_channel_id"))
+    return {field["field_id"]: image_type(item["dtype"], field.get("image_info"), item["channel"]["channel_id"]) for field in sources
+            for item in field["channel_provenance"] if item["channel"]["channel_id"] == ids.get(field["field_id"])}
+
+
 def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), field_exclusions=(),
-                   exact_nuclear_area=None, smaller_than_nucleus=None):
+                   exact_nuclear_area=None, smaller_than_nucleus=None, ids=None):
     """Mark each observation with its gate outcome; return ``(observations, record)``.
 
     ``exact_nuclear_area`` maps (field, nucleus) to the nucleus area recorded by the
     measured source (compartment summary); ``smaller_than_nucleus`` maps (field,
     nucleus) to a nucleoplasm region area that must be strictly inside its parent.
+    ``ids``: what the channel of the gate is called in every image, where they do not all call it the same.
     """
     gate = GFP_FILTER.validate_python(gate)
     exploratory = isinstance(gate, ExploratoryGfpGateFilter)
@@ -210,7 +225,8 @@ def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), f
     if controls & (failed | field_excluded):
         raise ValueError("gfp_gate_control_field_excluded")
     measured = set(snapshot) - failed
-    rows, nuclear_excluded_fields, source_records = _nuclear_rows(nuclear, snapshot, gate, measured)
+    ids = {fid: (ids or {}).get(fid) or gate.gfp_channel_id for fid in snapshot}
+    rows, nuclear_excluded_fields, source_records = _nuclear_rows(nuclear, snapshot, gate, measured, ids=ids)
     if controls & nuclear_excluded_fields:
         raise ValueError("gfp_gate_control_field_excluded")
     dates = {}
@@ -253,11 +269,11 @@ def apply_gfp_gate(observations, snapshot, gate, nuclear, *, failed_fields=(), f
         marked.append({**item, **values, "gfp_control_field": control,
                        "gate_selected": bool(keep) and not control and row is not None})
     manual = exploratory and gate.method == "manual"
-    return marked, {**_record(gate, thresholds, gate_rows, gated, marked, dates, controls, nuclear["binding"], source_records, snapshot),
-                    **mixed_value_types(nuclear, gate.gfp_channel_id, {fid: None if manual else dates[fid] for fid in eligible})}
+    return marked, {**_record(gate, thresholds, gate_rows, gated, marked, dates, controls, nuclear["binding"], source_records, snapshot, ids),
+                    **mixed_value_types(nuclear, ids, {fid: None if manual else dates[fid] for fid in eligible})}
 
 
-def _record(gate, thresholds, gate_rows, gated, marked, dates, controls, binding, sources, snapshot):
+def _record(gate, thresholds, gate_rows, gated, marked, dates, controls, binding, sources, snapshot, ids):
     if isinstance(gate, ExploratoryGfpGateFilter):
         return {"filter_version": gate.version, "gate_protocol": gate.gate_protocol,
                 "filter": gate.model_dump(mode="json"), "values": gate.values,
@@ -284,7 +300,7 @@ def _record(gate, thresholds, gate_rows, gated, marked, dates, controls, binding
                          "acquisition_date": dates[fid], "threshold": thresholds["dates"].get(dates[fid], {}).get("threshold"),
                          "nuclei": len(rows), "reasons": dict(sorted(Counter(r["gfp_gate_reason"] for r in rows).items())),
                          "observations": len(observed), "kept_observations": sum(r["gate_selected"] for r in observed)})
-    channel = _channel(snapshot[sorted(dates)[0]].get("image_info"), gate.gfp_channel_id) if dates else None
+    channel = _channel(snapshot[sorted(dates)[0]].get("image_info"), ids[sorted(dates)[0]]) if dates else None
     return {
         "filter_version": FILTER_VERSION, "gate_protocol": PROTOCOL, "filter": gate.model_dump(mode="json"),
         "gfp_channel": channel, "values": "raw",
@@ -319,6 +335,12 @@ def gate_source_observations(report, recipe, snapshot, selection, observations, 
         nuclear = same_revision_nuclear_source(report, snapshot)
     if not isinstance(nuclear, dict) or nuclear.get("binding") != binding:
         raise ValueError("gfp_gate_nuclear_source_unbound")
+    exclusions = report.get("exclusions", [])
+    if scope := report.get(GATED):
+        # Who counts is decided in all images with the colour of the gate, also those without the colour that is measured.
+        if binding == "same_revision":
+            nuclear = same_revision_nuclear_source(scope[0], scope[1]["field_snapshot"])
+        exclusions, snapshot, failed = scope[0].get("exclusions", []), scope[1]["field_snapshot"], scope[0].get("excluded_failed_fields", [])
     exact, inner = {}, {}
     if selection.source == "compartment-summary":
         for fid, document in (summaries or {}).items():
@@ -327,8 +349,9 @@ def gate_source_observations(report, recipe, snapshot, selection, observations, 
     elif binding == "parent_nucleus":
         for fid, table in report["field_tables"].items():
             inner.update({(fid, row["region_id"]): row["area_px"] for row in table["rows"]})
-    field_exclusions = {row["field_id"] for row in report.get("exclusions", []) if row.get("region_id") is None}
-    return apply_gfp_gate(observations, snapshot, gate_of(selection), nuclear,
+    field_exclusions = {row["field_id"] for row in exclusions if row.get("region_id") is None}
+    gate = gate_of(selection)
+    return apply_gfp_gate(observations, snapshot, gate, nuclear, ids=ids_of(report, gate.gfp_channel_id, snapshot),
                           failed_fields=[row["field_id"] for row in failed], field_exclusions=field_exclusions,
                           exact_nuclear_area=exact, smaller_than_nucleus=inner)
 

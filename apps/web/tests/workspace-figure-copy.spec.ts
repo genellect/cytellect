@@ -30,6 +30,7 @@ async function savedFigure(context:BrowserContext,page:Page,kind:"descriptive"|"
     if(target==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
     if(target==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:null});
     if(target.endsWith("/region-fields"))return json([{id:"f1",workspace_id:"w",metadata:{display_name:"視野 1"},image_info:{shape:[32,32],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]}}]);
+    if(target.endsWith("/colours"))return json([]);
     if(target.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:["f1"],groups:[]});
     if(target.endsWith("/field-links"))return json({version:0,entries:[]});
     if(target.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});

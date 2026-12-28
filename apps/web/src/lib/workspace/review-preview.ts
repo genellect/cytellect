@@ -102,20 +102,6 @@ export async function newestWorkspaceId(): Promise<string | undefined> {
     .sort((left, right) => right.created - left.created)[0]?.id;
 }
 
-/** The colours of a set of images as its results name them. One ID is called as most of the images call it, whichever is on the screen; and
- * of several IDs that show nothing but the nuclei, the most common one stands for all (one_colour.py). */
-export function channelsOfAll(fields: ReadonlyArray<Pick<ReviewField, "channels" | "nuclearChannelId">>): ReviewChannel[] {
-  const all = new Map<string, {channels: ReviewChannel[]; nuclear: number}>();
-  for (const {channels, nuclearChannelId} of fields) for (const channel of channels) {
-    const own = all.get(channel.id) ?? {channels: [], nuclear: 0};
-    own.channels.push(channel);own.nuclear += Number((nuclearChannelId ?? channels.find(({role}) => role === "nuclear")?.id) === channel.id);all.set(channel.id, own);
-  }
-  const most = <T>(values: readonly T[], of: (value: T) => string) => {const counts = new Map<string, number>();for (const value of values) counts.set(of(value), (counts.get(of(value)) ?? 0) + 1);
-    return values.reduce((best, value) => counts.get(of(value))! > counts.get(of(best))! ? value : best);};
-  const nuclei = [...all].filter(([, {channels, nuclear}]) => nuclear === channels.length).sort(([, one], [, other]) => other.nuclear - one.nuclear).slice(1).map(([id]) => id);
-  return [...all].filter(([id]) => !nuclei.includes(id)).map(([, {channels}]) => most(channels, channelName));
-}
-
 /** A registered image as the workspace lists it: its name, its channels and its pixel size. Its pixels and its results are
  * read apart. `position`: its place in the order of registration, which names a field without a name. */
 export function reviewField(input: ImportedField, position: number, assignments: ChannelAssignments, link?: FieldLinks["entries"][number]): ReviewField {

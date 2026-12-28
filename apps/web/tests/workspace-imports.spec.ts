@@ -1,3 +1,5 @@
+import {mkdirSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
 import {expect,test,type Page} from "@playwright/test";
 import {appAlerts} from "./app-alerts";
 import {chosenFile,importWorkspace,type Found} from "./import-service";
@@ -216,6 +218,25 @@ test("images added to a cell of the experiment stand there as they come, also wh
   await expect.poll(()=>Object.keys(design().fields??{})).toEqual(["field-3"]);
   await page.reload();await views.getByRole("button",{name:"実験",exact:true}).click();
   await expect(again).toContainText("1 視野");await page.waitForTimeout(500);expect(Object.keys(design().fields??{})).toEqual(["field-3"]);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("an image that is taken out of its group stays out, also right after its folders placed it there",async({page,context},testInfo)=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),root=testInfo.outputPath("images");
+  for(const [index,folder] of ["Rep1/DMSO","Rep1/ActD"].flatMap(folder=>[folder,folder]).entries()){mkdirSync(join(root,folder),{recursive:true});writeFileSync(join(root,folder,`${index+1}.tif`),"image");}
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("folder-input").setInputFiles(root);
+  await expect(cards(page)).toHaveCount(4);
+  const placed=()=>Object.keys(state.specification.spec?.experiment?.fields??{}).length;
+  await expect.poll(placed).toBe(4);
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
+  await page.getByRole("button",{name:/の割り当てを外す$/}).first().click();
+  await expect.poll(placed).toBe(3);await page.waitForTimeout(1500);expect(placed()).toBe(3);
+  await expect(page.getByRole("region",{name:"群・実験回が未割り当ての視野"})).toBeVisible();
+  // Images that come later are still placed by their folders.
+  const later=testInfo.outputPath("later");mkdirSync(join(later,"Rep1/ActD"),{recursive:true});writeFileSync(join(later,"Rep1/ActD/5.tif"),"image 5");
+  await page.getByTestId("folder-input").setInputFiles(later);
+  await expect(cards(page)).toHaveCount(5);await expect.poll(placed).toBe(4);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 

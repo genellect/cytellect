@@ -114,6 +114,8 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
       if(method==="PUT"){const body=request.postDataJSON();if(body.version!==state.specification.version)return json({detail:"analysis_spec_changed"},409);state.specification={version:state.specification.version+1,spec:body.spec};}
       return json(state.specification);
     }
+    // The service tells the colours of the images apart; without its list those of the image on the screen are offered.
+    if(path.endsWith("/colours"))return json([]);
     if(path.endsWith("/channel-assignments")){
       if(method==="PUT"){const body=request.postDataJSON() as {version:number;field_ids:string[];assignments:Array<{channel_id:string}>};
         if(body.version!==state.roles.version)return json({detail:"channel_assignments_changed"},409);

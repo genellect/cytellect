@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 from cytellect_analysis.descriptive import describe_regions
 from cytellect_analysis.figure_legend import _nuclear_stains
+from cytellect_analysis.one_colour import Image, colours_of
 from cytellect_api.db import fields, jobs, revisions
-from cytellect_api.region_cohorts import Definitions, image_identity
+from cytellect_api.region_cohorts import image_identity, nuclei_shown, one_definition
 from cytellect_api.storage import read_json
 from cytellect_worker.regions import run_region_analysis
 from fastapi.testclient import TestClient
@@ -17,30 +18,36 @@ from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field, region_request, tiff_bytes
 
 
-def image(*channels, mode="native", recipe=None):
-    """The saved settings of one image: its channels as (id, stain)."""
-    return {"recipe": recipe or {"source": "manual"}, "field_snapshot": {"f": {"image_info": {"input_mode": mode, "channels": [
-        {"channel_id": name, "label": stain or name, "stain": stain, "identity_source": "filename"} for name, stain in channels]}}}}
+def image(name, *channels, nuclear=None, mode="native"):
+    """An image of a set: its channels as (ID, stain)."""
+    return Image(name, [{"channel_id": cid, "label": stain or cid, "stain": stain, "identity_source": "filename"} for cid, stain in channels], nuclear, mode)
 
 
-def fit(*images):
-    definitions = Definitions()
-    return [definitions.fit(one, "f") for one in images]
+def fit(images, defining=None):
+    """Whether they are one set, by ``defining``: the channel beside the nuclei that defines their regions."""
+    return one_definition(images, dict.fromkeys((one.id for one in images), defining))
 
 
 def test_images_belong_together_by_what_defines_their_regions():
-    nuclei = {"source": "stardist_nuclear", "defining_channel_id": "c1"}
-    dapi = image(("c1", "DAPI"), ("c2", "NPM1"), recipe=nuclei)
+    dapi = image("a", ("c1", "DAPI"), ("c2", "NPM1"), nuclear="c1")
     # Another stain of the nuclei under any ID, also one that no list knows; another colour beside them, or none.
-    for other in (image(("c1", "Hoechst"), ("c2", "FBL"), recipe=nuclei), image(("c1", "H2B-GFP"), recipe=nuclei),
-                  image(("c2", None), ("c1", None), recipe={**nuclei, "defining_channel_id": "c2"})):
-        assert fit(dapi, other, dapi) == fit(other, dapi, other) == [True] * 3
+    for other in (image("b", ("c1", "Hoechst"), ("c2", "FBL"), nuclear="c1"), image("b", ("c1", "H2B-GFP"), nuclear="c1"), image("b", ("c2", None), ("c1", None), nuclear="c2")):
+        assert fit([dapi, other]) and fit([other, dapi])
     # What defines the regions beside the nuclei is one stain; a missing name between two of them hides nothing.
-    nucleoli = {"source": "fiji_nuclear_compartment", "defining_channel_id": "c2", "nuclear_channel_id": "c1"}
-    ncl, fbl, unnamed = (image(("c1", "DAPI"), ("c2", stain), recipe=nucleoli) for stain in ("NCL", "FBL", None))
-    assert fit(ncl, unnamed, ncl) == [True] * 3 and fit(ncl, unnamed, fbl) == [True, True, False]
+    ncl, fbl, unnamed = (image(str(stain), ("c1", "DAPI"), ("c2", stain), nuclear="c1") for stain in ("NCL", "FBL", None))
+    assert fit([ncl, unnamed], "c2") and not fit([ncl, unnamed, fbl], "c2") and fit([ncl, unnamed, fbl])
     # Values that were displayed colours are no values of a camera.
-    assert fit(image(("c1", "GFP")), image(("c1", "GFP"), mode="display-rgb")) == [True, False]
+    assert not fit([image("a", ("c1", "GFP")), image("b", ("c1", "GFP"), mode="display-rgb")])
+
+
+def test_the_nuclei_in_one_image_are_nothing_else_in_the_other():
+    """The recorded role counts, also where regions were drawn and no recipe names a channel."""
+    def role(name):
+        config = {"recipe": {"source": "manual"}, "channel_assignments": {"version": 1, "assignments": [{"channel_id": "c1", "stain": None, "role": name}, {"channel_id": "c2", "stain": None, "role": "nuclear" if name == "measure" else "measure"}]}}
+        return nuclei_shown(config, "f")
+    images = [image(name, ("c1", None), ("c2", None), nuclear=role(own)) for name, own in (("a", "nuclear"), ("b", "measure"))]
+    assert [one.nuclear for one in images] == ["c1", "c2"]
+    assert not any({("a", "c1"), ("b", "c1")} <= {*colour.ids.items()} for colour in colours_of(images))
 
 
 def test_confirmation_evidence_changes_do_not_change_raw_identity():
@@ -202,7 +209,10 @@ def test_another_stain_in_one_image_leaves_it_out_of_the_results_that_read_it_an
     assert [field["field_id"] for field in shown["area_px"]["source_fields"]] == ids and "other_stains" not in shown["area_px"]
     (own,), (other,) = shown["mean"]["source_fields"], shown["mean"]["other_stains"]
     stains = {source["field_id"]: stain for source, stain in zip(body["sources"], ("NPM1", "EdU"), strict=True)}
-    assert own["field_id"] == ids[0] and other == {"channel_id": name, "stain": stains[ids[1]], "field_ids": [ids[1]]}
+    # One image each: the stain of the first one on the screen, whatever the IDs of the images.
+    first, second = (source["field_id"] for source in body["sources"])
+    assert report["image_order"] == [first, second]
+    assert own["field_id"] == first and other == {"channel_id": name, "stain": stains[second], "field_ids": [second]}
 
 
 def test_nuclei_under_two_ids_are_one_set_and_every_image_keeps_its_own(tmp_path, monkeypatch):

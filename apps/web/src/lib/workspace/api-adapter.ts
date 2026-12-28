@@ -23,6 +23,8 @@ export interface SelectionEntry {id: string; field_id: string | null; revision_i
 export interface WorkspaceSelection {version: number; entries: SelectionEntry[]}
 export interface ChannelAssignment {channel_id: string; stain: string | null; role: "nuclear" | "measure" | "unused"}
 export interface ChannelAssignmentGroup {id:string;field_ids:string[];channel_ids:string[];assignments:ChannelAssignment[]}
+/** A colour of all images together. `channel_id` stands for it in a request; `ids`: what its channel is called in every image that has it. */
+export type WorkspaceColour = components["schemas"]["WorkspaceColour"];
 export interface ChannelAssignments {version: number; assignments: ChannelAssignment[];groups?:ChannelAssignmentGroup[];global_field_ids?:string[]}
 export interface FieldLinks {version:number;entries:Array<{field_id:string;kind:"analysis"|"reference";reference_for_field_id:string|null;previous_exclusion?:string|null}>}
 /** Where a registered channel's stain name came from (region field ChannelSpec.identity_source). */
@@ -292,6 +294,8 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     getChannelAssignments(workspace: string) {
       return client.request<ChannelAssignments>(`/v1/workspaces/${workspace}/channel-assignments`);
     },
+    /** The colours of all images together, as the results tell them apart. */
+    getColours(workspace: string) {return client.request<WorkspaceColour[]>(`/v1/workspaces/${workspace}/colours`);},
     saveChannelAssignments(workspace: string, assignments: {version:number;assignments:ChannelAssignment[];field_ids?:string[]}) {
       return client.request<ChannelAssignments>(`/v1/workspaces/${workspace}/channel-assignments`, {method: "PUT", body: JSON.stringify(assignments)});
     },

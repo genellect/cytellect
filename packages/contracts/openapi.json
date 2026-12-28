@@ -3729,6 +3729,50 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/colours": {
+      "get": {
+        "summary": "Get Colours",
+        "description": "The colours of all images together, as the results tell them apart (one_colour.py): what \u7d71\u8a08 and \u30b0\u30e9\u30d5 can ask for.",
+        "operationId": "get_colours_v1_workspaces__wid__colours_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceColour"
+                  },
+                  "title": "Response Get Colours V1 Workspaces  Wid  Colours Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/analysis-spec": {
       "get": {
         "summary": "Get Spec",
@@ -15573,6 +15617,16 @@
             ],
             "title": "Stain"
           },
+          "unnamed": {
+            "default": false,
+            "title": "Unnamed",
+            "type": "boolean"
+          },
+          "unpaired": {
+            "default": false,
+            "title": "Unpaired",
+            "type": "boolean"
+          },
           "field_ids": {
             "items": {
               "type": "string"
@@ -19810,6 +19864,19 @@
             "type": "object",
             "title": "Recorded Bits"
           },
+          "value_ranges": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "$ref": "#/components/schemas/ValueRange"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Value Ranges"
+          },
           "reading": {
             "anyOf": [
               {
@@ -21712,6 +21779,16 @@
             },
             "type": "object",
             "title": "Nuclear Channels"
+          },
+          "image_order": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Image Order"
           }
         },
         "additionalProperties": false,
@@ -21880,6 +21957,16 @@
             },
             "type": "object",
             "title": "Nuclear Channels"
+          },
+          "image_order": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Image Order"
           }
         },
         "additionalProperties": false,
@@ -22049,6 +22136,16 @@
             },
             "type": "object",
             "title": "Nuclear Channels"
+          },
+          "image_order": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Image Order"
           }
         },
         "additionalProperties": false,
@@ -22217,6 +22314,16 @@
             },
             "type": "object",
             "title": "Nuclear Channels"
+          },
+          "image_order": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Image Order"
           }
         },
         "additionalProperties": false,
@@ -24791,6 +24898,31 @@
         ],
         "title": "ValidationError"
       },
+      "ValueRange": {
+        "properties": {
+          "smallest": {
+            "type": "number",
+            "title": "Smallest"
+          },
+          "background": {
+            "type": "number",
+            "title": "Background"
+          },
+          "largest": {
+            "type": "number",
+            "title": "Largest"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "smallest",
+          "background",
+          "largest"
+        ],
+        "title": "ValueRange",
+        "description": "The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it."
+      },
       "WithoutPicture": {
         "properties": {
           "why": {
@@ -24908,6 +25040,63 @@
           "field_ids"
         ],
         "title": "WorkspaceCalibration"
+      },
+      "WorkspaceColour": {
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Channel Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "stain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stain"
+          },
+          "nuclear": {
+            "type": "boolean",
+            "title": "Nuclear"
+          },
+          "ids": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "channel_id",
+          "label",
+          "stain",
+          "nuclear",
+          "ids"
+        ],
+        "title": "WorkspaceColour",
+        "description": "A colour of all images together, with a channel ID that stands for it in a request."
       },
       "WorkspaceInput": {
         "properties": {

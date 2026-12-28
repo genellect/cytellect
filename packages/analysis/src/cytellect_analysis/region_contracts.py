@@ -23,7 +23,6 @@ from .acquisition_record import AcquisitionRecord
 from .cellpose_engine import CellposeDetectorSpec
 from .compartment_engine import NucleolarDetector, NucleolarDetectorSpec
 from .compartment_review import recipe_of_field
-from .one_colour import nuclear_channel
 from .plan_adoption import PlanResolution
 from .reading_contracts import FieldReading
 from .region_measurement_v2 import (
@@ -135,6 +134,13 @@ class RegionStoredFile(RegionModel):
     bytes: Annotated[int, Field(gt=0)]
 
 
+class ValueRange(RegionModel):
+    """The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it."""
+    smallest: FiniteFloat
+    background: FiniteFloat
+    largest: FiniteFloat
+
+
 class RegionImageInfo(RegionModel):
     input_mode: Literal["native", "display-rgb"] = "native"
     kind: Literal["region-2d"] = "region-2d"
@@ -159,6 +165,8 @@ class RegionImageInfo(RegionModel):
     # The bits of the numbers in the file, for the channels that have fewer than the plane they are stored in: 12 for a 12-bit
     # detector, 8 for a colour of 8 bits beside one of 16. The largest of them is a saturated pixel (saturation.py).
     recorded_bits: dict[Id, Annotated[int, Field(ge=1, le=64)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # Of the channels that the file holds as fractions: in which range their values lie (acquisition_record.scales_may_differ).
+    value_ranges: dict[Id, ValueRange] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # How an import made this field from the files that were chosen; absent for a field registered in another way.
     reading: FieldReading | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -536,6 +544,8 @@ class RegionReport(RegionModel):
     exclusions: list[RegionExclusion]
     # In a set of images: the channel that shows the nuclei of a field, where it has another ID there than the recipe names.
     nuclear_channels: dict[Id, Id] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The images of the set in the order in which the screen shows them.
+    image_order: list[Id] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def complete_outcomes(self):
@@ -558,6 +568,8 @@ class RegionReportV2(RegionModel):
     exclusions: list[RegionExclusion]
     # In a set of images: the channel that shows the nuclei of a field, where it has another ID there than the recipe names.
     nuclear_channels: dict[Id, Id] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The images of the set in the order in which the screen shows them.
+    image_order: list[Id] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def complete_outcomes(self):
@@ -607,8 +619,6 @@ def validate_region_report_policy(report: RegionReportType, config: Mapping) -> 
 
 def _validate_report_outcomes(report: RegionReport | RegionReportV2) -> None:
     others, recipe = report.nuclear_channels, report.recipe.model_dump(mode="json")
-    if others and nuclear_channel(recipe) is None:
-        raise ValueError("region_report_nuclear_channels_invalid")
     failed = [item.field_id for item in report.field_failures]
     excluded = [item.field_id for item in report.excluded_failed_fields]
     if len(failed) != len(set(failed)) or len(excluded) != len(set(excluded)):

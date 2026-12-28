@@ -24,6 +24,7 @@ test("a new target cannot display the previous target mask while running or afte
     if (path === "/v1/session") return json({authenticated:true,retention_hours:24,demo:false});
     if (path === "/v1/workspaces/mask-identity") return json({id:"mask-identity",active_revision:"nuclei"});
     if (path.endsWith("/selection")) return json(selection);
+    if(path.endsWith("/colours"))return json([]);
     if (path.endsWith("/channel-assignments")) return json({version:0,assignments:[]});
     if (path.endsWith("/field-links")) return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});

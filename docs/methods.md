@@ -104,18 +104,34 @@ beside 16-bit originals). They are described with their means and runs, and the 
 threshold decided in images of different types which nuclei are positive, as when the control fields hold 16 bits and the others
 fractions (`gfp_gate_value_types_differ`, `channel_gate_value_types_differ`); where no nucleus is left for that, this is the reason.
 
-**One colour of many images** (`one_colour.py`). Images of several days name their colours differently, and three rules follow:
+**One colour of many images** (`one_colour.py`). Images of several days name and number their colours differently. Whether two colours are
+the same is decided in one place, for the results, the sets of results, the gates, the names in figures and the list of stains on the screen. Every
+colour of every image belongs to exactly one class, so the answer does not depend on the order of the images or on their IDs:
 
-- The nuclei can have another channel ID in some images (`ch1` in the files of one day, `dapi` in those of another). They are
-  compared by their role and by the way they were detected (the recipe without that ID). A joined revision names one ID in its
-  recipe and the others by field in `nuclear_channels`; every table, saved row and exported file keeps the ID of its own image.
-- Two recorded names that differ, of a stain that is not a nuclear one, never share a result (EdU, and NPM1 in one image, also
-  488 and 568). The result is that of the stain that most images have; it names the images of the other stain and those
-  without it (`other_stains`), and leaves them out. An image whose colour has no name contradicts nothing.
+| A colour of an image | Its class |
+|---|---|
+| shows the nuclei in this image (by its recorded role, whatever its ID or name) | the nuclei. No other colour is ever one with it, also not under the same ID |
+| has a name: what was stained, with which dye ("NPM1-488") | all colours of that name, in any way to write it (EdU, edu; NCL, nucleolin). NPM1-488 and NPM1-568 are two |
+| has a part of a name: a dye, a line or a shade alone ("488", "Green"), or a target without its dye ("NPM1") | the one name of the analysis that it can be a part of, where there is exactly one, and none of the images holds both; else a class of its own |
+| has no name ("CH2", "c1") | that of the same place (its ID) in the images that were taken alike: as many colours, the nuclei under the same ID. If exactly one name is recorded for that place, it is that name |
+| has the name of another colour of its image | its place decides, as without a name |
+
+- A request names a channel ID. It stands for the nuclei where it shows them in most images, else for the class that most images have under that ID;
+  of equal numbers the first in the order of the images on the screen (`image_order`). Images that were left out decide nothing.
+  Where one ID holds several stains, each rarer one with a name is asked for by the ID and a mark of its name (`ch2--` and ten signs), so the
+  list on the screen offers all of them; rows and exports keep the plain ID.
+- `GFP` alone beside `GFP-NPM1` is one colour by this rule: an empty-vector control is compared with the fusion in one channel, which is what
+  it is made for.
+- Images that do not have the class are left out of that result alone, and the result names them (`other_stains`). Where values are compared within
+  experiments (2.x), an experiment that loses a group by this is left out as well, and said (`unpaired`).
+- The nuclei can have another ID in some images. They are compared by their role and by the way they were detected (the recipe without that ID). A
+  joined revision names one ID in its recipe and the others by field in `nuclear_channels`; every table, saved row and exported file keeps the ID of
+  its own image, and a result says which it read (`measured_channel_id`).
 - Different nuclear stains (DAPI beside Hoechst) show the same nuclei: area, count, shape and the other stains are compared as
   ever. The mean and integrated brightness of the nuclear stain itself is described, but not tested, because the dyes do not
   shine alike (`acquisition_nuclear_stains_differ`). Comparison 3.0.0 compares it by the ratios within the runs where every run
   has one dye throughout.
+- Results that were saved before 2026-12-27 are calculated again without these rules: their images all had the same names.
 
 ### Saturated pixels (saturation/1.0.0)
 
@@ -1547,13 +1563,28 @@ brightnesses of one image, nor for values that were divided by it (`Taken(exposu
 |---|---|
 | on average alike to 5% of the exposure (as independent 10%) and 15% of the images | compared; a unit that differs by more than 10%, or a quarter of the images, is named (`settings_differ_in_units`, `settings_differ_in_part`, `pixel_sizes_differ_in_part`), below that nothing is said |
 | less alike than this, whichever single unit counts as alike; or a single unit that is less alike | not compared: no P value, no size; the difference may come from the settings (`settings_differ`, `pixel_sizes_differ`) |
-| with one threshold for images that hold different types of numbers (`value_types_differ` of the gate) | nothing is compared (`threshold_types_differ`): which nuclei are positive was decided on two scales |
+| with one threshold for images that hold different types of numbers (`value_types_differ` of the gate) | nothing is compared (`threshold_types_differ`): which nuclei are positive was decided on two scales. A threshold given by hand is one number, and withholds only the pairs whose own images hold more than one type |
 | as images of different types of numbers (8 and 16 bits, whole numbers and fractions) within a unit | not compared (`storage_differs`) |
 | as images of different types in different units, as independent | a brightness is not compared (`storage_differs`): its numbers have no common unit. A proportion, a number, a size or a ratio is |
-| as images of different types in different units that hold both groups | compared by the ratios within the units, and said for a brightness (`acquisition.types_differ_between_units`). A group near zero, judged among the values of one type, has no ratios: it is not compared (`storage_differs`) |
+| as images of different types in different units that hold both groups | compared by the ratios within the units, and said for a brightness (`acquisition.types_differ_between_units`). A group whose values lie on more than one scale is drawn without a mean and without a box, an outline or a histogram (`acquisition.without_mean`). A group near zero, judged among the values of one type, has no ratios: it is not compared (`storage_differs`) |
 | the brightness of the nuclear stain itself, with different nuclear stains within a unit, or in different units as independent | not compared (`nuclear_stains_differ`) |
-| the same, with one stain in every unit and both groups in the units | compared by the ratios within the units, and said (`acquisition.nuclear_stains_differ_between_units`) |
+| the same, with one stain in every unit and both groups in the units | compared by the ratios within the units, and said (`acquisition.nuclear_stains_differ_between_units`); a group with several of them is drawn without a mean, as with several types |
 | on entirely different days (`days_differ`), or without any record beside groups that have one (`not_recorded`) | compared, and named |
+
+**The type of the numbers** (`acquisition_record.py`, `number_type`; the same in 2.x) is that of the file. Fractions are one type, of 16, 32 or 64
+bits. A colour of 8 bits that is stored with 16, because another colour of its file has them, still goes to 255: it is of 8 bits
+(`recorded_bits`). A sum along Z has the type of the sum.
+
+Two images of fractions can lie on different scales all the same, such as one divided by its largest value beside one that was not. One sign
+is said in Methods and in the legend (`acquisition.scales_may_differ`, 2.1.0 and 3.0.0, for a brightness): some images hold only values from 0 to 1, and
+the background of others (the lowest hundredth of the pixels) lies above 1. An import notes both for every colour of fractions
+(`value_ranges`); of images imported before nothing is said. It withholds nothing, because it can be wrong and can miss:
+
+| Public images on disk | Sign |
+|---|---|
+| 281 planes, each beside itself divided by its largest value (other scale) | seen in 157; in none of them once the background is subtracted |
+| Ratio images of the two colours of 95 fields (one scale) | 6 lie wholly from 0 to 1, and in 6 others the background lies above 1: side by side these would give a false sign |
+| 21 planes of fractions, as their authors saved them | one lies from 0 to 1 (phase contrast), 15 have a background above 1; none beside another in the same colour |
 
 Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its
 direction, also for groups that are compared (`acquisition.shifts`): an exposure time that is more than 2% longer or shorter, and other

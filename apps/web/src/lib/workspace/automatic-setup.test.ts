@@ -118,8 +118,20 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
   });
   it("lets the pixels say which colour shows the nuclei where no name and no image before does, all images of a kind together", () => {
     const seen = (id: string, nuclei?: string, names: Array<string | null> = [null, null]): SetupField => ({...named(id, names), ...(nuclei ? {nuclei} : {})});
-    expect(saved([seen("a", "c2"), seen("b"), seen("c", "c2"), seen("d", "c1"), seen("e", "c2")])).toEqual([[["a", "b", "c", "d", "e"], "c1 null measure", "c2 null nuclear"]]);
-    expect(undecidedNuclei([seen("a", "c1"), seen("b", "c2"), seen("c")])).toMatchObject([{fields: 3, proposed: ""}]);
+    const many = ["a", "b", "c", "d", "e", "f"];
+    expect(saved([...many.map(id => seen(id, id === "b" ? undefined : "c2")), seen("wrong", "c1"), seen("g", "c2")])).toEqual([[[...many, "wrong", "g"], "c1 null measure", "c2 null nuclear"]]);
+    expect(undecidedNuclei([seen("a"), seen("b")])).toMatchObject([{fields: 2, proposed: ""}]);
+    // One among many that say nothing is not enough.
+    expect(undecidedNuclei([seen("a", "c1"), ...many.slice(1).map(id => seen(id))])).toMatchObject([{fields: 6, proposed: ""}]);
+    expect(saved([seen("a", "c1"), seen("b")])).toEqual([[["a", "b"], "c1 null nuclear", "c2 null measure"]]);
+    // Where they do not agree, each is what it says itself, and only those that say nothing are asked for.
+    const apart = [seen("a", "c1"), seen("b", "c2"), seen("c"), seen("d", "c2"), seen("e", "c2")];
+    expect(saved(apart)).toEqual([[["a"], "c1 null nuclear", "c2 null measure"], [["b", "d", "e"], "c1 null measure", "c2 null nuclear"]]);
+    expect(undecidedNuclei(apart).map(({fieldIds}) => fieldIds)).toEqual([["c"]]);
+    // The colours of one day are swapped: its folder says so together, however few they are beside the others.
+    const on = (day: string, id: string, nuclei?: string) => ({...seen(id, nuclei), paths: [`${day}/${id}.tif`]});
+    const days = [...many.map(id => on("day 1", id, "c1")), ...many.map(id => on("day 2", `${id}2`, "c1")), on("day 3", "x", "c2"), on("day 3", "y", "c2"), on("day 3", "z")];
+    expect(saved(days)).toEqual([[[...many, ...many.map(id => `${id}2`)], "c1 null nuclear", "c2 null measure"], [["x", "y", "z"], "c1 null measure", "c2 null nuclear"]]);
     // What was said of images that were taken alike counts more; and a file whose name says another stain of the nuclei.
     expect(saved([named("before", [null, null], ["nuclear", "measure"]), seen("a", "c2")])).toEqual([[["a"], "c1 null nuclear", "c2 null measure"]]);
     expect(saved([seen("a", "c2", ["DAPI", null])])).toEqual([[["a"], "c1 DAPI nuclear", "c2 null measure"]]);

@@ -468,6 +468,8 @@ export const messages:Record<string,string> = {
  workspace_limit:"作業の容量の上限を超えています。",
  request_body_limit:"一度に扱える画像の数を超えています。画像を分けて、もう一度実行してください。",
  invalid_region_field_specification:"チャンネルの対応、標識名、画素サイズの入力を確認してください。",
+ channel_assignments_changed:"画像の染色が変わりました。もう一度操作してください。",
+ analysis_spec_changed:"解析の条件が変わりました。もう一度操作してください。",
  workspace_selection_changed:"別のタブで採用状態が更新されました。再読み込みして比較対象を確認してください。",
  workspace_selection_incomplete:"比較には、各視野の測定結果の採用、または理由を付けた対象外の指定が必要です。",
  workspace_selection_required:"視野の採用状態を確認できません。再読み込みしてください。",

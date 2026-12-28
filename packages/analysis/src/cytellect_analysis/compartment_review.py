@@ -3,6 +3,8 @@ from collections import Counter
 from copy import deepcopy
 from fractions import Fraction
 
+from .one_colour import nuclear_channel
+
 # Unresolved-nucleoli policy 1.0.0 (requirements Q-05, genellect/cytellect#109): a nucleus whose
 # nucleolus could not be established stays in the ledger as missing instead of being removed, once
 # the researcher has confirmed the per-field list of reasons. Without the policy every parent must be
@@ -37,7 +39,7 @@ def comparable_region_recipe(recipe: dict) -> dict:
 
 def recipe_of_field(recipe: dict, channel_id: str | None) -> dict:
     """The recipe as it is for a field whose nuclei have another channel than the one that it names."""
-    if channel_id is None:
+    if channel_id is None or nuclear_channel(recipe) is None:  # (Drawn regions name no nuclei.)
         return recipe
     if recipe.get("source") == "stardist_nuclear":
         return {**recipe, "defining_channel_id": channel_id}

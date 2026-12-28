@@ -72,8 +72,8 @@ export function resultAcquisition(value: ResultAcquisition | null | undefined, w
 }
 
 /** Which images a result does not hold because the colour that it reads is another stain there, a line for each. */
-export const otherStainsText = (others: ReadonlyArray<{stain: string | null; field_ids: string[]}> | undefined): string[] =>
-  (others ?? []).map(({stain, field_ids}) => stain ? `${field_ids.length} 枚は ${stain} なので、この図に入らない。` : `${field_ids.length} 枚にはこの染色がないので、この図に入らない。`);
+export const otherStainsText = (others: ReadonlyArray<{stain: string | null; unnamed?: boolean; unpaired?: boolean; field_ids: string[]}> | undefined): string[] =>
+  (others ?? []).map(({stain, unnamed, unpaired, field_ids}) => unpaired ? `${field_ids.length} 枚は、同じ実験回の相手の群にこの染色がないので、この図に入らない。` : stain ? `${field_ids.length} 枚は ${stain} なので、この図に入らない。` : unnamed ? `${field_ids.length} 枚は、どの色がこの染色か分からないので、この図に入らない。` : `${field_ids.length} 枚にはこの染色がないので、この図に入らない。`);
 
 /** The fields by their group: 「ActD の 3 視野」, or 「3 視野」 when they belong to several groups or to none. */
 export function fieldsText(fieldIds: string[], groupOf: (fieldId: string) => string | null | undefined): string {

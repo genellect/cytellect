@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 
+from .acquisition_record import types_differ
 from .channel_selection import SAFE_ERROR_CODES as CHANNEL_GATE_ERRORS
 from .common_statistics_contracts import (
     RegionAssociationRequest,
@@ -24,9 +25,9 @@ from .compartment_review import compartment_missing_summary, confirmed_policy
 from .descriptive_contracts import CompartmentMissingSummary, RegionSelection
 from .field_summary_source import exploratory_positivity, prepare_field_summary_observations
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
-from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings
+from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings, threshold_types
 from .nuclear_features import reads_no_stain
-from .one_colour import channels_read, colour_read, ids_of, of_fields, other_stains, without
+from .one_colour import colour_read, measured_ids, of_fields, of_one_colour, without
 from .region_comparison import SAFE_ERROR_CODES as COMPARISON_ERRORS
 from .region_comparison import _acquisition, _design_ledger, _source, merge_acquisition, source_fingerprint
 from .saturation import by_condition, warnings_of
@@ -90,12 +91,13 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         reviewed, found = _acquisition(sources, snapshot, selected, ledger, review)
         acquisition = merge_acquisition(acquisition, reviewed)
         warnings.extend(code for code in found if code not in warnings)
-    if gate_record is not None and gate_record.get("value_types_differ") and "test_withheld" in (acquisition or {}):
+    if gate_record is not None and gate_record.get("value_types_differ") and "test_withheld" in (acquisition or {}) and (
+            (own := threshold_types(gate_record, sources, report)) is None or types_differ({own[row["field_id"]] for row in selected if row["field_id"] in own})):
         # Who was compared at all was decided on two scales.
         acquisition = merge_acquisition(acquisition, {"settings": None, "test_withheld": ["acquisition_value_types_differ"]})
         warnings = [*acquisition["test_withheld"], *(code for code in warnings if code not in acquisition["test_withheld"])]
     saturation = ([] if reads_no_stain(request.selection.metric) or per_field
-                  else by_condition(selected, report["field_tables"], ids_of(report, request.selection.channel_id)))
+                  else by_condition(selected, report["field_tables"], measured_ids(report, request.selection.channel_id)))
     warnings.extend(warnings_of(saturation))
     fields, samples, units = aggregate_unit_observations(pd.DataFrame(selected), "value")
     channel = colour_read(sources, getattr(request.selection, "channel_id", None))
@@ -139,17 +141,35 @@ def _counts(prepared, conditions, paired=False):
     return counts
 
 
-def _of_one_colour(calculate, report, config, selections, by_field, features):
+def _lost_their_pair(before, now, request) -> list[str]:
+    """The images of the experiments that held all groups, and do not any more since images without the stain were left out."""
+    if request.version == "3.0.0" or getattr(request.design, "kind", None) != "paired":
+        return []  # (3.0.0 uses an experiment for the groups that it holds.)
+
+    def groups(snapshot):
+        held: dict[str | None, set[str]] = {}
+        for field in snapshot.values():
+            own = field.get("metadata") or {}
+            if own.get("condition") in request.conditions:
+                held.setdefault(own.get("pair"), set()).add(own["condition"])
+        return held
+    whole, wanted = groups(before), set(request.conditions)
+    lost = {pair for pair, held in groups(now).items() if held != wanted and whole[pair] == wanted}
+    return sorted(fid for fid, field in now.items() if (own := field.get("metadata") or {}).get("condition") in wanted and own.get("pair") in lost)
+
+
+def _of_one_colour(calculate, report, config, request, selections, by_field, features):
     """The result of the images whose colours are those that the selections read, and which the others are (one_colour.py). It stays a
     result of the whole analysis."""
-    aside = other_stains(report, config.get("field_snapshot", {}), channels_read(*selections))
-    if not aside:
-        return calculate(report, config, *by_field, features)
-    held, own = without(aside, report, config)
-    fields = own["field_snapshot"]
-    result = calculate(held, own, *(of_fields(values, fields) for values in by_field),
-                       features and {key: of_fields(values, fields) for key, values in features.items()})
-    return {**result, "source_fingerprint": source_fingerprint(report, config), "other_stains": aside}
+    held, own, aside = of_one_colour(report, config, selections)
+    if aside and (lost := _lost_their_pair(config["field_snapshot"], own["field_snapshot"], request)) and len(lost) < len(own["field_snapshot"]):
+        held, own = without({*lost}, held, own)
+        aside = [*aside, {"channel_id": aside[0]["channel_id"], "stain": None, "unpaired": True, "field_ids": lost}]
+    if aside:
+        fields = own["field_snapshot"]
+        by_field, features = [of_fields(values, fields) for values in by_field], features and {key: of_fields(values, fields) for key, values in features.items()}
+    result = calculate(held, own, *by_field, features)
+    return {**result, "source_fingerprint": source_fingerprint(report, config), **({"other_stains": aside} if aside else {})}
 
 
 def analyze_region_comparison(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
@@ -161,7 +181,7 @@ def analyze_region_comparison(report, config, request, summaries=None, nuclear=N
     third = (request.get("version") if isinstance(request, dict) else request.version) == "3.0.0"
     request = (RegionComparisonRequestV3 if third else RegionComparisonRequestV2).model_validate(request)
     return _of_one_colour(lambda held, own, summaries, shapes, features: _compared(held, own, request, summaries, nuclear, shapes, features),
-                          report, config, [request.selection], [summaries, shapes], features)
+                          report, config, request, [request.selection], [summaries, shapes], features)
 
 
 def _compared(report, config, request, summaries, nuclear, shapes, features):
@@ -230,7 +250,7 @@ def _compared(report, config, request, summaries, nuclear, shapes, features):
 def analyze_region_association(report, config, request, *, nuclear=None, features=None):
     request = RegionAssociationRequest.model_validate(request)
     return _of_one_colour(lambda held, own, features: _associated(held, own, request, nuclear, features),
-                          report, config, [request.x_selection, request.y_selection], [], features)
+                          report, config, request, [request.x_selection, request.y_selection], [], features)
 
 
 def _associated(report, config, request, nuclear, features):

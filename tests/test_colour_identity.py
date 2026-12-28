@@ -4,11 +4,8 @@ import pytest
 from cytellect_analysis.colour_identity import (
     Colour,
     KnownColours,
-    alike,
     name_in,
-    of_all,
     related,
-    same_name,
     stain_of,
 )
 
@@ -244,26 +241,6 @@ def test_a_name_that_the_researcher_gave_does_not_part_the_images_of_one_microsc
     known.add_field({"channels": [{"channel_id": "c1", "label": "c1", "stain": None}, {"channel_id": "c2", "label": "c2", "stain": None}],
                      "given": {"c1": {"stain": "DAPI", "role": "nuclear"}, "c2": {"stain": "NPM1", "role": "measure"}}})
     assert known.identify([Colour(), Colour()]) == [("c1", "position"), ("c2", "position")]
-
-
-def test_whether_the_colours_of_several_images_can_be_one():
-    def of(*stains, **more):
-        return alike([{"channel_id": "c", "label": stain or "c", "stain": stain} for stain in stains], **more)
-    assert of("DAPI", "Hoechst", None) and of("NPM1", None, "npm1") and of("EGFP", "GFP")
-    assert not of("NPM1", "FBL") and not of("DAPI", "NPM1")
-    assert of("DAPI", "H2B-GFP", nuclear=True)
-    said = [{"channel_id": "c", "label": "c", "stain": None}, {"channel_id": "c", "label": "DAPI", "stain": "DAPI"}, {"channel_id": "c", "label": "dapi", "stain": "dapi"}]
-    assert of_all(said)["stain"] in ("DAPI", "dapi")
-    assert of_all([*said, {"channel_id": "c", "label": "Hoechst", "stain": "Hoechst"}])["stain"] == "dapi or Hoechst"
-
-
-@pytest.mark.parametrize("one,other,same", [
-    ("NPM1", "npm1", True), ("Ki67", "Ki-67", True), ("EGFP", "GFP", True), ("488", "Alexa 488", True), ("Green", "GFP", True), ("DAPI", "Hoechst 33342", True),
-    ("488", "568", False), ("Red", "GFP", False), ("EdU", "NPM1", False), ("C3", "NPM1", False), ("CD8", "CD4", False), ("p53", "p21", False), ("Red", "NPM1", False),
-    ("\u03b1-tubulin", "\u03b2-tubulin", False), ("+", "-", False), ("\u6297\u4f531", "\u6297\u4f532", False), ("Live", "Dead", False), ("NPM1", "Alexa 488 NPM1", False)])
-def test_two_names_are_one_stain_only_where_they_say_the_same(one, other, same):
-    assert same_name(one, other) == same_name(other, one) == same
-    assert alike([{"channel_id": "c2", "label": name, "stain": name} for name in (one, other)]) == same
 
 
 def test_a_name_is_what_somebody_wrote_and_no_number():
