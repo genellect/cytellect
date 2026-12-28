@@ -2269,7 +2269,8 @@ class _Tiff(ImageFile):
         record = self._file.metaseries_metadata or {}
         plane = record.get("PlaneInfo", {}) or {}
         exposure = re.search(r"Exposure:\s*([\d.,]+)\s*(m?s)\b", str(plane.get("Description") or record.get("Description") or ""))
-        channel = Channel(name=_text(plane.get("_IllumSetting_") or plane.get("image-name")), emission_nm=_wavelength(plane.get("wavelength")),
+        # MetaMorph takes its images with cameras.
+        channel = Channel(name=_text(plane.get("_IllumSetting_") or plane.get("image-name")), emission_nm=_wavelength(plane.get("wavelength")), scanned=False if exposure else None,
                           exposure_ms=_positive(exposure[1], 1.0 if exposure[2] == "ms" else 1000.0) if exposure else None)
         return replace(picture, channels=(channel,), magnification=_positive(plane.get("_MagSetting_")) or None,
                        numerical_aperture=_positive(plane.get("_MagNA_")) or None, acquired=_moment(plane.get("acquisition-time-local")),
@@ -2282,7 +2283,7 @@ class _Tiff(ImageFile):
         plane = {one.get("name"): one.get("value") for one in reversed(said)}
         exposure = re.search(r"Exposure:\s*([\d.,]+)\s*(m?s)\b", str(self._file.pages.first.description or ""))
         stage = np.asarray(record.get("StagePosition", []), dtype=np.float64)
-        channel = Channel(name=_text(plane.get("_IllumSetting_")) or _text(record.get("Name")), emission_nm=_wavelength(record.get("wavelength")),
+        channel = Channel(name=_text(plane.get("_IllumSetting_")) or _text(record.get("Name")), emission_nm=_wavelength(record.get("wavelength")), scanned=False if exposure else None,
                           exposure_ms=_positive(exposure[1], 1.0 if exposure[2] == "ms" else 1000.0) if exposure else None)
         return replace(picture, channels=(channel,), magnification=_positive(plane.get("_MagSetting_")), numerical_aperture=_positive(plane.get("_MagNA_")),
                        acquired=_moment(record.get("CreateTime")), place_um=(_below_zero(stage[0, 0]), _below_zero(stage[0, 1])) if stage.shape == (1, 2) else None)
@@ -3239,6 +3240,8 @@ def _nikon_plane(text: str, number: int, count: int) -> dict[str, Any]:
                 "pinhole_um": _positive(said("Pinhole Size(um)")), "exposure_ms": None}
     exposure = re.match(r"([\d.,]+) *(\w+)", said("Exposure"))
     lamps = {float(line): float(power) for line, power in re.findall(r"ExW:(\d+); Power: *(\d+(?:\.\d+)?); On", text)}
+    if scanned is None and (said("Binning") or said("Camera Name")):  # only a camera has these
+        scanned = False
     return {"scanned": scanned, "gain": _number((said("Multiplier") or said("Gain")).rstrip("x ")), "light_power": light_on(lamps), "binning": _binned(said("Binning")),
             **({"exposure_ms": _positive(exposure[1], TIMES_S[exposure[2]] * 1000)} if exposure and exposure[2] in TIMES_S else {})}
 

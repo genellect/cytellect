@@ -203,6 +203,9 @@ cut from.
 
 - **Exposure.** Taken as recorded, the second experiment lies at twice the others (28.5, 26.6 and 22.7 thousand); divided back, as
   the comparison does, at 14.2, 13.3 and 11.3. The changes within the experiments are ratios, so the P values are the same either way.
+  These files were put together for this test and do not say what the microscope was. Since 2026-12-29 the exposure is divided by only where a file
+  says that it was no scanner, as the 27 colours with an exposure in the published CZI files that were read do: for these files the second experiment now stays at twice
+  the others, with a line that names it. Each experiment has its own limit, so no nucleus is called otherwise (limits 1,142, 2,108, 1,085).
 - **The test** (calculated again 2026-12-27; all 9,017 nuclei, their values and which are positive are identical to the first run).
   The first version of 3.0.0 tested every group with one spread from all four and gave 0.006 for the 12% less at 1uM. The present
   one compares two groups by their own changes:

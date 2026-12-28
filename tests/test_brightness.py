@@ -62,28 +62,28 @@ def test_a_missing_background_is_that_of_the_images_beside_it_that_were_taken_al
 def test_only_what_lies_above_the_background_is_divided_by_the_exposure():
     """The camera adds an offset to the light: values of the same sample at 100 and at 250 ms become equal."""
     offset, light = 100.0, 3.0  # per ms
-    found = decide_brightness(images(background=lambda fid, run: offset + (.2 * 250 if run == "2" else .2 * 100),
+    found = decide_brightness(images(scanned=False, background=lambda fid, run: offset + (.2 * 250 if run == "2" else .2 * 100),
                                      exposure_ms=lambda fid, run: 250.0 if run == "2" else 100.0))
     values = {fid: brightness(offset + (light + .2) * (250 if fid.endswith("2") else 100), one) for fid, one in found.images.items()}
     assert found.exposure_ms == 100 and found.comparable and values == pytest.approx(dict.fromkeys(values, 300.0))
     assert [(own.exposure_ms, own.field_ids) for own in found.exposures] == [(100, ["A1", "A3", "B1", "B3"]), (250, ["A2", "B2"])]
     # Never without a background: the offset would be divided, too. The exposure is then a setting that differs.
-    raw = decide_brightness(images(background=None, exposure_ms=lambda fid, run: 250.0 if run == "2" else 100.0))
+    raw = decide_brightness(images(scanned=False, background=None, exposure_ms=lambda fid, run: 250.0 if run == "2" else 100.0))
     assert raw.exposure_ms is None and set(factors(raw).values()) == {1.0} and not raw.comparable
     assert left(raw) == {"exposure_ms": [(100.0, ["A1", "A3", "B1", "B3"]), (250.0, ["A2", "B2"])]} and len(raw.exposures) == 2
 
 
 def test_the_usual_exposure_is_that_of_most_images_and_cameras_write_it_with_a_rest():
-    found = decide_brightness(images(exposure_ms=lambda fid, run: {"1": 999.992, "2": 1000.0, "3": 500.0}[run]))
+    found = decide_brightness(images(scanned=False, exposure_ms=lambda fid, run: {"1": 999.992, "2": 1000.0, "3": 500.0}[run]))
     assert found.exposure_ms == 999.992 and [found.images[fid].factor for fid in ("A1", "A2", "A3")] == [1, 1, pytest.approx(999.992 / 500)]
     # Of as many images each, the shorter one.
-    assert decide_brightness(images(IMAGES[:4], exposure_ms=lambda fid, run: {"1": 300.0, "2": 100.0}[run])).exposure_ms == 100
+    assert decide_brightness(images(IMAGES[:4], scanned=False, exposure_ms=lambda fid, run: {"1": 300.0, "2": 100.0}[run])).exposure_ms == 100
 
 
 def test_an_exposure_that_is_not_recorded_is_that_of_the_run_or_nothing_is_divided():
-    found = decide_brightness(images(exposure_ms=lambda fid, run: None if fid == "A2" else 200.0 if run == "2" else 100.0))
+    found = decide_brightness(images(scanned=False, exposure_ms=lambda fid, run: None if fid == "A2" else 200.0 if run == "2" else 100.0))
     assert found.images["A2"].factor == .5
-    unknown = decide_brightness(images(exposure_ms=lambda fid, run: {"1": 100.0, "2": 200.0, "3": None}[run]))
+    unknown = decide_brightness(images(scanned=False, exposure_ms=lambda fid, run: {"1": 100.0, "2": 200.0, "3": None}[run]))
     assert unknown.exposure_ms is None and "exposure_ms" in left(unknown)
 
 
@@ -96,15 +96,15 @@ def test_the_time_of_a_scanned_image_is_no_exposure():
     assert left(mixed) == {"scanned": [(False, ["A1", "A3", "B1", "B3"]), (True, ["A2", "B2"])]}
 
 
-@pytest.mark.parametrize("sign", [{"pinhole_um": 30.0}, {"detector": "GaAsP PMT"}, {"detector": "HyD 1"}])
-def test_an_image_that_may_have_been_scanned_is_not_divided_by_its_time(sign):
-    """The file does not say what the microscope was. A spinning disk has a pinhole and a camera, so the time is named and not used."""
+@pytest.mark.parametrize("sign", [{}, {"pinhole_um": 30.0}, {"detector": "GaAsP PMT"}, {"detector": "ORCA-Flash4.0"}])
+def test_an_exposure_is_divided_by_only_where_the_file_says_that_it_was_no_scanner(sign):
+    """Records from before 2026-12-25 never say it: of a scanned Nikon image they hold the time of the whole image, 3 s for one group
+    and 1 s for the others, whose light is the same."""
     times = {"exposure_ms": lambda fid, run: 3000.0 if fid == "B1" else 1000.0}
-    found = decide_brightness(images(**times, **sign))
-    assert set(factors(found).values()) == {1} and found.exposure_ms is None and "exposure_ms" in left(found) and not found.comparable
-    # A file that says that it was no scanner is believed, and so is one without any sign.
-    for settings in ({**sign, "scanned": False}, {}, {"detector": "ORCA-Flash4.0"}):
-        assert factors(decide_brightness(images(**times, **settings)))["B1"] == pytest.approx(1 / 3)
+    for scanned in (None, lambda fid, run: None if fid == "A2" else False):  # also when one of the images does not say it
+        found = decide_brightness(images(**times, **sign, scanned=scanned))
+        assert set(factors(found).values()) == {1} and found.exposure_ms is None and "exposure_ms" in left(found) and not found.comparable
+    assert factors(decide_brightness(images(**times, **sign, scanned=False)))["B1"] == pytest.approx(1 / 3)
 
 
 def test_a_crowded_image_takes_the_background_of_the_open_ones_beside_it():
@@ -115,13 +115,33 @@ def test_a_crowded_image_takes_the_background_of_the_open_ones_beside_it():
     known = [one.model_copy(update={"free": free[one.field_id]}) for one in images(background=lambda fid, run: level[fid])]
     found = decide_brightness(known)
     assert {fid: (one.background, one.background_from) for fid, one in found.images.items()} == {
-        "A1": (100, "unit"), "B1": (100, "image"), "A2": (110, "unit"), "B2": (110, "image"),  # also where its own is lower
+        "A1": (100, "unit"), "B1": (100, "image"), "A2": (90, "image"), "B2": (110, "image"),  # light of cells makes no level lower
         "A3": (300, "image"), "B3": (320, "image")}
     assert found.crowded == ["A3", "B3"]  # nothing beside them shows more: said, and subtracted all the same
     assert decide_brightness([one.model_copy(update={"free": .4}) for one in known]).images["A1"].background == 400
     # One that was taken in another way says nothing of it.
     other = [one.model_copy(update={"settings": one.settings.model_copy(update={"gain": 2.0 if one.field_id == "B1" else 1.0})}) for one in known]
     assert decide_brightness(other).images["A1"].background == 400 and decide_brightness(other).crowded == ["A1", "A3", "B3"]
+
+
+def changed_by_crowding(higher, crowded=5, others=5, signal=100.0, spread=5.0, light=0.0, studies=200):
+    """By how much a crowded group comes out brighter than an open one with the same signal, on average, in parts of the signal.
+    ``higher``: how much brighter the background of the open images really is. ``light``: of cells, in the levels of the crowded ones."""
+    rng, changes = np.random.default_rng(0), []
+    for _ in range(studies):
+        places = [(f"{group}{number}", "1") for group, count in (("A", crowded), ("B", others)) for number in range(count)]
+        real = {fid: 100 + rng.normal(0, spread) + (higher if fid[0] == "B" else 0) for fid, _ in places}
+        found = decide_brightness([one.model_copy(update={"free": .2 if one.field_id[0] == "A" else .8}) for one in images(
+            places, background=lambda fid, run, real=real: real[fid] + (light if fid[0] == "A" else 0))])
+        own = {group: np.mean([brightness(real[fid] + signal, found.images[fid]) for fid, _ in places if fid[0] == group]) for group in "AB"}
+        changes.append((own["A"] - own["B"]) / signal)
+    return np.mean(changes)
+
+
+def test_a_background_that_is_really_higher_in_the_open_images_is_not_taken_from_the_crowded_ones():
+    for others in (5, 2, 1):
+        assert abs(changed_by_crowding(40, others=others)) < .02 and abs(changed_by_crowding(0, light=30, others=others)) < .02
+    assert abs(changed_by_crowding(0)) < .01
 
 
 def test_what_a_crowded_image_takes_makes_no_group_brighter():

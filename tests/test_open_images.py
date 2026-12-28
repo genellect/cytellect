@@ -175,7 +175,7 @@ CHINESE = """ 名称: fitc
     (SILICON, (1, 3), {"scanned": True, "gain": 45, "light_power": 3.1, "pinhole_um": 30, "exposure_ms": None}),
     (SILICON, (2, 3), {"scanned": True, "gain": 93, "light_power": None, "pinhole_um": 30, "exposure_ms": None}),
     (CAMERA, (0, 1), {"scanned": False, "gain": 300, "light_power": 80, "binning": "2x2", "exposure_ms": 300}),
-    (CHINESE, (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60})])
+    (CHINESE, (0, 1), {"scanned": False, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60})])
 def test_how_a_colour_of_a_nikon_file_was_taken(text, place, said):
     assert reading._nikon_plane(text.replace("\n", "\r\n"), *place) == said
 
