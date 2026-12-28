@@ -111,18 +111,29 @@ class Runner:
         self.worker = {"image": os.environ.get("CYTELLECT_WORKER_IMAGE"), "version": os.environ.get("CYTELLECT_CODE_REVISION"), "cpu": None, "gpu": None}
         self._session = AnalysisSession(short_engine=True) if warm else None
         self._workspace: str | None = None
+        self._emptied = False  # Whether what is in the folder is of this runner.
         self.stopping = threading.Event()
         self._busy = False  # From before a ticket is shown until the end of its job is taken.
         self._cancel: threading.Event | None = None
         self._warming: threading.Thread | None = None
         self._cold = threading.Event()
 
+    def empty(self) -> None:
+        """Nothing of before stays in the folder: a runner that died in this container leaves the files of its last job. A folder that is
+        a disk of its own is emptied, and stays."""
+        shutil.rmtree(self.folder, ignore_errors=True)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        if any(self.folder.iterdir()):
+            raise OSError("folder_not_emptied")
+        self._emptied = True
+
     def warm(self) -> None:
         """Start the engine beside, before it is known which job comes first."""
         session = self._session
         if session is None:
             return
-        self.folder.mkdir(parents=True, exist_ok=True)
+        if not self._emptied:
+            self.empty()
         settings = settings_of(self.folder, 540, self.memory_mb)
         self._warming = threading.Thread(daemon=True, target=lambda: session.prepare(
             None, settings, Store(self.folder, database_url=settings.database_url), WARM_SECONDS, self._cold))
@@ -153,12 +164,11 @@ class Runner:
 
     def _begin(self, workspace: str) -> None:
         """Nothing of another analysis stays, neither in a process nor on the disk."""
-        if self._workspace is not None and workspace != self._workspace:
+        if self._workspace is None and self._emptied:
+            pass  # The engine that was started beside has its files there.
+        elif workspace != self._workspace:
             self.close()
-            shutil.rmtree(self.folder, ignore_errors=True)  # One that is a disk of its own is emptied, and stays.
-            if self.folder.is_dir() and any(self.folder.iterdir()):
-                raise OSError("folder_not_emptied")
-        self.folder.mkdir(parents=True, exist_ok=True)
+            self.empty()
         self._workspace = workspace
 
     def do(self, ticket: str, base: str, boot_seconds: float = 0.0) -> Said:
@@ -337,8 +347,8 @@ def main(arguments: list[str]) -> int:
         found = self_test(folder)
         print(json.dumps(found))
         return 0 if all(found.values()) else 1
-    shutil.rmtree(folder, ignore_errors=True)  # A runner that died in this container leaves the files of its last job.
     runner = Runner(folder)
+    runner.empty()
 
     def ended(*_signal: Any) -> None:
         if not runner.stop():
