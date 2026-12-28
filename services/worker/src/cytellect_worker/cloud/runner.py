@@ -3,7 +3,9 @@ came out, and says how it ended (cytellect_api.cloud.worker_routes). It knows no
 
 Each line of the standard input is a job: {"ticket", "base", "boot_seconds"}, or with "pull": true as many jobs as the service has
 until there is none. For each line one comes back: `ok`, `refused` where somebody else has the job or nobody wants it any more, or
-`failed`. Nothing else is written there. A SIGTERM ends the job that runs, which the service then gives to another container.
+`failed`. A job on a GPU that did not end well is `failed` in any case, and the last one of its line: the server beside may still
+calculate for it, and is started again before the next line (infra/modal_analysis.py). Nothing else is written there. A SIGTERM ends the job
+that runs, which the service then gives to another container.
 """
 
 import http.client
@@ -50,6 +52,14 @@ class Refused(Exception):
 
 def _again(status: int) -> bool:
     return status >= 500 or status == 429
+
+
+def _job_of(work: Mapping[str, Any]) -> dict[str, Any]:
+    return next(row for row in work["rows"]["jobs"] if row["id"] == work["job"])
+
+
+def _on_gpu(work: Mapping[str, Any]) -> bool:
+    return _job_of(work).get("stage") == "gpu"
 
 
 class Service:
@@ -216,7 +226,9 @@ class Runner:
             if not work:
                 break
             following, end = True, min(end, begun + work["claim_seconds"] - CLAIM_SPARE)
-            self._do(service, work, begun, boot_seconds, goes_on)
+            how = self._do(service, work, begun, boot_seconds, goes_on)
+            if how == "failed" and _on_gpu(work):
+                return how
             boot_seconds = 0.0
         return "ok"
 
@@ -250,7 +262,7 @@ class Runner:
         limit.daemon = True
         limit.start()
         ended: Ended | None = None
-        job = next(row for row in work["rows"]["jobs"] if row["id"] == work["job"])
+        job, on_gpu = _job_of(work), _on_gpu(work)
         try:
             self._warmed(job["kind"] == "analysis")
             self._begin(work["rows"]["workspaces"][0]["id"])
@@ -268,20 +280,20 @@ class Runner:
             beating.join()
             self._cancel = None
         if superseded.is_set():
-            return "refused"
+            return "failed" if on_gpu else "refused"
         if late.is_set() and error == "job_cancelled":
             error = "job_time_limit"
         elif error is not None and self.stopping.is_set():
             error = "worker_interrupted"
         seconds = boot_seconds + time.monotonic() - begun
         said = {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
-                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": goes_on()}
+                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": goes_on() and not (on_gpu and error)}
         if len(json.dumps(said)) > LARGEST_BODY:
             said["outcome"] = None  # The service reads it from the report when somebody needs it.
         try:
             service.ask("finish", said)
         except Refused:
-            return "refused"
+            return "failed" if on_gpu and error else "refused"
         except StorageError:
             return "failed"
         return "ok" if error is None else "failed"

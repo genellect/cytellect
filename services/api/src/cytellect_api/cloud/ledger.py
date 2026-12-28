@@ -22,6 +22,10 @@ UNIT_USD_PER_SECOND = {
     "gpu": 0.000553 + 2 * 0.0000131 + 8 * 0.00000222,
 }
 
+# The longest start of a container that is paid for with its first job, beside the time of the job: with a GPU it loads the model, which
+# can take until Modal gives it up (`startup_timeout` of infra/modal_analysis.py).
+START_SECONDS = {"gpu": 180.0}
+
 
 def month_of(now: float) -> str:
     """The month of a time of the database, in UTC. A row keeps that in which its job was handed over."""
@@ -29,7 +33,7 @@ def month_of(now: float) -> str:
 
 
 def worst_usd(pool: str, run_seconds: float) -> float:
-    return run_seconds * UNIT_USD_PER_SECOND[pool]
+    return (run_seconds + START_SECONDS.get(pool, 0.0)) * UNIT_USD_PER_SECOND[pool]
 
 
 def spent_usd(conn: Connection, now: float) -> float:

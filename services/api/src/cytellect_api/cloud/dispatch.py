@@ -64,14 +64,14 @@ def asked[T](call: Callable[[], T]) -> T | None:
     return None
 
 
-def advance_all(store: Store, settings: Settings, failures: list[Exception] | None) -> None:
-    """Lets the runs of all workspaces go on, one workspace after the other. One whose runs cannot is noted in `failures`, where that
-    is given, and holds no other one up. A database that does not answer is no fault of a run."""
+def advance_all(store: Store, settings: Settings, failures: list[Exception] | None, among: Collection[str] | None = None) -> None:
+    """Lets the runs of all workspaces go on, or of those `among` them, one workspace after the other. One whose runs cannot
+    is noted in `failures`, where that is given, and holds no other one up. A database that does not answer is no fault of a run."""
     runs = workspace_analysis_runs.c
     with store.read() as conn:
         under_way: Sequence[str] = conn.execute(select(runs.workspace_id).where(runs.state.in_(["queued", "running"])).distinct().order_by(
             runs.workspace_id)).scalars().all()
-    for wid in under_way:
+    for wid in under_way if among is None else [wid for wid in under_way if wid in among]:
         try:
             while advance_workspace_runs(store, settings, [wid]):
                 pass
@@ -93,12 +93,19 @@ def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspac
     of these jobs itself."""
     if spawner is None or settings.dispatch_mode == "off":
         return 0
+    stopped: list[str] = []
+    if not settings.gpu_containers:  # Before the runs go on, which then show what was given up.
+        with store.transaction() as conn:
+            job_queue.expire(conn, store.now(conn))
+            stopped = job_queue.give_up_on_the_gpu(conn)
     if workspace_ids is None:
         advance_all(store, settings, failures)
     elif workspace_ids:
         # Again while something moves: a run whose results are there already queues no job that would call for its next steps.
         while advance_workspace_runs(store, settings, workspace_ids):
             pass
+    if stopped and workspace_ids is not None:
+        advance_all(store, settings, [], stopped)  # A fault of another workspace is in the log, and holds nobody up here.
     containers = {"cpu": settings.cpu_containers, "gpu": settings.gpu_containers}
     if settings.dispatch_mode == "pull":
         with store.transaction() as conn:

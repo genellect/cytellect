@@ -22,7 +22,7 @@ for line in sys.stdin:
     if asked["ticket"] == "dies":
         sys.exit(1)
     open(sys.argv[1], "a").write(json.dumps([asked, sorted(os.environ)]) + "\\n")
-    print("ok", flush=True)
+    print(asked["ticket"] if asked["ticket"] in ("refused", "failed") else "ok", flush=True)
 """
 
 
@@ -80,6 +80,13 @@ def test_the_times_of_a_container_are_longer_than_those_of_a_job(load):
     longest = max(job_queue.run_seconds(stage, images) for stage in ("main", "gpu") for images in (1, 100, None))
     assert load(**GIVEN).asked["timeout"] > longest
     assert load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"}).asked["timeout"] >= runner.PULL_SECONDS + longest
+
+
+def test_the_longest_start_with_a_gpu_is_in_what_a_job_can_cost(load):
+    from cytellect_api.cloud import ledger
+
+    module = load(**GIVEN)
+    assert ledger.START_SECONDS["gpu"] == module.asked_gpu["startup_timeout"] > module.SERVER_SECONDS
 
 
 @pytest.mark.parametrize("without", sorted(GIVEN))
@@ -159,7 +166,7 @@ server.serve_forever()
 """
 
 
-def test_the_container_with_a_gpu_waits_for_its_server_and_starts_it_again_after_a_failure(load, tmp_path, monkeypatch):
+def test_the_container_with_a_gpu_waits_for_its_server_and_starts_it_again_for_the_job_after_a_failure(load, tmp_path, monkeypatch):
     import socket
 
     module = load(**GIVEN)
@@ -186,8 +193,17 @@ def test_the_container_with_a_gpu_waits_for_its_server_and_starts_it_again_after
         assert time.monotonic() - begun > 0.3 and made.boot_seconds > 0
         made.run("a ticket", "https://app.example")
         assert len(servers) == 1 and servers[0].poll() is None
-        made.run("dies", "https://app.example")
-        assert len(servers) == 2 and servers[0].poll() is not None and servers[1].poll() is None
+        made.run("refused", "https://app.example")
+        made.run("another", "https://app.example")
+        assert len(servers) == 1  # Nothing was calculated for a ticket that was refused.
+        for number, how in enumerate(("dies", "failed"), 1):
+            made.run(how, "https://app.example")
+            assert len(servers) == number and servers[-1].poll() is None  # Nobody may come any more.
+            made.pull("the next", "https://app.example")
+            assert len(servers) == number + 1 and servers[-2].poll() is not None and servers[-1].poll() is None
+        paid = [(asked["ticket"], asked["boot_seconds"] > 0.3) for asked, _ in map(json.loads, log.read_text().splitlines())]
+        assert paid == [("a ticket", True), ("refused", False), ("another", False), ("the next", True), ("failed", False), ("the next", True)]
+        made.run("failed", "https://app.example")
     finally:
         made.stop()
-    assert servers[1].wait(10) is not None
+    assert len(servers) == 3 and servers[-1].wait(10) is not None

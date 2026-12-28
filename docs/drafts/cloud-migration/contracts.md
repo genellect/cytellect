@@ -326,7 +326,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 - `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
-- `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。`finish` では、API は、その台が取る 1 件を除いた数だけ台を起こす。`claim` では、2 回目からの依頼を表し、印（`waiting`）の付いた仕事を渡さない。
+- `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。GPU の仕事がうまく終わらなかった時は、サーバーを起こし直すために続けて取らないので、真にしない。`finish` では、API は、その台が取る 1 件を除いた数だけ台を起こす。`claim` では、2 回目からの依頼を表し、印（`waiting`）の付いた仕事を渡さない。
 - `absent_rows` と `absent_files` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
 - `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
 - `outcome` は、`revisions.outcome` に入れる。
@@ -355,7 +355,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 ### 6.8 費用の台帳
 
-- 渡す時に、最悪の額（`run_seconds` × 単価）を `reserved` で書き、`finish` で実際の秒数に直して `settled` にする。始まった後に戻らなかった試行は、最悪の額のまま `settled` にする。始まらなかった試行は、行を消す。
+- 渡す時に、最悪の額（`run_seconds` × 単価。GPU の台は、モデルを読む起動の時間の上限 180 秒を足す）を `reserved` で書き、`finish` で実際の秒数に直して `settled` にする。始まった後に戻らなかった試行は、最悪の額のまま `settled` にする。始まらなかった試行は、行を消す。
 - 単価は、公式の公開価格を `api/cloud/ledger.py` の定数に、確かめた日とともに置く。CPU の台は 1 コア + 4 GiB、GPU の台は、M1-2 が決めた種類（決まるまでは L40S）+ 2 コア + 8 GiB の合計。
 - `claim` は、その月の `settled` + `reserved` + 今回の最悪の額が枠（`CYTELLECT_BUDGET_USD`）を超える仕事を渡さず、`jobs.waiting = "budget"` を付けて残す。枠を直すか月が替わると、そのまま続く。
 - PC 版の GPU の枠は、いまの中継サービスの上限で止める。検証と本番は DB が別なので、それぞれの枠を、それぞれの DB で数える。1 つを使い切っても、ほかは止まらない。

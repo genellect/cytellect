@@ -119,12 +119,16 @@ def run_bundle(root: Path, work: Mapping[str, Any], session: Any = None, cancel:
         ended.set()
         watching.join()
     done = store.one(jobs, id=job["id"])
-    if job["stage"] == "gpu" and done is not None and not (cancel is not None and cancel.is_set()) and done["error"] not in ENDS_THE_JOB:
+    stopped = cancel is not None and cancel.is_set()
+    if job["stage"] == "gpu" and not stopped and (
+            done is None or done["state"] not in ("succeeded", "failed") or done["error"] == "job_cancelled_or_lease_lost"):
+        # Nobody stopped it, and it did not reach its end, as in a container that stood still: answers can be missing.
+        return Ended("worker_interrupted", None, None, peak[0] // 1024**2)
+    if job["stage"] == "gpu" and done is not None and not stopped and done["error"] not in ENDS_THE_JOB:
         # No image of it was measured. One that failed before its detection fails so again in the next stage.
         (root / ANSWERS).mkdir(exist_ok=True)
         return Ended(None, root / ANSWERS, None, peak[0] // 1024**2)
     if done is None or done["state"] != "succeeded":
-        cancelled = cancel is not None and cancel.is_set()
-        return Ended("job_cancelled_or_lease_lost" if cancelled or done is None else done["error"] or "worker_process_failed", None, None, peak[0] // 1024**2)
+        return Ended("job_cancelled_or_lease_lost" if stopped or done is None else done["error"] or "worker_process_failed", None, None, peak[0] // 1024**2)
     output = store.files.work("runs", job["lease"], "output")
     return Ended(None, output, attempt_outcome(job, output), peak[0] // 1024**2)

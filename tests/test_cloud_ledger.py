@@ -10,7 +10,7 @@ from cytellect_api.db import Store, jobs, usage_ledger
 from cytellect_api.workspace_runs import run_view
 from fake_containers import cloud, do, job, step, workspace
 from sqlalchemy import update
-from test_cloud_job_queue import NOW, PLACES, cancel, claim, finish, row, start, taken
+from test_cloud_job_queue import CELLS, NOW, PLACES, cancel, claim, finish, row, start, taken
 
 ONE = ledger.worst_usd("cpu", 180)  # The most that the analysis of one image can cost.
 MOST = ledger.worst_usd("cpu", 540)  # And that of any other job of these tests.
@@ -42,6 +42,16 @@ def test_54_jobs_leave_54_rows_that_are_settled(store):
     assert handed == len(found) == 54 and {(one["state"], one["seconds"], one["lab_id"], one["workspace_id"], one["month"]) for one in found} == {
         ("settled", 1.0, "lab", wid, "1970-01")}
     assert spent(store) == pytest.approx(54 * ledger.UNIT_USD_PER_SECOND["cpu"]) and len({one["job_id"] for one in found}) == 54
+
+
+def test_the_start_of_a_container_with_a_gpu_is_reserved_and_counted_as_well(store):
+    wid = workspace(store, "lab")
+    step(store, wid, config=CELLS)
+    [one] = claim(store)
+    assert one.pool == "gpu" and spent(store) == pytest.approx((180 + 180) * ledger.UNIT_USD_PER_SECOND["gpu"])
+    start(store, one)
+    do(store, ledger.settle, one.attempt, one.stage, NOW + 270, 270.0)  # 100 seconds to load the model, and 170 for the job
+    assert spent(store) == pytest.approx(270 * ledger.UNIT_USD_PER_SECOND["gpu"])
 
 
 def test_what_a_stage_can_cost_is_reserved_and_becomes_what_it_cost(store):

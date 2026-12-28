@@ -17,6 +17,7 @@ import threading
 import time
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -460,6 +461,20 @@ def test_a_run_goes_on_from_one_job_to_the_next_until_its_end(running):
     seen = client.get(f"/v1/workspaces/{wid}/runs/{run}").json()
     assert (seen["state"], [found["state"] for found in seen["steps"]]) == ("succeeded", ["succeeded"] * 6)
     assert len(containers.asked) == len({claims["job"] for _, claims in containers.asked}) == 6
+
+
+@pytest.mark.parametrize("everywhere", [True, False])
+def test_a_run_shows_at_once_that_there_is_no_gpu_any_more(running, everywhere):
+    app, client, begin = running
+    store, settings = app.state.store, app.state.settings
+    app.state.spawner = Provider()
+    wid, run = begin(IMAGES[:1])
+    with store.transaction() as conn:  # Its step waits for a GPU.
+        conn.execute(update(jobs).where(jobs.c.workspace_id == wid).values(state="queued", stage="gpu", pool="gpu", lease=None, lease_until=0))
+    assert client.get(f"/v1/workspaces/{wid}/runs/{run}").json()["steps"][0]["state"] == "queued"
+    dispatch(store, replace(settings, gpu_containers=0), app.state.spawner, None if everywhere else ())
+    seen = client.get(f"/v1/workspaces/{wid}/runs/{run}").json()
+    assert seen["state"] == "failed" and seen["steps"][0]["error"] == "gpu_detection_unavailable"
 
 
 def test_a_run_whose_results_are_there_already_ends_without_a_job(running, monkeypatch):

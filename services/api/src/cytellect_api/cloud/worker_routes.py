@@ -129,7 +129,8 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             for one in running:
                 if (one["worker"] or {}).get("nonce") == worker["nonce"]:
                     return {name: value for name, value in one.items() if name != "worker"}, one["started"]
-            handed = [] if settings.dispatch_mode == "off" else job_queue.claim(
+            # Without containers of this pool nothing is handed over: what waits for them is given up in dispatch(), which lets the runs go on.
+            handed = [] if settings.dispatch_mode == "off" or not room[pool] else job_queue.claim(
                 conn, now, containers={pool: room[pool]}, limit=1, probe=probe, budget=settings.budget_usd)
             if not handed:
                 return None

@@ -354,7 +354,7 @@
 3. 関数。どれも、渡す処理と同じ取引の中で呼ぶ。
 
    ```python
-   def worst_usd(pool, run_seconds) -> float
+   def worst_usd(pool, run_seconds) -> float   # gpu は、起動の時間の上限（START_SECONDS、180 秒）を足す
    def spent_usd(conn, now) -> float       # その月の settled の usd と reserved の reserved_usd の合計
    def reserve(conn, job, attempt, now, run_seconds) -> None   # id = f"{attempt}:{stage}"
    def settle(conn, attempt, stage, now, seconds: float | None) -> None

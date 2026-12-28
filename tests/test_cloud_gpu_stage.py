@@ -2,11 +2,14 @@
 beside the first is that of the release, with another runner in the place of the model (test_cellpose_remote.py)."""
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from cytellect_api.cloud import job_queue, tickets
 from cytellect_api.cloud.bundle import job_bundle
 from cytellect_api.db import attempts, jobs, revisions, usage_ledger
+from cytellect_worker.cloud import run as running
 from cytellect_worker.cloud.run import run_bundle
 from fake_containers import KEY
 from sqlalchemy import select, update
@@ -88,6 +91,45 @@ def test_a_stopped_gpu_stage_is_repeated_once(web, container, gpu_server, monkey
     assert [container.do(web.tickets.asked.pop(), web.base) for _ in range(2)] == ["failed", "failed"]
     row = web.job(job)
     assert (row["state"], row["error"]) == ("failed", "worker_interrupted") and not web.tickets.asked
+
+
+def test_a_container_that_fetches_its_jobs_takes_no_other_one_after_a_failure(web, container, gpu_server, monkeypatch):  # noqa: F811
+    """Its server is started again first (infra/modal_analysis.py). The job that waits gets a container all the same."""
+    monkeypatch.setenv("CYTELLECT_CELLPOSE_REMOTE_URL", "http://127.0.0.1:9")
+    object.__setattr__(web.settings, "dispatch_mode", "pull")
+    woken = []
+    web.app.state.spawner = SimpleNamespace(wake=lambda pool, ticket: woken.append((pool, ticket)))
+    try:
+        job = cells(web, 1)["job_id"]
+        [(pool, ticket)] = woken
+        assert pool == "gpu" and container.pull(ticket, web.base) == "failed"
+        row = web.job(job)
+        assert web.front.asked.count("claim") == 1 and (row["state"], row["stage"], row["attempts"]) == ("queued", "gpu", 1)
+        assert [pool for pool, _ in woken] == ["gpu"] * 2
+        gpu_server.start()
+        assert container.pull(woken[1][1], web.base) == "ok" and container.pull(woken[-1][1], web.base) == "ok"
+        assert woken[-1][0] == "cpu" and web.job(job)["state"] == "succeeded"
+    finally:
+        web.app.state.spawner = web.tickets
+        object.__setattr__(web.settings, "dispatch_mode", "push")
+
+
+@pytest.mark.parametrize("error", [None, "job_cancelled_or_lease_lost"])
+def test_a_gpu_stage_that_lost_its_lease_is_repeated(web, container, gpu_server, monkeypatch, error):  # noqa: F811
+    gpu_server.start()
+    job, real = cells(web, 1)["job_id"], running.execute
+
+    def stood_still(store, _settings, job, *_arguments, **_options):
+        if error:
+            with store.transaction() as conn:
+                conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(state="failed", error=error))
+
+    monkeypatch.setattr(running, "execute", stood_still)
+    assert container.do(web.tickets.asked.pop(), web.base) == "failed"
+    row = web.job(job)
+    assert (row["state"], row["stage"], row["attempts"]) == ("running", "gpu", 2)
+    monkeypatch.setattr(running, "execute", real)
+    assert [container.do(web.tickets.asked.pop(), web.base) for _ in range(2)] == ["ok", "ok"] and web.job(job)["state"] == "succeeded"
 
 
 def test_images_that_the_model_failed_for_do_not_stop_the_others(web, container, gpu_server, monkeypatch):  # noqa: F811

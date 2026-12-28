@@ -122,6 +122,7 @@ class GpuContainer(Container):
     """The same with the server that has the model."""
 
     server = None
+    stale = False  # whether the server may still calculate for a job that is over, or has ended
 
     def begin_server(self):
         """Whether it answers in time. If not, the job says that it was interrupted, and has another container."""
@@ -151,9 +152,12 @@ class GpuContainer(Container):
         return False
 
     def ask(self, **asked):
-        answer = super().ask(**asked)
-        if answer != "ok":  # It may still calculate for a job whose time is over.
+        if self.stale:  # Only now: a container that gets no other job is not paid for another start.
+            begun = time.monotonic()
             self.begin_server()
+            self.boot_seconds += time.monotonic() - begun
+        answer = super().ask(**asked)
+        self.stale = answer not in ("ok", "refused")  # After a ticket that was refused nothing was calculated.
         return answer
 
     def end(self):
