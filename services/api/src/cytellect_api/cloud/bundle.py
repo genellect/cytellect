@@ -30,6 +30,7 @@ from ..db import (
     workspace_selections,
     workspaces,
 )
+from ..files import STORAGE_FAULTS
 from ..observations import SUMMARY
 from ..outcomes import outcome_of
 from ..storage import read_json
@@ -40,6 +41,7 @@ SOURCES = ("nuclear_revision_id", "nucleolar_revision_id")
 # The nucleoli of a nucleus are described from the outlines of both, and not from the summary alone.
 SHAPES = ("nucleolar_eccentricity", "largest_nucleolus_fraction", "nucleolar_circularity")
 GATES = ("gfp_gate", "channel_gate", "positivity")
+OURS = ("lab_id", "storage")  # Columns of the Web service: whose a row is, and where its files are kept. No job reads them.
 
 
 @dataclass
@@ -77,7 +79,7 @@ class _Collected:
     def bundle(self) -> Bundle:
         rows: dict[str, list[dict[str, Any]]] = {}
         for (table, _), row in self._rows.items():
-            rows.setdefault(table, []).append(row)
+            rows.setdefault(table, []).append({name: None if name in OURS else value for name, value in row.items()})
         return Bundle(rows, [file for file, there in self._files.items() if there], list(self._gone),
                       [file for file, there in self._files.items() if not there])
 
@@ -165,10 +167,29 @@ class _Collected:
     def _read(self, revision: Mapping[str, Any], name: str, read: Any) -> Mapping[str, Any]:
         """A file that decides what else is needed. Where it is not there the job will say so, and needs nothing more."""
         place = revision["result_dir"]
-        self.files(place, [name])
         if (place, name) not in self._reports:
-            self._reports[place, name] = read(self.store.files.get(place, name)) if self._files[place, name] else {}
+            self._reports[place, name] = self._opened(place, name, read)
         return self._reports[place, name]
+
+    def _opened(self, place: str, name: str, read: Any) -> Mapping[str, Any]:
+        """The same of one that is not kept. Of a file that cannot be read the job will say so as well: it gets it as it is."""
+        self.files(place, [name])
+        if not self._files[place, name]:
+            return {}
+        try:
+            found = read(self.store.files.get(place, name))
+        except STORAGE_FAULTS:
+            raise
+        except ValueError:
+            return {}
+        return found if isinstance(found, Mapping) else {}
+
+    def comparison(self, job: Mapping[str, Any]) -> Mapping[str, Any]:
+        """A saved comparison without its observations, where it was saved so (observations.py). An export asks for all those of an
+        analysis, so none is kept here."""
+        place = job["result_dir"]
+        self.files(place, ["result.json", SUMMARY])
+        return self._opened(place, SUMMARY if self._files[place, SUMMARY] else "result.json", read_json)
 
     # --- what several kinds of jobs need ---
 
@@ -335,8 +356,8 @@ def _export(found: _Collected, job: Mapping[str, Any]) -> None:
     specs = []
     for row in found.store.rows(jobs, revision_id=revision["id"], kind="statistics", state="succeeded"):
         found.add(jobs, row)
-        result = found._read(row, "result.json", read_json)
-        found.files(row["result_dir"], [SUMMARY, *statistics_files(dict(result), config["field_ids"])])
+        result = found.comparison(row)
+        found.files(row["result_dir"], statistics_files(dict(result), config["field_ids"]))
         specs.append(result.get("spec") or {})
     if not region:
         return
@@ -367,7 +388,8 @@ def job_bundle(store: Store, job: Mapping[str, Any]) -> Bundle:
     found = _Collected(store, job)
     own = store.one(workspaces, id=job["workspace_id"])
     if own is not None:
-        # Whose it is, and what they call it, is nobody's business there.
+        # Whose it is, and what they call it, is nobody's business there. The number of the laboratory is still in the places of the
+        # results, which are the names of their files (objects.py).
         found.add(workspaces, {**own, "owner": "", "title": "", "created_by": None, "analysis_plan": None})
     found.add(jobs, job)
     KINDS[job["kind"]](found, job)

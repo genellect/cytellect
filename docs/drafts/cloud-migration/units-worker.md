@@ -387,7 +387,7 @@ class Objects:                                            # boto3 は作る時�
 
 **仕様**
 
-`job_bundle(store, job) -> Bundle`（`rows`、`files`、`absent_rows`、`absent_files`）。行は `store.one()`、`store.rows()`、`store.read()` で読む。保存した結果も読むので、書き込みの取引の外で呼ぶ。どの仕事にも、その `jobs` の 1 行と、`title`、`owner`、`created_by`、`analysis_plan` を空にした `workspaces` の 1 行を入れる。版の行は、`outcome`（K2-1）も含めてそのまま入れる。
+`job_bundle(store, job) -> Bundle`（`rows`、`files`、`absent_rows`、`absent_files`）。行は `store.one()`、`store.rows()`、`store.read()` で読む。保存した結果も読むので、書き込みの取引の外で呼ぶ。どの仕事にも、その `jobs` の 1 行と、`title`、`owner`、`created_by`、`analysis_plan` を空にした `workspaces` の 1 行を入れる。どの行も、`lab_id` と `storage` を空にする（結果の場所 `result_dir` とファイルの名前には、研究室の番号が残る）。保存した報告を読めない時は、そのファイルをそのまま入れ、仕事が自分のコードで失敗する。版の行は、`outcome`（K2-1）も含めてそのまま入れる。
 
 | 仕事 | ほかの行 | ファイル |
 |---|---|---|
@@ -402,7 +402,7 @@ class Objects:                                            # boto3 は作る時�
 - 旧形式の版では、`<役割>.npy`、`masks.npz`、`synthetic-truth.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
 - 図の描き直しは、元の結果と同じになったファイルを、同じディスクの 1 つのファイルにまとめる（`worker/kept_files.py` の `share_unchanged`、F6）。台では元の結果が手元にないので、呼ばない。
 - ほかの解析の版を指す番号は、行を入れずに `absent` に入れる。ない行とないファイルも `absent` に入れ、台は、PC 版で見つからなかった時と同じように扱う。
-- `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_arrays`（K5-1）で、記録した読み取りの番号で作る。ファイルが記録と違えば `bundle_file_damaged`、同じ配列を作れなければ `image_reader_changed`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
+- `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_arrays`（K5-1）で、記録した読み取りの番号で作る。取れなければ 3 回までやり直し、`storage_unavailable` で終える。1 つでも取れなければ、残りは取らない。ファイルが記録と違うか、保管先にない（403、408、429 を除く 4xx）時は、やり直さずに `bundle_file_damaged`、同じ配列を作れなければ `image_reader_changed`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
 - `run_bundle(root, work, session=None, cancel=None, memory_mb=4096) -> Ended(error, output, outcome, peak_rss_mb)`：手元の SQLite（`Store(root)`）の全部の行を消し、束の行を入れ、仕事を `running` にして、いまの `supervision.execute` を `extra={"bundle": …}` で呼ぶ。`cancel` が立ったら手元の仕事を `cancelled` にする（監視が 1 秒以内に子を止める）。`outcome` は、K2-1 の `outcomes.attempt_outcome(job, output)` の値。`workspaces` の行は、`deleted` を偽、`expires` を今から 1 日後に替えて入れる（クラウドの `expires` は作った時の 24 時間後のまま延びず、手元の `Store` は `ttl` なので、替えないと、1 日たった解析の仕事がすべて止まる）。設定は `Settings(root, fiji_executable=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""), job_timeout_seconds=work["run_seconds"], worker_memory_mb=memory_mb)` を手元で作り、AI の鍵などを渡さない。`memory_mb` は、K22 だけが 600 にする。
 
 **手順** `worker/` の 2 つの小さな変更、`bundle.py`、`bundle_store.py`、`run.py`、`tests/bundle_plugin.py`、CI の順。

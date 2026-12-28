@@ -4,6 +4,9 @@ import json
 import re
 import subprocess
 import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -11,9 +14,10 @@ from cytellect_api.app import create_app
 from cytellect_api.cloud import app as cloud_app
 from cytellect_api.cloud import logs
 from cytellect_api.cloud.objects import StorageError
-from cytellect_api.db import Store, workspaces
+from cytellect_api.db import CommitUnanswered, Store, workspaces
 from fake_containers import cloud, workspace
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from statements import KEYS, statement
@@ -129,6 +133,13 @@ def service(tmp_path):
         raise {"other": RuntimeError(name), "storage": StorageError(name), "value": ValueError(name), "busy": HTTPException(503, "busy_try_again"),
                "refused": HTTPException(404, "not_found")}[kind]
 
+    @api.get("/v1/breaks/{name}")
+    def breaks(name: str):
+        def pieces():
+            yield b"the first"
+            raise StorageError(name)
+        return StreamingResponse(pieces())
+
     return api
 
 
@@ -150,6 +161,27 @@ def test_a_failure_can_be_followed_to_its_type_and_not_to_its_text(service, caps
     [line] = lines(written.out)
     assert answer.status_code == line["status"] == status and line.get("error") == error and line["route"] == "/v1/fails/{kind}/{name}"
     assert line["severity"] == ("ERROR" if status >= 500 else "INFO") and MARK not in written.out + written.err + answer.text
+
+
+def test_an_answer_that_breaks_off_is_a_failure(service, capsys):
+    """Its state has been sent already, and nobody is asked for another answer."""
+    TestClient(service, base_url="https://app.example", raise_server_exceptions=False).get(f"/v1/breaks/{MARK}")
+    text = capsys.readouterr().out
+    [line] = lines(text)
+    assert (line["severity"], line["status"], line["error"], line["route"]) == ("ERROR", 200, "StorageError", "/v1/breaks/{name}") and MARK not in text
+
+
+@pytest.mark.parametrize("error", [HTTPException(503, "busy_try_again"), CommitUnanswered()], ids=lambda error: type(error).__name__)
+def test_a_failure_before_the_route_can_be_followed_too(service, capsys, monkeypatch, error):
+    """The guard of the uploads asks the database before any route does."""
+    def fails(*_, **__):
+        raise error
+
+    monkeypatch.setattr(service.state.store, "one", fails)
+    answer = TestClient(service, base_url="https://app.example").post(f"/v1/workspaces/{NUMBER}/region-fields", headers={
+        "origin": service.state.settings.app_origin, "x-cytellect-request": "1", "x-cytellect-identity": statement()})
+    line = last(capsys)
+    assert answer.status_code == line["status"] == 503 and line["error"] == type(error).__name__ and line["where"].startswith("cytellect_api/")
 
 
 def test_what_stands_in_the_address_in_place_of_a_number_is_not_written(service, capsys):
@@ -198,6 +230,7 @@ def sent(monkeypatch):
             kept.append(envelope.serialize().decode())
 
     monkeypatch.setattr(logs, "report", logs.report)
+    monkeypatch.setattr(logs, "flush", logs.flush)
     logs.report_to("https://key@errors.invalid/1", transport=Kept)
     yield kept
     sentry_sdk.get_client().close()
@@ -218,6 +251,53 @@ def test_the_service_for_errors_is_told_the_type_and_the_place_alone(service, ca
         "event_id", "timestamp", "platform", "level", "release", "environment", "exception", "tags"}
 
 
+def test_an_answer_that_breaks_off_is_told_too(service, sent):
+    TestClient(service, base_url="https://app.example", raise_server_exceptions=False).get(f"/v1/breaks/{MARK}")
+    [told] = sent
+    assert MARK not in told and json.loads(told.splitlines()[-1])["exception"]["values"][0]["type"] == "StorageError"
+
+
+def test_the_errors_are_sent_before_the_server_ends(service, monkeypatch):
+    waited = []
+    monkeypatch.setattr(logs, "flush", lambda: waited.append(True))
+    with TestClient(service, base_url="https://app.example"):
+        assert waited == []
+    assert waited == [True]
+
+
+@pytest.fixture
+def slow_receiver():
+    """A service for errors that answers later than a process needs to end."""
+    kept = []
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self):
+            time.sleep(0.4)
+            kept.append(self.rfile.read(int(self.headers["content-length"])))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Receiver) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://key@127.0.0.1:{server.server_port}/1", kept
+        server.shutdown()
+
+
+def test_an_error_that_ends_the_process_is_sent_to_the_address_among_the_secrets(tmp_path, slow_receiver):
+    """As Cloud Run starts it: the address is in CYTELLECT_SECRETS alone."""
+    pytest.importorskip("sentry_sdk")
+    address, kept = slow_receiver
+    program = ("from cytellect_api.cloud import start\nstart.check_cloud_settings = lambda: None\nstart.prepare()\n"
+               "raise RuntimeError('a private name')")
+    ended = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, cwd=tmp_path,
+                           env={**without_ours(), "CYTELLECT_SECRETS": json.dumps({"CYTELLECT_ERROR_DSN": address})})
+    assert ended.returncode == 1 and json.loads(ended.stdout.splitlines()[0])["event"] == "process_error" and "a private name" not in ended.stdout + ended.stderr
+    assert len(kept) == 1
+
+
 def test_a_message_without_an_error_is_not_sent(service, sent):
     import sentry_sdk
     sentry_sdk.capture_message(MARK)
@@ -226,14 +306,14 @@ def test_a_message_without_an_error_is_not_sent(service, sent):
 
 
 def test_without_an_address_the_reporter_is_not_loaded(tmp_path):
-    ended = subprocess.run([sys.executable, "-c", "import sys; from cytellect_api.cloud import logs; logs.install(); print('sentry_sdk' in sys.modules)"],
+    ended = subprocess.run([sys.executable, "-c", "import sys; from cytellect_api.cloud import logs; logs.install(); logs.connect(); print('sentry_sdk' in sys.modules)"],
                            capture_output=True, text=True, cwd=tmp_path)
     assert ended.stdout == "False\n"
 
 
 def test_an_address_that_is_none_does_not_stop_the_service_and_is_not_shown(tmp_path):
     pytest.importorskip("sentry_sdk")
-    ended = subprocess.run([sys.executable, "-c", "from cytellect_api.cloud import logs; logs.install(); print('goes on')"], capture_output=True, text=True,
+    ended = subprocess.run([sys.executable, "-c", "from cytellect_api.cloud import logs; logs.install(); logs.connect(); print('goes on')"], capture_output=True, text=True,
                            cwd=tmp_path, env={**without_ours(), "CYTELLECT_ERROR_DSN": MARK})
     first, second = ended.stdout.splitlines()
     assert json.loads(first)["event"] == "process_error" and second == "goes on" and MARK not in ended.stdout + ended.stderr

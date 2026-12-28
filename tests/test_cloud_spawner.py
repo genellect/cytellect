@@ -22,16 +22,21 @@ from test_cloud_runner import QUICK, container, service, web  # noqa: F401
 
 
 class Calculates:
-    """In the place of run_bundle: takes a moment, and notes who did what and how many were at work at once."""
+    """In the place of run_bundle: notes who did what and how many were at work at once. The first waits for a second one, however slow
+    the computer is."""
 
     def __init__(self, seconds=0.05):
         self.seconds, self.done, self.at_work, self.most, self.lock = seconds, [], 0, 0, threading.Lock()
+        self.together = threading.Event()
 
     def __call__(self, root, work, session, cancel, memory_mb):
         with self.lock:
             self.at_work += 1
             self.most = max(self.most, self.at_work)
             self.done.append(work["job"])
+            if self.at_work > 1:
+                self.together.set()
+        self.together.wait(30)
         time.sleep(self.seconds)
         with self.lock:
             self.at_work -= 1

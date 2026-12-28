@@ -30,7 +30,7 @@ from cytellect_api.db import (
     workspaces,
 )
 from cytellect_api.files import STORAGE_FAULTS
-from cytellect_api.purge import WORKSPACE_ROWS, purge_workspace
+from cytellect_api.purge import purge_workspace, rows_after_purge
 from cytellect_api.storage import read_json, write_json
 from sqlalchemy import delete, select
 
@@ -798,11 +798,8 @@ def _returned_after_purge(store) -> list[str]:
     folder = store.files.work("workspaces")
     folders = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
     with store.read() as conn:
-        purged = select(workspaces.c.id).where(workspaces.c.title == "")
-        found = folders & set(conn.execute(purged).scalars())
-        for table in WORKSPACE_ROWS:
-            found.update(conn.execute(
-                select(table.c.workspace_id).where(table.c.workspace_id.in_(purged)).distinct()).scalars())
+        found = folders & set(conn.execute(select(workspaces.c.id).where(workspaces.c.title == "")).scalars())
+        found |= rows_after_purge(conn)
     return sorted(found)
 
 

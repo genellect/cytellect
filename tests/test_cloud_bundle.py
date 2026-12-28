@@ -2,17 +2,24 @@
 That every kind of job finds all it needs is shown by the tests of these jobs themselves, which CI runs with bundles alone (bundle_plugin.py)."""
 
 import ast
+import errno
 import hashlib
+import http.server
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
 from bundles import container, work_of
 from cytellect_api import db
-from cytellect_api.cloud.bundle import KINDS, job_bundle
+from cytellect_api.cloud.bundle import KINDS, _Collected, job_bundle
 from cytellect_api.config import Settings
-from cytellect_api.db import jobs, revisions, workspaces
-from cytellect_worker.cloud.bundle_store import fetch, place_of
+from cytellect_api.db import fields, jobs, revisions, workspaces
+from cytellect_api.files import StorageError
+from cytellect_api.observations import SUMMARY
+from cytellect_worker.cloud import bundle_store
+from cytellect_worker.cloud.bundle_store import BundleFiles, fetch, place_of
 from cytellect_worker.regions import run_region_analysis
 from sqlalchemy import Table, select, update
 from test_region_compartment_worker import compartments
@@ -38,6 +45,11 @@ def plasm(tmp_path, monkeypatch):
 
 def test_a_bundle_holds_the_sources_and_not_whose_they_are(plasm):
     store, job = plasm
+    with store.transaction() as conn:
+        conn.execute(update(workspaces).values(lab_id="secret"))
+        conn.execute(update(jobs).values(lab_id="secret"))
+        conn.execute(update(fields).values(storage={"ch0.tif": {"key": "labs/secret/w/fields/f1/ch0.tif"}}))
+    job = dict(store.one(jobs, id="job"))
     bundle = job_bundle(store, job)
     assert set(bundle.rows) == {"jobs", "workspaces", "revisions", "fields"} and "secret" not in json.dumps(bundle.rows)
     assert {row["id"] for row in bundle.rows["revisions"]} == {"plasm", "nuclear", "nucleoli"}
@@ -115,6 +127,117 @@ def test_a_file_that_came_before_is_compared_and_not_fetched_again(tmp_path):
     source.write_bytes(b"pixels")
     fetch(file, target)
     assert target.read_bytes() == b"pixels"
+
+
+@pytest.fixture
+def storage():
+    """A storage that answers with what the test says, one after the other and the last one again: a status and the bytes that come of
+    six, or None for pieces without a length that break off."""
+    answers, asked = [], []
+
+    class Answers(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            asked.append(self.path)
+            status, content = answers.pop(0) if len(answers) > 1 else answers[0]
+            self.send_response(status)
+            self.send_header("Connection", "close")
+            self.send_header(*(("Transfer-Encoding", "chunked") if content is None else ("Content-Length", "6")))
+            self.end_headers()
+            self.wfile.write(b"6\r\npix" if content is None else content)
+            self.close_connection = True
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answers)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield answers, asked, {"url": f"http://127.0.0.1:{server.server_port}/file", "codec": "none", "bytes": 6,
+                           "sha256": hashlib.sha256(b"pixels").hexdigest()}
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("first", [(200, b"pix"), (200, None), (503, b"broken"), (429, b"broken")])
+def test_a_file_that_did_not_come_whole_is_asked_for_again(tmp_path, monkeypatch, storage, first):
+    monkeypatch.setattr(bundle_store, "WAITS", (0.01, 0.01))
+    answers, asked, file = storage
+    answers[:] = [first, (200, b"pixels")]
+    fetch(file, tmp_path / "target")
+    assert (tmp_path / "target").read_bytes() == b"pixels" and len(asked) == 2
+
+
+@pytest.mark.parametrize("answer, error, times", [((503, b"broken"), StorageError, 3), ((200, b"pix"), StorageError, 3), ((200, None), StorageError, 3),
+                                                  ((403, b"broken"), StorageError, 1), ((404, b"broken"), ValueError, 1), ((400, b"broken"), ValueError, 1)])
+def test_only_what_another_time_can_help_is_a_fault_of_the_storage(tmp_path, monkeypatch, storage, answer, error, times):
+    """After a fault of the storage the job waits again, and that is not counted."""
+    monkeypatch.setattr(bundle_store, "WAITS", (0.01, 0.01))
+    answers, asked, file = storage
+    answers[:] = [answer]
+    with pytest.raises(error) as raised:
+        fetch(file, tmp_path / "target")
+    assert len(asked) == times and str(raised.value) == ("bundle_file" if error is StorageError else "bundle_file_damaged")
+    assert not [*tmp_path.iterdir()]
+
+
+def test_a_full_disk_is_no_fault_of_the_storage(tmp_path, monkeypatch, storage):
+    answers, asked, file = storage
+    answers[:] = [(200, b"pixels")]
+
+    def full(pieces, record, target):
+        next(iter(pieces))
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(bundle_store, "restore", full)
+    with pytest.raises(OSError) as raised:
+        fetch(file, tmp_path / "target")
+    assert raised.value.errno == errno.ENOSPC and not isinstance(raised.value, StorageError) and len(asked) == 1
+
+
+def test_when_one_file_does_not_come_the_others_are_not_asked_for(tmp_path, monkeypatch, plasm, storage):
+    monkeypatch.setattr(bundle_store, "WAITS", (0.01, 60.0))
+    answers, asked, file = storage
+    answers[:] = [(503, b"broken")]
+    files = [{**file, "path": f"runs/{number}"} for number in range(400)]
+    files[3]["url"] += "-gone"
+    known = fetch
+
+    def once(one, target, stopped):  # This one is given up at once, while the others wait to ask again.
+        if one["url"].endswith("-gone"):
+            raise StorageError("bundle_file")
+        known(one, target, stopped)
+
+    monkeypatch.setattr(bundle_store, "fetch", once)
+    begun = time.monotonic()
+    with pytest.raises(StorageError):
+        BundleFiles(plasm[0], {"files": files, "absent_files": []}).fetch_all()
+    assert time.monotonic() - begun < 30 and len(asked) < 50
+
+
+@pytest.mark.parametrize("content", ["{\"fields\": ", "[]"])
+@pytest.mark.parametrize("name", ["measurements.json", "provenance.json"])
+def test_a_report_that_cannot_be_read_goes_along_as_it_is(plasm, name, content):
+    """The job says so, as on a PC."""
+    store, job = plasm
+    store.files.get("results/nuclear", name).write_text(content, encoding="utf-8")
+    bundle = job_bundle(store, {**job, "revision_id": "nuclear", "kind": "statistics"})
+    assert ("results/nuclear", name) in {(place.replace("\\", "/"), file) for place, file in bundle.files}
+
+
+def test_of_a_saved_comparison_an_export_reads_what_was_saved_without_observations(plasm):
+    store, job = plasm
+    folder = store.root / "results/comparison"
+    folder.mkdir()
+    (folder / "result.json").write_text("not read", encoding="utf-8")
+    (folder / SUMMARY).write_text('{"spec": {"metric": "area"}}', encoding="utf-8")
+    found = _Collected(store, job)
+    assert found.comparison({"result_dir": "results/comparison"}) == {"spec": {"metric": "area"}} and not found._reports
+    assert found.bundle().files == [("results/comparison", "result.json"), ("results/comparison", SUMMARY)]
+    # One of an earlier version has no such file, and this one cannot be read.
+    (folder / SUMMARY).unlink()
+    found = _Collected(store, job)
+    assert found.comparison({"result_dir": "results/comparison"}) == {} and found.bundle().absent_files == [("results/comparison", SUMMARY)]
 
 
 @pytest.mark.parametrize("parts", [(), ("",), ("..", "a"), ("/etc/passwd",), ("runs/../../a",), ("runs", "")])

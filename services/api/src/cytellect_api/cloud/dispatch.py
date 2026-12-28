@@ -12,15 +12,16 @@ its place to the next job, and by the maintenance.
 
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from typing import Protocol
 
-from sqlalchemy import update
+from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 
 from ..config import Settings
-from ..db import Store, jobs
+from ..db import Store, jobs, workspace_analysis_runs
 from ..workspace_runs import advance_workspace_runs
 from . import job_queue, tickets
 from .logs import described, log
@@ -63,13 +64,37 @@ def asked[T](call: Callable[[], T]) -> T | None:
     return None
 
 
-def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspace_ids: Collection[str] | None = (), probe: bool = False) -> int:
+def advance_all(store: Store, settings: Settings, failures: list[Exception] | None) -> None:
+    """Lets the runs of all workspaces go on, one workspace after the other. One whose runs cannot is noted in `failures`, where that
+    is given, and holds no other one up. A database that does not answer is no fault of a run."""
+    runs = workspace_analysis_runs.c
+    with store.read() as conn:
+        under_way: Sequence[str] = conn.execute(select(runs.workspace_id).where(runs.state.in_(["queued", "running"])).distinct().order_by(
+            runs.workspace_id)).scalars().all()
+    for wid in under_way:
+        try:
+            while advance_workspace_runs(store, settings, [wid]):
+                pass
+        except OperationalError:
+            raise
+        except Exception as error:
+            if failures is None:
+                raise
+            log("advance_failed", "ERROR", workspace_id=wid, **described(error))
+            failures.append(error)
+
+
+def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspace_ids: Collection[str] | None = (), probe: bool = False,
+             failures: list[Exception] | None = None) -> int:
     """Lets the runs of these workspaces go on (None: all), then hands over as many waiting jobs as containers are free. How many.
+    `failures` is for None: what kept the runs of single workspaces from going on (advance_all).
     `probe` tries one of the jobs, in each pool, that wait because containers or the storage could not be reached. Where nothing
     starts containers, or it is switched off, everything waits as it is."""
     if spawner is None or settings.dispatch_mode == "off":
         return 0
-    if workspace_ids is None or workspace_ids:
+    if workspace_ids is None:
+        advance_all(store, settings, failures)
+    elif workspace_ids:
         # Again while something moves: a run whose results are there already queues no job that would call for its next steps.
         while advance_workspace_runs(store, settings, workspace_ids):
             pass

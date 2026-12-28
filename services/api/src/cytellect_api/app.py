@@ -172,10 +172,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             response = await call_next(request)
         # These two come from another middleware (upload_guard.py); an endpoint's are answered before they get here.
         except HTTPException as error:
+            if error.status_code >= 500:
+                api.state.failed(request, error.__cause__ or error)
             response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
         except DataError:
             response = JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
-        except CommitUnanswered:
+        except CommitUnanswered as error:
+            api.state.failed(request, error)
             response = JSONResponse({"detail": "busy_try_again"}, status_code=503)
         except Exception as error:
             # Never send exception details or request payloads to public logs.
