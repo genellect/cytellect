@@ -34,6 +34,7 @@ SENT_AT_ONCE = 16
 WAITS = (0.5, 1.0, 2.0, 4.0)  # until a request that got no answer is made again
 ANSWER_SECONDS = 60.0
 PULL_SECONDS = 600.0  # after which a container that fetches its jobs takes no other one
+CLAIM_SPARE = 60.0  # before its ticket ends: whoever says that it goes on has to be able to
 WARM_SECONDS = 60.0
 Said = Literal["ok", "refused", "failed"]
 
@@ -110,6 +111,7 @@ class Runner:
         self._session = AnalysisSession(short_engine=True) if warm else None
         self._workspace: str | None = None
         self.stopping = threading.Event()
+        self._busy = False  # From before a ticket is shown until the end of its job is taken.
         self._cancel: threading.Event | None = None
         self._warming: threading.Thread | None = None
         self._cold = threading.Event()
@@ -136,10 +138,11 @@ class Runner:
     def stop(self) -> bool:
         """This container ends. Whether a job runs, which has to be given back first."""
         self.stopping.set()
+        self._cold.set()  # A job may be waiting for the engine.
         cancel = self._cancel
         if cancel is not None:
             cancel.set()
-        return cancel is not None
+        return self._busy
 
     def close(self) -> None:
         self._cold.set()
@@ -156,6 +159,21 @@ class Runner:
         self._workspace = workspace
 
     def do(self, ticket: str, base: str, boot_seconds: float = 0.0) -> Said:
+        self._busy = True
+        try:
+            return self._start(ticket, base, boot_seconds)
+        finally:
+            self._busy = False
+
+    def pull(self, ticket: str, base: str, boot_seconds: float = 0.0) -> Said:
+        """One job after another, as long as there are any."""
+        self._busy = True
+        try:
+            return self._fetch(ticket, base, boot_seconds)
+        finally:
+            self._busy = False
+
+    def _start(self, ticket: str, base: str, boot_seconds: float) -> Said:
         begun, service = time.monotonic(), Service(base, ticket, self.waits)
         try:
             work = service.ask("start", {"worker": {**self.worker, "nonce": uid()}})
@@ -165,9 +183,8 @@ class Runner:
             return "failed"  # The job is taken back when its time is over.
         return self._do(service, work, begun, boot_seconds, lambda: False)
 
-    def pull(self, ticket: str, base: str, boot_seconds: float = 0.0) -> Said:
-        """One job after another, as long as there are any."""
-        end = time.monotonic() + PULL_SECONDS
+    def _fetch(self, ticket: str, base: str, boot_seconds: float) -> Said:
+        end, following = time.monotonic() + PULL_SECONDS, False
 
         def goes_on() -> bool:
             return time.monotonic() < end and not self.stopping.is_set()
@@ -175,8 +192,9 @@ class Runner:
         while goes_on():
             begun, service = time.monotonic(), Service(base, ticket, self.waits)
             try:
-                work = service.ask("claim", {"worker": {**self.worker, "nonce": uid()}})
+                work = service.ask("claim", {"worker": {**self.worker, "nonce": uid()}, "next": following})
             except Refused as refused:
+                following = True
                 if refused.status == 409:
                     continue  # The files of that job could not be found. It has failed, and is not the next one again.
                 return "refused"
@@ -184,6 +202,7 @@ class Runner:
                 return "failed"
             if not work:
                 break
+            following, end = True, min(end, begun + work["claim_seconds"] - CLAIM_SPARE)
             self._do(service, work, begun, boot_seconds, goes_on)
             boot_seconds = 0.0
         return "ok"
@@ -299,6 +318,7 @@ def main(arguments: list[str]) -> int:
         found = self_test(folder)
         print(json.dumps(found))
         return 0 if all(found.values()) else 1
+    shutil.rmtree(folder, ignore_errors=True)  # A runner that died in this container leaves the files of its last job.
     runner = Runner(folder)
 
     def ended(*_signal: Any) -> None:

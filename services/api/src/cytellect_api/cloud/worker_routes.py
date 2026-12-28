@@ -15,7 +15,6 @@ from starlette.concurrency import run_in_threadpool
 from ..config import Settings
 from ..db import Store, attempts, jobs, revisions
 from ..files import StorageError
-from ..workspace_runs import advance_workspace_runs
 from . import job_queue, tickets
 from .bundle import job_bundle
 from .dispatch import dispatch
@@ -96,18 +95,11 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         log(event, severity, job_id=job["id"], attempt=attempt, stage=job["stage"], pool=job["pool"], workspace_id=job["workspace_id"],
             lab_id=job["lab_id"], **more)
 
-    def hand_over(workspace: str | None = None) -> None:
-        """What this container leaves free goes to the next job. It has its answer in any case: the maintenance hands over as well."""
+    def hand_over(workspace: str | None = None, staying: str | None = None) -> None:
+        """What this container leaves free goes to the next job. It has its answer in any case: the maintenance hands over as well.
+        `staying`: the pool of a container that fetches its next job itself, for which no other one has to be started."""
         try:
-            dispatch(store, settings, api.state.spawner, [workspace] if workspace else [])
-        except Exception as error:
-            log("dispatch_failed", "ERROR", **described(error))
-
-    def go_on(workspace: str) -> None:
-        """The same for a container that fetches its next job itself: it is not another one that has to be started."""
-        try:
-            while advance_workspace_runs(store, settings, [workspace]):
-                pass
+            dispatch(store, settings, api.state.spawner, [workspace] if workspace else [], staying=staying)
         except Exception as error:
             log("dispatch_failed", "ERROR", **described(error))
 
@@ -125,7 +117,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
                 return None
             return {name: value for name, value in same.items() if name != "worker"}, same["started"]
 
-    def fetched(claims: Mapping[str, Any], worker: Mapping[str, Any]) -> tuple[dict[str, Any], float] | None:
+    def fetched(claims: Mapping[str, Any], worker: Mapping[str, Any], probe: bool) -> tuple[dict[str, Any], float] | None:
         """The next job of the pool, for a container that fetches its jobs, or the one that it has got before."""
         pool, room = claims["pool"], {"cpu": settings.cpu_containers, "gpu": settings.gpu_containers}
         with store.transaction() as conn:
@@ -136,7 +128,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
                 if (one["worker"] or {}).get("nonce") == worker["nonce"]:
                     return {name: value for name, value in one.items() if name != "worker"}, one["started"]
             handed = [] if settings.dispatch_mode == "off" else job_queue.claim(
-                conn, now, containers={pool: room[pool]}, limit=1, probe=claims["probe"], budget=settings.budget_usd)
+                conn, now, containers={pool: room[pool]}, limit=1, probe=probe, budget=settings.budget_usd)
             if not handed:
                 return None
             job = job_queue.start(conn, handed[0].job, handed[0].attempt, handed[0].stage, worker["version"], now)
@@ -160,8 +152,11 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         return bundled(*found)
 
     def claimed(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any] | Response:
-        found = fetched(claims, container(body))
-        return Response(status_code=204) if found is None else bundled(*found)
+        # Only its first job may be one that waits for the storage or for containers: it would get the same one again and again.
+        found = fetched(claims, container(body), claims["probe"] and body.get("next") is not True)
+        if found is None:
+            return Response(status_code=204)
+        return {**bundled(*found), "claim_seconds": claims["exp"] - found[1]}
 
     def bundled(job: dict[str, Any], since: float) -> dict[str, Any]:
         """All that a container gets for the job that it has begun."""
@@ -222,10 +217,10 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         job = store.one(jobs, id=claims["job"])
         if job is None:
             raise HTTPException(409, "ticket_superseded")
-        next_one = go_on if body.get("next") is True else hand_over
+        staying = ("gpu" if stage == "gpu" else "cpu") if body.get("next") is True else None
         place = run_place(job["lab_id"], job["workspace_id"], attempt)
         if job["lease"] == attempt and job["state"] in ("succeeded", "failed") or job["payload"].get("gpu_result_dir") == place:
-            next_one(job["workspace_id"])  # Its end was taken before, and the answer was lost.
+            hand_over(job["workspace_id"], staying)  # Its end was taken before, and the answer was lost.
             return {"accepted": True}
         if job["lease"] != attempt or job["stage"] != stage:
             raise HTTPException(409, "ticket_superseded")
@@ -240,7 +235,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             taken = job_queue.finish(store, conn, job["id"], attempt, stage, result_dir=None if error else place, error=error,
                                      outcome=_outcome_of(body.get("outcome"), revision), seconds=seconds, now=store.now(conn))
         noted("job_failed" if error else "job_finished", job, attempt, "WARNING" if error else "INFO", code=error, seconds=seconds)
-        next_one(job["workspace_id"])
+        hand_over(job["workspace_id"], staying)
         if not taken and job["state"] != "cancelled":
             raise HTTPException(409, "ticket_superseded")
         return {"accepted": True}

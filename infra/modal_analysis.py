@@ -1,10 +1,10 @@
 """The analysis containers of the Web service on Modal: each does the jobs that it gets a ticket for, and goes when there is none.
 
 Placed by the deployment (docs/drafts/cloud-migration/units-operations.md, W20-2), with the digest of the image, what reads the
-package, and how many containers may run at once:
+package, how many containers may run at once, and how they get their jobs (the last two as the API has them):
 
     CYTELLECT_WORKER_IMAGE=ghcr.io/…@sha256:… REGISTRY_USERNAME=… REGISTRY_PASSWORD=… CYTELLECT_CPU_CONTAINERS=9 \\
-        modal deploy --env staging infra/modal_analysis.py
+        CYTELLECT_DISPATCH_MODE=push modal deploy --env staging infra/modal_analysis.py
 
 The image is the stage `cloud-worker` of infra/Dockerfile.python. What is given to a container is a ticket and the address of the
 service (cytellect_api/cloud/tickets.py): Modal may keep the inputs of a call. The jobs are done by the unprivileged user of the image,
@@ -19,7 +19,7 @@ import time
 import modal
 
 LOADED = time.monotonic()
-NEEDED = ("CYTELLECT_WORKER_IMAGE", "REGISTRY_USERNAME", "REGISTRY_PASSWORD", "CYTELLECT_CPU_CONTAINERS")
+NEEDED = ("CYTELLECT_WORKER_IMAGE", "REGISTRY_USERNAME", "REGISTRY_PASSWORD", "CYTELLECT_CPU_CONTAINERS", "CYTELLECT_DISPATCH_MODE")
 HANDED_ON = (
     "PATH", "HOME", "TMPDIR", "MPLCONFIGDIR", "TF_NUM_INTRAOP_THREADS", "TF_NUM_INTEROP_THREADS", "CYTELLECT_DATA_DIR", "CYTELLECT_FIJI_EXECUTABLE",
     "CYTELLECT_ENGINE_ASSETS", "CYTELLECT_CELLPOSE_ASSETS", "CYTELLECT_FAST_PATHS", "CYTELLECT_CODE_REVISION", "CYTELLECT_WORKER_IMAGE")

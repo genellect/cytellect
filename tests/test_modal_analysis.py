@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 GIVEN = {"CYTELLECT_WORKER_IMAGE": f"ghcr.io/somebody/an-image@sha256:{'0' * 64}", "REGISTRY_USERNAME": "somebody", "REGISTRY_PASSWORD": "a-password",
-         "CYTELLECT_CPU_CONTAINERS": "9"}
+         "CYTELLECT_CPU_CONTAINERS": "9", "CYTELLECT_DISPATCH_MODE": "push"}
 # In the place of the runner: answers each line with what it got, and ends when it is told to.
 ANSWERS = """
 import json, os, signal, sys
@@ -29,7 +29,7 @@ def load(monkeypatch):
     modal = pytest.importorskip("modal")
 
     def loaded(**given):
-        for name in (*GIVEN, "CYTELLECT_DISPATCH_MODE"):
+        for name in GIVEN:
             monkeypatch.delenv(name, raising=False)
         for name, value in given.items():
             monkeypatch.setenv(name, value)
@@ -54,7 +54,7 @@ def test_a_container_costs_what_is_asked_for_and_none_waits(load):
                      "scaledown_window": 10, "timeout": 600, "startup_timeout": 180, "restrict_modal_access": True}
     [(tag, about)] = module.images
     assert tag == GIVEN["CYTELLECT_WORKER_IMAGE"] and about["secret"] is not None
-    assert load(**GIVEN, CYTELLECT_DISPATCH_MODE="pull").asked["timeout"] == 1200
+    assert load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"}).asked["timeout"] == 1200
 
 
 def test_the_times_of_a_container_are_longer_than_those_of_a_job(load):
@@ -63,7 +63,7 @@ def test_the_times_of_a_container_are_longer_than_those_of_a_job(load):
 
     longest = max(job_queue.run_seconds(stage, images) for stage in ("main", "gpu") for images in (1, 100, None))
     assert load(**GIVEN).asked["timeout"] > longest
-    assert load(**GIVEN, CYTELLECT_DISPATCH_MODE="pull").asked["timeout"] >= runner.PULL_SECONDS + longest
+    assert load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"}).asked["timeout"] >= runner.PULL_SECONDS + longest
 
 
 @pytest.mark.parametrize("without", sorted(GIVEN))
