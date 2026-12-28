@@ -49,7 +49,8 @@ def settings_of(document, address):
     """The environment variables of its container, where the database is at `address`: what the file says, and the keys as one
     text for each store."""
     stores = {"cytellect-api": {"CYTELLECT_DATABASE_URL": address, "CYTELLECT_IDENTITY_KEYS": IDENTITY_KEYS, "CYTELLECT_TICKET_KEY": "A" * 43,
-                                "CYTELLECT_BUDGET_USD": '{"staging": 1, "production": 1}', **STORAGE},
+                                "CYTELLECT_BUDGET_USD": '{"staging": 1, "production": 1}',
+                                "CYTELLECT_MAINTENANCE_CALLERS": "tick@example.invalid", **STORAGE},
               "cytellect-jobs": {"CYTELLECT_DATABASE_DIRECT_URL": address}}
     assert {store: set(kept) for store, kept in stores.items()} == {store: set(names) for store, names in cloud_release.SECRETS.items()}
     [container] = task(document)["containers"]
