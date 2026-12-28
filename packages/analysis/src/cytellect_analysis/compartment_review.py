@@ -20,18 +20,19 @@ MISSING_RATE_WARNING_POINTS = 10
 
 def comparable_region_recipe(recipe: dict) -> dict:
     """Compare detector settings for cohorts. What belongs to one field is pinned or recorded for that field: its
-    parents, and how the size of its detection copy was chosen (nuclear recipes 1.7.0 and 1.9.0)."""
+    parents, and how the size of its detection copy was chosen (nuclear recipes 1.7.0 and 1.9.0). Whether the file or the
+    researcher said which colour shows the nuclei is evidence, not a setting."""
     value = deepcopy(recipe)
     # The nuclei are what each image shows them with, whatever ID that has there (one_colour.py).
+    value.pop("nuclear_role_source", None)
     if value.get("source") == "stardist_nuclear":
         value.pop("defining_channel_id", None)
-        value.pop("nuclear_role_source", None)
     elif value.get("nuclear_channel_id") is not None and value.pop("nuclear_channel_id") == value.get("defining_channel_id"):
         value["defining_channel_id"] = None
     if value.get("detection_scale") is not None:
         for key in ("version", "detection_scale", "nucleus_diameter_px"):
             value.pop(key, None)
-    if value.get("source") == "fiji_nuclear_compartment":
+    if value.get("source") in ("fiji_nuclear_compartment", "cellpose_cell"):
         value.pop("nuclear_revision_id", None)
         value.pop("nucleolar_revision_id", None)
     return value

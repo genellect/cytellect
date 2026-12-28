@@ -11,7 +11,9 @@ from cytellect_analysis.compartment_review import (
     comparable_region_recipe,
     recipe_of_field,
 )
-from cytellect_analysis.experiment_strata import CohortStratum, check_cohort_stratum, design_sha256
+from cytellect_analysis.experiment_design import parse_design
+from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
+from cytellect_analysis.experiment_strata import CohortStratum, Digest64, check_cohort_stratum, design_sha256
 from cytellect_analysis.images import sha256
 from cytellect_analysis.one_colour import Image, colours_of, common_nuclear, nuclear_channel, nuclei_in
 from cytellect_analysis.region_contracts import (
@@ -56,7 +58,10 @@ class CohortSource(RegionModel):
 
 class RegionCohortRequest(RegionModel):
     sources: Annotated[list[CohortSource], Field(min_length=1)]
-    metadata: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1)]
+    # Absent: the groups and experiments of the workspace's saved experiment design 2.0.0, which ``experiment_sha256`` names:
+    # the one that the kept figure was shown with.
+    metadata: Annotated[dict[Id, RegionFieldMetadata], Field(min_length=1)] | None = None
+    experiment_sha256: Digest64 | None = None
     expected_active_revision_id: Id | None
     workspace_selection: WorkspaceSelection | None = None
     # Unresolved-nucleoli policy (Q-05): nuclei without an established nucleolus stay as missing;
@@ -68,7 +73,8 @@ class RegionCohortRequest(RegionModel):
     @model_validator(mode="after")
     def complete_metadata(self):
         ids = [source.field_id for source in self.sources]
-        if len(set(ids)) != len(ids) or set(ids) != set(self.metadata):
+        if len(set(ids)) != len(ids) or (self.metadata is None) == (self.experiment_sha256 is None) or (
+                self.metadata is not None and set(ids) != set(self.metadata)):
             raise ValueError("cohort_field_metadata_mismatch")
         return self
 
@@ -96,6 +102,18 @@ def one_definition(images: list[Image], defining: dict[str, str | None]) -> bool
     return sum(any(own == defining.get(fid) for fid, own in colour.ids.items()) for colour in colours_of(images) if colour.name is not None) < 2
 
 
+def images_of(order: list[str], snapshot: dict, nuclei: dict[str, str | None]) -> list[Image]:
+    return [Image(fid, snapshot[fid]["image_info"]["channels"], nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native")) for fid in order]
+
+
+def how_shown(order: list[str], nuclei: dict[str, str | None], recipe: dict | None) -> dict:
+    """What a set of results says of its images for their colours (one_colour.py): their order on the screen, and the channels that show
+    the nuclei where they are not the one of the recipe."""
+    usual = nuclear_channel(recipe) if recipe else None
+    return {**({"image_order": order} if len(order) > 1 else {}),
+            **({"nuclear_channels": {fid: channel for fid, channel in nuclei.items() if channel is not None and channel != usual}} if len({*nuclei.values()}) > 1 else {})}
+
+
 def register_region_cohort_routes(api, store, owner, workspace, revision, queue):
     Owner = Annotated[str, Depends(owner)]
 
@@ -119,11 +137,24 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         # selection keeps its row and the n breakdown counts it, and it never blocks a comparison (#284 decision 2).
         with store.read() as conn:
             design = saved_experiment(conn, wid)
+        metadata, left_out = body.metadata, None
+        if metadata is None:
+            layout = parse_design(design) if design is not None else None
+            if not isinstance(layout, ExperimentLayout):
+                raise HTTPException(422, "cohort_field_metadata_mismatch")
+            if design_sha256(layout) != body.experiment_sha256:
+                raise HTTPException(409, "cohort_experiment_changed")
+            away = excluded_ids & registered.keys()
+            places = field_metadata(layout, ids | away)  # also those that the design does not name yet
+            # The legend and Methods say what the researcher left out: of which experiment or group, as far as it is known.
+            left_out = [{"field_id": fid, "condition": own.condition, "experimental_unit": own.experimental_unit, "pair": own.pair}
+                        for fid in sorted(away) if (own := places[fid])]
+            metadata = {fid: places[fid] for fid in ids}
         try:
             reasons = {entry["field_id"]: entry["exclusion_reason"] for entry in (adoption or {}).get("entries", [])
                        if entry["field_id"] and entry["exclusion_reason"]}
             stratum = check_cohort_stratum(design, body.stratum, ids, excluded_ids,
-                                           {fid: value.model_dump(mode="json") for fid, value in body.metadata.items()},
+                                           {fid: value.model_dump(mode="json") for fid, value in metadata.items()},
                                            exclusion_reasons=reasons, registered_ids=set(registered))
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
@@ -194,13 +225,13 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             source_records[saved["id"]] = saved
             # The statistics use the field's current pixel size and acquisition record (genellect/cytellect#337).
             snapshot[fid] = {**deepcopy(original), "image_info": current_annotations(original["image_info"], registered[fid]["image_info"]),
-                             "metadata": body.metadata[fid].model_dump(mode="json")}
+                             "metadata": metadata[fid].model_dump(mode="json")}
             exclusions.extend(item for item in config.get("exclusions", []) if item["field_id"] == fid)
             if fid in config.get("backgrounds", {}):
                 backgrounds[fid] = deepcopy(config["backgrounds"][fid])
         order = [fid for fid in registered if fid in snapshot]
-        images = [Image(fid, snapshot[fid]["image_info"]["channels"], nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native")) for fid in order]
-        defining = {fid: None if (own := value.get("defining_channel_id")) == nuclear_channel(value) else own for fid, value in recipes.items()}
+        images = images_of(order, snapshot, nuclei)
+        defining = {fid: None if (by := value.get("defining_channel_id")) == nuclear_channel(value) else by for fid, value in recipes.items()}
         if not one_definition(images, defining):
             raise HTTPException(409, "cohort_channel_identity_mismatch")
         # An analysis keeps one way of sizing its nuclei (workspace_runs.nuclear_scale_of). A set that holds several all the
@@ -214,9 +245,9 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         most = common_nuclear(images)
         if recipe and most is not None:
             recipe = recipe_of_field(recipe, most)
-            roles = {value.get("nuclear_role_source") for value in recipes.values()}
-            if len(roles) > 1:
-                recipe = {**recipe, "nuclear_role_source": "user_selected_role"}
+        # What one image has only by the researcher's word cannot be said to stand in all files.
+        if recipe and any(value.get("nuclear_role_source") == "user_selected_role" for value in recipes.values()):
+            recipe = {**recipe, "nuclear_role_source": "user_selected_role"}
         if recipe and recipe.get("nucleus_diameter_px") is not None:
             recipe = {**recipe, "nucleus_diameter_px": None}  # Given for a field; its provenance keeps it.
         request = RegionAnalysisRequest.model_validate({"field_ids": sorted(ids), "recipe": recipe, "measurement": policy,
@@ -226,12 +257,11 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                   "cohort_version": "1.0.0" if policy == {"version": "1.1.0", "mode": "raw_intensity"} else "1.1.0"}
         if len(counts) > 1:
             config["nuclear_scales"] = ways
-        if len(order) > 1:
-            config["image_order"] = order
-        if len({*nuclei.values()}) > 1:
-            config["nuclear_channels"] = {fid: channel for fid, channel in nuclei.items() if channel is not None and channel != (nuclear_channel(recipe) if recipe else None)}
+        config.update(how_shown(order, nuclei, recipe))
         if adoption:
             config["workspace_selection"] = adoption
+        if left_out is not None:
+            config["left_out"] = left_out
         if body.compartment_missing is not None:
             config["compartment_missing"] = body.compartment_missing
         if stratum is not None:
@@ -268,6 +298,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             current = saved_experiment(conn, wid)
             if stratum is not None and (current is None or design_sha256(current) != stratum["design_sha256"]):
                 raise HTTPException(409, "cohort_stratum_design_changed")
+            if body.metadata is None and current != design:
+                raise HTTPException(409, "cohort_experiment_changed")
             # Recheck immutable source identity under the same write lock as enqueue.
             unchanged = rows_by_id(conn, revisions, source_records)
             for sid, expected in source_records.items():

@@ -61,10 +61,10 @@ def _field_values(canonical) -> dict[str, float]:
             if row.get("value") is not None}
 
 
-def _drawn_means(canonical) -> dict[str, float]:
-    """The mean that the figure draws for every group: that of its runs, or in a comparison 3.0.0 the saved one."""
+def _drawn_means(canonical) -> dict[str, float | None]:
+    """The mean that the figure draws for every group: that of its runs, or in a comparison 3.0.0 the saved one, or none."""
     if over_units(canonical):
-        return {row["condition"]: float(row["mean"]) for row in canonical["means"]}
+        return {row["condition"]: None if row["mean"] is None else float(row["mean"]) for row in canonical["means"]}
     units = canonical.get("unit_summary") or []
     return {group: float(np.mean([u["value"] for u in units if u["condition"] == group])) for group in dict.fromkeys(u["condition"] for u in units)}
 
@@ -87,6 +87,9 @@ def representative_fields(canonical, order, chosen: dict[str, str] | None = None
             result[group] = (chosen[group], "researcher")
             continue
         target = means.get(group, 0.0)
+        if target is None:  # its values lie on different scales: the image in the middle of them
+            held = sorted(values[fid] for fid in candidates if fid in values)
+            target = held[(len(held) - 1) // 2] if held else 0.0
         ranked = [(abs(values[fid] - target), index, fid) for index, fid in enumerate(candidates) if fid in values]
         if ranked:
             result[group] = (min(ranked)[2], "rule")
@@ -190,6 +193,8 @@ def build_panels(canonical, order, loaded: dict[str, dict[str, Any]], chosen=Non
         side = side_px if not (first_um and pixel_um) else int(round(side_px * first_um / pixel_um))
         regions = _regions_of(canonical, fid)
         target = group_means.get(group, 0.0)
+        if target is None:  # a group without a mean: the region in the middle of the field
+            target = float(np.median([value for _, value in regions])) if regions else 0.0
         labels = np.asarray(data["labels"])
         # The crop centres on the region closest to the mean drawn, preferring one the
         # crop can show whole (away from the field's edge).

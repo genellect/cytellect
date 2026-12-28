@@ -48,7 +48,7 @@ const WITHHELD: Record<string, string> = {
 };
 
 const NO_P: Record<string, string> = {
-  acquisition_settings_differ: "撮影設定が違うため、p 値なし", acquisition_dates_disjoint: "群の撮影日が重ならないため、p 値なし",
+  acquisition_settings_differ: "差が、撮影の設定によるかもしれない（p 値なし）", acquisition_dates_disjoint: "群の撮影日が重ならないため、p 値なし",
   acquisition_pair_dates_differ: "同じ実験回で群の撮影日が違うため、p 値なし", acquisition_pixel_sizes_differ: "画素の大きさが違うため、p 値なし",
   acquisition_value_types_differ: "画像の数値の種類が違うため、p 値なし", acquisition_nuclear_stains_differ: "核の染色が違うため、p 値なし",
 };

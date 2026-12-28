@@ -19,7 +19,7 @@ describe("what the files record, in words (genellect/cytellect#337)", () => {
     expect(resultAcquisition(differing, where)).toEqual({alerts: ["ActD の 3 視野だけ露光が 500 ms（ほかは 1000 ms）。輝度の差に影響します。p 値は出しません。"], note: ""});
     // Without separate runs no p value was expected: only the fact is said.
     // The reason stands whatever was chosen about the runs: the choice is not offered then.
-    expect(withheldText(["acquisition_settings_differ"])).toBe("撮影設定が違うため、p 値なし");
+    expect(withheldText(["acquisition_settings_differ"])).toBe("差が、撮影の設定によるかもしれない（p 値なし）");
     expect(withheldText(["acquisition_value_types_differ"])).toBe("画像の数値の種類が違うため、p 値なし");
     expect(withheldText(["acquisition_nuclear_stains_differ"])).toBe("核の染色が違うため、p 値なし");
     expect(otherStainsText([{stain: "NPM1", field_ids: ["a"]}, {stain: null, field_ids: ["b", "c"]}, {stain: null, unnamed: true, field_ids: ["d"]}, {stain: null, unpaired: true, field_ids: ["e"]}])).toEqual(["1 枚は NPM1 なので、この図に入らない。", "2 枚にはこの染色がないので、この図に入らない。", "1 枚は、どの色がこの染色か分からないので、この図に入らない。", "1 枚は、同じ実験回の相手の群にこの染色がないので、この図に入らない。"]);

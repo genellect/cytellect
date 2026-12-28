@@ -140,6 +140,7 @@ export const messages:Record<string,string> = {
  // Declared strata (experiment design 1.1.0): what to check or recalculate next.
  cohort_stratum_required:"層別の実験では層の選択が必要です。「統計」で比較する層を選んでください。",
  cohort_stratum_without_design:"保存した実験デザインに層がありません。「実験」で層の設定を確認してください。",
+ cohort_experiment_changed:"別の画面で、群か実験回が変わりました。画面を更新してから、もう一度保存してください。",
  cohort_stratum_design_changed:"層または視野の割り当てが変更されました。画面を更新し、層を選び直して計算してください。",
  cohort_stratum_mixed:"選んだ層とは別の層の視野が含まれています。「実験」で各視野の層を確認してください。",
  cohort_stratum_incomplete:"選んだ層の視野がそろっていません。未測定の視野を測定するか、理由を付けて除外してから計算してください。",
@@ -297,7 +298,7 @@ export const messages:Record<string,string> = {
  region_comparison_metadata_required:"条件・試料・実験回と、必要な対応ペアを記録してください。",
  region_comparison_sample_identity_mismatch:"同じ条件・試料に異なる実験回が記録されています。試料の対応を確認してください。",
  region_comparison_condition_scope_mismatch:"対象条件と指定した比較の組み合わせが一致しません。",
- region_comparison_unit_without_values:"未除外の実験回に有効な値がありません。領域・欠測・除外を確認してください。",
+ region_comparison_unit_without_values:"核などの測定値が 1 つもない実験回があるので、比較できません。その回の画像を理由を付けて除外してください。対応のある比較では、同じ回のほかの群の画像も除外します。",
  region_comparison_acquisition_review_required:"撮影条件と測定値を比較できる根拠を確認してください。",
  region_comparison_acquisition_batch_required:"輝度比較には実際の撮影日またはバッチの記録が必要です。",
  region_comparison_condition_batch_confounded:"比較する条件で撮影バッチが完全に分かれています。条件の差と撮影の差を区別できません。",

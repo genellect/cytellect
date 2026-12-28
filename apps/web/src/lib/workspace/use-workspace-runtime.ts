@@ -393,6 +393,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // Both save the conditions, and a run is bound to the version it starts from: a message sent while the detection is
   // still starting is sent once its run exists.
   let detectionStart:Promise<void>|null=null,detectionStarted:()=>void=()=>undefined;
+  // The experiment design is no condition of the detection, and what that finds stays usable when the design changes
+  // (workspace_runs.same_detection_spec): it is saved beside it, so that 実験 goes on while the nuclei are being found.
+  let arranging:Promise<unknown>|null=null;
+  const arranged=async()=>{while(arranging)await arranging.catch(()=>undefined);};
   const BUSY="現在の処理が終わるまでお待ちください。",RUN_STOPPED="処理を中止しました。採用済みの領域は保持されています。";
   // The measure on screen is saved behind the researcher's work: no operation is shown, no button closes, and what they
   // start meanwhile begins once it is written. Both write the same settings, so they never run side by side. A save that
@@ -417,10 +421,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function exclusive<T>(operation:string,task:()=>Promise<T>){
     const detects=operation===BACKGROUND_DETECTION;
     if(savingMeasure)await measureSaved();
+    if(arranging)await arranged();
     if(detectionRunning&&!detects){
       const before=stops;publish({waiting:operation});
       // A message sent meanwhile is answered first: what it was asked about does not change under it.
-      while(background||asking){const running:Promise<unknown>|null=background??asking;await running?.catch(()=>undefined);if(background===running)background=null;}
+      while(background||asking||arranging){const running:Promise<unknown>|null=background??asking??arranging;await running?.catch(()=>undefined);if(background===running)background=null;}
       publish({waiting:""});
       // 実行を中止 while an analysis waited ends that analysis too; what was to be saved is still saved.
       if(stops!==before&&/(解析|試行|実行|プレビュー)中$/.test(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
@@ -432,9 +437,21 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     try{await fetching;if(unsure)await readAgain();return await task();}catch(error){publish({error:message(error)});throw error;}
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
   }
+  /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
+  async function arrange(operation:string,task:()=>Promise<void>){
+    if(savingMeasure)await measureSaved();
+    // Both save the conditions, and the run is bound to the version it starts from.
+    if(detectionStart)await detectionStart;
+    if(arranging)await arranged();
+    if(!detectionRunning||asking)return exclusive(operation,task);
+    const saving=(async()=>{await fetching;if(unsure)await readAgain();await task();})();arranging=saving;publish({error:""});
+    try{await saving;}catch(error){publish({error:message(error)});throw error;}
+    finally{arranging=null;publish({});saveDeferredRequest();}
+  }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
   async function ask<T>(task:()=>Promise<T>){
     if(savingMeasure)await measureSaved();
+    if(arranging)await arranged();
     if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
     publish({busy:true,error:"",...(detectionRunning?{}:{operation:ASKING})});
     const answer=(async()=>{await fetching;if(unsure)await readAgain();return task();})();asking=answer;
@@ -446,7 +463,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let requestDeferred=false;
   function saveDeferredRequest(){
     // An action that waits for the detection goes first; it saves this when it ends.
-    if(!requestDeferred||state.busy||state.waiting)return;requestDeferred=false;
+    if(!requestDeferred||state.busy||state.waiting||arranging)return;requestDeferred=false;
     void saveMeasure();
   }
   function saveMeasure():Promise<void>{
@@ -456,7 +473,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const here=()=>savingMeasure===own&&state.data?.workspaceId===id;
     const save=async()=>{
       // Another measure chosen while this one is written is written after it.
-      try{while(here()&&unsaved()){await checkCurrent();if(here())await persistSpecification(specification.spec?.target??state.activeTarget,here);}}
+      try{if(arranging)await arranged();while(here()&&unsaved()){await checkCurrent();if(here())await persistSpecification(specification.spec?.target??state.activeTarget,here);}}
       // Not saved: tried again after the next action.
       catch(error){if(here()){requestDeferred=true;publish({error:message(error)});}}
     };
@@ -488,6 +505,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(requestedChoice!==undefined){if(requestedChoice)saved.requested_metric=requestedChoice;else delete saved.requested_metric;}
     return {...saved as NonNullable<RuntimeSpecification["spec"]>,channel_assignment_version:state.assignments.version,target,settings:state.settings,processing:state.processing?{...state.processing,cells:state.processing.cells??null}:null,
       measurement:state.settings.background === "confirmed_roi" ? null : state.settings.background === "automatic" ? automaticBackground : rawMeasurement};
+  }
+  async function writeDesign(experiment:ExperimentDesign){
+    const id=workspace(),saved=await writeSpecification(id,{version:specification.version,spec:{...currentSpecification(specification.spec?.target??state.activeTarget),experiment}});
+    // (Another workspace opened meanwhile keeps its own settings.)
+    if(state.data?.workspaceId===id){specification=saved;specificationDirty=false;}
   }
   async function persistSpecification(target:ReviewTarget,wanted=()=>true){
     const spec=currentSpecification(target);
@@ -1135,7 +1157,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** Hash of the saved stratified design, as the API names it (cohort requests carry it). */
     experimentSha256(){return specification.experiment_sha256??null;},
     /** Saves the experiment design; it never runs, adopts or changes measurements. */
-    saveExperiment(experiment:ExperimentDesign){return exclusive("実験デザインを保存中",async()=>{await checkCurrent();const spec={...currentSpecification(specification.spec?.target??state.activeTarget),experiment};specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;publish({});});},
+    saveExperiment(experiment:ExperimentDesign){return arrange("実験デザインを保存中",async()=>{await checkCurrent();await writeDesign(experiment);publish({});});},
+    /** The experiment design is being saved beside the detection. */
+    get arranging(){return arranging!==null;},
     /** The measure on screen is being saved: what calculates by itself with the saved settings waits for it. */
     get saving(){return savingMeasure!==null;},
     /** The measure the image screen shows (#317 B6): the one asked for last, saved with the analysis settings. */
@@ -1287,7 +1311,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** Saves what the names of the images settle (genellect/cytellect#337): the stains of images that have none yet, as
      * 染色対応 records them, then the experiment design with the runs and groups of the folders. It applies no AI settings
      * and runs nothing; the researcher changes either where it is shown. */
-    applySetup(choice:AutomaticSetup){return exclusive("群と染色を保存中",async()=>{
+    applySetup(choice:AutomaticSetup){return (choice.design&&!choice.stains.length?arrange:exclusive<void>)("群と染色を保存中",async()=>{
       await checkCurrent();
       for(const {fieldIds,assignments} of choice.stains)await storeAssignments(assignments,fieldIds);
       // An answer's proposed nuclear channel that is now the nuclear stain of its field is confirmed (as 「核染色に … を指定」).
@@ -1295,8 +1319,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         const left=proposal.needs_confirmation.filter(token=>field?.channels.find(value=>value.id===token)?.role!=="nuclear");
         if(left.length===proposal.needs_confirmation.length)continue;
         const next={...proposal,needs_confirmation:left};answers.set(id,next);if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:next};}
-      if(choice.design){const spec={...currentSpecification(specification.spec?.target??state.activeTarget),experiment:choice.design};
-        specification=await writeSpecification(workspace(),{version:specification.version,spec});specificationDirty=false;}
+      if(choice.design)await writeDesign(choice.design);
       publish({});
     });},
     /** Another pixel size for the fields (M-02, genellect/cytellect#337), before or after they are measured. Outlines and

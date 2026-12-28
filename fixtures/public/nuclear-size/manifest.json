@@ -2289,12 +2289,46 @@
      "pixels_sha256": "437822e76046f3a42ce501f5523fcf40d8d4abd1a5f9e21f543d42eeb36e6dac"
     }
    ]
+  },
+  "s-biad3275": {
+   "role": "development",
+   "kind": "field without nuclei",
+   "title": "The alteration of cell proliferation and neuronal differentiation capacity of FOXP2-342L1 KO human neural cells or FOXP2-342L1 KI marmoset neural cells",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3275",
+   "licence": "CC0-1.0",
+   "laboratory": "",
+   "what": "Neural cells, DAPI as an RGB picture that was once a JPEG",
+   "images": "A corner of one picture without any nucleus: the blocks of the JPEG are all that it shows",
+   "files": [
+    {
+     "name": "Cc1DAPI.tif",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/275/S-BIAD3275/Files/Cc1DAPI.tif",
+     "sha256": "45ba829725fe1664426cb9f2b93b98e3d04a01042502bd083ac632e1bc92e3be"
+    }
+   ]
+  },
+  "s-biad1610": {
+   "role": "development",
+   "kind": "field without nuclei",
+   "title": "BZR1 promotes pluripotency acquisition and callus development through direct regulation of ARF7 and ARF19",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1610",
+   "licence": "CC-BY-4.0",
+   "laboratory": "University of Copenhagen",
+   "what": "Root tip, a fluorescent protein in the nuclei, a camera that counts few photons",
+   "images": "A corner beside the root: single photons on a dark background",
+   "files": [
+    {
+     "name": "enrImage 3_Maximum intensity projection.czi",
+     "url": "https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/610/S-BIAD1610/Files/fig%204%20source%20images/enrImage%203_Maximum%20intensity%20projection.czi",
+     "sha256": "45abf0c2c140d597ddf7439d897c742e970b251dd801793e9ee508b083d936a3"
+    }
+   ]
   }
  },
  "rounds": "Round 1 was run once, with the method of commit 66298efa2, and led to a change of the method. Round 2 holds images that no version had been run on, listed before it was run: two new sources, the sources without outlines of the first drawing, and the slides of the mouse tissues (cellbindb) that round 1 had left out. An independent review (2026-12-25) then found that wide nuclei were cut into pieces, and the method was repaired on the development images of round 3. Round 3 holds images of sources that no version had been run on. Sources and images were drawn by name; the copy whose detection serves as the reference was chosen by eye; all of it was written here before any method was run (method: commit d41f7f469). After that run the method was changed on development images only: what counts where the finest copy shows nothing (commit 622bf83e9), the mean over the backgrounds, because embryos of BBBC038 had become one nucleus again, and nuclei nearly as wide as the field, which had passed for an uneven background (commit 23c8f23b4). Run again, none of the 207 results changed. Of the sources drawn for it, four were left out before that: two of laboratories that had served the development (10617532, 17586449), one whose outlines do not divide nuclei that touch (13306714), and of 20721416 the phase-contrast image.",
  "test_crops": {
   "what": "Small crops for the tests (tests/test_nuclear_detection.py), pixel values unchanged. detections.npz: what Fiji/StarDist found in each on the copies that the search asks for (key: crop/long side of the copy), and the published outlines (crop/drawn).",
-  "detections_sha256": "6561fd92749de74883f03127d9c21f98c0fd1050a6af0b113c987d9e22f415a2",
+  "detections_sha256": "fde1b389065966db3c3c42e28d461cf262d40725677f464605a2f41a1878e319",
   "chromocentres-48h.tif": {
    "source": "s-biad1495",
    "file": "YAP/Nup133KO/NP_48h/Rep1/NPKO133_B8_48h_YAP-594_002.tif",
@@ -2437,6 +2471,31 @@
    ],
    "sha256": "fe6186ea510861582bd43862cc9af07b76d4a56ef52679306d8e917989630f74",
    "pixels_sha256": "6158333ba3caa3ae1a5ced8605970b665b000e479031fe3f220520e70f109718"
+  },
+  "jpeg-blocks.tif": {
+   "source": "s-biad3275",
+   "file": "Cc1DAPI.tif",
+   "channel": 2,
+   "window": [
+    0,
+    1200,
+    400,
+    400
+   ],
+   "sha256": "e94b0133201f043de417077d86e2b48ffe8f3bf131253d4b58d77e3799d40d6c",
+   "pixels_sha256": "4b0f7601faeb47436fa7a1856bca8cedf0667ffe6bd8d13a7a19a6dcb391bb0c"
+  },
+  "counted-photons.tif": {
+   "source": "s-biad1610",
+   "file": "enrImage 3_Maximum intensity projection.czi",
+   "window": [
+    0,
+    720,
+    320,
+    320
+   ],
+   "sha256": "2b4dcb355c0291bc9e9a62b90a8be94b6b8f9f37f0e9f48a37cd9c9b7975cf94",
+   "pixels_sha256": "cd707a67c8809488b4eb49fbe8c507f1673520cd3877c9c2e3a8ee019d3999fb"
   }
  }
 }

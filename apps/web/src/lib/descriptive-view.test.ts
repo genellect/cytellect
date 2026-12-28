@@ -59,7 +59,7 @@ describe("source-bound descriptive display", () => {
   });
 
   it("keeps absent regions distinct from regions whose values cannot be selected", () => {
-    expect(descriptiveFieldStatus("no_regions")).toBe("領域なし");
+    expect([descriptiveFieldStatus("no_regions"), descriptiveFieldStatus("no_regions", "nuclei"), descriptiveFieldStatus("no_regions", "drawn")]).toEqual(["領域なし", "核 0", "領域なし"]);
     expect(descriptiveFieldStatus("no_selected_values")).toBe("採用可能な値なし");
   });
 });

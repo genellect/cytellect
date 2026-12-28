@@ -63,7 +63,7 @@ const drop = (page: Page, given = IMAGES) => page.evaluate(images => {
   return event.defaultPrevented;
 }, given);
 /** Answers to `path` wait until the function that this returns is called. */
-async function hold(page: Page, path: string) {
+async function hold(page: Page, path: string | RegExp) {
   let go!: () => void;
   const free = new Promise<void>(done => { go = done; });
   await page.route(path, async route => { await free; await route.continue().catch(() => undefined); });
@@ -204,6 +204,8 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   await asleep.goto("/workspace/");
   await dropFolder(asleep);
   await expect(added(asleep)).toBeVisible();
+  // Nor does it ask how its analysis goes on: the images are the first that it sends.
+  const wake = await hold(asleep, /\/v1\/(?!workspaces\/[^/]+\/imports)/);
   await signOut(page);
   await signIn(page, SUZUKI);
   const analyses = async () => (await (await context.request.get("/v1/workspaces")).json() as unknown[]).length;
@@ -212,6 +214,7 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   // Brought to the front, the tab would hear of it before.
   await drop(asleep, SECOND_FIELD);
   expect((await answer).status()).toBe(409);
+  wake();
   await asleep.bringToFront();
   // It becomes the new person's tab, with nothing of the one before.
   await expect(asleep).toHaveURL(/:\d+\/$/);
@@ -301,8 +304,12 @@ test("a region that is drawn and not yet saved outlasts the end of the session, 
   await page.getByRole("button", { name: "設定パネル" }).click();
   await page.locator("select", { has: page.locator("option[value=confirmed_roi]") }).last().selectOption("confirmed_roi");
   await page.getByRole("button", { name: "背景ROIを描画" }).click();
-  const image = (await page.getByRole("group", { name: /^A01 / }).boundingBox())!;
-  for (const [x, y] of [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6]]) await page.mouse.click(image.x + image.width * x, image.y + image.height * y);
+  // A point is there when the image shows it. The page can move meanwhile, as when it says that the detection was stopped.
+  for (const [at, [x, y]] of [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6]].entries()) await expect(async () => {
+    const image = page.getByRole("group", { name: /^A01 / }), place = (await image.boundingBox())!;
+    await page.mouse.click(place.x + place.width * x, place.y + place.height * y);
+    await expect.poll(async () => new Set((await image.locator("polyline, polygon").evaluateAll(all => all.map(one => one.getAttribute("points")).join(" "))).split(/\s+/).filter(Boolean)).size, { timeout: 1000 }).toBeGreaterThan(at);
+  }).toPass();
   const save = page.getByRole("button", { name: "描画を保存" }), notice = page.getByText("ログインの期限が切れました。");
   await expect(save).toBeEnabled();
   await context.clearCookies();

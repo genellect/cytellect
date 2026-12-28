@@ -62,6 +62,8 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   expect(field.image_info.channels.map((value: {stain: string | null}) => value.stain)).toEqual([null, null]);
   await page.getByRole("button", {name: "設定パネル", exact: true}).click();
   const method = page.getByRole("complementary", {name: "画像解析", exact: true});
+  // The pixels say which image shows the nuclei, and the first detection begins: its conditions can be changed when it has ended.
+  await expect(method.getByRole("combobox", {name:"背景補正",exact: true})).toBeEnabled({timeout: 240000});
   await method.getByRole("combobox", {name:"背景補正",exact: true}).selectOption("raw");
   await method.getByRole("combobox", {name:"核染色",exact: true}).selectOption("c2");
   // Choosing the defining channel starts a real candidate run. Measurement adopts

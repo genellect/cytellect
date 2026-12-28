@@ -588,7 +588,9 @@ def test_files_with_different_bits_are_compared_only_within_an_experiment_that_h
             for channel in own["field_tables"][fid]["channel_provenance"]:
                 channel["dtype"] = "uint8"
         result = analyze_region_comparison(own, config, asked)
-        assert result["comparisons"] == (whole["comparisons"] if shown else []) and [note["code"] for note in result["notes"]] == ([] if shown else ["storage_differs"])
+        # The ratios are the same; of values on two scales there is no mean.
+        means = {"mean_a": None, "mean_b": None, "mean_missing_reason": "values_on_different_scales"}
+        assert result["comparisons"] == ([{**row, **means} for row in whole["comparisons"]] if shown else []) and [note["code"] for note in result["notes"]] == ([] if shown else ["storage_differs"])
         for mode in ("value", "stars"):
             legend = " ".join(experiment_comparison_text.test_annotations(result, ["DMSO", "drug"], mode).legend)
             assert shown or not re.search(r"%|times|\*", legend)
@@ -657,7 +659,11 @@ def test_the_brightness_of_different_nuclear_stains_has_no_common_unit(version, 
     assert withheld["p_value"]["reason"] == "nuclear_stains_differ" and [note["code"] for note in withheld["notes"]] == ["nuclear_stains_differ"]
     assert "not all nuclei of drug were stained with the same dye as those of DMSO, so that their brightness cannot be compared" in pictured(withheld, tmp_path)[0]
     # An experiment that has one dye throughout is compared within itself, by the ratio; as independent values it is not.
-    assert run["comparisons"] == result({})["comparisons"] != [] and run["acquisition"]["nuclear_stains_differ_between_units"] is True
+    # The means of its groups are of two dyes, so there are none.
+    (own,), (alike,) = run["comparisons"], result({})["comparisons"]
+    without = {key for key in own if own[key] != alike.get(key)}
+    assert {key: own[key] for key in without} == {"mean_a": None, "mean_b": None, "mean_missing_reason": "values_on_different_scales"}
+    assert run["acquisition"]["nuclear_stains_differ_between_units"] is True
     assert "types_differ_between_units" not in run["acquisition"]
     assert any("not stained with the same dye" in sentence and "no mean is drawn" in sentence for sentence in experiment_comparison_text.acquisition_sentences(run))
     assert result({"DMSO2": "DAPI", "drug2": "DAPI"}, shared=False)["p_value"]["reason"] == "nuclear_stains_differ"
@@ -739,7 +745,7 @@ def test_a_proportion_changes_in_percentage_points(tmp_path):
     base = np.arcsin(np.sqrt(np.mean(values["A"])))
     assert (row["change"]["kind"], row["change"]["value"]) == ("points", pytest.approx(100 * (np.sin(base + b.mean() - a.mean()) ** 2 - np.mean(values["A"]))))
     legend, methods, _ = pictured(result, tmp_path)
-    assert "percentage points" in legend and "the arcsines of the square roots of the values" in legend and "carried back" in methods
+    assert "percentage points" in legend and "transformed proportions" in legend and "the arcsines of the square roots of the values" in methods and "carried back" in methods
 
 
 def empty(report, *fields):
@@ -1219,10 +1225,9 @@ def test_a_p_value_of_chance_in_counting_says_so(tmp_path):
     for own in (result["comparisons"][0], result["omnibus"]):
         own["method_settings"]["chance_in_counting"] = "gives the P value"
     legend, methods, _ = pictured(result, tmp_path)
-    for text in (legend,):
-        assert "chance in counting the cells on the logarithms of the values (a versus DMSO); paired t test on the logarithms of the values (b versus DMSO)" in text
+    assert "random error of the cell counts (a versus DMSO); paired t test on the logarithms of the values (b versus DMSO)" in legend
     assert "paired t test on the logarithms of the values, but with the P value of chance in counting the cells, which is larger (a versus DMSO)" in methods.split("## Protocol")[0]
-    assert "(chance in counting the cells)" in legend and "together were compared by the chance" not in methods
+    assert "(random error of the cell counts)" in legend and "together were compared by the chance" not in methods
 
 
 def test_error_bars_are_explained_for_the_pairs_within_the_experiments(tmp_path):
@@ -1543,7 +1548,7 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
         if fid in ("drug0", "drug2") else [])]} for fid in fields}}
     result = with_record(calculated, report, {**config, "recipe": detected}, provenance)
     assert result["record"] == {
-        "left_out": [{"unit": "p1", "images": 1, "kept": 2}, {"unit": "p2", "images": 2, "kept": 0}, {"unit": "p9", "images": 1, "kept": 0}],
+        "left_out": [{"unit": unit, "images": images, "kept": kept} for unit, images, kept in (("p1", 1, 2), ("p2", 2, 0), ("p9", 1, 0))], "left_out_complete": False,
         "corrected": 1, "images": 6, "detector": {"model": "Versatile (fluorescent nuclei)", "versions": ["0.3.0-scijava"], "stain": "Hoechst", "diameter_px": TARGET_DIAMETER_PX}}
     RegionComparisonResultV3.model_validate(result)
     sentence = ("Two experiments (p2, 2 images; p9, 1 image) were left out by the researcher; one image of p1 was left out by the researcher; "
@@ -1562,8 +1567,28 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
     for fid, own in provenance["fields"].items():
         own["history"], report["field_masks"][fid] = [start], {"mask_revision_id": "r1"}
     result = with_record(analyze_region_comparison(report, config, asked), report, config, provenance)
-    assert result["record"] == {"left_out": [], "corrected": 0, "images": 8, "detector": None}
-    assert experiment_comparison_text.by_hand(result) == [] and "No image was left out by the researcher, and no outline was corrected by hand." in experiment_comparison_text.methods(result, [])
+    assert result["record"] == {"left_out": [], "left_out_complete": True, "corrected": 0, "images": 8, "detector": None}
+    assert experiment_comparison_text.by_hand(result) == [] and "No image was left out by the researcher; no outline was corrected by hand." in experiment_comparison_text.methods(result, [])
+    # Only what is known is denied: a selection names images that the set does not hold, an outline has no history, or no set tells it.
+    def said(**more):
+        return experiment_comparison_text.by_hand(with_record(analyze_region_comparison(report, config, asked), report, {**config, **more}, provenance), always=True)
+    away = {"version": 1, "entries": [{"id": name, "field_id": name, "exclusion_reason": "out of focus"} for name in ("gone1", "gone2")]}
+    config.pop("left_out")
+    assert said(cohort_sources={}, workspace_selection=away) == ["Two images were left out by the researcher; no outline was corrected by hand"]
+    assert said() == ["No outline was corrected by hand"]
+    assert said(cohort_sources={}, left_out=[{"field_id": "gone1", "condition": "another", "experimental_unit": None, "pair": None}]) == ["No outline was corrected by hand"]
+    # A corrected outline is told in the legend too, also where no image was left out.
+    corrected = with_record(calculated, report, config, provenance)
+    corrected["record"].update(left_out=[], corrected=1)
+    assert experiment_comparison_text.by_hand(corrected) == [f"Outlines were corrected by hand in 1 of {corrected['record']['images']} images"]
+    provenance["fields"]["DMSO0"]["history"] = []
+    assert said(cohort_sources={}) == ["No image was left out by the researcher"]
+    assert said() == []
+    # Without named experiments the images are those of their group, never those of a name that nobody gave.
+    for field in fields.values():
+        field["metadata"] = {"condition": field["metadata"]["condition"]}
+    report["exclusions"] = config["exclusions"] = [{"field_id": fid, "region_id": None, "reason": "out of focus"} for fid in ("DMSO2", "DMSO3")]
+    assert said(cohort_sources={})[0].startswith("Two images of DMSO were left out by the researcher")
 
 
 # ---- Random experiments against the rules, worked out a second time (comparison_rules.py) ----
@@ -1751,6 +1776,9 @@ def test_the_scales_are_said_where_only_the_test_of_all_groups_is_drawn(tmp_path
     for words in (legend, methods):
         assert words.count("The type of the numbers is not the same in all images of a, b and c, so that no mean is drawn for them; the groups are "
                            "compared within the experiments.") == 1
+    # Nor does any table hold such a mean; a representative image is that in the middle.
+    assert [(row["mean"], row["mean_missing_reason"]) for row in result["means"]] == [(None, "values_on_different_scales")] * 3
+    assert {group: picked for group, (picked, _) in representative_fields(result, ["a", "b", "c"]).items()} == {"a": "a0", "b": "b0", "c": "c0"}
     assert "show the mean of" not in legend and [row["mean"] for row in data["graphical_summary"]] == [None] * 3
 
 
