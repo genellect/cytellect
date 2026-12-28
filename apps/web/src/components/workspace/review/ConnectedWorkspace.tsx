@@ -860,6 +860,9 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   // and groups of the folders and a control named as one. Each is shown with its source where it is changed (染色対応,
   // 実験, the panes' headers). Fields added in this session are also placed in a design that exists already.
   const [added,setAdded]=useState<ReadonlySet<string>>(new Set());
+  // An image is placed by its names once: one that stood in the design and was taken out stays out.
+  const placedIds=JSON.stringify(Object.keys(experiment?.fields??{}));
+  useEffect(()=>{const placed=new Set(JSON.parse(placedIds) as string[]);setAdded(previous=>[...previous].some(id=>placed.has(id))?new Set([...previous].filter(id=>!placed.has(id))):previous);},[placedIds]);
   // What another window brings is prepared by that one: two would save over each other.
   const theirs=new Set(imports.items.flatMap(item=>item.theirs?item.view?.fields.map(value=>value.field_id)??[]:[]));
   const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],...takenAs(value),
