@@ -26,7 +26,7 @@ class PositiveNucleiFilter(StrictModel):
     # rule puts the limits, and says that the researcher agrees with them; None: the researcher has not set the slider.
     shift: Shift | None = None
     # The group without the first antibody (secondary antibody only), by its name in the experiment. It says how bright negative
-    # nuclei are, and is itself no group of the comparison.
+    # nuclei are, and is itself no group of the comparison. A group without nuclei is named beside the figure and says nothing.
     negative_control: Annotated[str, Field(min_length=1, max_length=200)] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

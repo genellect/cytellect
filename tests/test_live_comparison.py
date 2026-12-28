@@ -381,7 +381,7 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
     decided = found["positive"]
     assert [path.name for path in read] == ["measurements.json", "provenance.json"] and decided["shift"] is None
     # Four cultures with one nucleus each: nothing says whether they are positive, so there is no share and no figure of one.
-    assert found.keys() == {"reason", "images", "positive", "other_stains"} and found["other_stains"] == [] and found["reason"] == "positive_nuclei_not_divided" and decided["nuclei"]["positive"] is None
+    assert found.keys() == {"reason", "images", "positive", "other_stains", "notes"} and found["other_stains"] == [] and [note["code"] for note in found["notes"]] == ["one_population"] and found["reason"] == "positive_nuclei_not_divided" and decided["nuclei"]["positive"] is None
     assert {own["positive"] for own in decided["units"]} == {None}
     assert [(own["unit"], own["conditions"], own["nuclei"], own["divided"], sum(own["counts"])) for own in decided["units"]] == [
         (f"culture {number}", [group], 1, False, 1) for number, group in zip("1234", "AABB", strict=True)]

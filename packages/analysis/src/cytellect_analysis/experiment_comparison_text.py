@@ -217,10 +217,19 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
     values = limits[0] if len(set(limits)) == 1 else _listed(f"{limit} in {name}" for limit, name in zip(limits, called, strict=True))
     sentences = [f"A nucleus was positive when its mean {stain} brightness was above a limit {how} ({values}); {sum(own['nuclei'] for own in units):,} nuclei were judged."]
     where = {**({} if all(own["found_from"] == "all_units" for own in units) else {
-                 "all_units": f"lies between the two populations that the nuclei of all {several} make together"}), "control": "is from the control without the first antibody", "undivided": "is the choice of the researcher"}
+                 "all_units": f"lies between the two populations that the nuclei of all {several} make together"}), "undivided": "is the choice of the researcher"}
     for source, told in where.items():
         if own := [name for name, unit in zip(called, units, strict=True) if not unit["divided"] and unit["found_from"] == source]:
             sentences.append(f"The nuclei of {f'every {one}' if len(own) == len(units) > 1 else _listed(own)} do not divide into two populations; the limit {told}.")
+    controlled = [name for name, unit in zip(called, units, strict=True) if unit["found_from"] == "control"]
+    if controlled:
+        sentences.append(f"The limit {'' if len(controlled) == len(units) else f'of {_listed(controlled)} '}is the upper end of the control without the first antibody, or of nuclei that are no brighter.")
+    for note in result["notes"]:
+        inside = f"of {_listed(note['units'])} " if note["units"] else ""
+        if note["code"] == "control_without_nuclei":
+            sentences.append(f"{_listed(note['conditions'])}, named as the control without the first antibody, holds no nucleus with this stain and was not used.")
+        elif note["code"] == "few_positive":
+            sentences.append(f"Only {note['share']:.1%} of the nuclei {inside}were positive." if note["share"] else f"No nucleus {inside}was positive.")
     if found["shift"] and any(own["found_from"] != "undivided" for own in units):
         sentences.append(f"The researcher moved {'the limit' if len(units) == 1 else 'all limits together'}: {_written('times', 2 ** found['shift'])} times as far from the background as they were found.")
     return sentences

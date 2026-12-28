@@ -292,7 +292,7 @@ def test_a_plate_that_does_not_divide_has_the_limit_at_the_place_of_the_others(t
         if plate == PLATES[2]:  # only its negative nuclei
             image["values"] = image["values"][image["values"] < 150]
     result = compared(images, "positive_fraction")
-    assert noted(result) == [] and [own["found_from"] for own in result["positive"]["units"]] == ["own", "own", "all_units"]
+    assert noted(result) == [("few_positive", [], [PLATES[2]])] and [own["found_from"] for own in result["positive"]["units"]] == ["own", "own", "all_units"]
     assert max(value for (_, plate), value in units(result).items() if plate == PLATES[2]) == 0
     legend, methods = told(result, tmp_path)
     assert f"The nuclei of {PLATES[2]} do not divide into two populations; the limit lies between the two populations that the nuclei of all experiments make together." in legend
@@ -314,32 +314,43 @@ def test_without_a_background_no_staining_is_said_to_have_been_used(tmp_path):
     assert not any("stained" in text or "after a factor" in text for text in told(result, tmp_path))
 
 
-def test_a_few_nuclei_of_the_other_kind_are_named_with_their_images():
-    """Outlines on empty places make two populations out of one: 98 % positive. The line says how few there are and where."""
-    images = {key: {**image, "values": np.append(image["values"][image["values"] > 3500], [4.0, 5, 6, 7, 8, 9]) if key[0] == "Compound" else image["values"][image["values"] > 3500]}
-              for key, image in plates().items()}
-    result = compared(images, "positive_fraction")
-    note = next(note for note in result["notes"] if note["code"] == "few_of_one_kind")
-    assert (note["code"], note["kind"]) == ("few_of_one_kind", "negative") and 0 < note["share"] < .05
-    dark = {row["field_id"] for row in result["nucleus_ledger"] if not row["positive"]}
-    assert set(note["images"]) == dark and len(dark) == 3
-    assert note["units"] == list(PLATES)
-    moved = compared(images, "positive_fraction", more={"shift": .1})  # the limit is the researcher's own
-    assert "few_of_one_kind" not in [note["code"] for note in moved["notes"]]
-    assert noted(compared(plates(), "positive_fraction")) == []
-
-
-def test_a_few_nuclei_of_the_other_kind_are_named_in_their_own_experiment():
-    """Dark nuclei with six outlines on empty places, beside two plates with both kinds: 97 % positive, and over all plates nothing is rare."""
+def test_an_experiment_with_hardly_any_positive_nucleus_or_none_is_named(tmp_path):
+    """The staining can have failed on that day. Over all plates nothing is rare: the others would hide it."""
     images = plates()
     for (group, plate), image in images.items():
         if plate == PLATES[2]:
             dark = image["values"][image["values"] < 150]
-            image["values"] = np.append(3000 + dark, [4.0, 5, 6, 7, 8, 9]) if group == "Compound" else 3000 + dark
+            image["values"] = np.append(dark, [4000.0, 5000, 6000]) if group == "Compound" else dark
     result = compared(images, "positive_fraction")
-    note = next(note for note in result["notes"] if note["code"] == "few_of_one_kind")
-    assert (note["units"], note["kind"]) == ([PLATES[2]], "negative") and note["share"] == pytest.approx(6 / sum(image["values"].size for (_, plate), image in images.items() if plate == PLATES[2]))
-    assert note["images"] == [row["field_id"] for row in result["nucleus_ledger"] if row["experimental_unit"] == PLATES[2] and not row["positive"]][:1]
+    note = next(note for note in result["notes"] if note["code"] == "few_positive")
+    assert note["units"] == [PLATES[2]] and note["share"] == pytest.approx(3 / sum(image["values"].size for (_, plate), image in images.items() if plate == PLATES[2]))
+    assert note["images"] == list(dict.fromkeys(row["field_id"] for row in result["nucleus_ledger"] if row["experimental_unit"] == PLATES[2] and row["positive"]))
+    legend, methods = told(result, tmp_path / "few")
+    assert f"Only {note['share']:.1%} of the nuclei of {PLATES[2]} were positive." in legend and "were positive." in methods
+    images["Compound", PLATES[2]]["values"] = images["Compound", PLATES[2]]["values"][:-3]
+    result = compared(images, "positive_fraction")
+    note = next(note for note in result["notes"] if note["code"] == "few_positive")
+    assert (note["units"], note["share"], note.get("images")) == ([PLATES[2]], 0, None)
+    assert f"No nucleus of {PLATES[2]} was positive." in told(result, tmp_path / "none")[0]
+    # Of a limit that the researcher set, and where both kinds are in every experiment, nothing is said.
+    assert "few_positive" not in [note["code"] for note in compared(images, "positive_fraction", more={"shift": .1})["notes"]]
+    assert noted(compared(plates(), "positive_fraction")) == []
+
+
+def test_a_control_without_nuclei_is_said_and_one_that_lifts_a_limit_too(tmp_path):
+    images = plates()
+    report, config = saved(images)
+    request = asked(list(dict.fromkeys(group for group, _ in images)), "positive_fraction")
+    request["selection"]["positivity"]["negative_control"] = "2nd onyl"
+    result = analyze_region_comparison(report, config, request)
+    assert ("control_without_nuclei", ["2nd onyl"], []) in noted(result) and units(result) == units(analyze_region_comparison(report, config, asked(request["conditions"], "positive_fraction")))
+    assert "2nd onyl, named as the control without the first antibody, holds no nucleus with this stain and was not used." in told(result, tmp_path / "missing")[0]
+    images.update({("2nd only", plate): {"values": np.random.default_rng(1).lognormal(np.log(2000), .4, 60).round(), "background": 500} for plate in PLATES})
+    report, config = saved(images)
+    request["selection"]["positivity"]["negative_control"] = "2nd only"
+    result = analyze_region_comparison(report, config, request)
+    assert {(own["found_from"], own["divided"]) for own in result["positive"]["units"]} == {("control", True)}
+    assert "The limit is the upper end of the control without the first antibody, or of nuclei that are no brighter." in told(result, tmp_path / "bright")[0]
 
 
 def test_one_population_gives_no_share_until_the_researcher_sets_the_limit(tmp_path):
@@ -379,7 +390,7 @@ def test_a_control_without_the_first_antibody_is_used_and_is_no_group_of_the_fig
     dark = [row["positive"] for row in result["nucleus_ledger"] if row["condition"] == "control-neg"]
     assert len(dark) == sum(image["values"].size for (group, _), image in images.items() if group == "control-neg") and np.mean(dark) <= .06
     assert analyze_region_comparison(report, config, result["spec"])["positive"] == result["positive"]
-    assert "the limit is from the control without the first antibody" in told(result, tmp_path)[0]
+    assert "The limit is the upper end of the control without the first antibody" in told(result, tmp_path)[0]
     with pytest.raises(ValidationError, match="region_comparison_condition_scope_mismatch"):
         analyze_region_comparison(report, config, {**request, "conditions": [*groups, "control-neg"]})
 

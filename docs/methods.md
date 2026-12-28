@@ -1747,7 +1747,7 @@ compared because of their settings, nothing is marked.
 **About the images themselves** two lines are added. `exported_pictures` counts pictures that were made for looking at (red,
 green and blue in a format of pictures, any JPEG): their brightness may have been changed when they were written.
 `exposure_differs` names the experiments whose exposure lies more than 10% from the usual one (the legend lists every exposure);
-for positive nuclei it is not said, because every experiment has its own limit. The order of the lines is n, `one_population`, `few_of_one_kind`,
+for positive nuclei it is not said, because every experiment has its own limit. The order of the lines is n, `one_population`, `control_without_nuclei`, `few_positive`,
 the types of the numbers, settings and pixel sizes, exported pictures, exposure, days.
 
 Nothing is passed over in silence: what differs on average over all units, none counted as alike, is said in the legend and in Methods with its
@@ -1971,7 +1971,7 @@ reads no pixel. The compared brightness of a region is `(measured − background
 
 - **Crowded images.** Where nuclei and their surroundings (8 px) leave little place free, the darkest one holds light of the cells. When the background was found in
   less than 40% of the blocks of an image (`blocks_used` of [its record](#background-level-200-2026-12-25), without the empty
-  ones), the image takes the middle background of the images beside it that show more, if that is lower: images of the
+  ones), the image takes the middle background of the images beside it that show more: images of the
   same experiment, taken with the same settings. Where there is none, its own is subtracted and the legend names how many images
   that are (`crowded`). Without this, a treatment that thins the cells makes a difference of the background. Pieces of 256 px of
   public images against the open pieces (40% or more) of the same picture; error of the found background in percent of the brightest nuclei:
@@ -2056,6 +2056,34 @@ ones on a strong day; its factor is then a guess that can turn 97% positive into
 show both populations at its limit (as above) therefore keeps the limit only when half and twice that limit change its share
 by at most 5 points. Otherwise it is not known, and neither is the comparison.
 
+**Two limits are not believed** (2026-12-29), unless a control without the first antibody is there: the experiment is then not known.
+
+- *One of another order.* Where a brightness means the same in all experiments, a limit more than tenfold above or below the median of
+  the others lies inside one kind of nuclei. The dark nuclei of EdU plate 863 alone have a gap of their own at 45, where the other plates have
+  1,076 and 873: 62% of a group of dark nuclei were called positive, with a P value. Days differ in their staining by much less: in
+  simulated studies whose days have a standard deviation of 0.6 of the logarithm none lost its share by this bound, up to 3 of 40 by one of fivefold,
+  which found no more wrong ones.
+- *One with hardly anything below it.* When at most 10% of the nuclei are not above the limit, these can be the negative ones or outlines on empty
+  places and debris below nuclei that are all negative: 97% positive, or none. With few positive nuclei above the limit there is no
+  such doubt (pH3, caspase), and they keep their share.
+
+Real EdU and pRb nuclei put together to known shares, two groups of 150 in three experiments, 40 studies each: how many are given a
+share, and how many of these are wrong by more than 20 points.
+
+| True shares; outlines on empty places | EdU before | EdU now | pRb before | pRb now |
+|---|---|---|---|---|
+| 0 / 0%; 2% | 37, wrong 30 | 7, 0 | 15, wrong 15 | 0 |
+| 0 / 0%; 5% | 40, wrong 39 | 1, 0 | 37, wrong 37 | 0 |
+| 2 / 5%; 2% | 40, 0 | 40, 0 | 40, 0 | 40, 0 |
+| 30 / 60%; none or 2% | 40, 0 | 40, 0 | 40, 0 | 40, 0 |
+| 50 / 98%; none | 40, 0 | 40, 0 | 40, 0 | 40, 0 |
+| 80 / 90%; none | 40, 0 | 39, 0 | 40, 0 | 39, 0 |
+| 85 / 95%; none | 40, 0 | 4, 0 | 40, 0 | 4, 0 |
+| 95 / 98%; none | 40, 0 | 0 | 40, 0 | 0 |
+
+The price are experiments in which about nine of ten nuclei or more are positive over all groups. A bound of 5% lets 7 and 8 wrong ones of the second row
+through, one of 15% takes the share from nine in ten studies with 80 and 90%.
+
 **What still has no limit**, in this order:
 
 1. **A control without the first antibody** (`negative_control`, the name of its group). Its upper end is the least limit of its
@@ -2067,18 +2095,14 @@ by at most 5 points. Otherwise it is not known, and neither is the comparison.
 2. Otherwise **it is not known whether all nuclei are positive or none, and no share is given** (`measured: false`, `undivided`). The live answer
    (`LiveUndivided`) holds the histogram and the reason `positive_nuclei_not_divided`, on the screen 「陽性と陰性に分かれない。スライダーで境目を決める」; a job refuses
    with the same reason. `found_from: "undivided"` marks the experiments that it is about. The brightness of the same nuclei is measured all the same. Their slider starts
-   at the median limit of the experiments that are known, or, without any, at the upper end of the only population. `shift` is empty until
+   at the limit that is not believed for want of negative nuclei, else at the median limit of the experiments that are known, or, without any, at the upper end of the only population. `shift` is empty until
    the researcher sets the slider. Any number, also 0 for the proposed place, is a limit that the researcher set: the shares are those
    of that limit, and the legend says whose choice it is.
 
-**Hardly any nucleus of one kind.** When at most 10% of the nuclei of an experiment are positive, or negative, by its limit as it was found, a
-line names the experiment (`few_of_one_kind`, with the kind, its share and the images that hold these nuclei, those with the most first),
-and nothing is withheld. With one limit for all animals they are counted together. A few outlines on empty places, a scale bar, debris or a few very
-bright nuclei make such a second population out of one, and the limit then lies on the wrong side of all others: in simulated
-experiments with 2% of empty outlines among dark nuclei, 45 of the 47 that were given a share called them positive. The line names all of these; with 5% of empty
-outlines a bound of 5% would name 28 of 60, one of 10% names all. A real 3% looks the same, so nothing but the line is possible: leaving
-out the outlines that are as dark as the background in every colour changes no call in 82 colours of public pictures, but it does not help either. In
-the 12 colours with a few outlines without any marker, none of these was dark in the nuclear stain.
+**Hardly any positive nucleus.** When at most 10% of the nuclei of an experiment are positive by its limit as it was found, or none, a line and the
+legend name the experiment (`few_positive`, with the share and the images that hold these nuclei, those with the most first), and nothing is
+withheld: the staining can have failed on that day. With one limit for all animals they are counted together. A control that was
+named and holds no nucleus with this stain is named, too (`control_without_nuclei`); it says nothing.
 
 **Animals that hold one group each** have one limit from all nuclei together when a brightness means the same in all.
 
@@ -2147,8 +2171,10 @@ nuclei, 150 for each group, and a fourth with 95 and 97%; staining differs by 20
 |---|---|---|---|
 | 3.5-fold | 29 of 40 | 0 | 0 of 40 |
 | 4.5-fold | 11 of 40 | 0 | 0 of 40 |
-| 6-fold | 1 of 40 | 0 | 12 of 40 |
-| 15-fold | 0 of 40 | 0 | 40 of 40 |
+| 6-fold | 1 of 40 | 0 | 0 of 40 |
+| 15-fold | 0 of 40 | 0 | 0 of 40 |
+
+With 3 and 3% positive nuclei in the fourth experiment 40 of 40 are given a share at 15-fold.
 
 Judging every experiment by its own nuclei alone, without any factor, was tried as the simpler rule. It is never wrong here either, but gives a share to
 13 of 40 studies in the second row of the first table instead of 37, to 1 instead of 17 in the first row, and none for the pRb plates.
@@ -2162,6 +2188,9 @@ nuclei divide in 83 to 87% (never before 2026-12-27), three dark and nine bright
 
 **What it does not do.**
 
+- **One experiment alone, or experiments that were taken differently, have nobody to be compared with.** Dark nuclei can then divide among themselves:
+  of 100 dark EdU nuclei drawn from each of the three plates, in 60, 17 and 8 of 60 draws. In simulated experiments without any positive EdU nucleus up
+  to 15% of an experiment were called positive, also with three experiments: weakly stained nuclei above a very dark majority.
 - **Tell all positive from none.** Pax6, a protein that every cell makes, a dish in which every cell is infected and a stain that did not
   work give the same picture of the values: one population. The brightness of the nucleus against a ring around it (3 to 6 px
   from the nucleus) was looked at as a sign and not taken: it says where a protein is, not whether it is there. In 17

@@ -253,6 +253,8 @@ class LiveUndivided(RegionModel):
     images: list[str]
     positive: LivePositive
     other_stains: list[OtherStain]
+    # Which experiments it is about, and a control that holds no nuclei.
+    notes: list[ComparisonNote]
 
 
 class LiveComparisonAnswer(RegionModel):
@@ -285,9 +287,11 @@ def _positive(judged, nuclei, place: dict[str, int]) -> dict[str, Any]:
 
 
 def _undivided(judged, source) -> LiveUndivided:
+    from cytellect_analysis.experiment_comparison_positive import notes
+
     nuclei = source.nuclei
     return LiveUndivided.model_validate({"images": nuclei.images, "positive": _positive(judged, nuclei, {fid: index for index, fid in enumerate(nuclei.images)}),
-                                         "other_stains": source.other_stains})
+                                         "other_stains": source.other_stains, "notes": notes(nuclei, judged)})
 
 
 def _without(request: dict[str, Any], control: str | None) -> dict[str, Any]:

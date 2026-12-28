@@ -593,7 +593,7 @@ export interface paths {
         /**
          * Acquisition
          * @description What the workspace's files record, compared by the shared implementation the statistics use: the settings of
-         *     every channel together and of each channel, the pixel sizes, and each field's acquisition date.
+         *     every channel together, as comparisons 2.x weigh them, and of each channel, the pixel sizes, and each field's acquisition date.
          */
         get: operations["acquisition_v1_workspaces__wid__acquisition_get"];
         put?: never;
@@ -2663,6 +2663,7 @@ export interface components {
             pinhole_um?: number | null;
             /** Scanned */
             scanned?: boolean | null;
+            before?: components["schemas"]["SettingsBefore"] | null;
         };
         /** ChannelAssignment */
         ChannelAssignment: {
@@ -3351,8 +3352,9 @@ export interface components {
          *     them (``compared`` of their unit is false).
          *     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
          *     negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it).
-         *     ``few_of_one_kind``: only this ``share`` of the nuclei of the ``units`` (without them: of all, which have one limit) is of this
-         *     ``kind``, and they lie in these ``images``, those with the most first. They can be outlines on empty places or debris. ``exported_pictures``: so many ``fields`` are pictures
+         *     ``control_without_nuclei``: the group that was named as the control without the first antibody (``conditions``) holds no nucleus
+         *     with this stain, and says nothing. ``few_positive``: only this ``share`` of the nuclei of the ``units`` (without them: of all, which
+         *     have one limit) is positive, or none (0); they lie in these ``images``, those with the most first. ``exported_pictures``: so many ``fields`` are pictures
          *     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
          *     exposure than the others; what the brightness does about it is in ``BrightnessDecision``.
          */
@@ -3361,7 +3363,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "few_of_one_kind" | "threshold_types_differ" | "storage_differs" | "nuclear_stains_differ" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "control_without_nuclei" | "few_positive" | "threshold_types_differ" | "storage_differs" | "nuclear_stains_differ" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -3372,8 +3374,6 @@ export interface components {
             fields?: number | null;
             /** Limit From */
             limit_from?: ("control" | "undivided") | null;
-            /** Kind */
-            kind?: ("positive" | "negative") | null;
             /** Share */
             share?: number | null;
             /** Images */
@@ -5429,6 +5429,8 @@ export interface components {
             positive: components["schemas"]["LivePositive"];
             /** Other Stains */
             other_stains: components["schemas"]["OtherStain"][];
+            /** Notes */
+            notes: components["schemas"]["ComparisonNote"][];
         };
         /** LiveUnit */
         LiveUnit: {
@@ -9004,6 +9006,20 @@ export interface components {
             value: number | boolean | string;
             /** Field Ids */
             field_ids: string[];
+        };
+        /**
+         * SettingsBefore
+         * @description The four settings of a colour as they were read before 2026-12-25.
+         */
+        SettingsBefore: {
+            /** Exposure Ms */
+            exposure_ms?: number | null;
+            /** Gain */
+            gain?: number | null;
+            /** Binning */
+            binning?: string | null;
+            /** Detector */
+            detector?: string | null;
         };
         /**
          * ShownSummary
