@@ -388,10 +388,11 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const sourceTarget=metricTarget(metric,target),checkedTarget=metricStructure(metric,target);
   const sources=useMemo(()=>fields.map(value=>({fieldId:value.id,label:value.label,result:value.results[sourceTarget],metadata:{...emptyMetadata,...Object.fromEntries(Object.keys(emptyMetadata).map(key=>[key,value.metadata?.[key]??null]))},excluded:!!value.exclusionReason,unread:!!value.error?.includes(RESULTS_FAILED),
     pixelSize:value.pixelSizeUm??null,acquiredOn:value.acquiredOn??null})),[fields,sourceTarget]);
+  const editedField=(id:string)=>{const known=fields.find(value=>value.id===id);return known?shortName(known):"視野";};
   // An action chosen while the nuclei are still being detected says that it follows (#347).
-  const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation||editsLine(r.edits,id=>{const known=fields.find(value=>value.id===id);return known?shortName(known):"視野";});
+  const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation||editsLine(r.edits,editedField);
   // The Web service holds something back: said in full on every screen, and not counted in seconds.
-  const heldRun=r.busy&&waitingInFull(operationText)!==operationText,heldLine=heldRun||!r.operation&&!!operationText;
+  const heldRun=r.busy&&waitingInFull(operationText)!==operationText,heldLine=heldRun||!r.operation&&!!operationText,heldEdits=editsLine(r.edits,editedField,true);
   const sideSwitch=<div className={styles.sideSwitch} role="group" aria-label="右の列の切替" data-side-switch>
     <button type="button" aria-pressed={!ai} onClick={()=>dispatchPanel("work")}>設定</button><button type="button" aria-pressed={ai} onClick={()=>dispatchPanel("open-ai")}>AI</button></div>;
   const canSend=!actionBusy&&aiAccess.available&&!!instruction.trim();
@@ -1019,8 +1020,8 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
 
     <div className={styles.body}>
       {/* The header has no room for it on a narrow screen, where this stands in its place, unless the image says it already.
-          A run has no other place for the whole of the reason. */}
-      {heldLine&&!(mode==="image"&&!pairActive&&!r.operation&&r.edits.every(edit=>edit.state==="kept"||edit.field_id===field?.id))&&<p className={styles.heldLine} role="status" data-run={heldRun||undefined}>{heldRun?waitingInFull(operationText):operationText}</p>}
+          A run has no other place for the whole of the reason, and neither have two images side by side. */}
+      {heldLine&&!(mode==="image"&&!pairActive&&!r.operation&&r.edits.every(edit=>edit.state==="kept"||!!field&&r.waitingEdit(field.id,target)===edit))&&<p className={styles.heldLine} data-run={heldRun||mode==="image"&&pairActive&&heldEdits!==operationText||undefined}>{heldRun?waitingInFull(operationText):heldEdits}</p>}
       {/* The empty workspace has a heading of its own (EmptyStart). */}
       {CLOUD_MODE&&(!!field||mode!=="image")&&<h1 className={styles.title}>画像解析</h1>}
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}
@@ -1054,8 +1055,8 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
           </div>
           {assignments&&<AssignmentEditor key={field.id} field={field} runtime={r} onSave={(values,alone)=>saveStains(values,field.id,alone)} onDone={()=>setAssignments(false)} onError={setLocalError}/>}
           {picker&&<div className={styles.comparisonPicker}>{planes.map(value=><label key={value.key}><input type="checkbox" checked={picked.includes(value.key)} onChange={e=>setPicked(previous=>e.target.checked?[...previous,value.key]:previous.filter(key=>key!==value.key))}/>{value.field.label} · {channelName(value.channel)}</label>)}<button className={styles.icon} aria-label="比較対象を閉じる" onClick={()=>setPicker(false)}><Icon name="close"/></button></div>}
-          {!pairActive&&<WaitingEditLine key={`${field.id}:${target}`} runtime={r} field={field.id} target={target}/>}
-          {pairActive?<PairStage shortName={shortName} design={experiment!} fields={fields} runtime={r} target={target} channelOf={shownIn} stains={pairStains} selectedField={field.id} region={region} historical={historical} onSelect={(id,ch,n)=>{const value=fields.find(value=>value.id===id);setSelected(id);if(!value||shownIn(value).chosen)setStain({channel:ch,field:id});setRegion(n);}} onEditing={setEditing} runId={pairRunId} linked={pairLinked} tables={pairTables} onDisplay={setPairDisplay} composite={pairMerged} overlay={overlayIn} demo={demo} requested={pairRequest} onControl={demo?undefined:id=>void act(()=>r.saveExperiment({...experiment!,control_group_id:id}))} controlDisabled={actionBusy}
+          {!pairActive&&<WaitingEditLine key={`edit:${field.id}`} runtime={r} field={field.id} target={target} onTarget={changeTarget}/>}
+          {pairActive?<PairStage shortName={shortName} design={experiment!} fields={fields} runtime={r} target={target} channelOf={shownIn} stains={pairStains} selectedField={field.id} region={region} historical={historical} onSelect={(id,ch,n)=>{const value=fields.find(value=>value.id===id);setSelected(id);if(!value||shownIn(value).chosen)setStain({channel:ch,field:id});setRegion(n);}} onEditing={setEditing} runId={pairRunId} linked={pairLinked} tables={pairTables} onDisplay={setPairDisplay} composite={pairMerged} overlay={overlayIn} demo={demo} requested={pairRequest} onControl={demo?undefined:id=>void act(()=>r.saveExperiment({...experiment!,control_group_id:id}))} controlDisabled={actionBusy} onTarget={changeTarget}
             colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={partitionFor}/>:<ImageStage planes={visible} target={target} fieldId={field.id} region={region} rows={rows} unread={unread} onRegion={setRegion} onSelect={(id,ch,n)=>{setSelected(id);setStain({channel:ch,field:id});setRegion(n);}} onOpen={openField} runtime={r} editing={editing} onEditing={setEditing} colorBy={colorShown} states={regionStates} legend={legendFor} fills={fillsFor} gateTable={gateTableFor} heading={headingFor} next={nextAction} partition={colorShown==="compartments"?partitionFor(field):undefined} historical={historical} backgrounds={backgrounds} backgroundDraw={backgroundDraw?{field:backgroundDraw.field,requestId:backgroundDraw.id,onSave:saveBackground,onCancel:()=>setBackgroundDraw(null)}:undefined} viewport={viewport} onViewport={(fid,value)=>setViewport(previous=>({...previous,[fid]:value}))} composite={merged} demo={demo} rowsField={rowsField} nucleusTable={nucleusTableSource} sideTable={!table&&(!!result||!!nucleusTableSource)} onSideTable={setSideRoom}
             requested={pairRequest} first={requestFirst} overlay={overlay}/>}
           {/* Side by side, each pane lists its own measurements; this row then only carries the selected field's actions. */}

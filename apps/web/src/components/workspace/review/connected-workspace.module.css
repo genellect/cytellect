@@ -98,7 +98,8 @@
 .elapsed{flex-shrink:0;margin-left:-6px;font-size:13px;color:#4d5866;font-variant-numeric:tabular-nums}@media(max-width:1050px){.elapsed{display:none}}.heldNote{flex-shrink:0;font-size:13px;color:#4d5866}.workspace p.heldNote{margin:0;font-size:13px}@media(max-width:620px){.composer:has(.heldNote){flex-wrap:wrap}.composer .heldNote,.composer:has(.heldNote) .intake,.composer .intake[data-under-way=true]{order:1;flex-basis:100%;padding:0 4px 4px}}
 /* A correction that waits, at its field. */
 .editLine{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:6px 14px;border-bottom:1px solid var(--line);background:#fff;font-size:13px;color:#3b4656;white-space:normal}
-.editLine span{flex:0 1 auto;min-width:min(100%,18em);line-height:1.5}.editLine span:focus{outline:none}
+.editLine span{flex:0 1 auto;min-width:min(100%,18em);line-height:1.5}.editLine span:focus{outline:none}.editLine[data-empty]{position:absolute;padding:0;border:0}
 /* Why something waits: in the header where it has the room, else above the work. */
 .heldLine{display:none;margin:0;padding:6px 14px;border-bottom:1px solid var(--line);background:#fff;font-size:13px;line-height:1.5}.heldLine[data-run]{display:block}
-@media(max-width:1050px){.status[data-held]{visibility:hidden;width:0}.heldLine{display:block}}
+/* The header keeps saying it to screen readers there. */
+@media(max-width:1050px){.status[data-held]{flex:none;width:1px;opacity:0;pointer-events:none}.heldLine{display:block}}@media(max-width:620px){.header .status{display:block;position:absolute;width:1px;height:1px;clip-path:inset(50%)}}

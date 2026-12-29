@@ -836,7 +836,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** The correction of these outlines that is not adopted yet. Nuclei, nucleoli and nucleoplasm are made from one another,
    * so a field has one at a time for them, and one for its cells. */
-  const waitingEdit=(field:string,target:ReviewTarget)=>state.edits.find(edit=>edit.state!=="kept"&&edit.field_id===field&&(edit.target==="cell")===(target==="cell"));
+  const waitingEdit=(field:string,target:ReviewTarget)=>state.edits.find(edit=>edit.state!=="kept"&&edit.field_id===field&&sameOutlines(edit.target??"",target));
   function assertNoEditWaits(field:string,target:ReviewTarget){if(waitingEdit(field,target))throw new Error("この視野の前の直しが待機中です。取り消すか、終わってから直してください。");}
   /** Corrections that this screen knows of and whose end it has not shown yet; `source`: what each corrects, for the undo.
    * `listed`: the API has been asked since it was accepted, so that one missing there has ended. */
@@ -1320,8 +1320,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");assertNoEditWaits(field,target);await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged,onJob));});},
     correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");assertNoEditWaits(field,target);await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.correct(workspace(),source.result,kind,region,source.recipe,onJob));});},
     waitingEdit,
-    /** The correction of these outlines that was measured and kept, while what it corrects is still adopted. */
-    keptEdit(field:string,target:ReviewTarget){return state.edits.findLast(edit=>edit.state==="kept"&&edit.field_id===field&&edit.target===target&&currentTargets.get(field)?.[target]?.result.revision===edit.corrected_revision_id);},
+    /** The correction that was measured and kept, while what it corrects is still adopted: that of these outlines, else of those that are
+     * made from one another with them. A correction of nuclei is kept because nucleoli were adopted, and nucleoli are then on screen. */
+    keptEdit(field:string,target:ReviewTarget){
+      const kept=state.edits.filter(edit=>edit.state==="kept"&&edit.field_id===field&&sameOutlines(edit.target??"",target)&&currentTargets.get(field)?.[edit.target as ReviewTarget]?.result.revision===edit.corrected_revision_id);
+      return kept.findLast(edit=>edit.target===target)??kept.at(-1);},
     /** The correction that the image of these outlines draws: one that waits, or was kept. */
     drawnEdit(field:string,target:ReviewTarget){const edit=waitingEdit(field,target)??runtime.keptEdit(field,target);return edit?.target===target?edit:undefined;},
     /** Withdraws one correction that waits, or gives up one that was kept: whether it did. One that has ended just before is shown. */

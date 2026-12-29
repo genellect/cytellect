@@ -572,7 +572,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
     return rendered;
   }
   async function render(downloadZip=false){
-    if(lock.current||!saved||!canRender)return;const step=begin("figure","図を更新中…");setError("");setSavedNote("");
+    if(lock.current||!saved||!canRender||downloadZip&&beside[`zip:${saved.job}`])return;const step=begin("figure","図を更新中…",downloadZip?"保存ファイル · ":"");setError("");setSavedNote("");
     try{const rendered=await drawFigure(saved,step);
       if(downloadZip){step.next(`zip:${saved.job}`,"保存ファイルを作成中…");try{const exported=await post<{job_id:string}>(`/v1/revisions/${saved.revision}/export${includeRaw?"?include_raw=true":""}`,{});await waitJob(exported.job_id,step,"保存ファイルを作成中…");const packaged=await post<{job_id:string}>(`/v1/jobs/${rendered.job}/publication-package`,{analysis_job_id:exported.job_id,request_id:crypto.randomUUID()});await waitJob(packaged.job_id,step,"保存ファイルを作成中…");await download(`/v1/jobs/${packaged.job_id}/files/publication.zip`,"Cytellect-publication.zip");}catch(cause){
         // The public demo records the publication package for the guided result only; any other
@@ -882,12 +882,12 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         {!saved&&<p>図の編集には、統計での計算結果が必要です。</p>}
       </>}
       {savedNote&&<p role="status" className={styles.demoNote}>{savedNote}</p>}
-      {!!saved&&!!beside[`zip:${saved.job}`]&&<p role="status" className={styles.figureHint}>保存ファイル · {beside[`zip:${saved.job}`]}</p>}
+      {!!saved&&!!beside[`zip:${saved.job}`]&&<p role="status" className={styles.figureHint}>{beside[`zip:${saved.job}`]}</p>}
       {!demo&&unadopted.length>0&&(remaining?.kind!=="candidates"||!!saved&&!pending)&&<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>}
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
       {!noticesAbove&&notices}
-      {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}<button disabled={!!busy||!!beside.figure||!!beside[`zip:${saved.job}`]||stale||disabled} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale||!!beside.figure)&&!pagePng(saved.figure.source_files,svgFiles[0])} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
+      {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}{/* Not disabled while it works, so that the focus stays. */}<button disabled={stale||disabled} aria-disabled={!!busy||!!beside.figure||!!beside[`zip:${saved.job}`]||undefined} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale||!!beside.figure)&&!pagePng(saved.figure.source_files,svgFiles[0])} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>

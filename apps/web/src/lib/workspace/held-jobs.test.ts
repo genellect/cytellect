@@ -63,7 +63,7 @@ async function service(mode: "cloud" | "local", readings: Array<object | Error |
   const now = () => runtime.getSnapshot(), adopted = (id = "f1") => runtime.currentResult(id, "nuclei")?.revision;
   return {adapter, comparison: createComparisonAdapter(transport), runtime, recipe, posts, waits, change, wait_for, set, now, adopted, selection: () => selection,
     /** The header while nothing else is under way. */
-    line: () => editsLine(now().edits, id => now().data!.fields.find(field => field.id === id)!.label),
+    line: (whole = false) => editsLine(now().edits, id => now().data!.fields.find(field => field.id === id)!.label, whole),
     edit: (id = "f1") => runtime.editMask(id, "nuclei", adopted(id)!, "add", square),
     idle: () => vi.waitFor(() => expect([now().busy, now().edits.filter(edit => edit.state !== "kept")]).toEqual([false, []]))};
 }
@@ -102,6 +102,7 @@ describe("the workspace while corrections wait", () => {
     const {runtime, now, line, edit, set, idle, adopted} = await service("cloud", [HELD]);
     await runtime.load("w");await edit();
     expect([now().busy, now().operation, line(), adopted()]).toEqual([false, "", `${BUDGET} · 直し：A01`, "r1"]);
+    expect(line(true)).toMatch(/^待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも \d+月\d+日）。直し：A01$/);
     set("edit2", "running");await vi.waitFor(() => expect(line()).toBe("測定中 · 直し：A01"));
     set("edit2", "succeeded");await idle();
     expect([adopted(), runtime.canUndo("f1", "nuclei"), line(), now().error]).toEqual(["r2", true, "", ""]);
@@ -214,7 +215,10 @@ describe("the workspace while corrections wait", () => {
     wait_for("edit2");await runtime.load("w");set("edit2", "kept");
     await vi.waitFor(() => expect(runtime.keptEdit("f1", "nuclei")).toBeDefined());
     expect([line(), runtime.waitingEdit("f1", "nuclei"), runtime.drawnEdit("f1", "nuclei")?.polygon]).toEqual(["", undefined, square]);
-    expect(editLine(runtime.keptEdit("f1", "nuclei")!, ["nucleoli"])).toBe("核の直しは測定済みです。画像の輪郭と測定値は、直す前のものです（待つ間に核小体を採用したため）。「採用」で、直した核に替わります。核小体は採用から外れます。");
+    expect(editLine(runtime.keptEdit("f1", "nuclei")!, {derived: ["nucleoli"]})).toBe("核の直しは測定済みです。画像の輪郭と測定値は、直す前のものです（待つ間に核小体を採用したため）。「採用」で、直した核に替わります。核小体は採用から外れます。");
+    // The page opens with the nucleoli that were adopted: it is said there, too, and nothing of it is drawn.
+    expect([runtime.keptEdit("f1", "nucleoli")?.target, runtime.keptEdit("f1", "cell"), runtime.drawnEdit("f1", "nucleoli")]).toEqual(["nuclei", undefined, undefined]);
+    expect(editLine(runtime.keptEdit("f1", "nucleoli")!, {derived: ["nucleoli"], here: false})).toBe("核の直しは測定済み、未採用です（待つ間に核小体を採用したため）。");
     await vi.waitFor(() => expect(now().busy).toBe(false));await runtime.adoptEdit(runtime.keptEdit("f1", "nuclei")!);
     expect([adopted(), runtime.keptEdit("f1", "nuclei"), runtime.canUndo("f1", "nuclei"), now().error]).toEqual(["r2", undefined, true, ""]);
   });

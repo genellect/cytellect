@@ -193,8 +193,12 @@ describe("why the Web service holds back a step of a run", () => {
     const full = {budget: "待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも 1月1日）。", paused: "待機中：点検中です。終わると、自動で始まります。",
       workers: "待機中：解析の計算機に接続できません。つながると、自動で始まります。", storage: "待機中：画像の保管先に接続できません。つながると、自動で始まります。"};
     const december = new Date(Date.UTC(2026, 11, 29));
-    expect(Object.values(reasons).map(line => cloud.own.waitingInFull(`${line} · 核 · 0/2 視野`, december))).toEqual(Object.values(full));
-    for (const edition of [local, web]) expect(edition.own.waitingInFull(full.budget, december)).toBe(full.budget);
+    expect(Object.values(reasons).map(line => cloud.own.waitingInFull(`${line} · 核 · 0/2 視野`, "service", december))).toEqual(Object.values(full));
+    // What the open page asks for step by step does not go on without it; a correction does, and its line has said that it is saved.
+    expect(Object.values(reasons).map(line => cloud.own.waitingInFull(line, "screen", december))).toEqual(Object.values(full).map(text => text.replace("自動で始まります", "この画面で続けます")));
+    expect(Object.values(reasons).map(line => cloud.own.waitingInFull(line, "correction", december))).toEqual(["今月の計算枠（全利用者の合計）を使い切ったため、枠が戻ると自動で測定します（遅くとも 1月1日）。",
+      "点検中のため、終わると自動で測定します。", "解析の計算機に接続できないため、つながると自動で測定します。", "画像の保管先に接続できないため、つながると自動で測定します。"]);
+    for (const edition of [local, web]) expect(edition.own.waitingInFull(full.budget, "service", december)).toBe(full.budget);
     for (const text of Object.values(full)) expect(text).not.toMatch(PC_EDITION);
     expect(cloud.own.WAITING_MESSAGES).toEqual(reasons);
     for (const [waiting, text] of Object.entries(reasons)) {

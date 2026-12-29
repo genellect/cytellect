@@ -11,7 +11,7 @@ import {ConnectedResults} from "./ConnectedResults";
 import {WaitingEditLine} from "./WaitingEditLine";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
-const BUDGET = "待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも ", FIELDS = ["f1", "f2"], figure = {source_files: ["figure.svg"], forms: []};
+const BUDGET = "待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、この画面で続けます（遅くとも ", FIELDS = ["f1", "f2"], figure = {source_files: ["figure.svg"], forms: []};
 const metadata = (id: string) => ({condition: id === "f1" ? "A" : "B", experimental_unit: id, sample: id, pair: null, acquisition_date: null, repeat_length: null});
 const comparison = {revision_id: "cohort", analysis_kind: "region-comparison", source_kind: "region-2d", metric: "mean", unit: "", source_job_id: "compared", channel: {channel_id: "c1", label: "GFP", stain: "GFP"}, warnings: [], counts: [], field_summary: [], summary: [], comparisons: [], figure,
   spec: {version: "2.1.0", test: "none", conditions: ["A", "B"], selection: {source: "region", region_set_id: "nuclei", metric: "mean", channel_id: "c1"}, design: {kind: "independent", runs: "not_stated"}, contrasts: [["A", "B"]], comparison_family: {contrasts: [["A", "B"]]}},
@@ -100,7 +100,8 @@ it("a ZIP is put together and saved when the budget is back", async () => {
   await press("保存");await pass(20_000);
   expect(posts).toEqual(["figure-render", "export"]);expect(host.textContent).toContain(BUDGET);
   // Only this ZIP waits: its button is closed, the settings of the figure are not, and a change is drawn meanwhile.
-  expect([...host.querySelectorAll("button")].find(value => value.textContent === "保存")!.disabled).toBe(true);
+  const save = [...host.querySelectorAll("button")].find(value => value.textContent === "保存")!;expect([save.disabled, save.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+  await press("保存");expect(posts).toEqual(["figure-render", "export"]);expect(host.textContent).toContain(`保存ファイル · ${BUDGET}`);
   const font = [...host.querySelectorAll("label")].find(value => value.textContent!.startsWith("文字"))!.querySelector("input")!;
   await act(async () => {Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(font, "9");font.dispatchEvent(new Event("input", {bubbles: true}));});
   await pass(1500);expect(posts).toEqual(["figure-render", "export", "figure-render"]);
@@ -116,7 +117,7 @@ it("a figure that waits is drawn once at a time, with the last settings", async 
   const type = async (value: string) => {await act(async () => {Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(font, value);font.dispatchEvent(new Event("input", {bubbles: true}));});await pass(6000);};
   await type("8");await type("9");await type("10");
   // Its PNG is made with the drawing: the button does not promise it before.
-  expect([...host.querySelectorAll("button")].filter(value => ["PNG をコピー", "保存"].includes(value.textContent!)).map(value => value.disabled)).toEqual([true, true]);
+  expect([...host.querySelectorAll("button")].filter(value => ["PNG をコピー", "保存"].includes(value.textContent!)).map(value => value.disabled || value.getAttribute("aria-disabled") === "true")).toEqual([true, true]);
   expect(posts).toEqual(["figure-render"]);expect(host.textContent).toContain(BUDGET);
   held.clear();await pass(6000);await pass(6000);
   expect(posts).toEqual(["figure-render", "figure-render"]);expect(api.post.mock.calls.at(-1)![1].plot.font_size).toBe(10);expect(host.textContent).not.toContain(BUDGET);
@@ -152,14 +153,26 @@ it("a table shows the p value of its own choice of the runs alone, also after go
 
 it("the field says that its correction waits, with a way to withdraw it, or to adopt one that was kept", async () => {
   const edit = {job_id: "e", field_id: "f1", target: "nuclei", state: "queued", waiting: "budget"}, runtime = {busy: false, resultRecipe: (_field: string, target: string) => target === "nucleoli" ? {} : undefined, waitingEdit: () => edit as object | undefined, keptEdit: () => undefined as object | undefined, withdrawEdit: vi.fn(async () => true), adoptEdit: vi.fn(async () => undefined)};
-  await show(WaitingEditLine as never, {runtime, field: "f1", target: "nuclei"});
-  expect(host.textContent).toEqual(expect.stringContaining(`核の直しを保存しました（点線）。測定待ちのため、表の値は直す前のものです。${BUDGET}`));expect(host.textContent).toContain("この画面を閉じても進みます。");
+  const onTarget = vi.fn();
+  // Something to read out is there before it says anything.
+  await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined}, field: "f1", target: "nuclei", onTarget});
+  expect([host.querySelectorAll("[role=status]").length, host.textContent]).toEqual([1, ""]);
+  await show(WaitingEditLine as never, {runtime, field: "f1", target: "nuclei", onTarget});
+  expect(host.textContent).toEqual(expect.stringContaining("核の直しを保存しました（点線）。表の値は直す前のものです。今月の計算枠（全利用者の合計）を使い切ったため、枠が戻ると自動で測定します（遅くとも "));expect(host.textContent).toContain("この画面を閉じても進みます。");
   await press("直しを取り消す");expect(runtime.withdrawEdit).toHaveBeenCalledWith(edit);
   // The button is gone with the correction: the focus is on what was done.
-  await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined}, field: "f1", target: "nuclei"});
+  await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined}, field: "f1", target: "nuclei", onTarget});
   expect([host.textContent, document.activeElement?.textContent]).toEqual(["直しを取り消しました。", "直しを取り消しました。"]);
+  // It goes with the next action.
+  await act(async () => {document.body.click();});expect(host.textContent).toBe("");
   const kept = {...edit, state: "kept", waiting: null};
-  await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined, keptEdit: () => kept}, field: "f1", target: "nuclei"});
+  await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined, keptEdit: () => kept}, field: "f1", target: "nuclei", onTarget});
   expect(host.textContent).toContain("待つ間に核小体を採用したため");await press("採用");expect(runtime.adoptEdit).toHaveBeenCalledWith(kept);
   await press("使わない");expect(runtime.withdrawEdit).toHaveBeenLastCalledWith(kept);
+  // At another region of the field: nothing is drawn there, and the line leads to the one that was corrected.
+  await show(WaitingEditLine as never, {runtime, field: "f1", target: "nucleoli", onTarget});
+  expect(host.textContent).toContain("核の直しを保存しました。表の値は");
+  await show(WaitingEditLine as never, {runtime: {...runtime, waitingEdit: () => undefined, keptEdit: () => kept}, field: "f1", target: "nucleoli", onTarget});
+  expect([...host.querySelectorAll("button")].map(value => value.textContent)).toEqual(["核を表示"]);
+  await press("核を表示");expect(onTarget).toHaveBeenCalledWith("nuclei");expect(document.activeElement?.getAttribute("role")).toBe("status");
 });
