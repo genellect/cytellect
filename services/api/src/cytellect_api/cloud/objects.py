@@ -13,7 +13,7 @@ import secrets
 import time
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal, NamedTuple
 
 from ..config import Settings
 from ..db import uid
@@ -103,6 +103,12 @@ def belongs(key: str, lab: str | None, workspace: str) -> bool:
 
 class ObjectExists(FileExistsError):
     """An object of this name is there. The storage may have written it for the same request, whose answer was lost."""
+
+
+class Part(NamedTuple):
+    number: int  # from 1
+    size: int
+    etag: str  # by which the storage knows its content
 
 
 class AnswerBroken(StorageError):
@@ -208,32 +214,31 @@ class Objects:
                 for found in page.get("Uploads", ()):
                     yield found["Key"], found["UploadId"], found["Initiated"].timestamp()
 
-    def _parts(self, key: str, upload: str) -> Iterator[dict[str, Any]]:
-        with _asked():
-            for page in self._client.get_paginator("list_parts").paginate(Bucket=self._bucket, Key=key, UploadId=upload):
-                yield from page.get("Parts", ())
-
-    def parts(self, key: str, upload: str) -> list[tuple[int, int]]:
-        """The numbers (from 1) and the sizes of the parts that have come; none of a sending that the storage has thrown away."""
+    def parts(self, key: str, upload: str) -> list[Part]:
+        """The parts that have come; none of a sending that the storage has thrown away."""
         try:
-            return [(part["PartNumber"], part["Size"]) for part in self._parts(key, upload)]
+            with _asked():
+                pages = self._client.get_paginator("list_parts").paginate(Bucket=self._bucket, Key=key, UploadId=upload)
+                return [Part(part["PartNumber"], part["Size"], part["ETag"]) for page in pages for part in page.get("Parts", ())]
         except FileNotFoundError:
             return []
 
-    def join(self, key: str, upload: str) -> None:
-        """Puts the parts that are there together. FileNotFoundError when it is done already, or was given up."""
-        parts = [{"PartNumber": part["PartNumber"], "ETag": part["ETag"]} for part in self._parts(key, upload)]
+    def join(self, key: str, upload: str, parts: Iterable[Part]) -> None:
+        """Puts these parts together, and no others: StorageError("InvalidPart") when one of them is not there any more as it was.
+        FileNotFoundError when it is done already, or was given up."""
+        named = [{"PartNumber": part.number, "ETag": part.etag} for part in sorted(parts)]
         with _asked():
-            self._client.complete_multipart_upload(Bucket=self._bucket, Key=key, UploadId=upload, MultipartUpload={"Parts": parts})
+            self._client.complete_multipart_upload(Bucket=self._bucket, Key=key, UploadId=upload, MultipartUpload={"Parts": named})
 
     def abort(self, key: str, upload: str) -> None:
         with contextlib.suppress(FileNotFoundError), _asked():
             self._client.abort_multipart_upload(Bucket=self._bucket, Key=key, UploadId=upload)
 
-    def part_url(self, key: str, upload: str, number: int) -> str:
-        """An address to which anybody may send this part for LINK_SECONDS. Sent twice, the later one counts."""
+    def part_url(self, key: str, upload: str, number: int, size: int) -> str:
+        """An address to which anybody may send this part, of this size, for LINK_SECONDS. Sent twice, the later one counts. Where that one
+        breaks off, the storage has neither."""
         return self._client.generate_presigned_url("upload_part", ExpiresIn=LINK_SECONDS, Params={
-            "Bucket": self._bucket, "Key": key, "UploadId": upload, "PartNumber": number})
+            "Bucket": self._bucket, "Key": key, "UploadId": upload, "PartNumber": number, "ContentLength": size})
 
     def delete_quietly(self, keys: Iterable[str]) -> None:
         """What cannot be deleted now stays, and is swept away later."""
@@ -247,13 +252,14 @@ class Objects:
                 for found in page.get("Contents", ()):
                     yield found["Key"], found["Size"], found["LastModified"].timestamp()
 
-    def url(self, method: Literal["GET", "PUT", "HEAD"], key: str, *, headers: Mapping[str, str] | None = None) -> str:
+    def url(self, method: Literal["GET", "PUT", "HEAD"], key: str, *, headers: Mapping[str, str] | None = None, size: int | None = None) -> str:
         """An address with which anybody may do this one thing with this one object for LINK_SECONDS. Whoever sends to it has to send
-        `If-None-Match: *` and the `headers` that are given here (content-type, content-disposition), which are signed with it."""
+        `If-None-Match: *` and the `headers` that are given here (content-type, content-disposition), which are signed with it. So is the
+        `size` of what is sent, where it is given: a browser says it by itself."""
         given = {{"content-type": "ContentType", "content-disposition": "ContentDisposition"}[name.lower()]: value
                  for name, value in (headers or {}).items()}
         return self._client.generate_presigned_url(f"{method.lower()}_object", ExpiresIn=LINK_SECONDS, Params={
-            "Bucket": self._bucket, "Key": key, **({"IfNoneMatch": "*"} if method == "PUT" else {}), **given})
+            "Bucket": self._bucket, "Key": key, **({"IfNoneMatch": "*"} if method == "PUT" else {}), **({} if size is None else {"ContentLength": size}), **given})
 
 
 def check_storage(settings: Settings) -> None:

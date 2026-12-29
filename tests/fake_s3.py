@@ -61,6 +61,7 @@ class FakeS3:
         self.bucket, self.access_key, self.secret = "bucket-of-the-tests", "key-of-the-tests", "secret-of-the-tests"
         self.later = 0.0  # seconds by which its clock is ahead
         self.page = 1000  # names in one answer to a list
+        self.busy = 0  # so many of the next requests to put the parts of an object together are answered with 429
         self.failing = 0  # so many of the next requests are answered with 503
         self.denied: set[str] = set()  # the methods that the key may not use
         self.lost = 0  # so many of the next objects are written, and the answer never comes
@@ -115,6 +116,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _answer(self) -> None:
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
+        self.broken_off = len(body) < int(self.headers.get("content-length", 0))
         path, _, self.query = self.path.partition("?")
         _, bucket, key = (*unquote(path).split("/", 2), "")[:3]
         storage = self.storage
@@ -192,6 +194,8 @@ class _Handler(BaseHTTPRequestHandler):
                 raise Refused(409, "ObjectLockedByBucketPolicy")
             if self.headers.get("if-none-match") == "*" and key in objects:
                 raise Refused(412, "PreconditionFailed")
+            if self.broken_off:
+                raise Refused(400, "IncompleteBody")
             objects[key] = Kept(body, {name: self.headers[name] for name in ("Content-Type", "Content-Disposition") if name in self.headers},
                                 self.storage.now())
             return 200, {}, b""
@@ -215,7 +219,8 @@ class _Handler(BaseHTTPRequestHandler):
         return 200, objects[key].headers, objects[key].data
 
     def _in_parts(self, key: str, query: dict[str, str], body: bytes, xml: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
-        """An object that is sent in parts of at least 5 MiB, but for the last one."""
+        """An object that is sent in parts of one size and at least 5 MiB, but for the last one, which may be shorter. As R2 says it, a part
+        that is sent once more and breaks off is lost: the one before it is gone as well."""
         storage = self.storage
         if "uploads" in query and self.command == "POST":
             number = f"sending-{len(storage.asked)}"
@@ -240,6 +245,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == "PUT":
             if self.headers.get("if-none-match"):
                 raise Refused(501, "NotImplemented")
+            one.parts.pop(int(query["partNumber"]), None)
+            if self.broken_off:
+                raise Refused(400, "IncompleteBody")
             one.parts[int(query["partNumber"])] = body
             return 200, {"ETag": f'"{hashlib.md5(body).hexdigest()}"'}, b""
         if self.command == "GET":
@@ -250,12 +258,17 @@ class _Handler(BaseHTTPRequestHandler):
             more = len(numbers) > len(shown_)
             last = f"<NextPartNumberMarker>{shown_[-1]}</NextPartNumberMarker>" if more else ""
             return 200, xml, f"<ListPartsResult {XML}><IsTruncated>{str(more).lower()}</IsTruncated>{last}{entries}</ListPartsResult>".encode()
+        if storage.busy:
+            storage.busy -= 1
+            raise Refused(429, "TooManyRequests")
         named = [(int(number), etag) for number, etag in re.findall(r"<PartNumber>(\d+)</PartNumber><ETag>([^<]*)</", re.sub(r"<ETag>([^<]*)</ETag><PartNumber>(\d+)</PartNumber>", r"<PartNumber>\2</PartNumber><ETag>\1</ETag>", body.decode()))]
         if not named or named != sorted(named) or any(
                 number not in one.parts or unescape(etag, {"&quot;": '"'}).strip('"') != hashlib.md5(one.parts[number]).hexdigest() for number, etag in named):
             raise Refused(400, "InvalidPart")
         if any(len(one.parts[number]) < 5 * 1024**2 for number, _ in named[:-1]):
             raise Refused(400, "EntityTooSmall")
+        if len({len(one.parts[number]) for number, _ in named[:-1]}) > 1 or len(one.parts[named[-1][0]]) > len(one.parts[named[0][0]]):
+            raise Refused(400, "InvalidPart")
         storage.objects[key] = Kept(b"".join(one.parts[number] for number, _ in named), one.headers, storage.now())
         del storage.sending[query["uploadId"]]
         return 200, xml, f"<CompleteMultipartUploadResult {XML}><Key>{escape(key)}</Key></CompleteMultipartUploadResult>".encode()

@@ -268,6 +268,8 @@ ANY_ORDER = {
     "workspace_runs.py start_run": ["a set"],
     "workspace_selection.py save_selection": ["a set"],
     "workspace_selection.py selection_at": ["whether an image has one alone, or the active one"],
+    "arrivals.py chosen": ["looked up by their numbers"],
+    "arrivals.py entries_of": ["looked up by their numbers"],
     "build.py example_discussion": ["whether it is the one that is stored"],
     "run.py _begin": ["deletes all that is there"],
     "job_queue.py start": ["one row, by its key"],
@@ -366,8 +368,8 @@ def test_no_statement_looks_inside_a_document_with_a_researchers_text():
     looks = [path.name for path in sorted((ROOT / "services").rglob("*.py")) for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
              if isinstance(node, ast.Attribute) and node.attr in (
                  "as_string", "as_integer", "as_float", "as_numeric", "as_boolean", "as_json", "op", "json_extract", "json_extract_path_text")]
-    # An outcome holds IDs, codes and numbers alone.
-    assert looks == ["outcomes.py"]
+    # An outcome holds IDs, codes and numbers alone, and what is noted of the files that arrived holds numbers and hash values.
+    assert looks == ["arrivals.py", "outcomes.py"]
 
 
 def test_the_check_finds_a_read_without_an_order(tmp_path):
