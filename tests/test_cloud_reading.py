@@ -397,7 +397,7 @@ def test_a_file_that_was_opened_shortly_before_the_end_is_read_by_the_next_conta
     """It needs more than usual, and has had no time yet: nothing is said of it."""
     on_a_pc.slow_reader(monkeypatch)
     short(monkeypatch, 30)
-    program(monkeypatch, "path.name.startswith('large') and time.sleep(2)")
+    program(monkeypatch, "path.name.startswith('large') and time.sleep(4)")
     view, real, done = web.choose([("a.tif", tiff(16, 16)[0]), ("large.tif", tiff(16, 18)[0])]), worker.Pass.run, []
 
     def run(self, reader, wide=False, again=""):
