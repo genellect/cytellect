@@ -3,6 +3,9 @@
     python3 scripts/variety.py check
     python3 scripts/variety.py fetch --output <outside the checkout> [--id Z01 …] [--kind 飽和 …]
     python3 scripts/variety.py draw --count 30 --seed 7
+    uv run python scripts/variety.py run --here --images <where fetch put them> --output <outside the checkout> [--id …] [--ci]
+    uv run python scripts/variety.py run --api http://127.0.0.1:8001 --invite <code> --images … --output …
+    uv run python scripts/variety.py report --output <that of run>
 
 `fixtures/public/variety/catalog.json` names what each image shows, where it comes from and the answer that is expected of
 the product; `sources.json` names public files to draw from. No image is kept in the repository (docs/varied-images.md).
@@ -32,6 +35,7 @@ ANSWERS = {"automatic", "outline", "part", "aside"}
 LICENCES = {"CC0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 4.0", "パブリックドメイン"}
 AXES = ("target", "mode", "file", "look")
 SHARE = 5  # Of the images chosen by hand, one source has a fifth at most.
+IN_CI = 60_000_000  # bytes of the images that the CI takes
 STEP = 8 * 1024 * 1024
 BROKEN = (OSError, EOFError, http.client.HTTPException, zlib.error, zipfile.BadZipFile)
 
@@ -67,8 +71,11 @@ def problems(catalog: dict) -> list[str]:
             found.append(f"{name}: the draw it comes from")
         for file in image["files"]:
             if not (re.fullmatch(r"[0-9a-f]{64}", file["sha256"]) and file["bytes"] > 0 and file["url"].startswith("https://")
-                    and plain(file["name"])):
+                    and plain(file["name"]) and all(map(plain, file.get("path", file["name"]).split("/")))):
                 found.append(f"{name}: {file['name']}")
+        # Which colour shows the nuclei, counted from 0 over the files in their order; none where nobody knows.
+        if "nuclei" in image and not (isinstance(image["nuclei"], int) and image["nuclei"] >= 0):
+            found.append(f"{name}: the colour of the nuclei")
         for axis in AXES:
             kinds = image["kinds"][axis]
             found += [f"{name}: unknown kind {kind}" for kind in ([kinds] if isinstance(kinds, str) else kinds)
@@ -78,10 +85,12 @@ def problems(catalog: dict) -> list[str]:
         for kind, missing in catalog["kinds"][axis].items():
             if (kind in held) == bool(missing):  # `missing` says why no image of the kind was found.
                 found.append(f"{axis}: {kind} {'is said to be missing' if missing else 'has no image and no reason'}")
-    chosen = [image["source"] for image in images if "draw" not in image]
-    for source, count in collections.Counter(chosen).items():
-        if count * SHARE > len(chosen):
-            found.append(f"{source}: {count} of {len(chosen)} images chosen by hand")
+    by_hand = [image["source"] for image in images if "draw" not in image]
+    for source, count in collections.Counter(by_hand).items():
+        if count * SHARE > len(by_hand):
+            found.append(f"{source}: {count} of {len(by_hand)} images chosen by hand")
+    if (size := sum(file["bytes"] for image in images if image.get("ci") for file in image["files"])) > IN_CI:
+        found.append(f"{size} bytes of images in the CI")
     return found
 
 
@@ -171,19 +180,25 @@ def once(file: dict, target: Path) -> None:
             archive.close()
 
 
-def fetch(catalog: dict, output: Path, ids=(), kinds=()) -> int:
+def chosen(catalog: dict, ids=(), kinds=(), ci=False) -> list[dict]:
+    """The images of the list with one of these numbers, all of these kinds, and those of the CI only."""
+    found = [image for image in catalog["images"] if (not ids or image["id"] in ids) and (not ci or image.get("ci"))
+             and (not kinds or {image["kinds"][axis] for axis in AXES[:3]} | set(image["kinds"]["look"]) >= set(kinds))]
+    if not found or set(ids) - {image["id"] for image in found}:
+        raise SystemExit("No such image in the list")
+    return found
+
+
+def fetch(catalog: dict, output: Path, ids=(), kinds=(), ci=False) -> int:
     """Fetches the chosen images; a file that is there already is checked and kept. The number of files that failed."""
     output = output.expanduser().resolve()
     if output == ROOT or ROOT in output.parents:
         raise SystemExit("The output folder must be outside the checkout")
-    chosen = [image for image in catalog["images"] if (not ids or image["id"] in ids)
-              and (not kinds or {image["kinds"][axis] for axis in AXES[:3]} | set(image["kinds"]["look"]) >= set(kinds))]
-    if not chosen or set(ids) - {image["id"] for image in chosen}:
-        raise SystemExit("No such image in the list")
-    if not all(plain(name) for image in chosen for name in (image["id"], *(file["name"] for file in image["files"]))):
+    images = chosen(catalog, ids, kinds, ci)
+    if not all(plain(name) for image in images for name in (image["id"], *(file["name"] for file in image["files"]))):
         raise SystemExit("A name in the list would leave the output folder")
     failed = 0
-    for image in chosen:
+    for image in images:
         folder = output / image["id"]
         folder.mkdir(parents=True, exist_ok=True)
         for file in image["files"]:
@@ -228,14 +243,37 @@ def main(arguments=None) -> int:
     drawing = commands.add_parser("draw")
     drawing.add_argument("--count", type=int, default=30)
     drawing.add_argument("--seed", type=int, required=True)
+    running = commands.add_parser("run")
+    where = running.add_mutually_exclusive_group(required=True)
+    where.add_argument("--here", action="store_true", help="the API and the worker of this checkout, in this process")
+    where.add_argument("--api", help="a running Cytellect")
+    running.add_argument("--origin")
+    running.add_argument("--invite")
+    running.add_argument("--local", action="store_true", help="--api is an installed Windows edition")
+    running.add_argument("--images", type=Path, required=True)
+    reporting = commands.add_parser("report")
+    for command in (running, reporting):
+        command.add_argument("--output", type=Path, required=True)
+    for command in (fetching, running):
+        command.add_argument("--ci", action="store_true", help="the images that the CI takes")
+    running.add_argument("--id", action="append", default=[])
+    running.add_argument("--kind", action="append", default=[])
     args = parser.parse_args(arguments)
     catalog = load("catalog.json")
+    if args.command in ("run", "report"):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import variety_run  # it needs the environment of the product
+
+        if args.command == "report":
+            print(variety_run.report(catalog, args.output))
+            return 0
+        return bool(variety_run.run(args, chosen(catalog, args.id, args.kind, args.ci)))
     if args.command == "check":
         found = problems(catalog)
         print("\n".join(found) or f"{len(catalog['images'])} images")
         return bool(found)
     if args.command == "fetch":
-        return bool(fetch(catalog, args.output, args.id, args.kind))
+        return bool(fetch(catalog, args.output, args.id, args.kind, args.ci))
     # The list matters as well: its studies are left out.
     text = {name: (FOLDER / f"{name}.json").read_bytes() for name in ("sources", "catalog")}
     print(json.dumps({"seed": args.seed, "drawn": datetime.date.today().isoformat(),
