@@ -95,9 +95,11 @@ def of_ome(record: str) -> tuple[dict[str, int], str, list[tuple[str, ...]]]:
 
 def of_tiff(path: Path, image: dict, picture: int):
     with tifffile.TiffFile(path, _multifile=False) as file:
+        own = (file.stk_metadata or {}) if file.is_stk else {}  # MetaMorph: the name of the picture, and the filter that was set
+        filters = {str(one["value"]) for one in own.get("PlaneProperty") or [] if one.get("name") == "_IllumSetting_"}
         series = file.series[:1] if file.is_lsm else file.series  # the second one of an LSM is its small picture
         if file.is_stk and series[0].ndim == 3 and max(image["channels"], image["z"], image["t"]) == 1:  # a plane for each place of a plate
-            return series[0].asarray()[picture][None, None, None], [], series[0].shape[0]
+            return series[0].asarray()[picture][None, None, None], [tuple(filters)], series[0].shape[0]
         if series:
             pixels, axes, names = series[picture].asarray(), series[picture].axes.replace("S", "C"), list[Any]()
             if "S" in series[picture].axes:
@@ -113,7 +115,7 @@ def of_tiff(path: Path, image: dict, picture: int):
             tracks = ((file.lsm_metadata or {}).get("ScanInformation") or {}).get("Tracks") or []
             names = [(channel["DyeName"],) for track in tracks for channel in track.get("DetectionChannels", []) if channel.get("Acquire") and channel.get("DyeName")]
         elif file.is_stk:
-            names = [(str((file.stk_metadata or {}).get("Name") or ""),)]
+            names = [(str(own.get("Name") or ""), *filters)]
     counts = {"C": image["channels"], "Z": image["z"], "T": image["t"]}
     if "I" in axes and pixels.shape[0] == math.prod(counts.values()) not in counts.values():
         # The record that says their order lies in another file. The usual order is taken: other values than the product's would show it.

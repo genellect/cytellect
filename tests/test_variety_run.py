@@ -217,7 +217,7 @@ def test_a_colour_that_is_dropped_fails(through, monkeypatch):
 def test_planes_along_z_that_are_dropped_fail(through, stack, monkeypatch):
     altered(monkeypatch, described('sizes={**one.sizes, "Z": 1}'))
     record, said = through(stack, channels=1, z=3)
-    assert "z" in kinds(record) and "ファイルに 3、画面の文ではなし" in said
+    assert "z" in kinds(record) and "ファイルに 3、画面の文では なし" in said
 
 
 def test_a_pixel_size_that_is_doubled_fails(through, monkeypatch):
