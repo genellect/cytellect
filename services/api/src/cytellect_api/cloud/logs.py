@@ -5,6 +5,8 @@ text of an error, of a warning or of a library's own line is never written, beca
 What is left of an error is its type and the line of our code where it arose.
 """
 
+import atexit
+import functools
 import json
 import logging
 import math
@@ -22,6 +24,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..principal import PRINCIPAL
@@ -40,6 +43,7 @@ INSTANCE = secrets.token_hex(4)  # This process, among those that run at once.
 OUR_CODE = re.compile(r"(?:^|/)(cytellect_[a-z]+/[a-z0-9_/]+\.py)$")
 FAILED = "cytellect.failed"  # In the scope of a request: the error that its answer does not name.
 SLOW_LOCK = 0.1  # Seconds for which a transaction waits before that is worth a line.
+FLUSH_SECONDS = 1.5  # For the last errors to be sent: Cloud Run ends a container 2 seconds after the server's own 8 (cli.py).
 
 
 def _in_service() -> bool:
@@ -99,9 +103,13 @@ def report(error: BaseException) -> object:
     """To the service for errors too, where there is one (report_to())."""
 
 
+def flush() -> None:
+    """Waits until that service has the errors, which a thread sends that ends with the process."""
+
+
 def report_to(address: str, **options: Any) -> None:
     """From here on, the errors that nobody caught go to this address as well."""
-    global report
+    global report, flush
     import sentry_sdk
 
     sentry_sdk.init(
@@ -109,6 +117,8 @@ def report_to(address: str, **options: Any) -> None:
         data_collection={"user_info": False, "stack_frame_variables": False, "frame_context_lines": 0},
         send_client_reports=False, auto_session_tracking=False, **options)
     report = sentry_sdk.capture_exception
+    flush = functools.partial(sentry_sdk.flush, timeout=FLUSH_SECONDS)
+    atexit.register(flush)
 
 
 class Libraries(logging.Handler):
@@ -139,6 +149,10 @@ def install() -> None:
     sys.excepthook = lambda _type, error, _traceback: uncaught(error)
     threading.excepthook = lambda given: uncaught(given.exc_value)
     sys.unraisablehook = lambda given: uncaught(given.exc_value)
+
+
+def connect() -> None:
+    """Begins to tell the service for errors, where CYTELLECT_ERROR_DSN has its address. After read_secrets(), which brings it."""
     if address := os.environ.get("CYTELLECT_ERROR_DSN"):
         try:
             report_to(address)
@@ -154,9 +168,15 @@ class Requests:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
-            await self.app(scope, receive, send)
+            async def ending(message: Message) -> None:
+                # Here and not only at the exit: uvicorn ends the process by the signal that it was sent.
+                if message["type"].startswith("lifespan.shutdown."):
+                    await run_in_threadpool(flush)
+                await send(message)
+
+            await self.app(scope, receive, ending)
             return
-        begun, status = time.perf_counter(), 500
+        begun, status, broken = time.perf_counter(), 500, None
 
         async def seen(message: Message) -> None:
             nonlocal status
@@ -166,13 +186,16 @@ class Requests:
 
         try:
             await self.app(scope, receive, seen)
+        except Exception as raised:  # Nobody could answer it any more: the answer had begun.
+            broken = raised.__cause__ or raised
+            raise
         finally:
             numbers: Mapping[str, Any] = scope.get("path_params") or {}
-            who, error = scope.get(PRINCIPAL), scope.get(FAILED)
-            log("request", "ERROR" if status >= 500 else "INFO", route=getattr(scope.get("route"), "path", "unmatched"), method=scope["method"],
+            who, error = scope.get(PRINCIPAL), broken or scope.get(FAILED)
+            log("request", "ERROR" if broken or status >= 500 else "INFO", route=getattr(scope.get("route"), "path", "unmatched"), method=scope["method"],
                 status=status, ms=round((time.perf_counter() - begun) * 1000), workspace_id=numbers.get("wid"), job_id=numbers.get("jid"),
                 lab_id=who.lab if who else None, **(described(error) if error else {}))
-            if error and status >= 500:
+            if error and (broken or status >= 500):
                 report(error)
 
 

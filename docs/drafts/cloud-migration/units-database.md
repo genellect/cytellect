@@ -304,7 +304,7 @@
    4. 取引 1 つで `call_id` を書き、失敗した分を `give_back` する。
    - `pull` では 2 から 4 の代わりに、`pool` ごとに `min(空き, 待っている仕事)` 台（`wanted`）を `spawner.wake(pool, 数)` で起こす。`off` では何もしない。
 10. 呼ぶ場所。仕事を足す窓口は 21 個あり、すべて 202 を返す。202 を返すほかの窓口は `/v1/app/update`（PC 版だけ）しかない（窓口を足す時は、試験 `test_every_route_that_queues_a_job_says_so_with_202` が確かめる）。そこで `api/cloud/app.py` の 1 か所で、応答が 202 の時に、返す前に `dispatch` を呼ぶ。`workspace_ids` は、道が `/v1/workspaces/{wid}/runs` ならその解析、ほかは空。失敗したら 1 秒後に 1 回だけやり直し、それでも失敗なら記録して 202 を返す（仕事は DB にあり、次の `finish` か定期処理が渡す）。ほかは、`finish`（その解析だけを進める）、断った `start`（どの解析も進めない）、定期処理（全部）。
-11. 上限。クラウドでは、実行の工程は 1 つの解析につき `cpu_containers + gpu_containers` まで待たせ、全体の上限は置かない。`direct_jobs_waiting` は、同じ研究室の仕事だけを数える（`lab_id` が空なら、いまと同じく全部）。`originals-compress` は数えない。
+11. 上限。クラウドでは、実行の工程は 1 つの解析につき `cpu_containers + gpu_containers` まで待たせ、全体の上限は置かない。`direct_jobs_waiting` は、同じ研究室の仕事だけを数える（`lab_id` が空なら、いまと同じく全部）。`originals-compress` と、`waiting = "budget"` の仕事は数えない。`budget` で待つ仕事には別の上限（1 つの研究室で 100 件）を置き、超えたら 429 `service_budget_exhausted` で断る。
 
 **2 つの呼び手** 書き込みの取引は、サービス全体で 1 つずつ動く。取引の中で読んだことは、書く時にも正しいので、同じ仕事を 2 つの呼び手が選ぶことはない。残るのは、取引と取引の間に起きること。どれも、試行の番号（`lease`）、`started`、`lease_until` の 3 つだけで見分ける。
 
@@ -354,22 +354,23 @@
 3. 関数。どれも、渡す処理と同じ取引の中で呼ぶ。
 
    ```python
-   def worst_usd(pool, run_seconds) -> float
+   def worst_usd(pool, seconds) -> float
    def spent_usd(conn, now) -> float       # その月の settled の usd と reserved の reserved_usd の合計
-   def reserve(conn, job, attempt, now, run_seconds) -> None   # id = f"{attempt}:{stage}"
+   def reserve(conn, job, attempt, now, seconds) -> None       # id = f"{attempt}:{stage}"
    def settle(conn, attempt, stage, now, seconds: float | None) -> None
-   def drop(conn, attempt, stage) -> None  # 始まらなかった試行の行を消す
+   def drop(conn, attempt, stage) -> None  # 台を起こさなかった試行の行を消す
    ```
 
+   - `reserve` の秒数は、台が課金され得る最長の時間（`longest_seconds`）：起動を待つ 280 秒 + `run_seconds` + 終わりを待つ 60 秒。
    - `settle`：`seconds` があれば `min(reserved_usd, seconds × 単価)`、ないか負なら `reserved_usd` のまま。`reserved` の行だけを直すので、2 回呼んでも変わらない。
-   - `finish` は台が伝えた秒数で、`expire` は秒数なしで `settle` する。`give_back`（`spawn` の失敗）と、始まらないまま期限が切れた試行では、行を消す（計算していないため）。`start` が、始まる前に取り消された仕事の台を断った時も、同じ取引で行を消す。消さないと、確保した額が、その月の終わりまで `reserved` のまま残る。
-4. 枠。`CYTELLECT_BUDGET_USD` は `{"<環境の名前>": <数>}`。`claim` は、始めに残り（枠から `spent_usd` を引いた額）を 1 回だけ読み、渡すたびに `worst_usd` を引く。残りより大きい仕事は `waiting = "budget"` にして飛ばし、次の候補へ進む。すでに `workers` か `storage` が付いた仕事の理由は、そのままにする（消すと、ふだんの `claim` が渡してしまう）。渡せた時に `waiting` を空に戻す。枠を直すか月が替われば、次の `claim`（遅くとも次の定期処理）で進む。
-5. `run_view` は、待っている工程の仕事に `waiting` があれば、工程に `"waiting"`（[契約 §6.2](contracts.md#62-渡す順番と台数)の値）を足す。ないキーは足さない（PC 版の応答は変わらない）。画面の文は W09-2 の表にある。
+   - `finish` は台が伝えた秒数で、`expire` は秒数なしで `settle` する。`give_back`（`spawn` の失敗）と、`call_id` がないまま期限が切れた試行では、行を消す（台を起こしていないため）。台を起こしたのに始まらないまま期限が切れた試行（`call_id` がある）は、起動を待った 280 秒で `settle` する。`start` が、始まる前に取り消された仕事の台を断った時も、同じ取引で、渡してからの秒数で `settle` する。どちらも、起動の時間が課金されるため。起動で壊れる台も、これで枠に入る。
+4. 枠。`CYTELLECT_BUDGET_USD` は `{"<環境の名前>": <数>}`。`claim` は、始めに残り（枠から `spent_usd` を引いた額）を 1 回だけ読み、渡すたびに `worst_usd` を引く。残りより大きい仕事は飛ばし、残りで払える次の候補へ進む。台が空いているのに残りで払えない仕事には、終わりにまとめて `waiting = "budget"` を付け、ほかの仕事からはこの印を外す。定期処理が試す 1 件も、残りで払えるものから選ぶ。すでに `workers` か `storage` が付いた仕事の理由は、そのままにする（消すと、ふだんの `claim` が渡してしまう）。渡せた時に `waiting` を空に戻す。枠を直すか月が替われば、次の `claim`（遅くとも次の定期処理）で進む。
+5. `run_view` は、待っている工程の仕事に `waiting` があれば、工程に `"waiting"`（[契約 §6.2](contracts.md#62-渡す順番と台数)の値）を足す。ないキーは足さない（PC 版の応答は変わらない）。実行に属さない仕事（統計、図、直し、書き出し）は、`JobView` の `waiting` で同じ値を返す（なければ `null`）。画面の文は W09-2 の表にある。実行に属さない仕事が枠を待つ時の画面（理由の表示、待つ間の操作、輪郭の直しの反映）は、K6-2 に続く別の PR で作る。
 6. `cytellect cloud ledger --month 2027-01`：`pool` と `lab_id` ごとの、件数、秒数、`settled`、`reserved` の合計を JSON で出す。CO-01 で提供元の明細と比べる時に使う。
 
-**試験** `tests/test_cloud_ledger.py`：54 件で 54 行、すべて `settled`。戻らない試行は確保した額のまま。始まる前に取り消した仕事は、台が断られても、期限が切れても、行が残らない。枠が 2 件分なら 2 件だけ渡し、残りに理由が付き、枠を増やすか翌月にすると進む。同じ試行の `settle` を 2 回呼ぶ。JB-01 の台帳の側（K12-2 と合わせる）。検証環境では CO-09（枠を小さくして使い切り、検証だけが待つ）。命令は `uv run pytest tests/test_cloud_ledger.py`。
+**試験** `tests/test_cloud_ledger.py`：54 件で 54 行、すべて `settled`。戻らない試行は確保した額のまま。台を起こさなかった試行は、行が残らない。台を起こして始まらなかった試行と、始まる前に取り消した仕事の台は、起動の時間の額が残る。枠が 2 件分なら 2 件だけ渡し、残りに理由が付き、枠を増やすか翌月にすると進む。同じ試行の `settle` を 2 回呼ぶ。JB-01 の台帳の側（K12-2 と合わせる）。検証環境では CO-09（枠を小さくして使い切り、検証だけが待つ）。命令は `uv run pytest tests/test_cloud_ledger.py`。
 
-**完了の条件** 台帳の行の数が、渡した回数と一致する（`warm-` で始まる行を除く。W15-1）。枠を使い切っても、受け付け、表示、書き出しの依頼は通る。
+**完了の条件** 台帳の行の数が、渡した回数と一致する（`warm-` で始まる行を除く。W15-1）。枠を使い切っても、受け付け、表示、書き出しの依頼は通る（書き出しの仕事は、ほかの仕事と同じく、枠が空くまで待つ）。
 
 **戻し方** RB-11。枠を直すと、待っていた解析が続く。
 
@@ -394,8 +395,8 @@
    - `X-Serverless-Authorization` があればそれだけを、なければ `Authorization` を読む。Cloud Run は、両方あると前者だけを確かめ、署名を外して渡すため。入口が渡す依頼には、必ず入口のアカウントの前者が付くので、定期処理のアカウントとして通ることはない。
    - `Bearer ` の後の 3 つの部分のうち 2 つ目を base64url で戻し、`email_verified` が真の時だけ `email` を返す。署名は Cloud Run が確かめ済みなので、確かめない。
    - `email` が `CYTELLECT_MAINTENANCE_CALLERS` になければ、403 `caller_not_allowed`。
-3. すること。順に、(1) 取引 1 つで `job_queue.expire`、(2) `dispatch(store, settings, spawner, None, probe=True)`、(3) `ttl` の時だけ、`expires` を過ぎた解析を、PC 版の削除と同じ関数（`purge_workspace`）で、古い順に 5 件まで消す（60 秒を過ぎたら次を始めない。消せない解析があっても、ほかを消してから失敗を返す）、(4) `read()` で数を読む。応答は `{"returned": 戻した数, "handed": 渡した数, "expired": 消した解析の数, "running": …, "waiting": …}`。同じ値を `event = "tick"` で記録する。W13 は期限切れの受付（`uploads.state`）の処理を、K5-3 は (1) の取引に `enqueue_originals(conn, now)` と、応答の `"originals"`（作った数）を足す。
-4. 失敗したら 500 を返し、Cloud Scheduler の失敗として残す。Cloud Scheduler の設定（[手順書 §1](runbooks.md#1-検証環境を用意する)）：`*/10 * * * *`、時間切れ 120 秒、やり直し 1 回、ID トークンの宛先は Cloud Run の住所。
+3. すること。順に、(1) 取引 1 つで `job_queue.expire`、(2) `dispatch(store, settings, spawner, None, probe=True)`（実行は解析ごとに進める。進められない解析があっても、ほかを進めて仕事を渡す）、(3) `ttl` の時だけ、`expires` を過ぎた解析を、PC 版の削除と同じ関数（`purge_workspace`）で、5 件まで消す（60 秒を過ぎたら次を始めない。順は毎回変え、時間をかけて失敗する解析が、ほかをいつまでも止めないようにする。消せない解析があっても、ほかを消す）。消した後に行が戻った解析も、もう一度消す（数えない。行のないファイルは K16-2 の掃除が消す）、(4) `read()` で数を読む。応答は `{"returned": 戻した数, "handed": 渡した数, "expired": 消した解析の数, "running": …, "waiting": …}`。同じ値を `event = "tick"` で記録する（W22 の `log`。進められない、または消せない解析があれば `severity` は `ERROR`）。W13 は期限切れの受付（`uploads.state`）の処理を、K5-3 は (1) の取引に `enqueue_originals(conn, now)` と、応答の `"originals"`（作った数）を足す。
+4. 進められない、または消せない解析があれば、解析の番号と例外の型の名前を記録し（`advance_failed`、`removal_failed`）、数を記録してから 500 `maintenance_incomplete` を返す。ほかの失敗でも 500 を返し、Cloud Scheduler の失敗として残す。Cloud Scheduler の設定（[手順書 §1](runbooks.md#1-検証環境を用意する)）：`*/10 * * * *`、時間切れ 120 秒、やり直し 1 回、ID トークンの宛先は Cloud Run の住所。
 5. 同時に 2 つ来ても、書き込みの取引が順番になるので、同じ仕事を 2 回渡さない。
 
 **試験** `tests/test_cloud_maintenance.py`：ヘッダーの 4 通り（前者だけ、後者だけ、両方で前者が違うアカウント、どちらもない）、知らないアカウント、壊れた値。JB-08 を時刻を進めて行う：18 件を渡して始め、台を消し、241 秒より後の最初の `tick` で、全部が `queued` に戻って渡し直される。`tick` を 2 つ同時に呼んでも、渡すのは 1 回ずつ。`ttl` で 30 日を過ぎた解析は、行とファイルが消える。29 日のもの、使うたびに延びたもの、`manual` のものは消えない。命令は `uv run pytest tests/test_cloud_maintenance.py`。
@@ -427,7 +428,7 @@
    - `CYTELLECT_DATABASE_URL` は `postgresql+psycopg://` で始まり、`sslmode` を含むこと。値は `require`、`verify-ca`、`verify-full` のどれか（ほかの値は、暗号化しない接続を許す）。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
    - `CYTELLECT_DEMO` と `CYTELLECT_DESKTOP_OWNER` が真なら断る。`CYTELLECT_WORKSPACE_RETENTION_MODE` は、`production` では `manual`、`staging` では `ttl` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。`staging` の `CYTELLECT_RETENTION_SECONDS` は `2592000`（30 日）でなければ断る。
 3. 起動の時に移行はしない（K2-2 の `Store.open`）。DB が止まっていても、API は起動する。`create_app` の最後で、`settings.runtime == "cloud"` の時だけ `from .cloud.app import install` を呼ぶ。`install(api, settings, store)` がすること。
-   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`、`POST /v1/workspaces/{wid}/imports`（選んだファイルを置き場所に置けるようになる W19 まで）。`api.router.routes` から `(method, path)` の一覧 `REMOVED_ROUTES` で除く。一覧の窓口が見つからなければ、起動を止める（名前を変えた窓口が、開いたまま残らないように）。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
+   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`、`POST /v1/workspaces/{wid}/imports`（選んだファイルを置き場所に置けるようになる W13 まで）。`api.router.routes` から `(method, path)` の一覧 `REMOVED_ROUTES` で除く。一覧の窓口が見つからなければ、起動を止める（名前を変えた窓口が、開いたまま残らないように）。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
    - `GET /v1/ready` を足す（ログインなし、`include_in_schema=False`）。
    - 一番外側の ASGI の層で、`X-Request-Id`（受け取った値が UUID の形ならそれ、違えば新しい番号）と `X-Cytellect-Version`（`code_revision`）を応答に付ける。番号は `ContextVar`（`REQUEST_ID`）に置き、記録（W22）が読む。`BaseHTTPMiddleware` は使わない。後から足した層が外側になるので、ほかの層（W06-1、K6-1）は、`install` の中で、この層より前に足す。
    - `security` の、送り元と `X-Cytellect-Request` の確認を、`cloud` の時の `/v1/internal/` で始まる道だけ飛ばす（`local` の答えは変えない）。Cookie を使わず、票か ID トークンで確かめる窓口なので、偽の依頼を送らせる攻撃は成り立たない。

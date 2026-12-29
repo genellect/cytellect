@@ -79,7 +79,8 @@ def test_cellpose_optional_setup_missing_python_preserves_settings(tmp_path):
     result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                              str(root / "scripts/cellpose_setup.ps1"),
                              "-Python312", str(missing), "-InstallRoot", str(tmp_path / "installation")],
-                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+                            # The first PowerShell of a computer can need more than 30 seconds to start.
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     assert result.returncode == 1
     assert "https://www.python.org/downloads/windows/" in result.stdout
     assert str(missing) not in result.stdout + result.stderr

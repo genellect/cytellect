@@ -24,30 +24,15 @@ export function opensWorkspace(operation: string): boolean {
   return /読み込み中$/.test(operation) || operation === "群と染色を保存中" || operation === "ワークスペースを準備中";
 }
 
-/** Said when chosen images are not in the workspace: they wait in the list, or the adding the text waited for left some out.
- * A request over fewer images than were chosen is the researcher's to send, by sending again. */
-export const INCOMPLETE_NOTE = "追加していない画像があります。このまま送るなら、もう一度送信";
 /** Said while the text waits for the images being added. */
 export const ADDING_NOTE = "画像の追加が終わりしだい送ります";
 
-/** The images in the list of chosen files that are still to be added (a mask candidate or a file of another kind is none). */
-export function leftToAdd(items: readonly {state: string}[]): number {
-  return items.filter(item => ["読み込み中", "追加待ち", "読み取れない", "再選択"].includes(item.state)).length;
-}
-
-/** The files chosen in this session that 追加 would still register. A request sent now would not see them (#317); rows of an
- * earlier session, which hold no file, and refused files stop no request. */
-export function chosenNotAdded(items: readonly {state: string; file: unknown}[]): number {
-  return items.filter(item => !!item.file && (item.state === "追加待ち" || item.state === "読み込み中")).length;
-}
-
 /** What becomes of a text that waits (#347). It never outlives the opening or the adding: once that ends it is sent, or it
- * only says why not. `incomplete`: the adding it waited for left images out. */
-export function heldSend(state: {same: boolean; failed: boolean; available: boolean; opening: boolean; free: boolean; adding?: boolean; incomplete?: boolean}): "keep" | "drop" | "send" | "explain" | "incomplete" {
+ * only says why not. */
+export function heldSend(state: {same: boolean; failed: boolean; available: boolean; opening: boolean; free: boolean; adding?: boolean}): "keep" | "drop" | "send" | "explain" {
   if (!state.same || !state.available) return "drop";
-  // A stopped or interrupted adding reports its error on the way: what it left out is said once it has ended.
+  // An error on the way, such as a connection that ended for a moment, does not end the adding.
   if (state.adding) return "keep";
-  if (state.incomplete) return "incomplete";
   if (state.failed) return "drop";
   return state.opening ? "keep" : state.free ? "send" : "explain";
 }

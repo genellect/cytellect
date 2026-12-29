@@ -91,6 +91,8 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
         lines.append(f"透過光：{'、'.join(told)}" if told else "透過光の画像を含む")
     if not reading.get("bright_ground") and any(one.get("matched") == "shade" for one in colours):
         lines.append("染色の名前ではなく、表示の色（緑など）で、ほかの画像と色をそろえた")
+    if any(one.get("matched") == "nuclear" for one in colours):
+        lines.append("核の染色の名前がほかの画像と違う。同じ核の色として扱う")
     if _by_position(reading):
         lines.append("色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた")
     elif _without_a_name(reading):

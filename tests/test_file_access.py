@@ -84,7 +84,6 @@ GO_ON = {
     "api/proposals.py publish": "compares rows",
     "api/workspace_runs.py _start_step": "queues the next analysis from rows",
     "api/files.py draft": "passes it on after it has tidied up",
-    "api/app.py save_field": "is no route of the Web service",
     "api/local_storage.py": "is of the PC version",
     "api/local_worker.py": "is of the PC version",
     "worker/child.py lease_is_live": "asks the database",
@@ -95,7 +94,8 @@ GO_ON = {
     "worker/main.py read_imports": "passes it on after it has stopped the others",
     "worker/imports.py run_import": "reads files that lie on the disk of a PC: in the Web service no import can begin (test_cloud_imported.py)",
     "worker/imports.py import_loop": "tries it again a little later, and tells no one of a result",
-    "api/cloud/maintenance.py remove_expired": "passes it on after it has removed the others",
+    "api/cloud/maintenance.py remove_expired": "notes it, and the call fails after it has removed the others",
+    "api/cloud/dispatch.py advance_all": "notes it, and the call fails after the other runs have gone on",
     "worker/main.py cleanup": "tidies up, and tells no one of a result",
     "worker/supervision.py execute": "ends the job, and shows nothing of a result that did not arrive",
 }

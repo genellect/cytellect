@@ -7,9 +7,12 @@ from cytellect_analysis.channel_gate_contracts import ChannelGateRequest, Channe
 from cytellect_analysis.channel_selection import apply_channel_gate, channel_filter
 from cytellect_analysis.gfp_selection import binding_kind
 from cytellect_analysis.images import sha256
+from cytellect_analysis.one_colour import Image, asked_for, colours_of, common_nuclear, known_id, nuclei_in
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from fastapi import Depends, HTTPException
+from sqlalchemy import select
 
+from .db import fields, row_order
 from .request_body import Checked
 from .results import result_file
 from .storage import read_json
@@ -36,8 +39,7 @@ def require_gate_source(rev, selection):
     snapshot = rev["config"].get("field_snapshot", {})
     if set(gate.control_field_ids) - set(snapshot):
         raise HTTPException(422, "channel_gate_unknown_control_field")
-    if any(all(channel.get("channel_id") != gate.channel_id for channel in field["image_info"].get("channels", []))
-           for field in snapshot.values()):
+    if not any(known_id(gate.channel_id, field["image_info"].get("channels", [])) for field in snapshot.values()):
         raise HTTPException(422, "channel_gate_channel_unknown")
 
 
@@ -48,7 +50,7 @@ def register_channel_gate_routes(api, store, owner, workspace, revision):
     def classify(wid: str, body: Checked[ChannelGateRequest], who: Owner):
         workspace(wid, who)
         snapshot, sources, observations, failed, exclusions = {}, {}, [], [], set()
-        target_exclusions, loaded = [], {}
+        target_exclusions, loaded, nuclei = [], {}, {}
         for item in body.fields:
             rev = revision(item.revision_id, who)
             config = rev["config"]
@@ -72,6 +74,7 @@ def register_channel_gate_routes(api, store, owner, workspace, revision):
                     or report.recipe.model_dump(mode="json") != config.get("recipe")):
                 raise HTTPException(409, "channel_gate_source_invalid")
             snapshot[item.field_id] = field
+            nuclei[item.field_id] = nuclei_in(config, item.field_id)
             saved_exclusions = [value.model_dump(mode="json") for value in report.exclusions if value.field_id == item.field_id]
             target_exclusions.extend(saved_exclusions)
             if any(value["region_id"] is None for value in saved_exclusions):
@@ -95,10 +98,21 @@ def register_channel_gate_routes(api, store, owner, workspace, revision):
         bindings = {"parent_nucleus" if value[2] is not None else "same_revision" for value in loaded.values()}
         if len(bindings) > 1:
             raise HTTPException(422, "channel_gate_source_mixed_binding")
+        # Who counts is decided in the images that have this colour, whatever its ID is in each of them (one_colour.py).
+        with store.read() as conn:
+            order = [fid for fid in conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid).order_by(*row_order(fields))).scalars() if fid in snapshot]
+        images = [Image(fid, snapshot[fid]["image_info"].get("channels", []), nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native"), fid in exclusions)
+                  for fid in order]
+        colour = asked_for(colours_of(images), images, body.filter.channel_id, common_nuclear(images))
+        if colour is None:
+            raise HTTPException(422, "channel_gate_channel_unknown")
+        ids = colour.ids
+        snapshot = {fid: value for fid, value in snapshot.items() if fid in ids}
+        observations, target_exclusions = ([row for row in rows if row["field_id"] in ids] for rows in (observations, target_exclusions))
         try:
             _, record = apply_channel_gate(observations, snapshot, body.filter,
-                                           {"binding": bindings.pop() if bindings else "same_revision", "fields": sources},
-                                           failed_fields=failed, field_exclusions=exclusions,
+                                           {"binding": bindings.pop() if bindings else "same_revision", "fields": sources}, ids=ids,
+                                           failed_fields={*failed} & {*ids}, field_exclusions=exclusions & {*ids},
                                            target_exclusions=target_exclusions)
         except ValueError as exc:
             raise HTTPException(422, str(exc) if str(exc).startswith("channel_gate_") else "channel_gate_source_invalid") from None

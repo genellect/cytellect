@@ -156,6 +156,16 @@ def limits_of(info: RegionImageInfo, channels: Mapping[str, np.ndarray], outline
     return limits
 
 
+def limits_of_unchanged(planes: Mapping[str, Mapping[str, Any]], outlines: Mapping[str, np.ndarray]) -> dict[str, Limit]:
+    """``limits_of`` of planes for which a saved table says it already (region_corrections.Unchanged.planes)."""
+    limits = {}
+    for cid, item in planes.items():
+        record = SaturationRecord.model_validate(item["saturation"]) if item.get("saturation") else None
+        limits[cid] = (Limit(None, item["storage_maximum"]) if record is None
+                       else Limit(record, record.limit, outlines.get(cid) if record.of_added_planes else None))
+    return limits
+
+
 def saved_limits(table: Mapping[str, Any], info: RegionImageInfo, channels: Mapping[str, np.ndarray],
                  saturated: Mapping[str, np.ndarray]) -> dict[str, Limit]:
     """The limits for calculating a saved table again. ``saturated``: of sums along Z, whose planes are no longer there, which pixels
@@ -202,12 +212,12 @@ def unknown_among(rows: Iterable[Mapping[str, Any]], key: str) -> dict[str, int]
     return {"saturation_unknown_nuclei": count} if count else {}
 
 
-def by_condition(selected: Iterable[Mapping[str, Any]], tables: Mapping[str, Mapping[str, Any]], channel_id: str) -> list[dict[str, Any]]:
-    """How many of the regions of a result have saturated pixels in this colour, for each condition. Empty when none has. A nucleus
+def by_condition(selected: Iterable[Mapping[str, Any]], tables: Mapping[str, Mapping[str, Any]], channels: Mapping[str, str]) -> list[dict[str, Any]]:
+    """How many of the regions of a result have saturated pixels in this colour (``channels``: its ID in every field), for each condition. Empty when none has. A nucleus
     without nucleoplasm is in no table and has none."""
     if not said_now():
         return []
-    said = {(fid, row["region_id"]): saturated(row) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channel_id}
+    said = {(fid, row["region_id"]): saturated(row) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channels.get(fid)}
     counts: dict[Any, dict[str, Any]] = {}
     for one in selected:
         count = counts.setdefault(one.get("condition"), {"condition": one.get("condition"), "regions": 0, "saturated": 0, "unknown": 0})
