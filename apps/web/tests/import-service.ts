@@ -7,7 +7,7 @@ import {lightReads} from "./light-reads";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 
 type Colour = {channel_id: string; label: string; stain: string | null; identity_source?: "ome_metadata" | "filename" | "unresolved"};
-interface Image {channels?: Colour[]; planes?: number; shape?: [number, number]}
+interface Image {channels?: Colour[]; planes?: number; shape?: [number, number]; /** The colour that its pixels are most like nuclei in. */ likely?: string}
 /** What the service finds in a file: an image, nothing (with its reason), or a picture that it sets aside. */
 export type Found = Image & {name?: string} | {without: NonNullable<Read<Image>["without"]>} | {aside: NonNullable<Read<Image>["aside"]>};
 
@@ -28,10 +28,10 @@ export function importService(find: (path: string, content: string) => Found = (
   const read = () => core.imports().reduce((sum, {progress}) => sum + progress.read, 0);
   /** An image as `region-fields` answers it, with the words of the service for how one with planes was read (import_words.py). */
   function described({id, import: own, form, name, files, way, image = {}}: StoredField<Image>): ImportedField {
-    const {channels = files.map((_, number): Colour => ({channel_id: `c${number + 1}`, label: `c${number + 1}`, stain: null})), planes, shape = [32, 32]} = image, stored = core.imports().find(one => one.id === own)!;
+    const {channels = files.map((_, number): Colour => ({channel_id: `c${number + 1}`, label: `c${number + 1}`, stain: null})), planes, likely, shape = [32, 32]} = image, stored = core.imports().find(one => one.id === own)!;
     const plane = (JSON.parse(way) as [unknown, {heights?: {first?: number} | null} | null])[1]?.heights?.first ?? null;
     const reading = {version: "field-reading/1.0.0", import_id: own, sources: files.map(number => ({path: stored.files[number].path, sha256: "0".repeat(64), bytes: 1})), format: "TIFF", reader: "tifffile", number: 0, of: 1, form,
-      colours: channels.map(({channel_id}, number) => ({channel_id, number, transmitted: false, matched: "new"})), axis: "recorded", times: null,
+      colours: channels.map(({channel_id}, number) => ({channel_id, number, transmitted: false, matched: "new"})), axis: "recorded", times: null, ...(likely ? {nuclei_likely: likely} : {}),
       heights: planes ? {count: planes, mode: plane === null ? "projection" : "plane", first: plane ?? 0, last: plane ?? planes - 1} : null} as unknown as NonNullable<ImportedField["image_info"]["reading"]>;
     return {id, workspace_id: "w", display_name: name, metadata: {}, image_info: {shape, input_mode: "native", channels, reading},
       reading_lines: !planes ? [] : [plane === null ? `Z ${planes} 枚：明るさは合計、輪郭は最大値` : `Z ${planes} 枚のうち、${plane + 1} 枚目`], axis_note: !planes ? null : plane === null ? `Z ${planes} 枚の合計` : `Z の ${plane + 1} 枚目`};

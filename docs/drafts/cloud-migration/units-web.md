@@ -901,7 +901,7 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 
 **いまの動き**
 - 開き直すと、選んだファイルは手元に残らない（ブラウザーの制限）。名前だけが「再選択」の行と、登録していない行に残る（`intake-list.ts:120-129`、`UnfinishedImports.tsx`）。
-- 核の染色が名前から分からない時は、登録の後に `NuclearPicker` で選ぶ（`ConnectedWorkspace.tsx:844-846`、`:939`）。
+- 核の染色が名前からも画素からも分からない時は、登録の後に、画像の上の `NuclearPicker` で選ぶ（`ConnectedWorkspace.tsx`）。
 
 **変えるもの** `web/lib/workspace/cloud-resume.ts`、`cloud-resume.test.ts`（新規）、`web/components/workspace/review/UnfinishedImports.tsx`、`IntakeList.tsx`、`ConnectedWorkspace.tsx`、`web/lib/workspace/intake-list.ts`、`apps/web/cloud-tests/upload.spec.ts`。
 

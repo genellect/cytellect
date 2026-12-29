@@ -36,8 +36,8 @@ test("synthetic fields reach real independent-unit comparison and editable expor
     await expect(page.getByTestId("file-input")).toBeEnabled();
     await page.getByTestId("file-input").setInputFiles(files);
     // Unpaired groups with typed independent units: added without a form, groups are entered in statistics.
-    await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/未測定|核の画像を選択/})).toHaveCount(4, {timeout:120000});
-    await page.getByRole("region", {name:"核の画像"}).getByRole("button", {name:"ch1", exact:true}).click();
+    await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/f\d/})).toHaveCount(4, {timeout:120000});
+    await page.getByRole("combobox", {name:"核の色", exact:true}).selectOption("ch1", {timeout:120000});
     // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
     await page.locator("summary[aria-label='画像の設定']").click();
     await page.getByRole("button", {name:"染色対応", exact:true}).click();

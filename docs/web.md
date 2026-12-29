@@ -148,12 +148,14 @@ stand beside it (above 1050 px). The public demo shows none of these. The input 
 Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
 known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups of the folders (「群と実験回：フォルダー名 変える」 opens
-実験) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
-one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
-it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
+実験) and a control named as one; 「対照にする」 on the other image changes it. The image is always shown at once. An only colour
+is the one whose nuclei are looked for. Among several without a known stain name the pixels say it, and where they are in doubt
+the colour most like nuclei is taken; 「核の色」 above the image names the one in use and changes it in one step. Only where nothing
+gives a guess, such as `WT_c1.tif` and `KO_c2.tif` as images of their own, the colours stand in a row above the image (「核が写っている
+画像を選ぶ」), once a detection or 「測定」 needs the answer; the list says which fields wait for it. Images that are measured
+already are never given a guess. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
 `対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
-what their names say of them and in how they were taken; all of these are shown (small pictures, 「ほか 7 枚も同じ」), and no other image takes
-it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and
+what their names say of them and in how they were taken (「ほか 7 枚も同じ」), and no other image takes it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and
 「変える」, and whether the files record the same acquisition settings. 「この輪郭で 18 視野を比べる」 adopts the outlines
 and opens the comparison. An answer that names one nuclear stain says so (「核染色：…（AI の案）」) and records it when it
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
