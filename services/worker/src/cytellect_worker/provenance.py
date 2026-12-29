@@ -5,10 +5,13 @@ import importlib.metadata
 import os
 import platform
 import re
+from functools import cache
 from pathlib import Path
 
 
-def software_identity():
+@cache
+def _source_files() -> dict[str, str]:
+    """The code of this process, which does not change while it runs."""
     import cytellect_analysis
     import cytellect_api
 
@@ -23,6 +26,11 @@ def software_identity():
         for path in sorted(directory.rglob("*.py")):
             key = module.__name__ + "/" + path.relative_to(directory).as_posix()
             files[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return files
+
+
+def software_identity():
+    files = dict(_source_files())
     aggregate = hashlib.sha256(
         "".join(k + ":" + v + "\n" for k, v in sorted(files.items())).encode()
     ).hexdigest()

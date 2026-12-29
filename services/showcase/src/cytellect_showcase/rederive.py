@@ -98,7 +98,8 @@ def rederive_in_place() -> dict:
         # A new figure version may write other figure files (a legend draft, image crops); those are
         # part of the drawing, which is replaced, not of the statistics, which must not change.
         drawn = {name for result in (before, after) for name in (result.get(RENDERING) or {}).get("source_files", [])}
-        files = sorted((names[0] ^ names[1]) - drawn)
+        # A seed of an earlier version has no summary, which repeats what the result says (compared below).
+        files = sorted((names[0] ^ names[1]) - drawn - ({"result-summary.json"} - names[0]))
         found = difference({key: value for key, value in before.items() if key != RENDERING},
                            {key: value for key, value in after.items() if key != RENDERING}) or (f"files {files}" if files else None)
         if found:
