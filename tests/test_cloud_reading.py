@@ -1,0 +1,464 @@
+"""An import of the Web service from the choice of its files to its images: a container reads it (cytellect_worker/cloud/reading.py), which
+talks over HTTP with the API (cytellect_api/cloud/reading.py) and with a storage on this computer (fake_s3.py), and has neither the address
+of the database nor a key.
+
+What holds for an import on a PC holds here: tests of test_import_worker.py are done once more, with a container in the place of the
+worker. The files of the makers are the registered public ones (fixtures/public/formats), the planes made here synthetic (合成) numbers."""
+
+import threading
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import uvicorn
+
+pytest.importorskip("boto3")
+
+import test_import_worker as on_a_pc
+from cytellect_api.cloud import job_queue
+from cytellect_api.cloud import reading as asked
+from cytellect_api.db import attempts, fields, imports, jobs, replaced_fields, uid, usage_ledger
+from cytellect_worker import imports as worker
+from cytellect_worker.cloud import reading, runner
+from fake_containers import KEY
+from fake_s3 import FakeS3
+from sqlalchemy import select, update
+from test_cloud_app import service, signed_in
+from test_cloud_arrivals import put
+from test_cloud_runner import QUICK, Lossy
+from test_cloud_worker_routes import Tickets
+from test_import_worker import CLIENT_ID, FORMATS, stack, tiff
+
+
+class Client:
+    """The requests of the tests of a PC, from a person of the Web service."""
+
+    def __init__(self, app):
+        self.app, self._own = app, signed_in(app)
+
+    def __getattr__(self, method):
+        def request(url, headers=None, **more):
+            return getattr(self._own, method)(url, **more)
+        return request
+
+
+class CloudLab(on_a_pc.Lab):
+    keeps = True
+
+    def __init__(self, app, storage, front, base, folder):
+        client = Client(app)
+        super().__init__(client, app.state.store, client.post("/v1/workspaces", json={"title": "images"}).json()["id"])
+        self.storage, self.front, self.base, self.folder = storage, front, base, folder
+        self.tickets = app.state.spawner
+
+    def choose(self, files, start=True, **more):
+        self.number += 1
+        view = self.client.post(f"/v1/workspaces/{self.wid}/imports", json={
+            "client_import_id": f"{CLIENT_ID[:-2]}{self.number:02}", "files": [{"path": path, "bytes": len(content)} for path, content in files], **more})
+        assert view.status_code == 202, view.text
+        self.send(view.json()["id"], {number: content for number, (_, content) in enumerate(files) if content})
+        return self.start(view.json()["id"]) if start else view.json()
+
+    def send(self, iid, contents):
+        for one in self.client.post(f"/v1/workspaces/{self.wid}/imports/{iid}/addresses", json={"numbers": [*contents]}).json():
+            for part in one["parts"]:
+                assert put(part, contents[one["number"]][part["offset"]:part["offset"] + part["bytes"]]) == 200
+        answer = self.client.post(f"/v1/workspaces/{self.wid}/imports/{iid}/arrived", json={"numbers": [*contents]})
+        assert [one["received"] for one in answer.json()] == [len(content) for content in contents.values()]
+
+    def container(self):
+        """What becomes of the next ticket."""
+        own = runner.Runner(self.folder / uid(), waits=QUICK, warm=False)
+        try:
+            return own.do(self.tickets.asked.pop(0), self.base)
+        finally:
+            own.close()
+
+    def read(self, iid):
+        assert self.container() == "ok", self.job(iid)["error"]
+        return self.view(iid)
+
+    def job(self, iid):
+        with self.store.read() as conn:
+            return dict(conn.execute(select(jobs).where(jobs.c.revision_id == iid).order_by(jobs.c.created.desc()).limit(1)).mappings().one())
+
+    def hand_over(self):
+        """As the maintenance does."""
+        from cytellect_api.cloud.dispatch import dispatch
+        dispatch(self.store, self.client.app.state.settings, self.tickets)
+
+    def array(self, row, name):
+        return np.load(self.store.files.field(self.wid, row["id"], name))
+
+    def whole(self):
+        """Every image has all its files, as its row says them."""
+        rows = [*self.store.rows(fields, workspace_id=self.wid), *self.store.rows(replaced_fields, workspace_id=self.wid)]
+        for row in rows:
+            assert row["storage"] and not self.store.files.lacks(row["storage"])
+            for name in row["storage"]:
+                assert self.store.files.field(self.wid, row["id"], name).is_file()  # compared with its hash
+        return len(rows)
+
+
+lab, without_the_general_reader = on_a_pc.lab, on_a_pc.without_the_general_reader  # fixtures
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
+    monkeypatch.setattr(reading, "RESERVE_BYTES", 0)
+    with FakeS3() as storage:
+        app = service(tmp_path / "web", dispatch_mode="push", ticket_key=KEY, **storage.settings)
+        app.state.spawner = Tickets()
+        front = Lossy(app)
+        server = uvicorn.Server(uvicorn.Config(front, host="127.0.0.1", port=0, log_level="error", lifespan="off"))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        while not server.started:
+            time.sleep(0.01)
+        yield CloudLab(app, storage, front, f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}", tmp_path / "containers")
+        server.should_exit = True
+        thread.join()
+        app.state.store.engine.dispose()
+
+
+# As on a PC
+
+@pytest.fixture
+def bench(web, monkeypatch):
+    monkeypatch.setattr(on_a_pc, "send", lambda client, wid, iid, number, content: web.send(iid, {number: content}))
+    return web
+
+
+test_a_folder_that_belongs_to_a_file_is_added_and_the_rest_is_not_read_again = on_a_pc.test_a_folder_that_belongs_to_a_file_is_added_and_the_rest_is_not_read_again
+test_the_files_of_a_set_in_a_zip_find_each_other = on_a_pc.test_the_files_of_a_set_in_a_zip_find_each_other
+test_another_way_to_read_takes_the_place_of_the_fields = on_a_pc.test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_said_about_them
+test_files_that_are_put_together_later_leave_one_field = on_a_pc.test_files_that_are_put_together_later_leave_one_field
+test_what_was_set_aside_can_be_used_and_taken_back = on_a_pc.test_what_was_set_aside_can_be_used_and_taken_back
+test_two_images_that_were_chosen_by_one_path_are_two_fields = on_a_pc.test_two_images_that_were_chosen_by_one_path_are_two_fields
+test_colours_keep_their_ids_over_the_imports_of_a_workspace = on_a_pc.test_colours_keep_their_ids_over_the_imports_of_a_workspace
+
+
+def said(lab, iid):
+    """What the database says of an import and its images, but for what is another number or time each time."""
+    record = lab.store.one(imports, id=iid)
+    rows = sorted(lab.store.rows(fields, workspace_id=lab.wid), key=lambda row: row["position"])
+    names = {row["id"]: str(row["position"]) for row in rows} | {iid: "import"}
+
+    def same(value):
+        if isinstance(value, dict):
+            return {names.get(key, key): same(one) for key, one in value.items()}
+        return [same(one) for one in value] if isinstance(value, list | tuple) else names.get(value, value) if isinstance(value, str) else value
+
+    return ([same({name: value for name, value in row.items() if name not in ("workspace_id", "storage")}) for row in rows],
+            same({name: record[name] for name in ("files", "plan", "choices", "revised", "listed", "version", "progress", "found", "seen")}))
+
+
+def test_a_container_makes_the_images_of_a_pc(web, lab):
+    """OS-03: the files of the makers, a stack, and pictures that belong together. Every row and every value."""
+    pc = on_a_pc.Lab(*lab)
+    files = [(path.name, path.read_bytes()) for path in sorted(FORMATS.iterdir()) if path.suffix != ".json"]
+    files += [("Z/stack.tif", stack(colours=3)[0]), ("A/one_ch00.tif", tiff(20, 24)[0]), ("A/one_ch01.tif", tiff(20, 24)[0]), ("notes.txt", b"a day")]
+    there, here = pc.choose(files), web.choose(files)
+    there, here = pc.read(there["id"]), web.read(here["id"])
+    assert here["state"] == there["state"] == "done" and here["progress"] == there["progress"] and len(here["fields"]) > 6
+    ours, theirs = said(web, here["id"]), said(pc, there["id"])
+    assert ours[0] == theirs[0]
+    assert ours[1] == theirs[1]
+    for row, other in zip(sorted(web.store.rows(fields), key=lambda row: row["position"]), sorted(pc.store.rows(fields), key=lambda row: row["position"]), strict=True):
+        for name in row["storage"]:
+            assert web.store.files.field(web.wid, row["id"], name).read_bytes() == pc.store.files.field(pc.wid, other["id"], name).read_bytes(), name
+    assert web.whole() == len(here["fields"])
+    # The hash of each chosen file is known from now on, and nothing of an image is under a name of the researcher's.
+    assert all(entry["sha256"] for entry in web.store.one(imports, id=here["id"])["storage"].values())
+    assert not [key for key in web.storage.objects if "one" in key or "alexa" in key.lower()]
+    [paid] = web.store.rows(usage_ledger)
+    assert paid["state"] == "settled" and paid["seconds"] > 0 and web.job(here["id"])["lease_until"] == 0
+    assert not [*web.folder.rglob("import/*")]
+
+
+# Where it stops
+
+def interrupted(web, iid):
+    """Its container is gone without a word, and the time after which it is taken back is over."""
+    with web.store.transaction() as conn:
+        conn.execute(update(jobs).where(jobs.c.revision_id == iid, jobs.c.state == "running").values(lease_until=1.0))
+    web.hand_over()
+
+
+@pytest.mark.parametrize("lost", ["reading", "outputs", "finish", "start"])
+def test_an_answer_that_is_lost_changes_nothing(web, monkeypatch, lost):
+    """Each answer once: the same is asked again."""
+    view = web.choose([("a.tif", tiff(16, 16)[0]), ("b.tif", tiff(16, 18)[0])])
+    real, before = runner.Service.ask, []
+
+    def ask(service, route, body):
+        what = (route, *body) if route == "reading" else (route,)
+        if route == lost and what not in before:
+            before.append(what)
+            web.front.lose = {route}
+        return real(service, route, body)
+
+    monkeypatch.setattr(runner.Service, "ask", ask)
+    view = web.read(view["id"])
+    assert (view["state"], [one["name"] for one in view["fields"]], view["progress"]["read"]) == ("done", ["a", "b"], 2)
+    assert len(before) == (4 if lost == "reading" else 1) and web.whole() == 2 and len(web.store.rows(attempts)) == 1
+
+
+def test_a_container_that_disappears_between_two_words_leaves_what_it_has_told(web, monkeypatch):
+    view = web.choose([("a.tif", tiff(16, 16)[0]), ("b.tif", tiff(16, 18)[0]), ("c.tif", tiff(16, 20)[0])])
+    real, told = reading.RemoteBook.add, []
+
+    class Gone(BaseException):
+        pass
+
+    def add(book, found, read, now):
+        if told:  # the files of the second one are sent, and nobody hears of it
+            raise Gone
+        told.append(found["id"])
+        real(book, found, read, now)
+
+    monkeypatch.setattr(reading.RemoteBook, "add", add)
+    with pytest.raises(Gone):
+        web.container()
+    monkeypatch.setattr(reading.RemoteBook, "add", real)
+    first = web.store.rows(fields)
+    assert [row["id"] for row in first] == told and web.job(view["id"])["state"] == "running" and not web.tickets.asked
+    interrupted(web, view["id"])
+    view = web.read(view["id"])
+    assert (view["state"], sorted(one["name"] for one in view["fields"])) == ("done", ["a", "b", "c"]) and web.whole() == 3
+    assert told[0] in {row["id"] for row in web.store.rows(fields)} and web.job(view["id"])["attempts"] == 2
+
+
+def test_the_words_of_a_container_whose_job_another_one_has_change_nothing(web, monkeypatch):
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    real, second = reading.RemoteBook.add, []
+
+    def add(book, found, read, now):
+        if not second:
+            second.append(None)
+            interrupted(web, view["id"])
+            monkeypatch.setattr(reading.RemoteBook, "add", real)
+            second[0] = web.container()
+        real(book, found, read, now)
+
+    monkeypatch.setattr(reading.RemoteBook, "add", add)
+    assert web.container() == "refused" and second == ["ok"]
+    view = web.view(view["id"])
+    assert (view["state"], len(view["fields"]), web.whole()) == ("done", 1, 1)
+
+
+def while_it_reads(monkeypatch, what):
+    """Does `what` once, after the files are there and before the first is opened."""
+    real, done = reading.RemoteBook.request, []
+
+    def request(book, ready, made):
+        found = real(book, ready, made)
+        if not done:
+            done.append(None)
+            what()
+        return found
+
+    monkeypatch.setattr(reading.RemoteBook, "request", request)
+    monkeypatch.setattr(reading, "LOOK_SECONDS", 0.2)
+
+
+def test_a_file_that_is_taken_out_while_it_is_read_is_no_image(web, monkeypatch):
+    on_a_pc.slow_reader(monkeypatch)
+    view = web.choose([("a.tif", tiff(16, 16)[0]), ("hangs.tif", tiff(16, 18)[0])])
+
+    def take_out():
+        def later():
+            time.sleep(2)
+            assert web.client.delete(f"/v1/workspaces/{web.wid}/imports/{view['id']}/files/1").status_code == 200
+        threading.Thread(target=later, daemon=True).start()
+
+    while_it_reads(monkeypatch, take_out)
+    view = web.read(view["id"])
+    assert (view["state"], [one["name"] for one in view["fields"]], view["without_picture"]) == ("done", ["a"], []) and web.whole() == 1
+
+
+def test_another_arrangement_that_is_asked_for_meanwhile_is_read_by_the_same_container(web, monkeypatch):
+    view = web.choose([("a.tif", tiff(16, 16)[0]), ("b.tif", tiff(16, 16)[0])])
+    path = f"/v1/workspaces/{web.wid}/imports/{view['id']}/files"
+    while_it_reads(monkeypatch, lambda: web.client.post(path, json={"files": [{"path": "c.tif", "bytes": 0}]}) and web.start(view["id"]))
+    view = web.read(view["id"])
+    assert (view["state"], [one["name"] for one in view["fields"]]) == ("done", ["a", "b"]) and web.whole() == 2 and not web.tickets.asked
+
+
+@pytest.mark.parametrize("how", ["cancelled", "deleted"])
+def test_an_import_that_nobody_wants_any_more_stops_and_frees_its_place(web, monkeypatch, how):
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+
+    def end():
+        if how == "cancelled":
+            assert web.client.post(f"/v1/jobs/{view['job_id']}/cancel").status_code == 200
+        else:
+            assert web.client.delete(f"/v1/workspaces/{web.wid}").status_code == 200
+
+    while_it_reads(monkeypatch, end)
+    assert web.container() == "failed" and not web.store.rows(fields)
+    job = web.job(view["id"])
+    assert (job["state"], job["lease_until"]) == ("cancelled", 0)
+
+
+def test_a_hash_is_noted_once_and_only_for_the_copy_that_was_read(web):
+    """The file is sent anew, as nothing could be read of it, while a container still has the copy before."""
+    view = web.choose([("a.tif", b"II*\0" + bytes(40))])
+    service = runner.Service(web.base, web.tickets.asked.pop(), QUICK)
+    service.ticket = service.ask("start", {"worker": {"nonce": "n"}})["session"]
+    [file] = service.ask("reading", {"addresses": [0]})["files"]
+    assert (file["copy"], file["sha256"], file["codec"]) == (0, None, "none")
+    record = web.store.one(imports, id=view["id"])
+    with web.store.transaction() as conn:
+        conn.execute(update(imports).where(imports.c.id == view["id"]).values(
+            files=[{**record["files"][0], "copy": 1}], storage={"0": {**record["storage"]["0"], "copy": 1}}))
+
+    def noted(copy, digit):
+        service.ask("reading", {"news": {"hashes": [{"number": 0, "copy": copy, "sha256": digit * 64}]}})
+        return web.store.one(imports, id=view["id"])["storage"]["0"]["sha256"]
+
+    assert [noted(0, "a"), noted(1, "b"), noted(1, "b"), noted(1, "c")] == [None, "b" * 64, "b" * 64, "b" * 64]
+
+
+def test_a_storage_that_does_not_answer_leaves_the_import_waiting(web, monkeypatch):
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    with monkeypatch.context() as patched:
+        patched.setattr(runner, "send", lambda *_arguments: (_ for _ in ()).throw(runner.StorageError("no_answer")))
+        assert web.container() == "failed"
+    job = web.job(view["id"])
+    assert (job["state"], job["waiting"], job["attempts"]) == ("queued", "storage", 0)
+
+
+def test_what_is_not_the_file_that_was_read_before_is_not_opened(web):
+    view = web.read(web.choose([("a.tif", tiff(16, 16)[0])])["id"])
+    [key] = [entry["key"] for entry in web.store.one(imports, id=view["id"])["storage"].values()]
+    kept = web.storage.objects[key]
+    kept.data = kept.data[:-1] + bytes([kept.data[-1] ^ 1])
+    web.start(view["id"])
+    assert web.container() == "failed" and web.job(view["id"])["error"] == "stored_file_damaged" and web.whole() == 1
+
+
+# The time of a run
+
+def short(monkeypatch, seconds):
+    """So long a container may read before it has to say that another one goes on."""
+    monkeypatch.setattr(runner, "IMPORT_SPARE", 540.0 - seconds)
+    monkeypatch.setattr(job_queue, "import_seconds", lambda conn, iid: 540)
+
+
+def test_an_import_whose_time_is_over_goes_on_in_another_container(web, monkeypatch):
+    """With the images that it has, and without the file that has taken the whole time. That one is read once more with all others done, and
+    then given up: no container begins at zero for ever."""
+    on_a_pc.slow_reader(monkeypatch)
+    short(monkeypatch, 6)
+    view = web.choose([("a.tif", tiff(16, 16)[0]), ("hangs.tif", tiff(16, 18)[0]), ("z.tif", tiff(16, 20)[0])])
+    ends = []
+    while web.tickets.asked:  # each end hands over what is next
+        ends.append(web.container())
+        job = web.job(view["id"])
+        assert len(ends) < 8 and job["attempts"] <= 1
+    view = web.view(view["id"])
+    assert view["state"] == "done" and sorted(one["name"] for one in view["fields"]) == ["a", "z"] and web.whole() == 2
+    assert [one["why"] for one in view["without_picture"]] == ["time"] and ends[-1] == "ok" and set(ends[:-1]) == {"failed"}
+    assert "carried" not in web.job(view["id"])["payload"]
+
+
+def test_images_that_wait_for_the_end_go_from_one_container_to_the_next(web, monkeypatch):
+    """Those that take the place of others are sent before the end, and named by it."""
+    whole, _ = stack(heights=4)
+    view = web.read(web.choose([("Z/stack.tif", whole)])["id"])
+    [before] = web.store.rows(fields)
+    web.change({"field_id": before["id"], "reading": {"heights": {"mode": "plane", "first": 1}}})
+    real, stopped = reading.RemoteBook.finish, []
+
+    def finish(book, end, alive):
+        if not stopped:
+            stopped.append(len(end["came"]))
+            raise worker.TimeOver
+        return real(book, end, alive)
+
+    monkeypatch.setattr(reading.RemoteBook, "finish", finish)
+    assert web.container() == "failed" and web.job(view["id"])["payload"]["carried"]["ready"]
+    sent = len(web.storage.objects)
+    view = web.read(view["id"])
+    [now] = web.store.rows(fields)
+    assert stopped == [1] and view["state"] == "done" and now["id"] != before["id"] and len(web.storage.objects) == sent and web.whole() == 2
+
+
+def test_files_that_cannot_be_fetched_in_time_are_not_fetched_for_ever(web, monkeypatch):
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    monkeypatch.setattr(reading.RemoteBook, "goes_on", lambda book: (_ for _ in ()).throw(worker.TimeOver))
+    assert web.container() == "failed" and web.job(view["id"])["state"] == "running" and len(web.tickets.asked) == 1
+    assert web.container() == "failed"
+    view = web.view(view["id"])
+    assert (view["state"], view["problem"]["code"]) == ("failed", "job_time_limit") and "分けて" in view["problem"]["next"]
+
+
+def test_what_has_no_room_is_named_and_the_rest_is_read(web, monkeypatch):
+    files = [("a.tif", tiff(16, 16)[0]), ("large.tif", tiff(200, 200)[0]), ("b.tif", tiff(16, 18)[0])]
+    monkeypatch.setattr(reading.shutil, "disk_usage", lambda folder: SimpleNamespace(total=60_000, used=30_000, free=30_000))
+    view = web.read(web.choose(files)["id"])
+    assert sorted(one["name"] for one in view["fields"]) == ["a", "b"]
+    [left] = view["without_picture"]
+    assert (left["why"], left["files"]) == ("too_much_at_once", ["large.tif"]) and "壊れ" not in left["reason"]
+
+
+# What a container may say
+
+def test_a_container_changes_no_image_of_another_workspace(web, monkeypatch):
+    web.read(web.choose([("a.tif", tiff(16, 16)[0])])["id"])
+    [theirs] = web.store.rows(fields, workspace_id=web.wid)
+    with web.store.transaction() as conn:  # it left for another one, and could come back
+        conn.execute(replaced_fields.insert().values(**theirs, replaced_by=None, replaced_at=1.0, said={}))
+    web.wid = web.client.post("/v1/workspaces", json={"title": "another"}).json()["id"]
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    monkeypatch.setattr(worker, "uid", lambda: theirs["id"])
+    assert web.container() == "failed" and web.job(view["id"])["error"] == "import_failed"
+    assert web.store.one(fields, id=theirs["id"]) == theirs and web.store.one(replaced_fields, id=theirs["id"]) is not None
+    assert not web.store.rows(fields, workspace_id=web.wid)
+
+
+@pytest.mark.parametrize("body", [{}, {"ask": {}, "news": {}}, {"ask": []}, {"end": {}}, {"addresses": [-1]}, {"addresses": [*range(101)]}, {"other": {}},
+                                  {"news": {"hashes": [{"number": 9, "copy": 0, "sha256": "0" * 64}]}}, {"news": {"field": {"id": "x", "back": None}}}])
+def test_a_request_that_is_none_is_refused(web, body):
+    web.choose([("a.tif", tiff(16, 16)[0])])
+    service = runner.Service(web.base, web.tickets.asked.pop(), QUICK)
+    service.ticket = service.ask("start", {"worker": {"nonce": "n"}})["session"]
+    with pytest.raises(runner.Refused) as refused:
+        service.ask("reading", body)
+    assert refused.value.status == 422
+
+
+# The queue
+
+def test_one_import_of_a_workspace_is_read_at_a_time_and_each_has_its_own_time(web):
+    first, second = (web.choose([(name, tiff(16, 16)[0])]) for name in ("a.tif", "b.tif"))
+    assert len(web.tickets.asked) == 1 and [web.job(view["id"])["state"] for view in (first, second)] == ["running", "queued"]
+    assert web.read(first["id"])["state"] == "done" and len(web.tickets.asked) == 1
+    assert web.read(second["id"])["state"] == "done" and web.whole() == 2
+    with web.store.transaction() as conn:
+        def seconds(*sizes, out=()):
+            conn.execute(update(imports).where(imports.c.id == first["id"]).values(files=[{"bytes": size} for size in sizes], choices={"out": [*out]}))
+            return job_queue.import_seconds(conn, first["id"])
+        assert seconds(1) == 542 and seconds(*[1] * 100) == 740 and seconds(20 * 10**9) == 2542 and seconds(20 * 10**9, 1, out=[0]) == 542
+        assert seconds(10**12) == job_queue.LONGEST_IMPORT
+
+
+def test_an_import_that_is_paused_too_often_ends(web, monkeypatch):
+    monkeypatch.setattr(job_queue, "PAUSES", 2)
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    monkeypatch.setattr(runner, "read_import", lambda *_arguments: ("import_paused", {"unfetched": 0}))
+    for state in ("running", "running", "failed"):  # by the next container already
+        assert web.container() == "failed" and web.job(view["id"])["state"] == state
+    assert web.job(view["id"])["error"] == "job_time_limit" and not web.tickets.asked
+
+
+def test_the_words_are_those_of_the_web_service(web, monkeypatch):
+    from cytellect_api.imports import without_picture
+
+    for why in ("held", "memory", "reader_missing", "disk_full"):
+        [on_the_web], [there] = (without_picture({"without": [{"why": why, "path": "a", "numbers": [0]}]}, web=one) for one in (True, False))
+        assert "このパソコン" not in on_the_web["reason"] + on_the_web["next"] and "アプリを閉じ" not in on_the_web["next"] and on_the_web != there
+    assert asked.MOST_ADDRESSES == 100
