@@ -6,6 +6,7 @@ from cytellect_analysis.experiment_strata import SAFE_ERROR_CODES as STRATUM_ERR
 from cytellect_analysis.plan_adoption import SAFE_ERROR_CODES as PLAN_ADOPTION_ERRORS
 from cytellect_analysis.planning import SAFE_ERROR_CODES as PLANNING_ERRORS
 from cytellect_analysis.region_comparison import SAFE_ERROR_CODES as REGION_COMPARISON_ERRORS
+from cytellect_api.files import ReaderChanged, StorageError, StoredFileDamaged
 
 SAFE_ERRORS = frozenset(
     {
@@ -156,3 +157,51 @@ SAFE_ERRORS = frozenset(
         "figure_text_outside_canvas",
     }
 ) | DESCRIPTIVE_ERRORS | REGION_COMPARISON_ERRORS | PLAN_ADOPTION_ERRORS | PLANNING_ERRORS | COMMON_STATISTICS_ERRORS | STRATUM_ERRORS
+
+# Unknown exception messages may contain filenames/conditions: never persist them.
+ERROR_CODES = {
+    "worker_interrupted",
+    # Generic child failure: reported as such rather than as a supervision failure.
+    "analysis_failed",
+    "disk_full",
+    "fiji_not_configured",
+    "fiji_adapter_not_installed",
+    "raw_export_not_implemented",
+    "revision_not_found",
+    "background_missing",
+    "parent_revision_unavailable",
+    "job_kind_not_allowlisted",
+    "review_required",
+    "independent_units_must_be_confirmed",
+    "no_measurements",
+    "no_valid_selected_measurements",
+    "comparison_group_missing",
+    "two_independent_units_per_group_required",
+    "unique_complete_pairs_required",
+    "incomplete_pairs",
+    "two_pairs_required",
+    "comparison_not_estimable",
+    "confounded_or_rank_deficient_model",
+    "at_least_three_fields_for_cluster_model",
+    # The object storage of the Web service. After the first of these the job waits again (cytellect_api/cloud/job_queue.py, finish).
+    "storage_unavailable",
+    "stored_file_damaged",
+    "image_reader_changed",
+    # A container that has nothing but the bundle of a job (cloud/bundle_store.py).
+    "bundle_incomplete",
+    "bundle_file_damaged",
+}
+
+# What ends a job around the process that does it: its supervision, and in the Web service the way of its files.
+RUN_ERRORS = frozenset({
+    "job_time_limit", "job_memory_limit", "job_resource_monitor_failed", "job_cancelled", "worker_process_failed", "worker_process_start_failed",
+    "worker_process_stop_failed", "worker_supervision_failed", "worker_interrupted", "storage_unavailable", "output_not_allowed",
+    "output_missing", "compression_failed"})
+
+
+def storage_code(error: Exception) -> str | None:
+    """What a job says whose files could not be read. By the kind of the error: its text is for the log."""
+    for fault, code in ((StorageError, "storage_unavailable"), (StoredFileDamaged, "stored_file_damaged"), (ReaderChanged, "image_reader_changed")):
+        if isinstance(error, fault):
+            return code
+    return None

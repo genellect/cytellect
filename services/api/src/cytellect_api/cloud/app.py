@@ -2,9 +2,7 @@
 
 import asyncio
 import functools
-import logging
 import re
-from contextvars import ContextVar
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -18,17 +16,17 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ..config import Settings
 from ..db import Store, retention_policy, schema_head, uid
 from ..files import ReaderChanged, StoredFileDamaged
-from . import postgres
+from . import logs, postgres
 from .dispatch import AGAIN_SECONDS, dispatch
 from .files import connect_files
 from .identity import IdentityLayer, load_keys
+from .logs import REQUEST_ID, UUID, described, log
+from .maintenance import connect_maintenance
 from .objects import StorageError
+from .spawner import spawner_of
+from .worker_routes import connect_worker_routes
 
-# The number of the request that this code runs for, as the X-Request-Id of its answer names it. A line of the log takes it here.
-REQUEST_ID: ContextVar[str | None] = ContextVar("cytellect_request_id", default=None)
-UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 RUNS = re.compile(r"/v1/workspaces/([^/]+)/runs")
-log = logging.getLogger(__name__)
 
 # Not in the Web service: people sign in at the relay, and nobody adds images to the earlier workflow (the screen /legacy).
 # An import keeps the chosen files on the disk of this computer, until they go straight to object storage (W13).
@@ -98,7 +96,7 @@ class HandsOver:
                 return
             except Exception as error:
                 if wait is None:
-                    log.error("dispatch_failed %s", type(error).__name__)  # Its text can hold a row.
+                    log("dispatch_failed", "ERROR", **described(error))
                 else:
                     await asyncio.sleep(wait)
 
@@ -143,18 +141,21 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
     connect_files(store, settings)
 
     @api.exception_handler(StorageError)
-    async def storage_unavailable(_request, _error):
+    async def storage_unavailable(request, error):
         """The storage of the files does not answer now: as when the database is busy."""
+        api.state.failed(request, error)
         return JSONResponse({"detail": "busy_try_again"}, status_code=503)
 
     @api.exception_handler(StoredFileDamaged)
-    async def damaged(_request, _error):
+    async def damaged(request, error):
         """Nothing that was sent is wrong, as the answer to other values that do not fit would say."""
+        api.state.failed(request, error)
         return JSONResponse({"detail": "stored_file_damaged"}, status_code=500)
 
     @api.exception_handler(ReaderChanged)
-    async def reader_changed(_request, _error):
+    async def reader_changed(request, error):
         """The image is whole. Another version of this service has to open it."""
+        api.state.failed(request, error)
         return JSONResponse({"detail": "image_reader_changed"}, status_code=500)
 
     @api.get("/v1/ready", include_in_schema=False)
@@ -169,9 +170,11 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
             raise HTTPException(503, refused)
         return {"status": "ready", "version": settings.code_revision, "schema": schema}
 
-    # What starts the containers (cloud/dispatch.py, Spawner). Nothing does yet: until K12-3 of the plan the jobs wait.
-    api.state.spawner = None
+    api.state.spawner = spawner_of(settings)
+    connect_maintenance(api, settings, store)
+    connect_worker_routes(api, settings, store)
     api.add_middleware(HandsOver, api=api, settings=settings, store=store)
     api.add_middleware(IdentityLayer, keys=load_keys(settings.identity_keys), environment=settings.environment)
+    logs.attach(api)
     # The layer that is added last is the outermost: all others come before it.
     api.add_middleware(Numbered, version=settings.code_revision)

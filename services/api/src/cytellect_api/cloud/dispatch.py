@@ -10,25 +10,26 @@ dispatch() is called before an answer that says that a job was queued (cloud/app
 its place to the next job, and by the maintenance.
 """
 
-import logging
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from typing import Protocol
 
-from sqlalchemy import update
+from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 
 from ..config import Settings
-from ..db import Store, jobs
+from ..db import Store, jobs, workspace_analysis_runs
 from ..workspace_runs import advance_workspace_runs
 from . import job_queue, tickets
+from .logs import described, log
 
 AT_ONCE = 8
 SPAWN_SECONDS = 10.0  # for the provider to answer
+CLAIM_SECONDS = 900.0  # for which a container that fetches its jobs may ask for them
 AGAIN_SECONDS = 1.0  # until it is asked for the second and last time
-log = logging.getLogger(__name__)
 
 
 class Spawner(Protocol):
@@ -37,8 +38,8 @@ class Spawner(Protocol):
     def spawn(self, pool: str, ticket: str) -> str:
         """One container for the job of this ticket. The provider's number of the call."""
 
-    def wake(self, pool: str, count: int) -> None:
-        """Containers that fetch their jobs themselves."""
+    def wake(self, pool: str, ticket: str) -> None:
+        """One container that fetches its jobs itself. Several may get the same ticket."""
 
 
 def asked[T](call: Callable[[], T]) -> T | None:
@@ -57,32 +58,70 @@ def asked[T](call: Callable[[], T]) -> T | None:
         try:
             return answer.result(SPAWN_SECONDS)
         except Exception as error:
-            log.warning("spawn_failed %s", type(error).__name__)  # Its text could hold the ticket.
+            log("spawn_failed", "WARNING", **described(error))
             if wait is not None:
                 time.sleep(wait)
     return None
 
 
-def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspace_ids: Collection[str] | None = (), probe: bool = False) -> int:
+def advance_all(store: Store, settings: Settings, failures: list[Exception] | None, among: Collection[str] | None = None) -> None:
+    """Lets the runs of all workspaces go on, or of those `among` them, one workspace after the other. One whose runs cannot
+    is noted in `failures`, where that is given, and holds no other one up. A database that does not answer is no fault of a run."""
+    runs = workspace_analysis_runs.c
+    with store.read() as conn:
+        under_way: Sequence[str] = conn.execute(select(runs.workspace_id).where(runs.state.in_(["queued", "running"])).distinct().order_by(
+            runs.workspace_id)).scalars().all()
+    for wid in under_way if among is None else [wid for wid in under_way if wid in among]:
+        try:
+            while advance_workspace_runs(store, settings, [wid]):
+                pass
+        except OperationalError:
+            raise
+        except Exception as error:
+            if failures is None:
+                raise
+            log("advance_failed", "ERROR", workspace_id=wid, **described(error))
+            failures.append(error)
+
+
+def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspace_ids: Collection[str] | None = (), probe: bool = False,
+             failures: list[Exception] | None = None, staying: str | None = None) -> int:
     """Lets the runs of these workspaces go on (None: all), then hands over as many waiting jobs as containers are free. How many.
+    `failures` is for None: what kept the runs of single workspaces from going on (advance_all).
     `probe` tries one of the jobs, in each pool, that wait because containers or the storage could not be reached. Where nothing
-    starts containers, or it is switched off, everything waits as it is."""
+    starts containers, or it is switched off, everything waits as it is. `staying`: a container of this pool is about to fetch one
+    of these jobs itself."""
     if spawner is None or settings.dispatch_mode == "off":
         return 0
-    if workspace_ids is None or workspace_ids:
+    stopped: list[str] = []
+    if not settings.gpu_containers:  # Before the runs go on, which then show what was given up.
+        with store.transaction() as conn:
+            job_queue.expire(conn, store.now(conn))
+            stopped = job_queue.give_up_on_the_gpu(conn)
+    if workspace_ids is None:
+        advance_all(store, settings, failures)
+    elif workspace_ids:
         # Again while something moves: a run whose results are there already queues no job that would call for its next steps.
         while advance_workspace_runs(store, settings, workspace_ids):
             pass
+    if stopped and workspace_ids is not None:
+        advance_all(store, settings, [], stopped)  # A fault of another workspace is in the log, and holds nobody up here.
     containers = {"cpu": settings.cpu_containers, "gpu": settings.gpu_containers}
     if settings.dispatch_mode == "pull":
         with store.transaction() as conn:
-            wanted = job_queue.wanted(conn, store.now(conn), containers=containers, probe=probe)
-        for pool, count in wanted.items():
-            asked(partial(spawner.wake, pool, count))
+            now = store.now(conn)
+            wanted = job_queue.wanted(conn, now, containers=containers, probe=probe, budget=settings.budget_usd)
+        if staying is not None and wanted.get(staying):
+            wanted[staying] -= 1
+        made = {pool: tickets.make(settings.ticket_key, {"use": "claim", "env": settings.environment, "pool": pool, "probe": probe,
+                                                         "exp": int(now + CLAIM_SECONDS)}) for pool in wanted}
+        # Each by itself: when one fails, only that one is asked for again.
+        with ThreadPoolExecutor(AT_ONCE) as threads:
+            list(threads.map(lambda pool: asked(partial(spawner.wake, pool, made[pool])), [pool for pool in wanted for _ in range(wanted[pool])]))
         return sum(wanted.values())
 
     with store.transaction() as conn:
-        handed = job_queue.claim(conn, store.now(conn), containers=containers, probe=probe)
+        handed = job_queue.claim(conn, store.now(conn), containers=containers, probe=probe, budget=settings.budget_usd)
     if not handed:
         return 0
 

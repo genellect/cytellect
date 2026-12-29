@@ -13827,6 +13827,24 @@
               }
             ],
             "title": "Source Job Id"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "budget",
+                  "paused",
+                  "lab_images",
+                  "workers",
+                  "storage"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting"
           }
         },
         "type": "object",

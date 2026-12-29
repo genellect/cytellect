@@ -504,6 +504,8 @@ def _opened(store: "Store", conn: Connection, *, writing: bool) -> Iterator[None
 
 DIRECT_JOBS_WAITING = 10
 """Queued and running jobs a direct request is refused behind (`queue_full`)."""
+BUDGET_JOBS_WAITING = 100
+"""Direct jobs of a laboratory that the month's budget of the Web service keeps back, behind which the next one is refused."""
 # Makes the originals of a workspace smaller in the Web service, which starts it on its own: nobody waits for it or behind it.
 ORIGINALS_COMPRESS = "originals-compress"
 
@@ -513,13 +515,25 @@ def direct_jobs_waiting(conn, workspace_id=None):
     bounds its queued steps on its own (`workspace_runs.run_step_limits`), and the claim keeps a slot for direct requests, so
     a run never refuses a correction, a statistic or a figure (#317 A1). Where the workspace is that of a laboratory (in the
     Web service), only the jobs of this laboratory count: the work of one refuses nothing to another. An import is not
-    counted either: it is read beside the analyses."""
-    live = and_(jobs.c.state.in_(["queued", "running"]), jobs.c.kind != "import")
+    counted either: it is read beside the analyses. Nor is a job that the month's budget keeps back (direct_refusal)."""
+    live = and_(jobs.c.state.in_(["queued", "running"]), jobs.c.kind != "import", func.coalesce(jobs.c.waiting, "") != "budget")
     lab = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar()
     if lab is not None:
         return conn.execute(select(func.count()).where(
             live, jobs.c.lab_id == lab, jobs.c.run_created.is_(None), jobs.c.kind != ORIGINALS_COMPRESS)).scalar_one()
     return sum(1 for (payload,) in conn.execute(select(jobs.c.payload).where(live)).all() if run_step(payload) is None)
+
+
+def direct_refusal(conn, workspace_id) -> str | None:
+    """Why a direct request is refused now, or None. The jobs that the budget keeps back (cloud/job_queue.py) wait until it is larger
+    or the month is over: they have a limit of their own, and a refusal that says so."""
+    if direct_jobs_waiting(conn, workspace_id) >= DIRECT_JOBS_WAITING:
+        return "queue_full"
+    lab = select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id).scalar_subquery()
+    held = conn.execute(select(func.count()).where(
+        jobs.c.state == "queued", jobs.c.waiting == "budget", jobs.c.lab_id.is_not_distinct_from(lab), jobs.c.run_created.is_(None),
+        jobs.c.kind != ORIGINALS_COMPRESS)).scalar_one()
+    return "service_budget_exhausted" if held >= BUDGET_JOBS_WAITING else None
 
 
 def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None):
@@ -531,6 +545,10 @@ def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=Non
         from .cloud.job_queue import facts
 
         job |= facts(conn, workspace_id, kind, payload, config)
+        if job["pool"] == "gpu" and not settings.gpu_containers:
+            from fastapi import HTTPException
+
+            raise HTTPException(409, "gpu_detection_unavailable")
     conn.execute(jobs.insert().values(**job))
     return job["id"]
 

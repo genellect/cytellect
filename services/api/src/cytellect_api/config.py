@@ -1,3 +1,5 @@
+import json
+import math
 import os
 import re
 import tempfile
@@ -131,6 +133,24 @@ def is_key_set(value: str) -> bool:
     return True
 
 
+def budget_of(value: str, environment: str) -> float:
+    """How many US dollars the containers of this environment may cost in a month, from `{"production": …}`. ValueError where it
+    does not say so for this one."""
+    given = json.loads(value)
+    amount = given.get(environment) if isinstance(given, dict) else None
+    if isinstance(amount, bool) or not isinstance(amount, int | float) or not 0 <= amount < math.inf:
+        raise ValueError("budget_invalid")
+    return float(amount)
+
+
+def is_budget(value: str, environment: str) -> bool:
+    try:
+        budget_of(value, environment)
+    except ValueError:
+        return False
+    return True
+
+
 # What the Web service (CYTELLECT_RUNTIME=cloud) does not start without, and whether a value fits the environment it runs in.
 # The change that first uses a setting adds its line (docs/drafts/cloud-migration/contracts.md §2).
 CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
@@ -148,6 +168,9 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     "CYTELLECT_CODE_REVISION": lambda value, _: re.fullmatch(r"[0-9a-f]{40}", value) is not None,
     "CYTELLECT_IDENTITY_KEYS": lambda value, _: is_key_set(value),
     "CYTELLECT_TICKET_KEY": lambda value, _: is_ticket_key(value),
+    "CYTELLECT_BUDGET_USD": is_budget,
+    # The service accounts that may call the maintenance (cloud/maintenance.py).
+    "CYTELLECT_MAINTENANCE_CALLERS": lambda value, _: all(re.fullmatch(r"[a-z0-9._-]+@[a-z0-9.-]+", one) for one in value.split(",")),
 }
 # The same of the settings that have a value (Settings) where nobody gives one: a misspelt one would leave every job waiting.
 CLOUD_OPTIONAL: dict[str, Callable[[str, str], bool]] = {
@@ -241,6 +264,9 @@ class Settings:
     dispatch_mode: str = "push"
     cpu_containers: int = 9
     gpu_containers: int = 4
+    # US dollars that they may cost in a month; None on a PC, where nothing starts any (cloud/ledger.py).
+    budget_usd: float | None = None
+    maintenance_callers: tuple[str, ...] = field(default=(), repr=False)
     ticket_key: str = field(default="", repr=False)
     # Of the Web service: the public keys, as a JSON Web Key Set, that say whether a statement of who asks is the relay's.
     identity_keys: str = ""
@@ -312,6 +338,8 @@ class Settings:
             cpu_containers=int(os.environ.get("CYTELLECT_CPU_CONTAINERS") or 9),
             gpu_containers=int(os.environ.get("CYTELLECT_GPU_CONTAINERS") or 4),
             ticket_key=os.environ.get("CYTELLECT_TICKET_KEY", ""),
+            budget_usd=budget_of(os.environ["CYTELLECT_BUDGET_USD"], os.environ["CYTELLECT_ENVIRONMENT"]) if runtime == "cloud" else None,
+            maintenance_callers=tuple(os.environ.get("CYTELLECT_MAINTENANCE_CALLERS", "").split(",")) if runtime == "cloud" else (),
             identity_keys=os.environ.get("CYTELLECT_IDENTITY_KEYS", ""),
         )
 
