@@ -138,6 +138,26 @@ describe("a request of the Web service's API", () => {
     }
   });
 
+  it("is counted for its lab at the reserved amount when the answer is lost or cannot be used", async () => {
+    for (const answer of [async () => { throw new TypeError("the connection ended"); }, async () => new Response("not an answer")]) {
+      const t = await setup();
+      t.fetcher.mockImplementation(answer);
+      expect((await t.ask())[0]).toBeGreaterThanOrEqual(500);
+      expect(await t.rows("SELECT * FROM reservations")).toEqual([]);
+      const [used] = await t.rows("SELECT lab_id, requests, proposal_usd FROM lab_ai_usage") as { lab_id: string; requests: number; proposal_usd: number }[];
+      expect(used).toMatchObject({ lab_id: LAB, requests: 1 });
+      expect(used.proposal_usd).toBeCloseTo(WORST, 9);
+    }
+  });
+
+  it("is refused for a lab whose own limit is 0, also before it has used anything", async () => {
+    const t = await setup();
+    await t.raw.prepare("UPDATE labs SET proposal_usd_month = 0 WHERE id = ?").bind(LAB).run();
+    expect(await t.ask()).toEqual([429, { code: "quota_exceeded", resets_at: RESETS }]);
+    expect(t.fetcher).not.toHaveBeenCalled();
+    expect((await t.ask({ lab: OTHER }))[0]).toBe(200);
+  });
+
   it("is refused by the budget of all with the answer that a person gets", async () => {
     const t = await setup({ MONTHLY_BUDGET_USD: String(WORST / 2) });
     await t.devices();
