@@ -256,7 +256,7 @@ ANY_ORDER = {
     "replacement.py _results": ["a set"],
     "replacement.py _saved": ["the one row that a workspace has in each of these tables"],
     "replacement.py carry_over": ["a set"],
-    "regions.py holds_other_workflow": ["all images of a workspace are of one kind"],
+    "registration.py holds_other_workflow": ["all images of a workspace are of one kind"],
     "workspace_runs.py nuclear_scale_of": ["sets, and the latest time of each"],
     "workspace_runs.py run_view": ["each belongs to its own step"],
     "workspace_runs.py advance_workspace_runs": ["sets"],
