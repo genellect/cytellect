@@ -253,7 +253,7 @@ ANY_ORDER = {
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
     "imports.py delete_import": ["whether there is one", "whether there is one"],
-    "imports.py _without_pixels": ["a set", "a set"],
+    "import_book.py _without_pixels": ["a set", "a set"],
     "imports.py without_rows": ["a set"],
     "leftovers.py forget_stopped_runs": ["folders, each cleaned by itself", "a set"],
     "outcomes.py _missing": ["each is written by itself"],
