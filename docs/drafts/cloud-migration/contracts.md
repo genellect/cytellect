@@ -328,7 +328,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
   | 依頼 | 応答 | すること |
   |---|---|---|
-  | `{"ask": {"part": "record", "seen"}}` | `{"record", "request", "arrived", "forms", "assignments", "aside", "used", "started", "carried"}` | 取り込みの行と、解析の中の、画像のほかの決まり。`request` は、何を頼まれているかの指紋（読み方、組み合わせ、選んだファイル）。`carried` は、前の台が残したもの。`seen` が偽なら、台がもう持っている `seen` を省く |
+  | `{"ask": {"part": "record", "seen"}}` | `{"record", "request", "arrived", "forms", "assignments", "aside", "used", "started", "carried"}` | 取り込みの行と、解析の中の、画像のほかの決まり。`request` は、画像をどう読み、どう組み合わせるかの指紋。変わると、終わりを待つ画像を忘れる。`carried` は、前の台が残したもの。`seen` が偽なら、台がもう持っている `seen` を省く |
   | `{"ask": {"part": "rows"｜"former"｜"waiting", "after", "info"}}` | `{"rows", "next", "revised", "listed"}` | いまの画像、入れ替わって外れた画像、終わりを待つ画像を、500 枚ずつ。読み取りを決めるのに要る項目だけ。`info` が偽なら、台がもう持っている `image_info` を省く |
   | `{"addresses": [[番号, 何回目か]]}` | `{"files": [{"number", "copy", "url", "codec", "bytes", "sha256"}]}` | 選んだファイルの住所。100 件まで。外されたか、送り直されたものは入らない |
   | `{"news": {"progress": {"read", "now"}, "found", "seen", "hashes": [{"number", "copy", "sha256"}], "field", "request"}}`（どれもなくてよい） | `{"now": {"revised", "listed", "out"}}` | 進み具合を書く。`field` があれば、その画像を足す。ほかの画像と入れ替わるもの（`waits`）は、`waiting_fields` で待つ。`hashes` は、`copy` がいまのものと同じで、まだ空の時だけ入れる |
@@ -336,6 +336,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
   - 何を読み、どの画像がどれと入れ替わるかは、台が、PC 版と同じコード（`import_book.Book`）で決める。API は、行を足す前に確かめ、書く。
   - 伝える画像（`field`）には、`outputs` に伝えたのと同じ `files` を入れる。API は、名前とハッシュ値が画像の記録と合うか、保管先にあるかを確かめてから、行を足す。`end` の取引の中では、保管先に聞かない。
+  - 台が送る番号は、どれも、その仕事の取り込み、解析、研究室のものかを、API が確かめる。画像の番号は、ほかの画像のものなら断る。
   - 版：`start` と `claim` の `worker` に、台が話す `reading` の版（整数）を入れる。API の版と違う台には、取り込みを渡さない。その仕事は、回数を数えずに待ち行列へ戻り、`waiting = "workers"` で、定期処理の試しを待つ。公開の途中の数分だけ起きる。ほかの仕事は、いつもどおり渡す。
 - `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。

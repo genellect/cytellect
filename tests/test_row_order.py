@@ -259,6 +259,7 @@ ANY_ORDER = {
     "reading.py _page": ["each kind has its order"],
     "reading.py ended": ["one job"],
     "reading.py _checked": ["whether there is one"],
+    "reading.py _leaving": ["a set"],
     "imports.py without_rows": ["a set"],
     "leftovers.py forget_stopped_runs": ["folders, each cleaned by itself", "a set"],
     "outcomes.py _missing": ["each is written by itself"],

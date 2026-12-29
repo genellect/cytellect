@@ -87,6 +87,8 @@ class RemoteBook:
         self._now: tuple[float, dict[str, Any]] = (0.0, {})
         self._hashes: list[dict[str, Any]] = []
         self._ends = 0
+        self._request = ""  # how images are to be read now (cytellect_api.cloud.reading, request_of), and what waits here since it is so
+        self._carried = Carried()
 
     def _ask(self, seconds: float | None = None, waits: Sequence[float] | None = None, **asked: Any) -> dict[str, Any]:
         answer = self.service.ask("reading", asked, seconds, waits)
@@ -111,6 +113,7 @@ class RemoteBook:
     def take_over(self, carried: Carried) -> None:
         """The images that wait for the end, whoever read them: their files are stored."""
         assert self._told is not None
+        self._carried, self._request = carried, self._told["request"]
         for row in self._pages("waiting", self._told["record"]):
             found = row.pop("found")
             carried.ready[found["key"]] = {**found, "row": row}
@@ -145,7 +148,10 @@ class RemoteBook:
 
     def base(self) -> dict[str, Any]:
         told, self._told = self._told or self._record(), None
-        record, self._request = told["record"], told["request"]
+        record = told["record"]
+        if told["request"] != self._request:  # The service has forgotten the images that wait: they were read in another way.
+            self._request = told["request"]
+            self._carried.ready.clear()
         self._far = FarBook(told, self._images("rows", record), self._images("former", record))
         self._base = self._far.base()
         self._now = time.monotonic(), {"revised": record["revised"], "listed": record["listed"], "out": record["choices"].get("out", [])}
@@ -295,7 +301,7 @@ class RemoteBook:
         shutil.rmtree(folder)
         found["attempt"] = self.attempt
         found["files"] = [{"path": name, **{what: record[what] for what in ("bytes", "sha256", "stored_bytes")}} for name, (_, record) in ready.items()]
-        uploads = self.service.ask("outputs", {"field": {"id": found["id"], "channels": [one["channel_id"] for one in info["channels"]]}, "files": found["files"]})["uploads"]
+        uploads = self.service.ask("outputs", {"field": {"id": found["id"], "back": found["back"], "channels": [one["channel_id"] for one in info["channels"]]}, "files": found["files"]})["uploads"]
         with ThreadPoolExecutor(AT_ONCE) as threads:
             for task in [threads.submit(send, upload, ready[upload["path"]][0], tuple(self.waits)) for upload in uploads]:
                 task.result()

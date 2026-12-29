@@ -284,7 +284,7 @@ class Book:
                 carry_over(conn, wid, moves, rows, back)
             for some in in_pieces(changed):
                 written(conn, [{"field": fid, "display_name": changed[fid]["name"], "image_info": with_facts(row["image_info"], changed[fid]["facts"]),
-                                "made_of": {**row["made_of"], "other_size": changed[fid]["facts"]["other_size"] or []}} for fid, row in self._full(conn, some).items()])
+                                "made_of": {**row["made_of"], "other_size": changed[fid]["facts"]["other_size"] or []}} for fid, row in self._full(conn, some).items() if row["import_id"] == iid])
             for other, found in elsewhere.items():
                 conn.execute(update(imports).where(imports.c.id == other).values(found=found))
             now_ = conn.execute(select(imports.c.revised, imports.c.choices, imports.c.version).where(imports.c.id == iid)).one()
@@ -366,7 +366,8 @@ class Book:
         asked = {row["import_id"] for row in left.values()} | {one["of"] for one in returned}
         if not asked:
             return {}
-        saved = conn.execute(select(imports.c.id, imports.c.files, imports.c.found).where(imports.c.id.in_(asked)).order_by(imports.c.id)).mappings().all()
+        saved = conn.execute(select(imports.c.id, imports.c.files, imports.c.found).where(
+            imports.c.id.in_(asked), imports.c.workspace_id == self.record["workspace_id"]).order_by(imports.c.id)).mappings().all()
         now = {frozenset(map(tuple, row["made_of"]["content"])): row["display_name"] for row in new.values()}
         found = {}
         for record in saved:

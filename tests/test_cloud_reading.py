@@ -567,6 +567,173 @@ def test_a_container_changes_no_image_of_another_workspace(web, monkeypatch):
     assert not web.store.rows(fields, workspace_id=web.wid)
 
 
+def heights(web):
+    return [row["image_info"]["reading"]["heights"]["mode"] for row in web.store.rows(fields)]
+
+
+def added(web, iid, name, content):
+    [one] = web.client.post(f"/v1/workspaces/{web.wid}/imports/{iid}/files", json={"files": [{"path": name, "bytes": len(content)}]}).json()
+    web.send(iid, {one["number"]: content})
+    return one["number"]
+
+
+@pytest.mark.parametrize("how", ["taken out", "added", "another way"])
+def test_images_that_wait_are_there_at_the_end_whatever_is_asked_for_meanwhile(web, monkeypatch, how):
+    """The list of the files changes while the last one holds the reading: what was read for the exchange is still what is wanted, and is
+    not read again. Another way to read is another request, for which nothing of it holds."""
+    view, _ = another_height(web, 2)
+    on_a_pc.slow_reader(monkeypatch)
+    monkeypatch.setattr(worker.Limits, "usual", classmethod(lambda cls, _settings: cls(4000, 512, 8)))
+    monkeypatch.setattr(worker, "WIDE_SECONDS", 6.0)
+    monkeypatch.setattr(reading, "LOOK_SECONDS", 0.2)
+    number = added(web, view["id"], "hang.tif", tiff(16, 16)[0])
+    web.start(view["id"])
+    real, waiting = reading.RemoteBook.wait, []
+
+    def meanwhile():
+        time.sleep(1.5)
+        if how == "taken out":
+            web.client.delete(f"/v1/workspaces/{web.wid}/imports/{view['id']}/files/{number}")
+        elif how == "added":
+            added(web, view["id"], "c.tif", stack()[0])
+        else:
+            web.change({"field_id": web.store.rows(fields)[0]["id"], "reading": {"heights": {"mode": "plane", "first": 2}}})
+
+    def wait(book, found):
+        real(book, found)
+        waiting.append(found["key"])
+        if len(waiting) == 2:
+            threading.Thread(target=meanwhile, daemon=True).start()
+
+    monkeypatch.setattr(reading.RemoteBook, "wait", wait)
+    view = web.read(view["id"])
+    assert view["state"] == ("receiving" if how == "added" else "done") and set(heights(web)) == {"plane"} and web.whole() and not web.store.rows(waiting_fields)
+    assert len(waiting) == {"taken out": 2, "added": 2, "another way": 4}[how]
+
+
+def test_a_later_stage_that_never_reaches_the_storage_ends_as_well(web, monkeypatch):
+    """The end of the stage before it, with which nothing came, is no sign that the storage is reached."""
+    on_a_pc.slow_reader(monkeypatch)
+    monkeypatch.setattr(job_queue, "RETURNS", 2)
+    view, real, rounds = web.choose([("a.tif", tiff(16, 16)[0]), ("large.tif", tiff(16, 18)[0])]), reading.RemoteBook.bring, []
+
+    def bring(book, found, folder):
+        if found["name"] == "large":
+            raise runner.StorageError("no_answer")
+        real(book, found, folder)
+
+    monkeypatch.setattr(reading.RemoteBook, "bring", bring)
+    while web.job(view["id"])["state"] != "failed" and len(rounds) < 6:
+        rounds.append(web.container())
+        dispatch(web.store, web.client.app.state.settings, web.tickets, probe=True)
+    assert len(rounds) == 3 and web.view(view["id"])["problem"]["code"] == "storage_unavailable"
+
+
+def with_the_end(web, monkeypatch, **changes):
+    """A container that says something else at the end of its reading."""
+    real = reading.RemoteBook._ask
+
+    def ask(book, seconds=None, waits=None, **said):
+        if "end" in said:
+            said["end"] = {**said["end"], **{name: change(said["end"][name]) if callable(change) else change for name, change in changes.items()}}
+        return real(book, seconds, waits, **said)
+
+    monkeypatch.setattr(reading.RemoteBook, "_ask", ask)
+    return web.container()
+
+
+def elsewhere(web, table, workspace=None, **values):
+    """A row like the one that is there, of another import: in another workspace, or in this one."""
+    with web.store.transaction() as conn:
+        row = dict(conn.execute(select(table).limit(1)).mappings().one())
+        row |= {"id": uid(), "workspace_id": workspace or uid(), **({"client_import_id": uid()} if table is imports else {"import_id": uid()}), **values}
+        conn.execute(table.insert().values(**row))
+    return row["id"]
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_the_end_of_an_import_says_nothing_of_one_of_another_laboratory(web, monkeypatch, own):
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    aside = {"id": "k", "why": "instead", "of": "x", "content": [], "instead": [], "others": [], "numbers": [0], "path": "p", "picture": None, "count": 1, "parts": []}
+    other = elsewhere(web, imports, web.wid if own else None, found={"aside": [aside]})
+    assert with_the_end(web, monkeypatch, returned=[{"of": other, "key": "k", "name": "said"}]) == "ok" and web.view(view["id"])["state"] == "done"
+    assert web.store.one(imports, id=other)["found"]["aside"][0]["of"] == ("said" if own else "x")
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_the_end_of_an_import_changes_only_its_own_images(web, monkeypatch, own):
+    """In another workspace none, and in its own those of another import only where it takes their places."""
+    web.read(web.choose([("a.tif", tiff(16, 16)[0])])["id"])
+    other = elsewhere(web, fields, web.wid if own else None, display_name="theirs", client_upload_id=None)
+    web.choose([("b.tif", tiff(16, 18)[0])])
+    facts = {"other_size": None, "absent": ["said"]}
+    if own:
+        assert with_the_end(web, monkeypatch, changed={other: {"name": "said", "facts": facts}}) == "ok"
+    else:
+        assert with_the_end(web, monkeypatch, changed={other: {"name": "said", "facts": facts}}, gone={other: {"why": "read", "instead": None}}, heirs={other: []}) == "ok"
+    row = web.store.one(fields, id=other)
+    assert row["display_name"] == "theirs" and not row["image_info"]["reading"].get("absent") and not web.store.rows(replaced_fields)
+
+
+@pytest.mark.parametrize("what", ["came", "instead", "heirs"])
+def test_an_end_that_names_images_that_are_not_there_is_refused_as_a_whole(web, monkeypatch, what):
+    view, before = another_height(web, 1)
+    [mine] = before
+    # An image that waits for the end of another import, one of another workspace, and a number that nobody has.
+    foreign = elsewhere(web, fields, client_upload_id=None)
+    changes = {"came": {"came": lambda ids: [*ids, foreign]}, "instead": {"gone": {mine: {"why": "read", "instead": foreign}}}, "heirs": {"heirs": {mine: [uid()]}}}[what]
+    assert with_the_end(web, monkeypatch, **changes) == "failed" and web.job(view["id"])["error"] == "import_failed"
+    assert {row["id"] for row in web.store.rows(fields, workspace_id=web.wid)} == before and not web.store.rows(replaced_fields)
+
+
+def test_images_that_wait_for_the_end_of_another_import_do_not_come_with_this_one(web, monkeypatch):
+    view, before = another_height(web, 1)
+    real, other = reading.RemoteBook.wait, []
+
+    def wait(book, found):
+        real(book, found)
+        other.append(elsewhere(web, waiting_fields, web.wid))
+
+    monkeypatch.setattr(reading.RemoteBook, "wait", wait)
+    assert with_the_end(web, monkeypatch, came=lambda ids: [*ids, *other]) == "failed"
+    assert {row["id"] for row in web.store.rows(fields)} == before and web.job(view["id"])["error"] == "import_failed"
+
+
+@pytest.mark.parametrize("waits", [False, True])
+@pytest.mark.parametrize("table", ["former", "waiting", "there"])
+def test_an_image_does_not_take_the_number_of_another_one(web, monkeypatch, table, waits):
+    """Not in its own workspace either: results speak of the image that has it. One that comes back says so (`back`)."""
+    if waits:
+        another_height(web, 1)
+    else:
+        web.read(web.choose([("a.tif", tiff(16, 16)[0])])["id"])
+        web.choose([("b.tif", tiff(16, 18)[0])])
+    if table == "waiting":
+        with web.store.transaction() as conn:
+            row = dict(conn.execute(select(fields).limit(1)).mappings().one())
+            conn.execute(waiting_fields.insert().values(**{**row, "id": (taken := uid()), "import_id": uid()}, request="r", picture="k", found={}))
+        kept = waiting_fields
+    elif table == "former":
+        with web.store.transaction() as conn:
+            row = dict(conn.execute(select(fields).limit(1)).mappings().one())
+            conn.execute(replaced_fields.insert().values(**{**row, "id": (taken := uid()), "client_upload_id": None}, replaced_by=None, replaced_at=1.0, said={}))
+        kept = replaced_fields
+    else:
+        taken, kept = web.store.rows(fields)[0]["id"], fields
+    before = web.store.one(kept, id=taken)
+    monkeypatch.setattr(worker, "uid", lambda: taken)
+    web.container()
+    assert web.store.one(kept, id=taken) == before and len(web.store.rows(fields)) == 1
+
+
+@pytest.mark.parametrize("seconds", ["many", -5, 10**9, True])
+def test_the_time_that_a_container_says_at_the_end_is_written_only_where_it_can_be_one(web, monkeypatch, seconds):
+    web.choose([("a.tif", tiff(16, 16)[0])])
+    assert with_the_end(web, monkeypatch, seconds=seconds) == "ok"
+    [paid] = web.store.rows(usage_ledger)
+    assert paid["seconds"] is None and paid["usd"] == paid["reserved_usd"]  # as where nobody knows it
+
+
 @pytest.mark.parametrize("body", [{}, {"ask": {}, "news": {}}, {"ask": []}, {"ask": {"part": "other", "after": 0}}, {"end": {}}, {"addresses": [[-1, 0]]}, {"addresses": [[number, 0] for number in range(101)]}, {"other": {}},
                                   {"news": {"hashes": [{"number": 0, "copy": 0, "sha256": "none"}]}}, {"news": {"field": {"id": "x", "back": None}}}])
 def test_a_request_that_is_none_is_refused(web, body):

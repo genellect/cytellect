@@ -84,8 +84,7 @@ def _trouble_of(said: Any) -> dict[str, Any]:
 
 
 def _seconds_of(usage: Any) -> float | None:
-    seconds = usage.get("seconds") if isinstance(usage, dict) else None
-    return float(seconds) if isinstance(seconds, int | float) and not isinstance(seconds, bool) and 0 <= seconds < 86400 else None
+    return reading.seconds_of(usage.get("seconds")) if isinstance(usage, dict) else None
 
 
 def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> None:

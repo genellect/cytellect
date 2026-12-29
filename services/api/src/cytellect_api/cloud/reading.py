@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import batched
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from ..channel_assignments import assignments_at
 from ..db import (
@@ -123,9 +123,9 @@ class SentFiles:
 
 
 def request_of(record: Mapping[str, Any], forms: Mapping[str, Any]) -> str:
-    """What was asked for when an image was read: for another request it is not what is wanted. An import that is only started again asks
-    for the same."""
-    asked = [forms, record["plan"], record["choices"], [[file["place"], file.get("copy", 0)] for file in record["files"]]]
+    """How images were to be read and put together when one was read: for another request it is not what is wanted. An import that is only
+    started again asks for the same, and so does one with other files: what they change of an image, the reading finds out."""
+    asked = [forms, record["plan"], {name: value for name, value in record["choices"].items() if name != "out"}]
     return hashlib.sha256(json.dumps(asked, sort_keys=True).encode()).hexdigest()
 
 
@@ -156,8 +156,8 @@ class CloudBook(Book):
         slim = {name: self._found[name] for name in ("key", "id", "back", "returns", "chosen", "waits", "passing")}
         with self.store.transaction() as conn:
             self._leased(conn)
-            conn.execute(delete(waiting_fields).where(waiting_fields.c.import_id == self.record["id"], waiting_fields.c.picture == self._found["key"]))
-            conn.execute(delete(waiting_fields).where(waiting_fields.c.id == row["id"]))
+            own = waiting_fields.c.import_id == self.record["id"], waiting_fields.c.workspace_id == self.record["workspace_id"]
+            conn.execute(delete(waiting_fields).where(*own, or_(waiting_fields.c.picture == self._found["key"], waiting_fields.c.id == row["id"])))
             conn.execute(waiting_fields.insert().values(**row, request=request, picture=self._found["key"], found=slim))
 
     def note_hashes(self, hashes: Iterable[Mapping[str, Any]]) -> None:
@@ -180,7 +180,7 @@ class CloudBook(Book):
 
     def exchange(self, plan: Mapping[str, Any], alive=lambda: None) -> bool:
         ids = plan["came"]
-        self._come_in_all = len(set(ids))
+        self._come_in_all, self._gone = len(set(ids)), plan["gone"]
         self._coming = {row["id"]: row for some in in_pieces(ids) for row in self._waiting(some)}
         found = [self._coming[fid].pop("found") for fid in ids if fid in self._coming]
         self.former = {fid: {"id": fid, "import_id": None, "said": row["said"]} for fid, row in self._before((one["back"] for one in found if one["back"]), ("id", "said")).items()}
@@ -198,6 +198,11 @@ class CloudBook(Book):
     def _leaving(self, conn, gone: Iterable[str]) -> dict[str, dict[str, Any]]:
         if len(self._coming) != self._come_in_all:
             raise ValueError("output_missing")
+        # What takes the place of an image comes now, or is in the workspace.
+        there = {one["instead"] for one in self._gone.values() if one["instead"] is not None} - self._coming.keys()
+        if there != {fid for some in in_pieces(there) for fid in conn.execute(select(fields.c.id).where(
+                fields.c.id.in_(some), fields.c.workspace_id == self.record["workspace_id"])).scalars()}:
+            raise ValueError("output_not_allowed")
         rows = [_light(row) for some in in_pieces(gone) for row in self._full(conn, some, HELD).values()]
         return {row["id"]: row for row in sorted(rows, key=lambda row: (row["position"] is None, row["position"] or 0, row["id"]))}
 
@@ -224,19 +229,26 @@ class CloudBook(Book):
         """Nothing is deleted (SentFiles.drop)."""
 
     def ended(self, conn, more: bool, over: bool) -> None:
-        """The answer stands with the attempt, for when it is lost. What an earlier container left is used up. With the last end the job
-        is over, and paid for, in the same transaction."""
+        """The answer stands with the attempt, for when it is lost. With the last end the job is over, and paid for, in the same
+        transaction."""
         attempt = attempts.c.id == self.job["lease"]
         worker = conn.execute(select(attempts.c.worker).where(attempt)).scalar() or {}
         conn.execute(update(attempts).where(attempt).values(worker={**worker, "end": {"number": self._number, "more": more}}))
         payload = conn.execute(select(jobs.c.payload).where(jobs.c.id == self.job["id"])).scalar_one()
-        kept = {name: value for name, value in payload.items() if name not in ("carried", "pauses", "returns")}
+        # An end with which nothing came is no sign that the next stage gets on, and none that the storage is reached.
+        over_with = ("carried", "pauses", "returns") if over else ("pauses", "returns") if self._coming else ()
+        kept = {name: value for name, value in payload.items() if name not in over_with}
         conn.execute(update(jobs).where(jobs.c.id == self.job["id"]).values(payload=kept))
         if over:
             conn.execute(delete(waiting_fields).where(waiting_fields.c.import_id == self.record["id"]))
             if not job_queue.finish(self.store, conn, self.job["id"], self.job["lease"], self.job["stage"], result_dir=None, error=None, outcome=None,
                                     seconds=self._seconds, now=self._now):
                 raise GivenBack
+
+
+def seconds_of(said: Any) -> float | None:
+    """For how long a container says that it worked. None for what can be no such time: then the ledger finds it by its own clock."""
+    return float(said) if isinstance(said, int | float) and not isinstance(said, bool) and 0 <= said < 86400 else None
 
 
 def _answer_of(conn, job: Mapping[str, Any], number: int) -> bool | None:
@@ -254,13 +266,19 @@ def _light(row: Mapping[str, Any]) -> dict[str, Any]:
         "reading": {name: reading[name] for name in ("heights", "not_read", "exported") if name in reading}}}
 
 
-def _checked(store: Store, job: Mapping[str, Any], fid: Any) -> None:
-    """The number of an image comes from the container. ValueError where it is none, or that of an image of another workspace."""
+def _checked(store: Store, job: Mapping[str, Any], fid: Any, back: Any = None, waits: bool = False) -> None:
+    """The number of an image comes from the container. ValueError where it is none, or is that of another image: one that another import
+    has read, or one that others took the place of, unless this one is that image, which comes back (`back`). One that is there already is
+    this one, told a second time, unless it still `waits`."""
     if not isinstance(fid, str) or not UUID.fullmatch(fid):
         raise ValueError("output_not_allowed")
     with store.read() as conn:
         for table in (fields, replaced_fields, waiting_fields):
-            if conn.execute(select(table.c.id).where(table.c.id == fid, table.c.workspace_id != job["workspace_id"])).first():
+            row = conn.execute(select(table.c.workspace_id, table.c.import_id).where(table.c.id == fid)).first()
+            if row is None:
+                continue
+            ours = row.workspace_id == job["workspace_id"]
+            if not ours or (back != fid if table is replaced_fields else row.import_id != job["revision_id"] or waits and table is fields):
                 raise ValueError("output_not_allowed")
 
 
@@ -268,7 +286,7 @@ def destinations(store: Store, job: Mapping[str, Any], attempt: str, about: Any,
     """Where the files of an image go, before it is told of. None for an image that has its files already."""
     if not isinstance(about, dict) or not isinstance(about.get("channels"), list) or not all(isinstance(one, str) for one in about["channels"]):
         raise ValueError("output_not_allowed")
-    _checked(store, job, about.get("id"))
+    _checked(store, job, about.get("id"), about.get("back"))
     with store.read() as conn:
         workspace = conn.execute(select(workspaces).where(workspaces.c.id == job["workspace_id"])).mappings().first()
     if workspace is None or not store.workspace_is_live(workspace):
@@ -303,7 +321,7 @@ def read(store: Store, job: Mapping[str, Any], asked: Mapping[str, Any]) -> dict
             raise ValueError("invalid_request_parameters")
         with store.read() as conn:  # Asked again since the answer was lost, nothing is looked at anew.
             answer = _answer_of(conn, job, given["number"])
-        return {"more": answer if answer is not None else CloudBook(store, job, number=given["number"], seconds=given.get("seconds")).exchange(given)}
+        return {"more": answer if answer is not None else CloudBook(store, job, number=given["number"], seconds=seconds_of(given.get("seconds"))).exchange(given)}
     raise ValueError("invalid_request_parameters")
 
 
@@ -379,7 +397,7 @@ def summary(store: Store, job: Mapping[str, Any]) -> tuple[dict[str, Any], dict[
 def _news(store: Store, job: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
     found, progress = given.get("field"), given.get("progress") or {}
     if found:
-        _checked(store, job, found.get("id"))
+        _checked(store, job, found.get("id"), found.get("back"), bool(found.get("waits")))
     book = CloudBook(store, job, found)
     if given.get("hashes"):
         book.note_hashes(given["hashes"])
