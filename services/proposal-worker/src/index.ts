@@ -49,6 +49,13 @@ export interface Env extends CloudEnv, GoogleEnv {
   WEB_ENVIRONMENT?: string;
   /** Secret: the Ed25519 private key (a JWK with a kid) that signs identity statements. Without it none is issued. */
   IDENTITY_SIGNING_KEY?: string;
+  /** SHA-256 of the key with which the Web service's API asks (CYTELLECT_PROPOSAL_TOKEN there); two, separated by a comma,
+   * while the key is changed. Empty: no request of that API is accepted. */
+  HOSTED_API_TOKEN_SHA256?: string;
+  /** Monthly USD limit of a lab without its own limit on /admin. Empty: the users' default; malformed: 0. */
+  LAB_PROPOSAL_USD_MONTH?: string;
+  /** Proposal and discussion requests per lab and hour. Empty: 240; malformed: 0 (every request refused). */
+  LAB_HOURLY_REQUESTS?: string;
   /** "false" closes the invitation flow and its device tokens after migration. */
   LEGACY_INVITATIONS?: string;
 }
@@ -93,6 +100,10 @@ interface Config {
   deviceUsd: number;
   /** Requests per device and hour; 0 refuses every request. */
   hourlyRequests: number;
+  /** Monthly limit of a lab without a limit of its own; 0 refuses its requests. */
+  labUsd: number;
+  /** Requests per lab and hour; 0 refuses every request. */
+  labHourlyRequests: number;
   priceIn: number;
   priceOut: number;
   maxOutputTokens: number;
@@ -107,10 +118,12 @@ const failure = (status: number, code: string, headers?: Record<string, string>)
 const unbilledFailure = (status: number, code: string, headers?: Record<string, string>) => json(status, { code, billed: false }, headers);
 
 export const DEFAULT_HOURLY_REQUESTS = 60;
+/** A whole lab works through one key. */
+export const DEFAULT_LAB_HOURLY_REQUESTS = 240;
 
-/** Requests per device and hour: empty uses the default; anything but a non-negative integer closes (0). */
-export function hourlyRequests(value: string | undefined): number {
-  if (value === undefined || value.trim() === "") return DEFAULT_HOURLY_REQUESTS;
+/** Requests per device (or lab) and hour: empty uses the default; anything but a non-negative integer closes (0). */
+export function hourlyRequests(value: string | undefined, fallback = DEFAULT_HOURLY_REQUESTS): number {
+  if (value === undefined || value.trim() === "") return fallback;
   const number = Number(value);
   return Number.isInteger(number) && number >= 0 ? number : 0;
 }
@@ -177,6 +190,8 @@ export function readConfig(env: Env): Config | null {
     // Not conditions for enabling the service: a malformed value refuses requests (fails closed) instead.
     deviceUsd: nonNegative(env.DEVICE_PROPOSAL_USD_MONTH, DEFAULT_LIMITS.proposalUsd),
     hourlyRequests: hourlyRequests(env.DEVICE_HOURLY_REQUESTS),
+    labUsd: nonNegative(env.LAB_PROPOSAL_USD_MONTH, nonNegative(env.USER_PROPOSAL_USD_MONTH, DEFAULT_LIMITS.proposalUsd)),
+    labHourlyRequests: hourlyRequests(env.LAB_HOURLY_REQUESTS, DEFAULT_LAB_HOURLY_REQUESTS),
     maxOutputTokens, reasoningEffort: reasoningEffort as ReasoningEffort,
   };
 }
@@ -294,6 +309,20 @@ export interface HandleOptions {
   healthTimeoutMs?: number;
 }
 
+/** Whether this is the hash of the key of the Web service's API. */
+const isHostedApi = (hash: string, env: Env) =>
+  (env.HOSTED_API_TOKEN_SHA256 ?? "").split(",").map((entry) => entry.trim().toLowerCase())
+    .some((entry) => /^[0-9a-f]{64}$/.test(entry) && equal(entry, hash));
+
+/** The lab for which the Web service's API asks, with its own monthly limit; null when it names none that is in use. Only for a
+ * request with that API's key: from anybody else the header says nothing. */
+async function labOf(request: Request, auth: D1AuthStore | undefined): Promise<{ id: string; limit: number | null } | null> {
+  const id = request.headers.get("x-cytellect-lab") ?? "";
+  if (!auth || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return null;
+  const found = await auth.labInUse(id);
+  return found && { id, limit: found.proposal_usd_month };
+}
+
 const legacyInvitations = (env: Env) => env.LEGACY_INVITATIONS !== "false";
 
 export async function handle(request: Request, env: Env, store: Store, options: HandleOptions = {}): Promise<Response> {
@@ -361,8 +390,11 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     const presented = bearer(request);
     const deviceHash = presented ? await sha256(presented) : null;
     if (!deviceHash) return failure(401, "unauthorized");
+    // The Web service's API asks for a lab. Its key is no device, and the lab is the one that is counted.
+    const lab = isHostedApi(deviceHash, env) ? await labOf(request, auth) : undefined;
+    if (lab === null) return failure(403, "lab_unknown");
     // User-bound tokens from the e-mail login first; invitation tokens only during migration.
-    const user = auth ? await lookupDevice(auth, env, deviceHash, now) : { kind: "none" as const };
+    const user = lab ? { kind: "lab" as const } : auth ? await lookupDevice(auth, env, deviceHash, now) : { kind: "none" as const };
     if (user.kind === "revoked") return failure(403, "revoked");
     if (user.kind === "expired" || (user.kind === "none" && !(legacyInvitations(env) && await store.deviceActive(deviceHash)))) {
       return failure(401, "unauthorized");
@@ -399,17 +431,20 @@ export async function handle(request: Request, env: Env, store: Store, options: 
     // The hourly limit stops runaway or abusive clients. It counts only well-formed requests (so the release
     // probes without an Idempotency-Key or with an empty body are never counted), before the request ID is
     // recorded, so a client that keeps sending cannot keep adding request rows.
-    const wait = await store.countHourlyRequest(deviceHash, now, config.hourlyRequests);
+    const counted = lab ? `lab:${lab.id}` : deviceHash;
+    const wait = await store.countHourlyRequest(counted, now, lab ? config.labHourlyRequests : config.hourlyRequests);
     if (wait !== null) return json(429, { code: "rate_limited", retry_after_seconds: wait });
-    if (!(await store.claimRequest(deviceHash, requestId.toLowerCase(), now))) return failure(409, "duplicate_request");
+    if (!(await store.claimRequest(counted, requestId.toLowerCase(), now))) return failure(409, "duplicate_request");
     const period = month(now);
     const reservation = crypto.randomUUID();
     const amount = discussion ? discussionWorstCaseUsd(modelConfig, checked.context) : worstCaseUsd(modelConfig, checked.context, checked.previews);
     // A user-bound device counts against its user's limit only; a legacy device against its own allowance.
-    const admitted = user.kind === "ok"
+    const admitted = lab
+      ? await store.reserveForLab(reservation, period, amount, config.budget, now, lab.id, lab.limit ?? config.labUsd)
+      : user.kind === "ok"
       ? await store.reserveForUser(reservation, period, amount, config.budget, now, user.email, user.limits.proposal_usd_month, deviceHash)
       : await store.reserveForDevice(reservation, period, amount, config.budget, now, deviceHash, config.deviceUsd);
-    if (admitted === "user" || admitted === "device") return json(429, { code: "quota_exceeded", resets_at: nextMonth(now) });
+    if (admitted === "user" || admitted === "device" || admitted === "lab") return json(429, { code: "quota_exceeded", resets_at: nextMonth(now) });
     if (admitted === "budget") {
       // The hold also fails when a budget incident opened after the check above: that is not a reached budget.
       if (await store.budgetBlocked()) {
@@ -433,7 +468,7 @@ export async function handle(request: Request, env: Env, store: Store, options: 
         model: result.model, promptVersion, inputTokens: result.inputTokens,
         cachedInputTokens: result.cachedInputTokens, outputTokens: result.outputTokens, calls: result.calls,
         ...(result.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: result.cacheWriteTokens }),
-      } : undefined, false, options.now?.() ?? Date.now());
+      } : undefined, false, options.now?.() ?? Date.now(), lab !== undefined);
       notify(config.budget, noticesAfterSettlement);
       return json(200, { draft: result.draft, model: result.model, prompt_version: promptVersion }, callHeaders(result));
     } catch (error) {
@@ -441,7 +476,7 @@ export async function handle(request: Request, env: Env, store: Store, options: 
       // that is unknown (no response, a gateway's error, an unreadable or unusable answer) stays at the reserved amount.
       const { spent, usage, billed } = failedSettlement(error, amount, modelConfig);
       await store.settle(reservation, period, spent, usage ? { ...usage, model: modelConfig.model, promptVersion } : undefined,
-        error instanceof ModelError && error.code === "model_usage_exceeded", options.now?.() ?? Date.now());
+        error instanceof ModelError && error.code === "model_usage_exceeded", options.now?.() ?? Date.now(), lab !== undefined);
       notify(config.budget, noticesAfterSettlement);
       if (error instanceof ModelError && error.validatedDraft !== undefined) {
         return json(200, { draft: error.validatedDraft, model: error.model ?? modelConfig.model, prompt_version: promptVersion },

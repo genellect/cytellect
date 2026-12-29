@@ -73,6 +73,13 @@ WEB_ENVIRONMENT = ""
 # Address of the Web app (for example "https://app.example.org"), for the mail to a person whom the owner put in a
 # lab on /admin. Empty or malformed: that mail is not sent, and /admin says so.
 WEB_APP_ORIGIN = ""
+# Proposals and discussions that the API of the Web service asks for (docs/proposal-service.md#usage-limits). SHA-256 of
+# that API's key, in hex; two, separated by a comma, while the key is changed. Empty refuses the API's requests.
+HOSTED_API_TOKEN_SHA256 = ""
+# Monthly USD limit of a lab without its own limit on /admin. Empty uses the users' default; a malformed value refuses.
+LAB_PROPOSAL_USD_MONTH = ""
+# Requests per lab and hour. Empty uses 240; a malformed value refuses every request of a lab.
+LAB_HOURLY_REQUESTS = ""
 
 [observability]
 enabled = false
