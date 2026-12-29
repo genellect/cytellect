@@ -211,7 +211,8 @@ value of the table: whether a background is subtracted is decided for all images
 ([how brightness is decided](#how-brightness-is-decided-100-2026-12-25)). Every measured region and,
 for compartments and cells, every nucleus of the source revision is left out of the background. Policy `1.4.0/raw_intensity`
 (2026-12-26, Methods `1.6.0`) adds to every nucleus the mean and the number of pixels of
-[the ring around it](#the-ring-around-a-nucleus-100-2026-12-26), `ring_mean` and `ring_px`, and changes nothing else. New analyses that the server
+[the ring around it](#the-ring-around-a-nucleus-100-2026-12-26), `ring_mean` and `ring_px`, and changes nothing else. After the correction of an outline the rings of all nuclei are measured again, also where the other values are taken
+from the saved table: the ring of a nucleus ends at the next one. New analyses that the server
 plans use 1.4.0; the screens of the PC name 1.3.0. An
 analysis that holds raw values keeps their version for the images that are added to it (`region_enqueue.raw_version_of`), so
 that one figure never mixes them. Tables of 1.1.0 and 1.3.0 stay as they are and replay to the same bytes.
@@ -2090,7 +2091,8 @@ the lowest value plus a tenth of the way up to the smaller of the highest tops o
   Where no nucleus lies in it and the nuclei on both sides of it are at least fourfold apart, `L` is their distance and 1 in
   1,000 is enough: the smoothing hides how far a few nuclei really lie apart.
 
-The limit is the middle of the widest such stretch. Fewer than 10 nuclei show no populations. When the nuclei of every
+The limit is the middle of the widest such stretch. Fewer than 10 nuclei show no populations, and no limit lies at the background or below it: there a few outlines on dark places divide from all
+nuclei, and the slider, which multiplies the distance from the background, could not reach the nuclei. When the nuclei of every
 experiment divide, each has its own limit.
 
 **One place for the others.** An experiment that divides always has its own limit. For those that do not, when a brightness means the
@@ -2302,25 +2304,35 @@ Where all images were taken alike, the limits are those of 1.0.0. The classes ar
 is hardly ever the same twice: times within a tenth are one setting. A request names the version (`gate_protocol`), and a saved figure
 keeps the one that it was made with. The slider moves the limits of all classes together.
 
+**In doubt no share.** Where the rule of 1.0.0 cannot tell the positive nuclei of one class, no share is given for the whole comparison
+(`measured: false`), until the researcher sets the slider. A control without the first antibody settles only the class that it was taken in. A limit
+that no other experiment of its class confirms is said to be so (`limit_unconfirmed`), and hardly any positive nucleus is counted for every experiment
+(`few_positive`), over all its classes.
+
 **Why.** In the E-cadherin study of Zenodo 7950222 the images of one staining were taken with six gains, four laser powers and four
 pinholes. One limit for all of them fits none. Percent positive (CRISPR / DMD / healthy) in two of its three stainings, 60 images; the
-third has not been looked at. The value is the mean over nucleus and ring:
+third has not been looked at. **By itself the software gives no share here:** 13 of the 14 limits over nucleus and ring are not known. The
+numbers are those of the place where the slider starts:
 
 | | first staining | second staining |
 |---|---|---|
 | Counted by the authors | 12.9 / 0.1 / 15.1 | 9.8 / 0.1 / 4.4 |
-| 1.0.0, inside the nucleus | 2.2 / 0.4 / 1.2 | 17.6 / 3.9 / 1.6 |
-| 1.1.0, inside the nucleus | 17.6 / 1.8 / 4.9 | 6.3 / 1.0 / 4.8 |
-| **1.1.0, nucleus and ring** | 16.8 / 0.7 / 4.9 | 5.6 / 0.6 / 4.8 |
+| 1.0.0, inside the nucleus | 2.0 / 0.3 / 1.0 | 1.7 / 0.1 / 0.2 |
+| 1.1.0, inside the nucleus | 68 / 51 / 12 | 83 / 81 / 4.9 |
+| **1.1.0, nucleus and ring** | 17.0 / 0.7 / 4.9 | 5.9 / 0.7 / 4.8 |
+
+In the third row a few dark nuclei divide from all the others. Such a limit is not believed, but the slider starts there.
 
 **What it does not do.**
 
-- **Flat, dim cells are missed.** In this study the positive cells are flat, and their membrane lies 10 to 20 µm from the nucleus. The
-  authors saw the pattern of the membranes; this rule sees how bright a cell is next to its nucleus. It finds the bright cells of a
-  colony and misses the dim ones beside them. That DMD has almost none comes out; how many the others have does not (healthy, first
-  staining: 5% instead of 15%), nor which of the two has more. Single images agree badly with the counts (correlation 0.27 and 0.79).
-- **A group with settings of its own.** Where most nuclei of such a group are positive, they are taken for the negative ones and its
-  share shrinks. A brightness of other settings says nothing here, so nothing can repair that. The comparison gives no P value for groups
+- **Give a share by itself for most stains.** It gives none in the six public studies tried here (E-cadherin; Ebola virus in organoids; CD8 in tumours;
+  5-EU, c-Fos and cPARP in the nucleus): most of their limits lie in one population. The brightness is compared all the same.
+- **Flat, dim cells are missed.** In the E-cadherin study the positive cells are flat, and their membrane lies 10 to 20 µm from the nucleus. The
+  authors saw the pattern of the membranes; this rule sees how bright a cell is next to its nucleus. From the start of the slider DMD has
+  almost none, as it should; how many the others have does not come out (healthy, first
+  staining: 5% instead of 15%), nor which of the two has more. Single images agree badly with the counts (correlation 0.27 and 0.81).
+- **A group with settings of its own.** Where most nuclei of such a group are positive, nothing tells it: no share is given, and the slider starts as if they
+  were the negative ones. A brightness of other settings says nothing here, so nothing can repair that. The comparison gives no P value for groups
   that were taken differently in most experiments, and says so.
 
 ### The place of a stain 1.0.0 (2026-12-26)
@@ -2358,9 +2370,13 @@ cells not yet.
 | Human Protein Atlas: 10 nuclear proteins, one image each | 1.91 to 20.7 | nucleus, 10 of 10 |
 | 20 proteins of membrane, cytoplasm and organelles; microtubules in the same 30 images | 0.25 to 1.68; 0.14 to 1.21 | cell, 50 of 50 |
 | Zenodo 6643470, three nuclear stains; c-Fos (Zenodo 14228726) | 2.18, 2.63, 6.52; 2.75 | nucleus |
-| E-cadherin, vimentin (Zenodo 7950222) | 1.13, 0.85 | cell |
+| E-cadherin, vimentin (Zenodo 7950222) | 1.14, 0.85 | cell |
 | GLUT1, CD8 in tumours; Ebola virus and epithelial marker in organoids (Zenodo 17586960) | 1.07, 1.03; 0.97, 0.90 | cell |
 | cPARP (Zenodo 11237850): dead round cells are bright all over | 1.13 | cell by the pixels, nucleus by its name |
+
+In 54 of the 60 images with E-cadherin, one of the 9 of the organoids and all 8 of the tumours, nuclei and their surroundings leave less than 40% of the place
+free, so that [the background](#how-brightness-is-decided-100-2026-12-25) can hold light of the cells. Without these images the first two studies have the same places (1.16, 0.75; 0.96); for the
+tumours it could not be tried.
 
 The nuclear proteins of the atlas end at 1.91 and the others at 1.68: the gap is narrow, and an image with few cells can fall on the wrong
 side. The ratio of log2 follows the treatment: NF-κB −0.27 without TNF and 1.55 after 30 minutes; FKHR-EGFP −0.50, 0.41 and 2.02 in three
@@ -2379,9 +2395,9 @@ The wells and the fields of S-BIAD478 are no independent experiments. The ring o
 S-BIAD2275, in nearly the same order. The frames were read one by one without their pixel size, so a nucleus counted as 12 µm wide.
 
 **Why not the ring alone.** It holds few pixels, and the noise of a dark place makes positive cells. In organoids where about 560 specks
-had been outlined as nuclei, the ring alone called 27% of the cells without virus positive on the first day (nucleus and ring 6%; with virus 23%). The mean brightness of
+had been outlined as nuclei, the ring alone called, with the limits of 2026-12-26, 27% of the cells without virus positive on the first day (nucleus and ring 6%; with virus 23%). The mean brightness of
 whole images gave the wrong order in the E-cadherin study, and the stained area in the organoids; neither is offered in its place.
-Of CD8 in tumours more cells are called positive (up to 8%) than one sees in the picture (about 1% in the part looked at).
+Of CD8 in tumours more cells lie above the start of the slider (up to 8%) than one sees in the picture (about 1% in the part looked at).
 
 ### Unresolved-nucleoli policy 1.0.0 (2026-10-26)
 
