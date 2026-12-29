@@ -383,11 +383,11 @@ class Objects:                                            # boto3 は作る時�
 - 新規 `api/cloud/bundle.py`、`worker/cloud/__init__.py`、`worker/cloud/bundle_store.py`、`worker/cloud/run.py`。
 - 変更 `worker/supervision.py`：`execute(store, settings, job, session=None, extra=None)`。`extra` は `request.json` に足す項目で、いまの呼び方では何も変わらない。
 - 変更 `worker/child.py`：`request.json` に `bundle` があれば、`Store` の代わりに `BundleStore` を開く。セッション（`session`）では、仕事ごとに開き直す。処理の後に `store.missing` が空でなければ、`bundle_incomplete` で失敗にする（1 枚ごとの失敗として飲み込まれた読み取りも、見逃さないため）。`worker/cloud/` は、`bundle` がある時だけ読み込む。`ERROR_CODES` に `bundle_incomplete`、`bundle_file_damaged`、`stored_file_damaged`、`image_reader_changed` を足す。
-- 新規 `tests/bundle_plugin.py`、`tests/test_cloud_bundle.py`、`tests/test_cloud_run.py`。変更 `.github/workflows/ci.yml`。
+- 新規 `tests/bundles.py`、`tests/bundle_plugin.py`、`tests/bundle_files.py`、`tests/test_cloud_bundle.py`、`tests/test_cloud_run.py`。変更 `.github/workflows/ci.yml`、`worker/figure_render.py`（保存先が台の手元の時は `share_unchanged` を呼ばない）。
 
 **仕様**
 
-`job_bundle(store, job) -> Bundle`（`rows`、`files`、`absent`）。行は `store.one()`、`store.rows()`、`store.read()` で読む。保存した結果も読むので、書き込みの取引の外で呼ぶ。どの仕事にも、その `jobs` の 1 行と、`title`、`owner`、`created_by`、`analysis_plan` を空にした `workspaces` の 1 行を入れる。版の行は、`outcome`（K2-1）も含めてそのまま入れる。
+`job_bundle(store, job) -> Bundle`（`rows`、`files`、`absent_rows`、`absent_files`）。行は `store.one()`、`store.rows()`、`store.read()` で読む。保存した結果も読むので、書き込みの取引の外で呼ぶ。どの仕事にも、その `jobs` の 1 行と、`title`、`owner`、`created_by`、`analysis_plan` を空にした `workspaces` の 1 行を入れる。どの行も、`lab_id` と `storage` を空にする（結果の場所 `result_dir` とファイルの名前には、研究室の番号が残る）。保存した報告を読めない時は、そのファイルをそのまま入れ、仕事が自分のコードで失敗する。版の行は、`outcome`（K2-1）も含めてそのまま入れる。
 
 | 仕事 | ほかの行 | ファイル |
 |---|---|---|
@@ -402,14 +402,14 @@ class Objects:                                            # boto3 は作る時�
 - 旧形式の版では、`<役割>.npy`、`masks.npz`、`synthetic-truth.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
 - 図の描き直しは、元の結果と同じになったファイルを、同じディスクの 1 つのファイルにまとめる（`worker/kept_files.py` の `share_unchanged`、F6）。台では元の結果が手元にないので、呼ばない。
 - ほかの解析の版を指す番号は、行を入れずに `absent` に入れる。ない行とないファイルも `absent` に入れ、台は、PC 版で見つからなかった時と同じように扱う。
-- `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_arrays`（K5-1）で、記録した読み取りの番号で作る。ファイルが記録と違えば `bundle_file_damaged`、同じ配列を作れなければ `image_reader_changed`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
+- `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_arrays`（K5-1）で、記録した読み取りの番号で作る。取れなければ 3 回までやり直し、`storage_unavailable` で終える。1 つでも取れなければ、残りは取らない。ファイルが記録と違うか、保管先にない（403、408、429 を除く 4xx）時は、やり直さずに `bundle_file_damaged`、同じ配列を作れなければ `image_reader_changed`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。
 - `run_bundle(root, work, session=None, cancel=None, memory_mb=4096) -> Ended(error, output, outcome, peak_rss_mb)`：手元の SQLite（`Store(root)`）の全部の行を消し、束の行を入れ、仕事を `running` にして、いまの `supervision.execute` を `extra={"bundle": …}` で呼ぶ。`cancel` が立ったら手元の仕事を `cancelled` にする（監視が 1 秒以内に子を止める）。`outcome` は、K2-1 の `outcomes.attempt_outcome(job, output)` の値。`workspaces` の行は、`deleted` を偽、`expires` を今から 1 日後に替えて入れる（クラウドの `expires` は作った時の 24 時間後のまま延びず、手元の `Store` は `ttl` なので、替えないと、1 日たった解析の仕事がすべて止まる）。設定は `Settings(root, fiji_executable=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""), job_timeout_seconds=work["run_seconds"], worker_memory_mb=memory_mb)` を手元で作り、AI の鍵などを渡さない。`memory_mb` は、K22 だけが 600 にする。
 
 **手順** `worker/` の 2 つの小さな変更、`bundle.py`、`bundle_store.py`、`run.py`、`tests/bundle_plugin.py`、CI の順。
 
 **試験**
 - `tests/bundle_plugin.py` は、`PYTHONPATH=tests` と `-p bundle_plugin` で読み込むと、試験の中の `supervision.execute` を「束を作り、空のフォルダーで `run_bundle` を動かし、`kept_files` だけを戻す」形に替える。既存の試験をそのまま使えるので、処理が新しい行を読むようになった時に気づける。
-- JB-10：CI に、変更が `services/` か `packages/analysis/` にある時の仕事 `bundle` を足し、`scripts/run_test_shards.py`（`-p` はそのまま `pytest` に渡る）の 4 並列で、解析を最後まで動かす 24 の試験のファイル（一覧は `tests/bundle_plugin.py` に置く）を動かす。手元の試作では、K2-1 を当てる前も後も、150 件のうち 148 件が合格した。残る 2 件は、残さないと決めたファイルを直接見る試験（`tests/test_common_statistics_api.py::test_the_statistics_job_draws_the_representative_images_it_was_asked_for`、`tests/test_gfp_gated_statistics_api.py::test_gated_comparison_description_and_export_through_jobs`）で、理由を書いて外す。
+- JB-10：CI に、Python に関わる変更で動く仕事 `bundle-tests` を足し、仕事を最後まで行う 47 の試験のファイル（一覧は `tests/bundle_files.py`）を、束だけで動かす。台を通さずに仕事の関数を直接呼ぶ試験（核小体、核質、まとめ、書き出し）も、同じプロセスの中で束だけを渡して動かす。配列を直接書き換える試験など、PC だけにあるものを見る 13 の試験は、`tests/bundle_plugin.py` に理由を書いて外す。
 - `tests/test_cloud_bundle.py`：表の行ごとに、足りない行かファイルを 1 つ抜くと `bundle_incomplete` になる。ほかの解析の番号を条件に入れても、その行が束に入らない。ログイン、招待、AI との会話の表が束に入らない。仕事の処理が `store.read()` で直接問い合わせる所が、いまの 5 か所（`common_statistics.py`、`descriptive.py`、`region_comparisons.py`）から増えたら失敗する。
 - `tests/test_cloud_run.py`：作ってから 2 日たった解析の仕事が、束だけで終わる。公開画像で、核、核小体、核質、まとめ、編集の 5 つの解析と統計を、いまの動かし方と束の両方で動かし、残すファイルが 1 バイトも違わない。書き出しと図は、時刻の入る ZIP と描画の記録を除いて中身を比べる。
 

@@ -5,7 +5,7 @@ CI は、PR の待ちを短くすることを優先して組む。PR では Linu
 | 段階 | 実行するジョブ | 役割 |
 |---|---|---|
 | PR | 変更したファイルに関係する Linux のジョブ（統合試験を除く） | マージの条件。PR の head で成功してからマージする |
-| `main` | すべてのジョブ（Windows と統合試験を含む。PC 版にない `cloud-image` を除く） | 配布の根拠。失敗したら次の PR より先に直す |
+| `main` | すべてのジョブ（Windows と統合試験を含む。PC 版にない `cloud-image` と `bundle-tests` を除く） | 配布の根拠。失敗したら次の PR より先に直す |
 
 `main` の実行は、後のマージで取り消さない。実行ごとに別の concurrency group にするため、次のマージの実行が待っている実行を置き換えることもなく、複数の実行が並行して走る。こうして `main` のどのコミットにも完全な結果が残り、マージが続いても、CI が通った前のコミットを配布できる（[配布の条件](#配布の条件)）。PR と、`main` 以外のブランチでの手動実行は、同じ PR・ブランチの新しい実行が古い実行を取り消す。
 
@@ -28,9 +28,10 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `fast-path-tests` | 同じテスト一式を、まだ配布していない速い計算の道すじ（環境変数 `CYTELLECT_FAST_PATHS`、`cytellect_analysis/options.py`）を全部有効にして実行する。結果が変わらないことを確かめる | Python に関わる変更 |
 | `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` をランナーに入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `python-tests` だけ） | Python に関わる変更 |
 | `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`） | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
+| `bundle-tests` | 仕事を最後まで行う試験を、Web サービスの解析の台に渡す行とファイル（束）だけで動かす（[bundle_plugin.py](../tests/bundle_plugin.py)）。仕事が新しい行やファイルを読むようになると、`bundle_incomplete` で落ちる。その時は `api/cloud/bundle.py` に足す | Python に関わる変更（`main` への push では動かさない。`cloud-image` と同じ理由） |
 | `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
 | `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |
-| `python` | 上の 6 つがすべて成功したこと（`main` への push では `cloud-image` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
+| `python` | 上の 7 つがすべて成功したこと（`main` への push では `cloud-image` と `bundle-tests` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出しと、その中にシークレットがないこと（`main` への push では調べない。`cloud-image` と同じ理由）、その画面のブラウザ試験（`apps/web/cloud-tests`。入口、中継サービス、API を `scripts/cloud_stack.py` で手元につなぐ。アカウントは要らない）、画像の確認がブラウザーと登録で同じこと | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
