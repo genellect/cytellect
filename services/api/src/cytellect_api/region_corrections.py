@@ -51,6 +51,8 @@ from .workspace_selection import (
 # Corrections that are calculated at the same time have so many pixels together; a larger image is alone. Who has no turn within
 # these seconds is told to try again.
 PIXELS_AT_ONCE, TURN_SECONDS = 12_000_000, 10
+# Each of them, and each that waits for its turn, holds one of the 40 threads that answer all requests. The page sends one at a time.
+CORRECTIONS_AT_ONCE, WAITING_AT_ONCE = 4, 4
 # What a revision says of the one change that made it. Its successor has a change of its own.
 CHANGES = ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")
 
@@ -128,19 +130,29 @@ class _Turns:
     """How much is calculated at the same time."""
 
     def __init__(self) -> None:
-        self._free, self._taken = threading.Condition(), 0
+        self._free, self._taken, self._running, self._waiting = threading.Condition(), 0, 0, 0
 
     @contextmanager
     def turn(self, pixels: int) -> Iterator[None]:
+        def fits() -> bool:
+            return not self._running or (self._running < CORRECTIONS_AT_ONCE and self._taken + pixels <= PIXELS_AT_ONCE)
+
         with self._free:
-            if not self._free.wait_for(lambda: not self._taken or self._taken + pixels <= PIXELS_AT_ONCE, TURN_SECONDS):
-                raise HTTPException(503, "busy_try_again")
-            self._taken += pixels
+            if not fits():
+                if self._waiting >= WAITING_AT_ONCE:
+                    raise HTTPException(503, "busy_try_again")
+                self._waiting += 1
+                try:
+                    if not self._free.wait_for(fits, TURN_SECONDS):
+                        raise HTTPException(503, "busy_try_again")
+                finally:
+                    self._waiting -= 1
+            self._running, self._taken = self._running + 1, self._taken + pixels
         try:
             yield
         finally:
             with self._free:
-                self._taken -= pixels
+                self._running, self._taken = self._running - 1, self._taken - pixels
                 self._free.notify_all()
 
 
@@ -266,7 +278,7 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
         return next((item.get("error") or item["reason"] for item in (*report["field_failures"], *report["excluded_failed_fields"])
                      if item["field_id"] == fid), "region_field_analysis_failed")
 
-    def nucleoplasm_config(of, before, nucleoli: str, fid: str) -> dict[str, Any] | None:
+    def nucleoplasm_config(of, before, nucleoli: str, fid: str) -> dict[str, Any]:
         """The settings with which the adopted nucleoplasm is made again from the corrected nucleoli. What the researcher has left
         out of it stays left out as long as it is there."""
         config = {name: deepcopy(value) for name, value in before["config"].items() if name not in (*CHANGES, "reuse_revision")}
@@ -276,10 +288,7 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
 
             there = nuclei_with_nucleoplasm(of, config["recipe"], before["workspace_id"], fid, config["field_snapshot"][fid]["image_info"])
             config["exclusions"] = [item for item in config["exclusions"] if item["region_id"] is None or item["region_id"] in there]
-        try:
-            bind_revision_plan(config, store.one(workspaces, id=before["workspace_id"])["analysis_plan"], parent_config=before["config"])
-        except HTTPException:
-            return None  # The plan was changed since: the researcher asks for the nucleoplasm again, as today.
+        bind_revision_plan(config, store.one(workspaces, id=before["workspace_id"])["analysis_plan"], parent_config=before["config"])
         return config
 
     def shown(of, before, row, fid: str) -> dict[str, Any]:
@@ -302,8 +311,14 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
 
     def saved(rev, body: RegionCorrection, made: list[_Made], places: list[str]) -> tuple[dict[str, Any], list[dict[str, str]]]:
         """The one transaction in which the correction comes to be. Returns the new selection, and what is no longer adopted."""
-        wid, now = rev["workspace_id"], time.time()
+        from cytellect_worker.leftovers import CORRECTION_SECONDS
+
+        wid = rev["workspace_id"]
         with store.transaction() as conn:
+            now = time.time()
+            # A computer that slept meanwhile: the clean-up may take the files of so old an attempt at any moment.
+            if now - min(one.row["created"] for one in made) > CORRECTION_SECONDS / 2:
+                raise HTTPException(503, "busy_try_again")
             touch(conn, wid)
             selection, entry = adopted(conn, rev, body)
             before = dict(entry)
@@ -364,13 +379,12 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
                 raise HTTPException(422, reason)
             if revision_target(rev) == "nucleoli" and plasm and plasm["config"]["recipe"].get("nucleolar_revision_id") == rev["id"]:
                 of = _Unsaved(store, made)
-                if again := nucleoplasm_config(of, plasm, first.row["id"], fid):
-                    second = planned(plasm, again)
-                    with store.transaction() as conn:
-                        touch(conn, wid)
-                        begun(conn, second, made)
-                    if measured(second, of, fid, Correction(replaced=dict(plasm)) if quick else None):
-                        forget([made.pop()])  # The nucleoli are right all the same.
+                second = planned(plasm, nucleoplasm_config(of, plasm, first.row["id"], fid))
+                with store.transaction() as conn:
+                    touch(conn, wid)
+                    begun(conn, second, made)
+                if measured(second, of, fid, Correction(replaced=dict(plasm)) if quick else None):
+                    forget([made.pop()])  # The nucleoli are right all the same.
             of = _Unsaved(store, made)
             results = [shown(of, one.before, one.row, fid) for one in made]
             sent = [{"id": one.job, "kind": "analysis", "workspace_id": wid, "lease": one.attempt} for one in made]

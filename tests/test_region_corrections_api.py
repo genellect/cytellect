@@ -534,6 +534,46 @@ def test_large_images_take_turns(monkeypatch):
         pass
 
 
+def test_only_a_few_corrections_hold_a_thread_of_the_server(monkeypatch):
+    """All others are told at once, so that every other request is still answered."""
+    turns, entered, end = region_corrections._Turns(), [], threading.Event()
+
+    def calculating():
+        with turns.turn(1):
+            entered.append(1)
+            end.wait(60)
+
+    most = region_corrections.CORRECTIONS_AT_ONCE + region_corrections.WAITING_AT_ONCE
+    threads = [threading.Thread(target=calculating) for _ in range(most)]
+    [thread.start() for thread in threads]
+    deadline = time.monotonic() + 30
+    while (len(entered), turns._waiting) != (region_corrections.CORRECTIONS_AT_ONCE, region_corrections.WAITING_AT_ONCE) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    began = time.monotonic()
+    with pytest.raises(region_corrections.HTTPException) as refusal, turns.turn(1):
+        pass
+    assert refusal.value.status_code == 503 and time.monotonic() - began < region_corrections.TURN_SECONDS / 2
+    end.set()
+    [thread.join(60) for thread in threads]
+    assert len(entered) == most and (turns._running, turns._waiting, turns._taken) == (0, 0, 0)
+
+
+def test_a_correction_that_slept_with_the_computer_is_sent_again(nuclei, monkeypatch):
+    """Its files may be taken by the clean-up at any moment."""
+    body, publish = nuclei.request("nuclei", *replacing(nuclei)), LocalFiles.publish_run
+    clock = SimpleNamespace(time=time.time)
+    monkeypatch.setattr(region_corrections, "time", clock)
+
+    def asleep(*given):
+        clock.time = lambda: time.time() + leftovers.CORRECTION_SECONDS / 2 + 1
+        return publish(*given)
+
+    monkeypatch.setattr(LocalFiles, "publish_run", asleep)
+    refused(nuclei, "nuclei", body, 503, "busy_try_again")
+    monkeypatch.setattr(LocalFiles, "publish_run", publish)
+    nuclei.shows(nuclei.send("nuclei", body).json())
+
+
 # In the Web service
 
 @pytest.fixture
