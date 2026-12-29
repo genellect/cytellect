@@ -138,7 +138,7 @@ class Files(Protocol):
 **目的** 登録、結果の公開、削除も窓口に通し、窓口を通らない読み書きが増えないことを、試験で守る。
 
 **いまの動き**（変える前の `44d62b5c8`）
-- 画像と表の登録は、公開先のフォルダーに直接書き、失敗したら消す。染色ごとの画像（`api/regions.py` の `upload_region_field`）、OME（`api/region_ome.py` の `upload_ome`）、旧形式の画像、作り物の画像、数値の表（`api/app.py` の `upload_field`、`synthetic`、`import_table`）の 5 つ。どれも、K2-1 の後は、書き終えてから取引を開く。K2-2 の後は、COMMIT の答えが届かない時（`CommitUnanswered`）だけ、書いたファイルを残す。
+- 画像と表の登録は、公開先のフォルダーに直接書き、失敗したら消す。染色ごとの画像（`api/regions.py` の `upload_region_field`）、OME（`api/region_ome.py` の `upload_ome`）、旧形式の画像、数値の表（`api/app.py` の `upload_field`、`import_table`）の 4 つ。どれも、K2-1 の後は、書き終えてから取引を開く。K2-2 の後は、COMMIT の答えが届かない時（`CommitUnanswered`）だけ、書いたファイルを残す。
 - 結果の場所は `store.relative_path(output)` で記録する（`worker/supervision.py` の `execute` と、公開デモの `_executor.py` の `run_job`、`build.py` の `execute_job`）。
 - 削除は、`cleanup`（`worker/main.py`）が呼ぶ `purge_workspace`（K2-1）が、2 つの取引の間で行う。
 - 画像の確認の写し（`api/intake.py` の 2 か所）と、`cleanup` が見る `runs` と `workspaces` は、`safe_path` で引く。
@@ -179,7 +179,7 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
   - 子プロセスに設定を渡す文（`configuration["data_dir"] = str(settings.data_dir)`）と、子プロセスがそれを受け取る文だけは、どこにあってもよい。設定の辞書からほかの所で `data_dir` を取り出すと、挙げる。
   - ほかで見つけたら、ファイルと行を示して失敗する。`cloud` の窓口（`api/cloud/files.py`、K5-1）は、作る時に一覧へ足す。
 
-**手順** `api/files.py` に 3 つの関数を足す。表、チャンネル別、OME、旧形式、合成の登録の順に移す。`publish_run`、`purge_workspace` を移す。最後に `tests/test_file_access.py` を足す。
+**手順** `api/files.py` に 3 つの関数を足す。表、チャンネル別、OME、旧形式の登録の順に移す。`publish_run`、`purge_workspace` を移す。最後に `tests/test_file_access.py` を足す。
 
 **試験**
 - `tests/test_files.py`

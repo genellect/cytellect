@@ -35,6 +35,14 @@ def squares(shape):
     return np.where((rows % 12 < 4) & (columns % 12 < 4), 900, 100).astype(np.uint16)
 
 
+def otsu_lowest(values):
+    """The lowest value above Otsu's threshold, from its definition: of all splits, the one with the most variance between."""
+    levels = np.unique(values)
+    parts = [(values < level, level) for level in levels[1:]]
+    return max(parts, key=lambda part: part[0].mean() * (1 - part[0].mean())
+               * (values[part[0]].mean() - values[~part[0]].mean()) ** 2)[1]
+
+
 def count(labels):
     return len(np.unique(labels[labels > 0]))
 
@@ -109,18 +117,18 @@ def fiji():
 @pytest.mark.fiji
 def test_real_cpu_stardist_and_nucleoli(tmp_path, fiji):
     image = dna_image("A22")
-    channels = {"dapi": image, "ncl": squares(image.shape)}
+    # Stripes of eight values, 2 px each: where the threshold lies between them shows in what is taken.
+    stripes = np.broadcast_to(100 + 100 * (np.arange(image.shape[1]) // 2 % 8), image.shape).astype(np.uint16)
+    channels = {"dapi": image, "ncl": stripes}
     original = {key: value.copy() for key, value in channels.items()}
     nuclei, nucleoli, provenance = detect(channels, Recipe(), tmp_path, fiji)
     assert nuclei.shape == image.shape
     assert count(nuclei) == count(recorded_nuclei("A22")) == 93
     validate_labels(nuclei, nucleoli)
-    # In every nucleus with both numbers the higher one is found, and nothing where there is one number alone.
-    bright = channels["ncl"] == 900
-    assert bright[nucleoli > 0].all()
-    both = {label for label in range(1, 94) if 0 < bright[nuclei == label].mean() < 1}
-    assert set(np.unique(nuclei[nucleoli > 0])) <= both and len(both) == 92
-    assert {int(label) for label, state in provenance["nucleolar_states"].items() if state == "candidate"} == both
+    for label in range(1, 94):
+        inside = nuclei == label
+        np.testing.assert_array_equal(nucleoli[inside] > 0, stripes[inside] >= otsu_lowest(stripes[inside]), str(label))
+    assert set(provenance["nucleolar_states"].values()) == {"candidate"}
     assert provenance["headless"] is True
     assert provenance["automatic_detection_admission"] == {
         "profile": "standard-2g", "applied": True, "max_side_px": 2048, "max_pixels": 2_700_000,

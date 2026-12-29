@@ -20,10 +20,11 @@ from test_region_nuclear_worker import detected_labels, nuclear_fields
 from test_region_worker import execute
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
-# The registered nuclear images, all that there were on 2026-12-28: the diameter that nuclear-size/1.1.0 estimates, and the longer side of the copy that is
-# searched for nuclei, None where that is the image itself. Results saved with 1.1.0 are calculated again with these. They
-# do not say that an estimate is right: people drew nuclei of 104 px in wide-nuclei and of 13 px in embryo, and the
-# planes without nuclei have an estimate, too. Later protocols are for those (test_nuclear_detection.py).
+# The registered nuclear images, all that there were on 2026-12-28: the diameter that nuclear-size/1.1.0 estimates, and the
+# longer side of the copy that is searched for nuclei, None where that is the image itself. Results saved with 1.1.0 are
+# calculated again with these. They do not say that an estimate is right: those of very-wide-nucleus and embryo are far from
+# what people drew (86 px, cut by the edge, and 13 px), and the planes without nuclei have an estimate, too. Later protocols
+# are for those (test_nuclear_detection.py).
 ESTIMATES = {
     "bbbc013/A01-dapi.tif": (21.41, None),
     "bbbc013/A06-dapi.tif": (21.76, None),
@@ -67,6 +68,17 @@ def test_every_registered_image_keeps_its_estimate_and_the_size_of_its_copy():
         assert side == (None if record["diameter_px"] <= TARGET_DIAMETER_PX else pytest.approx(
             max(64, max(image.shape) * TARGET_DIAMETER_PX / record["diameter_px"]), abs=0.5))
     assert found == ESTIMATES
+
+
+@pytest.mark.parametrize("name", ["wide-nucleus", "wide-nuclei", "one-small-nucleus", "touching-wide-nuclei"])
+def test_the_estimate_is_near_the_size_that_people_drew(name):
+    """Of the six registered images with drawn outlines, these four. The other two are far off (ESTIMATES)."""
+    with np.load(PUBLIC / "nuclear-size/detections.npz") as saved:
+        areas = np.sort(np.bincount(saved[f"{name}/drawn"].ravel())[1:])
+    # The nucleus that half of all nuclear pixels are reached with: pieces at the edge of the crop hardly count.
+    drawn = 2 * np.sqrt(areas[np.searchsorted(areas.cumsum(), areas.sum() / 2)] / np.pi)
+    estimate = estimate_nuclear_diameter(tifffile.imread(PUBLIC / f"nuclear-size/{name}.tif"))["diameter_px"]
+    assert estimate == pytest.approx(drawn, rel=0.15)
 
 
 def test_the_copy_has_bounds():

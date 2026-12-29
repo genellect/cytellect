@@ -252,7 +252,7 @@ test("two-channel NCL OME upload has explicit roles and no GFP controls",async({
  execFileSync(python,["-c","import sys,tifffile,numpy as np;dapi,ncl=map(tifffile.imread,sys.argv[2:]);tifffile.imwrite(sys.argv[1],np.stack([dapi.astype(np.uint16),ncl]),ome=True,metadata={'axes':'CYX'},photometric='minisblack')",file,corner("A12left","dapi"),corner("A12left","ncl")],{env:process.env});
  await page.locator('input[name="ome"]').setInputFiles(file);
  await expect(page.locator('input[name="gfp_index"]')).toHaveCount(0);
- await page.getByLabel("群",{exact:true}).fill("BBBC013 A06");
+ await page.getByLabel("群",{exact:true}).fill("BBBC013 A12");
  await page.getByLabel("独立実験単位",{exact:true}).fill("unit-1");
  await page.getByLabel("試料",{exact:true}).fill("sample-1");
  await page.getByLabel("撮影日／バッチ",{exact:true}).fill("day-1");
