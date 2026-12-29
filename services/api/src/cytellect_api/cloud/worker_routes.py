@@ -1,14 +1,14 @@
 """What a container of the Web service asks (docs/drafts/cloud-migration/contracts.md, section 6.4): its job, whether it goes on, where its
 files go, and to take its end. It shows a ticket each time, and has nothing else: no address of the database and no key of the storage.
 
-An answer can be lost, and then the same is asked again. Each of the four gives the same answer the second time and changes nothing.
+An answer can be lost, and then the same is asked again. Each of them gives the same answer the second time and changes nothing.
 """
 
 import json
 from collections.abc import Callable, Mapping
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
@@ -90,16 +90,18 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         return shown
 
     Start = Annotated[dict[str, Any], Depends(ticket("start"))]
+    Claim = Annotated[dict[str, Any], Depends(ticket("claim"))]
     Session = Annotated[dict[str, Any], Depends(ticket("session"))]
 
     def noted(event: str, job: Mapping[str, Any], attempt: str, severity: str = "INFO", **more: Any) -> None:
         log(event, severity, job_id=job["id"], attempt=attempt, stage=job["stage"], pool=job["pool"], workspace_id=job["workspace_id"],
             lab_id=job["lab_id"], **more)
 
-    def hand_over(workspace: str | None = None) -> None:
-        """What this container leaves free goes to the next job. It has its answer in any case: the maintenance hands over as well."""
+    def hand_over(workspace: str | None = None, staying: str | None = None) -> None:
+        """What this container leaves free goes to the next job. It has its answer in any case: the maintenance hands over as well.
+        `staying`: the pool of a container that fetches its next job itself, for which no other one has to be started."""
         try:
-            dispatch(store, settings, api.state.spawner, [workspace] if workspace else [])
+            dispatch(store, settings, api.state.spawner, [workspace] if workspace else [], staying=staying)
         except Exception as error:
             log("dispatch_failed", "ERROR", **described(error))
 
@@ -117,16 +119,50 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
                 return None
             return {name: value for name, value in same.items() if name != "worker"}, same["started"]
 
-    def started(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
+    def fetched(claims: Mapping[str, Any], worker: Mapping[str, Any], probe: bool) -> tuple[dict[str, Any], float] | None:
+        """The next job of the pool, for a container that fetches its jobs, or the one that it has got before."""
+        pool, room = claims["pool"], {"cpu": settings.cpu_containers, "gpu": settings.gpu_containers}
+        with store.transaction() as conn:
+            now = store.now(conn)
+            running = conn.execute(select(jobs, attempts.c.worker).join(attempts, attempts.c.id == jobs.c.lease).where(
+                jobs.c.pool == pool, jobs.c.state == "running", jobs.c.started.is_not(None)).order_by(jobs.c.id)).mappings().all()
+            for one in running:
+                if (one["worker"] or {}).get("nonce") == worker["nonce"]:
+                    return {name: value for name, value in one.items() if name != "worker"}, one["started"]
+            handed = [] if settings.dispatch_mode == "off" else job_queue.claim(
+                conn, now, containers={pool: room[pool]}, limit=1, probe=probe, budget=settings.budget_usd)
+            if not handed:
+                return None
+            job = job_queue.start(conn, handed[0].job, handed[0].attempt, handed[0].stage, worker["version"], now)
+            assert job is not None  # It was handed over in this transaction.
+            conn.execute(update(attempts).where(attempts.c.id == handed[0].attempt).values(worker=dict(worker)))
+            return dict(job), now
+
+    def container(body: Mapping[str, Any]) -> dict[str, Any]:
+        """What it says of itself."""
         said = body.get("worker")
         worker = {name: said.get(name) for name in ("image", "version", "cpu", "gpu", "nonce")} if isinstance(said, dict) else {}
         if not isinstance(worker.get("nonce"), str) or not all(value is None or isinstance(value, str) and len(value) <= 200 for value in worker.values()):
             raise HTTPException(422, "invalid_request_parameters")
-        found = begun(claims, worker)
+        return worker
+
+    def started(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
+        found = begun(claims, container(body))
         if found is None:
             hand_over()  # One that was cancelled before it started has left its place.
             raise HTTPException(409, "ticket_superseded")
-        job, since = found
+        return bundled(*found)
+
+    def claimed(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any] | Response:
+        # Only its first job may be one that waits for the storage or for containers: it would get the same one again and again.
+        found = fetched(claims, container(body), claims["probe"] and body.get("next") is not True)
+        if found is None:
+            return Response(status_code=204)
+        return {**bundled(*found), "claim_seconds": claims["exp"] - found[1]}
+
+    def bundled(job: dict[str, Any], since: float) -> dict[str, Any]:
+        """All that a container gets for the job that it has begun."""
+        attempt = job["lease"]
         seconds = job_queue.run_seconds(job["stage"], job["images"])
         try:
             bundle = job_bundle(store, job)
@@ -137,14 +173,14 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             from cytellect_worker.errors import storage_code
 
             code = storage_code(error) or "analysis_failed"
-            noted("job_failed", job, claims["attempt"], "ERROR", code=code, **described(error))
+            noted("job_failed", job, attempt, "ERROR", code=code, **described(error))
             with store.transaction() as conn:
-                job_queue.finish(store, conn, job["id"], claims["attempt"], job["stage"], result_dir=None, error=code, outcome=None,
+                job_queue.finish(store, conn, job["id"], attempt, job["stage"], result_dir=None, error=code, outcome=None,
                                  seconds=None, now=store.now(conn))
             hand_over(job["workspace_id"])
             raise HTTPException(409, "ticket_superseded") from None
-        noted("job_started", job, claims["attempt"])
-        session = {"use": "session", "env": settings.environment, "job": job["id"], "attempt": claims["attempt"], "stage": job["stage"],
+        noted("job_started", job, attempt)
+        session = {"use": "session", "env": settings.environment, "job": job["id"], "attempt": attempt, "stage": job["stage"],
                    "exp": int(since + min(seconds + SESSION_SPARE, LONGEST_SESSION))}
         return {"session": tickets.make(settings.ticket_key, session), "heartbeat_seconds": HEARTBEAT_SECONDS, "run_seconds": seconds,
                 "job": job["id"], "rows": bundle.rows, "files": files, "absent_rows": bundle.absent_rows,
@@ -183,9 +219,10 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         job = store.one(jobs, id=claims["job"])
         if job is None:
             raise HTTPException(409, "ticket_superseded")
+        staying = ("gpu" if stage == "gpu" else "cpu") if body.get("next") is True else None
         place = run_place(job["lab_id"], job["workspace_id"], attempt)
         if job["lease"] == attempt and job["state"] in ("succeeded", "failed") or job["payload"].get("gpu_result_dir") == place:
-            hand_over(job["workspace_id"])  # Its end was taken before, and the answer was lost.
+            hand_over(job["workspace_id"], staying)  # Its end was taken before, and the answer was lost.
             return {"accepted": True}
         if job["lease"] != attempt or job["stage"] != stage:
             raise HTTPException(409, "ticket_superseded")
@@ -200,7 +237,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             taken = job_queue.finish(store, conn, job["id"], attempt, stage, result_dir=None if error else place, error=error,
                                      outcome=_outcome_of(body.get("outcome"), revision), seconds=seconds, now=store.now(conn))
         noted("job_failed" if error else "job_finished", job, attempt, "WARNING" if error else "INFO", code=error, seconds=seconds)
-        hand_over(job["workspace_id"])
+        hand_over(job["workspace_id"], staying)
         if not taken and job["state"] != "cancelled":
             raise HTTPException(409, "ticket_superseded")
         return {"accepted": True}
@@ -208,6 +245,10 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
     @api.post("/v1/internal/worker/start", include_in_schema=False)
     async def start(claims: Start, body: Body):
         return await run_in_threadpool(started, claims, body)
+
+    @api.post("/v1/internal/worker/claim", include_in_schema=False, response_model=None)
+    async def claim(claims: Claim, body: Body):
+        return await run_in_threadpool(claimed, claims, body)
 
     @api.post("/v1/internal/worker/heartbeat", include_in_schema=False)
     def heartbeat(claims: Session):

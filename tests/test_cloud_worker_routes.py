@@ -7,6 +7,7 @@ container makes is made by the handlers of the worker in this process. tests/tes
 import http.client
 import json
 import threading
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -230,6 +231,45 @@ def test_the_place_of_a_cancelled_job_goes_to_the_next_one(tmp_path, storage):
     for _ in range(2):
         assert web.ask("finish", session, error="job_cancelled") == {"accepted": True}
     assert len(web.tickets.asked) == 3 and web.job(ones[1]["job_id"])["state"] == "cancelled"
+
+
+def test_a_container_that_fetches_its_job_gets_one_at_a_time_and_none_while_all_are_busy(tmp_path, storage):
+    web = Web(tmp_path, storage, cpu_containers=1)
+    web.app.state.spawner = None
+    ones = [web.analysis()["job_id"] for _ in range(2)]
+
+    def claim(status=200, nonce="n", following=False, **changed):
+        ticket = tickets.make(KEY, {"use": "claim", "env": "staging", "pool": "cpu", "probe": False, "exp": 9e9, **changed})
+        answer = web.client.post(WORKER + "claim", json={"worker": {"nonce": nonce}, "next": following}, headers={"authorization": f"Bearer {ticket}"})
+        assert answer.status_code == status, answer.text
+        return answer.json() if status != 204 else None
+
+    first, again = claim(), claim()
+    assert first["job"] == again["job"] == ones[0] and web.job(ones[1])["state"] == "queued"
+    claim(204, nonce="another container")  # One runs at once.
+    for wrong in ({"use": "start"}, {"env": "production"}, {"exp": 1}):
+        claim(401, **wrong)
+    web.ask("finish", first["session"], error="job_memory_limit", next=True)
+    following = claim(nonce="the next")
+    assert following["job"] == ones[1]
+    # Those that wait for the storage are tried only by a container that the maintenance has started.
+    web.ask("finish", following["session"], error="storage_unavailable", next=True)
+    claim(204, nonce="third")
+    claim(204, nonce="third", following=True, probe=True)  # and by it only once
+    assert claim(nonce="third", probe=True)["job"] == ones[1]
+
+
+def test_the_jobs_that_become_free_with_an_end_get_containers_besides_the_one_that_goes_on(tmp_path, storage):
+    web = Web(tmp_path, storage, cpu_containers=3)
+    ones = [web.analysis()["job_id"] for _ in range(3)]
+    session = web.start(web.tickets.asked[0])["session"]
+    with web.store.transaction() as conn:  # The other two are ready again.
+        conn.execute(update(jobs).where(jobs.c.id.in_(ones[1:])).values(state="queued", lease=None, lease_until=None, started=None))
+    object.__setattr__(web.settings, "dispatch_mode", "pull")
+    woken = []
+    web.app.state.spawner = SimpleNamespace(wake=lambda pool, ticket: woken.append(pool))
+    web.ask("finish", session, error="job_memory_limit", next=True)
+    assert woken == ["cpu"]
 
 
 def test_a_job_whose_bundle_cannot_be_made_fails_and_says_why(web, monkeypatch):

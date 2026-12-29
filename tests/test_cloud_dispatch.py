@@ -91,8 +91,10 @@ class Provider:
         self.calls.append((pool, ticket))
         return self._answer(ticket)
 
-    def wake(self, pool, count):
-        self.woken.append((pool, count))
+    def wake(self, pool, ticket):
+        claims = tickets.read(KEY, ticket, use="claim", environment="production", now=0)
+        assert claims["pool"] == pool and "job" not in claims
+        self.woken.append(pool)
         self._answer(None)
 
     def attempts(self):
@@ -410,10 +412,12 @@ def test_containers_that_fetch_their_jobs_are_woken(store):
     assert dispatch(store, settings, provider) == 0 and provider.woken == []
     waiting = [step(store, wid, field) for field in range(5)]
     assert dispatch(store, settings, provider) == 3
-    assert provider.woken == [("cpu", 3)] * 2 and provider.calls == []  # The first call failed.
+    assert provider.woken == ["cpu"] * 4 and provider.calls == []  # One of them failed, and only that one was asked for again.
     step(store, wid, config=CELLS)
     provider.woken.clear()
-    assert dispatch(store, settings, provider) == 4 and sorted(provider.woken) == [("cpu", 3), ("gpu", 1)]
+    assert dispatch(store, settings, provider) == 4 and sorted(provider.woken) == ["cpu"] * 3 + ["gpu"]
+    provider.woken.clear()  # One that fetches its next job itself is not started again, but the others are.
+    assert dispatch(store, settings, provider, staying="cpu") == 3 and sorted(provider.woken) == ["cpu"] * 2 + ["gpu"]
     assert {state(store, jid, "state") for jid in waiting} == {("queued",)}
 
 
@@ -422,7 +426,7 @@ def test_a_probe_reaches_the_queue(store, settings):
     assert dispatch(store, settings, Provider(ConnectionError())) == 0 and dispatch(store, settings, Provider()) == 0
     fetching, provider = cloud(store.root, dispatch_mode="pull"), Provider()
     assert dispatch(store, fetching, provider) == 0 and provider.woken == []
-    assert dispatch(store, fetching, provider, probe=True) == 1 and provider.woken == [("cpu", 1)]
+    assert dispatch(store, fetching, provider, probe=True) == 1 and provider.woken == ["cpu"]
     assert dispatch(store, settings, provider, probe=True) == 1 and provider.attempts()[0][0] == jid
 
 

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -56,6 +57,12 @@ class Lossy:
                 await send({"type": "http.response.body", "body": b""})
 
         await self.app(scope, receive, answered)
+
+
+def alone(folder, **more):
+    """The environment of a runner that sees nothing of ours. Python on Windows needs SYSTEMROOT."""
+    return {"CYTELLECT_DATA_DIR": str(folder / "job"), "PATH": "/usr/bin:/bin", "HOME": str(folder),
+            **{name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}, **more}
 
 
 @pytest.fixture(scope="module")
@@ -228,6 +235,7 @@ def test_a_folder_that_cannot_be_removed_is_emptied(web, container, monkeypatch)
     monkeypatch.setattr(os, "rmdir", rmdir)
     web.analysis()
     assert container.do(web.tickets.asked.pop(), web.base) == "ok" and not (folder / "left").exists()
+    monkeypatch.setattr(module, "EMPTY_SECONDS", 0.1)
     monkeypatch.setattr(module.shutil, "rmtree", lambda *_arguments, **_options: None)
     with pytest.raises(OSError, match="folder_not_emptied"):
         container._begin("another")
@@ -266,7 +274,157 @@ def test_the_program_takes_its_jobs_from_its_input_and_has_no_key(web, tmp_path)
     queued = web.analysis()
     line = json.dumps({"ticket": web.tickets.asked.pop(), "base": web.base, "boot_seconds": 40})
     done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner"], input=line + "\n\n" + line + "\n", capture_output=True, text=True,
-                          timeout=120, env={"CYTELLECT_DATA_DIR": str(tmp_path / "job"), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+                          timeout=120, env=alone(tmp_path))
     assert done.stdout == "ok\nrefused\n" and done.returncode == 0, done.stderr
     ((attempt,), (paid,)) = rows(web, queued["job_id"])
     assert paid["seconds"] > 40 and attempt["worker"]["nonce"]
+
+
+@pytest.mark.parametrize("at_work", [True, False])
+def test_a_container_that_is_told_to_end_gives_its_job_back(web, tmp_path, at_work):
+    queued = web.analysis()
+    web.app.state.spawner = None  # Whoever gets it next would change it again.
+    slow = tmp_path / "slow.py"
+    slow.write_text("""
+import signal, sys
+from cytellect_worker.cloud import runner
+listen = signal.signal
+def told(number, *rest):
+    listen(number, *rest)
+    if number == signal.SIGTERM:
+        print("ready", file=sys.stderr, flush=True)
+signal.signal = told
+def waits(root, work, session, cancel, memory_mb):
+    print("begun", file=sys.stderr, flush=True)
+    assert cancel.wait(60)
+    return runner.Ended("job_cancelled", None, None, 0)
+runner.run_bundle = waits
+sys.exit(runner.main([]))
+""")
+    process = subprocess.Popen([sys.executable, str(slow)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               env=alone(tmp_path))
+    try:
+        assert process.stderr.readline() == "ready\n"  # Before that it is ended as any other program.
+        if at_work:
+            process.stdin.write(json.dumps({"ticket": web.tickets.asked.pop(), "base": web.base}) + "\n")
+            process.stdin.flush()
+            assert process.stderr.readline() == "begun\n"
+        process.terminate()
+        assert process.wait(20) == 0
+        job = web.job(queued["job_id"])
+        assert (job["state"], job["error"], job["attempts"]) == (("queued", None, 1) if at_work else ("running", None, 1))
+    finally:
+        process.kill()
+        web.app.state.spawner = web.tickets
+        web.post(f"jobs/{queued['job_id']}/cancel", 200)
+        if not at_work:  # Its place is free again.
+            Runner(tmp_path / "other", waits=QUICK, warm=False).do(web.tickets.asked.pop(), web.base)
+
+
+@pytest.mark.parametrize("route", ["start", "finish"])
+def test_a_container_that_is_told_to_end_while_the_service_answers_hears_the_answer(web, container, monkeypatch, route):
+    queued = web.analysis()
+    web.app.state.spawner = None
+    real, busy = module.Service.ask, []
+
+    def ask(service, asked, body):
+        if asked == route:
+            busy.append(container.stop())  # What the signal does: where it is False the process ends here.
+        return real(service, asked, body)
+
+    monkeypatch.setattr(module.Service, "ask", ask)
+    try:
+        said = container.do(web.tickets.asked.pop(), web.base)
+        job = web.job(queued["job_id"])
+        assert busy == [True] and not container.stop()
+        assert (said, job["state"], job["error"]) == (("ok", "succeeded", None) if route == "finish" else ("failed", "queued", None))
+    finally:
+        web.app.state.spawner = web.tickets
+        web.client.post(f"/v1/jobs/{queued['job_id']}/cancel")
+
+
+def test_a_container_that_is_told_to_end_does_not_wait_for_its_engine(web, tmp_path, monkeypatch):
+    queued = web.analysis()
+    web.app.state.spawner = None
+    runner, waits = Runner(tmp_path / "container", waits=QUICK), threading.Event()
+
+    def prepare(engine, settings, store, seconds, cold):
+        waits.set()
+        return cold.wait(seconds)
+
+    monkeypatch.setattr(runner._session, "prepare", prepare)
+    runner.warm()
+    assert waits.wait(10)
+    told = threading.Timer(1, runner.stop)
+    told.start()
+    since = time.monotonic()
+    try:
+        assert runner.do(web.tickets.asked.pop(), web.base) == "failed" and time.monotonic() - since < 20
+        assert (web.job(queued["job_id"])["state"], web.job(queued["job_id"])["error"]) == ("queued", None)
+    finally:
+        told.join()
+        runner.close()
+        web.app.state.spawner = web.tickets
+        web.post(f"jobs/{queued['job_id']}/cancel", 200)
+
+
+def test_a_new_runner_finds_nothing_of_the_one_before(tmp_path):
+    left = tmp_path / "job/packed"
+    left.mkdir(parents=True)
+    (left / "result").write_bytes(b"of another laboratory")
+    done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner"], input="", capture_output=True, text=True, timeout=120,
+                          env=alone(tmp_path))
+    assert done.returncode == 0 and not left.exists(), done.stderr
+
+
+def test_a_process_that_is_left_over_may_write_for_a_moment(tmp_path, monkeypatch):
+    """As one of a runner that was killed, until it ends as well."""
+    folder, real, emptied = tmp_path / "job", module.shutil.rmtree, []
+
+    def rmtree(path, **options):
+        real(path, **options)
+        emptied.append(path)
+        if len(emptied) < 4:
+            (folder / "runs").mkdir(parents=True)
+
+    monkeypatch.setattr(module.shutil, "rmtree", rmtree)
+    Runner(folder, warm=False).empty()
+    assert len(emptied) == 4 and not any(folder.iterdir())
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_container_that_said_that_it_goes_on_asks_for_the_next_job(web, container, monkeypatch, stopped):
+    """The service started one container fewer for it, though the time passed while it answered. Not where the container ends."""
+    object.__setattr__(web.settings, "dispatch_mode", "pull")
+    woken, said, passed, real = [], [], [0.0], module.Service.ask
+    web.app.state.spawner = SimpleNamespace(wake=lambda pool, ticket: woken.append(ticket))
+
+    def ask(service, route, body):
+        answer = real(service, route, body)
+        if route == "finish":
+            said.append(body["next"])
+            passed[0] += module.PULL_SECONDS
+            if stopped:
+                container.stop()
+        return answer
+
+    monkeypatch.setattr(module.Service, "ask", ask)
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + passed[0], sleep=time.sleep))
+    try:
+        queued = [web.analysis()["job_id"] for _ in range(3)]
+        assert container.pull(woken[0], web.base) == "ok"
+        # One more, and not one after it: that one was not promised.
+        assert said == ([True] if stopped else [True, False])
+        assert [web.job(job)["state"] for job in queued] == ["succeeded", "queued" if stopped else "succeeded", "queued"]
+    finally:
+        for job in queued:
+            web.client.post(f"/v1/jobs/{job}/cancel")
+        web.app.state.spawner = web.tickets
+        object.__setattr__(web.settings, "dispatch_mode", "push")
+
+
+def test_the_test_of_the_image_says_what_is_missing(tmp_path):
+    done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner", "--self-test"], capture_output=True, text=True, timeout=120,
+                          env=alone(tmp_path, TMPDIR=str(tmp_path / "tmp"), MPLCONFIGDIR=str(tmp_path / "m")))
+    found = json.loads(done.stdout)
+    assert done.returncode == 1 and (found["engine"], found["folders"], found["no_model"], found["revision"]) == (False, True, True, False)

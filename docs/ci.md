@@ -27,7 +27,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `python-tests` | Linux でのテスト一式。2 つのランナーに分けて並列に実行する | Python に関わる変更 |
 | `fast-path-tests` | 同じテスト一式を、まだ配布していない速い計算の道すじ（環境変数 `CYTELLECT_FAST_PATHS`、`cytellect_analysis/options.py`）を全部有効にして実行する。結果が変わらないことを確かめる | Python に関わる変更 |
 | `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` をランナーに入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `python-tests` だけ） | Python に関わる変更 |
-| `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`） | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
+| `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`）。解析の台のイメージ（`cloud-worker`）も組み立て、台と同じ利用者、CPU、メモリーで Fiji が起動することを確かめる | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
 | `bundle-tests` | 仕事を最後まで行う試験を、Web サービスの解析の台に渡す行とファイル（束）だけで動かす（[bundle_plugin.py](../tests/bundle_plugin.py)）。仕事が新しい行やファイルを読むようになると、`bundle_incomplete` で落ちる。その時は `api/cloud/bundle.py` に足す | Python に関わる変更（`main` への push では動かさない。`cloud-image` と同じ理由） |
 | `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
 | `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |

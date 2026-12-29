@@ -1,35 +1,42 @@
 """Does the jobs of a container of the Web service: takes each with its ticket, lets it be done with its bundle alone (run.py), sends what
 came out, and says how it ended (cytellect_api.cloud.worker_routes). It knows no address but that of the service, and no key.
 
-Each line of the standard input is a job: {"ticket", "base", "boot_seconds"}. For each, one line comes back: `ok`, `refused` where
-somebody else has the job or nobody wants it any more, or `failed`. Nothing else is written there.
+Each line of the standard input is a job: {"ticket", "base", "boot_seconds"}, or with "pull": true as many jobs as the service has
+until there is none. For each line one comes back: `ok`, `refused` where somebody else has the job or nobody wants it any more, or
+`failed`. Nothing else is written there. A SIGTERM ends the job that runs, which the service then gives to another container.
 """
 
 import http.client
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from cytellect_api.cloud.outputs import LARGEST_BODY, packed_files
-from cytellect_api.db import uid
+from cytellect_api.db import Store, uid
 from cytellect_api.files import StorageError
 
 from ..supervision import AnalysisSession
-from .run import Ended, run_bundle
+from .run import Ended, run_bundle, settings_of
 
 SENT_AT_ONCE = 16
 WAITS = (0.5, 1.0, 2.0, 4.0)  # until a request that got no answer is made again
 ANSWER_SECONDS = 60.0
+PULL_SECONDS = 600.0  # after which a container that fetches its jobs takes no other one
+CLAIM_SPARE = 60.0  # before its ticket ends: whoever says that it goes on has to be able to
+WARM_SECONDS = 60.0
+EMPTY_SECONDS = 2.0  # for a process of a runner that died to end as well, which may still be writing
 AGENT = "Cytellect-worker/1"  # Cloudflare refuses the name that Python gives itself.
 Said = Literal["ok", "refused", "failed"]
 
@@ -60,7 +67,7 @@ class Service:
                 "content-type": "application/json", "authorization": f"Bearer {self.ticket}", "user-agent": AGENT})
             try:
                 with urllib.request.urlopen(request, timeout=ANSWER_SECONDS) as answer:
-                    return json.loads(answer.read())
+                    return json.loads(answer.read() or b"{}")  # 204: nothing to do
             except urllib.error.HTTPError as error:
                 error.close()
                 if not _again(error.code):
@@ -102,25 +109,90 @@ class Runner:
 
     def __init__(self, folder: Path, *, waits: tuple[float, ...] = WAITS, memory_mb: int = 4096, warm: bool = True):
         self.folder, self.waits, self.memory_mb = folder, waits, memory_mb
-        self.worker = {"image": os.environ.get("MODAL_IMAGE_ID"), "version": os.environ.get("CYTELLECT_CODE_REVISION"), "cpu": None, "gpu": None}
+        self.worker = {"image": os.environ.get("CYTELLECT_WORKER_IMAGE"), "version": os.environ.get("CYTELLECT_CODE_REVISION"), "cpu": None, "gpu": None}
         self._session = AnalysisSession(short_engine=True) if warm else None
         self._workspace: str | None = None
+        self._emptied = False  # Whether what is in the folder is of this runner.
+        self.stopping = threading.Event()
+        self._busy = False  # From before a ticket is shown until the end of its job is taken.
+        self._cancel: threading.Event | None = None
+        self._warming: threading.Thread | None = None
+        self._cold = threading.Event()
+
+    def empty(self) -> None:
+        """Nothing of before stays in the folder: a runner that died in this container leaves the files of its last job. A folder that is
+        a disk of its own is emptied, and stays."""
+        end = time.monotonic() + EMPTY_SECONDS
+        while True:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self.folder.mkdir(parents=True, exist_ok=True)
+            if not any(self.folder.iterdir()):
+                break
+            if time.monotonic() >= end:
+                raise OSError("folder_not_emptied")
+            time.sleep(0.05)
+        self._emptied = True
+
+    def warm(self) -> None:
+        """Start the engine beside, before it is known which job comes first."""
+        session = self._session
+        if session is None:
+            return
+        if not self._emptied:
+            self.empty()
+        settings = settings_of(self.folder, 540, self.memory_mb)
+        self._warming = threading.Thread(daemon=True, target=lambda: session.prepare(
+            None, settings, Store(self.folder, database_url=settings.database_url), WARM_SECONDS, self._cold))
+        self._warming.start()
+
+    def _warmed(self, analysis: bool) -> None:
+        """The folder and the session are free for a job. Only an analysis waits for the engine: for another job it is stopped."""
+        if self._warming is not None:
+            if not analysis:
+                self._cold.set()
+            self._warming.join()
+            self._warming = None
+
+    def stop(self) -> bool:
+        """This container ends. Whether a job runs, which has to be given back first."""
+        self.stopping.set()
+        self._cold.set()  # A job may be waiting for the engine.
+        cancel = self._cancel
+        if cancel is not None:
+            cancel.set()
+        return self._busy
 
     def close(self) -> None:
+        self._cold.set()
+        self._warmed(False)
         if self._session is not None:
             self._session.stop()
 
     def _begin(self, workspace: str) -> None:
         """Nothing of another analysis stays, neither in a process nor on the disk."""
-        if workspace != self._workspace:
+        if self._workspace is None and self._emptied:
+            pass  # The engine that was started beside has its files there.
+        elif workspace != self._workspace:
             self.close()
-            shutil.rmtree(self.folder, ignore_errors=True)  # One that is a disk of its own is emptied, and stays.
-            self.folder.mkdir(parents=True, exist_ok=True)
-            if any(self.folder.iterdir()):
-                raise OSError("folder_not_emptied")
-            self._workspace = workspace
+            self.empty()
+        self._workspace = workspace
 
     def do(self, ticket: str, base: str, boot_seconds: float = 0.0) -> Said:
+        self._busy = True
+        try:
+            return self._start(ticket, base, boot_seconds)
+        finally:
+            self._busy = False
+
+    def pull(self, ticket: str, base: str, boot_seconds: float = 0.0) -> Said:
+        """One job after another, as long as there are any."""
+        self._busy = True
+        try:
+            return self._fetch(ticket, base, boot_seconds)
+        finally:
+            self._busy = False
+
+    def _start(self, ticket: str, base: str, boot_seconds: float) -> Said:
         begun, service = time.monotonic(), Service(base, ticket, self.waits)
         try:
             work = service.ask("start", {"worker": {**self.worker, "nonce": uid()}})
@@ -128,8 +200,42 @@ class Runner:
             return "refused"
         except StorageError:
             return "failed"  # The job is taken back when its time is over.
+        return self._do(service, work, begun, boot_seconds, lambda: False)
+
+    def _fetch(self, ticket: str, base: str, boot_seconds: float) -> Said:
+        end, following, promised = time.monotonic() + PULL_SECONDS, False, False
+
+        def goes_on() -> bool:
+            """What `finish` says. The service then starts one container fewer, so the next job is asked for, however long the answer takes."""
+            nonlocal promised
+            promised = time.monotonic() < end and not self.stopping.is_set()
+            return promised
+
+        while (promised or time.monotonic() < end) and not self.stopping.is_set():
+            promised = False
+            begun, service = time.monotonic(), Service(base, ticket, self.waits)
+            try:
+                work = service.ask("claim", {"worker": {**self.worker, "nonce": uid()}, "next": following})
+            except Refused as refused:
+                following = True
+                if refused.status == 409:
+                    continue  # The files of that job could not be found. It has failed, and is not the next one again.
+                return "refused"
+            except StorageError:
+                return "failed"
+            if not work:
+                break
+            following, end = True, min(end, begun + work["claim_seconds"] - CLAIM_SPARE)
+            self._do(service, work, begun, boot_seconds, goes_on)
+            boot_seconds = 0.0
+        return "ok"
+
+    def _do(self, service: Service, work: dict[str, Any], begun: float, boot_seconds: float, goes_on: Callable[[], bool]) -> Said:
         service.ticket = work["session"]
         cancel, superseded, over, late = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+        self._cancel = cancel
+        if self.stopping.is_set():
+            cancel.set()
 
         def beat() -> None:
             while not over.wait(work["heartbeat_seconds"]):
@@ -154,12 +260,14 @@ class Runner:
         limit.daemon = True
         limit.start()
         ended: Ended | None = None
+        job = next(row for row in work["rows"]["jobs"] if row["id"] == work["job"])
         try:
+            self._warmed(job["kind"] == "analysis")
             self._begin(work["rows"]["workspaces"][0]["id"])
             ended = run_bundle(self.folder, work, self._session, cancel, self.memory_mb)
             error = "job_cancelled" if cancel.is_set() else ended.error
             if error is None:
-                error = self._send(service, work, ended, cancel)
+                error = self._send(service, job, ended, cancel)
         except Refused:
             return "refused"
         except Exception:  # Its text can hold a path. The service is told that something here went wrong.
@@ -168,13 +276,16 @@ class Runner:
             limit.cancel()
             over.set()
             beating.join()
+            self._cancel = None
         if superseded.is_set():
             return "refused"
         if late.is_set() and error == "job_cancelled":
             error = "job_time_limit"
+        elif error is not None and self.stopping.is_set():
+            error = "worker_interrupted"
         seconds = boot_seconds + time.monotonic() - begun
         said = {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
-                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}}
+                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": goes_on()}
         if len(json.dumps(said)) > LARGEST_BODY:
             said["outcome"] = None  # The service reads it from the report when somebody needs it.
         try:
@@ -185,9 +296,8 @@ class Runner:
             return "failed"
         return "ok" if error is None else "failed"
 
-    def _send(self, service: Service, work: Mapping[str, Any], ended: Ended, cancel: threading.Event) -> str | None:
+    def _send(self, service: Service, job: Mapping[str, Any], ended: Ended, cancel: threading.Event) -> str | None:
         """The files of a result to their objects. The code of what went wrong, or None."""
-        job = work["rows"]["jobs"][0] if len(work["rows"]["jobs"]) == 1 else next(row for row in work["rows"]["jobs"] if row["id"] == work["job"])
         folder = self.folder / "packed"
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir()
@@ -219,17 +329,56 @@ class Runner:
         return None
 
 
-def main() -> int:
-    runner = Runner(Path(os.environ.get("CYTELLECT_DATA_DIR", "/tmp/cytellect-job")))
+def self_test(folder: Path) -> dict[str, bool]:
+    """What the image has to have, asked from inside (infra/Dockerfile.python, stage cloud-worker). Nothing is sent anywhere."""
+    def writable(place: str) -> bool:
+        try:
+            Path(place).mkdir(parents=True, exist_ok=True)
+            (Path(place) / ".try").write_bytes(b"")
+            (Path(place) / ".try").unlink()
+            return True
+        except OSError:
+            return False
+
+    session, settings = AnalysisSession(short_engine=True), settings_of(folder, 540, 4096)
     try:
+        engine = session.prepare(None, settings, Store(folder, database_url=settings.database_url), WARM_SECONDS)
+    finally:
+        session.stop()
+    return {"engine": engine, "folders": all(writable(os.environ[name]) for name in ("CYTELLECT_DATA_DIR", "TMPDIR", "MPLCONFIGDIR")),
+            # Modal's own part looks for these two in PATH.
+            "pip": subprocess.run(["python", "-m", "pip", "--version"], capture_output=True).returncode == 0,
+            "no_model": not Path("/opt/cellpose-models").exists(), "revision": bool(os.environ.get("CYTELLECT_CODE_REVISION"))}
+
+
+def main(arguments: list[str]) -> int:
+    folder = Path(os.environ.get("CYTELLECT_DATA_DIR", "/tmp/cytellect-job"))
+    if arguments == ["--self-test"]:
+        found = self_test(folder)
+        print(json.dumps(found))
+        return 0 if all(found.values()) else 1
+    runner = Runner(folder)
+    runner.empty()
+
+    def ended(*_signal: Any) -> None:
+        if not runner.stop():
+            raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, ended)
+    try:
+        if os.environ.get("CYTELLECT_FIJI_EXECUTABLE"):
+            runner.warm()
         for line in sys.stdin:
             if line.strip():
                 asked = json.loads(line)
-                print(runner.do(asked["ticket"], asked["base"], float(asked.get("boot_seconds") or 0)), flush=True)
+                how = runner.pull if asked.get("pull") is True else runner.do
+                print(how(asked["ticket"], asked["base"], float(asked.get("boot_seconds") or 0)), flush=True)
+            if runner.stopping.is_set():
+                break
     finally:
         runner.close()
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

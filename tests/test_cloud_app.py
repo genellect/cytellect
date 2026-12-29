@@ -306,7 +306,7 @@ def test_the_calculations_do_not_know_where_they_run():
 
 # The routes
 
-ASKED_BY_CONTAINERS = ("start", "heartbeat", "outputs", "finish")  # services/app-worker/src/route.ts lets these through
+ASKED_BY_CONTAINERS = ("start", "claim", "heartbeat", "outputs", "finish")  # services/app-worker/src/route.ts lets these through
 
 
 def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):

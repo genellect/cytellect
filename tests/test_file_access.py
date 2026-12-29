@@ -97,7 +97,7 @@ GO_ON = {
     "api/cloud/maintenance.py remove_expired": "notes it, and the call fails after it has removed the others",
     "api/cloud/dispatch.py advance_all": "notes it, and the call fails after the other runs have gone on",
     "api/cloud/worker_routes.py hand_over": "asks for containers, and tells no one of a result",
-    "api/cloud/worker_routes.py started": "says which of them ended the job",
+    "api/cloud/worker_routes.py bundled": "says which of them ended the job",
     "api/cloud/worker_routes.py declared": "compares rows",
     "worker/main.py cleanup": "tidies up, and tells no one of a result",
     "worker/supervision.py execute": "ends the job, and shows nothing of a result that did not arrive",
