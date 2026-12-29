@@ -12046,6 +12046,20 @@
               }
             ],
             "title": "Nuclei"
+          },
+          "nuclei_likely": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nuclei Likely"
           }
         },
         "additionalProperties": false,

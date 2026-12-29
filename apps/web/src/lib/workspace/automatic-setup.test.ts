@@ -24,11 +24,11 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     expect(nuclearStain({id: "c", label: "DAPI", stain: "DAPI", role: null, stainSource: "unresolved"})).toBe(false);
     expect(nuclearStain({id: "c1", label: "c1", stain: null, role: null})).toBe(false);
   });
-  it("proposes nothing when no name or two names say nuclear stain: the researcher chooses", () => {
+  it("proposes nothing when nothing says which colour it is, and the first of two nuclear stains", () => {
     const unnamed = fields().map(field => ({...field, channels: field.channels.map(channel => ({...channel, stain: null, stainSource: "unresolved"}))}));
     expect(nuclearItems(unnamed)[0]).toMatchObject({proposed: "", basis: ""});
     const two = fields().map(field => ({...field, channels: [...field.channels, {id: "c4", label: "DAPI", stain: "DAPI", role: null, stainSource: "ome_metadata"}]}));
-    expect(nuclearItems(two)[0].proposed).toBe("");
+    expect(nuclearItems(two)[0]).toMatchObject({proposed: "c1", basis: "OME の名前"});
   });
   it("proposes nothing once a nuclear stain is recorded, or for excluded and reference fields", () => {
     expect(nuclearItems(fields("nuclear"))).toEqual([]);
@@ -54,15 +54,15 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     expect(saved([day1, named("day2", ["NPM1", "DAPI"])])).toEqual([[["day2"], "c1 NPM1 measure", "c2 DAPI nuclear"]]);
     // A colour that is named, and not as a nuclear stain, is not nuclear because the one before it was.
     expect(saved([day1, named("day2", ["NPM1", null])])).toEqual([]);expect(undecidedNuclei([day1, named("day2", ["NPM1", null])])).toMatchObject([{fieldId: "day2", proposed: ""}]);
-    // The file and the earlier choice say different things: the researcher is asked.
-    expect(undecidedNuclei([day1, named("day2", [null, "DAPI"])])).toHaveLength(1);
+    // Where the file and the earlier choice say different things, its own file is the better guess.
+    expect(saved([day1, named("day2", [null, "DAPI"])])).toEqual([[["day2"], "c1 null measure", "c2 DAPI nuclear"]]);
   });
   it("lends the names that were given before to colours without one, and keeps the roles", () => {
     const before = named("before", ["DAPI", "NPM1", "old dye"], ["nuclear", "measure", "unused"]);
     expect(saved([before, named("a", [null, null, null]), named("b", ["Hoechst", "FBL", null]), named("c", ["DAPI", null, "GFP"])])).toEqual([
       [["a"], "c1 DAPI nuclear", "c2 NPM1 measure", "c3 old dye unused"], [["b"], "c1 Hoechst nuclear", "c2 FBL measure", "c3 old dye unused"], [["c"], "c1 DAPI nuclear", "c2 NPM1 measure", "c3 GFP measure"]]);
     // The name of the nuclear stain is lent to no other colour.
-    const item = undecidedNuclei([named("before", ["Hoechst", null], ["nuclear", "measure"]), named("later", [null, "DAPI"])])[0];
+    const item = nuclearItems([named("before", ["Hoechst", null], ["nuclear", "measure"]), named("later", [null, "DAPI"])])[0];
     expect(rolesOf(item, "c2")).toEqual([{channel_id: "c1", stain: null, role: "measure"}, {channel_id: "c2", stain: "DAPI", role: "nuclear"}]);
   });
   it("saves the names that every image has in its own file", () => {
@@ -76,7 +76,7 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
   it("knows the nuclei in a file that is called so", () => {
     const image = (id: string, ...labels: string[]): SetupField => ({id, label: id, paths: [], channels: labels.map((label, at) => ({id: `c${at + 1}`, label, stain: null, role: null, stainSource: "filename"}))});
     expect(nuclearItems([image("a", "抗体", "核"), image("b", "ab", "nuc")]).map(({proposed, basis}) => [proposed, basis])).toEqual([["c2", "ファイル名"], ["c2", "ファイル名"]]);
-    expect(undecidedNuclei([image("a", "抗体"), image("b", "nuclei drug")])).toHaveLength(2);
+    expect(undecidedNuclei([image("a", "抗体", "c2"), image("b", "nuclei drug", "c2")])).toHaveLength(2);
   });
   it("asks for pictures of one colour by what their names say, so that no antibody becomes nuclei with them", () => {
     const image = (path: string, role: SetupChannel["role"] = null): SetupField => ({id: path, label: path, paths: [], taken: "x", channels: [{id: "c1", label: "c1", stain: null, role, stainSource: "unresolved", matched: "position"}],
@@ -84,11 +84,13 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     const kinds = (...paths: string[]) => undecidedNuclei(paths.map(path => image(path))).map(({fieldIds}) => fieldIds);
     expect(kinds("z/Cc1DAPI.tif", "z/Cc1EdU.tif", "z/Cc2DAPI.tif")).toEqual([["z/Cc1DAPI.tif", "z/Cc2DAPI.tif"], ["z/Cc1EdU.tif"]]);
     expect(kinds("WT_c1.tif", "WT_c2.tif", "KO_c01.tif", "KO_c02.tif")).toEqual([["WT_c1.tif", "KO_c01.tif"], ["WT_c2.tif", "KO_c02.tif"]]);
-    // Words that nobody knows part the images where they come in sets: they can be stains, and can be treatments.
-    expect(kinds("1_Ki67.tif", "1_X.tif", "2_Ki67.tif", "2_X.tif")).toEqual([["1_Ki67.tif", "2_Ki67.tif"], ["1_X.tif", "2_X.tif"]]);
-    // Images that are called as it came share the question, however many words there are.
-    expect(kinds("a.czi", "b.czi", "mouse 3 left.czi", "WT_1.czi", "WT_12.czi")).toHaveLength(1);
-    expect(kinds(...["A", "B", "C", "D", "E", "F"].flatMap(drug => [`${drug}x_1.tif`, `${drug}x_2.tif`]))).toHaveLength(1);
+    // Words that nobody knows part the images where they come in sets: they can be stains, and can be treatments. Beside a name that is
+    // known they are stains; alone they are no reason to ask.
+    expect(kinds("1_Ki67.tif", "1_DAPI.tif", "2_Ki67.tif", "2_DAPI.tif")).toEqual([["1_Ki67.tif", "2_Ki67.tif"], ["1_DAPI.tif", "2_DAPI.tif"]]);
+    expect(nuclearItems(["1_Ki67.tif", "1_X.tif", "2_Ki67.tif", "2_X.tif"].map(path => image(path))).map(({fieldIds}) => fieldIds)).toEqual([["1_Ki67.tif", "2_Ki67.tif"], ["1_X.tif", "2_X.tif"]]);
+    // Images that are called as it came, or after their groups, show one colour alone: nothing is asked.
+    expect(kinds("a.czi", "b.czi", "mouse 3 left.czi", "WT_1.czi", "WT_12.czi")).toEqual([]);
+    expect(kinds("1_WT.tif", "1_KO.tif", "2_WT.tif", "2_KO.tif")).toEqual([]);expect(kinds("WT_c1.tif", "KO_c1.tif", "other.tif")).toEqual([]);
     // The files of an image can stand in any order.
     const two = (...paths: string[]): SetupField => ({...image(paths[0]), channels: ["ch1", "ch2"].map(id => ({id, label: id.toUpperCase(), stain: null, role: null, stainSource: "unresolved"})), ...takenAs({read: undefined, width: 1, height: 1, channels: [{}, {}] as never, paths})});
     expect(undecidedNuclei([two("03_CH1.tif", "03_CH2.tif"), two("09_CH2.tif", "09_CH1.tif")])).toHaveLength(1);
@@ -121,8 +123,9 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     const many = ["a", "b", "c", "d", "e", "f"];
     expect(saved([...many.map(id => seen(id, id === "b" ? undefined : "c2")), seen("wrong", "c1"), seen("g", "c2")])).toEqual([[[...many, "wrong", "g"], "c1 null measure", "c2 null nuclear"]]);
     expect(undecidedNuclei([seen("a"), seen("b")])).toMatchObject([{fields: 2, proposed: ""}]);
-    // One among many that say nothing is not enough.
-    expect(undecidedNuclei([seen("a", "c1"), ...many.slice(1).map(id => seen(id))])).toMatchObject([{fields: 6, proposed: ""}]);
+    // One among many that say nothing is a guess, and gives way to what most of them are like.
+    expect(nuclearItems([seen("a", "c1"), ...many.slice(1).map(id => seen(id))])).toMatchObject([{fields: 6, proposed: "c1"}]);
+    expect(nuclearItems([seen("a", "c1"), ...many.slice(1).map(id => ({...seen(id), likely: "c2"}))])).toMatchObject([{fields: 6, proposed: "c2"}]);
     expect(saved([seen("a", "c1"), seen("b")])).toEqual([[["a", "b"], "c1 null nuclear", "c2 null measure"]]);
     // Where they do not agree, each is what it says itself, and only those that say nothing are asked for.
     const apart = [seen("a", "c1"), seen("b", "c2"), seen("c"), seen("d", "c2"), seen("e", "c2")];
@@ -137,6 +140,30 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     expect(saved([seen("a", "c2", ["DAPI", null])])).toEqual([[["a"], "c1 DAPI nuclear", "c2 null measure"]]);
     // Of images of another microscope it is asked anew.
     expect(saved([taken("A", named("before", [null, null], ["nuclear", "measure"])), taken("B", seen("a", "c2"))])).toEqual([[["a"], "c1 null measure", "c2 null nuclear"]]);
+  });
+  it("never asks where there is one colour: it is the one", () => {
+    expect(nuclearItems([named("a", [null])])).toMatchObject([{proposed: "c1", basis: "1 色"}]);
+    expect(saved([named("a", ["GFP"])])).toEqual([[["a"], "c1 GFP nuclear"]]);
+    // Light through the sample shows no stain: beside a colour it is none to choose, and alone it is a picture to look at.
+    expect(saved([{...named("a", [null, "TRITC"]), through: ["c1"]}])).toEqual([[["a"], "c1 null measure", "c2 TRITC nuclear"]]);
+    expect(nuclearItems([{...named("a", [null]), through: ["c1"]}])).toEqual([]);
+    // What is measured already, such as cells drawn by hand, keeps the stains it was measured under; a stain that a name tells is as before.
+    expect(saved([{...named("a", [null]), measured: true}, named("b", [null])])).toEqual([[["b"], "c1 null nuclear"]]);
+    expect(saved([{...named("a", ["DAPI"]), measured: true}, named("b", ["DAPI"])])).toEqual([[["a", "b"], "c1 DAPI nuclear"]]);
+    // Where the researcher said that such images show no nuclei, it stays so.
+    expect(nuclearItems([named("before", [null], ["measure"]), named("later", [null])])).toEqual([]);
+  });
+  it("takes the best guess of the pixels where they do not tell, and never over what is told", () => {
+    const like = (id: string, likely?: string, names: Array<string | null> = [null, null]): SetupField => ({...named(id, names), ...(likely ? {likely} : {})});
+    expect(nuclearItems([like("a", "c2")])).toMatchObject([{proposed: "c2", basis: "画像"}]);
+    // Of many images of a kind, what most of them show; of two that count the same, the first.
+    expect(saved([like("a", "c1"), like("b", "c2"), like("c", "c2"), like("d")])).toEqual([[["a", "b", "c", "d"], "c1 null measure", "c2 null nuclear"]]);
+    expect(nuclearItems([like("a", "c2"), like("b", "c1")])).toMatchObject([{fields: 2, proposed: "c2"}]);
+    // One image that tells, or a choice made before, is not overruled by many guesses.
+    expect(saved([{...named("a", [null, null]), nuclei: "c1"}, like("b", "c2"), like("c", "c2")].slice(0, 2))).toEqual([[["a", "b"], "c1 null nuclear", "c2 null measure"]]);
+    expect(nuclearItems([named("before", [null, null], ["nuclear", "measure"]), like("a", "c2")])).toMatchObject([{proposed: "c1", basis: "前の画像"}]);
+    // A structure or an antibody that its name tells is not taken for the nuclei.
+    expect(undecidedNuclei([like("a", "c1", ["Lamin", null]), like("b", "c1", ["抗体", null])])).toHaveLength(2);
   });
   it("asks nothing of a photograph: its nuclei are dark, and nothing is detected in it", () => {
     expect(undecidedNuclei([{...named("a", [null, null, null]), bright: true}, named("b", [null, null])])).toMatchObject([{fieldIds: ["b"]}]);
@@ -254,9 +281,10 @@ describe("a workspace analysed before (genellect/cytellect#337 review)", () => {
 });
 
 describe("how an image was taken", () => {
-  const read = (form: string) => ({read: {lines: [], note: null, how: {form} as never}, width: 512, height: 512});
+  const read = (form: string) => ({read: {lines: [], note: null, how: {form, colours: []} as never}, width: 512, height: 512});
   it("says what the service has seen: the colour of the nuclei, and a bright ground", () => {
-    expect(takenAs({read: {lines: [], note: null, how: {form: "x", nuclei: "c2", bright_ground: true} as never}, width: 1, height: 1})).toMatchObject({nuclei: "c2", bright: true});
+    expect(takenAs({read: {lines: [], note: null, how: {form: "x", nuclei: "c2", bright_ground: true, colours: [{channel_id: "c1", transmitted: true}, {channel_id: "c2"}]} as never}, width: 1, height: 1})).toMatchObject({nuclei: "c2", bright: true, through: ["c1"]});
+    expect(takenAs({read: {lines: [], note: null, how: {form: "x", nuclei_likely: "c2", colours: []} as never}, width: 1, height: 1})).toMatchObject({likely: "c2"});
     expect(takenAs(read("CZI C2"))).not.toHaveProperty("nuclei");
   });
   it("is its form with the size of its pixels, and that of the picture only where the file does not say theirs", () => {

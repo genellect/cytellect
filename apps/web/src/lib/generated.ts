@@ -4198,6 +4198,8 @@ export interface components {
             how?: ("one_place" | "several_places" | "undecided") | null;
             /** Nuclei */
             nuclei?: string | null;
+            /** Nuclei Likely */
+            nuclei_likely?: string | null;
         };
         /**
          * FieldResult
