@@ -121,6 +121,8 @@ class UploadGuardMiddleware:
             # It asks the database, which can make it wait: not in the loop that answers all requests.
             limit = await run_in_threadpool(self.allowed, request, route)
         except HTTPException as error:
+            if error.status_code >= 500:
+                raise  # answered in app.py, where its cause is noted
             await reject(error.status_code, error.detail)
             return
         if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):
