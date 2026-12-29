@@ -60,6 +60,13 @@ def test_the_web_services_browser_tests_run_when_they_or_what_they_run_on_change
         assert "web" in areas_for(path), path
 
 
+def test_what_places_the_web_service_selects_the_python_suite_alone():
+    for path in ["scripts/cloud_place.sh", "scripts/cloud_release.py", "infra/cloud/run/api.json"]:
+        assert areas_for(path) == {"python"}, path
+    # The API of the Web service is the code of the API: it can change every version.
+    assert areas_for("services/api/src/cytellect_api/cloud/app.py") == ALL
+
+
 def test_landing_page_changes_select_only_the_landing_page_checks():
     for path in ["apps/web/src/components/PublicLanding.tsx", "apps/web/src/components/LandingFeatures.tsx",
                  "apps/web/src/components/HeroFilm.tsx", "apps/web/src/components/optical-landing.module.css",

@@ -212,6 +212,7 @@ G. 最初の 1 回だけ、手で置く。
     ```sh
     cd "$(git rev-parse --show-toplevel)"
     CLOUD_API_ACCOUNT=$(account api) CLOUD_JOBS_ACCOUNT=$(account jobs)
+    export CLOUD_FOLDER="$HOME/.cache/cytellect-cloud"          # 取ったものを、コミットごとに残す。checkout の外に置く
     export GITHUB_REPOSITORY="$REPO" CLOUD_ENVIRONMENT="$ENVIRONMENT" CLOUD_APP_ORIGIN="$APP_ORIGIN" CLOUD_API_ACCOUNT CLOUD_JOBS_ACCOUNT \
       CLOUD_DISPATCH_MODE=push CLOUD_CPU_CONTAINERS=9 CLOUD_GPU_CONTAINERS=4
     for part in fetch database api; do scripts/cloud_place.sh "$part" "$COMMIT"; done          # オーナーの許可が要る
@@ -241,7 +242,7 @@ G. 最初の 1 回だけ、手で置く。
         pnpm cf secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる。Google の 2 つは W29
       done )
     scripts/cloud_place.sh front-settings "$COMMIT"
-    ( cd services/app-worker
+    ( cd "$CLOUD_FOLDER/$COMMIT/tree/services/app-worker"                    # そのコミットのファイル
       mkdir -p dist && echo preparing > dist/index.html                      # 仮の画面。次の 21 で替わる
       pnpm cf deploy --var "API_ORIGIN:$API_ORIGIN" --domain "${APP_ORIGIN#https://}"     # オーナーの許可が要る
       pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY < "$W/front.json" )
@@ -490,11 +491,16 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 **手順**
 1. 戻す先を決める。前の版は、実行の Summary か、成果物の `before` にある。
 2. `gh workflow run cloud-return.yml -f environment=production -f commit=<前のコミット>`。画面と入口、解析の台、API の順に戻る。いまの版の部品を読めずに止まったら（`previous_list_…`、`previous_file_…`）、`-f live=none` を足して、もう一度動かす。開いたままの画面は、読み直しが要る。
-3. GitHub が使えない時は、手元で同じことをする。本番の鍵を持つ端末だけで行える。W20-2 の表の値を、環境変数に入れてから動かす。成果物は GitHub にあるので、本番に置くたびに、置いた版と 1 つ前の版を、手元の、checkout の外のフォルダーに `fetch` しておく。`containers` には、GitHub の名前と、パッケージを読むだけの短い期限のトークンを `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` に入れる。上の `live=none` は、`CLOUD_LIVE=none` で渡す。
+3. GitHub が使えない時は、手元で同じことをする。本番の鍵を持つ端末だけで行える。W20-2 の表の値を、環境変数に入れてから動かす（名前は `scripts/cloud_place.sh` と `cloud-place.yml` にある。足りない値は、`cloud_place_value_missing: <名前>` で分かる。プロジェクトは `CLOUDSDK_CORE_PROJECT`）。成果物は GitHub にあるので、本番に置くたびに、置いた版と 1 つ前の版を、手元の、checkout の外のフォルダーに `fetch` しておく。`containers` には、GitHub の名前と、パッケージを読むだけの短い期限のトークンを `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` に入れる。上の `live=none` は、`CLOUD_LIVE=none` で渡す。
 
    ```sh
+   git fetch origin main                                    # 成果物が main のものかを、手元の履歴で確かめる
    scripts/cloud_place.sh fetch "$COMMIT" && scripts/cloud_place.sh back "$COMMIT"
    ```
+
+   途中で落ちた部分があっても、残りは続く。最後の行 `not done: …` に、できなかった部分が出る。その時は、同じ `back` をもう一度動かす。部分を 1 つずつ動かさない（`front` だけを動かすと、壊れた API も確かめて止まる）。画面（`front`）が戻らないと、API は新しい版のまま残る。API だけを急いで戻すなら、次の 4。
+
+   検証環境の自動の `back` が落ちた時も、上の 2 つのコマンドを手元で動かす。GitHub の「失敗した仕事だけをやり直す」では戻らない。落ちた版を置く仕事からやり直しになり、API が始めの版でなければ、そこで止まって `back` は動かない。
 
 4. API だけを急いで戻す時は、`scripts/cloud_place.sh api-kept "$COMMIT"`（数秒）。その後 30 分以内に、台も戻すか、直した版を置く。新しい台と古い API の組み合わせを、長く残さない。
 5. GPU の結果が変わった時は、戻した後に、影響した解析に印を付け、計算し直しを案内する。使ったコンテナの版は、結果に残っている。
@@ -672,6 +678,8 @@ gcloud run services update cytellect-api --region="$REGION" --update-env-vars=CY
 gcloud run services update-traffic cytellect-api --region="$REGION" --to-revisions="cytellect-api-$name=100"
 modal container list --env "$ENVIRONMENT" | grep -oE 'ta-[A-Za-z0-9]+' | sort -u | xargs -r -n 1 modal container stop --yes
 ```
+
+検証環境では、先に `gh variable delete CLOUD_STAGING_ENABLED`。次のマージが新しい版を置き、`CYTELLECT_DISPATCH_MODE` が元に戻るため。
 
 `modal app stop` は使わない。止めたアプリは元に戻せず、置き直しになる。
 
