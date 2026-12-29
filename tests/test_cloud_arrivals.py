@@ -5,15 +5,17 @@ import hashlib
 import http.client
 import random
 import re
+import socket
 import threading
 from urllib.parse import urlsplit
 
 import pytest
 import statements
 from cytellect_api.cloud import arrivals
+from cytellect_api.cloud.objects import Objects
 from cytellect_api.db import imports, workspaces
-from fake_s3 import FakeS3
-from sqlalchemy import update
+from fake_s3 import FakeS3, Kept, Refused
+from sqlalchemy import event, update
 from test_cloud_app import HEADERS, operations, service, signed_in
 from test_imports import CLIENT_ID
 
@@ -130,7 +132,7 @@ def test_after_a_break_only_what_is_missing_is_sent(lab):
     assert put(old, contents[2]) == 412
     # The storage has thrown away what nobody finished: it is asked for from the beginning.
     lab.storage.sending.clear()
-    assert [part["offset"] for part in lab.addresses(iid, 0)[0]["parts"]] == [0, PIECE, 2 * PIECE, 3 * PIECE] and put(given[0]["parts"][0], b"late") == 404
+    assert [part["offset"] for part in lab.addresses(iid, 0)[0]["parts"]] == [0, PIECE, 2 * PIECE, 3 * PIECE] and put(given[0]["parts"][0], contents[0][2 * PIECE:3 * PIECE]) == 404
     lab.send(iid, 0)
     # All of it has come, and the page was closed again: whoever asks how much is there still has a reason to go on with this file.
     assert [one["received"] for one in lab.of(iid, "/files", method="GET")] == [3 * PIECE, 100, 0]
@@ -174,12 +176,135 @@ def test_what_came_with_another_length_is_not_there_and_comes_again(lab):
     contents = [SOURCE.randbytes(100), SOURCE.randbytes(2 * PIECE)]
     iid = lab.choose(*contents)["id"]
     small, large = lab.addresses(iid, 0, 1)
-    assert [put(small["parts"][0], contents[0][:60]), put(large["parts"][0], contents[1][:PIECE]), put(large["parts"][1], b"short")] == [200, 200, 200]
+    # An address is signed for the size as well: nobody fills the storage with more than was announced.
+    assert [put(small["parts"][0], contents[0][:60]), put(small["parts"][0], contents[0] + b"more"), put(large["parts"][0], contents[1][:PIECE]), put(large["parts"][1], b"short")] == [403, 403, 200, 403]
+    # Were the storage not to look at that, it would be seen here.
+    workspace, [sending] = lab.store.one(workspaces, id=lab.wid), lab.storage.sending.values()
+    lab.storage.objects[f"incoming/{workspace['lab_id']}/{iid}/0"] = Kept(contents[0][:60], {}, lab.storage.now())
+    sending.parts[2] = b"short"
     assert lab.arrived(iid, 0, 1) == [0, PIECE] and not lab.saved(iid) and not lab.storage.objects
     lab.storage.later += 2  # one name is written once a second
     assert [[part["offset"] for part in one["parts"]] for one in lab.addresses(iid, 0, 1)] == [[0], [PIECE]]
     lab.send(iid, 0, 1)
     assert lab.arrived(iid, 0, 1) == [100, 2 * PIECE] and [lab.stored(iid, number) for number in (0, 1)] == contents
+
+
+def test_a_file_that_is_not_put_together_is_never_said_to_be_there(lab, monkeypatch):
+    contents = [SOURCE.randbytes(3 * PIECE), SOURCE.randbytes(2 * PIECE), b"small"]
+    iid = lab.choose(*contents)["id"]
+    lab.send(iid, 0, 1, 2)
+    part, join = lab.addresses(iid, 0), Objects.join
+
+    def meanwhile(self, key, upload, parts):
+        """Another window sends a part once more, and its connection breaks: the storage has neither."""
+        if key.endswith("/0"):
+            lab.storage.sending[upload].parts.pop(3)
+        join(self, key, upload, parts)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Objects, "join", meanwhile)
+        assert lab.arrived(iid, 0, 1, 2) == [3 * PIECE - 1, 2 * PIECE, 5]
+    # The others are noted. What has come of this one stays, and only the part that is missing is asked for.
+    assert part[0]["parts"] == [] and set(lab.saved(iid)) == {"1", "2"} and len(lab.storage.sending) == 1
+    assert [one["offset"] for one in lab.addresses(iid, 0)[0]["parts"]] == [2 * PIECE]
+    lab.send(iid, 0)
+    with monkeypatch.context() as patched:  # The storage has just thrown it away.
+        patched.setattr(Objects, "join", lambda *_: (_ for _ in ()).throw(FileNotFoundError("stored_file_missing")))
+        assert lab.arrived(iid, 0) == [3 * PIECE - 1] and "0" not in lab.saved(iid)
+    assert lab.arrived(iid, 0) == [3 * PIECE] and lab.stored(iid, 0) == contents[0]
+
+
+def test_a_part_that_is_sent_again_and_breaks_off_is_asked_for_again(lab):
+    content = SOURCE.randbytes(2 * PIECE + 1)
+    iid = lab.choose(content)["id"]
+    first = lab.addresses(iid, 0)[0]["parts"][0]
+    lab.send(iid, 0)
+    place = urlsplit(first["url"])
+    with socket.create_connection((place.hostname, place.port)) as connection:
+        connection.sendall(f"PUT {place.path}?{place.query} HTTP/1.1\r\nHost: {place.netloc}\r\nContent-Length: {PIECE}\r\n\r\nhalf".encode())
+        connection.shutdown(socket.SHUT_WR)
+        assert b"IncompleteBody" in b"".join(iter(lambda: connection.recv(1000), b""))
+    assert lab.arrived(iid, 0) == [PIECE + 1]
+    lab.send(iid, 0)
+    assert lab.arrived(iid, 0) == [len(content)] and lab.stored(iid, 0) == content
+
+
+def test_a_storage_that_is_busy_with_one_file_holds_up_no_other(lab):
+    content = SOURCE.randbytes(2 * PIECE)
+    iid = lab.choose(content, b"one", b"two")["id"]
+    lab.send(iid, 0, 1, 2)
+    lab.storage.busy = 3  # as often as the library asks
+    assert lab.arrived(iid, 0, 1, 2) == [2 * PIECE - 1, 3, 3] and set(lab.saved(iid)) == {"1", "2"}
+    lab.storage.busy = 1
+    assert lab.arrived(iid, 0) == [2 * PIECE] and lab.stored(iid, 0) == content
+    more = lab.choose(b"one", b"two", b"", client_id=CLIENT_ID[:-1] + "2")["id"]
+    lab.send(more, 0, 1, 2)
+
+    def refuse(method, key):
+        if key.endswith(refused):
+            raise Refused(403, "AccessDenied")
+
+    lab.storage.hold, refused = refuse, f"{more}/0"
+    assert lab.arrived(more, 0, 1) == [0, 3] and set(lab.saved(more)) == {"1"}
+    refused = f"{more}/2"  # No number says of an empty file that it is not there.
+    assert lab.of(more, "/arrived", 503, json={"numbers": [0, 2]}) == {"detail": "busy_try_again"} and set(lab.saved(more)) == {"0", "1"}
+
+
+def test_what_happens_to_the_import_meanwhile_counts(lab):
+    """While the storage is asked for a file, others are noted, one is taken out and one is to come once more."""
+    iid = lab.choose(b"zero", b"one", b"two", b"three")["id"]
+    lab.send(iid, 0, 1, 2, 3)
+    done = []
+
+    def meanwhile(method, key):
+        if method != "HEAD" or not key.endswith("/0") or done:
+            return
+        done.append(key)
+        assert lab.arrived(iid, 3) == [5]
+        lab.of(iid, "/files/1", method="DELETE")
+        with lab.store.transaction() as conn:
+            row = conn.execute(imports.select().where(imports.c.id == iid)).mappings().one()
+            conn.execute(update(imports).where(imports.c.id == iid).values(files=[{**file, "copy": 1} if number == 2 else file for number, file in enumerate(row["files"])]))
+
+    lab.storage.hold = meanwhile
+    assert lab.arrived(iid, 0, 1, 2) == [4, 2, 2]
+    lab.storage.hold = lambda method, key: None
+    assert set(lab.saved(iid)) == {"0", "3"} and sorted(key.rsplit("/", 1)[1] for key in lab.storage.objects) == ["0", "3"]
+    assert [part["bytes"] for part in lab.addresses(iid, 2)[0]["parts"]] == [3]
+
+
+def test_the_storage_tells_of_what_comes_in_pages(lab):
+    contents = [SOURCE.randbytes(4 * PIECE + 3) for _ in range(5)]
+    iid = lab.choose(*contents)["id"]
+    lab.storage.page = 2
+    lab.send(iid, *range(5), parts=4)
+    assert [one["received"] for one in lab.of(iid, "/files", method="GET")] == [4 * PIECE] * 5
+    assert [[part["offset"] for part in one["parts"]] for one in lab.addresses(iid, *range(5))] == [[4 * PIECE]] * 5 and len(lab.storage.sending) == 5
+    lab.send(iid, *range(5))
+    assert lab.arrived(iid, *range(5)) == [*map(len, contents)] and [lab.stored(iid, number) for number in range(5)] == contents
+
+
+def test_a_name_may_hold_any_character(lab):
+    """PostgreSQL ends a statement that looks into a document with a NUL character."""
+    lab.contents = [b"one", b"two"]
+    iid = lab.ask("POST", f"/v1/workspaces/{lab.wid}/imports", 202, json={"client_import_id": CLIENT_ID, "files": [
+        {"path": f"KO\0/{name}.czi", "bytes": 3, "modified": 1} for name in ("日本", "\U0001f600")]})["id"]
+    lab.send(iid, 0, 1)
+    assert lab.arrived(iid, 0) == [3]
+    assert [one["received"] for one in lab.of(iid, "/files", method="GET")] == [3, 0] and lab.arrived(iid, 0, 1) == [3, 3]
+
+
+def test_no_request_moves_the_lists_of_the_import(lab):
+    """They hold a row for each of up to 10,000 files, and a request is about a few of them."""
+    iid = lab.choose(*(b"%d" % number for number in range(30)))["id"]
+    lab.send(iid, *range(30))
+    lab.arrived(iid, *range(20))
+    asked = []
+    event.listen(lab.store.engine, "before_cursor_execute", lambda conn, cursor, statement, parameters, *_: asked.append((statement, str(parameters))))
+    lab.addresses(iid, 3, 25)
+    assert lab.arrived(iid, 3, 25) == [1, 2]
+    assert asked and not [statement for statement, _ in asked if re.search(r"SELECT [^()]*\bimports\.(files|storage)\b", statement)]
+    assert not [given for _, given in asked if f"{iid}/4" in given or f"{iid}/26" in given] and len(lab.saved(iid)) == 21
 
 
 def test_another_copy_of_a_file_has_a_name_of_its_own_and_the_one_before_goes_when_it_is_there(lab):
