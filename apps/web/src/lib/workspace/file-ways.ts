@@ -94,16 +94,24 @@ function gathered<T>(ask: (numbers: number[]) => Promise<T[]>) {
 export const toStorage = (send: Put = put): FileWay => ({files: 4 * AT_ONCE, open: ({place, signal, ask, wait}) => {
   const json = (numbers: number[]): RequestInit => ({method: "POST", body: JSON.stringify({numbers})}), turn = gate(AT_ONCE), given = new Map<number, Addresses>();
   const addresses = gathered<Addresses>(numbers => ask(`${place}/addresses`, json(numbers))), arrived = gathered<Received>(numbers => ask(`${place}/arrived`, json(numbers)));
+  const short = new Map<number, number>();
+  /** Only what the service has noted is there. It says less when the storage did not put the parts together just now, or has lost one:
+   * then the file goes on after a moment, with what is missing. */
+  async function told(number: number, file: File): Promise<number> {
+    const {received} = await arrived(number), times = short.get(number) ?? 0;
+    if (received < file.size) {short.set(number, times + 1);await within(wait(1000 * 2 ** Math.min(times, TRIES - 1)), signal);}
+    return received;
+  }
   return async (number, file) => {
     for (let failed = 0; ;) {
       const known = given.get(number) ?? await addresses(number), [part, ...parts] = known.parts;
-      if (!part) {given.delete(number);return (await arrived(number)).received;}
+      if (!part) {given.delete(number);return told(number, file);}
       const status = await turn(async () => {signal.throwIfAborted();return within(send(part.url, await read(file, part.offset, part.offset + part.bytes, signal), part.headers, signal), signal);});
       if (status !== null && status < 300) {
         const received = known.received + part.bytes;
         // Without an address left, the service is asked: it gives the next ones, or notes that the file is there.
         if (parts.length) given.set(number, {...known, received, parts});else given.delete(number);
-        return received < file.size ? received : (await arrived(number)).received;
+        return received < file.size ? received : told(number, file);
       }
       // The address was too old, the answer was lost, or it had come before (412): the browser often cannot tell. The service says what is
       // missing, and gives new addresses. Only what fails again has to wait.

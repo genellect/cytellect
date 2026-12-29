@@ -98,6 +98,8 @@ export function createImportService<T>({find, named = count => `field-${count}`,
   /** The storage of the Web service (services/api/src/cytellect_api/cloud/arrivals.py): the parts of the files that have come there, by where
    * they begin, and the addresses that were given. Of a file in one piece the service knows nothing until it is told. */
   const parts = new Map<StoredFile, Map<number, Uint8Array>>(), addresses = new Map<string, {file: StoredFile; offset: number}>();
+  /** Files whose parts the storage does not put together now. */
+  const refusing = new Set<string>();
   const come = (file: StoredFile) => sumOf([...parts.get(file)?.values() ?? []].map(({length}) => length)), received = (file: StoredFile) => file.content.length || (file.bytes > pieceBytes ? Math.min(come(file), file.bytes - 1) : 0);
   const ofStorage = (own: Stored, numbers: number[]) => numbers.map(number => {const file = own.files[number];if (!file || file.out) throw new Refused("import_file_not_found", 404);return {number, file};});
   function toStorage(url: string, content: Uint8Array): number | null {
@@ -168,8 +170,8 @@ export function createImportService<T>({find, named = count => `field-${count}`,
         return {offset, bytes: Math.min(pieceBytes, file.bytes - offset), url, headers: {}};})};
     });
     if (rest === "/arrived") return ofStorage(own, (body as {numbers: number[]}).numbers).map(({number, file}) => {
-      if (come(file) === file.bytes) file.content = [...parts.get(file) ?? []].sort(([one], [other]) => one - other).reduce((all, [, part]) => joined(all, part), new Uint8Array());
-      return {number, received: file.content.length || come(file), bytes: file.bytes};
+      if (come(file) === file.bytes && !(refusing.has(file.path) && file.bytes > pieceBytes)) file.content = [...parts.get(file) ?? []].sort(([one], [other]) => one - other).reduce((all, [, part]) => joined(all, part), new Uint8Array());
+      return {number, received: received(file), bytes: file.bytes};
     });
     if (rest === "/files" && method === "GET") return own.files.flatMap(({out}, number) => out ? [] : [listed(own, number)]);
     if (rest === "/files") {
@@ -324,6 +326,9 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     answer, work, toStorage,
     /** The addresses that were given are good no more. */
     expire: () => addresses.clear(),
+    refusing,
+    /** The storage loses a part that had come. */
+    lose: (id: string, number: number, offset: number) => parts.get(stored(id).files[number])?.delete(offset),
     /** The storage throws away what nobody has finished. */
     forget: () => parts.clear(),
     /** Ends the reading that runs, as when the disk is full. */

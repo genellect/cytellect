@@ -110,6 +110,25 @@ describe("the Web service", () => {
     world.cut = false;void window.imports.resume(item().key);await world.rest();
     expect(item()).toMatchObject({stage: "done", error: ""});expect(stored()).toEqual([LONG, "im"]);
   });
+  it("takes a file as sent only when the service has noted it: what the storage does not put together goes on alone, and is not sent twice", async () => {
+    const {world, window, asked, add, stored, item, until} = await opened();
+    world.service.refusing.add("a.tif");add(["a.tif", LONG], ["b.tif", "image 1234567bb"], ["c.tif", "im"]);
+    await until(() => asked("POST").filter(line => line.endsWith("/arrived")).length >= 3);
+    expect(item()).toMatchObject({stage: "sending", missing: []});world.service.refusing.clear();await world.rest();
+    expect(stored()).toEqual([LONG, "image 1234567bb", "im"]);expect(asked("PUT")).toHaveLength(9);expect(item()).toMatchObject({stage: "done", failed: [], error: ""});
+    // One that stays so ends alone, with its reason, and is tried again with a press.
+    world.service.refusing.add("d.tif");add(["d.tif", "image 1234567dd"], ["e.tif", "image 1234567ee"]);await world.rest();
+    const last = window.state().items[1];
+    expect(last).toMatchObject({stage: "done", error: "", failed: [{path: "d.tif", why: "import_piece_missing"}], holds: true, view: {fields: [{path: "e.tif"}]}});
+    world.service.refusing.clear();void window.imports.resume(last.key);await world.rest();
+    expect(window.state().items[1]).toMatchObject({failed: [], view: {fields: [{path: "e.tif"}, {path: "d.tif"}]}});expect(asked("PUT")).toHaveLength(17);expect(window.state().items[1].stage).toBe("done");
+  });
+  it("sends a part again that the storage has lost before the file was put together", async () => {
+    const {world, asked, add, stored, until} = await opened();
+    add(["a.tif", LONG]);await until(() => world.pending().some(({what, kind}) => kind === "request" && what.endsWith("/arrived")));
+    world.service.lose("i1", 0, 4);await world.rest();
+    expect(stored()).toEqual([LONG]);expect(asked("PUT").filter(line => line.endsWith("offset=4"))).toHaveLength(2);expect(asked("PUT")).toHaveLength(5);
+  });
   it("sends nothing more once it is stopped", async () => {
     const {world, window, add, item, until, asked} = await opened();
     add(...Array.from({length: 30}, (_, at): [string, string] => [`${at}.tif`, LONG]));await until(() => asked("PUT").length === 9);
