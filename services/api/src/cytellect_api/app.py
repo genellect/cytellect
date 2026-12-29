@@ -53,12 +53,11 @@ from .channel_gates import register_channel_gate_routes
 from .common_statistics import register_common_statistics_routes
 from .config import Settings, configure_private_tmp
 from .db import (
-    DIRECT_JOBS_WAITING,
     CommitUnanswered,
     Store,
     add_job,
     digest,
-    direct_jobs_waiting,
+    direct_refusal,
     field_snapshot,
     fields,
     invitations,
@@ -89,7 +88,8 @@ from .region_cohorts import register_region_cohort_routes
 from .region_comparisons import register_region_comparison_routes
 from .region_corrections import register_region_correction_routes
 from .region_partitions import register_region_partition_routes
-from .regions import holds_other_workflow, is_region, register_region_routes
+from .regions import is_region, register_region_routes
+from .registration import holds_other_workflow, receive, refusing
 from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json, write_json
@@ -255,8 +255,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     def queue(conn, wid, rid, kind, payload, config=None):
         # The steps of a workspace run are bounded on their own and do not hold statistics or figures back (#317 A1).
-        if direct_jobs_waiting(conn, wid) >= DIRECT_JOBS_WAITING:
-            raise HTTPException(429, "queue_full")
+        if refused := direct_refusal(conn, wid):
+            raise HTTPException(429, refused)
         jid = add_job(conn, settings, wid, rid, kind, payload, config)
         touch(conn, wid)
         return jid
@@ -413,7 +413,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return [dict(r) for r in store.rows(fields, workspace_id=wid) if not is_region(r)]
 
     @api.post("/v1/workspaces/{wid}/fields", status_code=201, response_model=FieldView)
-    async def upload_field(
+    def upload_field(
         wid: str,
         who: Owner,
         metadata: str = Form(...),
@@ -438,26 +438,9 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             raise HTTPException(422, "provide_dapi_and_ncl_or_gfp_or_one_ome")
         fid = uid()
         uploads = {"ome": ome} if ome else {r: f for r, f in {"dapi": dapi, "ncl": ncl, "gfp": gfp}.items() if f is not None}
-        with store.files.draft(wid, "fields", fid) as draft:
-            return await save_field(draft, wid, fid, md, uploads, legacy, mapping, channel_roles)
-
-    async def save_field(draft, wid, fid, md, uploads, legacy, mapping, channel_roles):
-        """Write what was sent into the draft, read it and add its row."""
-        folder = draft.folder
-        total = 0
-        try:
-            input_info = {}
-            for role, file in uploads.items():
-                if file is None:
-                    raise HTTPException(422, "missing_upload")
-                path = folder / f"{role}.tif"
-                with path.open("wb") as output:
-                    while chunk := await file.read(1024 * 1024):
-                        total += len(chunk)
-                        if total > 256 * 1024**2:
-                            raise HTTPException(413, "field_upload_limit")
-                        output.write(chunk)
-                input_info[role] = {"sha256": sha256(path), "bytes": path.stat().st_size}
+        with store.files.draft(wid, "fields", fid) as draft, refusing(store, "unsupported_or_invalid_image"):
+            folder = draft.folder
+            input_info = receive(folder, uploads)
             if "ome" in uploads:
                 indices = json.loads(mapping)
                 if not isinstance(indices, list) or any(type(v) is not int for v in indices):
@@ -488,6 +471,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             }
             require_disk(store)
             draft.publish()
+            total = sum(entry["bytes"] for entry in input_info.values())
             with store.transaction() as c:
                 w = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
                 if not store.workspace_is_live(w):
@@ -506,16 +490,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 saved = dict(c.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             draft.keep()
             return saved
-        except (CommitUnanswered, HTTPException):
-            raise
-        except Exception as exc:
-            if ended_by_full_disk(store, exc):
-                raise HTTPException(413, "disk_full") from None
-            raise HTTPException(422, "unsupported_or_invalid_image") from None
-        finally:
-            for file in uploads.values():
-                if file:
-                    await file.close()
 
     @api.post("/v1/workspaces/{wid}/synthetic", status_code=201)
     def synthetic(wid: str, who: Owner):
@@ -1007,15 +981,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {"job_id": new_id, "revision_id": original["revision_id"]}
 
     @api.post("/v1/workspaces/{wid}/tables", status_code=201)
-    async def import_table(wid: str, who: Owner, file: UploadFile = File(...),
-                           mode: Literal["experimental-unit", "descriptive"] = Form("experimental-unit")):
+    def import_table(wid: str, who: Owner, file: UploadFile = File(...),
+                     mode: Literal["experimental-unit", "descriptive"] = Form("experimental-unit")):
         from cytellect_analysis.numerical_csv import parse_numeric_csv, table_design
 
         workspace(wid, who)
         if settings.demo:
             raise HTTPException(403, "demo_accepts_synthetic_only")
-        content = await file.read(8 * 1024**2 + 1)
-        await file.close()
+        content = file.file.read(8 * 1024**2 + 1)
         if len(content) > 8 * 1024**2:
             raise HTTPException(413, "table_size_limit")
         parsed = parse_numeric_csv(content, mode=mode)
@@ -1099,7 +1072,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 "analysis_mode": r["payload"].get("mode") if r["kind"] in ("statistics", "table-statistics") else None,
                 "analysis_version": r["payload"].get("version") if r["kind"] in ("statistics", "table-statistics") else None,
                 "calculated_at": calculated_at(r, lookup),
-                "source_job_id": r["payload"].get("source_job_id") if r["kind"] == "figure-render" else None}
+                "source_job_id": r["payload"].get("source_job_id") if r["kind"] == "figure-render" else None,
+                "waiting": r["waiting"] if r["state"] == "queued" else None}
 
     @api.get("/v1/workspaces/{wid}/jobs", response_model=list[JobView])
     def list_jobs(wid: str, who: Owner):

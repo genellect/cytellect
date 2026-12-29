@@ -85,7 +85,6 @@ GO_ON = {
     "api/workspace_runs.py _start_step": "queues the next analysis from rows",
     "api/files.py draft": "passes it on after it has tidied up",
     "api/region_corrections.py correct_now": "passes it on after it has tidied up",
-    "api/app.py save_field": "is no route of the Web service",
     "api/local_storage.py": "is of the PC version",
     "api/local_worker.py": "is of the PC version",
     "worker/child.py lease_is_live": "asks the database",
