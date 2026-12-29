@@ -9,9 +9,6 @@ import threading
 from urllib.parse import urlsplit
 
 import pytest
-
-pytest.importorskip("boto3")
-
 import statements
 from cytellect_api.cloud import arrivals
 from cytellect_api.db import imports, workspaces
@@ -79,6 +76,7 @@ def put(part, content, method="PUT", headers=None):
 
 @pytest.fixture
 def storage():
+    pytest.importorskip("boto3")
     with FakeS3() as storage:
         yield storage
 
