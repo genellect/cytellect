@@ -31,7 +31,7 @@ from fake_s3 import FakeS3
 from sqlalchemy import select, update
 from test_cloud_app import service, signed_in
 from test_cloud_arrivals import put
-from test_cloud_runner import QUICK, Lossy
+from test_cloud_runner import QUICK, Lossy, alone
 from test_cloud_worker_routes import Tickets
 from test_import_worker import CLIENT_ID, FORMATS, stack, tiff
 
@@ -553,6 +553,16 @@ runner.time.sleep(60)
     assert done.returncode == 1, done.stderr
     child = int(done.stdout)
     assert not psutil.pid_exists(child) or psutil.Process(child).status() == psutil.STATUS_ZOMBIE
+
+
+def test_the_program_reads_an_import_with_its_ticket_alone(web, tmp_path):
+    """As in a container: a process of its own, whose environment has no key and no address."""
+    view = web.choose([("spleen.oib", (FORMATS / "spleen.oib").read_bytes()), ("a.tif", tiff(16, 16)[0])])
+    line = json.dumps({"ticket": web.tickets.asked.pop(), "base": web.base})
+    done = subprocess.run([sys.executable, "-m", "cytellect_worker.cloud.runner"], input=line + "\n", capture_output=True, text=True, timeout=120, env=alone(tmp_path))
+    assert done.stdout == "ok\n", done.stderr
+    view = web.view(view["id"])
+    assert view["state"] == "done" and len(view["fields"]) == 2 and web.whole() == 2
 
 
 def test_each_job_has_the_time_after_which_its_container_gives_up(web, monkeypatch):
