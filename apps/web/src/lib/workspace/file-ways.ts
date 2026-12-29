@@ -90,11 +90,16 @@ function gathered<T>(ask: (numbers: number[]) => Promise<T[]>) {
   return (number: number) => new Promise<T>((resolve, reject) => {waiting.push({number, resolve, reject});if (!asking) void go();});
 }
 
+/** For how long an address is used after its answer came. The storage takes it for 15 minutes; the clock of this computer may be wrong, so
+ * the time that the answer names is not compared with it. */
+const GOOD_MS = 14 * 60_000;
 /** `files`: more than send at once, so that the line is not idle while addresses are asked for and arrivals are told. */
-export const toStorage = (send: Put = put): FileWay => ({files: 4 * AT_ONCE, open: ({place, signal, ask, wait}) => {
-  const json = (numbers: number[]): RequestInit => ({method: "POST", body: JSON.stringify({numbers})}), turn = gate(AT_ONCE), given = new Map<number, Addresses>();
+export const toStorage = (send: Put = put, now = () => performance.now()): FileWay => ({files: 4 * AT_ONCE, open: ({place, signal, ask, wait}) => {
+  const json = (numbers: number[]): RequestInit => ({method: "POST", body: JSON.stringify({numbers})}), turn = gate(AT_ONCE), given = new Map<number, Addresses & {came: number}>();
   const addresses = gathered<Addresses>(numbers => ask(`${place}/addresses`, json(numbers))), arrived = gathered<Received>(numbers => ask(`${place}/arrived`, json(numbers)));
-  const short = new Map<number, number>();
+  const asked = async (number: number) => ({...await addresses(number), came: now()}), short = new Map<number, number>();
+  /** How many pieces the storage has taken, of all files. */
+  let taken = 0;
   /** Only what the service has noted is there. It says less when the storage did not put the parts together just now, or has lost one:
    * then the file goes on after a moment, with what is missing. */
   async function told(number: number, file: File): Promise<number> {
@@ -103,11 +108,19 @@ export const toStorage = (send: Put = put): FileWay => ({files: 4 * AT_ONCE, ope
     return received;
   }
   return async (number, file) => {
-    for (let failed = 0; ;) {
-      const known = given.get(number) ?? await addresses(number), [part, ...parts] = known.parts;
+    for (let failed = 0, before = 0; ;) {
+      let known = given.get(number) ?? await asked(number), status: number | null = null;
+      if (known.parts.length) await turn(async () => {
+        signal.throwIfAborted();
+        // On a slow line the turn, or the next part of a large file, comes after minutes.
+        if (now() - known.came > GOOD_MS) known = await asked(number);
+        const [part] = known.parts;
+        if (part) status = await within(send(part.url, await read(file, part.offset, part.offset + part.bytes, signal), part.headers, signal), signal);
+      });
+      const [part, ...parts] = known.parts;
       if (!part) {given.delete(number);return told(number, file);}
-      const status = await turn(async () => {signal.throwIfAborted();return within(send(part.url, await read(file, part.offset, part.offset + part.bytes, signal), part.headers, signal), signal);});
       if (status !== null && status < 300) {
+        taken++;
         const received = known.received + part.bytes;
         // Without an address left, the service is asked: it gives the next ones, or notes that the file is there.
         if (parts.length) given.set(number, {...known, received, parts});else given.delete(number);
@@ -116,7 +129,9 @@ export const toStorage = (send: Put = put): FileWay => ({files: 4 * AT_ONCE, ope
       // The address was too old, the answer was lost, or it had come before (412): the browser often cannot tell. The service says what is
       // missing, and gives new addresses. Only what fails again has to wait.
       given.delete(number);
-      if (failed === TRIES) throw new ApiError(STORAGE_UNREACHABLE, 0);
+      if (!failed) before = taken;
+      // Where others got through meanwhile, it is this file alone that does not.
+      if (failed === TRIES) throw taken > before ? new ApiError("import_failed", 409) : new ApiError(STORAGE_UNREACHABLE, 0);
       if (failed++) await within(wait(1000 * 2 ** (failed - 2)), signal);
     }
   };

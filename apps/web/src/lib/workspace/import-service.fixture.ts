@@ -100,12 +100,14 @@ export function createImportService<T>({find, named = count => `field-${count}`,
   const parts = new Map<StoredFile, Map<number, Uint8Array>>(), addresses = new Map<string, {file: StoredFile; offset: number}>();
   /** Files whose parts the storage does not put together now. */
   const refusing = new Set<string>();
+  /** Files that it does not take at all. */
+  const refused = new Set<string>();
   const come = (file: StoredFile) => sumOf([...parts.get(file)?.values() ?? []].map(({length}) => length)), received = (file: StoredFile) => file.content.length || (file.bytes > pieceBytes ? Math.min(come(file), file.bytes - 1) : 0);
   const ofStorage = (own: Stored, numbers: number[]) => numbers.map(number => {const file = own.files[number];if (!file || file.out) throw new Refused("import_file_not_found", 404);return {number, file};});
   function toStorage(url: string, content: Uint8Array): number | null {
     const at = addresses.get(url), there = at && (parts.get(at.file) ?? new Map<number, Uint8Array>());
     // The answer to an address that is too old is one that the browser cannot read.
-    if (!at || !there) return null;
+    if (!at || !there || refused.has(at.file.path)) return null;
     if (at.file.bytes <= pieceBytes && there.size) return 412;
     parts.set(at.file, there.set(at.offset, content));
     return 200;
@@ -326,7 +328,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     answer, work, toStorage,
     /** The addresses that were given are good no more. */
     expire: () => addresses.clear(),
-    refusing,
+    refusing, refused,
     /** The storage loses a part that had come. */
     lose: (id: string, number: number, offset: number) => parts.get(stored(id).files[number])?.delete(offset),
     /** The storage throws away what nobody has finished. */

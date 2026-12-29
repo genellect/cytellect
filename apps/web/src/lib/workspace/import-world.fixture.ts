@@ -127,7 +127,7 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
       });
       const wait = (ms: number) => new Promise<void>(go => {timers.push({at: now + ms, window: number, go});});
       const made: Window = {number, open: true, seen: new Set(service.fields().map(({id}) => id)), state: () => made.imports.getSnapshot(),
-        imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan, send, wait, claims, way: sending.by === "storage" ? toStorage(put) : toApi})};
+        imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan, send, wait, claims, way: sending.by === "storage" ? toStorage(put, () => now) : toApi})};
       windows.push(made);
       return made;
     },

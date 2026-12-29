@@ -117,8 +117,9 @@ describe("the Web service", () => {
     expect(item()).toMatchObject({stage: "sending", missing: []});world.service.refusing.clear();await world.rest();
     expect(stored()).toEqual([LONG, "image 1234567bb", "im"]);expect(asked("PUT")).toHaveLength(9);expect(item()).toMatchObject({stage: "done", failed: [], error: ""});
     // One that stays so ends alone, with its reason, and is tried again with a press.
-    world.service.refusing.add("d.tif");add(["d.tif", "image 1234567dd"], ["e.tif", "image 1234567ee"]);await world.rest();
+    const start = world.time();world.service.refusing.add("d.tif");add(["d.tif", "image 1234567dd"], ["e.tif", "image 1234567ee"]);await world.rest();
     const last = window.state().items[1];
+    expect(world.time() - start).toBeGreaterThanOrEqual(15_000);
     expect(last).toMatchObject({stage: "done", error: "", failed: [{path: "d.tif", why: "import_piece_missing"}], holds: true, view: {fields: [{path: "e.tif"}]}});
     world.service.refusing.clear();void window.imports.resume(last.key);await world.rest();
     expect(window.state().items[1]).toMatchObject({failed: [], view: {fields: [{path: "e.tif"}, {path: "d.tif"}]}});expect(asked("PUT")).toHaveLength(17);expect(window.state().items[1].stage).toBe("done");
@@ -128,6 +129,26 @@ describe("the Web service", () => {
     add(["a.tif", LONG]);await until(() => world.pending().some(({what, kind}) => kind === "request" && what.endsWith("/arrived")));
     world.service.lose("i1", 0, 4);await world.rest();
     expect(stored()).toEqual([LONG]);expect(asked("PUT").filter(line => line.endsWith("offset=4"))).toHaveLength(2);expect(asked("PUT")).toHaveLength(5);
+  });
+  it("does not use an address whose time is over: a part is not sent only to be refused, whatever the date of the computer", async () => {
+    let clock = 0, count = 0;const asked: string[] = [], sent: Array<[string, number]> = [], given = new Map<string, number>();
+    // A part takes six minutes, and an address is good for 15.
+    const way = toStorage(async url => {sent.push([url, clock - given.get(url)!]);clock += 6 * 60_000;return 200;}, () => clock), file = new File(["0123456789ab"], "a.tif");
+    let there = 0;
+    const carry = way.open({place: "", pieceBytes: 4, signal: new AbortController().signal, wait: async () => {}, ask: async <T,>(path: string) => {
+      asked.push(path);there = sent.length * 2;
+      if (path === "/arrived") return [{number: 0, received: there, bytes: 12}] as T;
+      return [{number: 0, received: there, url_expires: 1, parts: Array.from({length: (12 - there) / 2}, (_, at) => {const url = String(++count);given.set(url, clock);return {offset: there + 2 * at, bytes: 2, url, headers: {}};})}] as T;
+    }});
+    for (let at = 0; at < 12;) at = await carry(0, file, at);
+    expect(sent.map(([, age]) => age / 60_000)).toEqual([0, 6, 12, 0, 6, 12]);expect(asked).toEqual(["/addresses", "/addresses", "/arrived"]);
+  });
+  it("ends one file alone that the storage never takes while others get through", async () => {
+    const {world, window, asked, add, stored, item} = await opened();
+    world.service.refused.add("a.tif");add(["a.tif", "im"], ["b.tif", LONG], ["c.tif", "image 1234567cc"]);await world.rest();
+    expect(item()).toMatchObject({stage: "done", error: "", failed: [{path: "a.tif", why: "import_failed"}], holds: true});expect(stored()).toEqual(["", LONG, "image 1234567cc"]);
+    world.service.refused.clear();world.log.length = 0;void window.imports.resume(item().key);await world.rest();
+    expect(asked("PUT")).toEqual(["PUT /imports/i1/files/0?offset=0"]);expect(item()).toMatchObject({stage: "done", failed: [], holds: false});
   });
   it("sends nothing more once it is stopped", async () => {
     const {world, window, add, item, until, asked} = await opened();
