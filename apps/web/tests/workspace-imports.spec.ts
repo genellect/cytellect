@@ -84,7 +84,7 @@ test("one colour is asked about never, and a guess is changed in one step beside
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="one.czi"?{channels:unnamed("c1")}:{channels:unnamed("c1","c2"),likely:"c2"}});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("one.czi"),chosenFile("two.czi")]);
   await expect(cards(page)).toHaveCount(2);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
-  const colour=page.getByRole("combobox",{name:"核の色",exact:true}),nuclear=(id:string)=>state.roles.groups.find(group=>group.field_ids.includes(id))?.assignments.find(value=>value.role==="nuclear")?.channel_id;
+  const colour=page.getByRole("combobox",{name:"核の色",exact:true}),nuclear=(id:string)=>(state.roles.groups.find(group=>group.field_ids.includes(id))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(value=>value.role==="nuclear")?.channel_id;
   await expect(page.getByRole("group",{name:/^one/}).first()).toBeVisible();await expect(colour).toHaveCount(0);
   await cards(page).filter({hasText:"two"}).click();await expect(colour).toHaveValue("c2");
   expect([nuclear("field-1"),nuclear("field-2")]).toEqual(["c1","c2"]);
