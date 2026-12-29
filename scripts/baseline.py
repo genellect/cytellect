@@ -198,7 +198,12 @@ def same_values(old: dict, new: dict, place: str, report: Report) -> None:
     for key in left:
         if key in right:
             walk(left[key], right[key], f"{place} {key}", "", MEASURED, report)
-    walk({key: value for key, value in old.items() if key != "rows"}, new, place, "", MEASURED, report)
+    # Raw values that said that nothing looked for a background, and beside which its level is recorded now (measurement
+    # policy 1.3.0): the level is an addition, and so is what is said of it.
+    added = {cid for cid, record in old["backgrounds"].items() if record and record.get("reason") == "raw_measurement_only"
+             and (new["backgrounds"].get(cid) or {}).get("background_source") == "automatic_level"}
+    said = {**old, "backgrounds": {cid: {} if cid in added else record for cid, record in old["backgrounds"].items()}}
+    walk({key: value for key, value in said.items() if key != "rows"}, new, place, "", MEASURED, report)
 
 
 def overlap(old, new) -> dict:
