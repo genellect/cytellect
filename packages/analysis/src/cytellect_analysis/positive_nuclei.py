@@ -265,14 +265,14 @@ def _end(below: Values, middle: float) -> float:
     return turn * math.sinh(place + step)
 
 
-def populations(values: Sequence[float] | Values) -> Populations:
-    """The two populations of the values, or the one that they make."""
+def populations(values: Sequence[float] | Values, above: float = -math.inf) -> Populations:
+    """The two populations of the values, or the one that they make: also where they would divide at ``above`` or below it."""
     brightness = np.asarray(values, dtype=np.float64)
     if brightness.ndim != 1 or not brightness.size or not np.isfinite(brightness).all():
         raise ValueError("positive_nuclei_values_invalid")
     scale = _scale(brightness)
     cut = _between(np.sort(np.arcsinh(brightness / scale))) if brightness.size >= FEWEST else None
-    limit = None if cut is None else scale * math.sinh(cut)
+    limit = None if cut is None or scale * math.sinh(cut) <= above else scale * math.sinh(cut)
     negative = brightness if limit is None else brightness[brightness <= limit]
     scale = _scale(negative)
     grid, density = _density(np.arcsinh(negative / scale), MIDDLE)
@@ -313,15 +313,18 @@ def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *,
     if not held:
         raise ValueError("positive_nuclei_values_invalid")
     nuclei = {unit: np.concatenate(list(own.values())) for unit, own in held.items()}
-    seen = {unit: populations(own) for unit, own in nuclei.items()}
+    # No limit lies at the background or below it: what is darker are outlines on dark places, and the slider, which multiplies the
+    # distance from the background, would not reach the nuclei from there.
+    least = 0.0 if above_background else -math.inf
+    seen = {unit: populations(own, least) for unit, own in nuclei.items()}
     # Groups that never share an experiment (animals of two genotypes) can only be compared by one limit.
     together = comparable and len(held) > 1 and len({group for own in held.values() for group in own}) > 1 and all(len(own) == 1 for own in held.values())
     every = np.concatenate(list(nuclei.values()))
     if together:
-        seen = dict.fromkeys(seen, populations(every))
+        seen = dict.fromkeys(seen, populations(every, least))
     divided = [own for own in seen.values() if own.limit is not None]
     one_place = (dict(zip(nuclei, limits, strict=True)) if comparable and not together and len(nuclei) > 1 and len(divided) < len(nuclei)
-                 and (limits := _at_one_place(list(nuclei.values()), above_background)) else {})
+                 and (limits := _at_one_place(list(nuclei.values()), above_background)) and min(limit for limit, _ in limits) > least else {})
     # An experiment that divides by itself has its own limit.
     own_place = {unit: (own.limit, True) if own.limit is not None else one_place.get(unit, (None, False)) for unit, own in seen.items()}
     known = {unit: limit for unit, (limit, sure) in own_place.items() if limit is not None and sure}

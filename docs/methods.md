@@ -2063,7 +2063,8 @@ the lowest value plus a tenth of the way up to the smaller of the highest tops o
   Where no nucleus lies in it and the nuclei on both sides of it are at least fourfold apart, `L` is their distance and 1 in
   1,000 is enough: the smoothing hides how far a few nuclei really lie apart.
 
-The limit is the middle of the widest such stretch. Fewer than 10 nuclei show no populations. When the nuclei of every
+The limit is the middle of the widest such stretch. Fewer than 10 nuclei show no populations, and no limit lies at the background or below it: there a few outlines on dark places divide from all
+nuclei, and the slider, which multiplies the distance from the background, could not reach the nuclei. When the nuclei of every
 experiment divide, each has its own limit.
 
 **One place for the others.** An experiment that divides always has its own limit. For those that do not, when a brightness means the
