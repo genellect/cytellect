@@ -274,8 +274,8 @@ test("the groups and runs come from the meaning of the names: a stain or a place
   await expect(move.getByRole("status")).toHaveText("4 視野を移しました：新しい実験回：P2");await expect(go).toBeFocused();
   await expect.poll(()=>design().runs!.map(({label})=>label)).toEqual(["N=1","N=2","P2"]);
   expect(Object.values(design().fields!).filter(({run_id})=>run_id===design().runs!.at(-1)!.id).map(({group_id})=>design().groups.find(({id})=>id===group_id)!.label).sort()).toEqual(["NCL","NCL","対照","対照"]);
-  // The mark has a run now, so nothing is left to name; other images are found by a part of their names.
-  await expect(move.getByText("名前にあり、群に使っていない印")).toHaveCount(0);
+  // The mark has a run now and is not named; that this run holds images of two is. Other images are found by a part of their names.
+  await expect(move.getByRole("button",{name:"P2",exact:true})).toHaveCount(0);await expect(move.getByRole("button",{name:"N=2",exact:true})).toBeVisible();
   await move.getByRole("searchbox").fill("P2");await move.getByRole("button",{name:"すべて選択"}).click();await where.selectOption({label:"N=2 · NCL"});await go.click();
   const target=()=>`${design().runs!.find(({label})=>label==="N=2")!.id} ${design().groups.find(({label})=>label==="NCL")!.id}`;
   await expect.poll(()=>Object.values(design().fields!).filter(({run_id,group_id})=>`${run_id} ${group_id}`===target()).length).toBe(5);
@@ -287,7 +287,7 @@ test("the groups and runs come from the meaning of the names: a stain or a place
   // A figure of images that may be two conditions says so as well, and leads to where they are moved.
   for(const view of ["統計","グラフ"]){
     await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:view,exact:true}).click();
-    await expect(page.getByRole("paragraph").filter({hasText:"名前にあり、群に使っていない印：P1、P2"})).toBeVisible();
+    await expect(page.getByRole("paragraph").filter({hasText:/名前にあり、群に使っていない印：.*P1、P2/})).toBeVisible();
   }
   await page.getByRole("button",{name:"群と実験回を変える",exact:true}).click();await expect(move).toBeVisible();
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
@@ -295,7 +295,7 @@ test("the groups and runs come from the meaning of the names: a stain or a place
 
 test("images of another line wait beside a comparison that is there",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>stained});
-  await open(page,"/workspace?id=w");const design=()=>state.specification.spec!.experiment;
+  await open(page,"/workspace?id=w");const design=()=>state.specification.spec?.experiment;
   await page.getByTestId("file-input").setInputFiles(["N=1_DMSO_KO1_01","N=1_DMSO_KO1_02","N=1_ActD_KO1_01","N=1_ActD_KO1_02","N=2_DMSO_KO1_01","N=2_ActD_KO1_01"].map(name=>chosenFile(`${name}.tif`)));await expect(cards(page)).toHaveCount(6);
   await expect.poll(()=>Object.keys(design()?.fields??{}).length).toBe(6);const before=JSON.stringify(design());
   await page.getByTestId("file-input").setInputFiles(["N=1_DMSO_KO2_01","N=1_ActD_KO2_01"].map(name=>chosenFile(`${name}.tif`)));await expect(cards(page)).toHaveCount(8);await page.waitForTimeout(1000);
@@ -305,9 +305,9 @@ test("images of another line wait beside a comparison that is there",async({page
 
 test("images that stand may come elsewhere when more are added: one line says so, without a question",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>stained});
-  await open(page,"/workspace?id=w");const design=()=>state.specification.spec!.experiment,runs=()=>design()?.runs?.map(({label})=>label);
-  const add=async(day:string,count:number)=>{const folder=test.info().outputPath(day,"fig");for(const group of ["WT","KO"])for(const image of [1,2]){mkdirSync(folder,{recursive:true});writeFileSync(join(folder,`${group}_${day}_${image}.tif`),`${day} ${group} ${image}`);}await page.getByTestId("folder-input").evaluate(input=>input.setAttribute("webkitdirectory",""));await page.getByTestId("folder-input").setInputFiles(folder);await expect(cards(page)).toHaveCount(count);};
-  await add("240512",4);await expect.poll(runs).toEqual(["fig"]);
+  await open(page,"/workspace?id=w");const design=()=>state.specification.spec?.experiment,runs=()=>design()?.runs?.map(({label})=>label);
+  const add=async(day:string,count:number)=>{const folder=test.info().outputPath(day,"slices");for(const group of ["WT","KO"])for(const image of [1,2]){mkdirSync(folder,{recursive:true});writeFileSync(join(folder,`${group}_${day}_${image}.tif`),`${day} ${group} ${image}`);}await page.getByTestId("folder-input").evaluate(input=>input.setAttribute("webkitdirectory",""));await page.getByTestId("folder-input").setInputFiles(folder);await expect(cards(page)).toHaveCount(count);};
+  await add("240512",4);await expect.poll(runs).toEqual(["slices"]);
   const line=page.getByText("群と実験回を作り直しました");await expect(line).toHaveCount(0);
   await add("240519",8);await expect.poll(runs).toEqual(["240512","240519"]);await expect(line).toBeVisible();await expect(line).toHaveAttribute("role","status");
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);

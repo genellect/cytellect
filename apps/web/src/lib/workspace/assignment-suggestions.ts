@@ -56,7 +56,7 @@ export function unusedMarks(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths"
   const say = (place: string, id: string, text: string) => {const own = texts.get(place) ?? new Map<string, string>(), before = own.get(id);texts.set(place, own.set(id, before === undefined ? text : `${before} ${text}`));};
   const runOf = new Map(stands.map(own => [own.id, fold(own.run).replaceAll(" ", "")])), byRun = (at: ReadonlyMap<string, string[]>) => {
     const runs = [...at].map(([value, ids]) => ({value: value.replaceAll(" ", ""), of: new Set(ids.map(id => runOf.get(id)!))}));
-    return new Set(runs.flatMap(({of}) => [...of])).size === runs.reduce((sum, {of}) => sum + of.size, 0) && !runs.every(({value, of}) => [...of].every(run => run.includes(value)));
+    return new Set(runs.flatMap(({of}) => [...of])).size === runs.reduce((sum, {of}) => sum + of.size, 0) && !runs.some(({value, of}) => [...of].every(run => run.includes(value)));
   };
   for (const [key, {size, values}] of matesOf(reading, stands)) for (const [place, at] of values) for (const id of [...at.values()].flat()) {
     const {group = null, second = null, unit = null} = reading.fields.get(id) ?? {};
