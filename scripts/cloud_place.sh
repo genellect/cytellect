@@ -187,6 +187,7 @@ front_settings() {
 
 front() {
   local live=${CLOUD_LIVE:-} before there new said asked=()
+  if [ "$part" = back ] && [ "${CLOUD_FRONT_REACHED:-}" = false ]; then say "front: the release did not reach it"; return; fi
   need CLOUD_ENVIRONMENT CLOUD_APP_ORIGIN CLOUD_API_ORIGIN CLOUD_OBJECT_ORIGIN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
   step="cloud_place_value_invalid: CLOUD_LIVE"
   [ -z "$live" ] || [ "$live" = none ]
@@ -236,7 +237,8 @@ back() {
   attempt "job cytellect-migrate" job migrate
   attempt "job cytellect-nightly" job nightly
   if [ "${#left[@]}" = 0 ]; then return; fi
-  step="left to do by hand, in this order: $(IFS=,; echo "${left[*]}")"
+  # Not the parts one by one: alone, `front` asks the API as well, and that may be what is broken.
+  step="not done: $(IFS=,; echo "${left[*]}"). Run \`back\` again; to put back the API alone, \`api-kept\`"
   say "back: $step"
   exit 1
 }

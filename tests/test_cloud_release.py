@@ -302,7 +302,8 @@ def history(tmp_path):
         commits[name] = commit(path)
     git("update-ref", "refs/remotes/origin/main", "HEAD")
     commits["unmerged"] = commit("services/api/b.py")
-    return lambda name, live, asked=False: cloud_release.decide(commits[name], commits.get(live, live), asked, tmp_path)["answer"], commits, tmp_path
+    return lambda name, live, asked=False: cloud_release.decide(
+        commits[name], commits.get(live, live), asked, tmp_path, commits.get(live))["answer"], commits, tmp_path
 
 
 def test_a_commit_is_placed_when_more_than_documents_changed_since_the_live_version(history):
@@ -339,8 +340,19 @@ def test_screens_that_a_cancelled_release_left_behind_are_placed_with_the_next_m
     subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "--quiet", "--message", "text"], check=True)
     subprocess.run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
     head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    for screens, answer in ((commits["unmerged"], "nothing"), (None, "nothing"), ("0" * 40, "nothing"), (commits["code"], "release")):
+    for screens, answer in ((commits["unmerged"], "nothing"), (None, "release"), ("0" * 40, "release"), (commits["code"], "release")):
         assert cloud_release.decide(head, commits["unmerged"], False, root, screens)["answer"] == answer
+
+
+def test_the_command_compares_with_the_api_and_with_the_screens(monkeypatch, capsys):
+    given = {}
+    monkeypatch.setattr(cloud_release, "live_version", lambda origin: f"api of {origin}")
+    monkeypatch.setattr(cloud_release, "screens_version", lambda origin: f"screens of {origin}")
+    monkeypatch.setattr(cloud_release, "decide", lambda commit, live, asked, screens: given.update(live=live, screens=screens) or {"answer": "same"})
+    monkeypatch.setenv("CLOUD_APP_ORIGIN", "https://app.example")
+    monkeypatch.setattr("sys.argv", ["cloud_release.py", "decide", "--commit", COMMIT])
+    assert cloud_release.main() == 0 and capsys.readouterr().out == "answer=same\n"
+    assert given == {"live": "api of https://app.example", "screens": "screens of https://app.example"}
 
 
 @pytest.mark.parametrize(("found", "live", "code"), [(COMMIT, COMMIT, 0), ("", None, 0), (COMMIT, "f" * 40, 1), ("", COMMIT, 1), (COMMIT, None, 1)])
@@ -401,14 +413,16 @@ def test_an_artifact_of_a_fork_or_a_tag_called_main_or_of_another_workflow_is_re
 
     def asked(*found):
         monkeypatch.setattr(cloud_release, "github", lambda path, fields: list(found) if path.startswith("artifacts?name=cloud-x-api&") else [
-            {"path": paths.get(int(path.removeprefix("runs/")), cloud_release.STAGING)}])
+            {"path": paths.get(int(path.removeprefix("runs/")), cloud_release.STAGING),
+             "event": {11: "pull_request", 12: "push"}.get(int(path.removeprefix("runs/")), "workflow_dispatch")}])
         return cloud_release.artifact("cloud-x-api", {COMMIT})
 
     good = left(1, "2027-01-01T00:00:00Z")
     later = "2027-01-02T00:00:00Z"
     bad = [left(2, later, repository=2), left(3, later, branch="feature"), left(4, later, repository=None, own=None),
            left(5, later, expired=True), left(6, later, name="cloud-x-api-2"), {**left(7, later), "workflow_run": None},
-           left(9, later), left(10, later, commit="f" * 40)]  # Of another workflow; from a tag called main, on a commit that main never had.
+           left(9, later), left(10, later, commit="f" * 40),  # Of another workflow; from a tag called main, on a commit that main never had.
+           left(11, later), left(12, later)]  # Of a pull request whose branch and commit are those of main; of a push.
     assert asked(*bad, good) == "1" and asked(good, left(8, later)) == "8"
     for one in bad:
         with pytest.raises(cloud_release.ReleaseError, match="^cloud_release_artifact_missing: cloud-x-api$"):
@@ -457,5 +471,14 @@ def test_the_parts_of_a_release_are_run_in_their_order_and_a_failed_one_goes_bac
         """!cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.place.result) && """
         "needs.place.outputs.untouched != 'true' && needs.decide.outputs.before != ''")
     assert "needs: [decide, place]" in back and "commit: ${{ needs.decide.outputs.before }}\n      back: true\n" in back
+    # What `decide` found reaches `place`, and how far that came reaches `back`.
+    assert "      found: ${{ steps.decide.outputs.found }}\n" in staging
+    assert "      found: ${{ needs.decide.outputs.found }}\n" in staging.split("\n  place:\n")[1].split("\n  back:\n")[0]
+    assert "FOUND: ${{ inputs.found }}\n" in place
+    for part in ("containers", "front"):
+        assert f"      {part}-reached: ${{{{ steps.{part}.outcome != 'skipped' }}}}\n" in place and f"        id: {part}\n" in steps[part]
+        assert f"value: ${{{{ jobs.place.outputs.{part}-reached }}}}\n" in place
+        assert f"      {part}-reached: ${{{{ needs.place.outputs.{part}-reached }}}}\n" in back
+        assert f"      CLOUD_{part.upper()}_REACHED: ${{{{ inputs.{part}-reached }}}}\n" in place
     # Nothing that a registry has under a name is taken for ours.
     assert "imagetools" not in staging

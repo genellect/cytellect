@@ -114,7 +114,7 @@ class Release:
             "gcloud run jobs describe cytellect-migrate": "the job as it was",
             "gcloud run revisions list": json.dumps([revision("cytellect-api-kept", commit, "2027-01-01T00:00:00Z")]),
             "node node_modules/wrangler/bin/wrangler.js deployments status": self.entry("0" * 40),
-            "gh api --paginate repos/Someone/service/actions/runs/": '{"path": ".github/workflows/cloud-staging.yml"}\n',
+            "gh api --paginate repos/Someone/service/actions/runs/": '{"path": ".github/workflows/cloud-staging.yml", "event": "workflow_run"}\n',
             "gcloud run jobs describe cytellect-nightly": "the job as it was",
             "node scripts/assets.mjs": '{"assets":{"files":1,"kept":0,"first":true}}\n', "cloud_check.py": '{"ok": true}\n'}
         for number, part in enumerate((*images, "screen"), 1):
@@ -387,7 +387,7 @@ KEPT, JOBS = "gcloud run services update-traffic cytellect-api to kept=100", ["g
 def test_containers_that_fail_do_not_keep_the_api_from_going_back(with_containers):
     with_containers.fetched().fails = ["modal deploy"]
     code, calls = with_containers.run("back")
-    assert code == 1 and calls[-3:] == [KEPT, *JOBS] and "in this order: containers\n" in with_containers.log
+    assert code == 1 and calls[-3:] == [KEPT, *JOBS] and "not done: containers. Run `back` again" in with_containers.log
 
 
 @pytest.mark.parametrize("fails", ["versions upload", "deployments status", f"{NEW}@100"])
@@ -396,7 +396,25 @@ def test_the_api_stays_where_the_screens_do_not_go_back(with_containers, fails):
     with_containers.fetched().fails = [fails]
     code, calls = with_containers.run("back")
     assert code == 1 and KEPT not in calls and calls[-2:] == JOBS and [call for call in calls if call.startswith("modal")]
-    assert "in this order: front,api-kept\n" in with_containers.log
+    assert "not done: front,api-kept. Run `back` again; to put back the API alone, `api-kept`\n" in with_containers.log
+
+
+def test_what_a_failed_return_says_can_be_done_while_the_api_is_broken(with_containers):
+    broken = "cloud_check.py page --origin"  # Each question that includes the API.
+    with_containers.fetched().fails = [broken, "versions upload"]
+    assert with_containers.run("back")[0] == 1
+    with_containers.fails = [broken]
+    assert with_containers.run("front")[0] == 1  # Why the parts are not named one by one.
+    code, calls = with_containers.run("back")
+    assert code == 0 and KEPT in calls and calls[-2:] == JOBS, with_containers.log
+    code, calls = with_containers.run("api-kept")
+    assert code == 0 and calls[-1] == KEPT
+
+
+def test_an_entry_that_the_release_did_not_reach_does_not_hold_the_api(with_containers):
+    with_containers.fetched().fails = ["deployments status", "assets.mjs", "cloud_check.py"]
+    code, calls = with_containers.run("back", CLOUD_FRONT_REACHED="false")
+    assert code == 0 and KEPT in calls and not [call for call in calls if call.startswith(("wrangler", "node"))]
 
 
 def test_containers_that_the_release_did_not_reach_stay(with_containers):

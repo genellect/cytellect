@@ -47,6 +47,7 @@ SECRETS = {
 ENTRY_NAMES = ('name = "cytellect-app-staging"', 'service = "cytellect-proposal-staging"')
 COMMIT = re.compile(r"[0-9a-f]{40}")
 STAGING = ".github/workflows/cloud-staging.yml"  # the only workflow whose artifacts are placed
+STARTED_BY = ("workflow_run", "workflow_dispatch")  # and never by a pull request, whose branch and commit can be those of main
 # The number that Cloudflare gives a version of a Worker.
 WORKER_VERSION = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # Of `Verify`, what has to have passed on a commit. A failure on Windows alone does not hold the Web service back.
@@ -170,7 +171,8 @@ def decide(commit: str, live: str | None, asked: bool, root: Path = ROOT, screen
             if changed.returncode:
                 raise ReleaseError("cloud_release_changes_unreadable")
             paths += [path for path in changed.stdout.split("\0") if path]
-        answer = "release" if any(map(areas_for, paths)) else "nothing"
+        # Screens that do not say which version they are can be old ones.
+        answer = "release" if any(map(areas_for, paths)) or not known(screens) else "nothing"
     return {"answer": answer, "commit": commit, "before": live, "found": live}
 
 
@@ -205,7 +207,7 @@ def artifact(name: str, history: set[str]) -> str:
         run = one.get("workflow_run") or {}
         return (one["name"] == name and one["expired"] is False and run.get("head_branch") == "main" and run.get("head_sha") in history
                 and isinstance(run.get("repository_id"), int) and run.get("head_repository_id") == run["repository_id"]
-                and github(f"runs/{run['id']}", "{path}") == [{"path": STAGING}])
+                and github(f"runs/{run['id']}", "{path, event}") in [[{"path": STAGING, "event": event}] for event in STARTED_BY])
 
     usable = [one for one in github(f"artifacts?name={name}&per_page=100", ".artifacts[]") if on_main(one)]
     if not usable:

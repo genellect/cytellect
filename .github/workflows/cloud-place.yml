@@ -28,6 +28,10 @@ on:
         description: "With `back`. false: the release stopped before the analysis containers, which then stay as they are"
         type: string
         default: ""
+      front-reached:
+        description: "With `back`. false: the release stopped before the entry, which is still the earlier one"
+        type: string
+        default: ""
       live:
         description: "none: take no files over from the version that is live"
         type: string
@@ -39,6 +43,9 @@ on:
       containers-reached:
         description: "false where it ended before the analysis containers"
         value: ${{ jobs.place.outputs.containers-reached }}
+      front-reached:
+        description: "false where it ended before the entry"
+        value: ${{ jobs.place.outputs.front-reached }}
 permissions:
   contents: read
 jobs:
@@ -56,11 +63,13 @@ jobs:
     outputs:
       untouched: ${{ steps.api.outcome == 'skipped' && steps.back.outcome == 'skipped' }}
       containers-reached: ${{ steps.containers.outcome != 'skipped' }}
+      front-reached: ${{ steps.front.outcome != 'skipped' }}
     env:
       COMMIT: ${{ inputs.commit }}
       CLOUD_ENVIRONMENT: ${{ inputs.environment }}
       CLOUD_LIVE: ${{ inputs.live }}
       CLOUD_CONTAINERS_REACHED: ${{ inputs.containers-reached }}
+      CLOUD_FRONT_REACHED: ${{ inputs.front-reached }}
       CLOUD_CHECK_LEVEL: ${{ vars.CHECK_LEVEL }}
       CLOUD_DISPATCH_MODE: ${{ vars.DISPATCH_MODE }}
       CLOUD_CPU_CONTAINERS: ${{ vars.CPU_CONTAINERS }}
@@ -123,6 +132,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: scripts/cloud_place.sh relay "$COMMIT"
       - name: The entry and the screens
+        id: front
         if: "!inputs.back"
         env:
           CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
