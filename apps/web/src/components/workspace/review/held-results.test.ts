@@ -136,6 +136,20 @@ it("a table says why its result waits, and shows it when the budget is back", as
   expect(host.textContent).not.toContain(BUDGET);expect(host.querySelector("td")).not.toBeNull();expect(posts).toHaveLength(1);
 });
 
+it("a table goes on waiting while the results of the images are on screen, out of reach there", async () => {
+  await openResults("statistics");await press("CSV の数値表を解析");held.add("described");
+  const input = host.querySelector<HTMLInputElement>("input[type=file]")!;
+  Object.defineProperty(input, "files", {value: [new File(["condition,value\nA,1"], "table.csv")]});
+  await act(async () => {input.dispatchEvent(new Event("change", {bubbles: true}));});await pass(1000);
+  const table = () => host.querySelector<HTMLElement>("section[aria-label='数値表の統計解析']")!, asked = posts.length;
+  expect([table().hidden, table().textContent!.includes(BUDGET)]).toEqual([false, true]);
+  await press("画像の測定値");
+  expect([table().hidden, host.querySelector<HTMLElement>("section[aria-label='測定結果の統計解析']")!.hidden]).toEqual([true, false]);
+  held.clear();await pass(6000);await press("CSV の数値表を解析");
+  expect([table().hidden, table().querySelector("td") !== null, table().textContent!.includes(BUDGET)]).toEqual([false, true, false]);
+  expect(posts.slice(asked)).toEqual([]);
+});
+
 it("a table shows the p value of its own choice of the runs alone, also after going back and forth", async () => {
   comparable = true;await show(ConnectedCsvResults as never, {workspace: "w", mode: "statistics", onImages: () => undefined});
   const input = host.querySelector<HTMLInputElement>("input[type=file]")!;

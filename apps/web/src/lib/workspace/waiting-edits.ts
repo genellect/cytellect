@@ -5,13 +5,14 @@ import {heldBack, type WaitingEdit} from "./api-adapter";
 const TARGETS: Record<string, string> = {nuclei: "核", nucleoli: "核小体", nucleoplasm: "核質", cell: "細胞"};
 export const editName = (edit: WaitingEdit) => TARGETS[edit.target ?? ""] ?? "領域";
 
-/** While nothing else is under way: why they wait, and of which fields they are. `whole`: with what helps and until when, for the
- * line above the work; the header has room for the start alone. */
+/** While nothing else is under way: why they wait, and of which fields they are; then the fields of those that were measured and are not
+ * adopted. `whole`: with what helps and until when, for the line above the work; the header has room for the start alone. */
 export function editsLine(edits: readonly WaitingEdit[], name: (field: string) => string, whole = false): string {
-  const waits = edits.filter(edit => edit.state !== "kept"), names = [...new Set(waits.map(edit => name(edit.field_id)))];
-  if (!waits.length) return "";
-  const held = waits.map(heldBack).find(Boolean), of = `直し：${names.slice(0, 2).join("、")}${names.length > 2 ? ` ほか ${names.length - 2} 視野` : ""}`;
-  return held && whole ? `${waitingInFull(held)}${of}` : `${held ?? "測定中"} · ${of}`;
+  const waits = edits.filter(edit => edit.state !== "kept"), kept = edits.filter(edit => edit.state === "kept"), held = waits.map(heldBack).find(Boolean);
+  const of = (what: string, some: readonly WaitingEdit[]) => {const names = [...new Set(some.map(edit => name(edit.field_id)))];
+    return `${what}：${names.slice(0, 2).join("、")}${names.length > 2 ? ` ほか ${names.length - 2} 視野` : ""}`;};
+  const waiting = !waits.length ? "" : `${held && whole ? waitingInFull(held) : `${held ?? "測定中"} · `}${of("直し", waits)}`;
+  return [waiting, kept.length ? of("未採用の直し", kept) : ""].filter(Boolean).join(" · ");
 }
 /** At the field itself: that the correction is saved, what is shown until it is measured, and why that waits. The service adopts it by
  * itself, so the page can be closed. `derived`: what the field has that was made from the corrected outlines. `brief`: for two

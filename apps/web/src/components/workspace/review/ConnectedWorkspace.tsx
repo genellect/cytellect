@@ -1021,7 +1021,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
     <div className={styles.body}>
       {/* The header has no room for it on a narrow screen, where this stands in its place, unless the image says it already.
           A run has no other place for the whole of the reason, and neither have two images side by side. */}
-      {heldLine&&!(mode==="image"&&!pairActive&&!r.operation&&r.edits.every(edit=>edit.state==="kept"||!!field&&r.waitingEdit(field.id,target)===edit))&&<p className={styles.heldLine} data-run={heldRun||mode==="image"&&pairActive&&heldEdits!==operationText||undefined}>{heldRun?waitingInFull(operationText):heldEdits}</p>}
+      {heldLine&&!(mode==="image"&&!pairActive&&!r.operation&&r.edits.every(edit=>!!field&&(r.waitingEdit(field.id,target)===edit||r.keptEdit(field.id,target)===edit)))&&<p className={styles.heldLine} data-run={heldRun||mode==="image"&&pairActive&&heldEdits!==operationText||undefined}>{heldRun?waitingInFull(operationText):heldEdits}</p>}
       {/* The empty workspace has a heading of its own (EmptyStart). */}
       {CLOUD_MODE&&(!!field||mode!=="image")&&<h1 className={styles.title}>画像解析</h1>}
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}

@@ -214,7 +214,7 @@ describe("the workspace while corrections wait", () => {
     const {runtime, now, wait_for, set, adopted, line} = await service("cloud", [HELD]);
     wait_for("edit2");await runtime.load("w");set("edit2", "kept");
     await vi.waitFor(() => expect(runtime.keptEdit("f1", "nuclei")).toBeDefined());
-    expect([line(), runtime.waitingEdit("f1", "nuclei"), runtime.drawnEdit("f1", "nuclei")?.polygon]).toEqual(["", undefined, square]);
+    expect([line(), runtime.waitingEdit("f1", "nuclei"), runtime.drawnEdit("f1", "nuclei")?.polygon]).toEqual(["未採用の直し：A01", undefined, square]);
     expect(editLine(runtime.keptEdit("f1", "nuclei")!, {derived: ["nucleoli"]})).toBe("核の直しは測定済みです。画像の輪郭と測定値は、直す前のものです（待つ間に核小体を採用したため）。「採用」で、直した核に替わります。核小体は採用から外れます。");
     // The page opens with the nucleoli that were adopted: it is said there, too, and nothing of it is drawn.
     expect([runtime.keptEdit("f1", "nucleoli")?.target, runtime.keptEdit("f1", "cell"), runtime.drawnEdit("f1", "nucleoli")]).toEqual(["nuclei", undefined, undefined]);

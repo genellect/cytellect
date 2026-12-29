@@ -203,7 +203,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   const stratumRequest:CohortStratum|null=stratum?stratumRequestFor(experiment,experimentSha256,stratum.id):null;
   useLayoutEffect(()=>{stratumRequestRef.current=stratumRequest;});
   const comparison=useMemo(()=>createComparisonAdapter(),[]);
-  const [csv,setCsv]=useState(false);
+  const [csv,setCsv]=useState(false),[csvOpened,setCsvOpened]=useState(false);
   const [operation,setOperation]=useState<ResultOperation>("distribution");
   const [proposedIndex,setProposedIndex]=useState(0);
   const proposals=[initialSpec?.statistics?.method,...(initialSpec?.additional_analyses??[])].filter((value):value is NonNullable<typeof value>=>!!value);
@@ -805,8 +805,10 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
   // What stopped a figure is said above the figure, where the researcher looks, and stays
   // in view when the figure is scrolled (#347); the public demo is as before.
   const noticesAbove=aiOpen||mode==="figure"&&!demo;
-  if(csv)return <ConnectedCsvResults workspace={workspace} mode={mode} aiOpen={aiOpen} sideSwitch={sideSwitch} onImages={()=>setCsv(false)}/>;
-  return <section className={styles.root} data-ai={aiOpen||undefined} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
+  // Once opened it stays: what it waits for goes on beside the results of the images.
+  const numeric=csvOpened&&<ConnectedCsvResults key={workspace} hidden={!csv} workspace={workspace} mode={mode} aiOpen={aiOpen} sideSwitch={csv?sideSwitch:null} onImages={()=>setCsv(false)}/>;
+  if(csv)return <>{numeric}{null}</>;
+  return <>{numeric}<section className={styles.root} data-ai={aiOpen||undefined} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
     {/* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
         from its button): the save would only be refused, and the settings are saved with the calculation anyway. The
         switch to the AI leaves them too: it hides this column (#347). */}
@@ -889,7 +891,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       {!noticesAbove&&notices}
       {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}{/* Not disabled while it works, so that the focus stays. */}<button disabled={stale||disabled} aria-disabled={!!busy||!!beside.figure||!!beside[`zip:${saved.job}`]||undefined} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale||!!beside.figure)&&!pagePng(saved.figure.source_files,svgFiles[0])} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
-      <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
+      <button type="button" className={styles.csvEntry} onClick={()=>{setCsvOpened(true);setCsv(true);}}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
       {/* Always there, so that what it says is read out when it appears; the clock beside it is not. */}
@@ -955,7 +957,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
         <details><summary>元の視野{saved.historical?"（保存時の解析版）":""}</summary>{(saved.sources||[]).map(source=><button key={source.field} onClick={()=>openAt(source.field)}>{items.find(item=>item.fieldId===source.field)?.label||source.label}</button>)}</details>
       </>:<p className={styles.empty}>計算した結果とグラフをここに表示します。</p>}
     </div>
-  </section>;
+  </section></>;
 }
 
 /** A saved drawing as the screen shows it: with the marks of very many nuclei as one picture. */

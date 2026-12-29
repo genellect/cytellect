@@ -24,7 +24,7 @@ interface NumericResult {table_id:string;spec:{mode:string;paired?:boolean;runs?
 /** One calculation of a table. */
 interface CsvResult {job:string;figureJob:string;result:NumericResult}
 /** Descriptive observations and declared experimental-unit comparisons share saved table identity. */
-export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSwitch=null}:{workspace:string;mode:"statistics"|"figure";onImages:()=>void;aiOpen?:boolean;sideSwitch?:ReactNode}){
+export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSwitch=null,hidden=false}:{hidden?:boolean;workspace:string;mode:"statistics"|"figure";onImages:()=>void;aiOpen?:boolean;sideSwitch?:ReactNode}){
   const [table,setTable]=useState<NumericTable|null>(null),[results,setResults]=useState<Readonly<Record<string,CsvResult>>>({});
   const [baseline,setBaseline]=useState(""),[comparisons,setComparisons]=useState<string[]>([]),[paired,setPaired]=useState(false),[runs,setRuns]=useState<RunPreparation|null>(null);
   const [operation,setOperation]=useState<"distribution"|"comparison">("distribution");
@@ -64,7 +64,7 @@ export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSw
   useEffect(()=>{if(!wanted||busy||waitingHere||saved||mode!=="statistics"||done.current===wanted)return;const timer=setTimeout(recalculate,300);return()=>clearTimeout(timer);},[wanted,busy,waitingHere,saved,mode]);
   const p=saved?.result.comparisons?.length===1?saved.result.comparisons[0]:null,shown=saved?.result.differences?.length===1?saved.result.differences[0]:null,unit=table?.metadata.unit?` ${table.metadata.unit}`:"";
   const signed=(value:number)=>`${value>0?"+":value<0?"−":""}${formatNumber(Math.abs(value))}`;
-  return <section className={styles.root} data-ai={aiOpen||undefined} aria-label="数値表の統計解析"><div className={styles.settings}>
+  return <section className={styles.root} hidden={hidden} data-ai={aiOpen||undefined} aria-label="数値表の統計解析"><div className={styles.settings}>
     {sideSwitch}
     <header><h2>{mode==="figure"?"グラフ":"数値表"}</h2><button onClick={onImages}>画像の測定値</button></header>
     {showcase.enabled?<button type="button" onClick={()=>showcase.requestUpload("csv")}>CSV を追加</button>:<label>CSV を追加<input type="file" accept=".csv,text/csv" disabled={!!busy} onChange={event=>{const file=event.target.files?.[0];if(file)void upload(file);event.target.value="";}}/></label>}
