@@ -29,13 +29,13 @@ from .worker_routes import connect_worker_routes
 RUNS = re.compile(r"/v1/workspaces/([^/]+)/runs")
 
 # Not in the Web service: people sign in at the relay, and nobody adds images to the earlier workflow (the screen /legacy).
-# An import keeps the chosen files on the disk of this computer, until they go straight to object storage (W13).
+# The files of an import go straight to the object storage (arrivals.py).
 REMOVED_ROUTES = (
     ("POST", "/v1/invitations/redeem"),
     ("DELETE", "/v1/session"),
     ("POST", "/v1/workspaces/{wid}/synthetic"),
     ("POST", "/v1/workspaces/{wid}/fields"),
-    ("POST", "/v1/workspaces/{wid}/imports"),
+    ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"),
 )
 
 # Those who ask /v1/ready wait for 10 seconds, the way to this container included. It answers within READY_SECONDS, whatever the

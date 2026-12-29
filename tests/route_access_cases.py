@@ -121,7 +121,8 @@ CASES: dict[tuple[str, str], Case] = {
     ("PUT", "/v1/workspaces/{wid}/imports/{iid}/arrangement"): Case({"version": 0}),
     ("GET", "/v1/workspaces/{wid}/imports/{iid}/files"): Case(),
     ("POST", "/v1/workspaces/{wid}/imports/{iid}/files"): Case(FILES),
-    ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): Case(content=b""),  # Nothing is sent: the answer to that would tell the size of a file.
+    ("POST", "/v1/workspaces/{wid}/imports/{iid}/addresses"): Case({"numbers": [0]}),
+    ("POST", "/v1/workspaces/{wid}/imports/{iid}/arrived"): Case({"numbers": [0]}),
     ("DELETE", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): Case(),
     ("POST", "/v1/workspaces/{wid}/imports/{iid}/start"): Case(),
     ("PUT", "/v1/workspaces/{wid}/reading"): Case({"field_id": "{field}", "reading": None}),

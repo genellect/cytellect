@@ -12,7 +12,7 @@ import shutil
 import time
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Protocol
 
 from cytellect_analysis.import_files import places
 from cytellect_analysis.import_sets import settled
@@ -253,6 +253,61 @@ def forgotten(folder: Path) -> None:
     shutil.rmtree(gone, ignore_errors=True)
 
 
+class Arrivals(Protocol):
+    """Where the files lie that were chosen for imports: in the data folder, or in the object storage (cloud/arrivals.py). ``record``: the
+    number, the workspace and the list of files of an import."""
+
+    piece_bytes: int
+
+    def make(self, wid: str) -> str:
+        """The number of a new import, and the place for its files."""
+        ...
+
+    def there(self, record: Mapping[str, Any]) -> dict[int, tuple[int, bool]]:
+        """How much is there of each file, and whether it lies at its place."""
+        ...
+
+    def expect(self, record: Mapping[str, Any], numbers: Iterable[int]) -> None:
+        """Another copy of these files comes. The one before stays at its place until then."""
+        ...
+
+    def remove(self, record: Mapping[str, Any], number: int) -> None: ...
+
+    def forget(self, wid: str, iid: str) -> None:
+        """Delete all files of an import."""
+        ...
+
+
+class LocalArrivals:
+    piece_bytes = PIECE_BYTES
+
+    def __init__(self, store):
+        self._store = store
+
+    def make(self, wid: str) -> str:
+        iid = uid()
+        while import_folder(self._store, wid, iid).exists():
+            iid = uid()
+        for part in ("files", "arriving"):
+            (import_folder(self._store, wid, iid) / part).mkdir(parents=True)
+        return iid
+
+    def there(self, record: Mapping[str, Any]) -> dict[int, tuple[int, bool]]:
+        return arrived_files(self._store, record)
+
+    def expect(self, record: Mapping[str, Any], numbers: Iterable[int]) -> None:
+        for number in numbers:
+            arriving_file(self._store, record, number).write_bytes(b"")
+
+    def remove(self, record: Mapping[str, Any], number: int) -> None:
+        for path in (arriving_file(self._store, record, number), import_file(self._store, record, number)):
+            with contextlib.suppress(OSError):  # it is open now (Windows): it is not listed any more, and goes with the import
+                path.unlink(missing_ok=True)
+
+    def forget(self, wid: str, iid: str) -> None:
+        forgotten(import_folder(self._store, wid, iid))
+
+
 # What the researcher can do something about comes first.
 REASONS = ("companions_missing", "part_of_another", "not_received", "cut_off", "empty", "damaged", "held", "failed", "memory", "time", "disk_full",
            "too_many_colours", "too_large", "password", "archive", "reader_missing", "format_not_read_yet", "not_an_image")
@@ -342,6 +397,13 @@ def announced(files: Sequence[ImportFile], before: Sequence[Mapping[str, Any]] =
 def register_import_routes(api, store, settings, owner, workspace, touch):
     Owner = Annotated[str, Depends(owner)]
     lists: dict[tuple[str, str], dict[str, Any]] = {}  # the imports whose files arrive now: every piece asks for one of them
+    on_disk = LocalArrivals(store)
+
+    def arrivals() -> Arrivals:
+        return on_disk if store.files.on_disk else store.files.arrivals
+
+    def shown(conn, record, fields_from=0):
+        return {**import_view(conn, record, fields_from), "piece_bytes": arrivals().piece_bytes}
 
     def one_import(conn, wid, iid, *columns):
         record = conn.execute(select(*columns).where(imports.c.id == iid, imports.c.workspace_id == wid)).mappings().first()
@@ -354,7 +416,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
 
     def answer(wid, iid, fields_from=0):
         with store.read() as conn:
-            return import_view(conn, light(conn, wid, iid), fields_from)
+            return shown(conn, light(conn, wid, iid), fields_from)
 
     def listed(wid, iid):
         with store.read() as conn:
@@ -362,7 +424,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         return {"id": iid, "workspace_id": wid, "files": record["files"], "out": set(record["choices"].get("out", []))}
 
     def file_views(record, numbers):
-        there = arrived_files(store, record)
+        there = arrivals().there(record)
         return [{"number": number, **{name: record["files"][number][name] for name in ("path", "bytes", "modified")}, "received": there.get(number, (0, False))[0]}
                 for number in numbers]
 
@@ -388,23 +450,18 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         with store.read() as conn:
             earlier = known(conn)
             if earlier is not None:
-                return import_view(conn, earlier)
+                return shown(conn, earlier)
         total = sum(file.bytes for file in body.files)
         require_room(0)
-        iid = uid()
-        while import_folder(store, wid, iid).exists():
-            iid = uid()
-        folder = import_folder(store, wid, iid)
         files, plan = announced(body.files), settled(asked["plan"], dict(enumerate(file.path for file in body.files)))
-        for part in ("files", "arriving"):
-            (folder / part).mkdir(parents=True)
+        iid = arrivals().make(wid)
         keep = False
         try:
             with store.transaction() as conn:
                 touch(conn, wid)
                 earlier = known(conn)
                 if earlier is not None:
-                    return import_view(conn, earlier)
+                    return shown(conn, earlier)
                 check_room(settings, conn.execute(select(workspaces.c.bytes).where(workspaces.c.id == wid)).mappings().one(), total)
                 if holds_other_workflow(conn, wid, region=True):
                     raise HTTPException(409, "workflow_kind_mismatch")
@@ -412,7 +469,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                     id=iid, workspace_id=wid, client_import_id=body.client_import_id, fingerprint=fingerprint, created=time.time(), files=files, plan=plan,
                     choices={}, receiving=True, revised=0, listed=0, version=0, progress={"files": len(files), "bytes": total}, found={}, seen={}))
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes + total))
-                result = import_view(conn, light(conn, wid, iid))
+                result = shown(conn, light(conn, wid, iid))
             keep = True
             return result
         except CommitUnanswered:
@@ -420,14 +477,14 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             raise
         finally:
             if not keep:
-                shutil.rmtree(folder, ignore_errors=True)
+                arrivals().forget(wid, iid)
 
     @api.get("/v1/workspaces/{wid}/imports", response_model=list[ImportView])
     def list_imports(wid: str, who: Owner):
         workspace(wid, who)
         with store.read() as conn:
             rows = conn.execute(select(*LIGHT).where(imports.c.workspace_id == wid).order_by(imports.c.created, imports.c.id)).mappings().all()
-            return [import_view(conn, row) for row in rows]
+            return [shown(conn, row) for row in rows]
 
     @api.get("/v1/workspaces/{wid}/imports/{iid}", response_model=ImportView)
     def get_import(wid: str, iid: str, who: Owner,
@@ -456,7 +513,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             nothing = {number for one in record["found"].get("without", []) if one["why"] in OF_THE_COPY for number in one["numbers"]}
             known = {(file["path"], file["bytes"], file["modified"]): number for number, file in enumerate(files)
                      if file["modified"] is not None and number not in out}
-            whole = {number for number, (_, there) in arrived_files(store, {"id": iid, "workspace_id": wid, "files": files}).items() if there} if nothing else set()
+            whole = {number for number, (_, there) in arrivals().there({"id": iid, "workspace_id": wid, "files": files}).items() if there} if nothing else set()
             asked, new, again = list[int](), list[ImportFile](), dict[int, dict[str, Any]]()
             for file in body.files:
                 number = known.get((file.path, file.bytes, file.modified), len(files) + len(new))
@@ -485,9 +542,8 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             break
         lists.pop((wid, iid), None)
         changed = {"id": iid, "workspace_id": wid, "files": files}
-        for number in {*again, *range(len(files) - len(new), len(files))}:
-            if files[number].get("copy") and files[number]["bytes"]:  # another copy lies at its place until this one is there whole
-                arriving_file(store, changed, number).write_bytes(b"")
+        # Another copy lies at its place until this one is there whole.
+        arrivals().expect(changed, [number for number in sorted({*again, *range(len(files) - len(new), len(files))}) if files[number].get("copy") and files[number]["bytes"]])
         return file_views(changed, asked)
 
     @api.delete("/v1/workspaces/{wid}/imports/{iid}/files/{number}", response_model=ImportView)
@@ -509,12 +565,9 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             conn.execute(update(imports).where(imports.c.id == iid).values(
                 choices={**now["choices"], "out": sorted(out)}, listed=now["listed"] + 1, progress={**progress, "read": min(progress.get("read", 0), progress["files"])}))
             conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - file["bytes"]))
-            result = import_view(conn, light(conn, wid, iid))
+            result = shown(conn, light(conn, wid, iid))
         lists.pop((wid, iid), None)
-        there = {"id": iid, "workspace_id": wid, "files": now["files"]}
-        for path in (arriving_file(store, there, number), import_file(store, there, number)):
-            with contextlib.suppress(OSError):  # it is open now (Windows): it is not listed any more, and goes with the import
-                path.unlink(missing_ok=True)
+        arrivals().remove({"id": iid, "workspace_id": wid, "files": now["files"]}, number)
         return result
 
     @api.put("/v1/workspaces/{wid}/imports/{iid}/files/{number}", response_model=ReceivedView, openapi_extra={"requestBody": {
@@ -585,7 +638,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             light(conn, wid, iid)
             conn.execute(update(imports).where(imports.c.id == iid).values(receiving=False))
             ask_for_reading(conn, settings, wid, iid, again=True)
-            result = import_view(conn, light(conn, wid, iid))
+            result = shown(conn, light(conn, wid, iid))
         lists.pop((wid, iid), None)
         return result
 
@@ -625,7 +678,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 wanted = {**wanted, **{name: now["choices"][name] for name in ("out", "fields") if name in now["choices"]}}
                 conn.execute(update(imports).where(imports.c.id == iid).values(plan=plan, choices=wanted, version=now["version"] + 1))
                 ask_for_reading(conn, settings, wid, iid)
-            return import_view(conn, light(conn, wid, iid))
+            return shown(conn, light(conn, wid, iid))
 
     @api.put("/v1/workspaces/{wid}/reading", status_code=202, response_model=list[ImportView])
     def change_reading(wid: str, body: Checked[ReadingChange], who: Owner):
@@ -662,7 +715,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                     own[picture_key(now[0])] = choice
                 conn.execute(update(imports).where(imports.c.id == iid).values(choices={**choices, "fields": own}))
                 ask_for_reading(conn, settings, wid, iid)
-            return [import_view(conn, light(conn, wid, iid)) for iid in asked]
+            return [shown(conn, light(conn, wid, iid)) for iid in asked]
 
     @api.delete("/v1/workspaces/{wid}/imports/{iid}")
     def delete_import(wid: str, iid: str, who: Owner):
@@ -678,7 +731,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             conn.execute(delete(imports).where(imports.c.id == iid))
             conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - record["progress"]["bytes"]))
         lists.pop((wid, iid), None)
-        forgotten(import_folder(store, wid, iid))
+        arrivals().forget(wid, iid)
         return {"deleted": True}
 
 

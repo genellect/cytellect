@@ -1,7 +1,7 @@
 """Test helper: an object storage on this computer, which stands in for that of the Web service. The standard library alone.
 
 It answers what the service and its containers ask of any storage of this kind (S3): PUT, GET, HEAD, lists in pages, DELETE of one
-object and of many. Every request has to be signed (version 4), in a header or in its address, and what was signed has to be what
+object and of many, and an object that is sent in parts. Every request has to be signed (version 4), in a header or in its address, and what was signed has to be what
 arrives. As the bucket of the service does, it keeps what lies under `labs/` and `ledger/` for 14 days. Like other storages than
 Amazon's own it knows no checksum of an object that is written. Its refusals are those of Cloudflare R2: what is kept cannot be
 written either (409, whatever the request asks for besides), and one name can be written once a second (429).
@@ -37,6 +37,14 @@ class Kept:
     written: float
 
 
+@dataclass
+class Sending:
+    key: str
+    headers: dict[str, str]
+    begun: float
+    parts: dict[int, bytes]
+
+
 class Refused(Exception):
     def __init__(self, status: int, code: str):
         super().__init__(code)
@@ -48,6 +56,7 @@ class FakeS3:
 
     def __init__(self) -> None:
         self.objects: dict[str, Kept] = {}
+        self.sending: dict[str, Sending] = {}  # what comes in parts and is not put together, by its number
         self.asked: list[tuple[str, str]] = []  # the method and the name; "" for a list, and for a DELETE of many
         self.bucket, self.access_key, self.secret = "bucket-of-the-tests", "key-of-the-tests", "secret-of-the-tests"
         self.later = 0.0  # seconds by which its clock is ahead
@@ -172,6 +181,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _done(self, key: str, query: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
         objects, xml = self.storage.objects, {"Content-Type": "application/xml"}
+        if "uploads" in query or "uploadId" in query:
+            return self._in_parts(key, query, body, xml)
         if self.command == "PUT":
             if any(name.lower().startswith(("x-amz-checksum", "x-amz-sdk-checksum", "x-amz-trailer")) for name in (*self.headers, *query)):
                 raise Refused(501, "NotImplemented")
@@ -202,6 +213,52 @@ class _Handler(BaseHTTPRequestHandler):
         if key not in objects:
             raise Refused(404, "NoSuchKey")
         return 200, objects[key].headers, objects[key].data
+
+    def _in_parts(self, key: str, query: dict[str, str], body: bytes, xml: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
+        """An object that is sent in parts of at least 5 MiB, but for the last one."""
+        storage = self.storage
+        if "uploads" in query and self.command == "POST":
+            number = f"sending-{len(storage.asked)}"
+            storage.sending[number] = Sending(key, {"Content-Type": self.headers.get("Content-Type", "")}, storage.now(), {})
+            return 200, xml, f"<InitiateMultipartUploadResult {XML}><Key>{escape(key)}</Key><UploadId>{number}</UploadId></InitiateMultipartUploadResult>".encode()
+        if "uploads" in query:
+            found = sorted((one.key, number, one) for number, one in storage.sending.items() if one.key.startswith(query.get("prefix", "")))
+            after = (query.get("key-marker", ""), query.get("upload-id-marker", ""))
+            found = [one for one in found if one[:2] > after]
+            shown = found[:storage.page]
+            entries = "".join(f"<Upload><Key>{escape(name)}</Key><UploadId>{number}</UploadId><Initiated>{datetime.fromtimestamp(one.begun, UTC):%Y-%m-%dT%H:%M:%S.%fZ}</Initiated></Upload>"
+                              for name, number, one in shown)
+            more = len(found) > len(shown)
+            last = f"<NextKeyMarker>{escape(shown[-1][0])}</NextKeyMarker><NextUploadIdMarker>{shown[-1][1]}</NextUploadIdMarker>" if more else ""
+            return 200, xml, f"<ListMultipartUploadsResult {XML}><IsTruncated>{str(more).lower()}</IsTruncated>{last}{entries}</ListMultipartUploadsResult>".encode()
+        one = storage.sending.get(query["uploadId"])
+        if one is None or one.key != key:
+            raise Refused(404, "NoSuchUpload")
+        if self.command == "DELETE":
+            del storage.sending[query["uploadId"]]
+            return 204, {}, b""
+        if self.command == "PUT":
+            if self.headers.get("if-none-match"):
+                raise Refused(501, "NotImplemented")
+            one.parts[int(query["partNumber"])] = body
+            return 200, {"ETag": f'"{hashlib.md5(body).hexdigest()}"'}, b""
+        if self.command == "GET":
+            numbers = [number for number in sorted(one.parts) if number > int(query.get("part-number-marker") or 0)]
+            shown_ = numbers[:storage.page]
+            entries = "".join(f'<Part><PartNumber>{number}</PartNumber><ETag>"{hashlib.md5(one.parts[number]).hexdigest()}"</ETag><Size>{len(one.parts[number])}</Size></Part>'
+                              for number in shown_)
+            more = len(numbers) > len(shown_)
+            last = f"<NextPartNumberMarker>{shown_[-1]}</NextPartNumberMarker>" if more else ""
+            return 200, xml, f"<ListPartsResult {XML}><IsTruncated>{str(more).lower()}</IsTruncated>{last}{entries}</ListPartsResult>".encode()
+        named = [(int(number), etag) for number, etag in re.findall(r"<PartNumber>(\d+)</PartNumber><ETag>([^<]*)</", re.sub(r"<ETag>([^<]*)</ETag><PartNumber>(\d+)</PartNumber>", r"<PartNumber>\2</PartNumber><ETag>\1</ETag>", body.decode()))]
+        if not named or named != sorted(named) or any(
+                number not in one.parts or unescape(etag, {"&quot;": '"'}).strip('"') != hashlib.md5(one.parts[number]).hexdigest() for number, etag in named):
+            raise Refused(400, "InvalidPart")
+        if any(len(one.parts[number]) < 5 * 1024**2 for number, _ in named[:-1]):
+            raise Refused(400, "EntityTooSmall")
+        storage.objects[key] = Kept(b"".join(one.parts[number] for number, _ in named), one.headers, storage.now())
+        del storage.sending[query["uploadId"]]
+        return 200, xml, f"<CompleteMultipartUploadResult {XML}><Key>{escape(key)}</Key></CompleteMultipartUploadResult>".encode()
 
     def _list(self, query: dict[str, str]) -> bytes:
         """The names after the last one of the page before, in their order."""
