@@ -37,6 +37,8 @@ def test_each_area_follows_what_its_jobs_build_or_run():
     assert areas_for("infra/Dockerfile.python") == {"python", "fiji"}
     assert areas_for("tests/test_statistics.py") == {"python", "fiji", "windows"}
     assert areas_for("services/proposal-worker/migrations/0006_web_access.sql") == {"python", "web"}
+    for name in ("join", "leave"):
+        assert areas_for(f"services/proposal-worker/scripts/{name}-lab.sql") == {"python", "web"}
     assert areas_for("services/app-worker/src/index.ts") == {"web"}
 
 

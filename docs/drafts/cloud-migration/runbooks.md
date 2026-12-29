@@ -74,6 +74,7 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 | `… place-api` | 19 | DB の表と API を置き、呼べる相手を 2 つにする |
 | `… place-entry` | 20 | 中継サービスと入口を置き、それぞれの鍵を渡す |
 | `… release`、`… release --stop` | 18、21 | 自動の反映を動かして 1 回始める、止める |
+| `… person` | 20 の後 | ログインできる人を、研究室に登録する |
 | `… tick` | 22 | 10 分ごとの定期処理 |
 | `… relay <services/proposal-worker>` | — | 署名の鍵だけを中継サービスへ渡す（`place-entry` が中で行う）。送り先が検証環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
 | `… forget --sign-in-works` | 20 の後 | ログインを確かめた後に、中継サービスへ渡した署名の鍵の版だけを、Secret Manager から消す。渡した記録がなければ消さない。ほかの鍵の版は残し、番号を表示する |
@@ -213,7 +214,7 @@ F. GitHub。
 
 G. 最初の 1 回だけ、手で置く。
 
-道具の 4 つの命令（`release`、`place-api`、`place-entry`、`tick`）で行う。1 つずつ、別の日に、新しい端末で動かしてもよい。途中で止まったら、書かれた理由を直して、同じ命令をもう一度動かす。もう置かれているものは置き直さない（後の公開が、新しい版に替えていることがあるため）。始めに、することと、費用が出るサービスを 1 行で表示する。止めるなら Ctrl-C。
+道具の 5 つの命令（`release`、`place-api`、`place-entry`、`person`、`tick`）で行う。1 つずつ、別の日に、新しい端末で動かしてもよい。途中で止まったら、書かれた理由を直して、同じ命令をもう一度動かす。もう置かれているものは置き直さない（後の公開が、新しい版に替えていることがあるため）。始めに、することと、費用が出るサービスを 1 行で表示する。止めるなら Ctrl-C。
 
 始める前に、Cloud Shell で 1 回だけ、リポジトリの写しを作る（履歴の中身は取らないので、小さい）。
 
@@ -232,6 +233,7 @@ git -C ~/cytellect sparse-checkout set infra scripts services packages engines
 | 18 | `release`、画面でパッケージを公開にする、`release --stop` | GitHub の変数、パッケージ、成果物 | なし（公開のリポジトリの Actions）。イメージが非公開なので、置く所で止まる |
 | 19 | `place-api` | DB の表、Cloud Run のジョブ 2 つと API、呼べる相手 2 つ、GitHub の `API_ORIGIN` | Cloud Run |
 | 20 | `place-entry` | D1 の表、中継サービスとそのシークレット 5 つ、入口とその鍵、画面の住所の DNS、GitHub の `RELAY_DATABASE_ID` | Cloudflare の Workers と D1 |
+| 20 の後 | `person` | D1 の、使う人と研究室の行 | Cloudflare の D1（数行の読み書き） |
 | 21 | `release` | 自動の反映が動き始める。解析の台も置く | 上のすべて。台は、解析を頼んだ時に Modal |
 | 22 | `tick` | 定期処理 `cytellect-tick` | Cloud Scheduler（無料は、請求先ごとに月 3 件まで。止めただけのものも数える。[料金](https://cloud.google.com/scheduler/pricing)）、呼ばれた API の Cloud Run |
 
@@ -277,7 +279,17 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
     - 端末の控えをなくした時は、どの鍵が使われているかを言えない。`place-entry --new-entry-key` で新しい鍵に替えると、前の鍵を消せるようになる。
     - 鍵を作れない（`Key creation is not allowed`）時は、組織の決まり `iam.disableServiceAccountKeyCreation` が効いている。このプロジェクトだけ外すかを決めてから、続ける。
 
-21. 自動の反映を動かす。今度は最後まで通る。
+    続けて、使う人を登録する（21 のログインの前に。別の日でもよい）。検証環境の中継サービスには管理ページの住所がなく、登録していない人はログインできない。
+
+    ```sh
+    cd ~/cytellect && python3 scripts/cloud_setup.py person
+    ```
+
+    Google のアカウントのメールアドレス（画面に出ない。確かめのため 2 回）と、研究室の名前（Enter だけなら「検証」）を尋ねる。その名前の研究室の最初の人は代表、次からはメンバーになる。もう入っている人には何もしない。ほかの研究室にいる人は移さず、利用を止めた人は戻さない。本番では使えない（管理ページで登録する）。
+
+    違う人を登録した時は、ログインの画面で Google のアカウントを選んでも入れない。その時は `python3 scripts/cloud_setup.py person --remove` を動かす。いま入っている人の一覧（研究室、役割、登録した日本時間、縮めたアドレス）が出るので、外す人の番号を選ぶ（Enter だけなら何も変えない）。それから、正しい人を `person` で登録する。研究室は残り、だれもいなくなった研究室に次に登録した人が代表になる。
+
+21. 自動の反映を動かす。今度は最後まで通る。ここで中継サービスも、GitHub に入れた管理者のメールで置き直されるので、`person` がない道具で `github`（17）を動かした時は、始める前に、いまの道具の `github` をもう一度動かす（形の違うアドレスが入っていると、だれもログインできなくなる）。
 
     ```sh
     cd ~/cytellect && python3 scripts/cloud_setup.py release
@@ -327,6 +339,9 @@ python3 scripts/cloud_setup.py relay "$CLOUD_FOLDER/$COMMIT/tree/services/propos
   for name in RESEND_API_KEY GOOGLE_LOGIN_CLIENT_ID GOOGLE_LOGIN_CLIENT_SECRET; do
     wrangler secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる
   done
+  # 使う人。値を入れた SQL を /dev/shm に作る（join-lab.sql）。:email（小文字）、:name、:lab（uuidgen の値）は ' で囲み、中の ' は 2 つ重ねる：'O''Brien'。:now は、囲まずにミリ秒の時刻（date +%s%3N）
+  cp ~/cytellect/services/proposal-worker/scripts/join-lab.sql "$W/person.sql"; "${EDITOR:-vi}" "$W/person.sql"
+  wrangler d1 execute cytellect-proposal-staging --remote --file "$W/person.sql"
   rm wrangler.generated.json )
 gcloud iam service-accounts keys list --iam-account="$(account front)" --managed-by=user     # 前に作ったもの。下の secret put が成功したと表示されるまで、消さない
 gcloud iam service-accounts keys create "$W/front.json" --iam-account="$(account front)"
