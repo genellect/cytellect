@@ -1,5 +1,6 @@
 """The way of the varied images through the product (scripts/variety_run.py): a product that loses something of an image, or turns one
 away without a word, does not pass. The pixels are those of a real image (fixtures/public/formats/septin.lsm); no Fiji, and no Node."""
+import hashlib
 import json
 import shutil
 import sys
@@ -35,7 +36,7 @@ def through(tmp_path, monkeypatch):
     def go(path: Path, **facts):
         kinds = {axis: next(iter(variety.load("catalog.json")["kinds"][axis])) for axis in variety.AXES[:3]}
         image = {"id": "T1", "channels": 3, "z": 1, "t": 1, "width": 512, "height": 512, "bits": 8, "pixel_size_um": PIXEL, "kinds": {**kinds, "look": []},
-                 "expect": {"answer": "outline", "why": "…"}, "files": [{"name": path.name}], **facts}
+                 "expect": {"answer": "outline", "why": "…"}, "files": [{"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}], **facts}
         folder = tmp_path / "images/T1"
         folder.mkdir(parents=True, exist_ok=True)
         if path.parent != folder:
@@ -80,6 +81,11 @@ def test_an_image_that_loses_nothing_passes(through, stack):
     record, _ = through(stack, channels=1, z=3)
     assert (record["failures"], record["answer"]) == ([], "part"), record
     assert any(line.startswith("Z 3 枚") for line in record["said"])
+
+
+def test_an_image_that_could_not_be_fetched_is_not_run_and_said(through):
+    record, said = through(LSM, files=[{"name": LSM.name, "sha256": "0" * 64}])
+    assert (record["answer"], record["failures"]) == ("absent", []) and "画像がない：septin.lsm" in said
 
 
 def test_a_colour_that_is_dropped_fails(through, monkeypatch):

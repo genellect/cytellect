@@ -9,6 +9,7 @@ outlines fit is not judged here: people see them on the sheets (`outlines-*.jpg`
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -35,7 +36,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 AXES = {"target": "対象と染色", "mode": "撮り方", "file": "ファイル", "look": "写り"}
-ANSWERS = {"automatic": "自動で検出", "outline": "囲んで測定", "part": "一部を使用", "aside": "脇に置いた", "refused": "断った"}
+ANSWERS = {"automatic": "自動で検出", "outline": "囲んで測定", "part": "一部を使用", "aside": "脇に置いた", "refused": "断った", "absent": "動かしていない"}
 # What can go wrong, in words, and the work that repairs it (docs/drafts/cloud-migration/units-images.md, open-any-image/plan.md).
 FAILURES = {
     "stopped": ("途中で止まった", "原因による"),
@@ -46,6 +47,7 @@ FAILURES = {
     "colours": ("色が、知らせずに落ちる", "R2"),
     "z": ("Z が、知らせずに落ちる", "R2"),
     "t": ("時刻が、知らせずに落ちる", "R2"),
+    "choice": ("Z か時刻を選び直せない", "R4"),
     "shape": ("縦横の画素数が違う", "R2"),
     "values": ("測った値が、元の画素から計算した値と違う", "R2"),
     "names": ("ファイルにある色の名前が出ない", "R2"),
@@ -379,10 +381,33 @@ class Way:
         space = build.Workspace(self.api, wid)
         # Of a file with many places the first and the last.
         for field in [fields[0], *fields[1:][-1:]]:
-            space.fields = [{"id": field["id"], "key": field["display_name"], "metadata": {}}]
-            colours = self.read_again(field)
-            matched = self.measured(space, field, colours) if colours else {}
+            colours, matched = self.looked_at(space, field)
             self.detected(space, field, colours, matched)
+        if self.record["answer"] == "part":
+            self.other_plane(space, fields[0])
+
+    def looked_at(self, space, field: dict) -> tuple[list[dict], dict[str, dict]]:
+        space.fields = [{"id": field["id"], "key": field["display_name"], "metadata": {}}]
+        colours = self.read_again(field)
+        return colours, self.measured(space, field, colours) if colours else {}
+
+    def other_plane(self, space, field: dict) -> None:
+        """One plane or moment instead of the usual ones, as a researcher chooses it: that in the middle."""
+        from cytellect_showcase import build
+
+        reading = field["image_info"]["reading"]
+        choice = {"heights": {"mode": "plane", "first": reading["heights"]["count"] // 2}} if reading["heights"] else {"time": reading["times"]["count"] // 2}
+        self.api.put(f"/v1/workspaces/{space.wid}/reading", {"field_id": field["id"], "scope": "form", "reading": choice})
+        build.drain(self.api, space.wid)
+        changed = self.api.get(f"/v1/workspaces/{space.wid}/region-fields")[0]
+        reading = changed["image_info"]["reading"]
+        if choice != ({"heights": {name: reading["heights"][name] for name in ("mode", "first")}} if "heights" in choice else {"time": reading["times"]["used"]}):
+            self.fails("choice", f"{choice} を選んだ後の読み方：{' '.join(changed['reading_lines'])}")
+            return
+        # The image that took the place of the other one is in the saved settings now, too.
+        space.spec = self.api.get(f"/v1/workspaces/{space.wid}/analysis-spec")
+        space.assignments_version = self.api.get(f"/v1/workspaces/{space.wid}/channel-assignments")["version"]
+        self.looked_at(space, changed)
 
     def accounted(self, view: dict, fields: list[dict]) -> None:
         """Every file is an image, or is named with a reason and what helps."""
@@ -476,7 +501,8 @@ class Way:
                 continue
             one = matched[cid] = alike[0]
             said = {spoken(name) for name in (channel["label"], channel["stain"], *(colour.get(what) for colour in reading["colours"] if colour["channel_id"] == cid for what in ("name", "dye")))} - {""}
-            if (name := spoken(one["name"])) and not any(name in other or other in name for other in said):
+            shade = reading["exported"] and spoken(one["name"]) in ("red", "green", "blue")  # the colours of a picture that shows one stain in grey
+            if (name := spoken(one["name"])) and not shade and not any(name in other or other in name for other in said):
                 self.fails("names", f"ファイルでは「{one['name']}」、製品では「{channel['label']}」")
             for row, (top, bottom, left, right) in zip(own, boxes, strict=True):
                 share = share_at_limit(one["top"][top:bottom, left:right], one["top"])
@@ -610,6 +636,18 @@ def sheets(output: Path) -> list[Path]:
 
 # --- the commands --------------------------------------------------------------------------------------------------------
 
+def intact(path: Path, file: dict) -> bool:
+    if not path.is_file():
+        return False
+    with path.open("rb") as content:
+        return hashlib.file_digest(content, "sha256").hexdigest() == file["sha256"]
+
+
+def note(results: Path, record: dict) -> None:
+    with results.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 def run(args, images: list[dict]) -> int:
     """Takes the images through the product, one after the other. The number of those with a failure."""
     args.output = args.output.expanduser().resolve()
@@ -622,15 +660,18 @@ def run(args, images: list[dict]) -> int:
     with product(args) as api:
         for image in images:
             files = [(file.get("path", file["name"]), args.images / image["id"] / file["name"]) for file in image["files"]]
-            if missing := [name for name, path in files if not path.is_file()]:
-                raise SystemExit(f"{image['id']} {missing[0]} is not there: run fetch first")
+            if missing := [file["name"] for file, (_, path) in zip(image["files"], files, strict=True) if not intact(path, file)]:
+                # Its publisher may not answer now. That is said, and says nothing of the product.
+                record = {"id": image["id"], "answer": "absent", "nuclei": [], "asked": False, "failures": [], "unchecked": [f"画像がない：{'、'.join(missing)}"]}
+                note(results, record)
+                print(f"{'::warning::' if os.environ.get('GITHUB_ACTIONS') else ''}{image['id']} was not run: {missing[0]} is not there", flush=True)
+                continue
             if shutil.disk_usage(args.output).free < FEWEST_FREE + 3 * sum(path.stat().st_size for _, path in files):
                 raise SystemExit(f"{image['id']}: the disk is nearly full; the images before it are recorded")
             for old in (args.output / "outlines").glob(f"{image['id']}-*.jpg"):
                 old.unlink()
             record = Way(api, image, files, args.output).go()
-            with results.open("a", encoding="utf-8", newline="\n") as file:
-                file.write(json.dumps(record, ensure_ascii=False) + "\n")
+            note(results, record)
             failed += bool(record["failures"])
             print(image["id"], record["answer"], record["nuclei"] and record["nuclei"][0]["count"], [failure["kind"] for failure in record["failures"]] or "ok", f"{record['seconds']} s", flush=True)
             if api.failed:

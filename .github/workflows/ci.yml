@@ -151,13 +151,25 @@ jobs:
       - run: python -m pip install uv==0.12.2
       - run: uv sync --locked --dev
       - name: Restore the images
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: images
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: /tmp/varied-images
           key: varied-images-${{ hashFiles('fixtures/public/variety/catalog.json') }}
           restore-keys: varied-images-
-      - name: Fetch the images that are not there, and check the SHA-256 of all
+      # A publisher that does not answer is no fault of the change: such an image is not run, which the report says.
+      - name: Fetch the images that are not there
+        id: fetch
+        continue-on-error: true
+        timeout-minutes: 5
         run: python3 scripts/variety.py fetch --ci --output /tmp/varied-images
+      - name: Keep them once all are there
+        if: steps.fetch.outcome == 'success' && steps.images.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: /tmp/varied-images
+          key: varied-images-${{ hashFiles('fixtures/public/variety/catalog.json') }}
       - name: Take them through the product
         run: uv run python scripts/variety.py run --here --ci --images /tmp/varied-images --output /tmp/varied-images-run
       - name: What was found, for each kind
