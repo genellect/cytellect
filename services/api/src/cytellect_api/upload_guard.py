@@ -5,6 +5,7 @@ import asyncio
 import re
 
 from fastapi import HTTPException
+from fastapi.concurrency import run_in_threadpool
 from starlette.formparsers import MultiPartException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -67,13 +68,42 @@ class UploadGuardMiddleware:
             received += len(body)
             records += body.count(b"{")
             if received > SIGNED_OUT_BODY_LIMIT and not signed_in:
-                self.principal(Request(scope))  # raises when nobody is signed in
+                await run_in_threadpool(self.principal, Request(scope))  # raises when nobody is signed in
                 signed_in = True
             if received > self.body_limit or records > self.record_limit:
                 raise HTTPException(413, "request_body_limit")
             return message
 
         return count
+
+    def allowed(self, request, route):
+        """How large the body of an upload may be. HTTPException when nobody is signed in, or the upload is refused already."""
+        who = self.principal(request)
+        workspace, kind = None, None
+        if route is not None:
+            wid, kind = route.groups()
+            workspace = self.store.one(workspaces, id=wid)
+            if not self.store.workspace_is_live(workspace) or workspace["owner"] != who.owner:
+                if workspace and workspace["owner"] != who.owner:
+                    self.refused(wid)
+                raise HTTPException(404, "workspace_not_found")
+        if self.settings.demo:
+            raise HTTPException(403, "demo_uploads_disabled")
+        limit = self.table_limit if kind == "tables" else self.field_limit
+        # An inspection stores nothing, so no workspace quota applies to it; the per-file limit does.
+        # Generic uploads carry their retry key inside the multipart JSON. A
+        # full workspace or disk must still reach its atomic key/fingerprint lookup;
+        # otherwise a lost success response cannot be recovered at quota.
+        if workspace is None or kind in ("region-fields", "region-fields/ome"):
+            return limit
+        if self.settings.max_upload_bytes is not None:
+            remaining = self.settings.max_upload_bytes - workspace["bytes"]
+            if remaining <= 0:
+                raise HTTPException(413, "workspace_limit")
+            limit = min(limit, remaining + 1024**2)
+        if disk_is_full(self.store):
+            raise HTTPException(413, "disk_full")
+        return limit
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
@@ -91,42 +121,11 @@ class UploadGuardMiddleware:
 
         request = Request(scope)
         try:
-            who = self.principal(request)
+            # It asks the database, which can make it wait: not in the loop that answers all requests.
+            limit = await run_in_threadpool(self.allowed, request, route)
         except HTTPException as error:
             await reject(error.status_code, error.detail)
             return
-        if route is None:
-            # An inspection stores nothing, so no workspace quota applies to it; the per-file limit does.
-            if self.settings.demo:
-                await reject(403, "demo_uploads_disabled")
-                return
-            limit = self.field_limit
-        else:
-            wid, kind = route.groups()
-            workspace = self.store.one(workspaces, id=wid)
-            if not self.store.workspace_is_live(workspace) or workspace["owner"] != who.owner:
-                if workspace and workspace["owner"] != who.owner:
-                    self.refused(wid)
-                await reject(404, "workspace_not_found")
-                return
-            if self.settings.demo:
-                await reject(403, "demo_uploads_disabled")
-                return
-            # Generic uploads carry their retry key inside the multipart JSON. A
-            # full workspace or disk must still reach its atomic key/fingerprint lookup;
-            # otherwise a lost success response cannot be recovered at quota.
-            retryable = kind in ("region-fields", "region-fields/ome")
-            limit = self.table_limit if kind == "tables" else self.field_limit
-            if not retryable:
-                if self.settings.max_upload_bytes is not None:
-                    remaining = self.settings.max_upload_bytes - workspace["bytes"]
-                    if remaining <= 0:
-                        await reject(413, "workspace_limit")
-                        return
-                    limit = min(limit, remaining + 1024**2)
-                if disk_is_full(self.store):
-                    await reject(413, "disk_full")
-                    return
         if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):
             await reject(415, "multipart_required")
             return

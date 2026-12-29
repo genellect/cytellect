@@ -442,16 +442,18 @@ def test_launcher_terminated_abruptly_does_not_leave_worker(tmp_path, use_redire
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     executable, env = windows_redirector(tmp_path) if use_redirector else (sys.executable, os.environ.copy())
-    process = subprocess.Popen([str(executable), "-m", "cytellect_api.local", "--data-dir",
-        str(tmp_path / "runtime"), "--web-dir", str(web), "--fiji", str(tmp_path),
-        "--port", str(port), "--no-browser"], stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    said = tmp_path / "launcher.log"
+    with said.open("wb") as output:
+        process = subprocess.Popen([str(executable), "-m", "cytellect_api.local", "--data-dir",
+            str(tmp_path / "runtime"), "--web-dir", str(web), "--fiji", str(tmp_path),
+            "--port", str(port), "--no-browser"], stdin=subprocess.DEVNULL,
+            stdout=output, stderr=subprocess.STDOUT, env=env)
     descendants = []
     try:
-        limit = time.monotonic() + 30
+        limit = time.monotonic() + 120  # A Windows computer that has started nothing yet can need more than 30 seconds.
         with httpx.Client(trust_env=False) as browser:
             while time.monotonic() < limit:
-                assert process.poll() is None, "launcher exited before readiness"
+                assert process.poll() is None, f"launcher exited before readiness: {said.read_text(errors='replace')[-2000:]}"
                 try:
                     if browser.get(f"http://127.0.0.1:{port}/v1/local/setup", timeout=1).status_code == 200:
                         break
@@ -459,7 +461,7 @@ def test_launcher_terminated_abruptly_does_not_leave_worker(tmp_path, use_redire
                     pass
                 time.sleep(0.1)
             else:
-                pytest.fail("local launcher never became ready")
+                pytest.fail(f"local launcher never became ready: {said.read_text(errors='replace')[-2000:]}")
         descendants = psutil.Process(process.pid).children(recursive=True)
         assert descendants, "independent worker missing"
         if use_redirector:

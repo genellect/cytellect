@@ -14,7 +14,7 @@ from cytellect_api.app import create_app
 from cytellect_api.db import assistant_messages, fields, proposal_drafts, revisions, workspaces
 from fastapi.testclient import TestClient
 from sqlalchemy import update
-from test_api_worker import HEADERS
+from test_api_worker import HEADERS, authenticated
 from test_proposals import ACTIN_DRAFT, CONTEXT, FakeResponse, codes, configured, draft
 from test_region_api import make_field, region_request
 
@@ -119,6 +119,23 @@ def test_timeout_needs_explicit_retry_and_uses_new_provider_request_id(tmp_path,
     assert len(calls) == 1
     assert client.post(path, json={**BODY, "retry_failed": True}, headers=HEADERS).status_code == 503
     assert len(ids) == 2 and ids[0] != ids[1]
+
+
+@pytest.mark.parametrize("source", ["manual", "cellpose_cell"])
+def test_adopted_cells_are_regions_to_measure(tmp_path, monkeypatch, source):
+    client, app, _ = authenticated(tmp_path)
+    store = app.state.store
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "cells"}).json()["id"]
+    fid = make_field(client, wid, labels=False).json()["id"]
+    path = f"/v1/workspaces/{wid}/selection"
+    selection = client.post(path, headers=HEADERS, json=client.get(path).json()).json()
+    assert not proposals.build_context(store, wid, "")[0].supplied_regions
+    with store.transaction() as conn:
+        conn.execute(revisions.insert().values(id="cells", workspace_id=wid, state="succeeded", reviewed=False, created=1.0, config={
+            "field_ids": [fid], "recipe": {"source": source, "region_set_id": "cell", "defining_channel_id": "actin"}}))
+    selection["entries"][0]["revision_id"] = "cells"
+    assert client.post(path, headers=HEADERS, json=selection).status_code == 200
+    assert proposals.build_context(store, wid, "")[0].supplied_regions
 
 
 def test_background_only_from_current_complete_cohort_and_no_mixed_region_claim(tmp_path, monkeypatch):

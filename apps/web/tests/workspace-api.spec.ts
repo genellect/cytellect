@@ -1,5 +1,6 @@
 import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
+import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import type {WorkspaceSelection} from "../src/lib/workspace/api-adapter";
@@ -18,7 +19,7 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
   const revisions=()=>[...fieldIds.map((id,index)=>revision(index<2?`r${index+1}`:`bad${index}`,id,index<2?"succeeded":"failed")),...(edited?[revision("edited","f1")]:[])];
   await lightReads(page);
   await context.route("**/v1/**",async route=>{
-    if(await aiReadFixture(route))return;
+    if(await aiReadFixture(route)||await noImports(route))return;
 
     const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
@@ -32,6 +33,7 @@ async function savedWorkspace(context:BrowserContext,page:Page,failed=false,expe
     if(path==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
     if(path==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:selection.entries[0].revision_id});
     if(path.endsWith("/region-fields"))return json(fields);
+    if(path.endsWith("/colours"))return json([]);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});

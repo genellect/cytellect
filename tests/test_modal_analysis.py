@@ -87,10 +87,10 @@ def test_the_times_of_a_container_are_longer_than_those_of_a_job(load):
 
 
 def test_the_longest_start_with_a_gpu_is_in_what_a_job_can_cost(load):
-    from cytellect_api.cloud import ledger
+    from cytellect_api.cloud import job_queue
 
     module = load(**GIVEN)
-    assert ledger.START_SECONDS["gpu"] == module.asked_gpu["startup_timeout"] > module.SERVER_SECONDS
+    assert job_queue.ACCEPT_SECONDS >= module.asked_gpu["startup_timeout"] > module.SERVER_SECONDS
 
 
 @pytest.mark.parametrize("without", sorted(GIVEN))

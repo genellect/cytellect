@@ -9,14 +9,15 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Annotated, Final, Literal
+from heapq import merge
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, field_validator, model_validator
 
 from .field_bands import band_rows, let_go
 from .masks import region_boxes, validate_label_array
-from .measurement import limit_fraction, region_values
+from .measurement import corrected_values, limit_fraction, region_values
 from .pixel_values import (
     SampleType,
     extremes,
@@ -29,6 +30,7 @@ from .pixel_values import (
 )
 
 if TYPE_CHECKING:
+    from .region_corrections import Unchanged
     from .saturation import Limit
 
 Id = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")]
@@ -313,6 +315,13 @@ def plane_hash(plane: np.ndarray) -> str:
     return _array_hash(plane, sample_code(plane.dtype))
 
 
+def plane_record(plane: np.ndarray, saved: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """What a table says of a plane. ``saved``: what one says of the same plane already (region_corrections.py)."""
+    known = {"pixel_sha256": plane_hash(plane), "missing_pixels": missing_pixels(plane) or None} if saved is None else {
+        "pixel_sha256": saved["pixel_sha256"], "missing_pixels": saved.get("missing_pixels")}
+    return {"dtype": plane.dtype.name, "storage_maximum": largest_value(plane.dtype), **known}
+
+
 def check_acquisition_limit(plane: np.ndarray, limit: int | float | None) -> None:
     """A detector that is full at ``limit`` cannot have recorded more, nor can the type have held it."""
     if limit is None:
@@ -324,7 +333,7 @@ def check_acquisition_limit(plane: np.ndarray, limit: int | float | None) -> Non
 
 def measure_regions(
     channels: dict[str, np.ndarray], labels: np.ndarray, background_masks: dict[str, np.ndarray],
-    specification: RegionMeasurementSpec, limits: Mapping[str, Limit] | None = None,
+    specification: RegionMeasurementSpec, limits: Mapping[str, Limit] | None = None, unchanged: Unchanged | None = None,
 ) -> RegionMeasurementTable:
     """Measure all nonzero regions in every explicitly identified channel.
 
@@ -332,6 +341,7 @@ def measure_regions(
     implies multiple biological cells. All backgrounds must be confirmed and
     outside the union of this region set. No unconfirmed offset is assumed zero.
     ``limits`` tells the saturated pixels (saturation.py); without it the values of the planes alone decide.
+    ``unchanged``: a saved table, from which the regions that were not touched are taken (region_corrections.py).
     """
     specification = RegionMeasurementSpec.model_validate(specification)
     validate_label_array(labels)
@@ -357,22 +367,18 @@ def measure_regions(
         limits = limits_of_planes(channels, specification)
     backgrounds = {entry.channel_id: entry for entry in specification.backgrounds}
     provenance = tuple(ChannelProvenance(
-        channel=channel,
-        dtype=channels[channel.channel_id].dtype.name,  # type: ignore[arg-type]
-        pixel_sha256=plane_hash(channels[channel.channel_id]),
+        channel=channel, **plane_record(channels[channel.channel_id], None if unchanged is None else unchanged.planes[channel.channel_id]),
         background_mask_sha256=_array_hash(background_masks[channel.channel_id], "|u1"),
         background_revision_id=backgrounds[channel.channel_id].roi_revision_id,
         background_pixel_count=int(background_masks[channel.channel_id].sum()),
         background_median=median(numbers(channels[channel.channel_id][background_masks[channel.channel_id]])),
-        storage_maximum=largest_value(channels[channel.channel_id].dtype),
         saturation=limits[channel.channel_id].record,
-        missing_pixels=missing_pixels(channels[channel.channel_id]) or None,
     ) for channel in specification.channels)
     by_channel = {record.channel.channel_id: record for record in provenance}
     rows = []
     height, width = labels.shape
     # Each region is read inside its bounding box: the same pixels in the same order, so the same values.
-    for object_id, box in region_boxes(labels).items():
+    for object_id, box in (region_boxes(labels) if unchanged is None else unchanged.boxes).items():
         mask = labels[box] == object_id
         area_px = int(mask.sum())
         calibration = specification.calibration
@@ -401,6 +407,11 @@ def measure_regions(
                 acquisition_saturation_missing_reason="acquisition_limit_unknown" if saturation is None else None,
                 touches_border=border,
             ))
+    if unchanged is not None:
+        saved = (RegionMeasurementRow(**{**row, **corrected_values(
+            row["mean"], row["median"], row["integrated"], row["area_px"] - row.get("missing_pixels", 0),
+            by_channel[row["channel_id"]].background_median, channels[row["channel_id"]].dtype)}) for row in unchanged.rows(specification))
+        rows = list(merge(saved, rows, key=lambda row: row.region_id))
     return RegionMeasurementTable(
         status="measured" if rows else "no_regions", field_id=specification.field_id,
         analysis_revision_id=specification.analysis_revision_id, region_set=specification.region_set,

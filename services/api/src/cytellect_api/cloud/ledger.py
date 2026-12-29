@@ -1,8 +1,9 @@
 """What the containers of the Web service cost, job by job, and the budget of the month (docs/drafts/cloud-migration/contracts.md, section 6.8).
 
 The most that a stage can cost is reserved when its job is handed over, and becomes what it has cost when the container says for how
-long it worked. One that began and never came back keeps the most; one that never began leaves no row. Every function is called in the
-transaction that hands the job over or takes its end (job_queue.py), so no two callers spend the same rest of the budget.
+long it worked. One that began and never came back keeps the most, one that was started and never reached its job counts for the time
+that it had to, and where no container was started no row stays. Every function is called in the transaction that hands the job over or
+takes its end (job_queue.py), so no two callers spend the same rest of the budget.
 """
 
 from collections.abc import Mapping
@@ -22,18 +23,14 @@ UNIT_USD_PER_SECOND = {
     "gpu": 0.000553 + 2 * 0.0000131 + 8 * 0.00000222,
 }
 
-# The longest start of a container that is paid for with its first job, beside the time of the job: with a GPU it loads the model, which
-# can take until Modal gives it up (`startup_timeout` of infra/modal_analysis.py).
-START_SECONDS = {"gpu": 180.0}
-
 
 def month_of(now: float) -> str:
     """The month of a time of the database, in UTC. A row keeps that in which its job was handed over."""
     return datetime.fromtimestamp(now, UTC).strftime("%Y-%m")
 
 
-def worst_usd(pool: str, run_seconds: float) -> float:
-    return (run_seconds + START_SECONDS.get(pool, 0.0)) * UNIT_USD_PER_SECOND[pool]
+def worst_usd(pool: str, seconds: float) -> float:
+    return seconds * UNIT_USD_PER_SECOND[pool]
 
 
 def spent_usd(conn: Connection, now: float) -> float:
@@ -43,10 +40,11 @@ def spent_usd(conn: Connection, now: float) -> float:
                         .where(row.month == month_of(now))).scalar() or 0.0
 
 
-def reserve(conn: Connection, job: Mapping[Any, Any], attempt: str, now: float, run_seconds: float) -> None:
+def reserve(conn: Connection, job: Mapping[Any, Any], attempt: str, now: float, seconds: float) -> None:
+    """`seconds`: the longest that a container can work for this hand-over."""
     conn.execute(usage_ledger.insert().values(
         id=f"{attempt}:{job['stage']}", month=month_of(now), lab_id=job["lab_id"], workspace_id=job["workspace_id"], job_id=job["id"],
-        pool=job["pool"], state="reserved", reserved_usd=worst_usd(job["pool"], run_seconds), created=now))
+        pool=job["pool"], state="reserved", reserved_usd=worst_usd(job["pool"], seconds), created=now))
 
 
 def settle(conn: Connection, attempt: str, stage: str, now: float, seconds: float | None) -> None:
@@ -63,7 +61,7 @@ def settle(conn: Connection, attempt: str, stage: str, now: float, seconds: floa
 
 
 def drop(conn: Connection, attempt: str, stage: str) -> None:
-    """The attempt has not begun, and will not: nothing was calculated."""
+    """No container was started for the attempt."""
     conn.execute(delete(usage_ledger).where(usage_ledger.c.id == f"{attempt}:{stage}", usage_ledger.c.state == "reserved"))
 
 

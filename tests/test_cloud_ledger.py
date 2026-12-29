@@ -6,14 +6,22 @@ from datetime import UTC, datetime
 
 import pytest
 from cytellect_api.cloud import cli, job_queue, ledger
-from cytellect_api.db import Store, jobs, usage_ledger
+from cytellect_api.db import (
+    BUDGET_JOBS_WAITING,
+    DIRECT_JOBS_WAITING,
+    Store,
+    direct_jobs_waiting,
+    direct_refusal,
+    jobs,
+    usage_ledger,
+)
 from cytellect_api.workspace_runs import run_view
 from fake_containers import cloud, do, job, step, workspace
-from sqlalchemy import update
+from sqlalchemy import event, update
 from test_cloud_job_queue import CELLS, NOW, PLACES, cancel, claim, finish, row, start, taken
 
-ONE = ledger.worst_usd("cpu", 180)  # The most that the analysis of one image can cost.
-MOST = ledger.worst_usd("cpu", 540)  # And that of any other job of these tests.
+ONE = ledger.worst_usd("cpu", 280 + 180 + 60)  # The most that the analysis of one image can cost: its container starts, works and is waited for.
+MOST = ledger.worst_usd("cpu", 280 + 540 + 60)  # And that of any other job of these tests.
 NEXT_MONTH = datetime(1970, 2, 1, tzinfo=UTC).timestamp()
 
 
@@ -48,7 +56,7 @@ def test_the_start_of_a_container_with_a_gpu_is_reserved_and_counted_as_well(sto
     wid = workspace(store, "lab")
     step(store, wid, config=CELLS)
     [one] = claim(store)
-    assert one.pool == "gpu" and spent(store) == pytest.approx((180 + 180) * ledger.UNIT_USD_PER_SECOND["gpu"])
+    assert one.pool == "gpu" and spent(store) == pytest.approx((280 + 180 + 60) * ledger.UNIT_USD_PER_SECOND["gpu"])
     start(store, one)
     do(store, ledger.settle, one.attempt, one.stage, NOW + 270, 270.0)  # 100 seconds to load the model, and 170 for the job
     assert spent(store) == pytest.approx(270 * ledger.UNIT_USD_PER_SECOND["gpu"])
@@ -76,6 +84,16 @@ def test_seconds_that_nobody_knows_or_believes_count_as_the_most(store, seconds)
     assert spent(store) == pytest.approx(ONE)
 
 
+def test_a_container_that_works_until_nothing_more_is_waited_for_is_counted_in_full(store):
+    """It may go on for a minute after its time for the run, and it was paid for while it started."""
+    step(store, workspace(store, "lab"))
+    [one] = claim(store)
+    start(store, one)
+    with store.transaction() as conn:
+        assert job_queue.finish(store, conn, one.job, one.attempt, one.stage, result_dir="runs/x/output", error=None, outcome=None, seconds=239.0, now=NOW + 239)
+    assert spent(store) == pytest.approx(239 * ledger.UNIT_USD_PER_SECOND["cpu"])
+
+
 def test_an_attempt_that_never_comes_back_keeps_the_most(store):
     step(store, workspace(store, "lab"))
     [one] = claim(store)
@@ -90,15 +108,31 @@ def test_an_attempt_that_never_comes_back_keeps_the_most(store):
 
 def test_what_never_began_costs_nothing(store):
     wid = workspace(store, "lab")
-    late, refused, silent, unasked = (job(store, wid, float(index)) for index in range(4))
+    late, silent, unasked = (job(store, wid, float(index)) for index in range(3))
     handed = {one.job: one for one in claim(store)}
-    assert len(rows(store)) == 4
+    assert len(rows(store)) == 3
     do(store, job_queue.give_back, [handed[unasked]])  # No container was started for it.
-    cancel(store, refused)
-    assert start(store, handed[refused]) is None  # Its container comes after the researcher has cancelled.
-    cancel(store, silent)  # And this one never comes.
+    cancel(store, silent)  # And nobody knows of one for these: the dispatcher stopped.
     do(store, job_queue.expire, NOW + job_queue.ACCEPT_SECONDS + 1)
     assert rows(store) == [] and spent(store) == 0 and row(store, late, "state") == "queued"
+
+
+def test_a_container_that_starts_and_never_reaches_its_job_is_counted(store):
+    """The provider bills it: images that break while they start would cost what they like, and the budget would not know."""
+    wid = workspace(store, "lab")
+    broken, refused = (job(store, wid, float(index)) for index in range(2))
+    handed = {one.job: one for one in claim(store)}
+    do(store, lambda conn: conn.execute(update(jobs).values(call_id="a call")))
+    cancel(store, refused)
+    assert start(store, handed[refused], NOW + 30) is start(store, handed[refused], NOW + 40) is None  # It comes after the researcher has cancelled.
+    price = ledger.UNIT_USD_PER_SECOND["cpu"]
+    assert spent(store) == pytest.approx(MOST + 30 * price)
+    later = NOW + job_queue.ACCEPT_SECONDS + 1
+    do(store, job_queue.expire, later)
+    assert spent(store) == pytest.approx((job_queue.ACCEPT_SECONDS + 30) * price) and {kept["state"] for kept in rows(store)} == {"settled"}
+    assert row(store, broken, "state", "call_id") == ("queued", None)
+    # It is tried again as long as the budget pays for it, and no longer.
+    assert claim(store, later, budget=spent(store)) == [] and row(store, broken, "waiting") == "budget"
 
 
 def test_a_job_that_is_cancelled_while_it_runs_costs_what_it_took(store):
@@ -122,7 +156,7 @@ def test_the_two_stages_of_an_analysis_with_the_gpu_have_a_row_each(store):
 def test_the_budget_lets_through_what_it_can_pay_for(store):
     wid = workspace(store, "lab")
     waiting = [job(store, wid, float(index)) for index in range(4)]
-    budget = 2.5 * MOST
+    budget = 2.6 * MOST
     assert taken(claim(store, budget=budget)) == waiting[:2]
     assert [row(store, jid, "state", "waiting") for jid in waiting] == [("running", None)] * 2 + [("queued", "budget")] * 2
     assert claim(store, budget=budget) == []
@@ -161,6 +195,53 @@ def test_what_already_keeps_a_job_back_stays_its_reason(store, reason):
     do(store, lambda conn: conn.execute(update(jobs).where(jobs.c.id == jid).values(waiting=reason)))
     assert claim(store, budget=0.0, probe=True) == [] and row(store, jid, "waiting") == reason
     assert taken(claim(store, probe=True)) == [jid]
+
+
+def test_a_probe_takes_a_job_that_the_budget_can_pay_for(store):
+    wid = workspace(store, "lab")
+    large, small = job(store, wid), step(store, wid)
+    for jid, handed in ((large, 1.0), (small, 2.0)):
+        do(store, lambda conn: conn.execute(update(jobs).where(jobs.c.id == jid).values(waiting="workers", handed=handed)))
+    assert taken(claim(store, probe=True, budget=ONE)) == [small] and row(store, large, "waiting") == "workers"
+
+
+def test_jobs_that_only_wait_for_their_turn_no_longer_wait_for_the_budget(store):
+    wid = workspace(store, "lab")
+    waiting = [job(store, wid, float(index)) for index in range(30)]
+    assert claim(store, budget=0.0) == [] and {row(store, jid, "waiting") for jid in waiting} == {"budget"}
+    # A caller that has only containers of the other kind says nothing of these.
+    assert claim(store, containers={"gpu": 4}) == [] and {row(store, jid, "waiting") for jid in waiting} == {"budget"}
+    assert taken(claim(store, budget=1000.0)) == waiting[:9] and {row(store, jid, "waiting") for jid in waiting} == {None}
+
+
+def test_a_long_queue_without_a_budget_is_asked_once(store):
+    """Everybody waits for the transaction, and jobs pile up until the month is over."""
+    wid = workspace(store, "lab")
+    with store.transaction() as conn:
+        conn.execute(jobs.insert(), [{"id": f"{index:04}", "workspace_id": wid, "revision_id": "r", "kind": "export", "state": "queued", "payload": {},
+                                      "created": float(index), "attempts": 0, "lab_id": "lab", "stage": "main", "pool": "cpu"} for index in range(400)])
+    said = []
+    event.listen(store.engine, "before_cursor_execute", lambda conn, cursor, statement, *_: said.append(statement))
+    assert claim(store, budget=0.0) == [] and sum(text.startswith("UPDATE jobs") for text in said) == 1
+    said.clear()
+    assert claim(store, budget=0.0) == [] and not any(text.startswith("UPDATE jobs") for text in said)
+
+
+def test_what_waits_for_the_budget_refuses_no_other_request(store):
+    wid, other = workspace(store, "lab"), workspace(store, "another")
+    for index in range(BUDGET_JOBS_WAITING - 1):
+        job(store, wid, float(index))
+    claim(store, budget=0.0)
+    with store.read() as conn:
+        assert direct_jobs_waiting(conn, wid) == 0 and direct_refusal(conn, wid) is None
+    job(store, wid)
+    claim(store, budget=0.0)
+    with store.read() as conn:  # It ends somewhere, and says why.
+        assert (direct_refusal(conn, wid), direct_refusal(conn, other)) == ("service_budget_exhausted", None)
+    for index in range(DIRECT_JOBS_WAITING):
+        job(store, other)
+    with store.read() as conn:
+        assert direct_refusal(conn, other) == "queue_full"
 
 
 def test_containers_that_fetch_their_jobs_are_asked_for_within_the_budget(store):

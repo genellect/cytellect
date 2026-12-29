@@ -355,7 +355,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 ### 6.8 費用の台帳
 
-- 渡す時に、最悪の額（`run_seconds` × 単価。GPU の台は、モデルを読む起動の時間の上限 180 秒を足す）を `reserved` で書き、`finish` で実際の秒数に直して `settled` にする。始まった後に戻らなかった試行は、最悪の額のまま `settled` にする。始まらなかった試行は、行を消す。
+- 渡す時に、最悪の額（起動を待つ 280 秒（GPU の台がモデルを読む時間を含む） + `run_seconds` + 終わりを待つ 60 秒に、単価を掛けた額）を `reserved` で書き、`finish` で実際の秒数に直して `settled` にする。始まった後に戻らなかった試行は、最悪の額のまま `settled` にする。台を起こしたのに始まらなかった試行は、起動を待った時間の額で `settled` にする（起動の時間も課金されるため）。台を起こさなかった試行は、行を消す。
 - 単価は、公式の公開価格を `api/cloud/ledger.py` の定数に、確かめた日とともに置く。CPU の台は 1 コア + 4 GiB、GPU の台は、M1-2 が決めた種類（決まるまでは L40S）+ 2 コア + 8 GiB の合計。
 - `claim` は、その月の `settled` + `reserved` + 今回の最悪の額が枠（`CYTELLECT_BUDGET_USD`）を超える仕事を渡さず、`jobs.waiting = "budget"` を付けて残す。枠を直すか月が替わると、そのまま続く。
 - PC 版の GPU の枠は、いまの中継サービスの上限で止める。検証と本番は DB が別なので、それぞれの枠を、それぞれの DB で数える。1 つを使い切っても、ほかは止まらない。
@@ -469,6 +469,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `stored_file_damaged` | 500、結果 | 保存した画像か結果を読めませんでした。お問い合わせください。 |
 | `image_reader_changed` | 500、結果 | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `bundle_incomplete`、`bundle_file_damaged`、`compression_failed`、`output_missing`、`output_not_allowed`、`cellpose_answer_missing` | 結果 | 解析を続けられませんでした。もう一度実行してください。 |
+| `service_budget_exhausted` | 429 | サービス全体の今月の枠を使い切りました。再開日：{日付} |
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |

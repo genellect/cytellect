@@ -1,5 +1,6 @@
 import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
+import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import type {Recipe,WorkspaceRun,WorkspaceSelection} from "../src/lib/workspace/api-adapter";
@@ -28,7 +29,7 @@ async function candidateWorkspace(context:BrowserContext,page:Page,failed=false)
   const revisions=()=>Object.values(runs).flatMap(run=>run.steps.filter(value=>value.revision_id).map(value=>({id:value.revision_id!,state:"succeeded",created:run.created,config:{recipe,field_ids:[value.field_id],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}})));
   await lightReads(page);
   await context.route("**/v1/**",async route=>{
-    if(await aiReadFixture(route))return;
+    if(await aiReadFixture(route)||await noImports(route))return;
     const req=route.request(),path=new URL(req.url()).pathname,method=req.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
@@ -40,6 +41,7 @@ async function candidateWorkspace(context:BrowserContext,page:Page,failed=false)
     if(path==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
     if(path==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:null});
     if(path.endsWith("/region-fields"))return json(fields);
+    if(path.endsWith("/colours"))return json([]);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:fieldIds,groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
@@ -204,12 +206,12 @@ test("a workspace opened while its run is under way takes images at once and off
   await expect(page.locator("header").getByRole("status").first()).toContainText("保存した処理を再開中");
   await expect(stop).toBeVisible();
   await expect(fields.getByRole("button",{name:"画像",exact:true})).toBeEnabled();await expect(fields.getByRole("button",{name:"フォルダー",exact:true})).toBeEnabled();
+  // What is chosen is sent beside the run.
+  const sent=page.waitForRequest(request=>request.method()==="POST"&&/\/imports$/.test(request.url()));
   await page.getByTestId("file-input").setInputFiles({name:"another.tif",mimeType:"image/tiff",buffer:Buffer.from("II*\0")});
-  const list=page.getByRole("region",{name:"取り込みの一覧"});
-  await expect(list.getByText("受け取り：1")).toBeVisible();
+  expect((await sent).postDataJSON().files).toEqual([expect.objectContaining({path:"another.tif"})]);
+  await expect(stop).toBeVisible();
   runs.preview=done;
   await expect(stop).toHaveCount(0);
-  await expect(list.getByText("受け取り：1")).toBeVisible();
-  await list.getByRole("button",{name:"閉じる",exact:true}).click();
   await expect(page.getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true})).toBeVisible();
 });
