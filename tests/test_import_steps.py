@@ -1176,7 +1176,7 @@ def test_every_file_of_an_import_lies_in_its_folder(bench, way):
         WATCHED.clear()
     assert all(view["state"] == "done" for view in views) and rows(bench)
     homes = [store / "workspaces" / bench.wid / "imports" / view["id"][:8] for view in views] + [store / "workspaces" / bench.wid / "fields", store / "runs"]
-    written = [name for name in WRITTEN if not Path(name).name.startswith("cytellect.") and "sqlite" not in name]
+    written = [name for name in WRITTEN if not Path(name).name.startswith("cytellect.") and "sqlite" not in Path(name).name]
     assert len(written) > len(ELSEWHERE)
     for name in written:
         place = Path(os.path.normpath(name))

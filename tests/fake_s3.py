@@ -59,6 +59,7 @@ class FakeS3:
         self.sending: dict[str, Sending] = {}  # what comes in parts and is not put together, by its number
         self.asked: list[tuple[str, str]] = []  # the method and the name; "" for a list, and for a DELETE of many
         self.bucket, self.access_key, self.secret = "bucket-of-the-tests", "key-of-the-tests", "secret-of-the-tests"
+        self.origin = ""  # of the screens that may ask from a browser, as the bucket is set up to allow it (contracts.md, section 5.3)
         self.later = 0.0  # seconds by which its clock is ahead
         self.page = 1000  # names in one answer to a list
         self.busy = 0  # so many of the next requests to put the parts of an object together are answered with 429
@@ -114,6 +115,20 @@ class _Handler(BaseHTTPRequestHandler):
 
     do_PUT = do_HEAD = do_DELETE = do_POST = do_GET
 
+    def do_OPTIONS(self) -> None:
+        """What a browser asks before it sends anything from another site."""
+        wanted = {name.strip().lower() for name in self.headers.get("access-control-request-headers", "").split(",") if name.strip()}
+        allowed = self._from_the_screens() and self.headers.get("access-control-request-method") in ("PUT", "GET", "HEAD") and wanted <= {"content-type", "if-none-match"}
+        self.send_response(204 if allowed else 403)
+        for name, value in {"Access-Control-Allow-Origin": self.storage.origin, "Access-Control-Allow-Methods": "PUT, GET, HEAD",
+                            "Access-Control-Allow-Headers": "content-type, if-none-match"}.items() if allowed else ():
+            self.send_header(name, value)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _from_the_screens(self) -> bool:
+        return bool(self.storage.origin) and self.headers.get("origin") == self.storage.origin
+
     def _answer(self) -> None:
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
         self.broken_off = len(body) < int(self.headers.get("content-length", 0))
@@ -143,6 +158,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(status)
             for name, value in (headers if status == 204 else {**headers, "Content-Length": str(len(answer))}).items():
                 self.send_header(name, value)
+            if self._from_the_screens() and status != 403:  # An address whose time is over is answered without: the browser is told nothing.
+                self.send_header("Access-Control-Allow-Origin", storage.origin)
+                self.send_header("Access-Control-Expose-Headers", "etag")
             self.end_headers()
             if self.command == "GET" and key and status == 200 and storage.cut:
                 storage.cut -= 1

@@ -8,9 +8,10 @@
  * page believed. A file that cannot be sent stays behind with its reason and holds nothing up; whatever broke off goes on from what the
  * service has.
  */
-import {ApiError, UNREACHABLE_CODE, request} from "../api";
+import {ApiError, CLOUD_MODE, request} from "../api";
 import type {components} from "../generated";
 import {intakePath} from "./dropped-files";
+import {away, codeOf, ofAll, out, toApi, toStorage, TRIES, within, type Carry, type FileWay} from "./file-ways";
 import {browserClaims, type Claims} from "./import-claims";
 import {laterPlan, namedBy} from "./later-plan";
 import {surelyNoImage} from "./not-images";
@@ -98,6 +99,8 @@ export interface ImportsOptions {
   send?: Send;
   wait?: (ms: number) => Promise<void>;
   claims?: Claims;
+  /** How the bytes of the files get to the service. */
+  way?: FileWay;
 }
 export type Imports = ReturnType<typeof createImports>;
 
@@ -152,7 +155,7 @@ interface Own {
   named?: (key: string) => void;
 }
 
-const AT_ONCE = 4, TRIES = 5, LOOK_MS = 3000;
+const LOOK_MS = 3000;
 const ended = ({state}: ImportView) => state === "done" || state === "failed" || state === "cancelled";
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 /** Two files are one only when all of this agrees: uncompressed images of a camera all have the same size. */
@@ -163,21 +166,6 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const sum = (values: Iterable<number>) => {let all = 0;for (const value of values) all += value;return all;};
 const base = (workspace: string, id?: string) => `/v1/workspaces/${workspace}/imports${id ? `/${id}` : ""}`;
 const json = (body: unknown, method = "POST"): RequestInit => ({method, body: JSON.stringify(body)});
-/** The browser could not read a file from the disk: moved, renamed, changed, or kept in the cloud only. */
-class Unreadable extends Error {}
-const codeOf = (error: unknown) => error instanceof Unreadable ? "unreadable" : error instanceof ApiError ? error.code : "import_failed";
-/** No answer, or none for now: the service may answer when it is asked again. */
-const away = (error: unknown) => error instanceof ApiError && (error.code === UNREACHABLE_CODE || error.status === 429 || error.status >= 502);
-/** The file was taken out of the import, here or in another window. */
-const out = (error: unknown) => codeOf(error) === "import_file_not_found";
-/** What ends the sending of all files, and not of one. */
-const ofAll = (error: unknown) => away(error) || error instanceof ApiError && [401, 403, 404].includes(error.status) && !out(error);
-/** What is under way is waited for only until it is stopped, whether it can be stopped or not. */
-const within = <T>(work: Promise<T>, signal: AbortSignal) => new Promise<T>((resolve, reject) => {
-  const stop = () => reject(signal.reason);
-  if (signal.aborted) stop();else signal.addEventListener("abort", stop, {once: true});
-  work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
-});
 const holds = ({files, there}: Own) => [...files].some(([number, file]) => (there.get(number) ?? 0) < file.size);
 /** All files have arrived, as far as this page knows. */
 const complete = ({known, there}: Own) => known.size > 0 && [...known].every(([number, {bytes}]) => (there.get(number) ?? 0) >= bytes);
@@ -191,7 +179,7 @@ const lacks = ({view, stage}: Own) => !!view && ["unclear", "waiting", "stopped"
 const rest = (own: Own): Stage => !own.view || own.view.state === "done" || own.view.state === "failed" ? "done" : own.view.state === "receiving" && !holds(own) && !complete(own) ? "waiting" : "stopped";
 const EMPTY: ImportsState = {items: [], views: [], under: null, elsewhere: null, apart: null, arrived: [], promised: [], error: ""};
 
-export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause, claims = browserClaims()}: ImportsOptions) {
+export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause, claims = browserClaims(), way = CLOUD_MODE ? toStorage() : toApi}: ImportsOptions) {
   /** The imports of all workspaces that this page has something to do with: one that is sent goes on when another workspace is opened. */
   let owns: Own[] = [], opened: string | null = null, listed = true, trouble = "", leaving = new AbortController(), state = EMPTY;
   /** How often the researcher has stopped what was under way. */
@@ -316,16 +304,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   }
 
   /** Sends one file in pieces from where the service has it. */
-  async function sendFile(own: Own, number: number, signal: AbortSignal) {
-    const file = own.files.get(number)!, piece = own.view!.piece_bytes;
+  async function sendFile(own: Own, number: number, carry: Carry, signal: AbortSignal) {
+    const file = own.files.get(number)!;
     let at = own.there.get(number) ?? 0, missed = 0;
     do {
-      const part = file.slice(at, Math.min(file.size, at + piece));
-      let content: ArrayBuffer;
-      try {content = await within(part.arrayBuffer(), signal);} catch (error) {throw signal.aborted ? error : new Unreadable();}
-      if (content.byteLength < part.size) throw new Unreadable();
       let received = at;
-      try {({received} = await ask<{received: number}>(`${place(own)}/files/${number}?offset=${at}`, signal, {method: "PUT", body: content, headers: {"Content-Type": "application/octet-stream"}}));}
+      try {received = await carry(number, file, at);}
       catch (error) {
         if (codeOf(error) !== "import_piece_missing") throw error;
         // The service has less than this page believed: what it has is what counts.
@@ -344,11 +328,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     own.theirs = false;enter(own, "sending");
     // Small ones first: many images are there soon, and one that finds no room ends when the others have arrived.
     const waiting = [...own.todo].sort((one, other) => (own.files.get(one)?.size ?? 0) - (own.files.get(other)?.size ?? 0));
-    await Promise.all(Array.from({length: AT_ONCE}, async () => {
+    const carry = way.open({place: place(own), pieceBytes: own.view!.piece_bytes, signal: broken.signal, ask: (path, options) => ask(path, broken.signal, options), wait});
+    await Promise.all(Array.from({length: way.files}, async () => {
       for (let number = waiting.shift(); number !== undefined && !broken.signal.aborted; number = waiting.shift()) {
         // (One may be taken out before its turn, or while it is sent: then it is not missed.)
         if (!own.files.has(number)) continue;
-        try {await sendFile(own, number, broken.signal);}
+        try {await sendFile(own, number, carry, broken.signal);}
         catch (error) {
           if (broken.signal.aborted) return;
           if (ofAll(error)) {cause = error;broken.abort();return;}

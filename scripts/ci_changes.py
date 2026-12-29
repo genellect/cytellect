@@ -89,6 +89,8 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     # What places the Web service, and what its environments are made of: no other version has them.
     ("scripts/cloud_*", frozenset({"python"})),
     ("scripts/*", frozenset({"python", "fiji", "windows"})),
+    # The object store of cloud_stack.py.
+    ("tests/fake_s3.py", frozenset({"python", "web"})),
     ("tests/*", frozenset({"python", "fiji", "windows"})),
     ("validation/*", frozenset({"python"})),
     ("fixtures/public/allowlist.json", frozenset({"python", "lp"})),

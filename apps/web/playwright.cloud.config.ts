@@ -12,7 +12,7 @@ export default defineConfig({
     actionTimeout: 20_000, trace: "off", screenshot: "off", video: "off",
   },
   webServer: given ? undefined : {
-    command: "uv run python scripts/cloud_stack.py", cwd: "../..", url: `${address}/v1/ready`, reuseExistingServer: true,
+    command: "uv run --extra cloud python scripts/cloud_stack.py", cwd: "../..", url: `${address}/v1/ready`, reuseExistingServer: true,
     timeout: 180_000, gracefulShutdown: { signal: "SIGTERM", timeout: 20_000 },
   },
 });

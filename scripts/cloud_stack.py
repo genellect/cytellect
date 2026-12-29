@@ -1,7 +1,7 @@
 """The Web service on this computer, for work on its screens and for their browser tests (apps/web/cloud-tests).
 
     pnpm --filter @cytellect/web build:cloud
-    uv run python scripts/cloud_stack.py [--port 8970]
+    uv run --extra cloud python scripts/cloud_stack.py [--port 8970]
 
 Opens http://localhost:8970: the screens and the entry (services/app-worker), the relay (services/proposal-worker) on a local
 D1, and the API with the runtime `cloud` on SQLite. It needs no account and nothing beyond this computer. Every start begins
@@ -10,12 +10,14 @@ with new keys and empty data in a temporary folder, which it removes at the end:
 http://127.0.0.1:8972 stands in for Google, on another site as the real one is: a page on which one chooses who to be, the exchange of the code, and the keys. All the
 rest of the sign-in is the real thing. The API is on 8971. With another --port, the two follow it.
 
-Not here yet: the object store (W14-2 of docs/drafts/cloud-migration/plan.md) and what runs the analyses (K12).
+The chosen images go from the browser to an object store of this computer (tests/fake_s3.py), on a port of its own, and are read as by a
+container of the Web service (cytellect_worker/cloud), which comes in through the entry. Nothing here runs the analyses: they wait.
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -38,11 +40,18 @@ import uvicorn
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cytellect_api.app import create_app
-from cytellect_api.cloud import app as cloud_app
+from cytellect_api.cloud import tickets
 from cytellect_api.cloud.cli import prepare_database
+from cytellect_api.cloud.spawner import LocalSpawner
 from cytellect_api.config import Settings
+from cytellect_api.db import Store, jobs, uid
+from cytellect_worker.cloud.runner import Runner
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from fake_s3 import FakeS3  # noqa: E402
+
+STORAGE = "https://objects.example.com"  # in the headers of the screens, until the address of the one here is known
 ENTRY, RELAY, SCREENS = ROOT / "services/app-worker", ROOT / "services/proposal-worker", ROOT / "apps/web/out"
 LABS = {
     "11111111-1111-4111-8111-111111111111": ("山田研究室", {"yamada@example.ac.jp": "owner", "sato@example.ac.jp": "member"}),
@@ -53,6 +62,18 @@ QUIET = {"WRANGLER_SEND_METRICS": "false", "WRANGLER_HIDE_BANNER": "true", "CLOU
 PEOPLE = [email for _, people in LABS.values() for email in people]
 UNKNOWN = "tanaka@example.ac.jp"  # Has a Google account, and no place in a laboratory.
 CLIENT = {"client_id": "local.apps.googleusercontent.com", "client_secret": secrets.token_hex(16)}
+
+
+class ReadsImages(LocalSpawner):
+    """Starts what reads images, and nothing else."""
+
+    def __init__(self, store: Store, key: str, address: str, folder: Path):
+        super().__init__(address, lambda own: Runner(own, warm=False), folder, containers=1, idle=60.0)
+        self.store, self.key = store, key
+
+    def spawn(self, pool: str, ticket: str) -> str:
+        job = self.store.one(jobs, id=tickets.read(self.key, ticket, use="start", environment="staging", now=0)["job"])
+        return super().spawn(pool, ticket) if job is not None and job["kind"] == "import" else uid()
 
 
 def google(address: str) -> type[BaseHTTPRequestHandler]:
@@ -109,14 +130,16 @@ def google(address: str) -> type[BaseHTTPRequestHandler]:
     return Google
 
 
-def configure(folder: Path, port: int) -> None:
+def configure(folder: Path, port: int, storage: str) -> None:
     """The two Workers' settings: their examples in the repository, with the addresses of this computer."""
     keys = folder / "keys"
     keys.mkdir()
     subprocess.run(["node", RELAY / "scripts/identity-key.mjs", "--kid", "local", "--out", keys], check=True, stdout=subprocess.DEVNULL)
     # The screens get the headers of a release too, such as the content security policy.
     subprocess.run(["node", ENTRY / "scripts/assets.mjs", "--out", SCREENS, "--dist", folder / "dist",
-                    "--object-origin", "https://objects.example.com", "--live", "none"], check=True, stdout=subprocess.DEVNULL)
+                    "--object-origin", STORAGE, "--live", "none"], check=True, stdout=subprocess.DEVNULL)
+    headers = folder / "dist/_headers"  # A release takes only an address with a certificate.
+    headers.write_text(headers.read_text(encoding="utf-8").replace(STORAGE, storage), encoding="utf-8")
     entry = tomllib.loads((ENTRY / "wrangler.toml.example").read_text(encoding="utf-8"))
     entry.update(main=str(ENTRY / "src/index.ts"), vars={"API_ORIGIN": f"http://127.0.0.1:{port + 1}"})
     entry["assets"]["directory"] = str(folder / "dist")
@@ -155,9 +178,11 @@ def main() -> None:
         sys.exit("node is not installed; see CONTRIBUTING.md for the required tools")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # Ends as Ctrl+C does: the folder and Wrangler go too.
     address = f"http://localhost:{port}"
-    with tempfile.TemporaryDirectory(prefix="cytellect-cloud-") as name:
+    with tempfile.TemporaryDirectory(prefix="cytellect-cloud-") as name, contextlib.ExitStack() as place:
         folder = Path(name)
-        configure(folder, port)
+        storage = place.enter_context(FakeS3())
+        storage.origin = address
+        configure(folder, port, storage.endpoint)
         (folder / "seed.sql").write_text(seed(), encoding="utf-8")
         environment = {key: value for key, value in os.environ.items() if not key.startswith(("CLOUDFLARE_", "CF_"))}
         environment |= {**QUIET, "WRANGLER_LOG_PATH": str(folder / "logs"), "WRANGLER_REGISTRY_PATH": str(folder / "registry")}
@@ -165,11 +190,12 @@ def main() -> None:
         state = ["--persist-to", str(folder / "state")]
         subprocess.run([*wrangler, "d1", "execute", "DB", "--local", "--yes", "-c", "relay.json", *state, "--file", "seed.sql"],
                        cwd=folder, env=environment, check=True, stdout=subprocess.DEVNULL)
-        # The browser tests register their images one by one (apps/web/cloud-tests/imports.ts), until the object store is here.
-        cloud_app.REMOVED_ROUTES = tuple(route for route in cloud_app.REMOVED_ROUTES if route not in cloud_app.REGISTRATION)
+        key = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
         api = create_app(Settings(
             folder / "data", app_origin=address, retention_seconds=30 * 86400, runtime="cloud", environment="staging",
-            code_revision=json.loads((SCREENS / "version.json").read_text())["commit"], identity_keys=(folder / "keys/identity-public.json").read_text()))
+            code_revision=json.loads((SCREENS / "version.json").read_text())["commit"], identity_keys=(folder / "keys/identity-public.json").read_text(),
+            ticket_key=key, cpu_containers=100, **storage.settings))  # The analyses hold a place each, and never leave it.
+        api.state.spawner = ReadsImages(api.state.store, key, address, folder / "containers")
         with api.state.store.engine.begin() as conn:
             prepare_database(conn, "ttl")  # As a release does with `cytellect cloud migrate`; /v1/ready asks for it.
         server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port + 1, log_level="warning"))
