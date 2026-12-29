@@ -196,7 +196,9 @@ ERROR_CODES = {
 RUN_ERRORS = frozenset({
     "job_time_limit", "job_memory_limit", "job_resource_monitor_failed", "job_cancelled", "worker_process_failed", "worker_process_start_failed",
     "worker_process_stop_failed", "worker_supervision_failed", "worker_interrupted", "storage_unavailable", "output_not_allowed",
-    "output_missing", "compression_failed"})
+    "output_missing", "compression_failed",
+    # Of an import: it stopped, or its time was over, and it goes on in another container (cytellect_api/cloud/job_queue.py, finish).
+    "import_failed", "import_paused"})
 
 
 def storage_code(error: Exception) -> str | None:

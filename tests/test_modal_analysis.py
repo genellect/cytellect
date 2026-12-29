@@ -54,14 +54,14 @@ def test_a_container_costs_what_is_asked_for_and_none_waits(load):
     module = load(**GIVEN)
     asked = {name: value for name, value in module.asked.items() if name != "image"}
     assert asked == {"cpu": (1.0, 1.0), "memory": (4096, 5120), "max_containers": 9, "min_containers": 0, "buffer_containers": 0, "retries": 0,
-                     "scaledown_window": 10, "timeout": 600, "startup_timeout": 180, "restrict_modal_access": True}
+                     "scaledown_window": 10, "timeout": 15000, "startup_timeout": 180, "restrict_modal_access": True}
     gpu = {name: value for name, value in module.asked_gpu.items() if name != "image"}
-    assert gpu == {**asked, "gpu": "L40S", "cpu": (2.0, 2.0), "memory": (8192, 10240), "max_containers": 4}
+    assert gpu == {**asked, "timeout": 600, "gpu": "L40S", "cpu": (2.0, 2.0), "memory": (8192, 10240), "max_containers": 4}
     [(tag, about), (published, about_gpu)] = module.images
     assert tag == GIVEN["CYTELLECT_WORKER_IMAGE"] and about["secret"] is not None
     assert published == module.GPU_IMAGE and "secret" not in about_gpu
     assert load(**{**GIVEN, "CYTELLECT_GPU_CONTAINERS": "0"}).asked_gpu["max_containers"] == 1  # Modal takes no 0, and nothing asks.
-    assert load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"}).asked["timeout"] == 1200
+    assert load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"}).asked_gpu["timeout"] == 1200
 
 
 def test_the_gpu_image_starts_from_the_published_digest_and_has_the_packages_of_the_other(load, monkeypatch):
@@ -81,9 +81,11 @@ def test_the_times_of_a_container_are_longer_than_those_of_a_job(load):
     from cytellect_api.cloud import job_queue
     from cytellect_worker.cloud import runner
 
-    longest = max(job_queue.run_seconds(stage, images) for stage in ("main", "gpu") for images in (1, 100, None))
-    assert load(**GIVEN).asked["timeout"] > longest
-    assert load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"}).asked["timeout"] >= runner.PULL_SECONDS + longest
+    usual = max(job_queue.run_seconds(stage, images) for stage in ("main", "gpu") for images in (1, 100, None))
+    pushed, pulled = load(**GIVEN), load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"})
+    for name, longest in (("asked", job_queue.LONGEST_IMPORT), ("asked_gpu", usual)):  # imports are read without a GPU
+        assert getattr(pushed, name)["timeout"] >= longest + runner.OVER_SECONDS
+        assert getattr(pulled, name)["timeout"] >= runner.PULL_SECONDS + longest
 
 
 def test_the_longest_start_with_a_gpu_is_in_what_a_job_can_cost(load):
@@ -111,7 +113,7 @@ def test_it_is_placed_with_the_ways_to_get_jobs_that_the_api_knows(load, mode):
 
     given = {**GIVEN, "CYTELLECT_DISPATCH_MODE": mode}
     if CLOUD_OPTIONAL["CYTELLECT_DISPATCH_MODE"](mode, "staging"):
-        assert load(**given).asked["timeout"] == (1200 if mode == "pull" else 600)
+        assert load(**given).asked_gpu["timeout"] == (1200 if mode == "pull" else 600)
     else:
         with pytest.raises(SystemExit, match="modal_analysis_dispatch_mode_unknown"):
             load(**given)

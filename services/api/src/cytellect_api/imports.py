@@ -309,14 +309,14 @@ class LocalArrivals:
 
 
 # What the researcher can do something about comes first.
-REASONS = ("companions_missing", "part_of_another", "not_received", "cut_off", "empty", "damaged", "held", "failed", "memory", "time", "disk_full",
+REASONS = ("companions_missing", "part_of_another", "not_received", "too_much_at_once", "cut_off", "empty", "damaged", "held", "failed", "memory", "time", "disk_full",
            "too_many_colours", "too_large", "password", "archive", "reader_missing", "format_not_read_yet", "not_an_image")
 APART = 6  # so many files are told apart by the folders that belong to them
 # Reasons for which another copy of the same file may help.
 OF_THE_COPY = frozenset({"cut_off", "damaged", "held", "failed", "time"})
 
 
-def without_picture(found, out=frozenset()) -> list[dict[str, Any]]:
+def without_picture(found, out=frozenset(), web: bool = False) -> list[dict[str, Any]]:
     """Files that gave no picture, one entry for each reason. ``out``: files that were taken out since. What differs from file to file
     (its length, the room that it needs) makes no entry of its own; the folders that belong to them do, for a few files."""
     folders = {tuple(one.get("needs", ())) for one in found.get("without", []) if one["why"] == "companions_missing"}
@@ -331,7 +331,7 @@ def without_picture(found, out=frozenset()) -> list[dict[str, Any]]:
         needs, sizes = list(dict.fromkeys(name for one in alike for name in one.get("needs", ()))), {one.get("bytes") for one in alike}
         size, needed = sizes.pop() if len(sizes) == 1 else None, max((one.get("bytes_needed") or 0 for one in alike), default=0) or None
         reason, helps = no_picture_words(why, names=names, needs=needs, form=form, size=size, kept=kept, chosen=chosen, count=count,
-                                         pixels=max(one.get("size", ()) for one in alike), needed=needed, free=free)
+                                         pixels=max(one.get("size", ()) for one in alike), needed=needed, free=free, web=web)
         listed.append({"why": why, "reason": reason, "next": helps, "files": names, "needs": [*needs], "kept": kept,
                        "numbers": sorted({number for one in alike for number in one["numbers"]})})
     return sorted(listed, key=lambda entry: REASONS.index(entry["why"]))
@@ -345,12 +345,17 @@ def ask_for_reading(conn, settings, wid: str, iid: str, again: bool = False) -> 
         jobs.c.revision_id == iid, jobs.c.kind == "import", jobs.c.state.in_(["queued", "running"])).order_by(jobs.c.created, jobs.c.id)).first()
     if waiting is None:
         add_job(conn, settings, wid, iid, "import", {"again": int(again)})
-    elif again:
+        return
+    if settings.runtime == "cloud":  # it may have more files by now. A run that has begun keeps its time, and goes on in another one
+        from .cloud.job_queue import import_seconds
+
+        conn.execute(update(jobs).where(jobs.c.id == waiting.id, jobs.c.state == "queued").values(run_seconds=import_seconds(conn, iid)))
+    if again:
         conn.execute(update(jobs).where(jobs.c.id == waiting.id).values(payload={**(waiting.payload or {}), "again": (waiting.payload or {}).get("again", 0) + 1}))
 
 
-def import_view(conn, record, fields_from: int = 0) -> dict[str, Any]:
-    """An import as the API answers it. ``record`` needs no list of files."""
+def import_view(conn, record, fields_from: int = 0, web: bool = False) -> dict[str, Any]:
+    """An import as the API answers it. ``record`` needs no list of files. ``web``: in the words of the Web service."""
     iid = record["id"]
     job = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.error).where(jobs.c.revision_id == iid, jobs.c.kind == "import")
                        .order_by(jobs.c.created.desc(), jobs.c.id)).first()
@@ -375,8 +380,8 @@ def import_view(conn, record, fields_from: int = 0) -> dict[str, Any]:
                    for row in live[fields_from:]],
         "aside": [{**one, "reason": aside_reason(one["why"], one.get("of"), one.get("count", 1)), "used": one["id"] in used}
                   for one in found.get("aside", []) if not out.issuperset(one["numbers"])],
-        "without_picture": without_picture(found, out),
-        "problem": (dict(zip(("code", "reason", "next"), (job.error, *problem_words(job.error)), strict=True))
+        "without_picture": without_picture(found, out, web),
+        "problem": (dict(zip(("code", "reason", "next"), (job.error, *problem_words(job.error, web)), strict=True))
                     if job is not None and job.state == "failed" else None),
     }
 
@@ -403,7 +408,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         return on_disk if store.files.on_disk else store.files.arrivals
 
     def shown(conn, record, fields_from=0):
-        return {**import_view(conn, record, fields_from), "piece_bytes": arrivals().piece_bytes}
+        return {**import_view(conn, record, fields_from, web=not store.files.on_disk), "piece_bytes": arrivals().piece_bytes}
 
     def one_import(conn, wid, iid, *columns):
         record = conn.execute(select(*columns).where(imports.c.id == iid, imports.c.workspace_id == wid)).mappings().first()

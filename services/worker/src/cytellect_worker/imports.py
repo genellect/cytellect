@@ -5,6 +5,7 @@ A file may be broken in any way. The process that opens it can end, hang or take
 concerned: it is read once more, with more memory and time, after all others and when these are there. After that it is tried again
 only when the researcher starts the import again. That it needed too much is said of the computer, never of the file.
 """
+import dataclasses
 import json
 import os
 import queue
@@ -56,6 +57,10 @@ class DiskFull(Exception):
 
 class AskedMeanwhile(Exception):
     """Something was asked for that does not wait for what is read now."""
+
+
+class TimeOver(GivenBack):
+    """The time of a container is nearly over. Another one goes on with the import. On a PC nothing has such an end."""
 
 
 @dataclass(frozen=True)
@@ -178,6 +183,7 @@ class OnDisk:
 class OwnBook(Book):
     """That of the database of this computer, with the files on its disk."""
     images: OnDisk
+    pause = 0.0  # seconds between two words of the progress, where that is longer than for the screen
 
     def within(self) -> Path:
         """Where the chosen files lie, each at its place."""
@@ -216,6 +222,7 @@ class Pass:
     _beat: float = 0.0
     _now: dict[str, Any] = field(default_factory=dict)
     _counted: int = 0
+    _brought: int = 0  # images
     _unsaved: bool = False
     _passing: bool = False  # whether an image lacks something for a reason that may have gone
 
@@ -255,7 +262,11 @@ class Pass:
             for name in ("output", "scratch"):
                 shutil.rmtree(self.attempt / name, ignore_errors=True)
                 (self.attempt / name).mkdir(parents=True)
-            stopped = self._read(reader or Reader(self.settings), Limits.wide(self.settings) if wide else Limits.usual(self.settings), wide, again)
+            try:
+                stopped = self._read(reader or Reader(self.settings), self._limits(wide), wide, again)
+            except TimeOver:
+                self._stopped_by_the_time(wide)
+                raise
             reader = None
             if stopped is None:
                 return
@@ -270,9 +281,26 @@ class Pass:
             self.book.load()
             self._begin()
 
+    def _limits(self, wide: bool) -> Limits:
+        if not wide:
+            return Limits.usual(self.settings)
+        # A container sees the memory of the whole computer that it runs on, and has only its own.
+        return Limits.wide(self.settings) if isinstance(self.book, OwnBook) else dataclasses.replace(Limits.usual(self.settings), silence_s=1200)
+
+    def _stopped_by_the_time(self, wide: bool) -> None:
+        """What was seen is kept for the next container. When nothing at all came of a whole run, the file that was open has taken it, and
+        would take the next one: it is left for later, and then for lost, as one that does not answer."""
+        seen, at = self._seen(), str(self._now.get("at") or "")
+        if at and not self._brought and seen == self.base["seen"]:
+            if wide or at in self.slow:
+                self.carried.lost[at] = "time"
+            else:
+                self.carried.stopped, self.slow = True, {**self.slow, at: "time"}
+        self.book.save(None, found={**self._found(), "slow": self.slow}, seen=seen)
+
     def _read(self, reader: Reader, limits: Limits, wide: bool, again: str) -> tuple[str, str] | None:
         """Read what is not there. None at the end; else what the process had open when it had to be stopped, and why."""
-        self.sets, self.told, self._now, self._counted = {}, {}, {}, 0
+        self.sets, self.told, self._now, self._counted, self._brought = {}, {}, {}, 0, 0
         begun, heard, looked, self._beat = False, time.monotonic(), 0.0, 0.0
 
         def stopped(why: str) -> tuple[str, str]:
@@ -393,7 +421,7 @@ class Pass:
 
     def _save(self) -> None:
         now, (progress, found, seen) = time.monotonic(), self._said
-        if now - progress < PROGRESS_SECONDS:
+        if now - progress < max(PROGRESS_SECONDS, self.book.pause):
             return
         values = dict[str, Any]()
         if now - found >= FOUND_SECONDS:
@@ -411,6 +439,7 @@ class Pass:
         former = self.base["pixels"].get(found["back"]) if found["back"] else None
         found["returns"] = former is not None and (found["folder"] is None or same_pixels(former, found["image_info"]))
         found["id"] = found["back"] if found["returns"] else uid()
+        self._brought += 1
         self.book.bring(found, self.attempt / "output" / found["folder"] if found["folder"] is not None else None)
         if before := self.carried.ready.pop(found["key"], None):
             self.book.forget(before)
@@ -436,17 +465,18 @@ class Pass:
         return more
 
 
-def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], reader: Reader | None) -> None:
+def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], reader: Reader | None, carried: Carried | None = None, book: Any = None) -> None:
     """Read an import until nothing is left to do. What was asked for and what is new comes first, and is there when it is read. Only then
     is tried again what had failed: what may have been of the moment, and at last what needed more time or memory than usual, with all
-    that there is. That gives way as soon as something else is asked for."""
-    carried = Carried()
+    that there is. That gives way as soon as something else is asked for. A container has a ``book`` of its own, and may go on with what
+    another one has ``carried`` so far."""
+    carried = carried or Carried()
 
     def one(wide: bool = False, again: str = "") -> Pass:
         nonlocal reader
         if disk_is_full(store, RESERVE_BYTES):
             raise DiskFull
-        reading, own, reader = Pass(store, settings, job, attempt, ends, carried), reader, None
+        reading, own, reader = Pass(store, settings, job, attempt, ends, carried, book), reader, None
         reading.run(own, wide, again)
         return reading
 

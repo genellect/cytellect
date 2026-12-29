@@ -225,12 +225,13 @@ jobs = Table(
     Column("error", String),
     Column("result_dir", String),
     # Of the Web service, empty on a PC (cloud/job_queue.py). Written when the job is made: whose it is, the containers it is for (`cpu`,
-    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), and its
-    # place in a workspace run.
+    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), how long one
+    # run may take (of an import alone: for the others the stage and the images say it), and its place in a workspace run.
     Column("lab_id", String),
     Column("pool", String),
     Column("stage", String),
     Column("images", Integer),
+    Column("run_seconds", Integer),
     Column("run_created", Float),
     Column("run_field", Integer),
     Column("run_step", Integer),
@@ -544,7 +545,7 @@ def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=Non
     if settings.runtime == "cloud":
         from .cloud.job_queue import facts
 
-        job |= facts(conn, workspace_id, kind, payload, config)
+        job |= facts(conn, workspace_id, kind, payload, config, revision_id)
         if job["pool"] == "gpu" and not settings.gpu_containers:
             from fastapi import HTTPException
 

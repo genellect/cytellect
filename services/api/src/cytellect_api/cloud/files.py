@@ -89,6 +89,10 @@ class CloudFiles:
         # Told the workspace and its laboratory when a row names an object of another one (docs/…/contracts.md §9, `lab_mismatch`).
         self.on_lab_mismatch: Callable[[str, str | None], None] = lambda workspace, lab: None
 
+    @property
+    def objects(self) -> Objects:
+        return self._objects
+
     # --- what is asked for. A path that is given out keeps its file here (cache.py, Held): whoever turns it into a text keeps the path. ---
 
     def get(self, *parts: str) -> Path:

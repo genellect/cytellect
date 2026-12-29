@@ -138,7 +138,7 @@
 | `0018_field_storage` | K5-1 | `fields.storage`、`numerical_tables.storage`（JSON。ファイルの名前から置き場所を引く。[§5.1](#51-名前)）、`job_attempts.outputs`（JSON。残したファイルの名前と置き場所）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
 | `0019_job_queue` | K6-1 | `jobs` に、仕事を作る時に書く `lab_id`、`pool`、`stage`、`images`、`run_created`、`run_field`、`run_step` と、渡す間に書く `dispatches`、`handed`、`started`、`call_id`、`version`、`waiting`（[§6.2](#62-渡す順番と台数)）。表 `usage_ledger`、`service_flags` |
 | `0020_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`、変更を数える `revised`・`listed`・`version`）と `replaced_fields`（置き換わった視野と、それについて決めてあったこと `said`）。どちらも `storage` を持つ（`replaced_fields` は `fields` と同じ。`imports` は、選んだファイルの番号から引く。K5-1）。`fields` に `import_id`、`import_key`、`import_form`、`import_path` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
-| `0021` | — | 使わない（画像ごとの受け付けを作らないことにした。W13-2） |
+| `0021_job_seconds` | W13-3 | `jobs` に `run_seconds`（取り込みの 1 回の上限。ほかの仕事では空） |
 | `0022_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
 | `0023_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
 | `0024_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
@@ -285,7 +285,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 | 期限切れ：`started` が空 | `queued` へ戻し、`attempts` − 1。`dispatches` が 5 以上なら、失敗にせず `waiting = "workers"` を付けて残す | — |
 | 期限切れ：`started` がある | `attempts` が 1 なら `queued` へ戻す。2 なら `failed`（`worker_interrupted`） | — |
 
-- 1 回の実行の上限（`run_seconds`）：画像 1 枚の解析と GPU の工程は 180 秒。複数の画像をまとめる解析、統計、図、書き出し、元画像の圧縮は 540 秒。台の側の時間切れ（600 秒）より短くする。
+- 1 回の実行の上限（`run_seconds`）：画像 1 枚の解析と GPU の工程は 180 秒。複数の画像をまとめる解析、統計、図、書き出し、元画像の圧縮は 540 秒。取り込みは、大きさとファイルの数から決め、`jobs.run_seconds` に入れる（540 秒から 4 時間。W13-3）。台のプログラムは、どの仕事でも、上限を 60 秒過ぎたら自分で終わる。提供元の時間切れは、最長の仕事より長くする。
 - 1 件の実行は 2 回まで（GPU の工程と CPU の工程は、別に数える）。提供元の自動のやり直しは使わない（`retries=0`）。台が落ちて同じ入力がもう一度届いても、使い終わった票は `start` が断る。
 - 期限切れの処理は、`claim` のたびと、10 分ごとの定期処理で行う。最も遅い場合で、台が消えてから 240 秒 + 10 分 = 14 分、渡しただけで始まっていない仕事は 280 秒 + 10 分 = 14 分 40 秒で待ち行列へ戻る。
 
@@ -308,7 +308,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - 中身の `use`（`start`、`session`、`claim`）で使い道を分け、窓口ごとに違う票だけを受け付ける。
 - 形：`v1.<中身の base64url>.<署名の base64url>`。署名は `HMAC-SHA256(CYTELLECT_TICKET_KEY, "cytellect-ticket.v1." + 中身)`。
 - 渡す時の票：`{"use", "env", "job", "attempt", "stage", "exp"}`。`exp` は受付の期限。台に渡すのは、この票と、呼び出し先の住所だけ。提供元に入力が残ることがあるため、画像、ファイル名、条件、結果は渡さない。
-- `start` が返す `session`：同じ形で、`exp` は開始 + `run_seconds` + 120 秒（最長 15 分）。`heartbeat`、`outputs`、`finish` に使う。
+- `start` が返す `session`：同じ形で、`exp` は開始 + `run_seconds` + 120 秒。`heartbeat`、`outputs`、`finish` に使う。
 - `pull` の時は、仕事を決めずに台を起こし、`claim` の票（`{"use", "env", "pool", "exp"}`、15 分）を渡す。台は `claim` で 1 件を受け取り、終わったら、次の `claim` を呼ぶ。仕事がないか、始めてから 600 秒を過ぎるか、票の期限まで 60 秒を切ったら終わる。ただし、`finish` で `next` を真にした後は、その答えを待つ間に時間が過ぎても、台が止められていない限り、`claim` をもう 1 回呼ぶ（API は、その分の台を起こしていない）。
 
 ### 6.4 台が呼ぶ窓口

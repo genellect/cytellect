@@ -15,7 +15,9 @@ from starlette.concurrency import run_in_threadpool
 
 from ..config import Settings
 from ..db import Store, attempts, jobs, revisions
-from . import job_queue, tickets
+from ..files import STORAGE_FAULTS
+from ..import_book import GivenBack
+from . import job_queue, reading, tickets
 from .bundle import job_bundle
 from .dispatch import dispatch
 from .logs import described, log
@@ -24,15 +26,14 @@ from .outputs import LARGEST_BODY, declare
 
 HEARTBEAT_SECONDS = 30
 SESSION_SPARE = 120.0  # after the longest time that a stage may take, for its files and its end
-LONGEST_SESSION = 900.0
 
 
-async def _body(request: Request) -> dict[str, Any]:
+async def _body(request: Request, most: int = LARGEST_BODY) -> dict[str, Any]:
     """The JSON object that was sent. Read here, where its size is known before it lies in memory as a whole."""
     received = bytearray()
     async for piece in request.stream():
         received += piece
-        if len(received) > LARGEST_BODY:
+        if len(received) > most:
             raise HTTPException(413, "upload_body_limit")
     try:
         body = json.loads(bytes(received) or b"{}")
@@ -43,7 +44,12 @@ async def _body(request: Request) -> dict[str, Any]:
     return body
 
 
+async def _long_body(request: Request) -> dict[str, Any]:
+    return await _body(request, reading.LARGEST_READING)
+
+
 Body = Annotated[dict[str, Any], Depends(_body)]
+LongBody = Annotated[dict[str, Any], Depends(_long_body)]
 
 
 def _error_of(said: Any) -> str | None:
@@ -164,7 +170,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
     def bundled(job: dict[str, Any], since: float) -> dict[str, Any]:
         """All that a container gets for the job that it has begun."""
         attempt = job["lease"]
-        seconds = job_queue.run_seconds(job["stage"], job["images"])
+        seconds = job_queue.seconds_of(job)
         try:
             bundle = job_bundle(store, job)
             files = store.files.sources(bundle.files)  # type: ignore[attr-defined]
@@ -182,7 +188,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             raise HTTPException(409, "ticket_superseded") from None
         noted("job_started", job, attempt)
         session = {"use": "session", "env": settings.environment, "job": job["id"], "attempt": attempt, "stage": job["stage"],
-                   "exp": int(since + min(seconds + SESSION_SPARE, LONGEST_SESSION))}
+                   "exp": int(since + seconds + SESSION_SPARE)}
         return {"session": tickets.make(settings.ticket_key, session), "heartbeat_seconds": HEARTBEAT_SECONDS, "run_seconds": seconds,
                 "job": job["id"], "rows": bundle.rows, "files": files, "absent_rows": bundle.absent_rows,
                 "absent_files": ["/".join(file) for file in bundle.absent_files]}
@@ -205,6 +211,13 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
 
     def declared(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
         job, files = mine(claims), body.get("files")
+        if job["kind"] == "import":  # Those of one image. Nothing is written down: the image is told of when they are there.
+            try:
+                return {"uploads": store.files.destinations(reading.destinations(store, job, claims["attempt"], body.get("field"), files))}  # type: ignore[attr-defined]
+            except STORAGE_FAULTS:
+                raise
+            except ValueError:
+                raise HTTPException(422, "output_not_allowed") from None
         wanted = {"path": str, "bytes": int, "sha256": str, "stored_bytes": int}
         if not isinstance(files, list) or not all(isinstance(file, dict) and all(type(file.get(name)) is kind for name, kind in wanted.items()) for file in files):
             raise HTTPException(422, "invalid_request_parameters")
@@ -214,6 +227,23 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         except ValueError as refused:
             raise HTTPException(422, "output_missing" if str(refused) == "output_missing" else "output_not_allowed") from None
         return {"uploads": store.files.destinations(outputs)}  # type: ignore[attr-defined]
+
+    def told(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
+        """Of an import. `continue` is false where nobody wants it any more: the container then says that it has ended."""
+        job = mine(claims)
+        if job["kind"] != "import":
+            raise HTTPException(422, "invalid_request_parameters")
+        try:
+            return {"continue": True, **reading.read(store, job, body)}
+        except GivenBack:
+            if mine(claims)["state"] in ("running", "cancelled"):
+                return {"continue": False}
+            raise HTTPException(409, "ticket_superseded") from None
+        except STORAGE_FAULTS:
+            raise
+        except (KeyError, TypeError, ValueError) as refused:
+            code = str(refused) if str(refused) in ("output_missing", "output_not_allowed") else "invalid_request_parameters"
+            raise HTTPException(422, code) from None
 
     def finished(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, bool]:
         attempt, stage = claims["attempt"], claims["stage"]
@@ -236,7 +266,8 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         seconds = _seconds_of(body.get("usage"))
         with store.transaction() as conn:
             taken = job_queue.finish(store, conn, job["id"], attempt, stage, result_dir=None if error else place, error=error,
-                                     outcome=_outcome_of(body.get("outcome"), revision), seconds=seconds, now=store.now(conn))
+                                     outcome=_outcome_of(body.get("outcome"), revision), seconds=seconds, now=store.now(conn),
+                                     carried=body["carried"] if isinstance(body.get("carried"), dict) else None)
         noted("job_failed" if error else "job_finished", job, attempt, "WARNING" if error else "INFO", code=error, seconds=seconds)
         hand_over(job["workspace_id"], staying)
         if not taken and job["state"] != "cancelled":
@@ -258,6 +289,10 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
     @api.post("/v1/internal/worker/outputs", include_in_schema=False)
     async def outputs(claims: Session, body: Body):
         return await run_in_threadpool(declared, claims, body)
+
+    @api.post("/v1/internal/worker/reading", include_in_schema=False)
+    async def read(claims: Session, body: LongBody):
+        return await run_in_threadpool(told, claims, body)
 
     @api.post("/v1/internal/worker/finish", include_in_schema=False)
     async def finish(claims: Session, body: Body):
