@@ -723,7 +723,7 @@ def first(setup, tmp_path):
         return [host, port]
 
     setup.patch.setattr(setup.tool.socket, "getaddrinfo", resolved)
-    setup.typed |= {"外す人": "researcher@example.ac.jp", "ログインに使う": " Researcher@Example.AC.jp ", "もう一度": "researcher@example.ac.jp", "Resend": "RESEND-VALUE", "クライアント ID": "1-a.apps.googleusercontent.com", "クライアント シークレット": "LOGIN-VALUE"}
+    setup.typed |= {"ログインに使う": " Researcher@Example.AC.jp ", "もう一度": "researcher@example.ac.jp", "Resend": "RESEND-VALUE", "クライアント ID": "1-a.apps.googleusercontent.com", "クライアント シークレット": "LOGIN-VALUE"}
     assert setup.run("keys") == 0, setup.words
     return setup
 
@@ -1375,13 +1375,13 @@ def placed(first):
 
 
 def as_somebody(setup, email: str, lab: str = "") -> None:
-    setup.typed |= {"ログインに使う": email, "もう一度": email, "外す人": email, "研究室の名前": lab}
+    setup.typed |= {"ログインに使う": email, "もう一度": email, "研究室の名前": lab}
 
 
 def test_a_person_is_registered_once_and_the_next_one_joins_the_same_laboratory(placed):
     assert placed.run("person") == 0 and "「検証」に登録しました（代表）" in placed.words, placed.words
     assert rows(placed) == [(PERSON, "pending", "検証", "owner", 1)]
-    assert placed.run("person") == 0 and "もう研究室「検証」に入っています（代表）" in placed.words and placed.state["rows"] == 1
+    assert placed.run("person") == 0 and "もう研究室「検証」に入っています（代表、r***@example.ac.jp）" in placed.words and placed.state["rows"] == 1
     as_somebody(placed, "second@example.ac.jp", "検 証")
     assert placed.run("person") == 0 and "（メンバー）" in placed.words
     assert [row[2:4] for row in rows(placed)] == [("検証", "owner"), ("検証", "member")] and len(rows(placed, "SELECT * FROM labs")) == 1
@@ -1472,14 +1472,25 @@ def test_the_address_of_the_person_is_shown_nowhere(placed):
     assert "esearcher" not in said and placed.state["file"].startswith("/dev/shm/") and not Path(placed.state["file"]).exists()
 
 
+def take_out(setup, number: str = "1", **environment: str) -> int:
+    setup.typed["外す人の番号"] = number
+    return setup.run("person", "--remove", **environment)
+
+
 def test_a_wrong_person_is_taken_out_and_the_right_one_represents_the_same_laboratory(placed):
-    as_somebody(placed, "wrong@example.ac.jp")
-    assert placed.run("person") == 0 and "person --remove" in placed.words
-    change(placed, "INSERT INTO web_sessions SELECT 'h', id, 1, 1, 9e15, NULL FROM users; INSERT INTO user_identities SELECT 'google', 's', id, 1 FROM users;")
-    assert placed.run("person", "--remove") == 0 and "次に" in placed.words and "代表になります" in placed.words
+    """As the owner meets it: nobody knows that the address was wrong, and the right one is no help to find it."""
+    as_somebody(placed, "wrong@exampel.ac.jp")
+    assert placed.run("person") == 0 and "w***@exampel.ac.jp" in placed.words and "person --remove" in placed.words and "wrong@" not in placed.words
+    change(placed, "INSERT INTO web_sessions SELECT 'h', id, 1, 1, 9e15, NULL FROM users; INSERT INTO user_identities SELECT 'google', 's', id, 1 FROM users;"
+                   "UPDATE lab_members SET joined_at = 1798556645000;")
+    since = placed.state["rows"]
+    for number, code in (("", 0), ("0", 1), ("2", 1), ("-1", 1), ("w", 1)):
+        assert take_out(placed, number) == code and "何も変えていません" in placed.words and placed.state["rows"] == since
+    assert "  1. 研究室「検証」 代表 2026-12-30 00:04:05 w***@exampel.ac.jp\n" in placed.words and "wrong@" not in placed.words + str(placed.asked)
+    assert take_out(placed, "１") == 0 and "w***@exampel.ac.jp を、" in placed.words and "代表になります" in placed.words
     assert rows(placed, "SELECT hash FROM web_sessions UNION SELECT subject FROM user_identities") == []
     since = placed.state["rows"]
-    assert placed.run("person", "--remove") == 0 and "入っていません" in placed.words and placed.state["rows"] == since
+    assert take_out(placed) == 0 and "だれも入っていません" in placed.words and placed.state["rows"] == since
     as_somebody(placed, "right@example.ac.jp")
     assert placed.run("person") == 0 and "（代表）" in placed.words
     assert [(email, role) for email, _, _, role, now in rows(placed) if now] == [("right@example.ac.jp", "owner")] and len(rows(placed, "SELECT * FROM labs")) == 1
@@ -1487,30 +1498,55 @@ def test_a_wrong_person_is_taken_out_and_the_right_one_represents_the_same_labor
 
 def test_who_stays_without_a_representative_is_said(placed):
     placed.run("person")
+    placed.later = 60
     as_somebody(placed, "second@example.ac.jp")
     placed.run("person")
-    as_somebody(placed, PERSON)
-    assert placed.run("person", "--remove") == 0 and "代表でない人が 1 人" in placed.words
-    as_somebody(placed, "second@example.ac.jp")
-    assert placed.run("person", "--remove") == 0 and placed.run("person") == 0 and "（代表）" in placed.words, "as it says"
+    assert take_out(placed) == 0 and "代表でない人が 1 人" in placed.words
+    assert take_out(placed) == 0 and placed.run("person") == 0 and "（代表）" in placed.words, "as it says"
+
+
+@pytest.mark.parametrize("closed", ["UPDATE labs SET state = 'closed'", "INSERT INTO labs (id, name, created_at) SELECT '22222222-2222-4222-8222-222222222222', name, 1 FROM labs"])
+def test_a_laboratory_that_takes_nobody_in_is_not_promised(placed, closed):
+    placed.run("person")
+    change(placed, closed)
+    assert take_out(placed) == 0 and "別の名前の研究室" in placed.words and "同じ名前の研究室に登録した人" not in placed.words
+    assert placed.run("person") == 1
+    as_somebody(placed, PERSON, "ほか")
+    assert placed.run("person") == 0 and "（代表）" in placed.words, "as it says"
 
 
 def test_a_lost_answer_to_the_removal_is_found_by_reading_and_a_failure_shows_no_address(placed):
     placed.run("person")
-    assert placed.run("person", "--remove", FAIL="--file") == 1 and "外しました" not in placed.words
-    assert placed.run("person", "--remove", LOST="--file") == 0 and "外しました" in placed.words
+    assert take_out(placed, FAIL="--file") == 1 and "外しました" not in placed.words
+    assert take_out(placed, LOST="--file") == 0 and "外しました" in placed.words
 
 
-def test_a_removal_that_arrives_late_leaves_a_new_registration_alone(placed):
+def test_the_number_means_the_membership_that_was_shown(placed):
     placed.run("person")
-    text = Path(ROOT / "services/proposal-worker/scripts/leave-lab.sql").read_text()
-    ((lab, joined),) = rows(placed, "SELECT lab_id, joined_at FROM lab_members")
-    late = placed.tool.filled(text, {"email": PERSON, "lab": lab, "joined": joined, "now": joined + 5})
-    assert placed.run("person", "--remove") == 0
-    placed.later = 60
-    assert placed.run("person") == 0
-    change(placed, late)
+    earlier = ("INSERT INTO users (id, email, state, created_at) VALUES ('new', 'new@example.org', 'pending', 1);"
+               "INSERT INTO lab_members (lab_id, user_id, role, joined_at) SELECT id, 'new', 'member', 1 FROM labs;")
+    assert take_out(placed, MEANWHILE=earlier) == 0 and "r***@example.ac.jp を、" in placed.words
+    assert [email for email, *_, now in rows(placed) if now] == ["new@example.org"]
+    change(placed, "DELETE FROM lab_members WHERE user_id = 'new'")
+    placed.run("person")
+    again = "UPDATE lab_members SET joined_at = joined_at + 1"
+    assert take_out(placed, MEANWHILE=again) == 1 and "登録し直されて" in placed.words and "外しました" not in placed.words
     assert [now for *_, now in rows(placed)] == [1]
+
+
+def test_what_is_typed_hidden_has_a_reader_of_its_own():
+    """No function through which both kinds of values pass: what comes out of it is printed."""
+    source = (ROOT / "scripts/cloud_setup.py").read_text(encoding="utf-8")
+    hidden = source[source.index("def ask_hidden("):source.index("def names(")]
+    assert source.count("getpass.") == hidden.count("getpass.") == 1 and "input(" not in hidden and "line(" not in hidden
+
+
+def test_lines_that_look_the_same_are_told_apart_and_nothing_moves_the_cursor(setup):
+    tool = setup.tool
+    assert tool.told_apart(["sato@example.jp", "suzuki@example.jp", "satou@example.jp", "sato@example.org"]) == {
+        "sato@example.jp": "s***@example.jp（@ の前の 2 文字目は a、5 文字目は なし）", "satou@example.jp": "s***@example.jp（@ の前の 2 文字目は a、5 文字目は u）",
+        "suzuki@example.jp": "s***@example.jp（@ の前の 2 文字目は u、5 文字目は k）", "sato@example.org": "s***@example.org"}
+    assert tool.shortened("a@x\x1b[2J\u202e.jp") == "a***@x?[2J?.jp" and tool.shown("検\n証\u2028\x9b") == "検?証??"
 
 
 def test_sessions_from_before_do_not_come_back_with_the_person(placed):
@@ -1531,6 +1567,7 @@ def test_an_error_that_names_the_address_does_not_show_it(placed, command):
         return real(*words, **given)
 
     placed.patch.setattr(placed.tool, "call", failing)
+    placed.typed["外す人の番号"] = "1"
     assert placed.run(*command) == 1 and "失敗しました：near '…' and …" in placed.words
 
 
@@ -1541,6 +1578,9 @@ def test_bytes_that_are_no_text_are_refused_without_a_traceback(placed):
     def unreadable(_):
         raise UnicodeDecodeError("utf-8", b"\xe3", 0, 1, "unexpected end of data")
 
+    placed.patch.setattr(placed.tool.getpass, "getpass", unreadable)
+    assert placed.run("person") == 1 and "読めない文字" in placed.words
+    placed.patch.setattr(placed.tool.getpass, "getpass", placed.answer)
     placed.patch.setattr("builtins.input", unreadable)
     assert placed.run("person") == 1 and "読めない文字" in placed.words
 

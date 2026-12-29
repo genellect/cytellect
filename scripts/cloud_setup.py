@@ -32,7 +32,8 @@ Every command may be repeated. Four rules hold everywhere:
   the entry has a certain key of its service account is known by Cloudflare's answer to the command that sent this very key. Only then
   the keys that were made before it are called unused, and a person deletes them. Where the answer was lost, another key is made and
   sent, once the first can no longer arrive.
-No value is printed, stands in a command line or is written to the disk.
+No value is printed, stands in a command line or is written to the disk. Only `person` shows something of an address that D1 holds:
+its first letter and its domain.
 """
 from __future__ import annotations
 
@@ -59,7 +60,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
@@ -201,19 +202,22 @@ class Notes:
         beside.replace(self.path)
 
 
-def typed(read: Callable[[str], str], words: str) -> str:
-    """What the person types, without the spaces around it."""
+UNREADABLE = "入力に、読めない文字があります。何も変えていません。もう一度動かしてください"  # A terminal can hand over bytes that are no text.
+
+
+def line(words: str) -> str:
+    """What the person types, seen by all. Nothing that is typed hidden passes here."""
     try:
-        value = read(words).strip()
-        value.encode()  # A terminal can hand over bytes that are no text.
+        value = input(words).strip()
+        value.encode()
     except UnicodeError:
-        raise Stop("入力に、読めない文字があります。何も変えていません。もう一度動かしてください") from None
+        raise Stop(UNREADABLE) from None
     return value
 
 
 def ask(words: str, form: str, before: str = "") -> str:
     """A name or a number that the person gives, and that may be shown. `before`: what is there already stays when nothing is typed."""
-    value = typed(input, f"{words}{'（いまの値のままなら Enter だけ）' if before else ''}: ") or before
+    value = line(f"{words}{'（いまの値のままなら Enter だけ）' if before else ''}: ") or before
     if not re.fullmatch(form, value):
         raise Stop(f"{words}の形が違います")
     return value
@@ -221,7 +225,11 @@ def ask(words: str, form: str, before: str = "") -> str:
 
 def ask_hidden(words: str, form: str, before: str = "") -> str:
     """A value that is seen neither now nor later. It stays apart from `ask`: nothing that is printed can come from here."""
-    value = typed(getpass.getpass, f"{words}（貼り付けても表示されません{'。いまの値のままなら Enter だけ' if before else ''}）: ") or before
+    try:
+        value = getpass.getpass(f"{words}（貼り付けても表示されません{'。いまの値のままなら Enter だけ' if before else ''}）: ").strip() or before
+        value.encode()
+    except UnicodeError:
+        raise Stop(UNREADABLE) from None
     if not re.fullmatch(form, value):
         raise Stop(f"{words}の形が違います")
     return value
@@ -1242,38 +1250,50 @@ def place_entry(notes: Notes, fresh: bool, replace: str | None) -> None:
     print("中継サービスと入口を置きました。次は person で、使う人を登録します（21 の前に。別の日でもよい）。画面は、release（21）まで準備中と表示します。")
 
 
-# Everybody and every laboratory of staging. The values are not in the command, and what D1 answers is not shown.
+# Everybody and every laboratory of staging. No value stands in the command; of an address only `shortened` is shown.
 PEOPLE = "SELECT u.email, u.state, m.lab_id, m.role, m.joined_at FROM users u LEFT JOIN lab_members m ON m.user_id = u.id AND m.removed_at IS NULL"
 LABORATORIES = "SELECT id, name, state FROM labs"
+
+
+ROLES = {"owner": "代表", "admin": "管理者", "member": "メンバー"}
+JAPAN = timezone(timedelta(hours=9))
 
 
 class Registered(NamedTuple):
     people: dict[str, dict[str, Any]]
     labs: dict[str, dict[str, Any]]
 
+    def who(self, email: str) -> dict[str, Any] | None:
+        """The row of D1. What is shown of a person comes from there, never from what has been typed hidden."""
+        return next((one for one in self.people.values() if one["email"] == email), None)
+
 
 def registered(worker: Worker) -> Registered:
     answers = said(list, *worker.command("d1", "execute", RELAY, "--remote", "--json", "--command", f"{PEOPLE}; {LABORATORIES}"), environment=worker.place)
     try:
         people, labs = (answer["results"] for answer in answers if answer["success"] is True)
-        found = Registered({row["email"]: {name: row[name] for name in ("state", "lab_id", "role", "joined_at")} for row in people},
+        found = Registered({row["email"]: {name: row[name] for name in ("email", "state", "lab_id", "role", "joined_at")} for row in people},
                            {row["id"]: {name: row[name] for name in ("name", "state")} for row in labs})
-        if len(found.people) != len(people) or any(one["lab_id"] and one["lab_id"] not in found.labs for one in found.people.values()):
+        inside = [one for one in found.people.values() if one["lab_id"]]
+        if len(found.people) != len(people) or any(one["lab_id"] not in found.labs or one["role"] not in ROLES or not 0 <= one["joined_at"] < 2.5e14 for one in inside):
             raise ValueError
         return found
     except (KeyError, TypeError, ValueError):
         raise Stop("ログインの記録（D1）の答えを読めません") from None
 
 
-# What `plainName` of the relay takes out: spaces as JavaScript knows them, and the signs that Unicode calls Default_Ignorable_Code_Point.
-UNSEEN = re.compile("[\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
-                    "\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
-                    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+# What `plainName` of the relay takes out, first and last: spaces as JavaScript knows them, then what Unicode calls Default_Ignorable_Code_Point.
+UNSEEN = dict.fromkeys(number for first, last in (
+    (0x9, 0xD), (0x20, 0x20), (0xA0, 0xA0), (0x1680, 0x1680), (0x2000, 0x200A), (0x2028, 0x2029), (0x202F, 0x202F), (0x205F, 0x205F), (0x3000, 0x3000),
+    (0xAD, 0xAD), (0x34F, 0x34F), (0x61C, 0x61C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
+    (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+) for number in range(first, last + 1))
 
 
 def plain_name(name: str) -> str:
     """How names of laboratories are compared: `plainName` of the relay."""
-    return UNSEEN.sub("", unicodedata.normalize("NFKC", name)).lower()
+    return unicodedata.normalize("NFKC", name).translate(UNSEEN).lower()
 
 
 def lab_name(given: str) -> str:
@@ -1282,6 +1302,20 @@ def lab_name(given: str) -> str:
             or any(unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") for char in given)):
         raise Stop("研究室の名前の形が違います（80 文字まで。1 行）")
     return given
+
+
+def joinable(labs: Mapping[str, Mapping[str, Any]], name: str) -> bool:
+    """Whether `person` takes somebody into the laboratory of that name that is there: the only one, and not closed."""
+    return [lab["state"] for lab in labs.values() if plain_name(lab["name"]) == plain_name(name)] == ["active"]
+
+
+def shown(text: str) -> str:
+    """What D1 holds, for the terminal: no sign that could move the cursor or turn the line around."""
+    return "".join("?" if unicodedata.category(char)[0] == "C" or char in "\u2028\u2029" else char for char in text)
+
+
+def shortened(email: str) -> str:
+    return shown(f"{email[:1]}***@{email.rpartition('@')[2]}")
 
 
 def filled(statement: str, values: Mapping[str, str | int]) -> str:
@@ -1296,7 +1330,7 @@ def filled(statement: str, values: Mapping[str, str | int]) -> str:
 
 def import_rows(worker: Worker, name: str, values: Mapping[str, str | int]) -> Stop | None:
     """Sends a file of services/proposal-worker/scripts with its values, all of it or nothing. What is read afterwards decides, not
-    the answer; that the command failed is returned, without the address."""
+    the answer; that the command failed is returned, without any address."""
     statement = filled((ROOT / "services/proposal-worker/scripts" / name).read_text(encoding="utf-8"), values)
     with tempfile.TemporaryDirectory(dir=MEMORY) as memory:
         path = Path(memory) / "person.sql"
@@ -1304,7 +1338,7 @@ def import_rows(worker: Worker, name: str, values: Mapping[str, str | int]) -> S
         try:
             call(*worker.command("d1", "execute", RELAY, "--remote", "--yes", "--file", str(path)), environment=worker.place)
         except Stop as reason:
-            return Stop(re.sub(re.escape(str(values["email"])), "…", str(reason), flags=re.I))
+            return Stop(re.sub(r"[^\s\"'`]+@[^\s\"'`]+", "…", str(reason)))
     return None
 
 
@@ -1330,61 +1364,101 @@ def person(notes: Notes, remove: bool) -> None:
         raise Stop("中継サービスが、まだ置かれていません。先に place-entry を動かしてください")
     before = registered(worker)
     if remove:
-        take_out(worker, before, ask_hidden("外す人のメールアドレス（登録した時のとおり）", EMAIL).lower())
+        take_out(worker, before)
         return
     email = ask_hidden("ログインに使う Google のアカウントのメールアドレス（Google の画面に出るとおり。点 . も）", EMAIL).lower()
     if ask_hidden("確かめのため、同じメールアドレスをもう一度", EMAIL).lower() != email:
         raise Stop("2 回のメールアドレスが違います。何も登録していません")
     if len(email) > 254:
         raise Stop("メールアドレスが長すぎます。何も登録していません")
-    name = lab_name(typed(input, "研究室の名前（Enter だけなら「検証」）: ") or "検証")
-    known = before.people.get(email)
+    name = lab_name(line("研究室の名前（Enter だけなら「検証」）: ") or "検証")
+    known = before.who(email)
     if known and known["state"] == "revoked":
         raise Stop("この人の利用は、前に止められています。この道具では戻しません。何も変えていません")
     if known and known["lab_id"]:
         lab = before.labs[known["lab_id"]]
         if lab["state"] != "active":
-            raise Stop(f"この人は、閉じられた研究室「{lab['name']}」に入っています。何も変えていません")
+            raise Stop(f"この人は、閉じられた研究室「{shown(lab['name'])}」に入っています。何も変えていません")
         if plain_name(lab["name"]) != plain_name(name):
-            raise Stop(f"この人は、もう研究室「{lab['name']}」に入っています。研究室は移していません")
-        print(f"この人は、もう研究室「{lab['name']}」に入っています（{ROLES[known['role']]}）。何も変えていません。")
+            raise Stop(f"この人は、もう研究室「{shown(lab['name'])}」に入っています。研究室は移していません")
+        print(f"この人は、もう研究室「{shown(lab['name'])}」に入っています（{ROLES[known['role']]}、{shortened(known['email'])}）。何も変えていません。")
         return
     same = [number for number, lab in before.labs.items() if plain_name(lab["name"]) == plain_name(name)]
-    if len(same) > 1 or any(before.labs[number]["state"] != "active" for number in same):
+    if same and not joinable(before.labs, name):
         raise Stop(f"研究室「{name}」が 2 つ以上あるか、閉じられています。どれか決められないので、何も登録していません。別の名前にしてください")
     number = same[0] if same else str(uuid.uuid4())
     failed = import_rows(worker, "join-lab.sql", {"email": email, "name": name, "lab": number, "now": int(time.time() * 1000)})
     after = registered(worker)
-    now = after.people.get(email)
+    now = after.who(email)
     if not now or not now["lab_id"]:
         raise failed or Stop("登録したものが見えません。少し待って、もう一度動かしてください")
     lab = after.labs[now["lab_id"]]
     if now["state"] == "revoked" or lab["state"] != "active" or plain_name(lab["name"]) != plain_name(name):
-        raise Stop(f"この人は、いま研究室「{lab['name']}」にいますが、頼まれた登録ではありません。もう一度動かして確かめてください")
-    print(f"研究室「{lab['name']}」に登録しました（{ROLES[now['role']]}）。release（21）が終わると、このアカウントでログインできます。\n"
+        raise Stop(f"この人は、いま研究室「{shown(lab['name'])}」にいますが、頼まれた登録ではありません。もう一度動かして確かめてください")
+    print(f"{shortened(now['email'])} を、研究室「{shown(lab['name'])}」に登録しました（{ROLES[now['role']]}）。release（21）が終わると、このアカウントでログインできます。\n"
           "違う人を登録した時は、person --remove で外してから、登録し直してください。")
 
 
-def take_out(worker: Worker, before: Registered, email: str) -> None:
-    known = before.people.get(email)
-    if not known or not known["lab_id"]:
-        print("その人は、どの研究室にも入っていません（アドレスの打ち間違いでなければ、もう外れています）。何も変えていません。")
+def told_apart(emails: list[str]) -> dict[str, str]:
+    """Each address, shortened. Where two look the same then, the letters at the first places in which they differ stand beside them."""
+    marks: dict[str, str] = {}
+    for short in {shortened(email) for email in emails}:
+        alike = [email for email in emails if shortened(email) == short]
+        places: list[int] = []
+
+        def letters(email: str, places: list[int] = places) -> list[str]:
+            before = email.rpartition("@")[0]
+            return [before[place:place + 1] for place in places]
+
+        for number, one in enumerate(alike):
+            for other in alike[:number]:
+                if letters(one) == letters(other):
+                    places.append(next(place for place in range(len(one)) if one[place:place + 1] != other[place:place + 1]))
+        for email in alike:
+            said = "、".join(f"{place + 1} 文字目は {shown(letter) or 'なし'}" for place, letter in zip(places, letters(email), strict=True))
+            marks[email] = short + (f"（@ の前の {said}）" if said else "")
+    return marks
+
+
+def take_out(worker: Worker, before: Registered) -> None:
+    inside = sorted(((email, one) for email, one in before.people.items() if one["lab_id"]), key=lambda pair: (pair[1]["joined_at"], pair[0]))
+    if not inside:
+        print("検証環境の研究室には、だれも入っていません。何も変えていません。")
         return
+    marks = told_apart([email for email, _ in inside])
+    print("研究室に入っている人（登録した順。時刻は日本時間。アドレスは縮めています）：")
+    for number, (email, one) in enumerate(inside, 1):
+        print(f"  {number}. 研究室「{shown(before.labs[one['lab_id']]['name'])}」 {ROLES[one['role']]} "
+              f"{datetime.fromtimestamp(one['joined_at'] / 1000, JAPAN):%Y-%m-%d %H:%M:%S} {marks[email]}")
+    given = unicodedata.normalize("NFKC", line("外す人の番号（Enter だけなら、何も変えません）: "))
+    if not given:
+        print("何も変えていません。")
+        return
+    chosen = dict(zip(map(str, range(1, len(inside) + 1)), inside, strict=True)).get(given)
+    if not chosen:
+        raise Stop("その番号の人はいません。何も変えていません")
+    # The person and the membership of the list that was shown, whatever has changed since.
+    email, known = chosen
     lab = known["lab_id"]
     failed = import_rows(worker, "leave-lab.sql", {"email": email, "lab": lab, "joined": known["joined_at"], "now": int(time.time() * 1000)})
     after = registered(worker)
-    now = after.people.get(email)
-    if now and now["lab_id"]:
+    now = after.who(email)
+    if now and (now["lab_id"], now["joined_at"]) == (lab, known["joined_at"]):
         raise failed or Stop("その人が、まだ研究室に入っています。もう一度動かしてください")
-    print(f"研究室「{before.labs[lab]['name']}」から外しました。もうログインできません。")
+    if now and now["lab_id"]:
+        raise Stop(f"選んだ登録はもうありませんが、{marks[email]} は、その間に登録し直されていて、いまも研究室に入っています。もう一度動かして確かめてください")
+    name = after.labs[lab]["name"] if lab in after.labs else before.labs[lab]["name"]
+    print(f"{marks[email]} を、研究室「{shown(name)}」から外しました。もうログインできません。")
     left = [one["role"] for one in after.people.values() if one["lab_id"] == lab]
-    if not left:
-        print("研究室は残っています。次に、person で同じ名前の研究室に登録した人が、代表になります。")
-    elif "owner" not in left:
+    if "owner" in left:
+        return
+    if not joinable(after.labs, name):
+        print("この研究室は閉じられているか、同じ名前の研究室がほかにもあるので、person ではもう登録できません。\n"
+              "次の人は、person で別の名前の研究室に登録してください。その研究室の最初の人が、代表になります。")
+    elif left:
         print(f"研究室には、代表でない人が {len(left)} 人残っています。代表にするには、その人も外してから、最初に登録し直してください。")
-
-
-ROLES = {"owner": "代表", "admin": "管理者", "member": "メンバー"}
+    else:
+        print("研究室は残っています。次に、person で同じ名前の研究室に登録した人が、代表になります。")
 
 
 def tick(notes: Notes) -> None:
