@@ -2,7 +2,7 @@ import type {NucleusTableData} from "@/lib/workspace/api-adapter";
 import type {RequestedMetric} from "@/lib/workspace/requested-metric";
 
 /** A field's channel as the workspace shows it: the stain name when known, else the channel ID. */
-export interface NucleusTableChannel {id:string;stain?:string|null}
+export interface NucleusTableChannel {id:string;label?:string;stain?:string|null}
 interface Column {key:string;label:string;title?:string;requested?:boolean}
 interface Cell {text:string;title?:string}
 type Row = NucleusTableData["rows"][number];
@@ -83,7 +83,7 @@ function columnValue(row:Row,key:string,calibrated:boolean):number|null{
  * candidates in the cell's title, instead of 「—」. */
 export function nucleusTableView(table:NucleusTableData,channels:NucleusTableChannel[],gate?:NucleusTableGate,request?:RequestedMetric|null,
   candidates?:ReadonlyMap<number,{value:number|null;text:string}>){
-  const name=(id:string)=>channels.find(channel=>channel.id===id)?.stain||id;
+  const name=(id:string)=>{const channel=channels.find(value=>value.id===id);return channel?.stain||channel?.label||id;};
   const calibrated=table.calibration!==null;
   const order=table.rows[0]?.channels.map(item=>({id:item.channel_id,role:item.role}))??[];
   const corrected=new Set(order.filter(({id})=>table.rows.some(row=>row.channels.some(item=>item.channel_id===id&&(item.mean_corrected!==null||item.integrated_corrected!==null)))).map(({id})=>id));

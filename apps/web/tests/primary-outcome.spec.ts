@@ -1,5 +1,6 @@
 import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
+import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 
@@ -30,7 +31,7 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
     source_fields:[{field_id:"f1",region_set:{region_set_id:"nuclei"}}],warnings:[],plot_data:[],field_summary:[],figure:{source_files:["figure.svg"]}});
   await lightReads(page);
   await context.route("**/v1/**",async route=>{
-    if(await aiReadFixture(route))return;
+    if(await aiReadFixture(route)||await noImports(route))return;
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
@@ -41,6 +42,7 @@ async function workspace(context:BrowserContext,page:Page,{declaredAt,calculated
     if(path==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
     if(path==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:"r1"});
     if(path.endsWith("/region-fields"))return json(fields);
+    if(path.endsWith("/colours"))return json([]);
     if(path.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"Hoechst",role:"nuclear"},{channel_id:"c2",stain:"NPM1",role:"marker"}],global_field_ids:["f1"],groups:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});

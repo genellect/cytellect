@@ -23,6 +23,7 @@ import psutil
 from cytellect_analysis.import_words import MAY_HAVE_GONE
 from cytellect_analysis.region_contracts import RegionFieldMetadata
 from cytellect_api.capacity import RESERVE_BYTES, disk_is_full, ended_by_full_disk
+from cytellect_api.channel_assignments import assignments_at, entries_of
 from cytellect_api.db import (
     FIELD_ORDER,
     attempts,
@@ -198,6 +199,7 @@ class Pass:
             self._used = {(row.id, key) for row in conn.execute(select(imports.c.id, imports.c.choices).where(imports.c.workspace_id == wid).order_by(imports.c.id))
                           for key in row.choices.get("use", ())}
             self.forms = self._forms(conn)
+            self.given = entries_of(assignments_at(conn, wid))
             self._started = (conn.execute(select(jobs.c.payload).where(jobs.c.id == self.job["id"])).scalar_one() or {}).get("again", 0)
         self.slow = self.record["found"].get("slow", {})
         self.places = {file["place"]: number for number, file in enumerate(self.record["files"])}
@@ -226,7 +228,7 @@ class Pass:
         rows = [{**told_of(row), "asked": asked.get(row["id"], ""), "new": row["id"] in made, "waits": False} for row in self.rows if row["import_id"] == iid]
         return {
             "import_id": iid, "files": files, "coming": coming, "plan": self.record["plan"], "use": choices.get("use", []), "forms": self.forms,
-            "single": choices.get("fields", {}), "known": list({json.dumps(one): one for row in self.rows if (one := brief(row["image_info"]))}.values()),
+            "single": choices.get("fields", {}), "known": list({json.dumps(one): one for row in self.rows if (one := brief(row["image_info"], self.given(row["id"])))}.values()),
             "rows": [*rows, *({**told_of(self._row(found)), "asked": "", "new": True, "waits": True} for found in self.carried.ready.values())],
             "others": [{"id": row["id"], "name": row["display_name"] or "", "content": content_of(row), "bytes": bytes_of(row),
                         "used": row["import_key"] is not None and (row["import_id"], picture_key(row)) in self._used} for row in self.rows if row["import_id"] != iid],
@@ -733,12 +735,13 @@ def told_of(row: Mapping[str, Any]) -> dict[str, Any]:
     return {"id": row["id"], "name": row["display_name"], "way": row["import_key"].partition(":")[0], "made_of": row["made_of"], "bytes": bytes_of(row), **row["made_of"]["read"]}
 
 
-def brief(info) -> dict[str, Any] | None:
-    """What tells the colours of a field apart (colour_identity.py)."""
+def brief(info, given=()) -> dict[str, Any] | None:
+    """What tells the colours of a field apart (colour_identity.py). ``given``: what the researcher said of them."""
     if info.get("kind") != "region-2d":
         return None
     reading = info.get("reading") or {}
-    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground"))}}
+    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground"))},
+            "given": {one["channel_id"]: {"stain": one["stain"], "role": one["role"]} for one in given}}
 
 
 def read_all(store, settings, job, attempt: Path, ends: Callable[[], bool], reader: Reader | None) -> None:

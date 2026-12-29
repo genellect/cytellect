@@ -3,7 +3,8 @@
 Every later step joins the images of a workspace by ``channel_id``: the role of the nuclear stain, the measures, the comparison,
 the statistics. A mistake here would be silent. So an id follows what the files say about a colour (its name, its dye, its
 wavelengths, or the part of the file's name that says it), in whatever order they hold their colours. A colour is called only
-what is recorded for it, and two recorded names that differ never share an id. A colour that only has the shade in which it is shown
+what is recorded for it, and two recorded names that differ never share an id, but for the stains of the nuclei: DAPI in one
+image and Hoechst in another one show the same (each keeps its name). What the researcher said of a colour counts as its name. A colour that only has the shade in which it is shown
 ("Green") goes with the one that is shown in the same shade, and the reading says so; those of a picture on a bright ground go only
 with others of such pictures. Recorded wavelengths decide before the order. Only
 between colours that no file names does the order decide, in fields of as many colours, and the reading of the field says so. One
@@ -18,14 +19,14 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Literal
 
-Matched = Literal["new", "name", "shade", "wavelength", "number", "position"]
-Relation = Literal["name", "shade", "wavelength", "number", "different", "unknown"]
+Matched = Literal["new", "name", "nuclear", "shade", "wavelength", "number", "position"]
+Relation = Literal["name", "nuclear", "shade", "wavelength", "number", "different", "unknown"]
 
 # Dyes and proteins as microscopes and researchers write them, and the one word for each.
 STAINS: tuple[tuple[str, str], ...] = (
     (r"alexa(?: ?fluor)?[ -]?(\d{3})|\baf[ -]?(\d{3})\b|\ba(\d{3})\b", "alexa"), (r"\bcy(?:anine)?[ -]?(\d(?:\.\d)?)\b", "cy"),
     (r"\batto[ -]?(\d{3})", "atto"), (r"\bdylight[ -]?(\d{3})", "dylight"), (r"\bcf[ -]?(\d{3})\b", "cf"), (r"\bdraq[ -]?(\d)", "draq"),
-    (r"dapi", "dapi"), (r"hoechst|\bh ?3?3(?:342|258)\b", "hoechst"), (r"\be?gfp\b", "gfp"), (r"\be?cfp\b", "cfp"), (r"\be?yfp\b", "yfp"), (r"\be?bfp\d?\b", "bfp"),
+    (r"dapi", "dapi"), (r"hoechst|ヘキスト|\bh ?3?3(?:342|258)\b", "hoechst"), (r"\be?gfp\b", "gfp"), (r"\be?cfp\b", "cfp"), (r"\be?yfp\b", "yfp"), (r"\be?bfp\d?\b", "bfp"),
     (r"\bfitc", "fitc"), (r"\btritc", "tritc"), (r"\bte?x(?:as)?[ -]?red\b", "texasred"), (r"\bm[ -]?cherry\b", "mcherry"),
     (r"\b(?:t?d[ -]?)?tomato\b", "tomato"), (r"\bds[ -]?red\d?\b", "dsred"), (r"\b(?:tag|m)?rfp\b", "rfp"), (r"\bm[ -]?neon ?green\b", "mneongreen"),
     (r"\bvenus\b", "venus"), (r"\bphalloidin\b", "phalloidin"), (r"\bpropidium\b", "propidium"), (r"\brhodamine\b", "rhodamine"))
@@ -73,7 +74,7 @@ def words_of(text: str | None) -> Words:
     named = [word for word in words if not PART.fullmatch(word)]
     if len(dyes) == 1 and dyes <= DNA or all(word.isdigit() or word in ABOUT for word in named):
         named = []
-    return Words(frozenset(dyes), "".join(word for word in named if word not in ABOUT), "" if dyes or named else _plain(text))
+    return Words(frozenset(dyes), "".join(word for word in named if word not in ABOUT), "" if dyes or named else plain(text))
 
 
 def stain_of(text: str | None) -> str | None:
@@ -82,7 +83,7 @@ def stain_of(text: str | None) -> str | None:
     return next(iter(dyes)) if len(dyes) == 1 else None
 
 
-def _plain(text: str | None) -> str:
+def plain(text: str | None) -> str:
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text or "").casefold())
 
 
@@ -95,6 +96,8 @@ class Colour:
     emission_nm: float | None = None
     transmitted: bool = False
     among_names: bool = False  # whether another colour of the file has a name (together)
+    nuclear: bool = False  # the researcher said that it shows the nuclei
+    given: bool = False  # by the researcher, and by no file
     bright: bool = False  # a part of a picture on a bright ground (DAB, H&E, a photograph): its red is no light of a dye
 
     def _named(self, text: str | None) -> tuple[frozenset[str], str]:
@@ -116,7 +119,7 @@ class Colour:
     @property
     def shade(self) -> str | None:
         """The colour in which it is only shown: one of an exported picture, or of a table of the microscope's software."""
-        word = _plain(self.name)
+        word = plain(self.name)
         return word if SHADE.fullmatch(word) else None
 
     @property
@@ -155,12 +158,18 @@ def _seen_as(one: Colour, other: Colour) -> bool:
     return bool(seen and not other.stain and other.shade in SEEN and other.shade != seen)
 
 
+def _shows_nuclei(colour: Colour) -> bool:
+    return not colour.transmitted and (colour.stain in DNA or colour.nuclear)
+
+
 def related(one: Colour, other: Colour) -> Relation:
     """Whether two colours are the same, and by what that is known."""
     if one.bright != other.bright:
         return "different"
     if one.transmitted and other.transmitted:
         return "name"
+    if _shows_nuclei(one) and _shows_nuclei(other) and one.stain != other.stain:
+        return "nuclear"
     if one.stain and other.stain:
         return "name" if one.stain == other.stain and not one.transmitted and not other.transmitted else "different"
     if (one.transmitted and other.stain) or (other.transmitted and one.stain):
@@ -201,9 +210,12 @@ class KnownColours:
         """A field as it is saved, whichever way it came in."""
         reading = image_info.get("reading") or {}
         read, bright = {one["channel_id"]: one for one in reading.get("colours", [])}, bool(reading.get("bright_ground"))
-        pairs = []
+        pairs, more_said = [], list[tuple[str, Colour]]()
         for channel in image_info.get("channels", []):
             name = channel["channel_id"]
+            given = (image_info.get("given") or {}).get(name) or {}  # what the researcher said of it
+            if given.get("stain") or given.get("role") == "nuclear":
+                more_said.append((name, Colour(given.get("stain"), nuclear=given.get("role") == "nuclear", given=True, bright=bright)))
             if more := read.get(name):
                 pairs.append((name, Colour(more.get("name"), more.get("dye"), more.get("excitation_nm"), more.get("emission_nm"), bool(more.get("transmitted")),
                                            bright=bright)))
@@ -211,13 +223,16 @@ class KnownColours:
                 pairs.append((name, Colour(channel.get("label") if channel.get("label") != name else None, channel.get("stain"))))
         if pairs:
             self.add(pairs)
+        for name, colour in more_said:
+            if colour not in self.said[name]:
+                self.said[name].append(colour)
 
     def relation(self, colour: Colour, name: str) -> Relation:
         """What a colour is to all that is known of an id."""
         found = {related(colour, other) for other in self.said[name]}
-        if "different" in found and found.isdisjoint(("name", "shade")):
+        if "different" in found and found.isdisjoint(("name", "nuclear", "shade")):
             return "different"
-        order: tuple[Relation, ...] = ("name", "shade", "wavelength", "number")
+        order: tuple[Relation, ...] = ("name", "nuclear", "shade", "wavelength", "number")
         return next((one for one in order if one in found), "unknown")
 
     def _nearness(self, colour: Colour, name: str) -> tuple[int, int]:
@@ -238,7 +253,7 @@ class KnownColours:
             used.add(name)
 
         relations = {(index, name): self.relation(colour, name) for index, colour in enumerate(colours) for name in self.said}
-        levels: tuple[Matched, ...] = ("name", "shade", "wavelength", "number")
+        levels: tuple[Matched, ...] = ("name", "nuclear", "shade", "wavelength", "number")
         for level in levels:
             pairs = [(*self._nearness(colours[index], name), index, place, name) for place, name in enumerate(self.said)
                      for index in range(len(colours)) if relations[index, name] == level]
@@ -251,7 +266,7 @@ class KnownColours:
             if index in found:
                 return found[index][0] == name
             return name not in used and relations[index, name] == "unknown" and all(
-                one.nameless if len(colours) > 1 else one.silent for one in (colours[index], *self.said[name]))
+                one.nameless if len(colours) > 1 else one.silent for one in (colours[index], *(other for other in self.said[name] if not other.given)))
 
         order = next((order for order in self.orders if len(order) == len(colours) and all(map(fits, range(len(order)), order))), ())
         for index, name in enumerate(order):
@@ -273,3 +288,21 @@ class KnownColours:
         result = [found[index] for index in range(len(colours))]
         self.add((name, colour) for (name, _), colour in zip(result, colours, strict=True))
         return result
+
+
+# What a colour is called when it is only counted, also by somebody who typed it. (A "C3" that somebody typed is a protein.)
+COUNTED = re.compile(r"(?:ch|chs|chan|channel)\W*\d*")
+LINE = re.compile(r"[3-8]\d\d")  # a laser line, or the dye that is named after it
+
+
+def name_in(channel: Mapping[str, Any]) -> str | None:
+    """What a channel of an image is called: its stain, else the name in its file. None where nobody names it: "c1", "CH2"."""
+    stain, label = channel.get("stain"), channel.get("label")
+    if stain and stain.strip():
+        return None if COUNTED.fullmatch(stain.strip().casefold()) else stain
+    if not label or label == channel.get("channel_id") and channel.get("identity_source") != "filename":
+        return None
+    words = words_of(label)
+    if words.dyes or LINE.fullmatch(words.count) or SHADE.fullmatch(plain(label)):
+        return label
+    return None if words.count or not words.name or EITHER.fullmatch(words.name) else label

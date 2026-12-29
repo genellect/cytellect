@@ -1,6 +1,6 @@
 import {sameFigureEdits,type FigureEdits} from "./figure-controls";
 import { metricLabels, type Job } from "./types";
-import { regionMetricLabels } from "./region-types";
+import { noRegionsLabel, regionMetricLabels } from "./region-types";
 import type {components} from "./generated";
 
 type PagedOutput = components["schemas"]["PagedDescriptiveOutput"];
@@ -126,13 +126,13 @@ export function savedDescriptiveLabel(result: DescriptiveResult) {
   return `${region} · ${label} · ${metric}`;
 }
 
-const statuses: Record<string, string> = { selected: "採用値あり", no_regions: "領域なし", no_selected_values: "採用可能な値なし" };
+const statuses: Record<string, string> = { selected: "採用値あり", no_selected_values: "採用可能な値なし" };
 export function descriptiveFieldNumber(result:DescriptiveResult,fieldId:string){
   const order=result.spec.plot.group_order?.length?result.spec.plot.group_order:result.field_summary.map(row=>row.field_id);
   const index=order.indexOf(fieldId);
   return index<0?null:index+1;
 }
-export const descriptiveFieldStatus = (status: string) => statuses[status] ?? status;
+export const descriptiveFieldStatus = (status: string, regionSetId?: string | null) => status === "no_regions" ? noRegionsLabel(regionSetId) : statuses[status] ?? status;
 const warnings: Record<string, string> = {
   descriptive_independence_not_assessed: "独立反復は評価していません。観測数・視野数は独立した実験反復数ではありません。",
   acquisition_comparability_not_established: "撮影条件の比較可能性は未確認です。視野間の差を処置の効果とみなす前に、撮影条件を確認してください。",

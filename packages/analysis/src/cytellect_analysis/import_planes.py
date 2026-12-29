@@ -291,6 +291,18 @@ def colours_of(view: View, time: int, heights: Sequence[int], exported: str | No
     return found, kinds[0] if len(kinds) == 1 else None, bool(lights) and all(lights)
 
 
+def shown_in(three: Sequence[Taken]) -> int | None:
+    """Which of red, green and blue shows nearly all of a picture: what a scale bar, the noise of a JPEG or a neighbouring colour
+    adds to the others is less than a third of it. None when it is spread over several."""
+    planes = [colour.read().values for colour in three]
+    if len(planes) != 3 or any(values is None for values in planes):
+        return None
+    pixels = np.stack([values[::2, ::2] for values in planes if values is not None]).astype(np.float64)
+    light = (pixels - pixels.min(axis=0)).sum(axis=(1, 2))
+    order = np.argsort(light)
+    return int(order[2]) if light[order[2]] > 0 and light[order[1]] * 3 <= light[order[2]] else None
+
+
 # --- Which pictures of a file are fields ----------------------------------------------------------------------------------
 
 @dataclass
