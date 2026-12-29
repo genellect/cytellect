@@ -11,6 +11,7 @@ on:
       - 'fixtures/public/bbbc013/**'
       - 'packages/**'
       - 'services/**'
+      - '!services/app-worker/**' # Only the Web service has it.
       - 'packaging/windows/**'
       - 'scripts/**'
       - 'uv.lock'

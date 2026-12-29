@@ -12,6 +12,7 @@
   "spec": {
     "template": {
       "metadata": {
+        "name": "${REVISION}",
         "labels": {"commit": "${COMMIT}"},
         "annotations": {
           "autoscaling.knative.dev/minScale": "0",
@@ -35,6 +36,10 @@
               {"name": "CYTELLECT_WORKSPACE_RETENTION_MODE", "value": "${RETENTION_MODE}"},
               {"name": "CYTELLECT_RETENTION_SECONDS", "value": "${RETENTION_SECONDS}"},
               {"name": "CYTELLECT_FAST_PATHS", "value": "measurement,engine-start,corrections"},
+              {"name": "CYTELLECT_DISPATCH_MODE", "value": "${DISPATCH_MODE}"},
+              {"name": "CYTELLECT_CPU_CONTAINERS", "value": "${CPU_CONTAINERS}"},
+              {"name": "CYTELLECT_GPU_CONTAINERS", "value": "${GPU_CONTAINERS}"},
+              {"name": "MODAL_ENVIRONMENT", "value": "${ENVIRONMENT}"},
               {"name": "CYTELLECT_SECRETS", "valueFrom": {"secretKeyRef": {"name": "cytellect-api", "key": "latest"}}}
             ]
           }

@@ -81,10 +81,15 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 | 非公開データ | 研究室の未発表画像、正解の輪郭、測定表、論文草稿、ファイル名とパス、参加者情報 | 研究室が管理するストレージ（checkout の外）。その研究室が使う Web アプリ（[実装計画](drafts/cloud-migration/plan.md)）にも置く。いつ、何を置くかは、その研究室が決める | 使用不可（開発用 AI は下の隔離ローカル環境の例外だけ） |
 | 公開データ | 出典とライセンスを確認した公開画像。種類を幅広く集める | 出典、染色情報、再配布条件、ハッシュを記録した一覧と fixture | 使用可（リポジトリに置くのは再配布できるものだけ） |
 | 合成データ | 計算の照合に使う最小の数値・ラベルの配列（細胞を模した画像は除く） | リポジトリ | [開発の原則](development-principles.md#研究データと検証)の条件を満たす場合に限り使用可 |
-| 認証情報 | API キー、トークン、招待リンク | 各サービスの secret 管理 | 使用不可 |
+| 認証情報 | API キー、トークン、招待リンク | 各サービスの secret 管理 | 値はどこにも書かない。開発用 AI は、値を見ない形で使える（下の「鍵を使う」） |
 
 - 非公開データは、コード、ログ、Issue、PR、スクリーンショット、CI、開発用 AI（チャットへの貼り付けを含む）に含めない。開発用 AI の例外は、次の隔離ローカル環境だけ。
 - **隔離ローカル環境の例外。** オーナーが指定した隔離ローカル領域で、オーナーが指定した開発用 AI とそのモデル提供元に限り、指定した目的のために非公開データを扱ってよい（2026-11-09、オーナーの判断）。領域・AI と送信先・目的と条件は[ローカル研究データの利用](drafts/research-measurements/local-data.md#隔離ローカル環境での-ai-の利用)に従い、その外（クラウド開発、Git、PR、CI、公開デモ、ほかの AI）には適用しない。
+- **鍵を使う。** 開発用 AI は、[オーナーの環境](../CONTRIBUTING.md#オーナーの環境)で、作業に要る鍵を使ってよい。守るのは、鍵を安全に管理することで、AI に使わせないことではない（2026-12-29、オーナーの判断）。
+  - 値が AI の作業環境に入らない形を選ぶ：通信の途中で付ける（ネットワークシークレット）、接続先が持つ（コネクタ）、GitHub Actions の環境が持ち、AI は起動して結果を読む。開発環境ごとに発行し、個別に失効できる端末トークンと接続キーは、環境変数でもよい（[外部サービス](../CONTRIBUTING.md#外部サービス)）。
+  - 鍵の範囲は、用途に要る分だけにする。読むだけなら、読み取りの権限だけにする。
+  - 読み取りは自由に行う。配置、削除、費用が出る操作は、§7 に従う。
+- **検証環境の中を読む。** Web アプリの検証環境に公開画像だけを置いている間、開発用 AI は、その保管先、DB、記録、画面を読み、不具合の調査と確認に使ってよい（2026-12-29、オーナーの判断）。読んだメールアドレス、鍵の値、番号は、Git、Issue、PR、CI に写さない。研究室が未公開の画像を置く時は、それを非公開データとして扱う。置くことに条件は付けず、AI が読める所とどう分けるかを、その時にオーナーが決める。
 - プロダクトの解析支援（解析提案と考察）は、利用者の同意のもとで、[定められた研究データ](../SECURITY.md#51-pc-の外部へ送信する情報)（目的、チャネル名、視野の名前と記録、視野を追加したときに選んだフォルダーの名前と、その中のフォルダー名・ファイル名、実験回と群の名前、代表的な視野の縮小画像、保存した結果）を LLM に示す。この機能は、開発で非公開データを扱ってよい根拠にはならない。
 - **幅広く集める。** 設計・試験・評価・学習には、対象、染色、撮り方、ファイルの形、写りの違う画像を幅広く使い、都合のよい画像を選ばない。結果は種類ごとに、失敗も数えて示す（2026-12-25、オーナーの判断。[開発の原則](development-principles.md#研究データと検証)）。
 - **評価データを分ける。** 検出精度の評価には、学習と条件調整に使わない実験回の画像を使う。分割は実験回の単位で行い、どの画像をどちらに使ったかを記録する。評価データを見て閾値やモデルを調整しない。
@@ -187,10 +192,15 @@ Research data falls into these categories.
 | Private data | Unpublished lab images, ground-truth contours, measurement tables, manuscript drafts, file names and paths, participant information | Lab-managed storage outside the checkout. Also the web application that the laboratory uses ([implementation plan](drafts/cloud-migration/plan.md), Japanese). When and what to place there is that laboratory's decision | Not permitted (development AI only under the isolated local environment exception below) |
 | Public data | Published images with confirmed source and license, collected across many kinds | A catalog and fixtures with recorded source, stain metadata, redistribution terms and hashes | Permitted (only redistributable assets in the repository) |
 | Synthetic data | Minimal numeric or label arrays for checking calculations (not images imitating cells) | Repository | Permitted only under the conditions in [Development principles](development-principles.md#研究データと検証) |
-| Credentials | API keys, tokens, invitation links | Each service's secret store | Not permitted |
+| Credentials | API keys, tokens, invitation links | Each service's secret store | The value is written nowhere. Development AI may use a key without seeing its value ("Using keys" below) |
 
 - Keep private data out of code, logs, issues, PRs, screenshots, CI and development AI, including pasting into chat. The only exception for development AI is the isolated local environment below.
 - **Isolated local environment exception.** Only in an isolated local area the owner designates, and only the development AI the owner designates together with its model provider, may handle private data, and only for the designated purposes (owner's decision, 2026-11-09). The area, AI and recipient, purposes and conditions are in [Local research data](drafts/research-measurements/local-data.md#隔離ローカル環境での-ai-の利用); the exception never extends to cloud development, Git, PRs, CI, public demos or other AI.
+- **Using keys.** In the [owner's environment](../CONTRIBUTING.md#オーナーの環境), development AI may use the keys its work needs. What matters is that keys are managed safely, not that AI is kept from using them (owner's decision, 2026-12-29).
+  - Choose a form in which the value does not enter the AI's working environment: it is added on the way (network secrets), the other side holds it (connectors), or a GitHub Actions environment holds it and the AI starts the run and reads the result. Device tokens and connection keys that are issued per development environment and can be revoked one by one may also be environment variables ([external services](../CONTRIBUTING.md#外部サービス), Japanese).
+  - Give a key only the scope its use needs, and only read permission where reading is enough.
+  - Reading needs no permission. Deployments, deletions and operations that incur cost follow section 7.
+- **Reading the staging environment.** While the staging environment of the web application holds only public images, development AI may read its storage, database, logs and screens to investigate and verify (owner's decision, 2026-12-29). E-mail addresses, key values and identifiers read there are not copied into Git, issues, PRs or CI. Unpublished images that a laboratory places there are private data. Placing them is subject to no condition; how they are kept apart from what AI can read is the owner's decision at that time.
 - The product's analysis assistance (proposals and discussions) shows the LLM the [defined research data](../SECURITY.en.md#51-information-transmitted-from-the-pc) (the goal, channel labels, field names and records, the name of the folder chosen when files were added and the folder and file names inside it, run and group names, display-scaled previews of a representative field, saved results) with the user's consent. It does not permit handling private data during development.
 - **Collect widely.** Design, tests, evaluation and training use images that differ in subject, stain, imaging, file format and quality, and never a convenient selection. Report the results by kind, failures included (owner's decision, 2026-12-25; [Development principles](development-principles.md#研究データと検証)).
 - **Separate evaluation data.** Evaluate detection accuracy on images from experimental runs that were not used for training or parameter tuning. Split by experimental run and record which images were used for which purpose. Do not tune thresholds or models against evaluation data.

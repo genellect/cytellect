@@ -143,6 +143,13 @@ def test_a_closed_entry_has_one_answer_for_the_whole_api(server, check):
         assert check("page", "--closed") == code
 
 
+def test_the_screens_can_be_asked_alone(server, check):
+    """When a version is put back, its entry comes before the API that may be what is broken."""
+    server.answers = site(**{"/v1/ready": BUSY})
+    assert check("page", "--screens", "--commit", COMMIT) is None and "/v1/ready" not in [path for _, path, _ in server.asked]
+    assert check("page", "--screens", "--commit", OTHER) == "version_differs"
+
+
 def test_a_container_that_starts_gets_time(server, check, monkeypatch):
     """Up to three tries, or as many as are asked for, with a pause between them."""
     slept, answers = [], [BUSY, BUSY, (200, {"status": "ready"})]
