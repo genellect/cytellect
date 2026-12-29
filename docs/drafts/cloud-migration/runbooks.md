@@ -57,7 +57,10 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 
 **担当** オーナー（契約、上限、鍵）。エージェントは、ファイルの用意と確認。
 
-**始める前に** 0-1 と 0-4 の決定がある。別紙の「検証環境」の行を手元に開く。
+**始める前に** 0-1 と 0-4 の決定がある。別紙の「検証環境」の行を手元に開く。次の 2 つを、請求先の画面で確かめる。
+
+- **つなげる数** 1 つの請求先につなげるプロジェクトの数には、アカウントごとの上限がある。プロジェクトを作れる数とは別（[説明](https://support.google.com/cloud/answer/6330231)）。上限で断られたら、くり返さずに止まり、請求先の要らないプロジェクトがないかを見る。Google のログインだけに使うプロジェクトなら、外せる見込みがある（請求先のないプロジェクトでログインを試してから外し、入り直せることを確かめてから、空いた枠を使う）。上限を避けるために請求先を増やすことはしない（[規約](https://cloud.google.com/terms)）。
+- **無料の分の残り** Secret Manager の無料の 6 版と、Cloud Scheduler の無料の 3 件は、請求先のすべてのプロジェクトで分け合う。使い切っていれば、置いた時から費用が出るので、オーナーの許可を得てから置く。鍵（14 から 17）は、最初の配置（G）の直前に置く。
 
 **道具** 命令で行う所は `scripts/cloud_setup.py` が行う。1 から 17 は、Google の Cloud Shell（ブラウザーの端末）に、この 1 つのファイルを送って動かす。19、20、22 は、リポジトリの写しの中で動かす（作り方は G）。どの命令も、もう一度動かしてよい。読めなかったものを「ない」とは扱わず、そこで止まる。Secret Manager に何があるかは、一覧でなく、版を番号 1 から順に読んで決める。保存の応答が失われても、届いていれば同じ鍵で続き、まだ決まらない時は 10 分止まる。`--new-signing-keys` が途中で止まった時は、もう一度同じ命令を動かす。
 
@@ -356,7 +359,7 @@ gcloud scheduler jobs create http cytellect-nightly --location="$REGION" --sched
 
 エージェントが守ること：置かれた画像、ファイル名、結果、画面の写真を見ない。検証環境の保管先と DB を読める鍵を、開発用 AI の環境に置かない（[チーム開発ルール §6](../../team-development.md#6-研究データの扱い)）。読める鍵が残っていれば、オーナーに知らせ、外し方を示す。
 
-**戻し方** 使うのをやめる時は、`gh variable delete CLOUD_STAGING_ENABLED`、`gcloud scheduler jobs pause cytellect-tick --location="$REGION"`（`cytellect-nightly` も）、続けて `gcloud projects delete "$PROJECT"`。Supabase、保管先、ログインの記録の DB、Modal の環境は、それぞれの画面で消す。保管先は、14 日の保護が切れるまで消せない。
+**戻し方** 使うのをやめる時は、`gh variable delete CLOUD_STAGING_ENABLED`、`gcloud scheduler jobs pause cytellect-tick --location="$REGION"`（`cytellect-nightly` も）、続けて `gcloud projects delete "$PROJECT"`（番号と ID が検証環境のものと同じことを確かめてから。ほかのログインに使うプロジェクトは消さない）。Supabase、保管先、ログインの記録の DB、Modal の環境は、それぞれの画面で消す。保管先は、14 日の保護が切れるまで消せない。
 
 **注意**
 - 無料で動かせる定期処理は、請求先ごとに 3 件まで。本番と合わせると 4 件になる。検証環境を使わない間は消す（`gcloud scheduler jobs delete`。止めただけの処理も、数に入る）。
@@ -374,6 +377,8 @@ gcloud scheduler jobs create http cytellect-nightly --location="$REGION" --sched
 **始める前に** 段階 1 の判定が済んでいる。「検証環境を用意する」を 1 回通している。別紙の「本番環境」の行を開く。端末は、検証環境とは別に開き直す（値を取り違えないため）。
 
 **手順**
+
+本番とバックアップの 2 つを、検証環境を残したまま請求先につなげることを、作る前に確かめる（[§1](#1-検証環境を用意する) の「始める前に」）。片方しかつなげない時は、どちらも作らずに止まる。
 
 A. Google Cloud。
 
