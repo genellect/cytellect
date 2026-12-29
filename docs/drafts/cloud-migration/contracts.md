@@ -56,7 +56,7 @@
 | `CYTELLECT_IDENTITY_KEYS` | API | — | 身元の書類（§7）を確かめる公開鍵の JWKS |
 | `CYTELLECT_TICKET_KEY` | API | — | 解析の票（§6.3）の署名の鍵。32 バイトの base64url |
 | `CYTELLECT_MAINTENANCE_CALLERS` | API | — | 定期処理の窓口を呼べるサービスアカウント（カンマ区切り） |
-| `CYTELLECT_DISPATCH_MODE` | API | `push` | `push`（1 件ずつ渡す）、`pull`（台が取りに来る）、`off` |
+| `CYTELLECT_DISPATCH_MODE` | API、台を置く時 | `push` | `push`（1 件ずつ渡す）、`pull`（台が取りに来る）、`off`。`pull` に替える時は、先に台を置き直す（台の `timeout` が変わる） |
 | `CYTELLECT_CPU_CONTAINERS` / `CYTELLECT_GPU_CONTAINERS` | API、台を置く時 | `9` / `4` | 同時に動かす台の上限。GPU が `0` なら、GPU を使う検出を受け付けない |
 | `CYTELLECT_BUDGET_USD` | API | — | 用途ごとの月の枠（JSON：`{"production": …}`）。値は別紙 |
 | `CYTELLECT_LAB_LIMITS` | API | — | 段階 4 から。研究室ごとの枠の既定の値（JSON：`images_per_month`、`storage_bytes`、`concurrent_jobs`）。値は別紙 |
@@ -310,7 +310,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - 形：`v1.<中身の base64url>.<署名の base64url>`。署名は `HMAC-SHA256(CYTELLECT_TICKET_KEY, "cytellect-ticket.v1." + 中身)`。
 - 渡す時の票：`{"use", "env", "job", "attempt", "stage", "exp"}`。`exp` は受付の期限。台に渡すのは、この票と、呼び出し先の住所だけ。提供元に入力が残ることがあるため、画像、ファイル名、条件、結果は渡さない。
 - `start` が返す `session`：同じ形で、`exp` は開始 + `run_seconds` + 120 秒（最長 15 分）。`heartbeat`、`outputs`、`finish` に使う。
-- `pull` の時は、仕事を決めずに台を起こし、`claim` の票（`{"use", "env", "pool", "exp"}`、15 分）を渡す。台は `claim` で 1 件を受け取り、終わったら、次の `claim` を呼ぶ。仕事がないか、始めてから 600 秒を過ぎたら終わる。
+- `pull` の時は、仕事を決めずに台を起こし、`claim` の票（`{"use", "env", "pool", "exp"}`、15 分）を渡す。台は `claim` で 1 件を受け取り、終わったら、次の `claim` を呼ぶ。仕事がないか、始めてから 600 秒を過ぎるか、票の期限まで 60 秒を切ったら終わる。ただし、`finish` で `next` を真にした後は、その答えを待つ間に時間が過ぎても、台が止められていない限り、`claim` をもう 1 回呼ぶ（API は、その分の台を起こしていない）。
 
 ### 6.4 台が呼ぶ窓口
 
@@ -318,16 +318,16 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 | 窓口 | 依頼 | 応答 |
 |---|---|---|
-| `POST start` | `{"worker": {"image", "version", "cpu", "gpu", "nonce"}}` | `{"session", "heartbeat_seconds", "run_seconds", "job", "rows", "files", "absent"}` |
-| `POST claim` | 同上（`pull` だけ） | 同上。仕事がなければ 204 |
+| `POST start` | `{"worker": {"image", "version", "cpu", "gpu", "nonce"}}` | `{"session", "heartbeat_seconds", "run_seconds", "job", "rows", "files", "absent_rows", "absent_files"}` |
+| `POST claim` | 同上に `"next"` を足す（`pull` だけ） | 同上に `"claim_seconds"`（票の残りの秒数）を足す。仕事がなければ 204 |
 | `POST heartbeat` | `{}` | `{"continue": true}` |
 | `POST outputs` | `{"files": [{"path", "bytes", "sha256", "stored_bytes"}]}` | `{"uploads": [{"path", "url", "headers"}]}` |
 | `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}` | `{"accepted": true}` |
 
 - `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
-- `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。API は、その時は新しい台を起こさない。
-- `absent` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
+- `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。GPU の仕事がうまく終わらなかった時は、サーバーを起こし直すために続けて取らないので、真にしない。`finish` では、API は、その台が取る 1 件を除いた数だけ台を起こす。`claim` では、2 回目からの依頼を表し、印（`waiting`）の付いた仕事を渡さない。
+- `absent_rows` と `absent_files` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
 - `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
 - `outcome` は、`revisions.outcome` に入れる。
 - `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
@@ -355,7 +355,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 ### 6.8 費用の台帳
 
-- 渡す時に、最悪の額（`run_seconds` × 単価）を `reserved` で書き、`finish` で実際の秒数に直して `settled` にする。始まった後に戻らなかった試行は、最悪の額のまま `settled` にする。始まらなかった試行は、行を消す。
+- 渡す時に、最悪の額（起動を待つ 280 秒（GPU の台がモデルを読む時間を含む） + `run_seconds` + 終わりを待つ 60 秒に、単価を掛けた額）を `reserved` で書き、`finish` で実際の秒数に直して `settled` にする。始まった後に戻らなかった試行は、最悪の額のまま `settled` にする。台を起こしたのに始まらなかった試行は、起動を待った時間の額で `settled` にする（起動の時間も課金されるため）。台を起こさなかった試行は、行を消す。
 - 単価は、公式の公開価格を `api/cloud/ledger.py` の定数に、確かめた日とともに置く。CPU の台は 1 コア + 4 GiB、GPU の台は、M1-2 が決めた種類（決まるまでは L40S）+ 2 コア + 8 GiB の合計。
 - `claim` は、その月の `settled` + `reserved` + 今回の最悪の額が枠（`CYTELLECT_BUDGET_USD`）を超える仕事を渡さず、`jobs.waiting = "budget"` を付けて残す。枠を直すか月が替わると、そのまま続く。
 - PC 版の GPU の枠は、いまの中継サービスの上限で止める。検証と本番は DB が別なので、それぞれの枠を、それぞれの DB で数える。1 つを使い切っても、ほかは止まらない。
@@ -469,6 +469,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `stored_file_damaged` | 500、結果 | 保存した画像か結果を読めませんでした。お問い合わせください。 |
 | `image_reader_changed` | 500、結果 | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `bundle_incomplete`、`bundle_file_damaged`、`compression_failed`、`output_missing`、`output_not_allowed`、`cellpose_answer_missing` | 結果 | 解析を続けられませんでした。もう一度実行してください。 |
+| `service_budget_exhausted` | 429 | サービス全体の今月の枠を使い切りました。再開日：{日付} |
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |
@@ -479,7 +480,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 
 ## 9. 記録（W22）
 
-- 1 行に 1 つの JSON。残してよい項目は次だけ：`time`、`severity`、`event`、`route`（番号を入れる前の型）、`method`、`status`、`ms`、`request_id`、`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`version`、`instance`、`count`、`bytes`、`seconds`、`error`（例外の型の名前）、`where`（自分たちのコードのファイルと行）、`tick` の数（`returned`、`handed`、`running`、`waiting`、`originals`、`uploads_expired`）。
+- 1 行に 1 つの JSON。残してよい項目は次だけ：`time`、`severity`、`event`、`route`（番号を入れる前の型）、`method`、`status`、`ms`、`request_id`、`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`version`、`instance`、`count`、`bytes`、`seconds`、`error`（例外の型の名前）、`where`（自分たちのコードのファイルと行）、`tick` の数（`returned`、`handed`、`expired`、`running`、`waiting`、`originals`、`uploads_expired`）。
 - `job_id`、`workspace_id`、`lab_id`、`request_id` は、UUID の形だけを通す。ほかの文字は、英数字と `-_.:/{}` だけで 200 文字まで。外れた値は `"invalid"` にする。URL の番号の所に書かれた文字が、そのまま残るのを防ぐ。
 - 残さない：ファイル名、フォルダー名、目的、条件、群の名前、測定値、画像、メールアドレス、利用者の IP アドレス、依頼の本文と問い合わせ文字列、例外の文と変数の中身。
 - 一覧にない項目を渡すと、`local` の試験では例外、`cloud` では項目を捨てて `event = "log_field_dropped"` を残す。
@@ -495,7 +496,8 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `db_lock_wait`（100 ミリ秒以上待った時。`ms`） | K2-2（`Store.on_lock_wait`）が渡し、W22 が記録する | 待ち（5 秒以上の時だけ） |
 | `cross_lab_refused` | W06-1 が呼び、W22 が記録する | 研究室 |
 | `lab_mismatch` | K5、K12 | 研究室 |
-| `dispatch_failed`（202 の前に、2 回とも渡せなかった時。`error`）、`spawn_failed`（台を頼めなかった時。1 回ごと。`error`） | K6-1 が、例外の型の名前だけを標準の `logging` で出し、W22 がこの形に替える | — |
+| `dispatch_failed`（202 の前に、2 回とも渡せなかった時。`error`）、`spawn_failed`（台を頼めなかった時。1 回ごと。`error`） | K6-1（例外の型と場所だけ） | — |
+| `advance_failed`（実行を進められなかった解析）、`removal_failed`（消せなかった解析）。`workspace_id` と `error` | K23（例外の型と場所だけ） | — |
 | `cost_over_plan` | K20-2 | 費用 |
 | `nightly_step`（段ごと。`code` に `purge`、`sweep`、`database_dump`、`backup`、`stored_bytes` など） | K16-2、K19 | — |
 | `nightly_done`（書き出しとバックアップが成功した時）、`nightly_failed`（どれかの段が失敗した時） | K19-1 | バックアップ（`nightly_failed` だけ） |

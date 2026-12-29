@@ -60,20 +60,31 @@ def test_exploratory_filter_flows_into_statistics_and_methods():
     assert "without a negative-control reference" in " ".join(methods_sentences(record))
 
 
-def test_cell_roi_gate_uses_exact_manual_object_identity():
+@pytest.mark.parametrize("source", [{"version": "1.0.0", "source": "manual"}, {"version": "1.8.0", "source": "cellpose_cell"}])
+def test_cell_roi_gate_uses_exact_cell_identity(source):
     report, config = nuclear_fixture({"a": ("A", "a", None, [(10, 20), (15, 20), (20, 20)])})
-    recipe = {"id": "region-2d", "version": "1.0.0", "source": "manual", "region_set_id": "cell", "label": "Cell ROI", "defining_channel_id": "dna"}
+    from types import SimpleNamespace
+
+    from cytellect_analysis.gfp_selection import gate_source_observations
+    recipe = {"id": "region-2d", **source, "region_set_id": "cell", "label": "Cell ROI", "defining_channel_id": "dna"}
     report["recipe"] = recipe
     config["recipe"] = recipe
     table = report["field_tables"]["a"]
-    table["region_set"].update(source="manual", region_set_id="cell", label="Cell ROI")
+    table["region_set"].update(source=source["source"], region_set_id="cell", label="Cell ROI")
     for row in table["rows"]:
         row["region_set_id"] = "cell"
-    source = same_revision_nuclear_source(report, config["field_snapshot"])
+    nuclear = same_revision_nuclear_source(report, config["field_snapshot"])
     observations = [{"field_id": "a", "region_id": i, "excluded": False} for i in (1, 2, 3)]
     gate = {"version": "1.1.0", "gate_protocol": "gfp-gate/3.0.0", "gfp_channel_id": "gfp", "method": "manual", "threshold": 15, "values": "raw", "unit": "cell_roi", "keep": "positive"}
-    marked, record = apply_gfp_gate(observations, config["field_snapshot"], gate, source)
+    marked, record = apply_gfp_gate(observations, config["field_snapshot"], gate, nuclear)
     assert [item["gate_selected"] for item in marked] == [False, False, True]
     assert record["object_unit"] == "cell_roi"
     with pytest.raises(ValueError, match="gfp_gate_nuclear_identity_mismatch"):
-        apply_gfp_gate(observations, config["field_snapshot"], {**gate, "unit": "nucleus"}, source)
+        apply_gfp_gate(observations, config["field_snapshot"], {**gate, "unit": "nucleus"}, nuclear)
+    # The comparison of cells applies the same gate, and refuses one of nuclei.
+    def compared(unit):
+        chosen = SimpleNamespace(gfp_gate=GFP_FILTER.validate_python({**gate, "unit": unit}), channel_gate=None, source="regions")
+        return gate_source_observations(report, recipe, config["field_snapshot"], chosen, observations, [])
+    assert [item["gate_selected"] for item in compared("cell_roi")[0]] == [False, False, True]
+    with pytest.raises(ValueError, match="gfp_gate_nuclear_source_invalid"):
+        compared("nucleus")

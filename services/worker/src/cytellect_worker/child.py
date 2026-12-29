@@ -5,6 +5,7 @@ import queue
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -12,49 +13,17 @@ import psutil
 from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, jobs, workspaces
-from cytellect_api.files import ReaderChanged, StorageError, StoredFileDamaged
 from cytellect_api.storage import read_json, write_json
 
-from .errors import SAFE_ERRORS
+from .errors import ERROR_CODES, SAFE_ERRORS, storage_code
 from .main import run_analysis, run_export, run_statistics, run_table_statistics
 from .supervision import SIGN, terminate_tree
-
-# Unknown exception messages may contain filenames/conditions: never persist them.
-ERROR_CODES = {
-    # Generic child failure: reported as such rather than as a supervision failure.
-    "analysis_failed",
-    "disk_full",
-    "fiji_not_configured",
-    "fiji_adapter_not_installed",
-    "raw_export_not_implemented",
-    "revision_not_found",
-    "background_missing",
-    "parent_revision_unavailable",
-    "job_kind_not_allowlisted",
-    "review_required",
-    "independent_units_must_be_confirmed",
-    "no_measurements",
-    "no_valid_selected_measurements",
-    "comparison_group_missing",
-    "two_independent_units_per_group_required",
-    "unique_complete_pairs_required",
-    "incomplete_pairs",
-    "two_pairs_required",
-    "comparison_not_estimable",
-    "confounded_or_rank_deficient_model",
-    "at_least_three_fields_for_cluster_model",
-    # The object storage of the Web service. After the first of these the job waits again (cytellect_api/cloud/job_queue.py, finish).
-    "storage_unavailable",
-    "stored_file_damaged",
-    "image_reader_changed",
-}
 
 
 def error_code(error: Exception) -> str:
     """What is saved of the error that ended a job. The text of a fault of the storage is the storage's own."""
-    for fault, code in ((StorageError, "storage_unavailable"), (StoredFileDamaged, "stored_file_damaged"), (ReaderChanged, "image_reader_changed")):
-        if isinstance(error, fault):
-            return code
+    if (code := storage_code(error)) is not None:
+        return code
     return str(error) if str(error) in ERROR_CODES | SAFE_ERRORS else "analysis_failed"
 
 
@@ -79,10 +48,35 @@ def _settings(data):
     return Settings(**data["settings"])
 
 
-def _run_job(store, settings, job, descriptor):
-    """One job's handler and its status file; unknown exception text is never persisted."""
+@contextmanager
+def _answers_in(answers):
+    """For one job: where the answers of the GPU server are kept, or read instead of asking it (cellpose_engine.ANSWERS)."""
+    if answers is None:
+        yield
+        return
+    from cytellect_analysis.cellpose_engine import ANSWERS, ANSWERS_MODE, INTERRUPTED
+    chosen = {ANSWERS: answers["folder"], ANSWERS_MODE: answers["mode"], "CYTELLECT_CELLPOSE_REMOTE_URL": answers["url"]}
+    before = {name: os.environ.get(name) for name in chosen}
+    os.environ.update(chosen)
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            os.environ.pop(name) if value is None else os.environ.update({name: value})
+    if (Path(answers["folder"]) / INTERRUPTED).exists():
+        raise ValueError("worker_interrupted")
+
+
+def _run_job(store, settings, job, descriptor, bundle=None, answers=None):
+    """One job's handler and its status file; unknown exception text is never persisted. With a `bundle` the job reads that alone."""
     output = descriptor.parent / "output"
     try:
+        from cytellect_analysis.steps import signs_go_to
+        if bundle is not None:
+            from .cloud.bundle_store import BundleStore
+            store = BundleStore(settings, bundle)
+            with signs_go_to(descriptor.parent / SIGN):
+                store.files.fetch_all()
         from .figure_render import run_figure_render, run_publication_package
         handlers = {
             "figure-render": lambda: run_figure_render(store, job, output),
@@ -94,10 +88,11 @@ def _run_job(store, settings, job, descriptor):
         }
         if job["kind"] not in handlers:
             raise ValueError("job_kind_not_allowlisted")
-        from cytellect_analysis.steps import signs_go_to
         from cytellect_analysis.temporary_storage import scratch_ownership_scope
-        with scratch_ownership_scope(store.files.work("runs")), signs_go_to(descriptor.parent / SIGN):
+        with scratch_ownership_scope(store.files.work("runs")), signs_go_to(descriptor.parent / SIGN), _answers_in(answers):
             handlers[job["kind"]]()
+        if bundle is not None and store.missing:  # Also what an image was only left out for.
+            raise ValueError("bundle_incomplete")
         write_json(descriptor.parent / "status.json", {"error": None})
     except Exception as exc:
         write_json(descriptor.parent / "status.json",
@@ -133,7 +128,7 @@ def main():
 
     threading.Thread(target=watchdog, daemon=True).start()
     try:
-        _run_job(store, settings, job, descriptor)
+        _run_job(store, settings, job, descriptor, data.get("bundle"), data.get("answers"))
     finally:
         stopped.set()
 
@@ -233,7 +228,7 @@ def session(parent_pid):
             with switching:
                 current["job"] = job
             try:
-                _run_job(store, settings, job, descriptor)
+                _run_job(store, settings, job, descriptor, data.get("bundle"), data.get("answers"))
             finally:
                 with switching:
                     current["job"] = None

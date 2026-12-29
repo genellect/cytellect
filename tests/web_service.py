@@ -93,10 +93,10 @@ class Service:
     jobs run in this process, with the handlers of the worker. Afterwards nothing that they or the API left on this computer is there any more: every
     file that is read again comes from the storage."""
 
-    def __init__(self, pc, folder, storage):
+    def __init__(self, pc, folder, storage, **settings):
         moved(pc.store, folder, storage, lab=statements.LAB).engine.dispose()
         self.settings = Settings(folder, app_origin=ORIGIN, runtime="cloud", environment="staging", code_revision="0" * 40,
-                                 identity_keys=statements.KEYS, **storage.settings)
+                                 identity_keys=statements.KEYS, **storage.settings, **settings)
         self.app, self.storage, self.id, self.lab = create_app(self.settings), storage, pc.id, statements.LAB
         self.store = self.app.state.store
         with self.store.transaction() as conn:

@@ -15,7 +15,7 @@ import pytest
 
 SERVICES = Path(__file__).resolve().parents[1] / "services"
 SOURCES = {"api": SERVICES / "api/src/cytellect_api", "worker": SERVICES / "worker/src/cytellect_worker"}
-WINDOW = {"api/files.py", "api/db.py", "api/cloud/files.py"}
+WINDOW = {"api/files.py", "api/db.py", "api/cloud/files.py", "worker/cloud/bundle_store.py"}
 # These work with the data folder itself: the settings name it, and the others are what runs the PC version around the service.
 AROUND_THE_SERVICE = {"api/config.py", "api/app_update.py", "api/cloud_account.py", "api/desktop.py", "api/local.py",
                       "api/local_storage.py"}
@@ -84,7 +84,6 @@ GO_ON = {
     "api/proposals.py publish": "compares rows",
     "api/workspace_runs.py _start_step": "queues the next analysis from rows",
     "api/files.py draft": "passes it on after it has tidied up",
-    "api/app.py save_field": "is no route of the Web service",
     "api/local_storage.py": "is of the PC version",
     "api/local_worker.py": "is of the PC version",
     "worker/child.py lease_is_live": "asks the database",
@@ -95,6 +94,11 @@ GO_ON = {
     "worker/main.py read_imports": "passes it on after it has stopped the others",
     "worker/imports.py run_import": "reads files that lie on the disk of a PC: in the Web service no import can begin (test_cloud_imported.py)",
     "worker/imports.py import_loop": "tries it again a little later, and tells no one of a result",
+    "api/cloud/maintenance.py remove_expired": "notes it, and the call fails after it has removed the others",
+    "api/cloud/dispatch.py advance_all": "notes it, and the call fails after the other runs have gone on",
+    "api/cloud/worker_routes.py hand_over": "asks for containers, and tells no one of a result",
+    "api/cloud/worker_routes.py bundled": "says which of them ended the job",
+    "api/cloud/worker_routes.py declared": "compares rows",
     "worker/main.py cleanup": "tidies up, and tells no one of a result",
     "worker/supervision.py execute": "ends the job, and shows nothing of a result that did not arrive",
 }

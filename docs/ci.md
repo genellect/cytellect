@@ -5,7 +5,7 @@ CI は、PR の待ちを短くすることを優先して組む。PR では Linu
 | 段階 | 実行するジョブ | 役割 |
 |---|---|---|
 | PR | 変更したファイルに関係する Linux のジョブ（統合試験を除く） | マージの条件。PR の head で成功してからマージする |
-| `main` | すべてのジョブ（Windows と統合試験を含む。PC 版にない `cloud-image` を除く） | 配布の根拠。失敗したら次の PR より先に直す |
+| `main` | すべてのジョブ（Windows と統合試験を含む。PC 版にない `cloud-image` と `bundle-tests` を除く） | 配布の根拠。失敗したら次の PR より先に直す |
 
 `main` の実行は、後のマージで取り消さない。実行ごとに別の concurrency group にするため、次のマージの実行が待っている実行を置き換えることもなく、複数の実行が並行して走る。こうして `main` のどのコミットにも完全な結果が残り、マージが続いても、CI が通った前のコミットを配布できる（[配布の条件](#配布の条件)）。PR と、`main` 以外のブランチでの手動実行は、同じ PR・ブランチの新しい実行が古い実行を取り消す。
 
@@ -27,16 +27,17 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `python-tests` | Linux でのテスト一式。2 つのランナーに分けて並列に実行する | Python に関わる変更 |
 | `fast-path-tests` | 同じテスト一式を、まだ配布していない速い計算の道すじ（環境変数 `CYTELLECT_FAST_PATHS`、`cytellect_analysis/options.py`）を全部有効にして実行する。結果が変わらないことを確かめる | Python に関わる変更 |
 | `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` をランナーに入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `python-tests` だけ） | Python に関わる変更 |
-| `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`） | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
+| `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`）。解析の台のイメージ（`cloud-worker`）も組み立て、台と同じ利用者、CPU、メモリーで Fiji が起動することを確かめる | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
+| `bundle-tests` | 仕事を最後まで行う試験を、Web サービスの解析の台に渡す行とファイル（束）だけで動かす（[bundle_plugin.py](../tests/bundle_plugin.py)）。仕事が新しい行やファイルを読むようになると、`bundle_incomplete` で落ちる。その時は `api/cloud/bundle.py` に足す | Python に関わる変更（`main` への push では動かさない。`cloud-image` と同じ理由） |
 | `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
 | `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |
-| `python` | 上の 6 つがすべて成功したこと（`main` への push では `cloud-image` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
+| `python` | 上の 7 つがすべて成功したこと（`main` への push では `cloud-image` と `bundle-tests` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出しと、その中にシークレットがないこと（`main` への push では調べない。`cloud-image` と同じ理由）、その画面のブラウザ試験（`apps/web/cloud-tests`。入口、中継サービス、API を `scripts/cloud_stack.py` で手元につなぐ。アカウントは要らない）、画像の確認がブラウザーと登録で同じこと | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
 | `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | `main` と手動実行だけ |
 | `fiji-browser` | 実際の Fiji と ImageJ との照合。Fiji の試験は、配布版と同じ道と、まだ配布していない道（`fast-path-tests` と同じ切り替え。エンジンは `scripts/prepare_engine.py` で準備した部品から起こす）の 2 回。本番のコンテナ（同じ 2 つの起こし方）、ローカル版の配信 | `main` だけ |
-| `browser-e2e` | 実際の API・worker・Fiji と画面の E2E（`pnpm test:e2e`）。失敗したテストの Playwright のトレースと、その時の API・worker のログを、成果物 `browser-e2e-failures` に 7 日残す | 画面・API・解析に関わる変更（`fiji` の区分） |
+| `browser-e2e` | 実際の API・worker・Fiji と画面の E2E（`pnpm test:e2e`）。失敗したか、制限時間で打ち切られた時は、失敗したテストの Playwright のトレースと、API・worker のログを、成果物 `browser-e2e-failures` に 7 日残す | 画面・API・解析に関わる変更（`fiji` の区分） |
 | `cellpose-gpu-image` | GPU 推論のイメージが CPU 版と同じラベルを返すこと | `main` だけ |
 | `windows-installed` | 配布 ZIP の新規導入と、前の版からの更新 | `main` と手動実行だけ |
 | `windows-installer` | インストーラーの新規導入（ネットワークなし）、再実行、中断からの再開、アンインストール、0.1.0-local.20 からの更新、アプリ内の更新と失敗時の復帰（`packaging/windows/smoke.ps1`）。セットアップが途中で失敗したときは、止まった段階と固定のコード、時間を出す（インストール先の `logs/setup-latest.json` から。パスや本文は出さない） | `main` と手動実行だけ |

@@ -36,7 +36,7 @@ from .db import (
     uid,
     workspaces,
 )
-from .regions import holds_other_workflow
+from .registration import holds_other_workflow
 from .request_body import Checked
 
 # The most that one request carries of a file. A larger file is sent in several, one after the other: a connection that

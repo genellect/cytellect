@@ -1,7 +1,7 @@
 /**
  * The entry of the Web service: its screens and /v1 on one address (docs/drafts/cloud-migration/contracts.md, §7 and §8.2). It
  * checks the browser's session at the relay, attaches the identity statement and the ID token of Cloud Run, and passes the
- * request on to the API. It logs nothing. Statements and the token stay in memory until shortly before they end.
+ * request on to the API. It logs what failed or was refused (log.ts), and nothing of whom. Statements and the token stay in memory until shortly before they end.
  *
  * Only the handler is exported: every export of the main module is a way into a Worker.
  */
@@ -9,6 +9,7 @@ import { sha256 } from "../../proposal-worker/src/http";
 import type { WebSessions } from "../../proposal-worker/src/web-entrypoint";
 import { forgetToken, idToken, serviceAccount, type ServiceAccount } from "./google-token";
 import { Kept, type Answer, type Context } from "./kept";
+import { log } from "./log";
 import { route, type SignIn } from "./route";
 
 type Relay = Pick<WebSessions, "googleStart" | "googleFinish" | "me" | "logout" | "end" | "identity">;
@@ -37,7 +38,9 @@ function api({ API_ORIGIN: origin = "", GOOGLE_SERVICE_ACCOUNT_KEY: key }: Env):
 const HEADERS = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { ...HEADERS, ...headers } });
-const refuse = (status: number, detail: string) => json(status, { detail });
+/** Why the entry refused, by its answer. An answer of the API has none: the API logs its own. */
+const refused = new WeakMap<Response, string>();
+const refuse = (status: number, detail: string) => { const answer = json(status, { detail }); refused.set(answer, detail); return answer; };
 const busy = () => refuse(503, "busy_try_again");
 
 const SESSION = /(?:^|; *)__Host-cytellect-session=([A-Za-z0-9_-]{43})(?: *;|$)/;
@@ -300,9 +303,10 @@ async function ready(target: Api, ctx: Context): Promise<Response> {
   return new Response(body, { status, headers: { ...HEADERS, ...headers } });
 }
 
-async function handle(request: Request, env: Env, ctx: Context): Promise<Response> {
+async function handle(request: Request, env: Env, ctx: Context, begun: { route: string }): Promise<Response> {
   const url = new URL(request.url), path = `${url.pathname}${url.search}`;
   const chosen = route(request.method, url.pathname, request.headers);
+  begun.route = chosen.to;
   if (chosen.to === "files") return env.ASSETS.fetch(request);
   if (chosen.to === "sign-in") return signIn(chosen.name, request, url, env.RELAY, ctx);
   const target = api(env);
@@ -321,5 +325,13 @@ async function handle(request: Request, env: Env, ctx: Context): Promise<Respons
 
 export default {
   /** Whatever fails is a service that cannot answer now, never a session that has ended. */
-  fetch: (request: Request, env: Env, ctx: Context) => handle(request, env, ctx).catch(busy),
+  async fetch(request: Request, env: Env, ctx: Context): Promise<Response> {
+    const at = Date.now(), begun = { route: "unmatched" };
+    const answer = await handle(request, env, ctx, begun).catch(busy), { status } = answer, code = refused.get(answer);
+    if (status >= 500 || code) {
+      log("request", status >= 500 ? "ERROR" : "WARNING",
+        { route: begun.route, method: request.method, status, code, ms: Date.now() - at, request_id: answer.headers.get("x-request-id") });
+    }
+    return answer;
+  },
 };

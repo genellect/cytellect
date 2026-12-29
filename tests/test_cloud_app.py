@@ -56,6 +56,7 @@ def configured(environment, folder):
             "CYTELLECT_OBJECT_ENDPOINT": "https://storage.example", "CYTELLECT_OBJECT_BUCKET": "bucket-1",
             "CYTELLECT_OBJECT_ACCESS_KEY_ID": "an-id", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY": "a-password",
             "CYTELLECT_CODE_REVISION": COMMIT, "CYTELLECT_IDENTITY_KEYS": statements.KEYS, "CYTELLECT_TICKET_KEY": TICKETS,
+            "CYTELLECT_BUDGET_USD": json.dumps({environment: 1}), "CYTELLECT_MAINTENANCE_CALLERS": "tick@example.invalid",
             **({"CYTELLECT_RETENTION_SECONDS": "2592000"} if environment == "staging" else {})}
 
 
@@ -200,6 +201,8 @@ def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(run, tmp_p
     ("staging", "CYTELLECT_RETENTION_SECONDS", "86400"),
     *(("production", "CYTELLECT_CODE_REVISION", value) for value in ("main", COMMIT[:-1], COMMIT + "0", COMMIT.upper())),
     *(("production", "CYTELLECT_TICKET_KEY", value) for value in ("a-secret", TICKETS[:-1], TICKETS + "A", TICKETS[:-1] + "+")),
+    *(("staging", "CYTELLECT_MAINTENANCE_CALLERS", value) for value in ("tick", "a@example.invalid,", "a@example.invalid, b@example.invalid")),
+    *(("staging", "CYTELLECT_BUDGET_USD", value) for value in ("1", "{}", '{"production": 1}', '{"staging": "1"}', '{"staging": -1}', '{"staging": NaN}', '{"staging": true}', "{")),
     *(("staging", "CYTELLECT_DISPATCH_MODE", value) for value in ("on", "Push", "push ")),
     *(("staging", "CYTELLECT_CPU_CONTAINERS", value) for value in ("0", "-1", "9.5", "09", "nine", "1000")),
     *(("staging", "CYTELLECT_GPU_CONTAINERS", value) for value in ("-1", "4 ", "many")),
@@ -267,7 +270,9 @@ def test_a_pc_starts_as_before_whatever_the_other_settings_say(tmp_path, monkeyp
 READS_THE_ENVIRONMENT = {
     "services/api/src/cytellect_api/config.py": "checks the settings that the service needs",
     "services/api/src/cytellect_api/cloud/dispatch.py": "a ticket of one environment opens nothing in the other",
+    "services/api/src/cytellect_api/cloud/worker_routes.py": "a ticket of one environment opens nothing in the other",
     "services/api/src/cytellect_api/cloud/app.py": "tells the layer that reads the statements",
+    "services/api/src/cytellect_api/cloud/logs.py": "names it to the service for errors",
     "services/api/src/cytellect_api/cloud/identity.py": "a statement for one environment opens nothing in the other",
 }
 
@@ -301,14 +306,20 @@ def test_the_calculations_do_not_know_where_they_run():
 
 # The routes
 
+ASKED_BY_CONTAINERS = ("start", "claim", "heartbeat", "outputs", "finish")  # services/app-worker/src/route.ts lets these through
+
+
 def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):
     here, there = create_app(Settings(tmp_path / "pc")), service(tmp_path / "service")
     removed = {("POST", "/v1/invitations/redeem"): 404, ("DELETE", "/v1/session"): 405,
               ("POST", "/v1/workspaces/{wid}/synthetic"): 404, ("POST", "/v1/workspaces/{wid}/fields"): 405,
               ("POST", "/v1/workspaces/{wid}/imports"): 405}
     assert operations(here) - operations(there) == set(removed)
-    assert operations(there) - operations(here) == {("GET", "/v1/ready"), ("GET", "/v1/jobs/{jid}/files/{name}/link")}
-    assert [route.path for route in there.routes if not route.include_in_schema] == ["/v1/ready"]  # No screen asks for it.
+    assert operations(there) - operations(here) == {("GET", "/v1/ready"), ("GET", "/v1/jobs/{jid}/files/{name}/link"),
+                                                      ("POST", "/v1/internal/maintenance/tick"),
+                                                      *(("POST", f"/v1/internal/worker/{name}") for name in ASKED_BY_CONTAINERS)}
+    assert [route.path for route in there.routes if not route.include_in_schema] == [  # No screen asks for them.
+        "/v1/ready", "/v1/internal/maintenance/tick", *(f"/v1/internal/worker/{name}" for name in ASKED_BY_CONTAINERS)]
     client = signed_in(there)
     wid = client.post("/v1/workspaces", json={"title": "w"}).json()["id"]
     for (method, path), status in removed.items():
