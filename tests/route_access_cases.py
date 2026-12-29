@@ -220,7 +220,10 @@ OPEN: dict[tuple[str, str], Open] = {
 }
 
 # Asked by the service's own machines, which show a ticket or an ID token: (method, path): the status of the answer without one, 401 or 403.
-INTERNAL: dict[tuple[str, str], int] = {}
+INTERNAL: dict[tuple[str, str], int] = {
+    ("POST", "/v1/internal/maintenance/tick"): 403,
+    **{("POST", f"/v1/internal/worker/{name}"): 401 for name in ("start", "claim", "heartbeat", "outputs", "finish")},
+}
 
 
 HERE = "{here}"
