@@ -116,12 +116,24 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(data.fields[0].nuclearChannelId).toBeUndefined();
     expect(calls.request.mock.calls.some(([path]) => String(path).startsWith("/v1/revisions/"))).toBe(false);
   });
-  it("loads only the explicit manual cell region set as cells", async () => {
+  it("loads only drawn or found cells as cells", async () => {
     adopted([{id:"n1",state:"succeeded",created:1,config:{field_ids:["f1"],recipe:{...nuclear,version:"1.0.0",source:"manual",region_set_id:"cell"}}}]);
     fixtures["/v1/workspaces/latest/selection"] = {version:2,entries:[{id:"f1",field_id:"f1",revision_id:"n1",target_revisions:{cell:"n1"}}]};
     const data=await loadReviewPreview("latest");expect(Object.keys(data.fields[0].results)).toEqual(["cell"]);expect(data.fields[0].nuclearChannelId).toBeUndefined();
     adopted([{id:"n1",state:"succeeded",created:1,config:{field_ids:["f1"],recipe:{...nuclear,source:"fiji_positive_regions",region_set_id:"cell"}}}]);
     expect((await loadReviewPreview("latest")).fields[0].results).toEqual({});
+  });
+  it("keeps the cells that Cellpose found beside the nuclei in use, also where an earlier version saved them without their name", async () => {
+    const at={field_ids:["f1"]};calls.preview.mockImplementation(async()=>new Response(new Blob(["synthetic fixture"]),{status:200}));
+    adopted([{id:"n1",state:"succeeded",created:1,config:{...at,recipe:nuclear}},
+      {id:"cells",state:"succeeded",created:2,config:{...at,recipe:{...nuclear,version:"1.8.0",source:"cellpose_cell",region_set_id:"cell",defining_channel_id:"c5"}}}]);
+    const saved=structuredClone(fixtures["/v1/revisions/n1/region-result?field_id=f1"]) as {report:{revision_id:string}};
+    fixtures["/v1/revisions/cells/region-result?field_id=f1"]={...saved,report:{...saved.report,revision_id:"cells"}};
+    for(const [revision_id,target_revisions] of [["n1",{nuclei:"n1",cell:"cells"}],["cells",{nuclei:"n1",cell:"cells"}],["cells",{nuclei:"n1"}]] as const){
+      fixtures["/v1/workspaces/latest/selection"]={version:2,entries:[{id:"f1",field_id:"f1",revision_id,target_revisions}]};
+      const {fields:[field]}=await loadReviewPreview("latest");
+      expect([field.results.nuclei?.revision,field.results.cell?.revision,field.nuclearChannelId,field.error]).toEqual(["n1","cells","c4",undefined]);
+    }
   });
   it("reports an empty account without creating a workspace", async () => {
     fixtures["/v1/workspaces"] = [];

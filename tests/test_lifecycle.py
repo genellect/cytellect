@@ -9,7 +9,7 @@ import zipfile
 from dataclasses import replace
 
 import pytest
-from cytellect_api import regions
+from cytellect_api import registration
 from cytellect_api.app import create_app
 from cytellect_api.db import (
     Store,
@@ -448,12 +448,12 @@ def test_an_upload_that_ends_after_the_purge_leaves_nothing(tmp_path, monkeypatc
     assert make_field(client, wid).status_code == make_field(client, other).status_code == 201
 
     def purged_first():
-        monkeypatch.setattr(regions, "uid", uid)
+        monkeypatch.setattr(registration, "uid", uid)
         assert client.delete(f"/v1/workspaces/{wid}", headers=HEADERS).status_code == 200
         assert cleanup(store) == {"workspaces_removed": 1}
         return uid()
 
-    monkeypatch.setattr(regions, "uid", purged_first)
+    monkeypatch.setattr(registration, "uid", purged_first)
     late = make_field(client, wid)
     assert (late.status_code, late.json()["detail"]) == (404, "workspace_not_found")
     folder = store.safe_path("workspaces", wid)
