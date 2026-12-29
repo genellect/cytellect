@@ -16,10 +16,14 @@ from cytellect_api.db import Store, jobs, meta, uid, workspaces
 from cytellect_api.outcomes import attempt_outcome
 from sqlalchemy import insert, update
 
+from ..errors import RUN_ERRORS
 from ..supervision import execute
-from .bundle_store import FOLDER
+from .bundle_store import FOLDER, place_of
 
 DAY = 86400.0
+ANSWERS = "answers"
+GPU_SERVER = "http://127.0.0.1:8080"  # engines/cellpose/server.py, in the containers of the pool `gpu`. Written into the receipt of a detection.
+ENDS_THE_JOB = RUN_ERRORS | {"bundle_incomplete", "bundle_file_damaged", "disk_full", "stored_file_damaged", "image_reader_changed"}
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,7 @@ def _keep_only(root: Path, work: Mapping[str, Any]) -> None:
     shutil.rmtree(folder / "arrays", ignore_errors=True)
     for path in [path for path in folder.rglob("*") if path.is_file() and path not in wanted]:
         path.unlink()
+    shutil.rmtree(root / ANSWERS, ignore_errors=True)
     runs = root / "runs"
     with scratch_ownership_scope(runs):
         reap_owned_temporaries(runs)  # Of engines that have ended.
@@ -65,6 +70,15 @@ def _keep_only(root: Path, work: Mapping[str, Any]) -> None:
             shutil.rmtree(path, ignore_errors=True)
         else:
             path.unlink(missing_ok=True)
+
+
+def _answers(root: Path, job: Mapping[str, Any]) -> dict[str, str] | None:
+    """The answers of the GPU server beside: kept by the stage `gpu` of an analysis, and read by the next one, which has none."""
+    source: str = (job["payload"] or {}).get("gpu_result_dir") or ""
+    if job["stage"] != "gpu" and not source:
+        return None
+    folder, mode = (root / ANSWERS, "record") if job["stage"] == "gpu" else (place_of(root, source), "replay")
+    return {"folder": str(folder / "gpu"), "mode": mode, "url": os.environ.get("CYTELLECT_CELLPOSE_REMOTE_URL") or GPU_SERVER}
 
 
 def settings_of(root: Path, seconds: int, memory_mb: int) -> Settings:
@@ -97,13 +111,24 @@ def run_bundle(root: Path, work: Mapping[str, Any], session: Any = None, cancel:
     watching = threading.Thread(target=watch, daemon=True)
     watching.start()
     try:
-        execute(store, settings, job, session, extra={"bundle": {name: work[name] for name in ("files", "absent_rows", "absent_files")}})
+        extra: dict[str, Any] = {"bundle": {name: work[name] for name in ("files", "absent_rows", "absent_files")}}
+        if (answers := _answers(root, job)) is not None:
+            extra["answers"] = answers
+        execute(store, settings, {**job, "stage": "main"}, session, extra=extra)  # Here it runs to its end as on a PC.
     finally:
         ended.set()
         watching.join()
     done = store.one(jobs, id=job["id"])
+    stopped = cancel is not None and cancel.is_set()
+    if job["stage"] == "gpu" and not stopped and (
+            done is None or done["state"] not in ("succeeded", "failed") or done["error"] == "job_cancelled_or_lease_lost"):
+        # Nobody stopped it, and it did not reach its end, as in a container that stood still: answers can be missing.
+        return Ended("worker_interrupted", None, None, peak[0] // 1024**2)
+    if job["stage"] == "gpu" and done is not None and not stopped and done["error"] not in ENDS_THE_JOB:
+        # No image of it was measured. One that failed before its detection fails so again in the next stage.
+        (root / ANSWERS).mkdir(exist_ok=True)
+        return Ended(None, root / ANSWERS, None, peak[0] // 1024**2)
     if done is None or done["state"] != "succeeded":
-        cancelled = cancel is not None and cancel.is_set()
-        return Ended("job_cancelled_or_lease_lost" if cancelled or done is None else done["error"] or "worker_process_failed", None, None, peak[0] // 1024**2)
+        return Ended("job_cancelled_or_lease_lost" if stopped or done is None else done["error"] or "worker_process_failed", None, None, peak[0] // 1024**2)
     output = store.files.work("runs", job["lease"], "output")
     return Ended(None, output, attempt_outcome(job, output), peak[0] // 1024**2)

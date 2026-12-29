@@ -256,7 +256,8 @@ def test_a_job_that_no_container_does_has_no_bundle(plasm):
 def test_a_table_of_people_or_talks_is_in_no_bundle():
     source = (Path(__file__).parents[1] / "services/api/src/cytellect_api/cloud/bundle.py").read_text(encoding="utf-8")
     named = {node.id for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Name) and isinstance(getattr(db, node.id, None), Table)}
-    assert named == {"fields", "jobs", "replaced_fields", "revisions", "tables", "workspace_analysis_specs", "workspace_selections", "workspaces"}
+    # `attempts` is only asked which answers of the GPU there are (_analysis): no row of it goes along.
+    assert named == {"attempts", "fields", "jobs", "replaced_fields", "revisions", "tables", "workspace_analysis_specs", "workspace_selections", "workspaces"}
 
 
 def test_the_places_where_a_job_asks_the_database_itself_are_known():

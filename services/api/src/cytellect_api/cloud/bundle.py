@@ -20,6 +20,7 @@ from sqlalchemy import Table
 
 from ..db import (
     Store,
+    attempts,
     fields,
     jobs,
     replaced_fields,
@@ -260,6 +261,11 @@ def _analysis(found: _Collected, job: Mapping[str, Any]) -> None:
         return
     config = revision["config"]
     images, recipe = config["field_ids"], config.get("recipe") or {}
+    # What the stage before has left (cloud/outputs.py, ANSWERS). An analysis that is tried again begins with the GPU, which makes them anew.
+    if job.get("stage") != "gpu" and (answers := (job["payload"] or {}).get("gpu_result_dir")):
+        attempt = found.store.one(attempts, id=answers.rpartition("/")[2])
+        if attempt is not None and attempt["workspace_id"] == found.workspace:
+            found.files(answers, sorted(attempt["outputs"] or ()))
     for image in images:
         found.pixels(image, config.get("field_snapshot", {}).get(image))
     if config.get("reuse_revision"):

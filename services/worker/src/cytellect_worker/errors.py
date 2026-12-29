@@ -160,6 +160,7 @@ SAFE_ERRORS = frozenset(
 
 # Unknown exception messages may contain filenames/conditions: never persist them.
 ERROR_CODES = {
+    "worker_interrupted",
     # Generic child failure: reported as such rather than as a supervision failure.
     "analysis_failed",
     "disk_full",
