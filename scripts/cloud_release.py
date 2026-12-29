@@ -31,7 +31,8 @@ ENVIRONMENTS = {
 # names and values. The jobs get both. runbooks.md §4 says how each value is made and changed.
 SECRETS = {
     "cytellect-api": ("CYTELLECT_DATABASE_URL", "CYTELLECT_IDENTITY_KEYS", "CYTELLECT_OBJECT_ENDPOINT", "CYTELLECT_OBJECT_BUCKET",
-                      "CYTELLECT_OBJECT_ACCESS_KEY_ID", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY", "CYTELLECT_TICKET_KEY", "CYTELLECT_BUDGET_USD"),
+                      "CYTELLECT_OBJECT_ACCESS_KEY_ID", "CYTELLECT_OBJECT_SECRET_ACCESS_KEY", "CYTELLECT_TICKET_KEY", "CYTELLECT_BUDGET_USD",
+                      "CYTELLECT_MAINTENANCE_CALLERS"),
     "cytellect-jobs": ("CYTELLECT_DATABASE_DIRECT_URL",),
 }
 # The names of staging in the example of the entry's settings: the Worker's, and that of the relay it is bound to.

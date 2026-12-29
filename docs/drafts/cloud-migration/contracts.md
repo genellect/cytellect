@@ -497,6 +497,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `cross_lab_refused` | W06-1 が呼び、W22 が記録する | 研究室 |
 | `lab_mismatch` | K5、K12 | 研究室 |
 | `dispatch_failed`（202 の前に、2 回とも渡せなかった時。`error`）、`spawn_failed`（台を頼めなかった時。1 回ごと。`error`） | K6-1 が、例外の型の名前だけを標準の `logging` で出し、W22 がこの形に替える | — |
+| `advance_failed`（実行を進められなかった解析）、`removal_failed`（消せなかった解析）。`workspace_id` と `error` | K23 が標準の `logging` で出し、W22 がこの形に替える | — |
 | `cost_over_plan` | K20-2 | 費用 |
 | `nightly_step`（段ごと。`code` に `purge`、`sweep`、`database_dump`、`backup`、`stored_bytes` など） | K16-2、K19 | — |
 | `nightly_done`（書き出しとバックアップが成功した時）、`nightly_failed`（どれかの段が失敗した時） | K19-1 | バックアップ（`nightly_failed` だけ） |

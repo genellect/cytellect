@@ -9,7 +9,7 @@ import zipfile
 from dataclasses import replace
 
 import pytest
-from cytellect_api import registration
+from cytellect_api import purge, registration
 from cytellect_api.app import create_app
 from cytellect_api.db import (
     Store,
@@ -346,7 +346,7 @@ def test_a_purge_that_stops_half_way_is_finished_by_the_next_cleanup(tmp_path, m
     with monkeypatch.context() as patch:
         if stop == "rows":
             commits = []
-            patch.setattr(worker, "delete", lambda table: commits.append(table) or pytest.fail("the rows' transaction"))
+            patch.setattr(purge, "delete", lambda table: commits.append(table) or pytest.fail("the rows' transaction"))
         else:
             def in_use(path, **kwargs):
                 if path.parent.name == stop:

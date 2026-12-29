@@ -244,7 +244,8 @@ def answered(app, browser, *, headers=None, cookies=None):
 
 # What answers a request that does not say who asks, and with which status. A route that joins one of these lists needs a reason:
 # whoever finds the address can ask it.
-SERVICE = {("GET", "/v1/health"): 200, ("GET", "/v1/ready"): 200}  # Asked by the machines that watch the service.
+# Asked by the machines that watch the service. The last one names its caller by another token (test_cloud_maintenance.py).
+SERVICE = {("GET", "/v1/health"): 200, ("GET", "/v1/ready"): 200, ("POST", "/v1/internal/maintenance/tick"): 403}
 INVITED = {("GET", "/v1/health"): 200, ("POST", "/v1/invitations/redeem"): 422}  # An invitation says who asks.
 OPEN_ROUTES = {
     "server": INVITED,
