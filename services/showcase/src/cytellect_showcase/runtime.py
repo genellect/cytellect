@@ -304,6 +304,7 @@ async def boot(seed_zip: bytes, origin: str, *, root: str | Path | None = None,
     _extract_seed(_as_bytes(seed_zip) or b"", data_dir)
     _restore_seed(data_dir)
     _compat.ensure_psutil_importable()
+    _compat.ensure_link()
 
     from cytellect_api.app import create_app
     from cytellect_api.config import Settings
@@ -327,9 +328,9 @@ async def boot(seed_zip: bytes, origin: str, *, root: str | Path | None = None,
         store = app.state.store
         _pin_protocols(restore, store)
         _refresh_expiry(store, settings)
-        undo_weights = _compat.numeric_font_weights()
-        if undo_weights is not None:
-            restore.append(undo_weights)
+        for undo in (_compat.numeric_font_weights(), _compat.request_bodies()):
+            if undo is not None:
+                restore.append(undo)
         _register_fonts(restore,Path(font_dir) if font_dir is not None else DEFAULT_FONT_DIR)
         token = _create_session(store, _seed_owner(store))
     except BaseException:
