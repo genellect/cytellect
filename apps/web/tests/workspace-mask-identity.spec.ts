@@ -1,5 +1,6 @@
 import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
+import {noImports} from "./import-service";
 import {appAlerts} from "./app-alerts";
 import {expect, test} from "@playwright/test";
 
@@ -14,7 +15,7 @@ test("a new target cannot display the previous target mask while running or afte
   let release: (() => void) | undefined;
   const pending = new Promise<void>(resolve => {release = resolve;});
   await page.route("**/v1/**", async route => {
-    if(await aiReadFixture(route))return;
+    if(await aiReadFixture(route)||await noImports(route))return;
 
     const path = new URL(route.request().url()).pathname;
     const headers = {"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request"};
@@ -23,6 +24,7 @@ test("a new target cannot display the previous target mask while running or afte
     if (path === "/v1/session") return json({authenticated:true,retention_hours:24,demo:false});
     if (path === "/v1/workspaces/mask-identity") return json({id:"mask-identity",active_revision:"nuclei"});
     if (path.endsWith("/selection")) return json(selection);
+    if(path.endsWith("/colours"))return json([]);
     if (path.endsWith("/channel-assignments")) return json({version:0,assignments:[]});
     if (path.endsWith("/field-links")) return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});

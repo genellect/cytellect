@@ -608,6 +608,16 @@ def test_the_work_of_one_laboratory_refuses_no_request_of_another(running):
     assert (ask("a"), ask("b")) == ([429, 429], [202, 202])
 
 
+def test_a_job_says_that_it_waits_for_the_budget(running):
+    app, client, _ = running
+    store = app.state.store
+    wid = client.post("/v1/workspaces", json={"title": "a"}).json()["id"]
+    jid = job(store, wid)
+    assert client.get(f"/v1/jobs/{jid}").json()["waiting"] is None
+    do(store, job_queue.claim, 1.0, containers={"cpu": 9, "gpu": 4}, budget=0.0)
+    assert client.get(f"/v1/jobs/{jid}").json()["waiting"] == client.get(f"/v1/workspaces/{wid}/jobs").json()[0]["waiting"] == "budget"
+
+
 # Before the answer
 
 @pytest.fixture

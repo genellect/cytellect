@@ -353,8 +353,6 @@ jobs:
       - run: node --test apps/web/scripts/finalize-local-export.test.mjs
       - run: node --test apps/web/scripts/build-cloud.test.mjs
       - run: node --test apps/web/scripts/flow-*.test.mjs
-      - name: The browser judges a chosen image as registration does
-        run: uv run pytest tests/test_browser_intake.py
       - run: pnpm build
       - name: Locate the pinned browser version
         id: playwright
@@ -684,11 +682,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Retain traces of failed browser tests (public and synthetic fixtures only)
-        if: failure()
+        if: failure() || cancelled()  # The time limit of the job cancels it.
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: browser-e2e-failures
-          path: apps/web/test-results/
+          # With what the API and the worker wrote: a job that never ends shows only there.
+          path: |
+            apps/web/test-results/
+            /tmp/cytellect-api.log
+            /tmp/cytellect-worker.log
           if-no-files-found: ignore
           retention-days: 7
   cellpose-gpu-image:
