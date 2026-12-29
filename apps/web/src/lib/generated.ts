@@ -9650,6 +9650,64 @@ export interface components {
              */
             expires: number;
         };
+        /** AddressesRequest */
+        AddressesRequest: {
+            /**
+             * Numbers
+             * @description Files of an import, by their places in its list
+             */
+            numbers: number[];
+        };
+        /** PartAddress */
+        PartAddress: {
+            /** Offset */
+            offset: number;
+            /** Bytes */
+            bytes: number;
+            /**
+             * Url
+             * @description Where to PUT these bytes of the file
+             */
+            url: string;
+            /**
+             * Headers
+             * @description What has to be sent with them, and nothing else
+             */
+            headers: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * FileAddresses
+         * @description Where the browser sends what the object storage of the Web service lacks of a file (cloud/arrivals.py).
+         */
+        FileAddresses: {
+            /** Number */
+            number: number;
+            /**
+             * Received
+             * @description Bytes that lie in the storage
+             */
+            received: number;
+            /**
+             * Url Expires
+             * @description When the addresses end, in seconds since 1970
+             */
+            url_expires: number;
+            /**
+             * Parts
+             * @description What has not come yet, some parts at a time: ask again when they are sent. Empty when all is there
+             */
+            parts: components["schemas"]["PartAddress"][];
+        };
+        /** ArrivedRequest */
+        ArrivedRequest: {
+            /**
+             * Numbers
+             * @description Files of an import, by their places in its list
+             */
+            numbers: number[];
+        };
     };
     responses: never;
     parameters: never;

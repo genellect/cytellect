@@ -116,6 +116,7 @@ CASES: dict[tuple[str, str], Case] = {
     ("PUT", "/v1/workspaces/{wid}/region-fields/{fid}/calibration"): Case(SIZE),
     ("PUT", "/v1/workspaces/{wid}/calibration"): Case({**SIZE, "field_ids": ["{field}"]}),
     ("GET", "/v1/workspaces/{wid}/imports"): Case(),
+    ("POST", "/v1/workspaces/{wid}/imports"): Case({"client_import_id": "00000000-0000-4000-8000-000000000001", **FILES}),
     ("GET", "/v1/workspaces/{wid}/imports/{iid}"): Case(),
     ("DELETE", "/v1/workspaces/{wid}/imports/{iid}"): Case(),
     ("PUT", "/v1/workspaces/{wid}/imports/{iid}/arrangement"): Case({"version": 0}),
@@ -343,7 +344,7 @@ NO_NUMBERS: dict[str, str] = {
     **dict.fromkeys((*(f"experiment.{name}.id" for name in ("groups", "second.levels", "units")),
                      *(f"spec.experiment.{name}.id" for name in ("groups", "second.levels", "units", "factors", "factors.levels", "runs", "strata")),
                      "spec.experiment.fields.run_id", "entries.intake.target.run_id", "workspace_selection.entries.intake.target.run_id"), _IN_THE_REQUEST),
-    **dict.fromkeys(("request_id", "client_upload_id", "entries.id", "workspace_selection.entries.id"), "chosen by who asks, and looked for in their analysis alone"),
+    **dict.fromkeys(("request_id", "client_upload_id", "client_import_id", "entries.id", "workspace_selection.entries.id"), "chosen by who asks, and looked for in their analysis alone"),
     **dict.fromkeys(("control_field_ids", "gfp_negative_control_fields", "accept_invalidated_fields", "image_fields"), "among the images of the analysis"),
     "/v1/workspaces/{wid}/runs nuclear_channels": "a colour for images that `field_ids` has to name as well",
 }
