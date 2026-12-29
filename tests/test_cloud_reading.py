@@ -15,11 +15,8 @@ from types import SimpleNamespace
 import numpy as np
 import psutil
 import pytest
-import uvicorn
-
-pytest.importorskip("boto3")
-
 import test_import_worker as on_a_pc
+import uvicorn
 from cytellect_api.cloud import job_queue, tickets, worker_routes
 from cytellect_api.cloud import reading as asked
 from cytellect_api.cloud.dispatch import dispatch
@@ -119,6 +116,7 @@ lab, without_the_general_reader = on_a_pc.lab, on_a_pc.without_the_general_reade
 
 @pytest.fixture
 def web(tmp_path, monkeypatch):
+    pytest.importorskip("boto3")
     monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     monkeypatch.setattr(reading, "RESERVE_BYTES", 0)
     monkeypatch.setattr(reading, "END_WAITS", QUICK)
