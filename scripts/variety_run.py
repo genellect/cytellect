@@ -5,6 +5,9 @@ For each image a new analysis: its files are sent and read by the import that th
 rectangles) and measured, its nuclei are detected where the product knows or asks which colour shows them, and a figure and the ZIP
 of the analysis are saved. A failure is a result: it is recorded with its kind, and the next image follows. Whether the detected
 outlines fit is not judged here: people see them on the sheets (`outlines-*.jpg`).
+
+What is expected comes from the pixels of the file, its record as another reader has it, its name, or the list, never from what the
+product says of itself. An image for which something else is right has it in the list, with the reason (`exception`, `colours`, `part_of`).
 """
 from __future__ import annotations
 
@@ -43,6 +46,8 @@ FAILURES = {
     "refused": ("画像を取り出せない", "R2"),
     "unreasoned": ("断った理由か、次にすることの文がない", "R4"),
     "vanished": ("選んだファイルのことが、どこにも出ない", "R2"),
+    "listed": ("一覧の記録が、ファイルと違う", "一覧"),
+    "lines": ("使った Z か時刻の番号が、画面の文では違う", "R4"),
     "apart": ("1 つの視野の色が、別々の視野になる", "F8"),
     "colours": ("色が、知らせずに落ちる", "R2"),
     "z": ("Z が、知らせずに落ちる", "R2"),
@@ -50,7 +55,7 @@ FAILURES = {
     "choice": ("Z か時刻を選び直せない", "R4"),
     "shape": ("縦横の画素数が違う", "R2"),
     "values": ("測った値が、元の画素から計算した値と違う", "R2"),
-    "names": ("ファイルにある色の名前が出ない", "R2"),
+    "names": ("色の名前が、その色の画素と合わない", "R2"),
     "size": ("画素の大きさが、ファイルの記録と違う", "R2"),
     "bits": ("検出器のビット数の記録が落ちる", "R2"),
     "saturation": ("飽和した画素の割合が違う", "F9"),
@@ -76,11 +81,14 @@ class Broken(Exception):
 
 # --- another reader ------------------------------------------------------------------------------------------------------
 
-def of_ome(record: str) -> tuple[dict[str, int], str, list[str | None]]:
+RGB = (("Red",), ("Green",), ("Blue",))  # a colour can have several names: of the channel and of the dye
+
+
+def of_ome(record: str) -> tuple[dict[str, int], str, list[tuple[str, ...]]]:
     """The sizes, the order and the names of the colours of the first picture of an OME record, in the older ways to write it, too."""
     pixels = re.search(r"<(?:\w+:)?Pixels\b[^>]*>", record)
     said = dict(re.findall(r'(\w+)="([^"]*)"', pixels[0])) if pixels else {}
-    names = [dict(re.findall(r'(\w+)="([^"]*)"', node)).get("Name") for node in re.findall(r"<(?:\w+:)?(?:Logical)?Channel\b([^>]*)", record)]
+    names = [tuple(filter(None, map(dict(re.findall(r'(\w+)="([^"]*)"', node)).get, ("Name", "Fluor")))) for node in re.findall(r"<(?:\w+:)?(?:Logical)?Channel\b([^>]*)", record)]
     sizes = {axis: int(said.get(f"Size{axis}", 1)) for axis in "CZT"}
     return sizes, said.get("DimensionOrder", "XYCZT")[2:], names[:sizes["C"]] if len(names) >= sizes["C"] else []
 
@@ -92,16 +100,20 @@ def of_tiff(path: Path, image: dict, picture: int):
             return series[0].asarray()[picture][None, None, None], [], series[0].shape[0]
         if series:
             pixels, axes, names = series[picture].asarray(), series[picture].axes.replace("S", "C"), list[Any]()
+            if "S" in series[picture].axes:
+                names = [*RGB]
         else:  # the record names other files: the planes that are in this one
             pixels, axes, names = np.stack([page.asarray() for page in file.pages]), "IYX", []
         if file.is_ome and file.ome_metadata:
             sizes, order, names = of_ome(file.ome_metadata)
+            names = names or ([*RGB] if "S" in series[picture].axes else []) if series else names
             if math.prod(sizes.values()) == math.prod(pixels.shape[:-2]) and pixels.ndim > 2 and axes[-2:] == "YX":
                 pixels, axes = pixels.reshape(*(sizes[axis] for axis in reversed(order)), *pixels.shape[-2:]), order[::-1] + "YX"
         elif file.is_lsm:
-            names = ((file.lsm_metadata or {}).get("ChannelColors") or {}).get("ColorNames") or []
+            tracks = ((file.lsm_metadata or {}).get("ScanInformation") or {}).get("Tracks") or []
+            names = [(channel["DyeName"],) for track in tracks for channel in track.get("DetectionChannels", []) if channel.get("Acquire") and channel.get("DyeName")]
         elif file.is_stk:
-            names = [str((file.stk_metadata or {}).get("Name") or "")]
+            names = [(str((file.stk_metadata or {}).get("Name") or ""),)]
     counts = {"C": image["channels"], "Z": image["z"], "T": image["t"]}
     if "I" in axes and pixels.shape[0] == math.prod(counts.values()) not in counts.values():
         # The record that says their order lies in another file. The usual order is taken: other values than the product's would show it.
@@ -128,7 +140,7 @@ def of_picture(path: Path, image: dict, picture: int):
     pixels = pixels[..., None] if pixels.ndim == 2 else pixels
     if pixels.shape[2] in (2, 4) and np.ptp(pixels[..., -1]) == 0:
         pixels = pixels[..., :-1]
-    return arranged(pixels, "YXC"), [], 1
+    return arranged(pixels, "YXC"), [*RGB] if pixels.shape[2] == 3 else [], 1
 
 
 def of_nd2(path: Path, image: dict, picture: int):
@@ -137,7 +149,7 @@ def of_nd2(path: Path, image: dict, picture: int):
     with nd2.ND2File(path) as file:
         sizes = dict(file.sizes)
         pixels = file.asarray()
-        names = [one.channel.name for one in file.metadata.channels or []]
+        names = [(one.channel.name,) for one in file.metadata.channels or []]
     places = sizes.get("P", 1)
     if "P" in sizes:
         pixels = pixels.take(picture, axis=list(sizes).index("P"))
@@ -153,7 +165,7 @@ def of_ims(path: Path, image: dict, picture: int):
         # The blocks of the file can be larger than the image: the list says how large that is.
         pixels = np.stack([np.stack([times[f"TimePoint {t}/Channel {c}/Data"][:image["z"], :image["height"], :image["width"]] for t in range(len(times))], axis=1)
                            for c in range(colours)])
-        names = [b"".join(file[f"DataSetInfo/Channel {c}"].attrs["Name"].tolist()).decode("latin-1") for c in range(colours)]
+        names = [(b"".join(file[f"DataSetInfo/Channel {c}"].attrs["Name"].tolist()).decode("latin-1"),) for c in range(colours)]
     return pixels, names, 1
 
 
@@ -323,6 +335,54 @@ def spoken(name: str | None) -> str:
     return "" if re.fullmatch(r"(?:channel|track|ch|c|t|w)*\d*", folded) else folded
 
 
+def plain(label: str) -> str:
+    """A label without the number that tells two of one name apart: "GFP (2)"."""
+    return re.sub(r" \(\d+\)$", "", label)
+
+
+def folded(name: str) -> str:
+    return re.sub(r"[\W_]+", "", name.casefold())
+
+
+def own_part(name: str, others: list[str]) -> str:
+    """What tells the name of a file from those of its set, with the whole words that it stands in: w1248254b0 of a_w1248254b0.tif."""
+    stems = [re.sub(r"\.[^.]+$", "", one) for one in (name, *others)]
+    first = len(os.path.commonprefix(stems))
+    last = len(os.path.commonprefix([one[first:][::-1] for one in stems]))
+    stem, end = stems[0], len(stems[0]) - last
+    while first and stem[first - 1].isalnum():
+        first -= 1
+    while end < len(stem) and stem[end].isalnum():
+        end += 1
+    return folded(stem[first:end])
+
+
+def one_colour(planes: list[np.ndarray]) -> str:
+    """What red, green and blue of a picture are, by their pixels: `equal` (one grey picture), `one_hue` (one stain in a colour of the
+    screen) or `three`."""
+    if all(np.array_equal(planes[0], one) for one in planes[1:]):
+        return "equal"
+    values = [one.astype(np.float64).ravel() for one in planes]
+    tops = [one.max() for one in values]
+    leading = int(np.argmax(tops))
+    # A step of the values, and what a JPEG adds, are no second hue.
+    return "one_hue" if all(np.percentile(np.abs(one - values[leading] * top / max(tops[leading], 1)), 99.9) <= 2 for one, top in zip(values, tops, strict=True)) else "three"
+
+
+def lines_of(lines: list[str]) -> dict[str, tuple[int, int, int] | None]:
+    """What the screen says of the planes along Z and of the moment: how many there are, and the first and the last one used, from 1."""
+    said: dict[str, tuple[int, int, int] | None] = {"Z": None, "T": None}
+    for line in lines:
+        if found := re.match(r"Z (\d+) 枚(?:（[^）]*）)?(?:のうち、(\d+)(?:〜(\d+))? 枚目)?(：明るさは合計)?", line):
+            count, first, last, summed = int(found[1]), found[2], found[3], found[4]
+            said["Z"] = (count, int(first), int(last or first)) if first else (count, 1, count) if summed else (count, 0, 0)
+        elif found := re.match(r"並びの記録がない (\d+) 枚のうち、真ん中の (\d+) 枚目", line):
+            said["Z"] = (int(found[1]), int(found[2]), int(found[2]))
+        elif found := re.match(r"時刻 (\d+) のうち、(\d+) 番目", line):
+            said["T"] = (int(found[1]), int(found[2]), int(found[2]))
+    return said
+
+
 def share_at_limit(pixels: np.ndarray, plane: np.ndarray) -> float | None:
     """The part of a region that lies at the end of a detector of 8 to 16 bits, where the largest value of the image is that; else None."""
     top = plane.max()
@@ -338,7 +398,7 @@ class Way:
         self.api, self.image, self.files, self.output = api, image, files, output
         self.failures: list[dict[str, str]] = []
         self.unchecked: list[str] = []
-        self.record: dict[str, Any] = {"id": image["id"], "fields": 0, "answer": "refused", "said": [], "nuclei": [], "asked": False, "readers": {}}
+        self.record: dict[str, Any] = {"id": image["id"], "fields": 0, "answer": "refused", "said": [], "nuclei": [], "asked": "none", "readers": {}}
 
     def fails(self, kind: str, said: str) -> None:
         if {"kind": kind, "said": said} not in self.failures:
@@ -380,34 +440,39 @@ class Way:
         self.record["answer"] = "part" if any(field["image_info"]["reading"].get(axis) for field in fields for axis in ("heights", "times")) else "outline"
         space = build.Workspace(self.api, wid)
         # Of a file with many places the first and the last.
-        for field in [fields[0], *fields[1:][-1:]]:
-            colours, matched = self.looked_at(space, field)
+        for place, field in [(0, fields[0]), *([(-1, fields[-1])] if len(fields) > 1 else [])]:
+            colours, matched = self.looked_at(space, field, place, self.usual())
             self.detected(space, field, colours, matched)
         if self.record["answer"] == "part":
             self.other_plane(space, fields[0])
 
-    def looked_at(self, space, field: dict) -> tuple[list[dict], dict[str, dict]]:
+    def usual(self) -> dict[str, tuple[int, int]]:
+        """The planes that are used when nobody chooses: all along Z, and the first moment. Counted from 0, the last one included."""
+        count, middle = self.image["z"], self.image.get("exception", {}).get("plane") == "middle"
+        return {"Z": (count // 2, count // 2) if middle else (0, count - 1), "T": (0, 0)}
+
+    def looked_at(self, space, field: dict, place: int, used: dict[str, tuple[int, int]]) -> tuple[list[dict], dict[str, dict]]:
         space.fields = [{"id": field["id"], "key": field["display_name"], "metadata": {}}]
-        colours = self.read_again(field)
-        return colours, self.measured(space, field, colours) if colours else {}
+        self.told(field, used)
+        colours = self.read_again(field, place)
+        return colours, self.measured(space, field, colours, used) if colours else {}
 
     def other_plane(self, space, field: dict) -> None:
         """One plane or moment instead of the usual ones, as a researcher chooses it: that in the middle."""
         from cytellect_showcase import build
 
-        reading = field["image_info"]["reading"]
-        choice = {"heights": {"mode": "plane", "first": reading["heights"]["count"] // 2}} if reading["heights"] else {"time": reading["times"]["count"] // 2}
-        self.api.put(f"/v1/workspaces/{space.wid}/reading", {"field_id": field["id"], "scope": "form", "reading": choice})
+        axis = "Z" if self.image["z"] > 1 else "T"
+        at = self.image[axis.lower()] // 2
+        self.api.put(f"/v1/workspaces/{space.wid}/reading", {"field_id": field["id"], "scope": "form", "reading": {"heights": {"mode": "plane", "first": at}} if axis == "Z" else {"time": at}})
         build.drain(self.api, space.wid)
         changed = self.api.get(f"/v1/workspaces/{space.wid}/region-fields")[0]
-        reading = changed["image_info"]["reading"]
-        if choice != ({"heights": {name: reading["heights"][name] for name in ("mode", "first")}} if "heights" in choice else {"time": reading["times"]["used"]}):
-            self.fails("choice", f"{choice} を選んだ後の読み方：{' '.join(changed['reading_lines'])}")
+        if changed["id"] == field["id"] and "exception" not in self.image:  # there the middle one is the usual one
+            self.fails("choice", f"{axis} の {at + 1} を選んでも、視野が変わらない")
             return
         # The image that took the place of the other one is in the saved settings now, too.
         space.spec = self.api.get(f"/v1/workspaces/{space.wid}/analysis-spec")
         space.assignments_version = self.api.get(f"/v1/workspaces/{space.wid}/channel-assignments")["version"]
-        self.looked_at(space, changed)
+        self.looked_at(space, changed, 0, {**self.usual(), axis: (at, at)})
 
     def accounted(self, view: dict, fields: list[dict]) -> None:
         """Every file is an image, or is named with a reason and what helps."""
@@ -419,76 +484,85 @@ class Way:
                 self.fails("unreasoned", f"{one['why']}：{one['reason'] or '理由なし'}")
         if view["problem"] or view["state"] != "done":
             self.fails("stopped", json.dumps(view["problem"], ensure_ascii=False) if view["problem"] else view["state"])
-        if lost := [name for name, _ in self.files if not any(name in one or one in name for one in named)]:
-            # A file that belongs to another one (the .ets of a .vsi) is read with it.
-            self.unchecked.append(f"どの視野に使ったか書かれていないファイル：{'、'.join(lost)}") if fields else self.fails("vanished", "、".join(lost))
+        used, parts = {source["path"] for field in fields for source in field["image_info"]["reading"]["sources"]}, {file.get("path", file["name"]) for file in self.image["files"] if "part_of" in file}
+        if lost := [name for name, _ in self.files if name not in named | parts]:
+            self.fails("vanished", "、".join(lost))
+        if fields and (left := [name for name, _ in self.files if name in named - used - parts]):
+            self.fails("refused", f"一緒に選んだ {'、'.join(left)} が、どの視野にも入らない：{'；'.join(one['reason'] for one in view['without_picture']) or '脇に置いた'}")
 
-    def read_again(self, field: dict) -> list[dict]:
-        """The colours that another reader finds in the files of a field, with their planes along Z and T, and what the product says of them."""
-        reading, info, found = field["image_info"]["reading"], field["image_info"], list[dict[str, Any]]()
+    def told(self, field: dict, used: dict[str, tuple[int, int]]) -> None:
+        """The lines of the screen name the number of planes and moments that the file has, and those that are used."""
+        lines, note = lines_of(field["reading_lines"]), field["axis_note"] or ""
         self.record["said"] += [line for line in field["reading_lines"] if line not in self.record["said"]]
+        for axis, kind in (("Z", "z"), ("T", "t")):
+            count, (first, last), told = self.image[kind], used[axis], lines[axis]
+            if (told[0] if told else 1) != count:
+                self.fails(kind, f"ファイルに {count}、画面の文では {told[0] if told else 'なし'}（{' '.join(field['reading_lines']) or '文がない'}）")
+            elif told and told[1:] != (first + 1, last + 1):
+                self.fails("lines", f"{axis} の {first + 1}〜{last + 1} を使うはずが、画面の文では {told[1]}〜{told[2]}")
+        first, last = used["Z"]
+        if last > first and f"Z {last - first + 1} 枚の合計" not in note:
+            self.fails("lines", f"図の軸に、Z {last - first + 1} 枚の合計と出ない（{note or 'なし'}）")
+
+    def read_again(self, field: dict, place: int) -> list[dict]:
+        """The colours that another reader finds in the files of a field, with their planes along Z and T. ``place``: which picture of a
+        file with several it is, the first (0) or the last (-1)."""
+        reading, info, found = field["image_info"]["reading"], field["image_info"], list[dict[str, Any]]()
         self.record["readers"][reading["format"]] = f"{reading['reader']} {reading['reader_version'] or ''}".strip()
-        for source in reading["sources"]:
-            name, path = next(((name, path) for name, path in self.files if name == source["path"]), (None, None))
-            if path is None or path.suffix == ".ets":
+        count = self.record["fields"] if len(self.files) == 1 else 1
+        for name, path in self.files:
+            if not any(name == source["path"] for source in reading["sources"]) or any("part_of" in file for file in self.image["files"] if file.get("path", file["name"]) == name):
                 continue
             reader, read = other_reader(path)
             if reader == reading["reader"] == "Bio-Formats":
-                self.unchecked.append(f"{reading['format']}：製品と別の読み手がない（Z と時刻の数だけ、一覧の記録と比べた）")
-                self.counted(field, {"Z": self.image["z"], "T": self.image["t"]})
+                self.unchecked.append(f"{reading['format']}：製品と別の読み手がない（Z と時刻の数と番号だけ、一覧の記録と比べた）")
                 return []
             try:
-                pixels, names, pictures = read(path, self.image, reading["number"])
+                pixels, names, pictures = read(path, self.image, place % count)
             except ImportError as error:
                 self.unchecked.append(f"{reading['format']}：別の読み手がここにない（{error.name or error}）")
-                self.counted(field, {"Z": self.image["z"], "T": self.image["t"]})
                 return []
-            found += [{"path": name, "c": c, "name": names[c] if c < len(names) else None, "planes": pixels[c]} for c in range(len(pixels))]
-            if reading["of"] < pictures:
-                self.fails("vanished", f"{name}：{pictures} 枚の絵のうち {reading['of']}")
+            if pictures != count:
+                self.fails("vanished", f"{name}：{pictures} 枚の絵が、{count} 視野")
+                return []
+            found += [{"path": name, "c": c, "names": names[c] if c < len(names) else (), "planes": pixels[c], "samples": [name[0].casefold() if name else "" for name in names] == ["red", "green", "blue"], "number": len(found) + c} for c in range(len(pixels))]
         first = found[0]["planes"]
+        if first.shape[:2] != (self.image["z"], self.image["t"]):
+            self.fails("listed", f"Z と時刻は、ファイルに {first.shape[:2]}、一覧に {(self.image['z'], self.image['t'])}")
+            return []
         if [*first.shape[2:]] != info["shape"]:
             self.fails("shape", f"{first.shape[2:]} が {info['shape']}")
             return []
-        self.counted(field, {"Z": max(first.shape[0], self.image["z"]), "T": max(first.shape[1], self.image["t"])})
-        recorded, size = self.image["pixel_size_um"], (info["calibration"] or {}).get("pixel_size_x_um")
-        if (recorded is None) != (size is None) or recorded and size and not math.isclose(recorded, size, rel_tol=2e-3):
-            self.fails("size", f"記録は {recorded or 'なし'}、製品は {size or 'なし'}（µm）")
+        recorded, calibration = self.image["pixel_size_um"], info["calibration"] or {}
+        for axis in "xy":  # every image of the list has square pixels
+            size = calibration.get(f"pixel_size_{axis}_um")
+            if (recorded is None) != (size is None) or recorded and size and not math.isclose(recorded, size, rel_tol=2e-3):
+                self.fails("size", f"{axis}：記録は {recorded or 'なし'}、製品は {size or 'なし'}（µm）")
         bits = self.image["bits"]
         if first.dtype.kind == "u" and bits < first.dtype.itemsize * 8 and bits not in info.get("recorded_bits", {}).values():
             self.fails("bits", f"記録は {bits} ビット")
         return found
 
-    def counted(self, field: dict, sizes: dict[str, int]) -> None:
-        """Z and time: as many as another reader finds, and said on the screen. A record can have them the wrong way round (A15)."""
-        reading, lines = field["image_info"]["reading"], " ".join(field["reading_lines"])
-        held = {"Z": reading["heights"], "T": reading["times"]}
-        counts = {axis: value["count"] if value else 1 for axis, value in held.items()}
-        for axis, kind in (("Z", "z"), ("T", "t")):
-            if counts[axis] != sizes[axis] and [*counts.values()] != [sizes["T"], sizes["Z"]] or sizes[axis] > 1 and str(sizes[axis]) not in lines:
-                self.fails(kind, f"ファイルに {sizes[axis]}、製品は {counts[axis]}（画面の文：{lines or 'なし'}）")
-
-    def measured(self, space, field: dict, colours: list[dict]) -> dict[str, dict]:
-        """Two rectangles, measured by the product and by numpy. Which colour of the file each channel is follows from the values alone,
-        whatever its name says. The colour behind each channel."""
-        reading, fid, channels = field["image_info"]["reading"], field["id"], field["image_info"]["channels"]
-        heights, moment = reading["heights"], (reading["times"] or {"used": 0})["used"]
-        planes = slice(heights["first"], heights["last"] + 1) if heights else slice(0, 1)
-        if heights and colours[0]["planes"].shape[0] < heights["count"]:  # Z and time the wrong way round
-            colours = [{**one, "planes": one["planes"].swapaxes(0, 1)} for one in colours]
+    def measured(self, space, field: dict, colours: list[dict], used: dict[str, tuple[int, int]]) -> dict[str, dict]:
+        """Two rectangles, measured by the product and by numpy on the planes that have to be used. Which colour of the file each channel
+        is follows from the values alone, whatever its name says. The colour behind each channel."""
+        fid, channels = field["id"], field["image_info"]["channels"]
+        (first, last), (moment, _) = used["Z"], used["T"]
         for one in colours:
-            used = one.pop("planes")[planes, moment if moment < one.get("times", 10**9) else 0]
-            one["top"], one["near"] = used.max(axis=0), 1e-6 if used.dtype.kind == "f" else 1e-9  # a sum of fractions is kept as float32
-            one["plane"] = used[0] if len(used) == 1 else used.sum(axis=0, dtype=np.float64 if used.dtype.kind == "f" else np.int64 if used.dtype.kind == "i" else np.uint64)
-        if reading["exported"] == "largest":
-            colours = [*colours, {"path": colours[0]["path"], "c": None, "name": None, "plane": np.max([one["plane"] for one in colours], axis=0), "top": colours[0]["top"], "near": 1e-9}]
+            planes = one.pop("planes")[first:last + 1, moment]
+            one["top"], one["near"] = planes.max(axis=0), 1e-6 if planes.dtype.kind == "f" else 1e-9  # a sum of fractions is kept as float32
+            one["plane"] = planes[0] if len(planes) == 1 else planes.sum(axis=0, dtype=np.float64 if planes.dtype.kind == "f" else np.int64 if planes.dtype.kind == "i" else np.uint64)
         boxes = rectangles(colours[0]["plane"])
         for one in colours:
             one["marks"] = [(part.size, float(part.sum(dtype=np.float64)), float(np.median(part))) for part in (one["plane"][top:bottom, left:right] for top, bottom, left, right in boxes)]
         revision = outlined(self.api, space, fid, channels[0]["channel_id"], boxes)
         rows: dict[str, list[dict]] = {channel["channel_id"]: [] for channel in channels}
+        size = self.image["pixel_size_um"]
         for row in self.api.get(f"/v1/revisions/{revision}/region-measurements")["field_tables"][fid]["rows"]:
             rows[row["channel_id"]].append(row)
+            area = row["area_um2"]
+            if (size is None) != (area is None) or size and area and not math.isclose(area, row["area_px"] * size**2, rel_tol=5e-3):
+                self.fails("size", f"面積：{row['area_px']} 画素が {area} µm²")
         matched: dict[str, dict] = {}
         for channel in channels:
             cid, own = channel["channel_id"], sorted(rows[channel["channel_id"]], key=lambda row: row["region_id"])
@@ -500,20 +574,53 @@ class Way:
                 self.fails("values", f"{channel['label']}：平均 {[row['mean'] for row in own]}、元の画素では {[[round(total / area, 3) for area, total, _ in one['marks']] for one in colours][:4]}")
                 continue
             one = matched[cid] = alike[0]
-            said = {spoken(name) for name in (channel["label"], channel["stain"], *(colour.get(what) for colour in reading["colours"] if colour["channel_id"] == cid for what in ("name", "dye")))} - {""}
-            shade = reading["exported"] and spoken(one["name"]) in ("red", "green", "blue")  # the colours of a picture that shows one stain in grey
-            if (name := spoken(one["name"])) and not shade and not any(name in other or other in name for other in said):
-                self.fails("names", f"ファイルでは「{one['name']}」、製品では「{channel['label']}」")
             for row, (top, bottom, left, right) in zip(own, boxes, strict=True):
                 share = share_at_limit(one["top"][top:bottom, left:right], one["top"])
                 if share is not None and not same(row["storage_limit_fraction"], share):
                     self.fails("saturation", f"{channel['label']}：製品 {row['storage_limit_fraction']}、画素を数えると {share:.6f}")
-        kept = [one["marks"] for one in matched.values()]
-        lost = [one["name"] or f"{one['path']} の {one['c'] + 1} 色目" for one in colours if one["c"] is not None and one["marks"] not in kept and np.ptp(one["plane"])]
-        if lost and reading["exported"] not in ("one_hue", "largest"):
-            self.fails("colours", "、".join(lost))
+        self.named(channels, matched, colours)
         self.saved(space, "cell", revision, field, next(iter(matched), channels[0]["channel_id"]), matched)
         return matched
+
+    def named(self, channels: list[dict], matched: dict[str, dict], colours: list[dict]) -> None:
+        """No colour of the files is missing, and each is called what the list, the record of its file, red, green and blue, or the name
+        of its file call it. Where nobody names it, it has its number, or a word of the file name that no other colour has."""
+        kept, missing = [one["marks"] for one in matched.values()], list[str]()
+        for name in dict.fromkeys(one["path"] for one in colours):
+            own = [one for one in colours if one["path"] == name]
+            kind = one_colour([one["plane"] for one in own]) if own[0]["samples"] else None
+            leading = max(own, key=lambda one: float(one["plane"].sum(dtype=np.float64)))
+            for one in own:
+                one["leads"], one["kind"] = one is leading or kind == "equal", kind
+                needed = one is leading if kind == "one_hue" else np.ptp(one["plane"]) > 0
+                if needed and one["marks"] not in kept:
+                    missing.append(f"{name} の {one['c'] + 1} 色目{'（' + '、'.join(one['names']) + '）' if one['names'] else ''}")
+        if len(missing) > len(channels) - len(matched):  # else they are there, with other values
+            self.fails("colours", "、".join(missing))
+        files, words, before = [name for name, _ in self.files], Counter(plain(channel["label"]) for channel in channels), dict[str, int]()
+        for channel in channels:
+            if (one := matched.get(channel["channel_id"])) is None:
+                continue
+            said = [plain(channel["label"]), *([channel["stain"]] if channel["stain"] else [])]
+            if one["c"] < before.get(one["path"], -1):
+                self.fails("names", f"「{said[0]}」は、ファイルの {one['c'] + 1} 色目。順番が違う")
+            before[one["path"]] = one["c"]
+            listed = (self.image.get("colours") or [None] * len(colours))[one["number"]]
+            part = own_part(one["path"], [name for name in files if name != one["path"]]) if len(files) > 1 else ""
+            recorded = [name for name in one["names"] if spoken(name)]
+            shades = one["samples"] and one["kind"] != "equal"
+            if listed:
+                expected, right = listed, any(folded(listed) in folded(word) or folded(word) in folded(listed) for word in said)
+            elif recorded and not one["samples"]:
+                expected, right = "、".join(recorded), any(spoken(name) in folded(word) or spoken(word) and spoken(word) in folded(name) for name in recorded for word in said)
+            elif shades or part:
+                expected = "、".join(filter(None, (one["names"][0] if shades else "", part if one["leads"] or not shades else "")))
+                right = shades and one["names"][0].casefold() in folded(said[0]) or bool(part) and (one["leads"] or not shades) and folded(said[0]) in part
+            else:
+                expected, name = f"{one['c'] + 1} 色目", folded(said[0])
+                right = name == f"c{one['c'] + 1}" or name in map(folded, one["names"]) or name in folded(one["path"]) and words[said[0]] == 1
+            if not right:
+                self.fails("names", f"{one['path']} の {one['c'] + 1} 色目（{expected}）が、製品では「{channel['label']}」")
 
     def saved(self, space, target: str, revision: str, field: dict, channel: str, matched: dict[str, dict]) -> np.ndarray | None:
         """The figure and the ZIP, and the values of the outlines in it, all of them measured by numpy."""
@@ -546,18 +653,19 @@ class Way:
 
     def detected(self, space, field: dict, colours: list[dict], matched: dict[str, dict]) -> None:
         """The nuclei, on the colour that the screen takes. Where it asks, the answer is what the list knows of the stains."""
-        if not self.api.engine:
-            self.unchecked.append("核の検出：Fiji がない")
-            return
         from cytellect_showcase import build
 
         fid, channels = field["id"], field["image_info"]["channels"]
         proposed, at = screen(fields=[field]).get(fid), self.image.get("nuclei")
-        known = None if at is None else next((cid for cid, one in matched.items() if at < len(colours) and one is colours[at]), None)
-        if proposed and known and proposed != known:
-            self.fails("nuclear_colour", f"「{colours[at]['name'] or at + 1}」ではなく「{matched[proposed]['name'] or proposed}」を核とした")
-        if not proposed and known:
-            self.record["asked"] = True
+        # The screen asks which colour shows the nuclei before anything else, or knows it; of a picture on a bright ground it does neither.
+        if self.record["asked"] != "asked":
+            self.record["asked"] = "asked" if proposed == "" else "decided" if proposed else "none"
+        if not self.api.engine:
+            self.unchecked.append("核の検出：Fiji がない")
+            return
+        known = None if at is None else next((cid for cid, one in matched.items() if one["number"] == at), None)
+        if proposed and proposed != known:
+            self.fails("nuclear_colour", f"「{proposed}」を核とした。一覧では{f' {at + 1} 色目' if at is not None else '、核の色はない'}")
         nuclear = proposed or known
         if not nuclear:
             if self.image["expect"]["answer"] == "automatic":
@@ -662,7 +770,7 @@ def run(args, images: list[dict]) -> int:
             files = [(file.get("path", file["name"]), args.images / image["id"] / file["name"]) for file in image["files"]]
             if missing := [file["name"] for file, (_, path) in zip(image["files"], files, strict=True) if not intact(path, file)]:
                 # Its publisher may not answer now. That is said, and says nothing of the product.
-                record = {"id": image["id"], "answer": "absent", "nuclei": [], "asked": False, "failures": [], "unchecked": [f"画像がない：{'、'.join(missing)}"]}
+                record = {"id": image["id"], "answer": "absent", "nuclei": [], "asked": "none", "failures": [], "unchecked": [f"画像がない：{'、'.join(missing)}"]}
                 note(results, record)
                 print(f"{'::warning::' if os.environ.get('GITHUB_ACTIONS') else ''}{image['id']} was not run: {missing[0]} is not there", flush=True)
                 continue
@@ -679,6 +787,8 @@ def run(args, images: list[dict]) -> int:
             if args.here:
                 api.tidy()
     sheets(args.output)
+    ran = [record for record in map(json.loads, results.read_text(encoding="utf-8").splitlines()) if record["answer"] != "absent"]
+    print(f"{'' if ran else '::warning::NOTHING WAS CHECKED: ' if os.environ.get('GITHUB_ACTIONS') else 'NOTHING WAS CHECKED: '}{len({record['id'] for record in ran})} of {len(images)} images ran, {failed} with a failure", flush=True)
     return failed
 
 
@@ -687,11 +797,14 @@ def report(catalog: dict, output: Path) -> str:
     lines = (output / "results.jsonl").read_text(encoding="utf-8").splitlines()
     results = {record["id"]: record for record in map(json.loads, lines)}  # of an image that ran twice the last
     images = [image for image in catalog["images"] if image["id"] in results]
-    said = [f"{len(images)} 点（一覧は {len(catalog['images'])} 点）\n"]
+    ran = [image for image in images if results[image["id"]]["answer"] != "absent"]
+    said = [f"{len(ran)} 点を動かした（選んだのは {len(images)} 点、一覧は {len(catalog['images'])} 点）\n", *([] if ran else ["**何も確かめていない。** 画像が 1 枚もなかった。\n"])]
     expected = Counter((image["expect"]["answer"], results[image["id"]]["answer"]) for image in images)
     said += [f"| 期待した答え | {' | '.join(ANSWERS.values())} |", "|---|" + "---|" * len(ANSWERS),
              *(f"| {ANSWERS[wanted]} | {' | '.join(str(expected[wanted, answer]) for answer in ANSWERS)} |" for wanted in ANSWERS if any(key[0] == wanted for key in expected))]
-    said.append(f"\n画面が、どの色が核かを尋ねた：{'、'.join(ident for ident, record in results.items() if record['asked']) or 'なし'}\n")
+    asked, decided = ([image for image in images if results[image["id"]]["asked"] == how] for how in ("asked", "decided"))
+    said.append(f"\n画像の代わりに、どの色が核かを尋ねる画面が開く：{len(asked)} 点。うち、一覧で核の色が分かっている {sum('nuclei' in image for image in asked)} 点：{'、'.join(image['id'] for image in asked if 'nuclei' in image)}。"
+                f"ほか：{'、'.join(image['id'] for image in asked if 'nuclei' not in image)}。画面が自分で決めた：{len(decided)} 点\n")
     for axis, title in AXES.items():
         said += [f"### {title}\n", f"| 種類 | 点数 | {' | '.join(ANSWERS.values())} | 不合格のある点 |", "|---|" + "---|" * (len(ANSWERS) + 2)]
         for kind in catalog["kinds"][axis]:

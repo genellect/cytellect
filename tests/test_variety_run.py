@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_api import imports as api_imports
+from cytellect_api import regions as api_regions
 from cytellect_worker import imports as worker
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,19 +29,20 @@ def through(tmp_path, monkeypatch):
     monkeypatch.setattr(api_imports, "RESERVE_BYTES", 0)  # how full the disk of the tests is does not matter
     monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     monkeypatch.setattr(variety_run, "FEWEST_FREE", 0)
-    monkeypatch.setattr(variety_run, "screen", lambda **asked: {"fields": []})
+    monkeypatch.setattr(variety_run, "screen", lambda **asked: {} if "fields" in asked else {"fields": [{"name": "a", "files": [
+        {"path": name, "colour": Path(name).stem.split("_")[1]} for name in asked["paths"]]}] if len(asked["paths"]) > 1 else []})
     from cytellect_showcase import build
     for name in ("drain", "log"):  # the run puts its own there
         monkeypatch.setattr(build, name, getattr(build, name))
 
-    def go(path: Path, **facts):
+    def go(path: Path, *more: Path, **facts):
         kinds = {axis: next(iter(variety.load("catalog.json")["kinds"][axis])) for axis in variety.AXES[:3]}
         image = {"id": "T1", "channels": 3, "z": 1, "t": 1, "width": 512, "height": 512, "bits": 8, "pixel_size_um": PIXEL, "kinds": {**kinds, "look": []},
-                 "expect": {"answer": "outline", "why": "…"}, "files": [{"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}], **facts}
+                 "expect": {"answer": "outline", "why": "…"}, "files": [{"name": one.name, "sha256": hashlib.sha256(one.read_bytes()).hexdigest()} for one in (path, *more)], **facts}
         folder = tmp_path / "images/T1"
         folder.mkdir(parents=True, exist_ok=True)
-        if path.parent != folder:
-            shutil.copy(path, folder)
+        for one in (path, *more):
+            shutil.copy(one, folder)
         failed = variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out"), [image])
         record = json.loads((tmp_path / "out/results.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         assert failed == bool(record["failures"])
@@ -49,17 +51,76 @@ def through(tmp_path, monkeypatch):
 
 
 def altered(monkeypatch, change: str) -> None:
-    """The process that reads the files, with another way to describe their pictures: `sizes`, `channels` and `pixel_size_um` of each."""
+    """The process that reads the files, changed so that the researcher would be shown something false."""
     monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", f"""
-import dataclasses
+import dataclasses, numpy as np
 from cytellect_analysis import importing, open_images
+{change}
+importing.main()
+"""))
+
+
+def described(change: str) -> str:
+    """Another way to describe the pictures of a TIFF: `sizes`, `channels` and `pixel_size_um` of each."""
+    return f"""
 whole = open_images._Tiff.__init__
 def less(self, *given, **named):
     whole(self, *given, **named)
     self.pictures = [dataclasses.replace(one, {change}) for one in self.pictures]
-open_images._Tiff.__init__ = less
-importing.main()
-"""))
+open_images._Tiff.__init__ = less"""
+
+
+# What another reader of this tool has found it to let pass (2026-12-29), and what it stopped already.
+EXCHANGED = """
+colours_of = importing.colours_of
+def other(*given, **named):
+    taken, kind, said = colours_of(*given, **named)
+    if len(taken) > 1: taken[-1].read, taken[-2].read = taken[-2].read, taken[-1].read
+    return taken, kind, said
+importing.colours_of = other"""
+EXCHANGED_FILES = """
+cls = next(one for one in vars(importing).values() if isinstance(one, type) and "_colours" in vars(one))
+colours = cls._colours
+def other(self, seen, taken, *given, **named):
+    if len(taken) > 1: taken[-1].read, taken[-2].read = taken[-2].read, taken[-1].read
+    return colours(self, seen, taken, *given, **named)
+cls._colours = other"""
+LARGEST = """
+colours_of = importing.colours_of
+importing.colours_of = lambda view, time, heights, exported, lossy=False: colours_of(view, time, heights, "largest", lossy)"""
+TIMES_AS_HEIGHTS = """
+viewed = importing.viewed
+def other(plane, picture, choice):
+    view = viewed(plane, picture, choice)
+    own, view.sizes = view.plane, {**view.sizes, "Z": view.sizes["T"], "T": view.sizes["Z"]}
+    view.plane = lambda c, z, t: own(c, t, z)
+    return view
+importing.viewed = other"""
+CLIPPED = """
+colours_of = importing.colours_of
+def limited(read):
+    def values():
+        planes = read()
+        own = np.asarray(planes.values)
+        return dataclasses.replace(planes, values=np.minimum(own, np.percentile(own, 99.95).astype(own.dtype)))
+    return values
+def other(*given, **named):
+    taken, kind, said = colours_of(*given, **named)
+    for one in taken: one.read = limited(one.read)
+    return taken, kind, said
+importing.colours_of = other"""
+TALL = """
+plausible_size = importing.plausible_size
+def other(x, y):
+    size = plausible_size(x, y)
+    return size and (size[0], 2 * size[1])
+importing.plausible_size = other"""
+LOST_FILE = """
+whole = open_images._Tiff.__init__
+def other(self, path, *given, **named):
+    if "FITC" in str(path): raise ValueError("x")
+    whole(self, path, *given, **named)
+open_images._Tiff.__init__ = other"""
 
 
 def kinds(record) -> set[str]:
@@ -74,6 +135,53 @@ def stack(tmp_path):
     return path
 
 
+@pytest.fixture
+def films(tmp_path):
+    """The three colours of the real image as the moments of a file of ImageJ, as red, green and blue, and as a file for each."""
+    pixels, unit = tifffile.imread(LSM), {"resolution": (1 / PIXEL, 1 / PIXEL), "imagej": True}
+    paths = {name: tmp_path / name for name in ("film.tif", "rgb.tif", "a_DAPI.tif", "a_FITC.tif", "a_Cy5.tif")}
+    tifffile.imwrite(paths["film.tif"], pixels, **unit, metadata={"axes": "TYX", "unit": "um"})
+    tifffile.imwrite(paths["rgb.tif"], np.moveaxis(pixels, 0, -1), photometric="rgb")
+    for plane, name in zip(pixels, ("a_DAPI.tif", "a_FITC.tif", "a_Cy5.tif"), strict=True):
+        tifffile.imwrite(paths[name], plane, **unit, metadata={"axes": "YX", "unit": "um"})
+    return paths
+
+
+SET = ("a_DAPI.tif", "a_FITC.tif", "a_Cy5.tif")
+RGB = {"pixel_size_um": None}
+
+
+def test_the_other_forms_of_the_image_pass(through, films):
+    for names, facts in ((SET, {}), (("rgb.tif",), RGB), (("film.tif",), {"channels": 1, "t": 3})):
+        record, _ = through(*(films[name] for name in names), **facts)
+        assert record["failures"] == [], record
+
+
+@pytest.mark.parametrize(("change", "names", "facts", "kind"), [
+    (EXCHANGED, (), {}, "names"), (EXCHANGED, ("rgb.tif",), RGB, "names"), (EXCHANGED_FILES, SET, {}, "names"),
+    (LARGEST, ("rgb.tif",), RGB, "colours"), (TIMES_AS_HEIGHTS, ("film.tif",), {"channels": 1, "t": 3}, "t"),
+    (CLIPPED, (), {}, "values"), (TALL, (), {}, "size"), (LOST_FILE, SET, {}, "refused"),
+])
+def test_what_would_show_a_researcher_something_false_fails(through, films, monkeypatch, change, names, facts, kind):
+    altered(monkeypatch, change)
+    record, said = through(*([films[name] for name in names] or [LSM]), **facts)
+    assert kind in kinds(record), record
+    assert "a_FITC.tif" in said if change is LOST_FILE else True
+
+
+def test_a_line_that_names_another_plane_than_the_one_that_was_used_fails(through, stack, films, monkeypatch):
+    whole = api_regions.reading_lines
+
+    def otherwise(reading):
+        for axis, name in (("heights", "first"), ("times", "used")):
+            if reading.get(axis):
+                reading = {**reading, axis: {**reading[axis], name: min(reading[axis][name] + 1, 2)}}
+        return whole(reading)
+    monkeypatch.setattr(api_regions, "reading_lines", otherwise)
+    assert "lines" in kinds(through(stack, channels=1, z=3)[0])
+    assert "lines" in kinds(through(films["film.tif"], channels=1, t=3)[0])
+
+
 def test_an_image_that_loses_nothing_passes(through, stack):
     record, said = through(LSM)
     assert (record["failures"], record["answer"], record["fields"]) == ([], "outline", 1), record
@@ -85,23 +193,35 @@ def test_an_image_that_loses_nothing_passes(through, stack):
 
 def test_an_image_that_could_not_be_fetched_is_not_run_and_said(through):
     record, said = through(LSM, files=[{"name": LSM.name, "sha256": "0" * 64}])
-    assert (record["answer"], record["failures"]) == ("absent", []) and "画像がない：septin.lsm" in said
+    assert (record["answer"], record["failures"]) == ("absent", []) and "画像がない：septin.lsm" in said and "何も確かめていない" in said
+
+
+def test_what_the_pixels_of_red_green_and_blue_are():
+    pixels = tifffile.imread(LSM)
+    empty, half = np.zeros_like(pixels[0]), (pixels[0] / 2).astype(np.uint8)
+    assert [variety_run.one_colour(planes) for planes in ([pixels[0]] * 3, [empty, pixels[0], empty], [half, pixels[0], empty], list(pixels))] == [
+        "equal", "one_hue", "one_hue", "three"]
+
+
+def test_what_tells_the_files_of_a_set_apart():
+    names = ["a_s1_w1248254b0.tif", "a_s1_w29fd6a02e.tif"]
+    assert [variety_run.own_part(name, [other for other in names if other != name]) for name in names] == ["w1248254b0", "w29fd6a02e"]
 
 
 def test_a_colour_that_is_dropped_fails(through, monkeypatch):
-    altered(monkeypatch, 'sizes={**one.sizes, "C": one.sizes["C"] - 1}, channels=one.channels[:-1]')
+    altered(monkeypatch, described('sizes={**one.sizes, "C": one.sizes["C"] - 1}, channels=one.channels[:-1]'))
     record, said = through(LSM)
     assert kinds(record) == {"colours"} and "| 色が、知らせずに落ちる | " in said
 
 
 def test_planes_along_z_that_are_dropped_fail(through, stack, monkeypatch):
-    altered(monkeypatch, 'sizes={**one.sizes, "Z": 1}')
+    altered(monkeypatch, described('sizes={**one.sizes, "Z": 1}'))
     record, said = through(stack, channels=1, z=3)
-    assert kinds(record) == {"z"} and "ファイルに 3、製品は 1" in said
+    assert "z" in kinds(record) and "ファイルに 3、画面の文ではなし" in said
 
 
 def test_a_pixel_size_that_is_doubled_fails(through, monkeypatch):
-    altered(monkeypatch, "pixel_size_um=tuple(2 * size for size in one.pixel_size_um)")
+    altered(monkeypatch, described("pixel_size_um=tuple(2 * size for size in one.pixel_size_um)"))
     record, _ = through(LSM)
     assert kinds(record) == {"size"}
 
@@ -127,7 +247,7 @@ def test_values_that_are_not_those_of_the_file_fail(through, monkeypatch):
 
 def test_the_ways_to_read_a_record_of_ome():
     old = '<OME><Image><Pixels DimensionOrder="XYZCT" PixelType="uint8" SizeC="2" SizeT="1" SizeX="8" SizeY="8" SizeZ="3"/><LogicalChannel Name="DAPI"/><LogicalChannel Name="GFP"/></Image></OME>'
-    assert variety_run.of_ome(old) == ({"C": 2, "Z": 3, "T": 1}, "ZCT", ["DAPI", "GFP"])
+    assert variety_run.of_ome(old) == ({"C": 2, "Z": 3, "T": 1}, "ZCT", [("DAPI",), ("GFP",)])
     assert [variety_run.spoken(name) for name in ("c1", "Channel:0:1", None, "Alexa 488")] == ["", "", "", "alexa488"]
 
 

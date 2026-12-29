@@ -24,9 +24,11 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +39,8 @@ AXES = ("target", "mode", "file", "look")
 SHARE = 5  # Of the images chosen by hand, one source has a fifth at most.
 IN_CI = 60_000_000  # bytes of the images that the CI takes
 STEP = 8 * 1024 * 1024
+SILENCE = 30  # seconds that a host may say nothing
+AT_ONCE = 8  # hosts
 BROKEN = (OSError, EOFError, http.client.HTTPException, zlib.error, zipfile.BadZipFile)
 
 
@@ -73,6 +77,11 @@ def problems(catalog: dict) -> list[str]:
             if not (re.fullmatch(r"[0-9a-f]{64}", file["sha256"]) and file["bytes"] > 0 and file["url"].startswith("https://")
                     and plain(file["name"]) and all(map(plain, file.get("path", file["name"]).split("/")))):
                 found.append(f"{name}: {file['name']}")
+        colours = image.get("colours")
+        if colours is not None and not (len(colours) == image["channels"] and image.get("colours_why")) or "exception" in image and not image["exception"].get("why"):
+            found.append(f"{name}: what is right for this image alone has no reason")
+        if any("part_of" in file and file["part_of"] not in [other["name"] for other in image["files"]] for file in image["files"]):
+            found.append(f"{name}: a file is part of one that is not listed")
         # Which colour shows the nuclei, counted from 0 over the files in their order; none where nobody knows.
         if "nuclei" in image and not (isinstance(image["nuclei"], int) and image["nuclei"] >= 0):
             found.append(f"{name}: the colour of the nuclei")
@@ -99,7 +108,7 @@ def ask(url: str, span: tuple[int, int] | None = None):
     request = urllib.request.Request(url, headers={"User-Agent": "image-fetch/1.0", **({"Range": f"bytes={span[0]}-{span[1]}"} if span else {})})
     for wait in (2, 8, 20, None):
         try:
-            return urllib.request.urlopen(request, timeout=120)
+            return urllib.request.urlopen(request, timeout=SILENCE)
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             if wait is None or isinstance(error, urllib.error.HTTPError) and error.code not in (429, 500, 502, 503, 504):
                 raise
@@ -197,21 +206,32 @@ def fetch(catalog: dict, output: Path, ids=(), kinds=(), ci=False) -> int:
     images = chosen(catalog, ids, kinds, ci)
     if not all(plain(name) for image in images for name in (image["id"], *(file["name"] for file in image["files"]))):
         raise SystemExit("A name in the list would leave the output folder")
-    failed = 0
+    hosts = collections.defaultdict[str, list[tuple[dict, dict]]](list)
     for image in images:
-        folder = output / image["id"]
-        folder.mkdir(parents=True, exist_ok=True)
+        (output / image["id"]).mkdir(parents=True, exist_ok=True)
         for file in image["files"]:
-            target = folder / file["name"]
+            hosts[urllib.parse.urlsplit(file["url"]).netloc].append((image, file))
+
+    def of_one_host(files: list[tuple[dict, dict]]) -> int:
+        """One file after the other. Of a host that does not answer the rest is not waited for."""
+        failed, silent = 0, False
+        for image, file in files:
+            target = output / image["id"] / file["name"]
             try:
                 if not (target.is_file() and target.stat().st_size == file["bytes"]
                         and hashlib.sha256(target.read_bytes()).hexdigest() == file["sha256"]):
+                    if silent:
+                        raise ConnectionError("its host does not answer")
                     take(file, target)
                 print(image["id"], file["name"], flush=True)
             except (*BROKEN, ValueError, KeyError) as error:
                 failed += 1
+                silent = silent or isinstance(error, OSError) and not isinstance(error, urllib.error.HTTPError)
                 print(f"{image['id']} {file['name']}: {type(error).__name__} {error}", file=sys.stderr, flush=True)
-    return failed
+        return failed
+
+    with ThreadPoolExecutor(AT_ONCE) as together:
+        return sum(together.map(of_one_host, hosts.values()))
 
 
 def draw(sources: dict, catalog: dict, count: int, seed: int) -> list[dict]:
