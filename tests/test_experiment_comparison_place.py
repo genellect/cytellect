@@ -98,6 +98,24 @@ def test_a_stain_around_the_nucleus_is_measured_with_the_ring(tmp_path):
     assert "ring" not in legend and "The place of a stain (stain-place/1.0.0) is decided once for all images together" in methods
 
 
+@pytest.mark.parametrize("asked_for", [("mean", "cell"), ("mean", "automatic"), ("log2_nucleus_over_ring", None), ("positive_fraction", "cell")])
+def test_a_stain_with_another_id_in_some_images_is_measured_at_the_same_place(asked_for):
+    """The rings, the backgrounds and the name of the stain are read under the ID that the colour has in every image."""
+    metric, place = asked_for
+    more = {"shift": 0.0} if metric == "positive_fraction" else {}
+    first, second = quarters(), quarters()
+    report, config = second
+    for fid in ("A01-1", "A12-3"):
+        report["field_tables"][fid] = json.loads(json.dumps(report["field_tables"][fid]).replace('"channel_id": "edu"', '"channel_id": "c2"'))
+        info = config["field_snapshot"][fid]["image_info"]
+        info["channels"][0]["channel_id"] = "c2"
+        info["acquisition"]["channels"] = {"c2": info["acquisition"]["channels"]["edu"]}
+    one, other = compare(first, metric, place, **more), compare(second, metric, place, **more)
+    assert units(other) == units(one) and len(units(one)) == 8 and other.get("place") == one.get("place")
+    judged = [[(row["field_id"], row["region_id"], row["positive"]) for row in result.get("nucleus_ledger", [])] for result in (one, other)]
+    assert judged[0] == judged[1] and bool(judged[0]) == (metric == "positive_fraction")
+
+
 def test_the_groups_do_not_enter_the_place():
     """The wells themselves differ in it. Whichever is called what, a comparison has one place for both."""
     analysis = quarters()
