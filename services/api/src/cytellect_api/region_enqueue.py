@@ -155,10 +155,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     calibration_updates = {}
     if body.reuse_revision:
         parent = store.one(revisions, id=body.reuse_revision)
-        if not parent or parent["state"] != "succeeded" or not parent["result_dir"]:
+        # That of another workspace is answered like one that does not exist.
+        if not parent or parent["workspace_id"] != wid or parent["state"] != "succeeded" or not parent["result_dir"]:
             raise HTTPException(409, "parent_revision_unavailable")
-        if parent["workspace_id"] != wid:
-            raise HTTPException(404, "revision_not_found")
         if not set(parent["config"]["field_ids"]).issubset({f["id"] for f in selected}):
             raise HTTPException(409, "batch_must_include_reused_fields")
         if (parent["config"]["recipe"] != body.recipe.model_dump(mode="json")

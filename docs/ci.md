@@ -73,6 +73,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 - **ローカル版の Web 出力**（`web`）：生成するファイルが配布物の許可リストに収まるか。例：`sitemap.xml` を加えたとき。パッケージ化のスクリプトを変えたときも実行する。
 - **Web サービス用の画面の書き出し**（`web`）：書き出したファイルが、決めた一覧に収まるか。例：画面や `apps/web/public` のフォルダーを足したとき（[一覧の直し方](web.md#web-service-build)）。
 - **本番の Web コンテナのビルド範囲**（`web`）：Web と契約のコードが相対パスで読み込むファイルを、`infra/Dockerfile.web` がすべてコピーしているか（`scripts/check_web_container_context.py`）。`next build` は試験ファイルも型検査するため、例えば試験が共有する `fixtures/` の JSON を読むときに要る。`infra/Dockerfile.web` を変えたときも実行する。
+- **研究室ごとの区切り**（`python-tests`）：Web サービスの API のすべての窓口が、別の研究室の人とログインのない人を断るか（`tests/test_route_access.py`）。窓口、または本文や問い合わせに番号を足したときは、[`tests/route_access_cases.py`](../tests/route_access_cases.py) の表に、冒頭の説明に沿って行を足す。行がないと失敗する。
 
 公開デモがブラウザで動かす Cytellect のホイールは、PR では作り直しを求めない（Python を変える PR がすべてホイールで競合するため）。`main` への push で解析のソースとのずれを警告として示し、ずれていれば作り直す（[公開デモ](showcase.md)）。デプロイの中で作る形に移す予定。
 
