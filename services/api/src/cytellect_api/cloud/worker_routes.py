@@ -125,7 +125,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         """The job, for the first container that shows its ticket, and for the same one again. And when it started."""
         with store.transaction() as conn:
             now = store.now(conn)
-            if worker["reading"] != reading.VERSION and job_queue.put_off(conn, claims["job"], claims["attempt"], now):
+            if worker.get("reading") != reading.VERSION and job_queue.put_off(conn, claims["job"], claims["attempt"], now):
                 return None
             job = job_queue.start(conn, claims["job"], claims["attempt"], claims["stage"], worker["version"], now)
             if job is not None:
@@ -153,7 +153,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
                     conn, now, containers={pool: room[pool]}, limit=1, probe=probe, budget=settings.budget_usd)
                 if not handed:
                     return None
-                if worker["reading"] == reading.VERSION or not job_queue.put_off(conn, handed[0].job, handed[0].attempt, now):
+                if worker.get("reading") == reading.VERSION or not job_queue.put_off(conn, handed[0].job, handed[0].attempt, now):
                     break
                 probe = False  # That would give the same one again.
             job = job_queue.start(conn, handed[0].job, handed[0].attempt, handed[0].stage, worker["version"], now)
@@ -168,7 +168,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         if not isinstance(worker.get("nonce"), str) or not all(value is None or isinstance(value, str) and len(value) <= 200 for value in worker.values()):
             raise HTTPException(422, "invalid_request_parameters")
         number = said.get("reading") if isinstance(said, dict) else None
-        return {**worker, "reading": number if type(number) is int else None}
+        return {**worker, **({"reading": number} if type(number) is int else {})}
 
     def started(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
         found = begun(claims, container(body))

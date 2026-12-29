@@ -38,6 +38,7 @@ import uvicorn
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cytellect_api.app import create_app
+from cytellect_api.cloud import app as cloud_app
 from cytellect_api.cloud.cli import prepare_database
 from cytellect_api.config import Settings
 
@@ -164,6 +165,8 @@ def main() -> None:
         state = ["--persist-to", str(folder / "state")]
         subprocess.run([*wrangler, "d1", "execute", "DB", "--local", "--yes", "-c", "relay.json", *state, "--file", "seed.sql"],
                        cwd=folder, env=environment, check=True, stdout=subprocess.DEVNULL)
+        # The browser tests register their images one by one (apps/web/cloud-tests/imports.ts), until the object store is here.
+        cloud_app.REMOVED_ROUTES = tuple(route for route in cloud_app.REMOVED_ROUTES if route not in cloud_app.REGISTRATION)
         api = create_app(Settings(
             folder / "data", app_origin=address, retention_seconds=30 * 86400, runtime="cloud", environment="staging",
             code_revision=json.loads((SCREENS / "version.json").read_text())["commit"], identity_keys=(folder / "keys/identity-public.json").read_text()))

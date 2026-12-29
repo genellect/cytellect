@@ -30,12 +30,19 @@ RUNS = re.compile(r"/v1/workspaces/([^/]+)/runs")
 
 # Not in the Web service: people sign in at the relay, and nobody adds images to the earlier workflow (the screen /legacy).
 # The files of an import go straight to the object storage (arrivals.py).
+# So nobody sends an image through this API any more.
+REGISTRATION = (
+    ("POST", "/v1/intake/inspect"),
+    ("POST", "/v1/workspaces/{wid}/region-fields"),
+    ("POST", "/v1/workspaces/{wid}/region-fields/ome"),
+)
 REMOVED_ROUTES = (
     ("POST", "/v1/invitations/redeem"),
     ("DELETE", "/v1/session"),
     ("POST", "/v1/workspaces/{wid}/synthetic"),
     ("POST", "/v1/workspaces/{wid}/fields"),
     ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"),
+    *REGISTRATION,
 )
 
 # Those who ask /v1/ready wait for 10 seconds, the way to this container included. It answers within READY_SECONDS, whatever the

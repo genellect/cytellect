@@ -306,14 +306,15 @@ def test_the_calculations_do_not_know_where_they_run():
 
 # The routes
 
-ASKED_BY_CONTAINERS = ("start", "claim", "heartbeat", "outputs", "finish")  # services/app-worker/src/route.ts lets these through
+ASKED_BY_CONTAINERS = ("start", "claim", "heartbeat", "outputs", "reading", "finish")  # services/app-worker/src/route.ts lets these through
 
 
-def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):
+def test_the_service_has_the_routes_of_the_pc_version_but_eight(tmp_path):
     here, there = create_app(Settings(tmp_path / "pc")), service(tmp_path / "service")
     removed = {("POST", "/v1/invitations/redeem"): 404, ("DELETE", "/v1/session"): 405,
               ("POST", "/v1/workspaces/{wid}/synthetic"): 404, ("POST", "/v1/workspaces/{wid}/fields"): 405,
-              ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): 405}
+              ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): 405, ("POST", "/v1/intake/inspect"): 404,
+              ("POST", "/v1/workspaces/{wid}/region-fields"): 405, ("POST", "/v1/workspaces/{wid}/region-fields/ome"): 404}
     assert operations(here) - operations(there) == set(removed)
     assert operations(there) - operations(here) == {("GET", "/v1/ready"), ("GET", "/v1/jobs/{jid}/files/{name}/link"),
                                                       *(("POST", f"/v1/workspaces/{{wid}}/imports/{{iid}}/{name}") for name in ("addresses", "arrived")),
@@ -324,7 +325,7 @@ def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):
     client = signed_in(there)
     wid = client.post("/v1/workspaces", json={"title": "w"}).json()["id"]
     for (method, path), status in removed.items():
-        request = {"files": {"dapi": ("dapi.tif", b"", "image/tiff")}} if path.endswith("fields") else {"json": {"token": "x" * 40}}
+        request = {"files": {"dapi": ("dapi.tif", b"", "image/tiff")}} if path.endswith(("fields", "/ome", "/inspect")) else {"json": {"token": "x" * 40}}
         assert client.request(method, path.replace("{wid}", wid), **request).status_code == status, path
     # The others of the same paths stay.
     assert client.get(f"/v1/workspaces/{wid}/fields").json() == [] and client.get("/v1/session").status_code == 200
@@ -670,7 +671,7 @@ def test_every_answer_names_the_version_and_the_request(numbered):
             (404, member.get("/v1/nothing")), (405, member.put("/v1/health")), (422, member.post("/v1/workspaces", json={"title": ""})),
             (500, member.get("/v1/broken")),
             # Two that are answered before they reach a route: an upload without a session, and what a browser asks first.
-            (401, stranger.post(f"/v1/workspaces/{NUMBER}/region-fields", headers=HEADERS)),
+            (401, stranger.post(f"/v1/workspaces/{NUMBER}/tables", headers=HEADERS)),
             (200, stranger.options("/v1/workspaces", headers={"origin": ORIGIN, "access-control-request-method": "POST"}))):
         assert (response.status_code, response.headers["x-cytellect-version"]) == (status, COMMIT)
         numbers.add(str(uuid.UUID(response.headers["x-request-id"])))

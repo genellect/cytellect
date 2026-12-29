@@ -752,7 +752,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 
 **戻し方** RB-5。
 
-**注意** 画像を本文で受ける 3 つの窓口（`POST` の `/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome`）を `cloud` から外すのは W13-3。それまで、ブラウザの試験（W09-1）が、画像を登録するのに使う。
+**注意** 画像を本文で受ける 3 つの窓口（`POST` の `/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome`）は、W13-3 が `cloud` から外した（`api/cloud/app.py` の `REGISTRATION`）。ブラウザーの試験（W09-1）の `cloud_stack.py` だけは、保管先を持つまで（W14-2）、この 3 つを残して画像を登録する。
 
 ### W13-3 取り込みを解析の台で読む
 
@@ -822,6 +822,12 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 - コマンド：`uv run --extra cloud pytest tests/test_cloud_reading.py tests/test_import_worker.py tests/test_import_steps.py`
 
 **完了の条件** 同じファイルから、PC 版と同じ画像が、読めた順に出る。どこで止まっても、画像が欠けず、2 つにならず、続きから終わる。
+
+**公開の途中と、記録**
+- 公開は、API を台より前に置く。数分の間は、前の版の台が新しい API に話しかける。台は `start` で、話せる `reading` の版を伝える。版が違う台には取り込みを渡さず、失敗にもしない。定期処理の試しで、新しい台が読む。読んでいる途中で API が替わった時も同じ。
+- 約束（`reading` の依頼と答えの形）を変える時は、`api/cloud/reading.py` の `VERSION` を増やす。
+- 入口がまだ `reading` を通さない時（404）は、保管先につながらない時と同じに待つ。
+- 失敗の理由は、API の記録に、仕事の番号、コード、例外の型、止まったコードの場所で残す。ファイルの名前と例外の文は、台も API も書かない。画像にならなかったファイルは、理由ごとの件数だけを残す（`import_left`）。
 
 **戻し方** RB-5。`("POST", "/v1/workspaces/{wid}/imports")` を `REMOVED_ROUTES` に戻すと、新しい取り込みを受け付けない。
 
