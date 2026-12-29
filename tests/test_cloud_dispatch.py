@@ -181,7 +181,7 @@ def test_a_provider_that_fails_once_is_asked_again(store, settings):
     assert first == second and state(store, jid, "state", "call_id", "attempts", "dispatches") == ("running", "the second call", 1, 1)
 
 
-def test_a_job_that_the_provider_does_not_take_waits(store, settings, caplog):
+def test_a_job_that_the_provider_does_not_take_waits(store, settings, caplog, capsys):
     wid = workspace(store)
     lost, kept = job(store, wid, 1.0), job(store, wid, 2.0)
 
@@ -197,7 +197,8 @@ def test_a_job_that_the_provider_does_not_take_waits(store, settings, caplog):
     assert state(store, lost, "state", "waiting", "attempts", "dispatches", "lease_until") == ("queued", "workers", 0, 0, 0)
     assert state(store, kept, "state", "call_id") == ("running", "a call")
     # The log names what happened, and holds no ticket.
-    assert caplog.text.count("spawn_failed ConnectionError") == 2 and "v1." not in caplog.text
+    written = capsys.readouterr().out
+    assert written.count('"event": "spawn_failed"') == written.count('"error": "ConnectionError"') == 2 and "v1." not in written + caplog.text
     # Only the maintenance tries it again, until a container starts.
     assert dispatch(store, settings, provider) == 0 and len(provider.calls) == 3
     assert started(store, next(ticket for _, ticket in provider.calls if read(ticket)["job"] == kept)) is not None
@@ -655,14 +656,15 @@ def test_the_jobs_are_handed_over_under_the_number_of_the_request(answering, mon
 
 @pytest.mark.parametrize("error", [cloud_app.HTTPException(503, "busy_try_again"), CommitUnanswered(), RuntimeError("a private name")],
                          ids=lambda error: type(error).__name__)
-def test_the_answer_stays_202_when_nothing_could_be_handed_over(answering, caplog, error):
+def test_the_answer_stays_202_when_nothing_could_be_handed_over(answering, caplog, capsys, error):
     """The job is saved. The next one that ends hands it over, or the maintenance."""
     _, client, calls, outcomes = answering
     outcomes[:] = [error, None]
-    assert client.get("/v1/answer/202").status_code == 202 and len(calls) == 2 and "dispatch_failed" not in caplog.text
+    assert client.get("/v1/answer/202").status_code == 202 and len(calls) == 2 and "dispatch_failed" not in capsys.readouterr().out
     outcomes[:] = [error, error]
     assert client.get("/v1/answer/202").json() == {"status": 202} and len(calls) == 4
-    assert caplog.text.count(f"dispatch_failed {type(error).__name__}") == 1 and "a private name" not in caplog.text
+    written = capsys.readouterr().out
+    assert written.count("dispatch_failed") == written.count(f'"error": "{type(error).__name__}"') == 1 and "a private name" not in written + caplog.text
 
 
 def test_the_answer_waits_until_the_jobs_are_handed_over(tmp_path, monkeypatch):

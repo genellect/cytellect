@@ -3,7 +3,6 @@ call: jobs whose containers have gone wait again, and those that wait are handed
 
 import base64
 import json
-import logging
 import random
 import time
 from collections.abc import Sequence
@@ -17,10 +16,10 @@ from ..db import Store, jobs, workspaces
 from ..purge import purge_workspace, rows_after_purge
 from . import job_queue
 from .dispatch import dispatch
+from .logs import described, log
 
 AT_ONCE = 5  # Workspaces that one call removes.
 REMOVING_SECONDS = 60.0  # after which it begins no further one: the clock waits for 120 seconds.
-log = logging.getLogger(__name__)
 
 
 def caller(headers: Headers) -> str | None:
@@ -61,7 +60,7 @@ def remove_expired(store: Store, failures: list[Exception]) -> int:
                 with store.read() as conn:  # It stays while a container still writes there.
                     removed += conn.execute(select(workspaces.c.title).where(workspaces.c.id == wid)).scalar() == ""
         except Exception as error:
-            log.error("removal_failed %s %s", wid, type(error).__name__)  # Its text can hold a name.
+            log("removal_failed", "ERROR", workspace_id=wid, **described(error))
             failures.append(error)
     return removed
 
@@ -80,8 +79,7 @@ def connect_maintenance(api: FastAPI, settings: Settings, store: Store) -> None:
             running, waiting = (conn.execute(select(func.count()).select_from(jobs).where(jobs.c.state == state)).scalar_one()
                                 for state in ("running", "queued"))
         done = {"returned": returned, "handed": handed, "expired": expired, "running": running, "waiting": waiting}
-        # Cloud Run takes a line of JSON as a record of the log. Nothing shows what `logging` gets below a warning.
-        print(json.dumps({"severity": "ERROR" if failures else "INFO", "event": "tick", **done}), flush=True)
+        log("tick", "ERROR" if failures else "INFO", **done)
         if failures:
             raise HTTPException(500, "maintenance_incomplete")
         return done

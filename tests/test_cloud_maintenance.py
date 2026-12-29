@@ -57,6 +57,10 @@ def later(monkeypatch):
     return lambda seconds: passed.__setitem__(0, passed[0] + seconds)
 
 
+def lines(text):
+    return [json.loads(line) for line in text.splitlines()]
+
+
 def tick(client, **headers):
     return client.post(TICK, headers={"authorization": token(), **headers})
 
@@ -179,7 +183,7 @@ def test_one_call_removes_five_and_the_next_the_rest(tmp_path):
 
 
 @pytest.mark.parametrize("fault", [OSError("a private name"), ValueError("objects_left")])  # The second is of the storage (cloud/files.py).
-def test_a_workspace_that_cannot_be_removed_keeps_no_other_one_and_is_reported(tmp_path, monkeypatch, caplog, capsys, fault):
+def test_a_workspace_that_cannot_be_removed_keeps_no_other_one_and_is_reported(tmp_path, monkeypatch, capsys, fault):
     api, client = service(tmp_path, **STAGING)
     store, now = api.state.store, time.time()
     stuck, other, waiting = kept(store, now - 2 * DAY), kept(store, now - DAY), job(store, workspace(store, "lab", expires=now + DAY))
@@ -192,10 +196,11 @@ def test_a_workspace_that_cannot_be_removed_keeps_no_other_one_and_is_reported(t
     monkeypatch.setattr(maintenance, "purge_workspace", purge)
     answer = tick(client)
     assert (answer.status_code, answer.json()) == (500, {"detail": "maintenance_incomplete"})
-    assert [record.getMessage() for record in caplog.records if record.name == maintenance.__name__] == [
-        f"removal_failed {stuck} {type(fault).__name__}"]
-    assert json.loads(capsys.readouterr().out) == {
-        "severity": "ERROR", "event": "tick", "returned": 0, "handed": 1, "expired": 1, "running": 1, "waiting": 0}
+    written = capsys.readouterr().out
+    failed, done, _ = lines(written)
+    assert (failed["event"], failed["severity"], failed["workspace_id"], failed["error"]) == ("removal_failed", "ERROR", stuck, type(fault).__name__)
+    assert done.items() >= {"severity": "ERROR", "event": "tick", "returned": 0, "handed": 1, "expired": 1, "running": 1, "waiting": 0}.items()
+    assert "a private name" not in written and "objects_left" not in written
     assert left(store, stuck)[2] and not left(store, other)[2] and store.one(jobs, id=waiting)["state"] == "running"
     monkeypatch.undo()
     assert tick(client).json()["expired"] == 1
@@ -242,7 +247,7 @@ def test_what_comes_back_after_a_removal_is_removed_again(tmp_path):
     assert tick(client).json()["expired"] == 0 and left(store, wid) == (0, False, False)
 
 
-def test_a_run_that_cannot_go_on_keeps_nothing_else_from_being_done(tmp_path, monkeypatch, caplog):
+def test_a_run_that_cannot_go_on_keeps_nothing_else_from_being_done(tmp_path, monkeypatch, capsys):
     api, client = service(tmp_path, **STAGING)
     store, now = api.state.store, time.time()
     damaged, fine = sorted(workspace(store, "lab", expires=now + DAY) for _ in range(2))
@@ -263,10 +268,13 @@ def test_a_run_that_cannot_go_on_keeps_nothing_else_from_being_done(tmp_path, mo
     assert (answer.status_code, answer.json()) == (500, {"detail": "maintenance_incomplete"})
     assert store.one(jobs, id=waiting)["state"] == "running" and not left(store, over)[2]
     assert {row["workspace_id"]: row["state"] for row in store.rows(workspace_analysis_runs)} == {damaged: "running", fine: "succeeded"}
-    assert f"advance_failed {damaged} KeyError" in caplog.text and "private" not in caplog.text
+    written = capsys.readouterr().out
+    [failed] = [line for line in lines(written) if line["event"] == "advance_failed"]
+    assert (failed["severity"], failed["workspace_id"], failed["error"]) == ("ERROR", damaged, "KeyError") and "private" not in written
 
 
 def test_each_call_leaves_a_line_of_json_in_the_log(tmp_path, capsys):
     _, client = service(tmp_path)
     counts = tick(client).json()
-    assert json.loads(capsys.readouterr().out) == {"severity": "INFO", "event": "tick", **counts}
+    done, _ = lines(capsys.readouterr().out)
+    assert done.items() >= {"severity": "INFO", "event": "tick", **counts}.items()

@@ -54,8 +54,13 @@ const pass = (milliseconds: number) => vi.advanceTimersByTimeAsync(milliseconds)
 const logged = (["log", "info", "warn", "error", "debug"] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => undefined));
 afterEach(() => {
   vi.useRealTimers(); vi.unstubAllGlobals();
-  // The entry writes nothing, in none of the situations below.
-  for (const spy of logged) expect(spy).not.toHaveBeenCalled();
+  // In all the situations below the entry writes lines of this form alone: nothing of an address, a cookie or a person.
+  const [log, ...others] = logged;
+  for (const spy of others) expect(spy).not.toHaveBeenCalled();
+  for (const [line] of log.mock.calls) {
+    expect(line).toMatch(/^\{"time":"[0-9TZ:.-]+","severity":"(WARNING|ERROR)","event":"request",("request_id":"[0-9a-f-]{36}",)?"route":"[a-z-]+","method":"[A-Z]+",("code":"[a-z_]+",)?"status":\d+,"ms":\d+\}$/);
+  }
+  log.mockClear();
 });
 
 type Answer = Response | Promise<Response>;
