@@ -58,13 +58,15 @@ export function unusedMarks(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths"
     const runs = [...at].map(([value, ids]) => ({value: value.replaceAll(" ", ""), of: new Set(ids.map(id => runOf.get(id)!))}));
     return new Set(runs.flatMap(({of}) => [...of])).size === runs.reduce((sum, {of}) => sum + of.size, 0) && !runs.some(({value, of}) => [...of].every(run => run.includes(value)));
   };
-  for (const [key, {size, values}] of matesOf(reading, stands)) for (const [place, at] of values) for (const id of [...at.values()].flat()) {
-    const {group = null, second = null, unit = null} = reading.fields.get(id) ?? {};
-    if (key.startsWith("group ") && READ.test(place) && at.size > 1) say(place, id, place === "group" ? reading.groups[group!] : place === "second" ? reading.second[second!] : reading.said.get(id)!.get(place)!);
-    else if (key.startsWith(unitIn) && place === "unit" && at.size > 1) say(place, id, unit!.label);
+  for (const [key, {size, values}] of matesOf(reading, stands)) for (const [place, at] of values) {
+    const inGroup = key.startsWith("group "), parts = at.size > 1, read = inGroup && READ.test(place) && parts, unit = key.startsWith(unitIn) && place === "unit" && parts;
     // A mark that goes with the runs of a group, and is not their name (mice of SD3, mice of SD6), parts them all the same.
-    else if (key.startsWith("group ") && place.startsWith("mark") && at.size > 1 && byRun(at)) say(place, id, reading.said.get(id)!.get(place)!.replaceAll(" ", ""));
-    else if (key.startsWith("group ") && WORD.test(place) && at.get("")!.length < size) {const text = reading.said.get(id)!.get(place)!;if (!known.has(fold(text))) say("word", id, text);}
+    const mark = inGroup && place.startsWith("mark") && parts && byRun(at), word = inGroup && WORD.test(place) && at.get("")!.length < size;
+    if (read || unit || mark || word) for (const id of [...at.values()].flat()) {
+      const own = reading.fields.get(id)!, text = reading.said.get(id)!.get(place)!;
+      if (word) {if (!known.has(fold(text))) say("word", id, text);}
+      else say(place, id, unit ? own.unit!.label : place === "group" ? reading.groups[own.group!] : place === "second" ? reading.second[own.second!] : mark ? text.replaceAll(" ", "") : text);
+    }
   }
   const used = [...texts].map(([place, of]) => ({why: place === "word" ? "word" as const : "unit" as const, where: "", of, scope: () => ""}));
   return [...used, ...reading.unread.map(({why, of, where = ""}) => ({why, of, where, scope: cell}))].flatMap(({why, of, where, scope}): Array<UnusedMarks & {rank: number}> => {
