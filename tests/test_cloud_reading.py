@@ -726,6 +726,47 @@ def test_an_image_does_not_take_the_number_of_another_one(web, monkeypatch, tabl
     assert web.store.one(kept, id=taken) == before and len(web.store.rows(fields)) == 1
 
 
+@pytest.mark.parametrize("how", ["cancelled", "failed"])
+def test_an_image_that_waits_for_an_import_that_stopped_can_come_back_with_another(web, monkeypatch, how):
+    """A file is read in its usual way, in another one, and is to be so again: its first image comes back, and waits when the import is
+    stopped. The same file is chosen in a second import, which gives the image back. The first import goes on afterwards."""
+    content = stack()[0]
+    first = web.read(web.choose([("a.tif", content)])["id"])["id"]
+    [image] = [row["id"] for row in web.store.rows(fields)]
+    web.change({"field_id": image, "reading": {"heights": {"mode": "plane", "first": 1}}})
+    web.read(first)
+    web.change({"field_id": web.store.rows(fields)[0]["id"], "reading": None})
+    with monkeypatch.context() as patched:
+        patched.setattr(reading.RemoteBook, "finish", lambda *_arguments: (_ for _ in ()).throw(worker.TimeOver if how == "cancelled" else RuntimeError))
+        assert web.container() == "failed"
+    if how == "cancelled":
+        assert web.client.post(f"/v1/jobs/{web.job(first)['id']}/cancel").status_code == 200 and web.container() == "refused"
+    assert web.job(first)["state"] == how and [(row["id"], row["import_id"]) for row in web.store.rows(waiting_fields)] == [(image, first)]
+    view = web.read(web.choose([("again.tif", content)])["id"])
+    [aside] = view["aside"]
+    assert web.arrange(view, use=[aside["id"]]).status_code == 202
+    add, waited = reading.RemoteBook.add, []
+
+    def twice(book, found, read, now):
+        """First as an image that has to wait for the end of this import, too."""
+        book._ask(news={"field": {**found, "waits": True}, "request": book._request})
+        waited.append([(row["id"], row["import_id"]) for row in web.store.rows(waiting_fields)])
+        add(book, found, read, now)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(reading.RemoteBook, "add", twice)
+        view = web.read(view["id"])
+    assert waited == [[(image, view["id"])]]
+    assert view["state"] == "done" and [row["import_id"] for row in web.store.rows(fields) if row["id"] == image] == [view["id"]]
+    assert not web.store.rows(waiting_fields)
+    # It has one place, whichever import is read next.
+    for iid in (view["id"], first, view["id"]):
+        web.start(iid)
+        assert web.read(iid)["state"] == "done"
+        there = [row["id"] for table in (fields, replaced_fields, waiting_fields) for row in web.store.rows(table)]
+        assert there.count(image) == 1 and len(there) == len(set(there)) and web.whole() and not web.store.rows(waiting_fields)
+
+
 @pytest.mark.parametrize("seconds", ["many", -5, 10**9, True])
 def test_the_time_that_a_container_says_at_the_end_is_written_only_where_it_can_be_one(web, monkeypatch, seconds):
     web.choose([("a.tif", tiff(16, 16)[0])])

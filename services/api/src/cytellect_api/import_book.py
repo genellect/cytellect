@@ -187,11 +187,15 @@ class Book:
                 row["position"] = next_position(conn, self.record["workspace_id"])
                 conn.execute(delete(replaced_fields).where(replaced_fields.c.id == row["id"]))
                 conn.execute(fields.insert().values(**row))
+                self._there_now(conn, row["id"])
                 if former is not None:
                     carry_over(conn, self.record["workspace_id"], Moves({}), {row["id"]: row}, {row["id"]: self._back(found, former, False)})
             conn.execute(update(imports).where(imports.c.id == self.record["id"]).values(progress=self._progress(conn, read, now)))
         self.images.settled(row["id"])
         self.rows.append(row)
+
+    def _there_now(self, conn, fid: str) -> None:
+        """This image has its row, in the transaction that writes it."""
 
     def _leased(self, conn) -> None:
         """Nothing is written for a job that another worker has, or that nobody wants any more."""

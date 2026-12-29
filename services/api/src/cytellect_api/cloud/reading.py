@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import batched
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 
 from ..channel_assignments import assignments_at
 from ..db import (
@@ -140,7 +140,7 @@ class CloudBook(Book):
         self.record, self.rows = {"id": self.job["revision_id"], "workspace_id": self.job["workspace_id"]}, []
         self.former = self._before([self._found["back"]]) if self._found and self._found["back"] else {}
 
-    def _before(self, ids: Iterable[str], columns: Sequence[str] = OWN) -> dict[str, dict[str, Any]]:
+    def _before(self, ids: Iterable[str], columns: Sequence[str] = (*OWN, "said")) -> dict[str, dict[str, Any]]:
         """Images that come back, as they were when they left."""
         with self.store.read() as conn:
             return {row["id"]: dict(row) for some in in_pieces(ids) for row in conn.execute(select(*(replaced_fields.c[name] for name in columns)).where(
@@ -156,9 +156,13 @@ class CloudBook(Book):
         slim = {name: self._found[name] for name in ("key", "id", "back", "returns", "chosen", "waits", "passing")}
         with self.store.transaction() as conn:
             self._leased(conn)
-            own = waiting_fields.c.import_id == self.record["id"], waiting_fields.c.workspace_id == self.record["workspace_id"]
-            conn.execute(delete(waiting_fields).where(*own, or_(waiting_fields.c.picture == self._found["key"], waiting_fields.c.id == row["id"])))
+            conn.execute(delete(waiting_fields).where(waiting_fields.c.import_id == self.record["id"], waiting_fields.c.picture == self._found["key"]))
+            self._there_now(conn, row["id"])
             conn.execute(waiting_fields.insert().values(**row, request=request, picture=self._found["key"], found=slim))
+
+    def _there_now(self, conn, fid: str) -> None:
+        """An image that comes back may still wait for the end of another import, which was stopped meanwhile. It has one place."""
+        conn.execute(delete(waiting_fields).where(waiting_fields.c.id == fid, waiting_fields.c.workspace_id == self.record["workspace_id"]))
 
     def note_hashes(self, hashes: Iterable[Mapping[str, Any]]) -> None:
         """What the first container that read a file found in it. Not of one that was sent anew meanwhile."""
@@ -268,8 +272,8 @@ def _light(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _checked(store: Store, job: Mapping[str, Any], fid: Any, back: Any = None, waits: bool = False) -> None:
     """The number of an image comes from the container. ValueError where it is none, or is that of another image: one that another import
-    has read, or one that others took the place of, unless this one is that image, which comes back (`back`). One that is there already is
-    this one, told a second time, unless it still `waits`."""
+    has read, or one that others took the place of, unless this one is that image, which comes back (`back`), also from an import that was
+    stopped before its end. One that is there already is this one, told a second time, unless it still `waits`."""
     if not isinstance(fid, str) or not UUID.fullmatch(fid):
         raise ValueError("output_not_allowed")
     with store.read() as conn:
@@ -277,8 +281,9 @@ def _checked(store: Store, job: Mapping[str, Any], fid: Any, back: Any = None, w
             row = conn.execute(select(table.c.workspace_id, table.c.import_id).where(table.c.id == fid)).first()
             if row is None:
                 continue
-            ours = row.workspace_id == job["workspace_id"]
-            if not ours or (back != fid if table is replaced_fields else row.import_id != job["revision_id"] or waits and table is fields):
+            own, comes_back = row.import_id == job["revision_id"], back == fid
+            allowed = {fields: own and not waits, replaced_fields: comes_back, waiting_fields: own or comes_back}[table]
+            if row.workspace_id != job["workspace_id"] or not allowed:
                 raise ValueError("output_not_allowed")
 
 
