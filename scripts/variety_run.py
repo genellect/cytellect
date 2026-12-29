@@ -460,21 +460,23 @@ class Way:
         return colours, self.measured(space, field, colours, used) if colours else {}
 
     def other_plane(self, space, field: dict) -> None:
-        """One plane or moment instead of the usual ones, as a researcher chooses it: that in the middle."""
+        """Other planes or another moment than the usual ones, as a researcher chooses them: the one in the middle, and all along Z where
+        that is the usual one."""
         from cytellect_showcase import build
 
         axis = "Z" if self.image["z"] > 1 else "T"
-        at = self.image[axis.lower()] // 2
-        self.api.put(f"/v1/workspaces/{space.wid}/reading", {"field_id": field["id"], "scope": "form", "reading": {"heights": {"mode": "plane", "first": at}} if axis == "Z" else {"time": at}})
+        at, whole = self.image[axis.lower()] // 2, "exception" in self.image
+        self.api.put(f"/v1/workspaces/{space.wid}/reading", {"field_id": field["id"], "scope": "form", "reading":
+                     {"heights": {"mode": "projection"} if whole else {"mode": "plane", "first": at}} if axis == "Z" else {"time": at}})
         build.drain(self.api, space.wid)
         changed = self.api.get(f"/v1/workspaces/{space.wid}/region-fields")[0]
-        if changed["id"] == field["id"] and "exception" not in self.image:  # there the middle one is the usual one
-            self.fails("choice", f"{axis} の {at + 1} を選んでも、視野が変わらない")
+        if changed["id"] == field["id"]:
+            self.fails("choice", f"{axis} の{'全部' if whole else f' {at + 1} '}を選んでも、視野が変わらない")
             return
         # The image that took the place of the other one is in the saved settings now, too.
         space.spec = self.api.get(f"/v1/workspaces/{space.wid}/analysis-spec")
         space.assignments_version = self.api.get(f"/v1/workspaces/{space.wid}/channel-assignments")["version"]
-        self.looked_at(space, changed, 0, {**self.usual(), axis: (at, at)})
+        self.looked_at(space, changed, 0, {**self.usual(), axis: (0, self.image["z"] - 1) if whole else (at, at)})
 
     def accounted(self, view: dict, fields: list[dict]) -> None:
         """Every file is an image, or is named with a reason and what helps."""
