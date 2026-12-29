@@ -240,6 +240,8 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
     cd ~/cytellect && python3 scripts/cloud_setup.py release
     ```
 
+    `release` を途中の段で動かしても、API か入口がまだなら、足りないものを示して始めない（この最初の組み立てを除く）。始める所で失敗した時は、自動の反映が動くようになっていることがある。表示に従い、もう一度動かすか、`release --stop` で止める。
+
     20 分ほどで、組み立て（`build`）が終わり、置く所（`place`）で止まる。最初はこれでよい。続けて、次の 2 つを行う。
 
     - GitHub のパッケージの画面で、`cytellect-cloud-api` と `cytellect-cloud-check` の 2 つだけを公開にする（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。**公開にすると、非公開には戻せない。** 名前を確かめてから行う。`cytellect-cloud-worker` は非公開のままにする。
@@ -264,6 +266,7 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
     ```
 
     - 中継サービスにもうあるシークレットは替えない。`ADMIN_SIGNING_KEY` は道具が作り、だれにも見せない。
+    - 入力を誤った値は、名前を 1 つ付けて入れ直す：`python3 scripts/cloud_setup.py place-entry --replace RESEND_API_KEY`（ほかに `GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET`）。Cloudflare の画面で消した時は、10 分たってから `place-entry` を動かすと、もう一度尋ねる。
     - 画面の住所を付ける前に、ほかで使っていないかを、名前の引き当てと、Cloudflare への問い合わせ（DNS の記録と、ほかの Worker）で確かめ、使っていれば付けずに止まる。Wrangler は、尋ねる相手がいない時、その住所と DNS の記録を黙って奪うため。本番の住所（`cytellect.app` と、その `www`、`app`、`api`、`send`）は、名前で断る。動かす前に、Cloudflare の画面の DNS で、使う名前の記録がないことを見ておくと確か。
     - 入口の鍵は、メモリーの上（`/dev/shm`）だけに置き、渡したら消す。どの鍵を送ったかの番号と時刻だけを、端末に控える。
     - 入口がどの鍵を持つかは、その鍵を送った時の Cloudflare の答えだけで決める。シークレットの一覧は、鍵を区別せず、古いこともある。答えが失われたら、10 分待ってから、新しい鍵を作って入れ替える。

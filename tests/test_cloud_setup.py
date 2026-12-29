@@ -1,17 +1,22 @@
-"""The owner's setup of staging (scripts/cloud_setup.py), against tools that are imitated as programs of their own: they fail, answer
+"""The owner's setup of staging (scripts/cloud_setup.py), against tools that are imitated: they fail, answer
 late and answer nonsense, as the real ones can. No service is asked. What gcloud says when a version is not there, or destroyed, and
 that it sends again when an answer is lost, was seen with the real gcloud against a stand-in of Secret Manager."""
+import contextlib
+import functools
 import importlib.util
 import io
 import json
 import os
 import re
+import shutil
 import signal
+import subprocess
 import sys
 import tarfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from cytellect_api import config
@@ -46,7 +51,9 @@ def leave(code=0):
 def option_of(flag): return args[args.index(flag) + 1] if flag in args else None
 def no(words):
     print(f"ERROR: ({' '.join(args[:4])}) {words}", file=sys.stderr); leave(1)
-if os.environ.get("FAIL") and os.environ["FAIL"] in said: no("the service did not answer")
+if os.environ.get("FAIL") and os.environ["FAIL"] in said:
+    now["failed"] = now.get("failed", 0) + 1
+    if now["failed"] <= int(os.environ.get("FAILS", "999")): no("the service did not answer")
 if os.environ.get("ASKED") and os.environ["ASKED"] in said: sys.stdout.write(os.environ["ANSWER"]); leave()
 if "wrangler.js" in said: os.chdir(option_of("--cwd"))
 worker = option_of("--name") or (json.loads(Path(option_of("--config")).read_text())["name"] if option_of("--config") else "cytellect-app-staging") if "wrangler.js" in said else None
@@ -169,6 +176,11 @@ leave()
 '''
 
 
+@functools.cache
+def compiled(text: str):
+    return compile(text, "an imitated tool", "exec")
+
+
 class Setup:
     def __init__(self, home: Path, patch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
         self.home, self.patch, self.capsys, self.typed, self.asked = home, patch, capsys, dict(TYPED), []
@@ -181,7 +193,7 @@ class Setup:
         patch.setenv("IMITATED", str(home / "state.json"))
         patch.setenv("HOME", str(home))
         patch.setenv("CLOUDSDK_CORE_PROJECT", "")
-        for name in ("FAIL", "LOST", "TIMES", "ASKED", "ANSWER", "PLACED", "UNBILLED", "POLICIES", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "WRANGLER_WRITE_LOGS", "LATE", "UNSEEN"):
+        for name in ("FAIL", "LOST", "TIMES", "ASKED", "ANSWER", "PLACED", "UNBILLED", "POLICIES", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "WRANGLER_WRITE_LOGS", "LATE", "UNSEEN", "FAILS"):
             patch.delenv(name, raising=False)
         spec = importlib.util.spec_from_file_location("cloud_setup", ROOT / "scripts/cloud_setup.py")
         assert spec and spec.loader
@@ -193,6 +205,25 @@ class Setup:
         patch.setattr("builtins.input", self.answer)
         patch.setattr(self.tool.getpass, "getpass", self.answer)
         self.words = ""
+        patch.setattr(self.tool, "subprocess", SimpleNamespace(run=self.process, DEVNULL=subprocess.DEVNULL))
+
+    def process(self, command, *, input=None, env=None, **options):
+        """Runs an imitated tool without a process of its own: there are thousands of these calls. Any other program is started."""
+        environment = dict(os.environ if env is None else env)
+        found = shutil.which(command[0], path=environment.get("PATH"))
+        script = Path(command[1]).with_name("place.py") if command[0] == "bash" else Path(found) if found and Path(found).parent == self.home / "bin" else None
+        if not found or not script:
+            return subprocess.run(command, input=input, env=env, **options)
+        out, err, folder, code = io.StringIO(), io.StringIO(), os.getcwd(), 0
+        try:
+            with (mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(sys, "argv", [str(script), *command[2 if command[0] == "bash" else 1:]]),
+                  mock.patch.object(sys, "stdin", io.StringIO(input or "")), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+                exec(compiled(script.read_text()), {"__name__": "__main__"})
+        except SystemExit as end:
+            code = end.code or 0
+        finally:
+            os.chdir(folder)
+        return subprocess.CompletedProcess(command, code, out.getvalue(), err.getvalue())
 
     def answer(self, line: str) -> str:
         self.asked.append(line)
@@ -651,11 +682,15 @@ def first(setup, tmp_path):
     (root / "scripts/place.py").write_text(PLACE.replace("SERVICE", repr(service())))
     setup.patch.setattr(setup.tool, "ROOT", root)
     setup.changes = {"added": [], "removed": [], "updated": [], "conflicting": []}
-    setup.asks = []
+    setup.asks, setup.public, setup.owner, setup.ready = [], True, {"result": {"service": APP}}, 503
 
     def fetched(address, headers=None, given=None):
         setup.asks.append((address, headers, given))
-        return 200, json.dumps({"result": setup.changes} if "changeset" in address else {"token": "t"}).encode()
+        if address.endswith("/v1/ready"):
+            return setup.ready, b""
+        if "/v2/" in address:
+            return 200 if setup.public else 401, b""
+        return 200, json.dumps({"result": setup.changes} if "changeset" in address else setup.owner if "domains/records/" in address else {"token": "t"}).encode()
 
     setup.patch.setattr(setup.tool, "fetched", fetched)
     setup.taken = None
@@ -940,11 +975,11 @@ def test_an_address_that_somebody_else_has_is_not_taken_over(first, body):
     assert first.run("place-entry") == 0, first.words
 
 
-@pytest.mark.parametrize("changes", [{"conflicting": [{"hostname": "x"}]}, {"updated": [{"hostname": "x", "modified": True}]}, {"conflicting": None}, {"updated": [{}]}, None])
+@pytest.mark.parametrize("changes", [{"conflicting": [{"hostname": "x"}]}, {"updated": [{"id": "r1", "hostname": "x", "modified": True}]}, {"conflicting": None}, {"updated": None}, {"updated": [{}]}, None])
 def test_an_address_that_cloudflare_has_for_something_else_is_not_taken_over(first, changes):
     """Also a record that leads nowhere, which nobody can look up."""
     first.run("place-api")
-    good = first.changes
+    good, first.owner = first.changes, {"result": {"service": "cytellect-app"}}
     first.changes = changes and {**good, **changes}
     assert first.run("place-entry") == 1 and "domain" not in first.state and not first.state.get("keys")
     first.changes = {**good, "updated": [{"hostname": "x", "modified": False}]}
@@ -1003,13 +1038,152 @@ def test_an_api_with_two_versions_in_use_is_for_a_person_to_look_at(first):
         assert first.run(command) == 1 and "どの版" in first.words and not done(first, *CHANGES, since=since)
 
 
+@pytest.mark.parametrize(("owner", "code"), [({"result": {"service": APP}}, 0), ({"result": {"service": "cytellect-app"}}, 1), ({"result": {}}, 1), ({"result": {"service": None}}, 1), ({"result": None}, 1), ([], 1)])
+def test_an_address_that_our_own_entry_has_already_is_no_obstacle(first, owner, code):
+    """As after a lost answer: Cloudflare then names a row that is to change, and Wrangler asks whose it is."""
+    first.run("place-api")
+    first.changes, first.owner = {**first.changes, "updated": [{"id": "r1", "modified": True}]}, owner
+    assert first.run("place-entry") == code, first.words
+    assert ("domain" in first.state) == (code == 0)
+    assert first.asks[-1][0] == f"https://api.cloudflare.com/client/v4/accounts/{NUMBER}/workers/domains/records/r1"
+    first.changes["conflicting"], first.owner = [{"hostname": "x"}], {"result": {"service": APP}}
+    if code:
+        assert first.run("place-entry") == 1 and "domain" not in first.state, "a record of the DNS stays an obstacle"
+
+
+def without(first, worker: str, *names: str) -> None:
+    """Somebody takes secrets away at Cloudflare."""
+    state = first.state
+    for name in names:
+        del state["workers"][worker][name]
+    (first.home / "state.json").write_text(json.dumps(state))
+
+
+def test_a_secret_that_somebody_took_away_is_asked_for_again_after_ten_minutes(first):
+    first.run("place-api")
+    first.run("place-entry")
+    without(first, RELAY, "GOOGLE_LOGIN_CLIENT_SECRET")
+    first.later, first.typed["クライアント シークレット"] = 4000, "ANOTHER-LOGIN"
+    assert first.run("place-entry") == 0 and first.state["workers"][RELAY]["GOOGLE_LOGIN_CLIENT_SECRET"] == "ANOTHER-LOGIN"
+    without(first, RELAY, "RESEND_API_KEY", "IDENTITY_SIGNING_KEY")
+    first.later, first.typed["Resend"] = 9000, "ANOTHER-RESEND"
+    assert first.run("place-entry") == 0, first.words
+    relay = first.state["workers"][RELAY]
+    assert relay["RESEND_API_KEY"] == "ANOTHER-RESEND" and json.loads(relay["IDENTITY_SIGNING_KEY"]) == first.value(IDENTITY)
+    without(first, RELAY, *relay)
+    first.later = 18000
+    assert first.run("place-entry") == 0 and len(first.state["workers"][RELAY]) == 5 and parts(first).count("relay") == 3
+    first.later = 27000
+    assert first.run("forget", "--sign-in-works") == 0
+    without(first, RELAY, "IDENTITY_SIGNING_KEY")
+    since = len(first.state["calls"])
+    assert first.run("place-entry") == 1 and "鍵の一覧と交換" in first.words and not done(first, "secret put", since=since)
+
+
+@pytest.mark.parametrize("name", ["RESEND_API_KEY", "GOOGLE_LOGIN_CLIENT_ID", "GOOGLE_LOGIN_CLIENT_SECRET"])
+def test_a_mistyped_secret_of_the_relay_can_be_replaced(first, name):
+    first.run("place-api")
+    first.run("place-entry")
+    before = first.state["workers"][RELAY]
+    first.typed |= {"Resend": "RIGHT", "クライアント ID": "right.apps.googleusercontent.com", "クライアント シークレット": "RIGHT"}
+    assert first.run("place-entry", "--replace", name, FAIL=f"put {name}") == 1 and first.state["workers"][RELAY] == before
+    assert first.run("place-entry") == 0, "without the flag as well: whether it arrived was not known"
+    after = first.state["workers"][RELAY]
+    assert "right" in after[name].lower() and {one for one in after if after[one] != before[one]} == {name}
+    since = len(first.state["calls"])
+    assert first.run("place-entry") == 0 and not done(first, "secret put", since=since)
+
+
+def test_a_relay_that_is_placed_anew_gets_everything_also_when_the_window_was_closed(first):
+    first.run("place-api")
+    first.run("place-entry")
+    state = first.state
+    del state["workers"][RELAY]
+    (first.home / "state.json").write_text(json.dumps(state))
+    assert first.run("place-entry", LOST="relay") == 1
+    assert first.run("place-entry") == 0 and len(first.state["workers"][RELAY]) == 5
+
+
+def test_an_entry_that_is_placed_anew_is_not_called_placed_before_it_has_a_key(first):
+    first.run("place-api")
+    first.run("place-entry")
+    state = first.state
+    del state["workers"][APP]
+    (first.home / "state.json").write_text(json.dumps(state))
+    for _ in range(2):
+        assert first.run("place-entry") == 1 and "10 分" in first.words and "置きました" not in first.words
+        assert first.state["workers"][APP] == {}
+    first.later = 700
+    assert first.run("place-entry") == 0 and in_use(first) == "key1", first.words
+
+
+def test_a_young_key_that_nobody_noted_may_still_arrive(first):
+    first.run("place-api")
+    first.run("place-entry")
+    first.later = 5000
+    state = first.state
+    state["keys"]["hand"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 4900))
+    (first.home / "state.json").write_text(json.dumps(state))
+    assert first.run("place-entry", "--new-entry-key") == 1 and "10 分" in first.words and in_use(first) == "key0"
+    first.later = 5600
+    assert first.run("place-entry", "--new-entry-key") == 0 and to_delete(first) == ["key0", "hand"]
+
+
+@pytest.mark.parametrize(("fails", "code"), [(2, 0), (3, 1)])
+def test_a_secret_is_sent_three_times(first, fails, code):
+    first.run("place-api")
+    assert first.run("place-entry", FAIL="put RESEND_API_KEY", FAILS=str(fails)) == code
+    assert len(done(first, "put RESEND_API_KEY")) == 3
+
+
+@pytest.mark.parametrize("origin", ["https://app-staging.example.com.", "https://App-Staging.example.com", "https://cytellect.app.", "https://localhost", "https://a..b"])
+def test_an_address_that_a_browser_would_write_in_another_way_is_refused(setup, origin):
+    setup.typed["画面の住所"] = origin
+    assert setup.run("google") == 1 and "形が違います" in setup.words
+    (setup.home / ".cytellect-staging.json").write_text(json.dumps({"names": [PROJECT, "demo-store-1", origin]}))
+    assert setup.run("google") == 1 and "形が違います" in setup.words and not (setup.home / "state.json").exists()
+
+
+def test_release_waits_for_the_first_ones_that_are_placed_by_hand(first):
+    first.public = False
+    assert first.run("release") == 0 and first.state["runs"] == 1, "the first build"
+    assert first.run("release", "--stop") == 0
+    first.public = True
+    assert first.run("release") == 1 and "先に place-api" in first.words
+    first.run("place-api")
+    assert first.run("release") == 1 and "先に place-entry" in first.words and first.state["runs"] == 1 and not first.state["enabled"]
+    first.run("place-entry")
+    assert first.run("release") == 0 and first.state["runs"] == 2
+    (first.home / ".cytellect-staging.json").write_text(json.dumps({"names": [PROJECT, "demo-store-1", ORIGIN]}))
+    assert first.run("release") == 1
+    first.ready = 200
+    assert first.run("release") == 0, "without the notes the entry itself answers"
+
+
+def test_release_builds_again_when_no_version_is_left(first):
+    assert first.run("release", MISSING=" ".join(f"cloud-{one * 40}-api" for one in "cbd")) == 0 and "残っていない" in first.words and first.state["runs"] == 1
+    assert first.run("release", FAIL="artifacts?name") == 1 and first.state["runs"] == 1
+
+
+@pytest.mark.parametrize("fails", ["gh run list", "gh variable set", "gh workflow run"])
+def test_a_release_that_did_not_start_says_what_stays_on(first, fails):
+    first.public = False
+    assert first.run("release", FAIL=fails) == 1
+    assert bool(first.state.get("enabled")) == (fails == "gh workflow run")
+    assert ("release --stop" in first.words) == (fails != "gh run list")
+
+
 def test_release_starts_one_run_and_stops_what_follows(first):
+    first.public = False
     assert first.run("release") == 0, first.words
     assert first.state["enabled"] and first.state["runs"] == 1
     assert first.run("release", RUNS="queued") == 0 and first.state["runs"] == 1 and "もう動いています" in first.words
+    first.public = True
     assert first.run("place-api") == 1 and "release --stop" in first.words
+    first.public = False
     for _ in range(2):
-        assert first.run("release", "--stop") == 0 and not first.state["enabled"]
+        assert first.run("release", "--stop") == 0 and not first.state["enabled"] and "動いている実行" not in first.words
+    assert first.run("release", "--stop", RUNS="in_progress") == 0 and "動いている実行は、終わりまで続きます" in first.words
     assert first.run("release", FAIL="gh workflow run") == 1 and first.run("release") == 0 and first.state["runs"] == 2
 
 

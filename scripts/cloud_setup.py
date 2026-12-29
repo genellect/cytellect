@@ -89,6 +89,7 @@ FIRST_SCREEN = f"{ENTRY}: preparing"  # what the entry shows until the first rel
 SCHEDULE = "*/10 * * * *"
 # What production has, or will have, of its domain: names that a setup of staging must never take.
 PRODUCTION = {"cytellect.app", *(f"{name}.cytellect.app" for name in ("www", "app", "api", "send"))}
+ORIGIN = r"https://[a-z0-9-]+(\.[a-z0-9-]+)+"  # as a browser sends it: small letters, and no dot at the end
 CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
 
 
@@ -215,8 +216,10 @@ def names(notes: Notes) -> tuple[str, str, str]:
     """The project, the bucket and the address of the screen."""
     if not notes["names"]:
         notes["names"] = [ask("プロジェクトの ID", r"[a-z][a-z0-9-]{4,28}[a-z0-9]"), ask("保管先の名前", r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"),
-                          ask("画面の住所（https:// から。最後の / は付けない）", r"https://[a-z0-9.-]+")]
+                          ask("画面の住所（https:// から。最後の / は付けない）", ORIGIN)]
     project, bucket, origin = notes["names"]
+    if not re.fullmatch(ORIGIN, origin):
+        raise Stop(f"画面の住所の形が違います。何も変えていません。{notes.path} を消してやり直してください")
     if origin.removeprefix("https://") in PRODUCTION:
         raise Stop(f"画面の住所 {origin} は、本番のものです。何も変えていません。{notes.path} を消して、検証環境の住所でやり直してください")
     print(f"プロジェクト {project}、保管先 {bucket}、画面の住所 {origin}（違う時は {notes.path} を消してやり直してください）")
@@ -675,11 +678,17 @@ class Worker:
                 time.sleep(wait)
 
 
+def fresh_note(at: object) -> bool:
+    """Whether what was noted then is so new that a list of names may not show it yet. Later the list decides: somebody may have
+    taken away what the note tells of."""
+    return isinstance(at, int | float) and abs(time.time() - at) < ON_THE_WAY
+
+
 def hand_over(notes: Notes, worker: Worker, private: Mapping[str, str]) -> None:
     call(*worker.command("secret", "put", "IDENTITY_SIGNING_KEY"), given=json.dumps(private), environment=worker.place)
     if "IDENTITY_SIGNING_KEY" not in listed("中継サービスのシークレット", ("name",), *worker.command("secret", "list"), environment=worker.place):
         raise Stop("渡した署名の鍵が、中継サービスの一覧に見えません。少し待って、もう一度動かしてください")
-    notes["relay"] = private["x"]
+    notes["relay"], notes["relay-at"] = private["x"], time.time()
 
 
 def forget(notes: Notes, works: bool) -> None:
@@ -806,12 +815,38 @@ def running() -> bool:
     return any(run["status"] != "completed" for run in runs)
 
 
+class NoBuild(Stop):
+    """No version of the last hundred commits of main has its images and screens."""
+
+
+def ready_for_releases(notes: Notes, origin: str) -> None:
+    """A run places all that it can: the first ones, by hand, come before it. Only the first build is started without them. It ends
+    by itself where it would place, as long as the images are not public."""
+    if service(origin) is None:
+        if not anybody(f"{REPOSITORY.split('/')[0]}/cytellect-cloud-api", "tags/list"):
+            return
+        try:
+            built()
+        except NoBuild:
+            print("組み立てた版が残っていないので、始めます。イメージはもう公開なので、DB、API、解析の台まで進み、入口で止まります。終わったら、release --stop と place-api を動かしてください")
+            return
+        raise Stop("API が、まだ置かれていません。いま始めると、DB と API に続けて、解析の台も Modal に置きます。先に place-api と place-entry を動かしてください。何も変えていません")
+    if notes["entry"] == origin and (notes["front"] or {}).get("known"):
+        return
+    try:
+        answers = fetched(f"{origin}/v1/ready")[0] == 200
+    except Stop:
+        answers = False
+    if not answers:
+        raise Stop("入口が、まだ置かれていないか、API につながっていません。先に place-entry を動かしてください。何も変えていません")
+
+
 def release(notes: Notes, stop: bool) -> None:
     print("自動の反映を止めます。費用は出ません" if stop else
           "main のいまの版の、組み立てと反映を始めます。この後は、マージのたびに検証環境へ置かれます。\n"
           "費用：組み立て（GitHub Actions）には出ません。置く所まで進むと、Cloud Run、Cloudflare の Workers と D1、解析を頼んだ時の Modal。\n"
           "Cloud Run の上限（手順 2）は遅れて効き、止まるまでに使った分も請求されます")
-    names(notes)
+    _, _, origin = names(notes)
     checkout()
     tools()
     signed_in()
@@ -821,11 +856,17 @@ def release(notes: Notes, stop: bool) -> None:
             call("gh", "variable", "delete", "CLOUD_STAGING_ENABLED", *where)
         print("自動の反映を止めました。動いている実行は、終わりまで続きます。" if running() else "自動の反映を止めました。")
         return
-    call("gh", "variable", "set", "CLOUD_STAGING_ENABLED", "--body", "true", *where)
-    if running():
-        print("cloud-staging.yml は、もう動いています。新しくは始めていません")
-    else:
-        call("gh", "workflow", "run", "cloud-staging.yml", "--ref", "main", *where)
+    ready_for_releases(notes, origin)
+    going = running()
+    try:
+        call("gh", "variable", "set", "CLOUD_STAGING_ENABLED", "--body", "true", *where)
+        if going:
+            print("cloud-staging.yml は、もう動いています。新しくは始めていません")
+        else:
+            call("gh", "workflow", "run", "cloud-staging.yml", "--ref", "main", *where)
+    except (Stop, KeyboardInterrupt):
+        print("自動の反映は、動くようになっているかもしれません（次のマージから置かれます）。続けるなら release をもう一度、止めるなら release --stop を動かしてください", file=sys.stderr)
+        raise
     print(f"進み具合は https://github.com/{REPOSITORY}/actions/workflows/cloud-staging.yml で見られます。")
 
 
@@ -848,7 +889,7 @@ def tree(commit: str) -> Path:
 
 def built() -> str:
     """The newest commit of main whose images and screens are there."""
-    for commit in call("git", "-C", str(ROOT), "rev-list", "--first-parent", "--max-count=30", "refs/remotes/origin/main").split():
+    for commit in call("git", "-C", str(ROOT), "rev-list", "--first-parent", "--max-count=100", "refs/remotes/origin/main").split():
         try:
             for part in ("api", "screen", "worker"):
                 call(sys.executable, str(ROOT / "scripts/cloud_release.py"), "artifact", f"cloud-{commit}-{part}", environment={"GITHUB_REPOSITORY": REPOSITORY})
@@ -856,24 +897,28 @@ def built() -> str:
         except Stop as reason:
             if "cloud_release_artifact_missing" not in reason.full:
                 raise
-    raise Stop("組み立てたイメージと画面が見つかりません。18 の cloud-staging.yml が、組み立て（build）まで終わっているかを確かめてください")
+    raise NoBuild("組み立てたイメージと画面が見つかりません。18 の cloud-staging.yml が、組み立て（build）まで終わっているかを確かめてください")
 
 
-def readable(image: str) -> None:
-    """Cloud Run reads the image as anybody: the package has to be public."""
-    name, digest = image.removeprefix("ghcr.io/").split("@")
+def anybody(name: str, what: str) -> bool:
+    """Whether anybody can read this of a package, as Cloud Run does: the package has to be public."""
     status, answer = fetched(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{name}:pull")
     try:
         token = json.loads(answer)["token"] if status == 200 else ""
     except (ValueError, KeyError, TypeError):
         raise Stop("ghcr.io の答えを読めません") from None
     if token:
-        status, _ = fetched(f"https://ghcr.io/v2/{name}/manifests/{digest}", {
+        status, _ = fetched(f"https://ghcr.io/v2/{name}/{what}", {
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"})
-    if status in (401, 403, 404):
-        raise Stop(f"パッケージ {last(name)} が、まだ公開になっていません（18）。DB も API も、まだ変えていません")
-    if status != 200:
+    if status not in (200, 401, 403, 404):
         raise Stop(f"ghcr.io が {status} を返しました。少し待って、もう一度動かしてください")
+    return status == 200
+
+
+def readable(image: str) -> None:
+    name, digest = image.removeprefix("ghcr.io/").split("@")
+    if not anybody(name, f"manifests/{digest}"):
+        raise Stop(f"パッケージ {last(name)} が、まだ公開になっていません（18）。DB も API も、まだ変えていません")
 
 
 class Service(NamedTuple):
@@ -989,13 +1034,24 @@ def unclaimed(origin: str) -> None:
                    "そうでなければ、Cloudflare の画面の DNS で、この名前を何が使っているかを確かめてください")
 
 
-def place_relay(notes: Notes, store: Store, api: Mapping[str, str], target: str, token: str, there: Service, project: str, origin: str) -> None:
+TYPED_SECRETS = {
+    "RESEND_API_KEY": ("Resend の API キー", ANY),
+    "GOOGLE_LOGIN_CLIENT_ID": ("Google のログインのクライアント ID", r"[!-~]+\.apps\.googleusercontent\.com"),
+    "GOOGLE_LOGIN_CLIENT_SECRET": ("Google のログインのクライアント シークレット", ANY)}
+
+
+def place_relay(notes: Notes, store: Store, api: Mapping[str, str], target: str, token: str, there: Service, project: str, origin: str,
+                replace: str | None) -> None:
     folder = tree(there.commit) / "services/proposal-worker"
     worker = Worker(folder, target, token, "--name", RELAY)
     has = worker.secrets()
     known = [key["x"] for key in json.loads(api["CYTELLECT_IDENTITY_KEYS"])["keys"]]
-    # Without the signing key nobody has ever signed in, and no release has gone through. What was handed over is noted: a list can be old.
-    if has is None or not ("IDENTITY_SIGNING_KEY" in has or notes["relay"] in known):
+    private = signing_key(store, api)
+    # Without the signing key nobody can sign in: the relay is not complete, or somebody has emptied it. The version is that of the API.
+    if has is None or not ("IDENTITY_SIGNING_KEY" in has or (notes["relay"] in known and fresh_note(notes["relay-at"]))):
+        if not private:
+            raise Stop("中継サービスに署名の鍵がなく、Secret Manager にも、API の知っている鍵と組になるものがありません（forget の後など）。何も送っていません。"
+                       "手順書の「鍵の一覧と交換」の B で、新しい組に替えてください")
         alone()
         # By its name: the number of the database of production would change the tables there.
         rows = listed("D1 のデータベース", ("name",), *Worker(folder, target, token).command("d1", "list", "--json"), environment=worker.place)
@@ -1006,6 +1062,7 @@ def place_relay(notes: Notes, store: Store, api: Mapping[str, str], target: str,
         values = {"CLOUD_RELAY_DATABASE_ID": number,
                   "CLOUD_RELAY_OWNER_EMAIL": ask_hidden("管理者のメール", r"[^@\s]+@[^@\s]+"),
                   "CLOUD_RELAY_MAIL_FROM": ask_hidden("メールの差出人（いまの中継サービスと同じもの）", r".*@.*")}
+        notes["relay"], notes["relay-sent"] = None, {}  # Whatever an earlier one had, the one that is placed now may have none.
         try:
             place("relay", there.commit, project, origin, **values, **worker.place)
         finally:
@@ -1013,35 +1070,43 @@ def place_relay(notes: Notes, store: Store, api: Mapping[str, str], target: str,
         has = worker.secrets()
         if has is None:
             raise Stop(f"置いた中継サービス {RELAY} が見えません。少し待って、もう一度動かしてください")
-        notes["relay"], notes["relay-has"] = None, []  # Whatever an earlier one had
-    has |= set(notes["relay-has"] or [])
-    private = signing_key(store, api)
-    if notes["relay"] in known or ("IDENTITY_SIGNING_KEY" in has and not private):
+    sent: dict[str, Any] = notes["relay-sent"] or {}
+    has |= {name for name, at in sent.items() if fresh_note(at)}
+    # One that is to be replaced is asked for again until Cloudflare has said that it has the new value.
+    has -= {name for name in (*(name for name, at in sent.items() if at is None), replace) if name}
+    if notes["relay"] in known or not private:
         print("署名の鍵は、中継サービスにあるものをそのまま使います")
-    elif not private:
-        raise Stop("Secret Manager に、API の知っている鍵と組になる署名の鍵がありません。何も送っていません")
     else:
         hand_over(notes, worker, private)
-    for name, words, form in (("ADMIN_SIGNING_KEY", "", ""), ("RESEND_API_KEY", "Resend の API キー", ANY),
-                              ("GOOGLE_LOGIN_CLIENT_ID", "Google のログインのクライアント ID", r"[!-~]+\.apps\.googleusercontent\.com"),
-                              ("GOOGLE_LOGIN_CLIENT_SECRET", "Google のログインのクライアント シークレット", ANY)):
+    for name, (words, form) in {"ADMIN_SIGNING_KEY": ("", ""), **TYPED_SECRETS}.items():
         if name in has:
             print(f"{name} は、中継サービスにあるものをそのまま使います")
         else:
-            worker.put(name, ask_hidden(words, form) if words else secrets.token_urlsafe(48))
-            notes["relay-has"] = [*(notes["relay-has"] or []), name]
+            value = ask_hidden(words, form) if words else secrets.token_urlsafe(48)
+            if name == replace:  # From now on the list tells nothing: it shows the one from before as well.
+                notes["relay-sent"] = {**(notes["relay-sent"] or {}), name: None}
+            worker.put(name, value)
+            notes["relay-sent"] = {**(notes["relay-sent"] or {}), name: time.time()}
 
 
 def takes_nothing(worker: Worker, host: str) -> None:
     """Asks Cloudflare, as Wrangler does before it gives a Worker an address, what would have to give way. Nothing changes by that.
     Wrangler itself, where nobody can answer it, or where this question fails, goes on and takes the address."""
-    target, token = worker.place["CLOUDFLARE_ACCOUNT_ID"], worker.place["CLOUDFLARE_API_TOKEN"]
-    status, answer = fetched(f"{CLOUDFLARE_API}/accounts/{target}/workers/scripts/{ENTRY}/domains/changeset?replace_state=true",
-                             {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json.dumps([{"hostname": host}]).encode())
+    account_of, token = f"{CLOUDFLARE_API}/accounts/{worker.place['CLOUDFLARE_ACCOUNT_ID']}/workers", worker.place["CLOUDFLARE_API_TOKEN"]
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    status, answer = fetched(f"{account_of}/scripts/{ENTRY}/domains/changeset?replace_state=true", headers, json.dumps([{"hostname": host}]).encode())
+    taken: bool | None = None
     try:
-        found = json.loads(answer)["result"] if status == 200 else None
-        conflicting, updated = found["conflicting"], found["updated"]
-        taken = [*conflicting, *(one for one in updated if one["modified"])] if isinstance(conflicting, list) and isinstance(updated, list) else None
+        if status == 200:
+            found = json.loads(answer)["result"]
+            taken = len(found["conflicting"]) > 0 if isinstance(found["conflicting"], list) else None
+            for row in found["updated"] if isinstance(found["updated"], list) else [{}]:
+                if row["modified"] and taken is False:  # It can be that of this very Worker, from an earlier try.
+                    status, answer = fetched(f"{account_of}/domains/records/{quote(row['id'], safe='')}", headers)
+                    service_there = json.loads(answer)["result"]["service"] if status == 200 else None
+                    taken = service_there != ENTRY if isinstance(service_there, str) and service_there else None
+                    if taken is not False:
+                        break
     except (ValueError, KeyError, TypeError):
         taken = None
     if taken is None:
@@ -1115,7 +1180,7 @@ def entry_key(notes: Notes, entry: Worker, shown: bool, project: str, fresh: boo
               *(f"  {number}" for number in left), sep="\n")
 
 
-def place_entry(notes: Notes, fresh: bool) -> None:
+def place_entry(notes: Notes, fresh: bool, replace: str | None) -> None:
     token = cloudflare_environment()
     print("中継サービス（ログイン）と入口（画面の住所）を、Cloudflare に置きます。\n"
           "費用：Cloudflare の Workers と D1。契約の中の回数と量に数えられます。AI と GPU の上限は 0 のままなので、AI と Modal の費用は出ません")
@@ -1135,13 +1200,15 @@ def place_entry(notes: Notes, fresh: bool) -> None:
         raise Stop("入口の設定が、検証環境のものではありません。何も送っていません")
     token = token or ask_hidden("Cloudflare の反映用の API トークン（手順 12）", ANY)
     print("2/3 中継サービス")
-    place_relay(notes, store, api, target, token, there, project, origin)
+    place_relay(notes, store, api, target, token, there, project, origin, replace)
     print("3/3 入口")
     entry = Worker(folder, target, token)
     has, host = entry.secrets(), origin.removeprefix("https://")
     if has is None or not (ENTRY_KEY in has or notes["entry"] == origin):  # Before its first key nobody reached the API through it.
         alone()
         unclaimed(origin)
+        if notes["front"]:
+            notes["front"] = {**notes["front"], "known": False}  # Whatever an earlier entry had, the one that is placed now has none.
         (folder / "dist").mkdir(exist_ok=True)
         (folder / "dist/index.html").write_text(f"{FIRST_SCREEN}\n")
         deploy = entry.command("deploy", "--var", f"API_ORIGIN:{there.address}")
@@ -1181,7 +1248,9 @@ def main(arguments: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("google", "modal", "github", "show", "place-api", "tick"):
         commands.add_parser(name)
-    commands.add_parser("place-entry").add_argument("--new-entry-key", action="store_true", help="Replaces the key with which the entry calls the API")
+    entry = commands.add_parser("place-entry")
+    entry.add_argument("--new-entry-key", action="store_true", help="Replaces the key with which the entry calls the API")
+    entry.add_argument("--replace", choices=TYPED_SECRETS, help="Asks again for this secret of the relay, one that was mistyped for instance")
     commands.add_parser("release").add_argument("--stop", action="store_true", help="Merges are no longer placed")
     commands.add_parser("keys").add_argument("--new-signing-keys", action="store_true", help="Replaces the signing key and the key of the tickets")
     commands.add_parser("relay").add_argument("folder", nargs="?", type=Path, default=Path())
@@ -1196,7 +1265,7 @@ def main(arguments: list[str] | None = None) -> int:
         if given.command == "keys":
             keys(notes, given.new_signing_keys)
         elif given.command == "place-entry":
-            place_entry(notes, given.new_entry_key)
+            place_entry(notes, given.new_entry_key, given.replace)
         elif given.command == "release":
             release(notes, given.stop)
         elif given.command == "relay":
