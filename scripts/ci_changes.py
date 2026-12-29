@@ -63,6 +63,8 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("packages/contracts/*", frozenset({"web", "fiji"})),
     # `dev.py costs` reads the tables these make; its Python test applies all of them.
     ("services/proposal-worker/migrations/*", frozenset({"python", "web"})),
+    # The tests of scripts/cloud_setup.py run it.
+    ("services/proposal-worker/scripts/join-lab.sql", frozenset({"python", "web"})),
     ("services/proposal-worker/*", frozenset({"web"})),
     ("services/app-worker/*", frozenset({"web"})),
     ("packages/analysis/*", PY_STACK),

@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -74,6 +75,23 @@ elif worker and "secret list" in said:
     out = json.dumps([{"name": one} for one in workers.get(worker, {}) if one not in os.environ.get("UNSEEN", "").split()])
 elif worker and "d1 list" in said:
     out = json.dumps([{"name": "cytellect-proposal", "uuid": "9" * 36}, {"name": "cytellect-proposal-staging", "uuid": "1" * 36}])
+elif worker and "d1 execute" in said:
+    import sqlite3
+    base = sqlite3.connect(state.with_name("relay.db"), isolation_level=None)
+    base.row_factory = sqlite3.Row
+    base.execute("PRAGMA foreign_keys = ON")
+    if not base.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]:
+        for one in sorted(Path(os.environ["MIGRATIONS"]).glob("*.sql")): base.executescript(one.read_text())
+    if option_of("--file"):
+        now["file"] = option_of("--file")
+        script = Path(option_of("--file")).read_text()
+        if os.environ.get("MEANWHILE"): base.executescript(os.environ["MEANWHILE"])
+        try: base.executescript("BEGIN;" + script + "COMMIT;")
+        except sqlite3.Error as reason: base.execute("ROLLBACK"); print(f"X [ERROR] {reason}", file=sys.stderr); leave(1)
+        now["rows"] = now.get("rows", 0) + 1
+        if os.environ.get("LOST") and os.environ["LOST"] in said: print("X [ERROR] fetch failed", file=sys.stderr); leave(1)
+    else:
+        out = json.dumps([{"success": True, "results": [dict(row) for row in base.execute(one)]} for one in option_of("--command").split(";")])
 elif worker and " deploy " in said:
     workers.setdefault(worker, {}); now["screen"] = Path("dist/index.html").read_text()
     if "--domain" in args: now["domain"] = option_of("--domain")
@@ -190,10 +208,11 @@ class Setup:
             (tools / name).write_text(f"#!{sys.executable} -IS\n{TOOL}")
             (tools / name).chmod(0o755)
         patch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+        patch.setenv("MIGRATIONS", str(ROOT / "services/proposal-worker/migrations"))
         patch.setenv("IMITATED", str(home / "state.json"))
         patch.setenv("HOME", str(home))
         patch.setenv("CLOUDSDK_CORE_PROJECT", "")
-        for name in ("FAIL", "LOST", "TIMES", "ASKED", "ANSWER", "PLACED", "UNBILLED", "POLICIES", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "WRANGLER_WRITE_LOGS", "LATE", "UNSEEN", "FAILS"):
+        for name in ("FAIL", "LOST", "TIMES", "ASKED", "ANSWER", "PLACED", "UNBILLED", "POLICIES", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "WRANGLER_WRITE_LOGS", "LATE", "UNSEEN", "FAILS", "MEANWHILE"):
             patch.delenv(name, raising=False)
         spec = importlib.util.spec_from_file_location("cloud_setup", ROOT / "scripts/cloud_setup.py")
         assert spec and spec.loader
@@ -676,7 +695,9 @@ def first(setup, tmp_path):
     """After `keys`, in a clone of the repository."""
     root = tmp_path / "clone"
     (root / "scripts").mkdir(parents=True)
-    for name in ("scripts/cloud_release.py", "scripts/ci_changes.py", "scripts/cloud_check.py", "scripts/linux_setup.sh", "package.json"):
+    for name in ("scripts/cloud_release.py", "scripts/ci_changes.py", "scripts/cloud_check.py", "scripts/linux_setup.sh", "package.json",
+                 "services/proposal-worker/scripts/join-lab.sql"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes((ROOT / name).read_bytes())
     (root / "scripts/cloud_place.sh").write_text(f'exec {sys.executable} -IS "$(dirname "$0")/place.py" "$@"\n')
     (root / "scripts/place.py").write_text(PLACE.replace("SERVICE", repr(service())))
@@ -701,7 +722,7 @@ def first(setup, tmp_path):
         return [host, port]
 
     setup.patch.setattr(setup.tool.socket, "getaddrinfo", resolved)
-    setup.typed |= {"Resend": "RESEND-VALUE", "クライアント ID": "1-a.apps.googleusercontent.com", "クライアント シークレット": "LOGIN-VALUE"}
+    setup.typed |= {"ログインに使う": " Researcher@Example.AC.jp ", "もう一度": "researcher@example.ac.jp", "Resend": "RESEND-VALUE", "クライアント ID": "1-a.apps.googleusercontent.com", "クライアント シークレット": "LOGIN-VALUE"}
     assert setup.run("keys") == 0, setup.words
     return setup
 
@@ -1323,3 +1344,128 @@ def tarred(name: str) -> bytes:
         inside.mode = 0o755
         packed.addfile(inside)
     return data.getvalue()
+
+
+# The first person
+
+
+PERSON = "researcher@example.ac.jp"
+
+
+def rows(first, statement: str = "SELECT u.email, u.state, l.name, m.role, m.removed_at IS NULL AS now FROM users u JOIN lab_members m ON m.user_id = u.id "
+         "JOIN labs l ON l.id = m.lab_id ORDER BY m.joined_at, u.email") -> list[tuple]:
+    base = sqlite3.connect(first.home / "relay.db")
+    try:
+        return base.execute(statement).fetchall()
+    finally:
+        base.close()
+
+
+def change(first, statement: str) -> None:
+    base = sqlite3.connect(first.home / "relay.db")
+    base.executescript(statement)
+    base.close()
+
+
+@pytest.fixture
+def placed(first):
+    assert first.run("place-api") == 0 and first.run("place-entry") == 0 and "次は person" in first.words, first.words
+    return first
+
+
+def as_somebody(setup, email: str, lab: str = "") -> None:
+    setup.typed |= {"ログインに使う": email, "もう一度": email, "研究室の名前": lab}
+
+
+def test_a_person_is_registered_once_and_the_next_one_joins_the_same_laboratory(placed):
+    assert placed.run("person") == 0 and "「検証」に登録しました（代表）" in placed.words, placed.words
+    assert rows(placed) == [(PERSON, "pending", "検証", "owner", 1)]
+    assert placed.run("person") == 0 and "もう研究室「検証」に入っています（代表）" in placed.words and placed.state["rows"] == 1
+    as_somebody(placed, "second@example.ac.jp", "検 証")
+    assert placed.run("person") == 0 and "（メンバー）" in placed.words
+    assert [row[2:4] for row in rows(placed)] == [("検証", "owner"), ("検証", "member")] and len(rows(placed, "SELECT * FROM labs")) == 1
+    as_somebody(placed, "second@example.ac.jp", "ほかの研究室")
+    assert placed.run("person") == 1 and "移していません" in placed.words and len(rows(placed, "SELECT * FROM labs")) == 1
+
+
+def test_a_name_with_signs_of_sql_stays_a_name(placed):
+    name = "O'Brien; DROP TABLE users; --:email"
+    as_somebody(placed, "first@example.ac.jp", name)
+    assert placed.run("person") == 0, placed.words
+    assert rows(placed) == [("first@example.ac.jp", "pending", name, "owner", 1)]
+
+
+def test_what_the_relay_would_refuse_is_refused(placed):
+    for name in ("x" * 81, "---", "a\nb", "見て https://example.com", "www.example.com", "a\u202eb"):
+        as_somebody(placed, PERSON, name)
+        assert placed.run("person") == 1 and "名前の形" in placed.words, name
+    for email in ("", "no address", "a@b", "a'b@example.com", "x@example.com;", "a@example.com b@example.com", "a" * 64 + "@" + "b" * 60 + ("." + "b" * 60) * 3 + ".jp"):
+        as_somebody(placed, email)
+        assert placed.run("person") == 1, email
+    assert "rows" not in placed.state
+
+
+def test_a_mistyped_address_is_noticed(placed):
+    placed.typed["もう一度"] = "researcher@example.ac.jo"
+    assert placed.run("person") == 1 and "2 回の" in placed.words and "rows" not in placed.state
+
+
+def test_a_person_whose_access_was_ended_is_not_let_in(placed):
+    placed.run("person")
+    change(placed, "UPDATE users SET state = 'revoked'")
+    assert placed.run("person") == 1 and "止められて" in placed.words and placed.state["rows"] == 1
+    as_somebody(placed, "second@example.ac.jp")
+    change(placed, "UPDATE labs SET state = 'closed'")
+    assert placed.run("person") == 1 and "閉じられて" in placed.words and placed.state["rows"] == 1
+
+
+def test_somebody_who_left_comes_back(placed):
+    placed.run("person")
+    change(placed, "UPDATE lab_members SET removed_at = 5")
+    assert placed.run("person") == 0 and rows(placed) == [(PERSON, "pending", "検証", "owner", 1)]
+
+
+def test_a_lost_answer_is_found_by_reading(placed):
+    assert placed.run("person", LOST="--file") == 0 and "登録しました" in placed.words and len(rows(placed)) == 1
+
+
+@pytest.mark.parametrize("fails", ["d1 list", "deployments status", "--command", "--file"])
+def test_person_goes_on_after_a_failure(placed, fails):
+    assert placed.run("person", FAIL=fails) == 1
+    assert placed.run("person") == 0 and len(rows(placed)) == 1
+
+
+def test_all_or_nothing_where_somebody_was_quicker(placed):
+    placed.run("person")
+    as_somebody(placed, "second@example.ac.jp", "新しい研究室")
+    quicker = ("INSERT INTO users (email, state, created_at) VALUES ('second@example.ac.jp', 'pending', 1); INSERT INTO lab_members (lab_id, user_id, role, joined_at) "
+               "SELECT l.id, u.id, 'member', 1 FROM labs l, users u WHERE u.email = 'second@example.ac.jp';")
+    assert placed.run("person", MEANWHILE=quicker) == 1 and "頼まれた登録ではありません" in placed.words
+    assert rows(placed, "SELECT name FROM labs") == [("検証",)]
+
+
+@pytest.mark.parametrize("answer", ["{}", "[]", '[{"success": false, "results": []}, {"success": true, "results": []}]', '[{"success": true, "results": [{}]}, {"success": true, "results": []}]',
+                                    '[{"success": true, "results": [{"email": "a", "state": "pending", "lab_id": "x", "role": "owner"}]}, {"success": true, "results": []}]'])
+def test_people_that_cannot_be_read_stop_the_command(placed, answer):
+    assert placed.run("person", ASKED="--command", ANSWER=answer) == 1 and "rows" not in placed.state
+
+
+def test_person_comes_after_the_relay_and_only_in_staging(first):
+    assert first.run("person") == 1 and "先に place-api" in first.words
+    first.run("place-api")
+    assert first.run("person") == 1 and "先に place-entry" in first.words
+    assert not done(first, "d1 execute")
+    first.run("place-entry")
+    assert first.run("person", CLOUDFLARE_ACCOUNT_ID="b" * 32) == 1 and not done(first, "d1 execute")
+    assert first.run("person", ASKED="d1 list", ANSWER='[{"name": "cytellect-proposal", "uuid": "9"}]') == 1 and not done(first, "d1 execute")
+    assert first.run("person") == 0 and all(f"d1 execute {RELAY} --remote" in one for one in done(first, "d1 execute"))
+
+
+def test_the_address_of_the_person_is_shown_nowhere(placed):
+    assert placed.run("person") == 0
+    said = placed.words
+    change(placed, "UPDATE users SET state = 'revoked'")
+    placed.run("person")
+    said += placed.words + " ".join(call["said"] for call in placed.state["calls"]) + "".join(
+        path.read_text() for path in [*(placed.home / ".cache").rglob("*"), placed.home / ".cytellect-staging.json"] if path.is_file())
+    assert "esearcher" not in said and placed.state["file"].startswith("/dev/shm/") and not Path(placed.state["file"]).exists()
