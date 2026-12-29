@@ -1,0 +1,152 @@
+name: Cloud place
+# Places one version of the Web service in one environment, or puts an earlier one back: the parts of scripts/cloud_place.sh in their
+# order, each with the values that it needs and no others (docs/drafts/cloud-migration/units-operations.md, W20-2). Only other
+# workflows call it. The environment `cloud-<name>` holds the values, and gives them to runs on main alone.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "staging or production"
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
+      before:
+        description: "The version that was live, for the record"
+        type: string
+        default: ""
+      back:
+        description: "Put this version back: the entry, the analysis containers, the API that was kept, the jobs"
+        type: boolean
+        default: false
+      live:
+        description: "none: take no files over from the version that is live"
+        type: string
+        default: ""
+    outputs:
+      untouched:
+        description: "true where it ended before anything that people use was changed"
+        value: ${{ jobs.place.outputs.untouched }}
+permissions:
+  contents: read
+jobs:
+  place:
+    name: ${{ inputs.back && 'back' || 'place' }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: cloud-${{ inputs.environment }}
+    permissions:
+      contents: read
+      actions: read
+      packages: read # the image of the analysis containers, which is private
+      id-token: write # for Google, which then needs no key
+    outputs:
+      untouched: ${{ steps.api.outcome == 'skipped' && steps.back.outcome == 'skipped' }}
+    env:
+      COMMIT: ${{ inputs.commit }}
+      CLOUD_ENVIRONMENT: ${{ inputs.environment }}
+      CLOUD_LIVE: ${{ inputs.live }}
+      CLOUD_CHECK_LEVEL: ${{ vars.CHECK_LEVEL }}
+      CLOUD_DISPATCH_MODE: ${{ vars.DISPATCH_MODE }}
+      CLOUD_CPU_CONTAINERS: ${{ vars.CPU_CONTAINERS }}
+      CLOUD_GPU_CONTAINERS: ${{ vars.GPU_CONTAINERS }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with: {node-version: "24"}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - run: npm install --global pnpm@11.19.0
+      - run: python -m pip install --require-hashes --no-deps -r infra/modal-requirements.txt
+      - name: Fetch the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/cloud_place.sh fetch "$COMMIT"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: ${{ secrets.GOOGLE_PROJECT }}
+          workload_identity_provider: ${{ secrets.GOOGLE_PROVIDER }}
+          service_account: ${{ secrets.DEPLOY_ACCOUNT }}
+      - name: The database
+        if: "!inputs.back"
+        env:
+          CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
+          CLOUD_JOBS_ACCOUNT: ${{ secrets.JOBS_ACCOUNT }}
+        run: scripts/cloud_place.sh database "$COMMIT"
+      - name: The API
+        id: api
+        if: "!inputs.back"
+        env:
+          CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
+          CLOUD_API_ACCOUNT: ${{ secrets.API_ACCOUNT }}
+        run: scripts/cloud_place.sh api "$COMMIT"
+      - name: The analysis containers
+        if: "!inputs.back"
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+        run: scripts/cloud_place.sh containers "$COMMIT"
+      - name: The relay
+        if: "!inputs.back"
+        env:
+          CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
+          CLOUD_RELAY_DATABASE_ID: ${{ secrets.RELAY_DATABASE_ID }}
+          CLOUD_RELAY_OWNER_EMAIL: ${{ secrets.RELAY_OWNER_EMAIL }}
+          CLOUD_RELAY_MAIL_FROM: ${{ secrets.RELAY_MAIL_FROM }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: scripts/cloud_place.sh relay "$COMMIT"
+      - name: The entry and the screens
+        if: "!inputs.back"
+        env:
+          CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
+          CLOUD_API_ORIGIN: ${{ secrets.API_ORIGIN }}
+          CLOUD_OBJECT_ORIGIN: ${{ secrets.OBJECT_ORIGIN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: scripts/cloud_place.sh front "$COMMIT"
+      - name: Put the version back
+        id: back
+        if: inputs.back
+        env:
+          CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
+          CLOUD_API_ORIGIN: ${{ secrets.API_ORIGIN }}
+          CLOUD_OBJECT_ORIGIN: ${{ secrets.OBJECT_ORIGIN }}
+          CLOUD_JOBS_ACCOUNT: ${{ secrets.JOBS_ACCOUNT }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+        run: scripts/cloud_place.sh back "$COMMIT"
+      - name: Ask the environment from outside
+        env:
+          CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
+          CLOUD_API_ORIGIN: ${{ secrets.API_ORIGIN }}
+        run: scripts/cloud_place.sh check "$COMMIT"
+      # A record only of a version that passed: a release to production takes one of these.
+      - name: Record the version
+        env:
+          BEFORE: ${{ inputs.before }}
+          BACK: ${{ inputs.back }}
+        run: |
+          folder="$HOME/.cache/cytellect-cloud/$COMMIT"
+          jq -n --arg commit "$COMMIT" --arg before "$BEFORE" --arg at "$(date -u +%FT%TZ)" --arg api "$(cat "$folder/api/api.txt")" \
+            --arg worker "$(cat "$folder/worker/worker.txt" 2> /dev/null || true)" \
+            '{commit: $commit, before: $before, images: {api: $api, worker: $worker}, at: $at}' > "$RUNNER_TEMP/placed.json"
+          if [ "$BACK" = true ]; then what="戻した版"; else what="置いた版"; fi
+          echo "- ${CLOUD_ENVIRONMENT} に${what}：\`$COMMIT\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: "!inputs.back"
+        with:
+          name: cloud-${{ inputs.commit }}-${{ inputs.environment }}
+          path: ${{ runner.temp }}/placed.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

@@ -1,0 +1,212 @@
+name: Cloud staging
+# Places what is merged to main in the staging environment of the Web service (docs/drafts/cloud-migration/units-operations.md,
+# W20-2). It does nothing until the owner sets the variable CLOUD_STAGING_ENABLED to `true`, and deleting it stops it.
+# The log and the artifacts are public: they hold names of images and numbers of commits, and nothing that a maker's tool says.
+on:
+  workflow_run:
+    workflows: [Verify]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Full 40-character SHA of a main commit to place, also an older one; empty takes the head of main"
+        required: false
+        type: string
+        default: ""
+      live:
+        description: "Files of the version that is live, for pages that are open. none: take none over, when they cannot be read"
+        required: false
+        type: choice
+        options: [keep, none]
+        default: keep
+permissions:
+  contents: read
+# One release after the other, none interrupted. Without `queue: max` a run that waits is replaced by the next one, and that can be
+# for an older commit: Verify does not end in the order of the merges. A run that will place nothing stays out of the queue.
+concurrency:
+  group: >-
+    ${{ (vars.CLOUD_STAGING_ENABLED != 'true' || github.ref != 'refs/heads/main' ||
+    (github.event_name == 'workflow_run' && github.event.workflow_run.event != 'push')) &&
+    format('cloud-staging-idle-{0}', github.run_id) || 'cloud-staging' }}
+  queue: max
+  cancel-in-progress: false
+jobs:
+  decide:
+    # A pull request has a run of Verify as well, and a fork can call its branch main.
+    if: >-
+      vars.CLOUD_STAGING_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: cloud-staging
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      answer: ${{ steps.decide.outputs.answer }}
+      commit: ${{ steps.decide.outputs.commit }}
+      before: ${{ steps.decide.outputs.before }}
+    env:
+      COMMIT: ${{ inputs.commit || github.event.workflow_run.head_sha || github.sha }}
+      ASKED: ${{ inputs.commit }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {fetch-depth: 0, persist-credentials: false}
+      # Not the result of the whole run: a failure on Windows alone does not hold the Web service back.
+      - name: The checks of this commit passed on main
+        id: checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected the full 40-character SHA of a main commit"; exit 1; }
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$COMMIT&branch=main&event=push&per_page=1" --jq '.workflow_runs[0].id // empty')
+          jobs=""
+          if [ -n "$run" ]; then jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" --jq '.jobs[]'); fi
+          if printf '%s' "$jobs" | python3 scripts/cloud_release.py checks; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "- 置かない：\`$COMMIT\` の \`main\` の検査が通っていない" >> "$GITHUB_STEP_SUMMARY"
+            # Verify has reported it. Who asks for a commit is told.
+            [ "$GITHUB_EVENT_NAME" = workflow_run ]
+          fi
+      - name: Compare it with the version that is live
+        id: decide
+        if: steps.checks.outputs.passed == 'true'
+        env:
+          CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
+        shell: bash
+        run: |
+          python3 scripts/cloud_release.py decide --commit "$COMMIT" ${ASKED:+--asked} | tee "$RUNNER_TEMP/decided"
+          cat "$RUNNER_TEMP/decided" >> "$GITHUB_OUTPUT"
+          before=$(sed -n 's/^before=//p' "$RUNNER_TEMP/decided")
+          echo "- 答え：$(sed -n 's/^answer=//p' "$RUNNER_TEMP/decided")、コミット：\`$COMMIT\`、前の版：${before:-不明か、同じ}" >> "$GITHUB_STEP_SUMMARY"
+  # Each part of a commit is made once. An artifact of an earlier run is used again (cloud_release.py artifact).
+  build:
+    needs: decide
+    if: contains(fromJSON('["release", "same"]'), needs.decide.outputs.answer)
+    name: build (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    strategy:
+      matrix:
+        part: [api, check, worker, screen]
+    env:
+      COMMIT: ${{ needs.decide.outputs.commit }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {path: tools, sparse-checkout: scripts, persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {path: source, ref: "${{ needs.decide.outputs.commit }}", persist-credentials: false}
+      - name: Whether this part is to be made
+        id: part
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          name="cloud-$COMMIT-$PART"
+          found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" --jq '.artifacts[]')
+          if [ "$PART" != screen ] && ! grep -q " AS cloud-$PART\$" source/infra/Dockerfile.python; then
+            echo "This version has no image $PART."
+          elif printf '%s' "$found" | python3 tools/scripts/cloud_release.py artifact "$name"; then
+            echo "It is there already."
+          else
+            echo "kind=$([ "$PART" = screen ] && echo screen || echo image)" >> "$GITHUB_OUTPUT"
+          fi
+          mkdir "$RUNNER_TEMP/part"
+      - name: Restore pinned Fiji downloads (content-addressed, verified again on use)
+        if: matrix.part == 'worker' && steps.part.outputs.kind == 'image'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/fiji-downloads
+          key: fiji-downloads-linux-x64-${{ hashFiles('source/engines/fiji/runtime.lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          restore-keys: fiji-downloads-linux-x64-${{ hashFiles('source/engines/fiji/runtime.lock.json') }}-
+      # The same commit gives the same digest: the times of the files are that of the commit, and nothing about the build is added.
+      # The builder of its own can write the times anew; that of Docker itself cannot on each version of the runner.
+      - name: Build and push the image, and keep its digest
+        if: steps.part.outputs.kind == 'image'
+        env:
+          TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cytellect-cloud-$PART"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          digest=$(docker buildx imagetools inspect "$image:$COMMIT" --format '{{.Manifest.Digest}}' 2> /dev/null || true)
+          if [ -z "$digest" ]; then
+            context=()
+            if [ "$PART" = worker ]; then
+              mkdir -p "$RUNNER_TEMP/fiji-downloads"
+              context=(--build-context "fiji-downloads=$RUNNER_TEMP/fiji-downloads")
+            fi
+            docker buildx create --use --driver docker-container \
+              --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+            docker buildx build source --target "cloud-$PART" -f source/infra/Dockerfile.python "${context[@]}" --provenance=false \
+              --build-arg "CYTELLECT_CODE_REVISION=$COMMIT" --build-arg "SOURCE_DATE_EPOCH=$(git -C source log -1 --format=%ct)" \
+              --output "type=image,name=$image:$COMMIT,push=true,rewrite-timestamp=true" --metadata-file "$RUNNER_TEMP/image.json"
+            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")
+          fi
+          echo "$image@$digest" | tee "$RUNNER_TEMP/part/$PART.txt"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: steps.part.outputs.kind == 'screen'
+        with: {node-version: "24"}
+      - name: Export the screens
+        if: steps.part.outputs.kind == 'screen'
+        env:
+          CYTELLECT_BUILD_ID: ${{ needs.decide.outputs.commit }}
+          NEXT_TELEMETRY_DISABLED: "1"
+        working-directory: source
+        run: |
+          npm install --global pnpm@11.19.0
+          pnpm install --frozen-lockfile
+          node apps/web/scripts/build-cloud.mjs
+          mv apps/web/out/* "$RUNNER_TEMP/part/"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: steps.part.outputs.kind != ''
+        with:
+          name: cloud-${{ needs.decide.outputs.commit }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/part/
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+  place:
+    needs: [decide, build]
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      id-token: write
+    uses: ./.github/workflows/cloud-place.yml
+    with:
+      environment: staging
+      commit: ${{ needs.decide.outputs.commit }}
+      before: ${{ needs.decide.outputs.before }}
+      live: ${{ inputs.live == 'none' && 'none' || '' }}
+    # Those of the environment that the called workflow names. The repository itself has none (docs/ci.md).
+    secrets: inherit
+  # The version that was live before. `untouched` says that the release stopped before anything that people use was changed. A place
+  # job that ran out of time counts as cancelled; when a person cancels the run, it is that person who decides.
+  back:
+    needs: [decide, place]
+    if: >-
+      !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.place.result) &&
+      needs.place.outputs.untouched != 'true' && needs.decide.outputs.before != ''
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      id-token: write
+    uses: ./.github/workflows/cloud-place.yml
+    with:
+      environment: staging
+      commit: ${{ needs.decide.outputs.before }}
+      back: true
+    secrets: inherit

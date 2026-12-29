@@ -22,7 +22,8 @@ FILES = {name: ROOT / f"infra/cloud/run/{name}.json" for name in ("api", "migrat
 RELAY = ROOT / "services/proposal-worker/wrangler.staging.json"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 GIVEN = {"CLOUD_APP_ORIGIN": "https://app.example", "CLOUD_IMAGE": "registry.example/api@sha256:" + "0" * 64, "CLOUD_COMMIT": COMMIT,
-         "CLOUD_API_ACCOUNT": "api@accounts.example", "CLOUD_JOBS_ACCOUNT": "jobs@accounts.example", "CLOUD_SERVING": "none"}
+         "CLOUD_API_ACCOUNT": "api@accounts.example", "CLOUD_JOBS_ACCOUNT": "jobs@accounts.example", "CLOUD_SERVING": "none",
+         "CLOUD_REVISION": "cytellect-api-new", "CLOUD_DISPATCH_MODE": "pull", "CLOUD_CPU_CONTAINERS": "7", "CLOUD_GPU_CONTAINERS": "3"}
 # The public key is the example of RFC 8037.
 IDENTITY_KEYS = '{"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "example", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}]}'
 ADDRESS = "postgresql+psycopg://service:a-password@db.invalid/cytellect"
@@ -32,7 +33,10 @@ SAFE = {"staging": "?sslmode=require", "production": "?sslmode=verify-full&sslro
 # What the service needs in one environment alone, or runs without.
 STAGING_ALONE = {"CYTELLECT_RETENTION_SECONDS"}
 NOT_REQUIRED = {"CYTELLECT_RUNTIME": "says that this is the service", "CYTELLECT_FAST_PATHS": "the new ways to calculate, contracts.md §1",
-                "CYTELLECT_IDENTITY_KEYS": "who asks: required from W06-1 of the plan"}
+                "CYTELLECT_IDENTITY_KEYS": "who asks: required from W06-1 of the plan",
+                **dict.fromkeys(("CYTELLECT_DISPATCH_MODE", "CYTELLECT_CPU_CONTAINERS", "CYTELLECT_GPU_CONTAINERS"),
+                                "the same for the API as for the containers that are placed (scripts/cloud_place.sh)"),
+                "MODAL_ENVIRONMENT": "read by the library that asks for a container (K12-3 of the plan)"}
 
 
 def rendered(name, environment="staging", **values):
@@ -102,6 +106,7 @@ def test_the_service_starts_with_what_the_files_give(name, environment, policy):
         assert options.enabled() == options.PATHS  # contracts.md §1: the Web service calculates in all of the new ways.
     assert (settings.runtime, settings.environment, settings.app_origin) == ("cloud", environment, "https://app.example")
     assert settings.database_url == address and settings.retention_policy == policy
+    assert (settings.dispatch_mode, settings.cpu_containers, settings.gpu_containers) == ("pull", 7, 3)
     assert (settings.object_endpoint, settings.object_bucket) == ("https://storage.example", "bucket-1")
 
 
@@ -132,7 +137,7 @@ def test_the_service_is_described_as_planned_and_with_nothing_else():
             "run.googleapis.com/ingress": "all", "run.googleapis.com/minScale": "0", "run.googleapis.com/maxScale": "3"}},
         "spec": {
             "template": {
-                "metadata": {"labels": {"commit": COMMIT}, "annotations": {
+                "metadata": {"name": "cytellect-api-new", "labels": {"commit": COMMIT}, "annotations": {
                     "autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "3",
                     "run.googleapis.com/startup-cpu-boost": "true"}},
                 "spec": {"serviceAccountName": "api@accounts.example", "containerConcurrency": 40, "timeoutSeconds": 900, "containers": [{
@@ -163,7 +168,7 @@ def run(*arguments, **values):
 
 
 @pytest.mark.parametrize(("name", "missing"), [
-    *(("api", name) for name in ("APP_ORIGIN", "IMAGE", "COMMIT", "API_ACCOUNT", "SERVING", "ENVIRONMENT")),
+    *(("api", name) for name in ("APP_ORIGIN", "IMAGE", "COMMIT", "API_ACCOUNT", "SERVING", "ENVIRONMENT", "REVISION", "GPU_CONTAINERS")),
     *(("migrate", name) for name in ("APP_ORIGIN", "IMAGE", "JOBS_ACCOUNT", "ENVIRONMENT"))])
 def test_a_missing_value_is_named_and_no_other_is_shown(name, missing):
     values = {**GIVEN, "CLOUD_ENVIRONMENT": "staging"}
@@ -273,3 +278,133 @@ def test_everything_in_the_stores_is_in_the_runbook():
         if store := re.match(r"`([\w-]+)` に ", part):
             kept |= {(name, store[1]) for name in re.findall(r"`(CYTELLECT_\w+)`", part)}
     assert {(name, store) for store, names in cloud_release.SECRETS.items() for name in names} <= kept
+
+
+# Whether a commit is placed
+
+@pytest.fixture
+def history(tmp_path):
+    """The commits of a small main, by what each changed, and one that was never merged."""
+    def git(*arguments):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *arguments], cwd=tmp_path, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(path):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(str(len(commits)), encoding="utf-8")
+        git("add", "--all")
+        git("commit", "--quiet", "--message", path)
+        return git("rev-parse", "HEAD")
+
+    commits = {}
+    git("init", "--quiet", "--initial-branch=main")
+    for name, path in (("first", "services/api/a.py"), ("document", "docs/a.md"), ("code", "services/api/a.py"), ("text", "docs/図.md")):
+        commits[name] = commit(path)
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    commits["unmerged"] = commit("services/api/b.py")
+    return lambda name, live, asked=False: cloud_release.decide(commits[name], commits.get(live, live), asked, tmp_path)["answer"], commits, tmp_path
+
+
+def test_a_commit_is_placed_when_more_than_documents_changed_since_the_live_version(history):
+    decide, commits, root = history
+    assert (decide("code", "document"), decide("document", "first"), decide("code", "code"), decide("document", "code")) == (
+        "release", "nothing", "same", "older")
+    # The live version is far behind: a merge of documents places what came before it.
+    assert decide("text", "document") == "release"
+    assert cloud_release.decide(commits["code"], commits["first"], False, root) == {
+        "answer": "release", "commit": commits["code"], "before": commits["first"]}
+
+
+def test_a_commit_that_a_person_asks_for_is_placed_also_when_it_is_older(history):
+    decide, commits, root = history
+    assert decide("document", "code", True) == "release" == decide("document", "first", True)
+    assert cloud_release.decide(commits["document"], commits["code"], True, root)["before"] == commits["code"]
+
+
+def test_without_a_known_live_version_there_is_none_to_go_back_to(history):
+    decide, commits, root = history
+    for live in (None, "0" * 40):
+        assert cloud_release.decide(commits["document"], live, False, root) == {"answer": "release", "commit": commits["document"], "before": ""}
+    assert cloud_release.decide(commits["code"], commits["code"], False, root)["before"] == ""
+
+
+@pytest.mark.parametrize("commit", ["unmerged", "main", "0" * 40, "--help"])
+def test_only_a_commit_of_main_is_placed(history, commit):
+    _, commits, root = history
+    with pytest.raises(cloud_release.ReleaseError, match="^cloud_release_commit_not_on_main$"):
+        cloud_release.decide(commits.get(commit, commit), None, True, root)
+
+
+@pytest.mark.parametrize(("versions", "found", "times"), [
+    ([COMMIT], COMMIT, 1), ([None, COMMIT], COMMIT, 2), ([None, None, None], None, 3), (["development"] * 3, None, 3)])
+def test_the_live_version_is_that_of_the_api_even_where_it_is_not_ready(monkeypatch, versions, found, times):
+    asked = []
+
+    def ask(origin, path):
+        asked.append(origin + path)
+        return cloud_release.cloud_check.Answer(503, "{}", versions[len(asked) - 1])
+
+    monkeypatch.setattr(cloud_release.cloud_check, "ask", ask)
+    monkeypatch.setattr(cloud_release.cloud_check, "PAUSE_SECONDS", 0)
+    assert cloud_release.live_version("https://app.example") == found and asked == ["https://app.example/v1/ready"] * times
+
+
+def job(name, conclusion="success", attempt=1):
+    return {"name": name, "conclusion": conclusion, "run_attempt": attempt}
+
+
+def test_the_checks_are_those_of_the_last_attempt_and_windows_does_not_count():
+    def asked(*jobs):
+        return cloud_release.checks("\n".join(map(json.dumps, jobs)), "")
+
+    passed = [job(name) for name in cloud_release.CHECKS]
+    assert asked(*passed, job("local-windows", "failure")) == "passed"
+    assert asked(job("web", "failure"), *passed[:1], *passed[2:], job("web", attempt=2)) == "passed"
+    for bad in (job("web", "failure", 2), job("web", None, 2), job("web", "skipped", 2)):
+        with pytest.raises(cloud_release.ReleaseError, match="^cloud_release_checks_not_passed: web$"):
+            asked(*passed, bad)
+    with pytest.raises(cloud_release.ReleaseError, match="python, web, fiji-browser, browser-e2e$"):
+        asked()
+    names = set(re.findall(r"^  ([\w-]+):$", (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8").split("\njobs:\n")[1], re.MULTILINE))
+    assert set(cloud_release.CHECKS) <= names
+
+
+def test_an_artifact_of_a_fork_whose_branch_is_called_main_is_refused():
+    def left(number, created, branch="main", repository=1, own=1, expired=False, name="cloud-x-api"):
+        return {"id": number, "name": name, "expired": expired, "created_at": created,
+                "workflow_run": {"repository_id": own, "head_repository_id": repository, "head_branch": branch}}
+
+    def asked(*found):
+        return cloud_release.artifact("\n".join(map(json.dumps, found)), "cloud-x-api")
+
+    good = left(1, "2027-01-01T00:00:00Z")
+    later = "2027-01-02T00:00:00Z"
+    bad = [left(2, later, repository=2), left(3, later, branch="feature"), left(4, later, repository=None, own=None),
+           left(5, later, expired=True), left(6, later, name="cloud-x-api-2"), {**left(7, later), "workflow_run": None}]
+    assert asked(*bad, good) == "1" and asked(good, left(8, later)) == "8"
+    for one in bad:
+        with pytest.raises(cloud_release.ReleaseError, match="^cloud_release_artifact_missing: cloud-x-api$"):
+            asked(one)
+
+
+def test_what_a_tool_says_is_not_shown_where_it_cannot_be_read():
+    for command in cloud_release.READERS:
+        ended = subprocess.run([sys.executable, str(ROOT / "scripts/cloud_release.py"), command], input='{"author_email": "a@people.example"}',
+                               capture_output=True, text=True, check=False)
+        assert (ended.returncode, ended.stdout) == (1, "") and "people" not in ended.stderr and ended.stderr.count("\n") == 1
+
+
+def test_only_what_was_merged_to_main_starts_a_release_and_reaches_its_values():
+    """The conditions of docs/drafts/cloud-migration/units-operations.md, W20-2."""
+    staging, place = ((ROOT / f".github/workflows/cloud-{name}.yml").read_text(encoding="utf-8") for name in ("staging", "place"))
+    decide = staging.split("\n  decide:\n")[1].split("\n    steps:")[0]
+    for condition in ("vars.CLOUD_STAGING_ENABLED == 'true'", "github.ref == 'refs/heads/main'", "workflow_run.event == 'push'",
+                      "workflow_run.head_branch == 'main'", "workflow_run.head_repository.id == github.event.repository.id"):
+        assert condition in decide
+    assert "pull_request" not in staging.split("\njobs:")[0] + place.split("\njobs:")[0]
+    assert "cancel-in-progress: false" in staging and "    if: github.ref == 'refs/heads/main'\n" in place
+    # The values reach the steps that use them, never a whole job. Only the address of the screens is read outside of the environment's own workflow.
+    assert re.findall(r"secrets\.(\w+)", staging) == ["APP_ORIGIN"]
+    assert "secrets." not in place.split("\n    steps:\n")[0]
+    # What is built has no environment, and what places it cannot write an image.
+    assert "environment:" not in staging.split("\n  build:\n")[1].split("\n  place:\n")[0] and "packages: write" not in place
