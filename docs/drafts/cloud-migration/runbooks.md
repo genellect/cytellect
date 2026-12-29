@@ -70,6 +70,7 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 | `… show` | — | 置いたものの名前と、Secret Manager の読める版の番号 |
 | `… place-api` | 19 | DB の表と API を置き、呼べる相手を 2 つにする |
 | `… place-entry` | 20 | 中継サービスと入口を置き、それぞれの鍵を渡す |
+| `… release`、`… release --stop` | 18、21 | 自動の反映を動かして 1 回始める、止める |
 | `… tick` | 22 | 10 分ごとの定期処理 |
 | `… relay <services/proposal-worker>` | — | 署名の鍵だけを中継サービスへ渡す（`place-entry` が中で行う）。送り先が検証環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
 | `… forget --sign-in-works` | 20 の後 | ログインを確かめた後に、中継サービスへ渡した署名の鍵の版だけを、Secret Manager から消す。渡した記録がなければ消さない。ほかの鍵の版は残し、番号を表示する |
@@ -209,7 +210,7 @@ F. GitHub。
 
 G. 最初の 1 回だけ、手で置く。
 
-道具の 3 つの命令で行う。1 つずつ、別の日に、新しい端末で動かしてもよい。途中で止まったら、書かれた理由を直して、同じ命令をもう一度動かす。もう置かれているものは置き直さない（後の公開が、新しい版に替えていることがあるため）。始めに、することと、費用が出るサービスを 1 行で表示する。止めるなら Ctrl-C。
+道具の 4 つの命令（`release`、`place-api`、`place-entry`、`tick`）で行う。1 つずつ、別の日に、新しい端末で動かしてもよい。途中で止まったら、書かれた理由を直して、同じ命令をもう一度動かす。もう置かれているものは置き直さない（後の公開が、新しい版に替えていることがあるため）。始めに、することと、費用が出るサービスを 1 行で表示する。止めるなら Ctrl-C。
 
 始める前に、Cloud Shell で 1 回だけ、リポジトリの写しを作る（履歴の中身は取らないので、小さい）。
 
@@ -220,28 +221,33 @@ git -C ~/cytellect sparse-checkout set infra scripts services packages engines
 
 別の日には、`git -C ~/cytellect pull --ff-only` の後に始める。Node.js、pnpm、`gh` は、リポジトリが決めた版が端末になければ、道具がホームに取る（合わせて 1 GB まで。Cloud Shell のホームは 5 GB）。
 
-- GitHub には `gh auth login --hostname github.com --git-protocol https --web` で入る。表示された 8 文字を、手元のブラウザーで `https://github.com/login/device` に入れる。Cloud Shell の側でブラウザーを開く必要はない。`gh` がない端末では、先に `cd ~/cytellect && python3 scripts/cloud_setup.py place-api` を動かすと、道具が `gh` を取り、その場所を付けた命令を表示する。
+- GitHub には `gh auth login --hostname github.com --git-protocol https --web` で入る。表示された 8 文字を、手元のブラウザーで `https://github.com/login/device` に入れる。Cloud Shell の側でブラウザーを開く必要はない。`gh` がない端末では、先に下の `release` を動かすと、道具が `gh` を取り、その場所を付けた命令を表示して止まる。入ってから、もう一度 `release` を動かす。
 - Cloudflare には、12 の API トークンで入る。`place-entry` が尋ね、画面にもディスクにも残さない。`wrangler login` は使わない。アカウントの番号は、Secret Manager の保管先の住所から読む。
 
 | 番号 | 命令 | 変わるもの | 費用が出るサービス（値は別紙） |
 |---|---|---|---|
-| 18 | 下の 2 行と、画面でパッケージを公開にする | GitHub のパッケージ、成果物 | なし（公開のリポジトリの Actions） |
+| 18 | `release`、画面でパッケージを公開にする、`release --stop` | GitHub の変数、パッケージ、成果物 | なし（公開のリポジトリの Actions）。イメージが非公開なので、置く所で止まる |
 | 19 | `place-api` | DB の表、Cloud Run のジョブ 2 つと API、呼べる相手 2 つ、GitHub の `API_ORIGIN` | Cloud Run |
 | 20 | `place-entry` | D1 の表、中継サービスとそのシークレット 5 つ、入口とその鍵、画面の住所の DNS、GitHub の `RELAY_DATABASE_ID` | Cloudflare の Workers と D1 |
-| 21 | 下の 2 行 | 自動の反映が動き始める。解析の台も置く | 上のすべて。台は、解析を頼んだ時に Modal |
-| 22 | `tick` | 定期処理 `cytellect-tick` | Cloud Scheduler、呼ばれた API の Cloud Run |
+| 21 | `release` | 自動の反映が動き始める。解析の台も置く | 上のすべて。台は、解析を頼んだ時に Modal |
+| 22 | `tick` | 定期処理 `cytellect-tick` | Cloud Scheduler（無料は、請求先ごとに月 3 件まで。止めただけのものも数える。[料金](https://cloud.google.com/scheduler/pricing)）、呼ばれた API の Cloud Run |
+
+Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だけ、遅れて効く。止まるまでに使った分も請求される（[説明](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps)）。
 
 18. `main` の `Verify` が終わっていることを確かめて、組み立てる。
 
     ```sh
-    gh variable set CLOUD_STAGING_ENABLED --body true --repo genellect/cytellect
-    gh workflow run cloud-staging.yml --repo genellect/cytellect
+    cd ~/cytellect && python3 scripts/cloud_setup.py release
     ```
 
     20 分ほどで、組み立て（`build`）が終わり、置く所（`place`）で止まる。最初はこれでよい。続けて、次の 2 つを行う。
 
     - GitHub のパッケージの画面で、`cytellect-cloud-api` と `cytellect-cloud-check` の 2 つだけを公開にする（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。**公開にすると、非公開には戻せない。** 名前を確かめてから行う。`cytellect-cloud-worker` は非公開のままにする。
-    - 21 まで、自動の反映を止める：`gh variable delete CLOUD_STAGING_ENABLED --repo genellect/cytellect`。止めないと、次のマージが、手で置く途中のものに重ねて置き、Modal にも台を置く。道具は、動くようになっている間は止まる。
+    - 21 まで、自動の反映を止める。止めないと、次のマージが、手で置く途中のものに重ねて置き、Modal にも台を置く。道具は、動くようになっている間は止まる。
+
+      ```sh
+      cd ~/cytellect && python3 scripts/cloud_setup.py release --stop
+      ```
 
 19. DB と API を置く。
 
@@ -258,15 +264,17 @@ git -C ~/cytellect sparse-checkout set infra scripts services packages engines
     ```
 
     - 中継サービスにもうあるシークレットは替えない。`ADMIN_SIGNING_KEY` は道具が作り、だれにも見せない。
-    - 画面の住所を何かが使っていれば、置かずに止まる。Wrangler は、尋ねる相手がいない時、その住所を黙って奪うため。
-    - 入口の鍵は、メモリーの上（`/dev/shm`）だけに置き、渡したら消す。渡す途中で止まると、使われない鍵が Google に残る。次に動かした時に、道具がその番号と、消す命令を表示して止まる。入口が鍵を持っている時は、道具は鍵を作らず、消すようにも言わない。
+    - 画面の住所を付ける前に、ほかで使っていないかを、名前の引き当てと、Cloudflare への問い合わせ（DNS の記録と、ほかの Worker）で確かめ、使っていれば付けずに止まる。Wrangler は、尋ねる相手がいない時、その住所と DNS の記録を黙って奪うため。本番の住所（`cytellect.app` と、その `www`、`app`、`api`、`send`）は、名前で断る。動かす前に、Cloudflare の画面の DNS で、使う名前の記録がないことを見ておくと確か。
+    - 入口の鍵は、メモリーの上（`/dev/shm`）だけに置き、渡したら消す。どの鍵を送ったかの番号と時刻だけを、端末に控える。
+    - 入口がどの鍵を持つかは、その鍵を送った時の Cloudflare の答えだけで決める。シークレットの一覧は、鍵を区別せず、古いこともある。答えが失われたら、10 分待ってから、新しい鍵を作って入れ替える。
+    - 使っていない鍵が Google に残っていれば、番号と、消す命令を表示する。表示するのは、それより後に作った鍵が入口に届いたと分かっている時だけ。それまでは、鍵を手で消さない。
+    - 端末の控えをなくした時は、どの鍵が使われているかを言えない。`place-entry --new-entry-key` で新しい鍵に替えると、前の鍵を消せるようになる。
     - 鍵を作れない（`Key creation is not allowed`）時は、組織の決まり `iam.disableServiceAccountKeyCreation` が効いている。このプロジェクトだけ外すかを決めてから、続ける。
 
 21. 自動の反映を動かす。今度は最後まで通る。
 
     ```sh
-    gh variable set CLOUD_STAGING_ENABLED --body true --repo genellect/cytellect
-    gh workflow run cloud-staging.yml --repo genellect/cytellect
+    cd ~/cytellect && python3 scripts/cloud_setup.py release
     ```
 
     Web アプリにログインできることを確かめたら、`cd ~/cytellect && python3 scripts/cloud_setup.py forget --sign-in-works` で、Secret Manager に残した署名の鍵を消す。
@@ -277,7 +285,9 @@ git -C ~/cytellect sparse-checkout set infra scripts services packages engines
     cd ~/cytellect && python3 scripts/cloud_setup.py tick
     ```
 
-**19、20、22 を手で行う時** 道具が使えない時と、道具が何をするかを確かめる時のために残す。「読み方」の始めの値を決めてから、リポジトリの写しの一番上で動かす。`$COMMIT` は、18 で組み立てた版。別の日には、始めの段をもう一度動かす。
+    これが最後。この端末から GitHub を使わないなら、`gh auth logout --hostname github.com` で出る（`gh` がない端末では、`tick` が、場所を付けた命令を最後に表示する）。
+
+**手で行う時** 18 は `gh variable set CLOUD_STAGING_ENABLED --body true --repo "$REPO"` と `gh workflow run cloud-staging.yml --repo "$REPO"`、止めるのは `gh variable delete CLOUD_STAGING_ENABLED --repo "$REPO"`。19、20、22 は下のとおり。道具が使えない時と、道具が何をするかを確かめる時のために残す。「読み方」の始めの値を決めてから、リポジトリの写しの一番上で動かす。`$COMMIT` は、18 で組み立てた版。別の日には、始めの段をもう一度動かす。
 
 ```sh
 # 始めに。別の日にも、もう一度
@@ -312,7 +322,7 @@ python3 scripts/cloud_setup.py relay "$CLOUD_FOLDER/$COMMIT/tree/services/propos
     wrangler secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる
   done
   rm wrangler.generated.json )
-gcloud iam service-accounts keys list --iam-account="$(account front)" --managed-by=user     # 前に作ったものが残っていないか
+gcloud iam service-accounts keys list --iam-account="$(account front)" --managed-by=user     # 前に作ったもの。下の secret put が成功したと表示されるまで、消さない
 gcloud iam service-accounts keys create "$W/front.json" --iam-account="$(account front)"
 scripts/cloud_place.sh front-settings "$COMMIT"
 ( cd "$CLOUD_FOLDER/$COMMIT/tree/services/app-worker"                         # そのコミットのファイル

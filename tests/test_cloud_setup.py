@@ -22,6 +22,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the setup runs 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN, RELAY, NUMBER = "https://app-staging.example.com", "cytellect-proposal-staging", "a" * 32
 PROJECT, IDENTITY, API, JOBS = "demo-staging-1", "cytellect-identity", "cytellect-api", "cytellect-jobs"
+SERVES = json.dumps({"latestReadyRevisionName": "one", "traffic": [{"revisionName": "one", "percent": 100}]})
 POOLER = "postgresql://postgres.abc:{}@aws-0-ap-northeast-1.pooler.supabase.com".format("[YOUR-PASSWORD]")  # as the screen of Supabase shows it
 TYPED = {"Transaction pooler": f"{POOLER}:6543/postgres", "Session pooler": f"{POOLER}:5432/postgres", "DB のパスワード": "p@ss/w:rd#1",
          "Cloudflare のアカウント ID": NUMBER, "R2 の Access": "KEYID", "R2 の Secret": "R2-SECRET", "MODAL_TOKEN_ID": "modal-id",
@@ -30,13 +31,14 @@ TYPED = {"Transaction pooler": f"{POOLER}:6543/postgres", "Session pooler": f"{P
 # One program for all tools. Its state is a file. FAIL: the call that contains this fails. LOST: it is done, as often as TIMES says, but
 # its answer is lost. ANSWER: what the call that contains ASKED answers instead.
 TOOL = r'''
-import json, os, sys
+import datetime, json, os, sys
 from pathlib import Path
 name, args, state = Path(sys.argv[0]).name, sys.argv[1:], Path(os.environ["IMITATED"])
 said = " ".join([name, *args])
 now = json.loads(state.read_text()) if state.exists() else {"secrets": {}, "calls": [], "relay": None, "gh": {}}
-now["calls"].append({"said": said, "account": os.environ.get("CLOUDFLARE_ACCOUNT_ID"),
-                     "more": [n for n in os.environ if n.startswith("WRANGLER_") and n != "WRANGLER_WRITE_LOGS" or n in ("CLOUDFLARE_ENV", "CLOUDFLARE_API_BASE_URL")]})
+now["calls"].append({"said": said, "account": os.environ.get("CLOUDFLARE_ACCOUNT_ID"), "token": os.environ.get("CLOUDFLARE_API_TOKEN"), "logs": os.environ.get("WRANGLER_WRITE_LOGS"),
+                     "more": [n for n in os.environ if n.startswith("WRANGLER_") and n != "WRANGLER_WRITE_LOGS" or n.startswith("CF_")
+                              or n in ("CLOUDFLARE_ENV", "CLOUDFLARE_API_BASE_URL", "CLOUDFLARE_API_KEY", "CLOUDFLARE_EMAIL")]})
 option = {a[2:].split("=", 1)[0]: a.split("=", 1)[1] for a in args if a.startswith("--") and "=" in a}
 secrets, out, resource = now["secrets"], None, "projects/123456789012/secrets/"
 def leave(code=0):
@@ -56,15 +58,18 @@ elif worker and "deployments status" in said:
         print("\x1b[31mX [ERROR] A request to the Cloudflare API (/accounts/" + "a" * 32 + "/x) failed.\x1b[0m\n\n  This Worker does not exist on your account. [code: 10007]\n\nLogs", file=sys.stderr); leave(1)
     out = "{}"
 elif worker and "secret put" in said:
-    workers.setdefault(worker, {})[args[3]] = text = sys.stdin.read()
+    lost, text = bool(os.environ.get("LOST")) and os.environ["LOST"] in said, sys.stdin.read()
+    if lost and os.environ.get("LATE"): now["late"] = [worker, args[3], text]  # It arrives after the command has given up.
+    else: workers.setdefault(worker, {})[args[3]] = text
     if args[3] == "IDENTITY_SIGNING_KEY": now["relay"] = text
-    if os.environ.get("LOST") and os.environ["LOST"] in said: print("X [ERROR] fetch failed", file=sys.stderr); leave(1)
+    if lost: print("X [ERROR] fetch failed", file=sys.stderr); leave(1)
 elif worker and "secret list" in said:
-    out = json.dumps([{"name": one} for one in workers.get(worker, {})])
+    out = json.dumps([{"name": one} for one in workers.get(worker, {}) if one not in os.environ.get("UNSEEN", "").split()])
 elif worker and "d1 list" in said:
     out = json.dumps([{"name": "cytellect-proposal", "uuid": "9" * 36}, {"name": "cytellect-proposal-staging", "uuid": "1" * 36}])
 elif worker and " deploy " in said:
-    workers.setdefault(worker, {}); now["domain"] = args[args.index("--domain") + 1]; now["screen"] = Path("dist/index.html").read_text()
+    workers.setdefault(worker, {}); now["screen"] = Path("dist/index.html").read_text()
+    if "--domain" in args: now["domain"] = option_of("--domain")
     if os.environ.get("LOST") and os.environ["LOST"] in said: print("X [ERROR] fetch failed", file=sys.stderr); leave(1)
 elif name == "node":
     out = json.dumps({"kty": "OKP", "crv": "Ed25519", "kid": args[-1], "x": f"x{len(now['calls'])}".ljust(43, "A"), "d": "PRIVATE-HALF"})
@@ -90,17 +95,20 @@ elif said.startswith("gcloud secrets versions destroy"):
 elif said.startswith("gcloud secrets") and "add-iam-policy-binding" not in said:
     no("the setup must not decide by a list of Secret Manager, and must not delete a whole secret")
 elif said.startswith("gcloud run services list"):
-    out = json.dumps([now["service"]] if now.get("service") else [{"metadata": {"name": "cytellect-api"}}] if os.environ.get("PLACED") else [])
+    out = json.dumps([now["service"]] if now.get("service") else [{"metadata": {"name": "cytellect-api"}, "status": json.loads(os.environ["PLACED"])}] if os.environ.get("PLACED") else [])
 elif said.startswith("gcloud run services add-iam"):
     now["callers"] = sorted({*now.get("callers", []), option["member"]})
 elif said.startswith("gcloud run services get-iam"):
     out = json.dumps({"bindings": [{"role": "roles/run.invoker", "members": now["callers"] + os.environ.get("CALLER", "").split()}]})
 elif said.startswith("gcloud iam service-accounts keys list"):
-    out = json.dumps([{"name": f"projects/p/serviceAccounts/s/keys/{one}"} for one in now.get("keys", [])])
+    out = json.dumps([{"name": f"projects/p/serviceAccounts/s/keys/{one}", "validAfterTime": made} for one, made in now.get("keys", {}).items()
+                      if one not in os.environ.get("UNSEEN", "").split()])
 elif said.startswith("gcloud iam service-accounts keys create"):
-    now.setdefault("keys", []).append(f"key{len(now.get('keys', []))}")
+    for _ in range(int(os.environ.get("TIMES", "1"))):  # gcloud asks again where it gets no answer
+        number, made = f"key{len(now.setdefault('keys', {}))}", datetime.datetime.fromtimestamp(float(os.environ["CLOCK_AT"]) + len(now["keys"]), datetime.UTC)
+        now["keys"][number] = made.strftime("%Y-%m-%dT%H:%M:%SZ")
     if os.environ.get("LOST") and os.environ["LOST"] in said: no("Connection aborted.")
-    now["file"] = args[4]; Path(args[4]).write_text('{"private_key": "FRONT-KEY"}')
+    now["file"] = args[4]; Path(args[4]).write_text(json.dumps({"private_key": "FRONT-KEY", "private_key_id": number}))
 elif said.startswith("gcloud scheduler jobs list"):
     out = json.dumps([{"name": "projects/p/locations/l/jobs/cytellect-tick"}] if now.get("clock") else [])
 elif said.startswith(("gcloud scheduler jobs create", "gcloud scheduler jobs update")):
@@ -116,7 +124,11 @@ elif name == "git":
     elif "diff" in said: out = os.environ.get("CHANGED", "")
     elif "rev-list" in said: out = "\n".join(("c" * 40, "b" * 40, "d" * 40))
 elif said.startswith("gh variable list"):
-    out = json.dumps([{"name": "CLOUD_STAGING_ENABLED", "value": "true"}] if os.environ.get("ENABLED") else [])
+    out = json.dumps([{"name": "CLOUD_STAGING_ENABLED", "value": "true"}] if os.environ.get("ENABLED") or now.get("enabled") else [])
+elif said.startswith(("gh variable set CLOUD_STAGING_ENABLED", "gh variable delete CLOUD_STAGING_ENABLED")):
+    now["enabled"] = "delete" not in said
+elif said.startswith("gh workflow run"):
+    now["runs"] = now.get("runs", 0) + 1
 elif said.startswith("gh run list"):
     out = json.dumps([{"status": os.environ.get("RUNS", "completed")}])
 elif name == "gh" and "artifacts?name=" in said:
@@ -169,7 +181,7 @@ class Setup:
         patch.setenv("IMITATED", str(home / "state.json"))
         patch.setenv("HOME", str(home))
         patch.setenv("CLOUDSDK_CORE_PROJECT", "")
-        for name in ("FAIL", "LOST", "TIMES", "ASKED", "ANSWER", "PLACED", "UNBILLED", "POLICIES", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "WRANGLER_WRITE_LOGS"):
+        for name in ("FAIL", "LOST", "TIMES", "ASKED", "ANSWER", "PLACED", "UNBILLED", "POLICIES", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "WRANGLER_WRITE_LOGS", "LATE", "UNSEEN"):
             patch.delenv(name, raising=False)
         spec = importlib.util.spec_from_file_location("cloud_setup", ROOT / "scripts/cloud_setup.py")
         assert spec and spec.loader
@@ -188,6 +200,7 @@ class Setup:
 
     def run(self, *command: str, **environment: str) -> int:
         with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("CLOCK_AT", str(time.time() + self.later))
             for name, value in environment.items():
                 patch.setenv(name, value)
             code = self.tool.main(list(command))
@@ -376,7 +389,7 @@ def test_new_keys_only_when_somebody_says_so(setup):
     assert setup.run("keys", "--new-signing-keys") == 0
     assert not set(keys) & set(setup.signing())
     state = setup.state["secrets"]
-    assert setup.run("keys", "--new-signing-keys", PLACED="yes") == 1 and setup.state["secrets"] == state
+    assert setup.run("keys", "--new-signing-keys", PLACED=SERVES) == 1 and setup.state["secrets"] == state
 
 
 def test_the_relay_of_staging_gets_the_key_in_the_account_of_the_bucket(setup):
@@ -405,8 +418,10 @@ def test_another_account_or_a_relay_that_is_not_there_gets_no_key(setup):
 
 def test_settings_of_wrangler_do_not_change_the_target(setup):
     setup.run("keys")
-    assert setup.run("relay", setup.relay_folder(), CLOUDFLARE_ENV="production", CLOUDFLARE_API_BASE_URL="https://example.com", WRANGLER_LOG_SANITIZE="false") == 0
+    assert setup.run("relay", setup.relay_folder(), CLOUDFLARE_ENV="production", CLOUDFLARE_API_BASE_URL="https://example.com", WRANGLER_LOG_SANITIZE="false",
+                     CF_API_BASE_URL="https://example.com", CLOUDFLARE_API_KEY="key", CLOUDFLARE_EMAIL="a@people.example", CLOUDFLARE_API_TOKEN="CLOUDFLARE-SECRET") == 0
     assert not [call for call in setup.state["calls"] if "wrangler.js" in call["said"] and call["more"]]
+    assert {(call["token"], call["logs"]) for call in setup.state["calls"] if "wrangler.js" in call["said"]} == {("CLOUDFLARE-SECRET", "false")}
 
 
 def test_the_key_leaves_secret_manager_only_after_the_relay_has_it_and_somebody_has_signed_in(setup):
@@ -449,7 +464,7 @@ def test_a_renewal_that_stopped_half_way_leaves_a_pair_that_can_be_handed_over(s
     assert setup.run("keys", "--new-signing-keys", FAIL=f"versions add {API}") == 1
     assert setup.run("relay", setup.relay_folder()) == 1 and "まだ決まりません" in setup.words
     setup.later = 601
-    assert setup.run("keys", PLACED="yes") == 1
+    assert setup.run("keys", PLACED=SERVES) == 1
     assert setup.run("relay", setup.relay_folder()) == 0 and json.loads(setup.state["relay"])["x"] == known
 
 
@@ -499,7 +514,7 @@ def test_the_same_key_twice_is_forgotten_twice_and_the_end_is_said(setup):
 def test_after_the_api_is_placed_the_readers_can_still_be_set(setup):
     assert setup.run("keys", FAIL="secrets add-iam-policy-binding") == 1
     before, calls = setup.state["secrets"], len(setup.state["calls"])
-    assert setup.run("keys", PLACED="yes") == 1 and "権限だけ" in setup.words
+    assert setup.run("keys", PLACED=SERVES) == 1 and "権限だけ" in setup.words
     assert setup.state["secrets"] == before and sum("add-iam-policy-binding" in call["said"] for call in setup.state["calls"][calls:]) == 3
 
 
@@ -597,7 +612,7 @@ from pathlib import Path
 part, commit = sys.argv[1:]
 state, home = Path(os.environ["IMITATED"]), Path(os.environ["HOME"])
 now, folder = json.loads(state.read_text()), home / ".cache/cytellect-cloud" / commit
-given = {n: v for n, v in os.environ.items() if n.startswith("CLOUD_") or n in ("GITHUB_REPOSITORY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")}
+given = {n: v for n, v in os.environ.items() if n.startswith("CLOUD_") or n in ("GITHUB_REPOSITORY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "WRANGLER_WRITE_LOGS")}
 now.setdefault("parts", []).append([part, commit, given])
 if os.environ.get("STOPS") == part: state.write_text(json.dumps(now)); sys.exit(1)
 if part == "fetch":
@@ -607,7 +622,7 @@ if part == "fetch":
     (folder / "api").mkdir(exist_ok=True)
     (folder / "api/api.txt").write_text("ghcr.io/genellect/cytellect-cloud-api@sha256:" + "d" * 64)
 elif part == "front-settings":
-    (folder / "tree/services/app-worker/wrangler.toml").write_text('name = "cytellect-app-staging"\n')
+    (folder / "tree/services/app-worker/wrangler.toml").write_text(f'name = "{os.environ.get("NAMED", "cytellect-app-staging")}"\n')
 elif part == "relay":
     (folder / "tree/services/proposal-worker/wrangler.generated.json").write_text(given["CLOUD_RELAY_OWNER_EMAIL"])
     now.setdefault("workers", {}).setdefault("cytellect-proposal-staging", {})
@@ -635,7 +650,14 @@ def first(setup, tmp_path):
     (root / "scripts/cloud_place.sh").write_text(f'exec {sys.executable} -IS "$(dirname "$0")/place.py" "$@"\n')
     (root / "scripts/place.py").write_text(PLACE.replace("SERVICE", repr(service())))
     setup.patch.setattr(setup.tool, "ROOT", root)
-    setup.patch.setattr(setup.tool, "fetched", lambda address, headers=None: (200, b'{"token": "t"}'))
+    setup.changes = {"added": [], "removed": [], "updated": [], "conflicting": []}
+    setup.asks = []
+
+    def fetched(address, headers=None, given=None):
+        setup.asks.append((address, headers, given))
+        return 200, json.dumps({"result": setup.changes} if "changeset" in address else {"token": "t"}).encode()
+
+    setup.patch.setattr(setup.tool, "fetched", fetched)
     setup.taken = None
 
     def resolved(host, port):
@@ -670,7 +692,7 @@ def test_the_first_version_is_placed_in_three_commands(first):
     relay, entry = first.state["workers"][RELAY], first.state["workers"][APP]
     assert json.loads(relay["IDENTITY_SIGNING_KEY"]) == first.value(IDENTITY) and len(relay["ADMIN_SIGNING_KEY"]) >= 48
     assert (relay["RESEND_API_KEY"], relay["GOOGLE_LOGIN_CLIENT_SECRET"]) == ("RESEND-VALUE", "LOGIN-VALUE")
-    assert json.loads(entry["GOOGLE_SERVICE_ACCOUNT_KEY"]) == {"private_key": "FRONT-KEY"}
+    assert json.loads(entry["GOOGLE_SERVICE_ACCOUNT_KEY"]) == {"private_key": "FRONT-KEY", "private_key_id": "key0"}
     assert first.state["file"].startswith("/dev/shm/") and not Path(first.state["file"]).exists()
     assert first.state["domain"] == ORIGIN.removeprefix("https://") and first.state["gh"]["RELAY_DATABASE_ID"] == "1" * 36
     assert first.run("tick") == 0, first.words
@@ -700,6 +722,7 @@ def test_a_second_run_on_another_day_changes_nothing_that_is_complete(first, com
     (first.home / ".cytellect-staging.json").write_text(json.dumps({"names": [PROJECT, "demo-store-1", ORIGIN]}))
     before, since, placed = first.state, len(first.state["calls"]), len(first.state["parts"])
     assert first.run(command) == 0, first.words
+    assert {name: set(had) for name, had in first.state["workers"].items()} == {name: set(had) for name, had in before["workers"].items()}
     assert first.state["workers"] == before["workers"] and first.state["service"] == before["service"] and first.state["keys"] == before["keys"]
     assert not {"api", "database", "relay"} & set(parts(first)[placed:])
     # The signing key goes there once more, the same one, as the note that the relay has it is gone.
@@ -738,6 +761,9 @@ def test_workers_that_cannot_be_asked_are_not_taken_for_missing(first):
 def test_the_reason_of_the_database_is_shown_without_anything_else(first):
     assert first.run("place-api", STOPS="database") == 1
     assert "cloud_check_failed: database: schema_outdated" in first.words and "people.example" not in first.words
+    [asked] = done(first, "logging read")
+    since = time.mktime(time.strptime(re.search(r'timestamp>="(.*?)"', asked)[1], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+    assert 0 <= time.time() - since < 60, "not what an earlier try has written"
 
 
 @pytest.mark.parametrize("fails", ["gh auth", "d1 list", "gh secret set RELAY", "deployments status", "secret list", "put IDENTITY_SIGNING_KEY", "put ADMIN_SIGNING_KEY", "put RESEND_API_KEY",
@@ -751,27 +777,143 @@ def test_place_entry_goes_on_after_a_failure_anywhere(first, fails):
     assert kept in (None, first.state["workers"][RELAY]["ADMIN_SIGNING_KEY"])
 
 
-@pytest.mark.parametrize("lost", ["put IDENTITY_SIGNING_KEY", "put ADMIN_SIGNING_KEY", "put GOOGLE_LOGIN_CLIENT_ID", " deploy ", "put GOOGLE_SERVICE_ACCOUNT_KEY"])
+@pytest.mark.parametrize("lost", ["put IDENTITY_SIGNING_KEY", "put ADMIN_SIGNING_KEY", "put GOOGLE_LOGIN_CLIENT_ID", " deploy ", "--domain"])
 def test_place_entry_goes_on_after_a_lost_answer(first, lost):
     first.run("place-api")
-    code = first.run("place-entry", LOST=lost)
-    assert code == (1 if lost in ("put IDENTITY_SIGNING_KEY", " deploy ") else 0), "what the Worker says that it has decides"
+    assert first.run("place-entry", LOST=lost) == 1
     kept = first.state["workers"][RELAY].get("ADMIN_SIGNING_KEY")
+    if lost == "--domain":
+        first.taken = True
+        first.patch.setattr(first.tool, "unclaimed", lambda origin: None)  # It shows the first screen there, which has a test of its own.
     assert first.run("place-entry") == 0, first.words
     assert len(first.state["keys"]) == 1 and kept in (None, first.state["workers"][RELAY]["ADMIN_SIGNING_KEY"])
 
 
-@pytest.mark.parametrize("how", [{"LOST": "keys create"}, {"FAIL": "put GOOGLE_SERVICE_ACCOUNT_KEY"}])
-def test_a_key_that_is_left_over_is_named_and_no_second_one_is_made(first, how):
-    first.run("place-api")
-    assert first.run("place-entry", **how) == 1
-    since = len(first.state["calls"])
-    assert first.run("place-entry") == 1 and "keys delete key0 " in first.words and first.state["keys"] == ["key0"]
-    assert not done(first, " deploy ", "keys create", since=since)
+# The key with which the entry calls the API
+
+
+def in_use(first) -> str:
+    return json.loads(first.state["workers"][APP]["GOOGLE_SERVICE_ACCOUNT_KEY"])["private_key_id"]
+
+
+def to_delete(first) -> list[str]:
+    return re.findall(r"keys delete (\w+) ", first.words)
+
+
+def arrives(first) -> None:
+    """What was sent and had no answer is there after all."""
     state = first.state
-    state["keys"] = []
+    worker, name, text = state.pop("late")
+    state["workers"][worker][name] = text
     (first.home / "state.json").write_text(json.dumps(state))
-    assert first.run("place-entry") == 0, first.words
+
+
+SENT = "put GOOGLE_SERVICE_ACCOUNT_KEY"
+
+
+@pytest.mark.parametrize("late", [{}, {"LATE": "yes"}])
+@pytest.mark.parametrize("unseen", [{}, {"UNSEEN": "GOOGLE_SERVICE_ACCOUNT_KEY"}])
+def test_a_key_whose_arrival_is_not_known_is_replaced_and_never_called_unused_before(first, late, unseen):
+    """The list of the entry's secrets can be old, and shows no difference between two keys."""
+    first.run("place-api")
+    assert first.run("place-entry", LOST=SENT, **late) == 1 and not to_delete(first)
+    if late:
+        arrives(first)
+    for _ in range(2):
+        assert first.run("place-entry", **unseen) == 1 and "10 分" in first.words and not to_delete(first)
+    assert first.state["keys"].keys() == {"key0"} and in_use(first) == "key0"
+    first.later = 700
+    assert first.run("place-entry", **unseen) == 0, first.words
+    assert in_use(first) == "key1" and to_delete(first) == ["key0"] and "届いたか、分かりません" in first.words
+    assert first.run("place-entry", **unseen) == 0 and in_use(first) == "key1" and to_delete(first) == ["key0"]
+
+
+def test_a_key_that_google_made_twice_is_named(first):
+    first.run("place-api")
+    assert first.run("place-entry", TIMES="3") == 0, first.words
+    assert in_use(first) == "key2" and to_delete(first) == ["key0", "key1"]
+
+
+def test_a_second_key_that_a_list_did_not_show_is_named_the_next_time(first):
+    first.run("place-api")
+    assert first.run("place-entry", TIMES="2", UNSEEN="key0") == 0 and not to_delete(first)
+    assert first.run("place-entry") == 0 and to_delete(first) == ["key0"]
+
+
+def test_while_google_does_not_list_the_key_in_use_no_other_one_is_named(first):
+    first.run("place-api")
+    assert first.run("place-entry", TIMES="2", UNSEEN="key1") == 0 and "まだ出ていません" in first.words and not to_delete(first)
+    assert first.run("place-entry", UNSEEN="key1") == 0 and not to_delete(first) and in_use(first) == "key1"
+
+
+def test_a_key_whose_making_had_no_answer_is_named_only_after_a_later_one_is_in_use(first):
+    first.run("place-api")
+    assert first.run("place-entry", LOST="keys create") == 1
+    assert first.run("place-entry") == 1 and "10 分" in first.words and not to_delete(first)
+    first.later = 700
+    assert first.run("place-entry") == 0 and in_use(first) == "key1" and to_delete(first) == ["key0"]
+
+
+def test_a_window_that_was_closed_while_the_key_was_sent(first):
+    first.run("place-api")
+    real = first.tool.call
+
+    def cut(*command, **given):
+        answer = real(*command, **given)
+        if "GOOGLE_SERVICE_ACCOUNT_KEY" in command:
+            raise KeyboardInterrupt
+        return answer
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(first.tool, "call", cut)
+        assert first.run("place-entry") == 1 and "中止しました" in first.words
+    assert first.run("place-entry") == 1 and "10 分" in first.words
+    first.later = 700
+    assert first.run("place-entry") == 0 and to_delete(first) == ["key0"] and in_use(first) == "key1"
+
+
+def test_without_the_note_nobody_is_called_unused_and_the_key_can_be_replaced_on_request(first):
+    first.run("place-api")
+    first.run("place-entry", TIMES="2")
+    (first.home / ".cytellect-staging.json").write_text(json.dumps({"names": [PROJECT, "demo-store-1", ORIGIN]}))
+    assert first.run("place-entry") == 0 and not to_delete(first) and "--new-entry-key" in first.words and in_use(first) == "key1"
+    assert first.run("place-entry", "--new-entry-key") == 1 and "10 分" in first.words, "what was made a moment ago may still arrive"
+    first.later = 700
+    assert first.run("place-entry", "--new-entry-key", ENABLED="yes") == 1 and in_use(first) == "key1"
+    assert first.run("place-entry", "--new-entry-key") == 0, first.words
+    assert in_use(first) == "key2" and to_delete(first) == ["key0", "key1"]
+
+
+def test_a_key_in_use_that_google_no_longer_has_is_replaced_and_that_is_said(first):
+    first.run("place-api")
+    first.run("place-entry")
+    assert first.run("place-entry", UNSEEN="key0") == 0 and in_use(first) == "key0", "a list can be old"
+    first.later = 700
+    assert first.run("place-entry", UNSEEN="key0") == 0 and "Google にありません" in first.words and in_use(first) == "key1"
+
+
+def test_a_key_that_somebody_else_made_later_is_not_called_unused(first):
+    first.run("place-api")
+    first.run("place-entry")
+    state = first.state
+    state["keys"]["hand"] = "2099-01-01T00:00:00Z"
+    (first.home / "state.json").write_text(json.dumps(state))
+    assert first.run("place-entry") == 0 and not to_delete(first) and "知らない鍵" in first.words and "hand" in first.words
+
+
+@pytest.mark.parametrize("answer", ["{}", "[{}]", '[{"name": "a/keys/k"}]', '[{"name": "a/keys/k", "validAfterTime": "soon"}]'])
+def test_keys_that_cannot_be_read_stop_the_command(first, answer):
+    first.run("place-api")
+    assert first.run("place-entry", ASKED="keys list", ANSWER=answer) == 1 and not first.state.get("keys")
+
+
+def test_an_old_list_does_not_bring_the_first_screen_or_the_first_relay_back(first):
+    first.run("place-api")
+    first.run("place-entry")
+    since, placed = len(first.state["calls"]), len(parts(first))
+    kept = first.state["workers"]
+    assert first.run("place-entry", UNSEEN="GOOGLE_SERVICE_ACCOUNT_KEY IDENTITY_SIGNING_KEY ADMIN_SIGNING_KEY RESEND_API_KEY") == 0, first.words
+    assert not done(first, " deploy ", "secret put", since=since) and "relay" not in parts(first)[placed:] and first.state["workers"] == kept
 
 
 @pytest.mark.parametrize("name", ["cytellect-proposal-staging", "cytellect-app-staging"])
@@ -790,12 +932,85 @@ def test_only_the_word_of_cloudflare_means_that_a_worker_is_not_there(first, nam
 @pytest.mark.parametrize("body", [b"<html>somebody else</html>", b""])
 def test_an_address_that_somebody_else_has_is_not_taken_over(first, body):
     first.run("place-api")
-    first.taken = True
-    first.patch.setattr(first.tool, "fetched", lambda address, headers=None: (200, body))
+    first.taken, asked = True, first.tool.fetched
+    first.patch.setattr(first.tool, "fetched", lambda address, headers=None, given=None: (200, body))
     assert first.run("place-entry") == 1 and "もう何かが使っています" in first.words
     assert "domain" not in first.state and not first.state.get("keys")
-    first.patch.setattr(first.tool, "fetched", lambda address, headers=None: (200, b"cytellect-app-staging: preparing\n"))
+    first.patch.setattr(first.tool, "fetched", lambda address, headers=None, given=None: asked(address, headers, given) if "changeset" in address else (200, b"cytellect-app-staging: preparing\n"))
     assert first.run("place-entry") == 0, first.words
+
+
+@pytest.mark.parametrize("changes", [{"conflicting": [{"hostname": "x"}]}, {"updated": [{"hostname": "x", "modified": True}]}, {"conflicting": None}, {"updated": [{}]}, None])
+def test_an_address_that_cloudflare_has_for_something_else_is_not_taken_over(first, changes):
+    """Also a record that leads nowhere, which nobody can look up."""
+    first.run("place-api")
+    good = first.changes
+    first.changes = changes and {**good, **changes}
+    assert first.run("place-entry") == 1 and "domain" not in first.state and not first.state.get("keys")
+    first.changes = {**good, "updated": [{"hostname": "x", "modified": False}]}
+    assert first.run("place-entry") == 0, first.words
+    [address, headers, given] = next(asked for asked in first.asks if "changeset" in asked[0])
+    assert address == f"https://api.cloudflare.com/client/v4/accounts/{NUMBER}/workers/scripts/{APP}/domains/changeset?replace_state=true"
+    assert headers["Authorization"] == "Bearer CLOUDFLARE-SECRET" and json.loads(given) == [{"hostname": ORIGIN.removeprefix("https://")}]
+
+
+@pytest.mark.parametrize("origin", ["https://cytellect.app", "https://www.cytellect.app", "https://app.cytellect.app", "https://api.cytellect.app"])
+def test_an_address_of_production_is_refused_whether_typed_or_noted(setup, origin):
+    setup.typed["画面の住所"] = origin
+    for command in ("google", "keys", "github", "show", "place-api", "place-entry", "tick", "release"):
+        assert setup.run(command) == 1 and "本番のもの" in setup.words
+    assert not (setup.home / "state.json").exists(), "no tool was asked"
+
+
+def test_settings_of_another_entry_are_not_placed(first):
+    first.run("place-api")
+    since = len(first.state["calls"])
+    assert first.run("place-entry", NAMED="cytellect-app") == 1 and not done(first, "wrangler.js", since=since)
+
+
+def test_the_token_of_cloudflare_is_seen_only_by_what_needs_it(first):
+    first.run("place-api")
+    assert first.run("place-entry", CLOUDFLARE_API_TOKEN="CLOUDFLARE-SECRET", CLOUDFLARE_API_KEY="key", CF_API_BASE_URL="https://example.com") == 0
+    wrangler = [call for call in first.state["calls"] if "wrangler.js" in call["said"]]
+    assert {(call["token"], call["logs"], tuple(call["more"])) for call in wrangler} == {("CLOUDFLARE-SECRET", "false", ())}
+    assert {call["token"] for call in first.state["calls"] if "wrangler.js" not in call["said"]} == {None}
+    assert {part for part, _, given in first.state["parts"] if given.get("CLOUDFLARE_API_TOKEN")} == {"relay"}
+    assert [given["WRANGLER_WRITE_LOGS"] for part, _, given in first.state["parts"] if part == "relay"] == ["false"]
+
+
+@pytest.mark.parametrize("status", [{}, {"conditions": [{"type": "Ready", "status": "False"}]}])
+def test_an_api_that_never_started_does_not_lock_the_values(first, status):
+    first.typed["R2 の Secret"] = "ANOTHER"
+    assert first.run("keys", PLACED=json.dumps(status)) == 0 and first.value(API)["CYTELLECT_OBJECT_SECRET_ACCESS_KEY"] == "ANOTHER"
+    assert first.run("place-api", PLACED=json.dumps(status)) == 0 and "api" in parts(first)
+
+
+@pytest.mark.parametrize("status", [None, [], {"traffic": "all"}, {"latestReadyRevisionName": "one"}, {"traffic": [{"revisionName": "a", "percent": 50}, {"revisionName": "b", "percent": 50}]}])
+def test_an_api_whose_state_is_not_clear_stops_both_commands(first, status):
+    before = first.state["secrets"]
+    for command in ("keys", "place-api"):
+        assert first.run(command, PLACED=json.dumps(status)) == 1 and not parts(first)
+    assert first.state["secrets"] == before
+
+
+def test_an_api_with_two_versions_in_use_is_for_a_person_to_look_at(first):
+    state = first.state
+    state["service"] = service()
+    state["service"]["status"]["traffic"] = [{"revisionName": "a", "percent": 50}, {"revisionName": "b", "percent": 50}]
+    (first.home / "state.json").write_text(json.dumps(state))
+    since = len(state["calls"])
+    for command in ("keys", "place-api", "place-entry", "tick"):
+        assert first.run(command) == 1 and "どの版" in first.words and not done(first, *CHANGES, since=since)
+
+
+def test_release_starts_one_run_and_stops_what_follows(first):
+    assert first.run("release") == 0, first.words
+    assert first.state["enabled"] and first.state["runs"] == 1
+    assert first.run("release", RUNS="queued") == 0 and first.state["runs"] == 1 and "もう動いています" in first.words
+    assert first.run("place-api") == 1 and "release --stop" in first.words
+    for _ in range(2):
+        assert first.run("release", "--stop") == 0 and not first.state["enabled"]
+    assert first.run("release", FAIL="gh workflow run") == 1 and first.run("release") == 0 and first.state["runs"] == 2
 
 
 def test_an_address_that_cannot_be_looked_up_is_not_taken_for_free(first):
@@ -858,7 +1073,7 @@ def test_without_a_version_nothing_is_placed(first):
 @pytest.mark.parametrize("answers", [[(401, b"")], [(200, b"{}")], [(200, b'{"token": "t"}'), (404, b"")], [(200, b'{"token": "t"}'), (500, b"")]])
 def test_an_image_that_cloud_run_cannot_read_stops_before_the_database(first, answers):
     left = iter(answers)
-    first.patch.setattr(first.tool, "fetched", lambda address, headers=None: next(left))
+    first.patch.setattr(first.tool, "fetched", lambda address, headers=None, given=None: next(left))
     assert first.run("place-api") == 1 and parts(first) == ["fetch"]
 
 
@@ -878,7 +1093,7 @@ def test_nothing_is_placed_beside_a_release(first, busy):
 def test_a_clock_whose_answer_was_lost_is_not_made_twice_and_one_that_was_stopped_stays_so(first):
     first.run("place-api")
     assert first.run("tick", LOST="jobs create") == 1
-    assert first.run("tick", CLOCK="PAUSED") == 0 and "止まっています" in first.words and "resume" in first.words
+    assert first.run("tick", CLOCK="PAUSED") == 0 and "止まっています" in first.words and "resume" in first.words and "gh auth logout" in first.words
 
 
 def test_no_value_of_the_first_version_is_shown_or_stands_in_a_command_or_on_the_disk(first):
@@ -910,7 +1125,7 @@ def test_a_closed_window_leaves_no_file_in_memory(first):
 def test_the_tools_are_those_that_the_repository_pins(first):
     taken: list[str] = []
     data = tarred("gh_2.107.0_linux_amd64/bin/gh")
-    first.patch.setattr(first.tool, "fetched", lambda address, headers=None: taken.append(address) or (200, data))
+    first.patch.setattr(first.tool, "fetched", lambda address, headers=None, given=None: taken.append(address) or (200, data))
     (first.home / "bin/gh").unlink()
     first.patch.setenv("PATH", str(first.home / "bin"))
     with pytest.raises(first.tool.Stop, match="決めたものと違います"):
@@ -919,6 +1134,7 @@ def test_the_tools_are_those_that_the_repository_pins(first):
     first.tool.tools()
     kept = first.home / ".cache/cytellect-cloud/tools"
     assert (kept / "gh_2.107.0_linux_amd64/bin/gh").exists() and os.environ["PATH"].startswith(str(kept)) and len(taken) == 2
+    assert f"node_version={first.tool.NODE[0]}\n" in (ROOT / "scripts/linux_setup.sh").read_text()
     (first.home / "bin/npm").write_text((first.home / "bin/git").read_text())
     (first.home / "bin/npm").chmod(0o755)
     first.patch.setenv("PNPM", "10.0.0")
