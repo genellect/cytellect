@@ -57,9 +57,12 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 
 **担当** オーナー（契約、上限、鍵）。エージェントは、ファイルの用意と確認。
 
-**始める前に** 0-1 と 0-4 の決定がある。別紙の「検証環境」の行を手元に開く。
+**始める前に** 0-1 と 0-4 の決定がある。別紙の「検証環境」の行を手元に開く。次の 2 つを、請求先の画面で確かめる。
 
-**道具** 1 から 17 のうち、命令で行う所は `scripts/cloud_setup.py` が行う。Google の Cloud Shell（ブラウザーの端末）に、この 1 つのファイルを送って動かす。どの命令も、もう一度動かしてよい。読めなかったものを「ない」とは扱わず、そこで止まる。Secret Manager に何があるかは、一覧でなく、版を番号 1 から順に読んで決める。保存の応答が失われても、届いていれば同じ鍵で続き、まだ決まらない時は 10 分止まる。`--new-signing-keys` が途中で止まった時は、もう一度同じ命令を動かす。
+- **つなげる数** 1 つの請求先につなげるプロジェクトの数には、アカウントごとの上限がある。プロジェクトを作れる数とは別（[説明](https://support.google.com/cloud/answer/6330231)）。上限で断られたら、くり返さずに止まり、請求先の要らないプロジェクトがないかを見る。Google のログインだけに使うプロジェクトなら、外せる見込みがある（請求先のないプロジェクトでログインを試してから外し、入り直せることを確かめてから、空いた枠を使う）。上限を避けるために請求先を増やすことはしない（[規約](https://cloud.google.com/terms)）。
+- **無料の分の残り** Secret Manager の無料の 6 版と、Cloud Scheduler の無料の 3 件は、請求先のすべてのプロジェクトで分け合う。使い切っていれば、置いた時から費用が出るので、オーナーの許可を得てから置く。鍵（14 から 17）は、最初の配置（G）の直前に置く。
+
+**道具** 命令で行う所は `scripts/cloud_setup.py` が行う。1 から 17 は、Google の Cloud Shell（ブラウザーの端末）に、この 1 つのファイルを送って動かす。19、20、22 は、リポジトリの写しの中で動かす（作り方は G）。どの命令も、もう一度動かしてよい。読めなかったものを「ない」とは扱わず、そこで止まる。Secret Manager に何があるかは、一覧でなく、版を番号 1 から順に読んで決める。保存の応答が失われても、届いていれば同じ鍵で続き、まだ決まらない時は 10 分止まる。`--new-signing-keys` が途中で止まった時は、もう一度同じ命令を動かす。
 
 | 命令 | 下の番号 | すること |
 |---|---|---|
@@ -68,10 +71,14 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 | `… keys` | 14、15 | 鍵を作り、API とジョブの値を Secret Manager に置く。2 回目からは同じ鍵を使う。作り直すのは `--new-signing-keys` を付けた時だけ |
 | `… github` | 16、17 | GitHub の環境 `cloud-staging` と、そのシークレットと変数 |
 | `… show` | — | 置いたものの名前と、Secret Manager の読める版の番号 |
-| `… relay <services/proposal-worker>` | 20 の途中 | 署名の鍵を中継サービスへ渡す。送り先が検証環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
+| `… place-api` | 19 | DB の表と API を置き、呼べる相手を 2 つにする |
+| `… place-entry` | 20 | 中継サービスと入口を置き、それぞれの鍵を渡す |
+| `… release`、`… release --stop` | 18、21 | 自動の反映を動かして 1 回始める、止める |
+| `… tick` | 22 | 10 分ごとの定期処理 |
+| `… relay <services/proposal-worker>` | — | 署名の鍵だけを中継サービスへ渡す（`place-entry` が中で行う）。送り先が検証環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
 | `… forget --sign-in-works` | 20 の後 | ログインを確かめた後に、中継サービスへ渡した署名の鍵の版だけを、Secret Manager から消す。渡した記録がなければ消さない。ほかの鍵の版は残し、番号を表示する |
 
-**日を分ける時** 端末を開き直したら、「読み方」の始めの値を、もう一度決める。1 から 8、13 から 17 は、道具と画面だけでできる。9 から 12 と 18 から 22 を命令で行う時は、このリポジトリの写しと `pnpm install --frozen-lockfile`、`gh`、`jq` が要り、GitHub には `gh auth login`、Cloudflare には 12 の鍵で入る（`read -rsp "鍵: " CLOUDFLARE_API_TOKEN; export CLOUDFLARE_API_TOKEN`）。`relay` と `forget` は、`keys` と同じ Cloud Shell で動かす（渡した記録が、その端末のホームにある）。
+**日を分ける時** 端末を開き直したら、「読み方」の始めの値を、もう一度決める。1 から 8、13 から 17 は、道具と画面だけでできる。18 から 22 は、道具と、G にある短い命令でできる（始めの値は要らない）。9 から 11 を命令で行う時は、このリポジトリの写しと `pnpm install --frozen-lockfile`、`jq` が要り、Cloudflare には 12 の鍵で入る（`read -rsp "鍵: " CLOUDFLARE_API_TOKEN; export CLOUDFLARE_API_TOKEN`）。`place-entry` と `forget` は、`keys` と同じ Cloud Shell で動かす（渡した記録が、その端末のホームにある）。
 
 画面で行うのは、プロジェクトと請求先（1）、費用の上限（2）、Google のログイン（下）、Supabase（6 から 8）、Cloudflare（9 から 12。命令でもよい）、Modal のサービスユーザー（13）。下の命令は、道具が使えない時と、道具が何をするかを確かめる時のために残す。
 
@@ -145,7 +152,7 @@ C. Cloudflare。`services/app-worker` で行う。
 
 10. 保管先の鍵を、画面で作る。種類は「Object Read & Write」、範囲はこの保管先だけ（[説明](https://developers.cloudflare.com/r2/api/tokens/)）。
     保管先の量の知らせも、Cloudflare の画面の通知で作る（本番だけ。量は別紙。画面の名前は、作る時に確かめる）。保管先には、支払いを止める上限がないため。
-11. ログインの記録の DB を作る。番号を控える。道具の `github`（17）と、20 で使う。
+11. ログインの記録の DB を作る。番号を控える。道具の `github`（17）で使う（`place-entry` は、名前から自分で読む）。
 
     ```sh
     pnpm cf d1 create cytellect-proposal-staging --location apac           # オーナーの許可が要る
@@ -206,60 +213,140 @@ F. GitHub。
 
 G. 最初の 1 回だけ、手で置く。
 
-18. `gh variable set CLOUD_STAGING_ENABLED --body true` の後、`gh workflow run cloud-staging.yml` を動かす。イメージと画面ができ、置く所で止まる。最初はこれでよい。続けて、GitHub のパッケージの画面で、`cytellect-cloud-api` と `cytellect-cloud-check` の 2 つだけを公開にする（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。公開にすると、非公開には戻せないので、名前を確かめてから行う。`cytellect-cloud-worker` は非公開のままにする。
-19. DB と API を手で置き、呼んでよい相手を 2 つだけにする。
+道具の 4 つの命令（`release`、`place-api`、`place-entry`、`tick`）で行う。1 つずつ、別の日に、新しい端末で動かしてもよい。途中で止まったら、書かれた理由を直して、同じ命令をもう一度動かす。もう置かれているものは置き直さない（後の公開が、新しい版に替えていることがあるため）。始めに、することと、費用が出るサービスを 1 行で表示する。止めるなら Ctrl-C。
+
+始める前に、Cloud Shell で 1 回だけ、リポジトリの写しを作る（履歴の中身は取らないので、小さい）。
+
+```sh
+git clone --filter=blob:none --sparse https://github.com/genellect/cytellect.git ~/cytellect
+git -C ~/cytellect sparse-checkout set infra scripts services packages engines
+```
+
+別の日には、`git -C ~/cytellect pull --ff-only` の後に始める。Node.js、pnpm、`gh` は、リポジトリが決めた版が端末になければ、道具がホームに取る（合わせて 1 GB まで。Cloud Shell のホームは 5 GB）。
+
+- GitHub には `gh auth login --hostname github.com --git-protocol https --web` で入る。表示された 8 文字を、手元のブラウザーで `https://github.com/login/device` に入れる。Cloud Shell の側でブラウザーを開く必要はない。`gh` がない端末では、先に下の `release` を動かすと、道具が `gh` を取り、その場所を付けた命令を表示して止まる。入ってから、もう一度 `release` を動かす。
+- Cloudflare には、12 の API トークンで入る。`place-entry` が尋ね、画面にもディスクにも残さない。`wrangler login` は使わない。アカウントの番号は、Secret Manager の保管先の住所から読む。
+
+| 番号 | 命令 | 変わるもの | 費用が出るサービス（値は別紙） |
+|---|---|---|---|
+| 18 | `release`、画面でパッケージを公開にする、`release --stop` | GitHub の変数、パッケージ、成果物 | なし（公開のリポジトリの Actions）。イメージが非公開なので、置く所で止まる |
+| 19 | `place-api` | DB の表、Cloud Run のジョブ 2 つと API、呼べる相手 2 つ、GitHub の `API_ORIGIN` | Cloud Run |
+| 20 | `place-entry` | D1 の表、中継サービスとそのシークレット 5 つ、入口とその鍵、画面の住所の DNS、GitHub の `RELAY_DATABASE_ID` | Cloudflare の Workers と D1 |
+| 21 | `release` | 自動の反映が動き始める。解析の台も置く | 上のすべて。台は、解析を頼んだ時に Modal |
+| 22 | `tick` | 定期処理 `cytellect-tick` | Cloud Scheduler（無料は、請求先ごとに月 3 件まで。止めただけのものも数える。[料金](https://cloud.google.com/scheduler/pricing)）、呼ばれた API の Cloud Run |
+
+Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だけ、遅れて効く。止まるまでに使った分も請求される（[説明](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps)）。
+
+18. `main` の `Verify` が終わっていることを確かめて、組み立てる。
 
     ```sh
-    cd "$(git rev-parse --show-toplevel)"
-    CLOUD_API_ACCOUNT=$(account api) CLOUD_JOBS_ACCOUNT=$(account jobs)
-    export CLOUD_FOLDER="$HOME/.cache/cytellect-cloud"          # 取ったものを、コミットごとに残す。checkout の外に置く
-    export GITHUB_REPOSITORY="$REPO" CLOUD_ENVIRONMENT="$ENVIRONMENT" CLOUD_APP_ORIGIN="$APP_ORIGIN" CLOUD_API_ACCOUNT CLOUD_JOBS_ACCOUNT \
-      CLOUD_DISPATCH_MODE=push CLOUD_CPU_CONTAINERS=9 CLOUD_GPU_CONTAINERS=4
-    for part in fetch database api; do scripts/cloud_place.sh "$part" "$COMMIT"; done          # オーナーの許可が要る
-    for name in front tick; do
-      gcloud run services add-iam-policy-binding cytellect-api --region="$REGION" --member="serviceAccount:$(account "$name")" --role=roles/run.invoker > /dev/null
-    done
-    API_ORIGIN=$(gcloud run services describe cytellect-api --region="$REGION" --format='value(status.url)')
-    printf %s "$API_ORIGIN" | gh secret set API_ORIGIN --env "cloud-$ENVIRONMENT"
+    cd ~/cytellect && python3 scripts/cloud_setup.py release
     ```
 
-20. 入口が使う鍵を作り、中継サービスと入口を置く。
+    `release` を途中の段で動かしても、API か入口がまだなら、足りないものを示して始めない（この最初の組み立てを除く）。始める所で失敗した時は、自動の反映が動くようになっていることがある。表示に従い、もう一度動かすか、`release --stop` で止める。
+
+    20 分ほどで、組み立て（`build`）が終わり、置く所（`place`）で止まる。最初はこれでよい。続けて、次の 2 つを行う。
+
+    - GitHub のパッケージの画面で、`cytellect-cloud-api` と `cytellect-cloud-check` の 2 つだけを公開にする（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。**公開にすると、非公開には戻せない。** 名前を確かめてから行う。`cytellect-cloud-worker` は非公開のままにする。
+    - 21 まで、自動の反映を止める。止めないと、次のマージが、手で置く途中のものに重ねて置き、Modal にも台を置く。道具は、動くようになっている間は止まる。
+
+      ```sh
+      cd ~/cytellect && python3 scripts/cloud_setup.py release --stop
+      ```
+
+19. DB と API を置く。
 
     ```sh
-    export CLOUD_ENVIRONMENT="$ENVIRONMENT" CLOUD_APP_ORIGIN="$APP_ORIGIN"        # 19 と別の日でもよいように、もう一度決める
-    API_ORIGIN=$(gcloud run services describe cytellect-api --region="$REGION" --format='value(status.url)')
-    read -rp "ログインの記録の DB の番号（11）: " RELAY_DATABASE_ID
-    gcloud iam service-accounts keys create "$W/front.json" --iam-account="$(account front)"
-    read -rp "管理者のメール（別紙）: " RELAY_OWNER_EMAIL; read -rp "メールの差出人（別紙）: " RELAY_MAIL_FROM
-    ( cd services/proposal-worker
-      CLOUD_RELAY_DATABASE_ID="$RELAY_DATABASE_ID" CLOUD_RELAY_OWNER_EMAIL="$RELAY_OWNER_EMAIL" CLOUD_RELAY_MAIL_FROM="$RELAY_MAIL_FROM" \
-        python3 ../../scripts/cloud_release.py render wrangler.staging.json > wrangler.generated.json
-      pnpm cf d1 migrations apply DB --remote --config wrangler.generated.json
-      pnpm cf deploy --config wrangler.generated.json                       # オーナーの許可が要る
-      python3 ../../scripts/cloud_setup.py relay                            # 署名の鍵を Secret Manager から渡す。道具を使わなかった時は、14 の identity-private.json を渡す
-      openssl rand -base64 48 | pnpm cf secret put ADMIN_SIGNING_KEY --config wrangler.generated.json
-      for name in RESEND_API_KEY GOOGLE_LOGIN_CLIENT_ID GOOGLE_LOGIN_CLIENT_SECRET; do
-        pnpm cf secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる。Google の 2 つは W29
-      done )
-    scripts/cloud_place.sh front-settings "$COMMIT"
-    ( cd "$CLOUD_FOLDER/$COMMIT/tree/services/app-worker"                    # そのコミットのファイル
-      mkdir -p dist && echo preparing > dist/index.html                      # 仮の画面。次の 21 で替わる
-      pnpm cf deploy --var "API_ORIGIN:$API_ORIGIN" --domain "${APP_ORIGIN#https://}"     # オーナーの許可が要る
-      pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY < "$W/front.json" )
+    cd ~/cytellect && python3 scripts/cloud_setup.py place-api
     ```
 
-21. もう一度 `gh workflow run cloud-staging.yml` を動かす。今度は最後まで通る。Web アプリにログインできることを確かめたら、`python3 scripts/cloud_setup.py forget --sign-in-works` で、Secret Manager に残した署名の鍵を消す。
-22. 定期処理を 2 つ作る。別の日に行う時は、20 の 2 行目で `API_ORIGIN` を決める。`cytellect-nightly` のほうは、K16-2 が入ってから作る（[説明](https://docs.cloud.google.com/run/docs/triggering/using-scheduler)）。無料の数を超えるので、オーナーの許可が要る。
+    組み立てが済んだ最も新しい版を選び、イメージが公開になっていることを確かめてから始める。DB の段で止まった時は、ジョブが書いた理由（`cloud_check_failed: …`）を表示する。
+
+20. 中継サービスと入口を置く。手元に用意する値：12 の API トークン、管理者のメール、メールの差出人、Resend の API キー、Google のログインのクライアント ID とシークレット（上の「Google のログイン」）。
 
     ```sh
-    gcloud scheduler jobs create http cytellect-tick --location="$REGION" --schedule="*/10 * * * *" --time-zone=Asia/Tokyo \
-      --uri="$API_ORIGIN/v1/internal/maintenance/tick" --http-method=POST --attempt-deadline=120s --max-retry-attempts=1 \
-      --oidc-service-account-email="$(account tick)" --oidc-token-audience="$API_ORIGIN"
-    gcloud run jobs add-iam-policy-binding cytellect-nightly --region="$REGION" --member="serviceAccount:$(account tick)" --role=roles/run.invoker > /dev/null
-    gcloud scheduler jobs create http cytellect-nightly --location="$REGION" --schedule="0 3 * * *" --time-zone=Asia/Tokyo \
-      --uri="https://run.googleapis.com/v2/projects/$PROJECT/locations/$REGION/jobs/cytellect-nightly:run" --http-method=POST \
-      --max-retry-attempts=0 --oauth-service-account-email="$(account tick)"
+    cd ~/cytellect && python3 scripts/cloud_setup.py place-entry
     ```
+
+    - 中継サービスにもうあるシークレットは替えない。`ADMIN_SIGNING_KEY` は道具が作り、だれにも見せない。
+    - 入力を誤った値は、名前を 1 つ付けて入れ直す：`python3 scripts/cloud_setup.py place-entry --replace RESEND_API_KEY`（ほかに `GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET`）。Cloudflare の画面で消した時は、10 分たってから `place-entry` を動かすと、もう一度尋ねる。
+    - 画面の住所を付ける前に、ほかで使っていないかを、名前の引き当てと、Cloudflare への問い合わせ（DNS の記録と、ほかの Worker）で確かめ、使っていれば付けずに止まる。Wrangler は、尋ねる相手がいない時、その住所と DNS の記録を黙って奪うため。本番の住所（`cytellect.app` と、その `www`、`app`、`api`、`send`）は、名前で断る。動かす前に、Cloudflare の画面の DNS で、使う名前の記録がないことを見ておくと確か。
+    - 入口の鍵は、メモリーの上（`/dev/shm`）だけに置き、渡したら消す。どの鍵を送ったかの番号と時刻だけを、端末に控える。
+    - 入口がどの鍵を持つかは、その鍵を送った時の Cloudflare の答えだけで決める。シークレットの一覧は、鍵を区別せず、古いこともある。答えが失われたら、10 分待ってから、新しい鍵を作って入れ替える。
+    - 使っていない鍵が Google に残っていれば、番号と、消す命令を表示する。表示するのは、それより後に作った鍵が入口に届いたと分かっている時だけ。それまでは、鍵を手で消さない。
+    - 端末の控えをなくした時は、どの鍵が使われているかを言えない。`place-entry --new-entry-key` で新しい鍵に替えると、前の鍵を消せるようになる。
+    - 鍵を作れない（`Key creation is not allowed`）時は、組織の決まり `iam.disableServiceAccountKeyCreation` が効いている。このプロジェクトだけ外すかを決めてから、続ける。
+
+21. 自動の反映を動かす。今度は最後まで通る。
+
+    ```sh
+    cd ~/cytellect && python3 scripts/cloud_setup.py release
+    ```
+
+    Web アプリにログインできることを確かめたら、`cd ~/cytellect && python3 scripts/cloud_setup.py forget --sign-in-works` で、Secret Manager に残した署名の鍵を消す。
+
+22. 定期処理を作る。`cytellect-nightly` のほうは、K16-2 が入ってから作る（[説明](https://docs.cloud.google.com/run/docs/triggering/using-scheduler)）。
+
+    ```sh
+    cd ~/cytellect && python3 scripts/cloud_setup.py tick
+    ```
+
+    これが最後。この端末から GitHub を使わないなら、`gh auth logout --hostname github.com` で出る（`gh` がない端末では、`tick` が、場所を付けた命令を最後に表示する）。
+
+**手で行う時** 18 は `gh variable set CLOUD_STAGING_ENABLED --body true --repo "$REPO"` と `gh workflow run cloud-staging.yml --repo "$REPO"`、止めるのは `gh variable delete CLOUD_STAGING_ENABLED --repo "$REPO"`。19、20、22 は下のとおり。道具が使えない時と、道具が何をするかを確かめる時のために残す。「読み方」の始めの値を決めてから、リポジトリの写しの一番上で動かす。`$COMMIT` は、18 で組み立てた版。別の日には、始めの段をもう一度動かす。
+
+```sh
+# 始めに。別の日にも、もう一度
+git fetch origin main                                       # 成果物が main のものかを、手元の履歴で確かめる
+CLOUD_API_ACCOUNT=$(account api) CLOUD_JOBS_ACCOUNT=$(account jobs)
+export CLOUD_FOLDER="$HOME/.cache/cytellect-cloud"          # 取ったものを、コミットごとに残す。checkout の外に置く
+export GITHUB_REPOSITORY="$REPO" CLOUD_ENVIRONMENT="$ENVIRONMENT" CLOUD_APP_ORIGIN="$APP_ORIGIN" CLOUD_API_ACCOUNT CLOUD_JOBS_ACCOUNT \
+  CLOUD_DISPATCH_MODE=push CLOUD_CPU_CONTAINERS=9 CLOUD_GPU_CONTAINERS=4
+scripts/cloud_place.sh fetch "$COMMIT"
+wrangler() { node node_modules/wrangler/bin/wrangler.js "$@"; }
+
+# 19
+for part in database api; do scripts/cloud_place.sh "$part" "$COMMIT"; done          # オーナーの許可が要る
+for name in front tick; do
+  gcloud run services add-iam-policy-binding cytellect-api --region="$REGION" --member="serviceAccount:$(account "$name")" --role=roles/run.invoker > /dev/null
+done
+API_ORIGIN=$(gcloud run services describe cytellect-api --region="$REGION" --format='value(status.url)')
+printf %s "$API_ORIGIN" | gh secret set API_ORIGIN --env "cloud-$ENVIRONMENT" --repo "$REPO"
+
+# 20。本番では、中継サービスの段を飛ばす
+API_ORIGIN=$(gcloud run services describe cytellect-api --region="$REGION" --format='value(status.url)')
+read -rsp "Cloudflare のアカウント ID: " CLOUDFLARE_ACCOUNT_ID; read -rsp "API トークン（12）: " CLOUDFLARE_API_TOKEN
+export CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN WRANGLER_WRITE_LOGS=false
+read -rp "ログインの記録の DB の番号（11。検証環境のもの）: " RELAY_DATABASE_ID
+read -rp "管理者のメール（別紙）: " RELAY_OWNER_EMAIL; read -rp "メールの差出人（別紙）: " RELAY_MAIL_FROM
+export CLOUD_RELAY_DATABASE_ID="$RELAY_DATABASE_ID" CLOUD_RELAY_OWNER_EMAIL="$RELAY_OWNER_EMAIL" CLOUD_RELAY_MAIL_FROM="$RELAY_MAIL_FROM"
+scripts/cloud_place.sh relay "$COMMIT"                      # D1 の移行と、中継サービス。オーナーの許可が要る
+python3 scripts/cloud_setup.py relay "$CLOUD_FOLDER/$COMMIT/tree/services/proposal-worker"   # 署名の鍵。道具を使わなかった時は、14 の identity-private.json を渡す
+( cd "$CLOUD_FOLDER/$COMMIT/tree/services/proposal-worker"
+  openssl rand -base64 48 | wrangler secret put ADMIN_SIGNING_KEY --config wrangler.generated.json
+  for name in RESEND_API_KEY GOOGLE_LOGIN_CLIENT_ID GOOGLE_LOGIN_CLIENT_SECRET; do
+    wrangler secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる
+  done
+  rm wrangler.generated.json )
+gcloud iam service-accounts keys list --iam-account="$(account front)" --managed-by=user     # 前に作ったもの。下の secret put が成功したと表示されるまで、消さない
+gcloud iam service-accounts keys create "$W/front.json" --iam-account="$(account front)"
+scripts/cloud_place.sh front-settings "$COMMIT"
+( cd "$CLOUD_FOLDER/$COMMIT/tree/services/app-worker"                         # そのコミットのファイル
+  mkdir -p dist && echo preparing > dist/index.html                           # 仮の画面。21 で替わる
+  wrangler deploy --var "API_ORIGIN:$API_ORIGIN" --domain "${APP_ORIGIN#https://}"     # オーナーの許可が要る。住所をほかで使っていないかを、先に確かめる
+  wrangler secret put GOOGLE_SERVICE_ACCOUNT_KEY < "$W/front.json" )
+
+# 22
+API_ORIGIN=$(gcloud run services describe cytellect-api --region="$REGION" --format='value(status.url)')
+gcloud scheduler jobs create http cytellect-tick --location="$REGION" --schedule="*/10 * * * *" --time-zone=Asia/Tokyo \
+  --uri="$API_ORIGIN/v1/internal/maintenance/tick" --http-method=POST --attempt-deadline=120s --max-retry-attempts=1 \
+  --oidc-service-account-email="$(account tick)" --oidc-token-audience="$API_ORIGIN"
+# K16-2 が入ってから
+gcloud run jobs add-iam-policy-binding cytellect-nightly --region="$REGION" --member="serviceAccount:$(account tick)" --role=roles/run.invoker > /dev/null
+gcloud scheduler jobs create http cytellect-nightly --location="$REGION" --schedule="0 3 * * *" --time-zone=Asia/Tokyo \
+  --uri="https://run.googleapis.com/v2/projects/$PROJECT/locations/$REGION/jobs/cytellect-nightly:run" --http-method=POST \
+  --max-retry-attempts=0 --oauth-service-account-email="$(account tick)"
+```
 
 **確かめ方**
 - `python3 scripts/cloud_check.py page --origin "$APP_ORIGIN"` と `python3 scripts/cloud_check.py closed --api "$API_ORIGIN"` が、どちらも `"ok": true`。
@@ -272,7 +359,7 @@ G. 最初の 1 回だけ、手で置く。
 
 エージェントが守ること：置かれた画像、ファイル名、結果、画面の写真を見ない。検証環境の保管先と DB を読める鍵を、開発用 AI の環境に置かない（[チーム開発ルール §6](../../team-development.md#6-研究データの扱い)）。読める鍵が残っていれば、オーナーに知らせ、外し方を示す。
 
-**戻し方** 使うのをやめる時は、`gh variable delete CLOUD_STAGING_ENABLED`、`gcloud scheduler jobs pause cytellect-tick --location="$REGION"`（`cytellect-nightly` も）、続けて `gcloud projects delete "$PROJECT"`。Supabase、保管先、ログインの記録の DB、Modal の環境は、それぞれの画面で消す。保管先は、14 日の保護が切れるまで消せない。
+**戻し方** 使うのをやめる時は、`gh variable delete CLOUD_STAGING_ENABLED`、`gcloud scheduler jobs pause cytellect-tick --location="$REGION"`（`cytellect-nightly` も）、続けて `gcloud projects delete "$PROJECT"`（番号と ID が検証環境のものと同じことを確かめてから。ほかのログインに使うプロジェクトは消さない）。Supabase、保管先、ログインの記録の DB、Modal の環境は、それぞれの画面で消す。保管先は、14 日の保護が切れるまで消せない。
 
 **注意**
 - 無料で動かせる定期処理は、請求先ごとに 3 件まで。本番と合わせると 4 件になる。検証環境を使わない間は消す（`gcloud scheduler jobs delete`。止めただけの処理も、数に入る）。
@@ -290,6 +377,8 @@ G. 最初の 1 回だけ、手で置く。
 **始める前に** 段階 1 の判定が済んでいる。「検証環境を用意する」を 1 回通している。別紙の「本番環境」の行を開く。端末は、検証環境とは別に開き直す（値を取り違えないため）。
 
 **手順**
+
+本番とバックアップの 2 つを、検証環境を残したまま請求先につなげることを、作る前に確かめる（[§1](#1-検証環境を用意する) の「始める前に」）。片方しかつなげない時は、どちらも作らずに止まる。
 
 A. Google Cloud。
 
@@ -336,7 +425,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 6. 「検証環境を用意する」の C（保管先と鍵）、D、E、F を、本番の名前で行う。ログインの記録の DB（11）は作らず、いまの中継サービスのものを使う。鍵は、1 つも検証環境と共用しない。
 7. AI の鍵を分ける。中継サービスの本番と検証用に、別の鍵を作る（オーナーの許可が要る）。検証用の上限は 0 のままにする。
 8. 中継サービスの本番に、W05 の移行と設定を入れる。`docs/proposal-deployment.md` の手順で、先に 0006 から 0008 を当てる。`wrangler.enabled.json` の `main` を `src/worker.ts` にし、`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN`、`HOSTED_API_TOKEN_SHA256`、`LAB_PROPOSAL_USD_MONTH` を足して、コードを置く。続けて `IDENTITY_SIGNING_KEY` と、本番用の `GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` を入れ、配布済みの PC 版でログインできることを確かめる。
-9. 「検証環境を用意する」の G の 19、20（入口だけ）、22 を行う。`scripts/cloud_place.sh fetch` には、検証環境で通ったコミットを渡す。`CPU_CONTAINERS` の値は別紙。
+9. 「検証環境を用意する」の G の、手で行う時の 19、20（入口だけ）、22 を行う（道具は検証環境だけに使える）。`scripts/cloud_place.sh fetch` には、検証環境で通ったコミットを渡す。`CPU_CONTAINERS` の値は別紙。
 10. 監視を当てる（K20-2 のファイル）。通知の条件には、将来、費用がかかることがあるので、オーナーの許可が要る。宛先のアプリは、[Google Cloud のアプリ](https://docs.cloud.google.com/monitoring/support/notification-options#mobile-app)を入れて、このプロジェクトを選ぶと一覧に出る。
 
     ```sh
