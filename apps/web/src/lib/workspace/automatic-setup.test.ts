@@ -144,6 +144,9 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
   it("never asks where there is one colour: it is the one", () => {
     expect(nuclearItems([named("a", [null])])).toMatchObject([{proposed: "c1", basis: "1 色"}]);
     expect(saved([named("a", ["GFP"])])).toEqual([[["a"], "c1 GFP nuclear"]]);
+    // It is recorded under its own name, and never becomes DAPI by it.
+    expect(saved([named("a", ["Ki67"])])).toEqual([[["a"], "c1 Ki67 nuclear"]]);
+    expect(nuclearItems([{...named("a", [null]), channels: [{id: "c1", label: "Ki67", stain: null, role: null, stainSource: "filename"}]}])).toMatchObject([{proposed: "c1", channels: [{label: "Ki67", stain: null}]}]);
     // Light through the sample shows no stain: beside a colour it is none to choose, and alone it is a picture to look at.
     expect(saved([{...named("a", [null, "TRITC"]), through: ["c1"]}])).toEqual([[["a"], "c1 null measure", "c2 TRITC nuclear"]]);
     expect(nuclearItems([{...named("a", [null]), through: ["c1"]}])).toEqual([]);
