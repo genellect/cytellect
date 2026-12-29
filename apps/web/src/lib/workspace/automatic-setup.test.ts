@@ -1,6 +1,7 @@
 import {describe, expect, it} from "vitest";
+import {unusedMarks} from "./assignment-suggestions";
 import {addRun, assignEach, emptyDesign, type ExperimentDesign} from "./experiment-design";
-import {automaticSetup, groupedDesign, groupingItem, nuclearItems, nuclearStain, placedBy, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
+import {automaticSetup, groupedDesign, groupingItem, nuclearItems, rearranged, nuclearStain, placedBy, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
 import {controlGroup} from "./channel-words";
 import RELEASED from "./released-designs.json";
 
@@ -340,6 +341,38 @@ describe("images that are added in steps", () => {
     // The wild type first, then the knockout: the one group becomes two, and keeps its id.
     const one = steps([["Rep1/WT/1.tif", "Rep1/WT/2.tif"]], true)!, two = steps([["Rep1/WT/1.tif", "Rep1/WT/2.tif"], ["Rep1/KO/1.tif", "Rep1/KO/2.tif"]], true)!;
     expect(two.layout).toBe("pair");expect(two.groups.map(({label}) => label).sort()).toEqual(["KO", "WT"]);expect(two.groups.find(({label}) => label === "WT")!.id).toBe(one.groups[0].id);expect(two.control_group_id).toBe(one.groups[0].id);
+  });
+  // Two factors (a line or an age, and a treatment) in three runs, a part at a time: whatever a group holds that the names tell apart is said, and
+  // with several runs nothing is put together.
+  it.each([["KO1", "KO2", "WT"], ["P7", "P28"], ["HeLa", "U2OS"], ["2h", "4h"], ["#1", "#2"]])("%s, %s: two factors that come in parts are never put together", (...lines) => {
+    const names: Array<(run: number, line: string, drug: string, image: number) => string> = [(r, l, d, i) => `Rep${r}/${l}_${d}/${i}.tif`, (r, l, d, i) => `${l}/Rep${r}/${d}/${i}.tif`, (r, l, d, i) => `Rep${r}/${d}_${l}_${i}.tif`];
+    for (const name of names) {
+      const all = lines.filter(Boolean).flatMap(line => ["DMSO", "ActD"].flatMap(drug => [1, 2, 3].flatMap(run => [1, 2].map(image => ({line, drug, run, path: name(run, line, drug, image)}))))), by = (key: (own: (typeof all)[number]) => string) => [...new Set(all.map(key))].map(own => all.filter(one => key(one) === own).map(({path}) => path));
+      const orders = [by(({line}) => line), by(({drug}) => drug), by(({line, drug}) => `${line} ${drug}`), by(({line, run}) => `${line} ${run}`), by(({line, drug, run}) => `${line} ${drug} ${run}`)];
+      for (const [at, parts] of [...orders, ...orders.map(own => [...own].reverse())].entries()) for (const count of parts.length > 6 ? [Math.ceil(parts.length * 0.6), parts.length - 1, parts.length] : parts.map((_, index) => index + 1)) {
+        const design = steps(parts.slice(0, count), at % 2 === 0), there = parts.slice(0, count).flat(), held = new Map<string, Set<string>>(), said = `${count} of ${parts.map(own => own[0]).join(" >> ")}`;
+        for (const own of all) {const place = design?.fields?.[own.path];if (place) held.set(place.group_id, (held.get(place.group_id) ?? new Set()).add(own.line));}
+        const together = [...held.values()].some(({size}) => size > 1);
+        if (together) expect(unusedMarks(there.map(path => ({id: path, paths: [path]})), design), said).not.toEqual([]);
+      }
+    }
+  });
+  it("a group that the researcher put together of two that are read is said, with those that come to it, and never undone", () => {
+    const first = ["Rep1", "Rep2"].flatMap(run => ["KOa", "KOb"].map(line => `${run}/${line}/1.tif`)), joined = (design: ExperimentDesign) => ({...design, fields: Object.fromEntries(Object.entries(design.fields!).map(([id, place]) => [id, {...place, group_id: design.groups[0].id}]))}) as ExperimentDesign;
+    const own = steps([first, ["Rep3/KOb/1.tif", "Rep3/WT/1.tif"]], true, joined)!, all = [...first, "Rep3/KOb/1.tif", "Rep3/WT/1.tif"];
+    for (const path of first) expect(own.fields![path].group_id).toBe(own.groups[0].id);
+    expect(own.fields!["Rep3/WT/1.tif"]?.group_id).not.toBe(own.groups[0].id);
+    expect(unusedMarks(all.map(path => ({id: path, paths: [path]})), own).some(({marks}) => marks.some(({mark}) => mark.includes("KOb")))).toBe(true);
+  });
+  it("numbers of samples are no groups, and what is treated does not go to the control", () => {
+    const own = steps([["d/WT_3 neuron.tif", "d/WT_7 neuron.tif", "d/WT_12 neuron.tif", "d/KO_5 neuron.tif", "d/KO_9 neuron.tif", "d/KO_14 neuron.tif"]], true)!;
+    expect(own.groups.map(({label}) => label)).toEqual(["WT", "KO"]);expect(Object.keys(own.fields!)).toHaveLength(6);
+    expect(Object.keys(steps([["Rep1/Ctrl/1.tif", "Rep1/Ctrl/2.tif"], ["Rep1/5 U/1.tif", "Rep1/5 U/2.tif"]], true, design => ({...design, runs: design.runs!.map(run => ({...run, label: "May"}))}))!.fields!)).toHaveLength(2);
+  });
+  it("it is known when images that stood come elsewhere", () => {
+    const first = ["d/WT_1.tif", "d/KO_1.tif"], before = steps([first], true)!, more = steps([first, ["d/WT_2.tif"]], true)!;
+    expect(rearranged(before, more)).toBe(false);expect(rearranged(null, more)).toBe(false);
+    expect(rearranged(before, {...more, fields: {...more.fields, "d/WT_1.tif": more.fields!["d/KO_1.tif"]}})).toBe(true);
   });
   it("a well or a position is the place of an image and says no other run: it goes to the one that is there", () => {
     expect(Object.keys(steps([["Rep1/WT/A01.czi", "Rep1/WT/A02.czi"], ["Rep1/WT/B03.czi"]], true)!.fields!)).toHaveLength(3);

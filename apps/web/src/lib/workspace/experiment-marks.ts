@@ -224,13 +224,15 @@ const HELD = /^(?:ko|kd|oe|het|hets|hom|homo|mut|mutant|tg|null|of|and|the|in|on
 /** The numbers that are amounts of something unknown, as far as the names of a selection show it. Two different numbers beside one word that nobody
  * knows (5 foo, 10 foo) are two amounts of it, and so are those at one place of which some have a point (WT_0.5, WT_5). Numbers that count
  * (1, 2, 3; 1.1, 1.2, 2.1) are none, nor those that only the images of a name have, one each (WT_3_x, WT_7_x), nor those that take turns with
- * the word (5 of WT, 5 of KO). */
+ * the word (5 of WT, 5 of KO), nor those that differ within every name before them and are the same in no two of these: they number the samples
+ * (WT_3 neuron, WT_7 neuron, KO_5 neuron, KO_9 neuron). */
 function amountsOf(levels: ReadonlyArray<readonly string[]>, found: Set<string>): void {
-  const words = new Map<string, {numbers: Map<string, number>; spaced: boolean}>(), places = new Map<string, Set<string>>(), after = new Map<string, Set<string>>(), parts = new Set<number>(), broken = (number: string) => number.includes(".");
+  const words = new Map<string, {numbers: Map<string, number>; spaced: boolean; before: Map<string, Set<string>>}>(), places = new Map<string, Set<string>>(), after = new Map<string, Set<string>>(), parts = new Set<number>(), broken = (number: string) => number.includes(".");
+  const outer = (levels[0] ?? []).map(() => "");
   levels.forEach((names, level) => {
-    const times = new Map<string, number>();
-    for (const name of names) times.set(name, (times.get(name) ?? 0) + 1);
-    for (const [name, count] of times) {
+    const times = new Map<string, {count: number; above: Set<string>}>();
+    names.forEach((name, field) => {const own = times.get(name) ?? {count: 0, above: new Set<string>()};times.set(name, own);own.count++;own.above.add(outer[field]);});
+    for (const [name, {count, above}] of times) {
       const cut = pointed(cutOf(name));
       cut.forEach((token, at) => {
         if (!digits(token) || /^0\d/.test(token.text) || /\.\D|[^\d.]/.test(token.text)) return;
@@ -238,8 +240,9 @@ function amountsOf(levels: ReadonlyArray<readonly string[]>, found: Set<string>)
         const before = cut[at - 1]?.kind === "between" ? at - 2 : at - 1, place = before < 0 ? cut.length > 1 ? "^" : "^$" : digits(cut[before]) ? "#" : wordy(cut[before]) ? fold(cut[before].text) : "";
         const part = /^[1-9]\d*\.([1-9]\d*)$/.exec(token.text);
         if (word && !said(cut[next].text) && !(at > 0 && (cut[at - 1].kind !== "between" || cut[at - 1].text.endsWith("#")))) {
-          const own = words.get(word) ?? {numbers: new Map<string, number>(), spaced: false}, rest = `${level} ${fold(name.slice(0, token.start))}\u0000${fold(name.slice(cut[next].end)).replace(/\d+/g, "0")}`;
+          const own = words.get(word) ?? {numbers: new Map<string, number>(), spaced: false, before: new Map<string, Set<string>>()}, rest = `${level} ${fold(name.slice(0, token.start))}\u0000${fold(name.slice(cut[next].end)).replace(/\d+/g, "0")}`;
           own.numbers.set(token.text, (own.numbers.get(token.text) ?? 0) + (level < levels.length - 1 ? count : 1));own.spaced ||= sign !== "_";words.set(word, own);
+          for (const folder of above) {const key = `${folder}/${fold(name.slice(0, token.start)).replace(/\d+/g, "0")}`;own.before.set(key, (own.before.get(key) ?? new Set()).add(token.text));}
           for (const turn of [`${rest}\u0000${token.text}`, ...broken(token.text) ? [] : [rest]]) places.set(turn, (places.get(turn) ?? new Set()).add(word));
         } else if (!word || !unitIn(cut[next].text, true) || digits(cut[next + 1])) {
           if (part) parts.add(Number(part[1]));
@@ -247,13 +250,14 @@ function amountsOf(levels: ReadonlyArray<readonly string[]>, found: Set<string>)
         }
       });
     }
+    names.forEach((name, field) => {outer[field] += `/${fold(name).replace(/\d+/g, "0")}`;});
   });
   const nested = parts.size > 1 && counting([...parts]), turning = new Set([...places.values()].flatMap(own => own.size > 1 ? [...own] : []));
   if (nested) found.add("nested");
-  for (const [word, {numbers, spaced}] of words) {
-    const own = [...numbers.keys()], often = [...numbers.values()].filter(count => count > 1).length * 2 >= own.length;
+  for (const [word, {numbers, spaced, before}] of words) {
+    const samples = before.size > 1 && [...before.values()].every(({size}) => size > 1) && [...before.values()].reduce((sum, {size}) => sum + size, 0) === numbers.size, own = [...numbers.keys()], often = [...numbers.values()].filter(count => count > 1).length * 2 >= own.length;
     if (own.length < 2 || turning.has(word) || !own.every(number => broken(number) || Number(number) < 100 || Number(number) % 25 === 0)) continue;
-    if (own.some(broken) || !counting(own.map(Number)) && (spaced || often)) found.add(`amount ${word}`);
+    if (own.some(broken) || !samples && !counting(own.map(Number)) && (spaced || often)) found.add(`amount ${word}`);
   }
   for (const [place, numbers] of after) if (numbers.size > 1 && [...numbers].some(number => broken(number) && (!nested || number.startsWith("0"))) && [...numbers].every(number => Number(number) < 1900)) found.add(`after ${place}`);
 }

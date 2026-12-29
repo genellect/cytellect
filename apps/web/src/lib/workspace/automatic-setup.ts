@@ -8,7 +8,7 @@
  *    the descriptions; they never say that runs are independent (E-05).
  *  - The control group is taken only from a name that means one (Untreated, DMSO, WT, Control). Otherwise no group is
  *    called the control and the groups are shown in their order. */
-import {applySuggestions, planSuggestions, saysMore, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
+import {applySuggestions, admitted, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
 import type {ChannelAssignment} from "./api-adapter";
 import {controlGroup} from "./channel-words";
 import {emptyDesign, newId, type ExperimentDesign, type FieldPlace} from "./experiment-design";
@@ -249,10 +249,9 @@ function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): Expe
   if (!placed.length || !rest.length || placed.length < Object.keys(design.fields ?? {}).length) return null;
   if (![placed, fields.filter(field => !rest.includes(field))].some(among => {const made = madeOf(placed, among);return made && contentOf(made) === own;})) return null;
   const all = madeOf(fields.filter(({reference}) => !reference), fields), mine = new Set([...placed, ...rest].map(({id}) => id));
-  const there = new Map<string, string[]>(), cell = (place: FieldPlace) => `${place.group_id}\u0000${place.run_id}`, more = saysMore(fields.filter(({reference}) => !reference));
-  for (const {id} of placed) {const place = all?.fields?.[id];if (place) for (const key of [cell(place), place.run_id]) {const own = there.get(key);if (own) own.push(id);else there.set(key, [id]);}}
-  // One that says more than those that stand there waits, as it does beside a design of the researcher.
-  const places = Object.entries(all?.fields ?? {}).filter(([id, place]) => mine.has(id) && (design.fields![id] || !more(id, there.get(cell(place)) ?? []) && !more(id, there.get(place.run_id) ?? [], true)));
+  const cell = (place: FieldPlace) => `${place.group_id}\u0000${place.run_id}`, cells = (ids: readonly string[]) => ids.flatMap(id => {const place = all?.fields?.[id];return place ? [{id, group: all!.groups.find(own => own.id === place.group_id)!.label, run: all!.runs!.find(own => own.id === place.run_id)!.label}] : [];});
+  const may = admitted(fields.filter(({reference}) => !reference), cells(placed.map(({id}) => id)), cells(rest.map(({id}) => id)));
+  const places = Object.entries(all?.fields ?? {}).filter(([id]) => mine.has(id) && (design.fields![id] || may.has(id)));
   const used = (key: "group_id" | "run_id", id: string) => places.some(([, place]) => place[key] === id);
   if (!all || placed.some(({id}) => !all.fields?.[id]) || !all.groups.every(({id}) => used("group_id", id))) return null;
   const count = new Map<string, number>(), several: FieldPlace[] = [];
@@ -266,6 +265,12 @@ function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): Expe
   const groups = kept(next.groups, design.groups), runs = kept(next.runs, design.runs ?? []);
   return {...next, groups: next.groups.map(group => ({...group, id: groups.get(group.id)!})), runs: next.runs.map(run => ({...run, id: runs.get(run.id)!})), control_group_id: next.control_group_id ? groups.get(next.control_group_id)! : null,
     fields: Object.fromEntries(Object.entries(next.fields).map(([id, place]) => [id, {...place, group_id: groups.get(place.group_id)!, run_id: runs.get(place.run_id)!}]))} as ExperimentDesign;
+}
+
+/** Whether an image that stood in the design before has another group or another run in the new one. */
+export function rearranged(before: ExperimentDesign | null | undefined, next: ExperimentDesign): boolean {
+  const at = (design: ExperimentDesign, id: string) => {const place = design.fields?.[id];return place && [design.groups.find(({id}) => id === place.group_id)?.label, design.runs?.find(({id}) => id === place.run_id)?.label].join("\u0000");};
+  return !!before && Object.keys(before.fields ?? {}).some(id => at(before, id) !== at(next, id));
 }
 
 /** What the names of the workspace's images settle now, or null when nothing is left to save. The folders of fields added
