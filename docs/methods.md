@@ -1999,7 +1999,11 @@ reads no pixel. The compared brightness of a region is `(measured − background
   | 100; 5; 5 and 5 | light of cells, 30, in the crowded images | 5% | 0% |
   | 100; 5; 5 and 5 | both: 20 higher and light of 10; 40 and 20 | 66%, 96% | −15%, −21% |
 
-  The last row cannot be told from its parts by the levels alone. In the EBOV organoids (Zenodo 17586960) the one crowded image has a level of 82 and the open
+  When both happen at once, the software cannot see it, and the difference is wrong. So it is when a single crowded image lies as high as the open
+  ones and the others below them: all then take the background of the open images, and with 5 and 5 images and the open background really 20 or 40 higher
+  such studies find a difference in 93 and 100% (mean change −20% and −40%). Keeping the own level of each image that lies below the middle of the open ones by more than their range was tried (at least five
+  open images): 11% instead of 99% in such a case with 10 crowded images, but 23% instead of 19% where the background of the open images is really a little lower. It was not taken.
+  In the EBOV organoids (Zenodo 17586960) the one crowded image has a level of 82 and the open
   ones beside it 305 to 460: it keeps its own.
 - **A colour with another ID in some images** is read under the ID that it has there ([one colour of many images](#values-of-any-type-any-number-of-channels-any-size-2026-12-25)): its background, settings, saturation and pixels. Images without it
   take no part, neither in this decision nor in the limits between positive and negative nuclei, and the result names them.
@@ -2011,7 +2015,7 @@ reads no pixel. The compared brightness of a region is `(measured − background
   pictures, or when an exposure is not known; then the exposure is a setting that differs. A file that lacks its exposure
   gets that of its experiment when all others there agree.
 - **Only the exposure of a camera is divided by.** Every image has to say that it was no scanner (`scanned: false`: the kind of microscope in
-  CZI and OME, the settings of a camera in LIF, the name or binning of a camera in ND2, MetaMorph). Where a file does not say it, the exposure is
+  CZI and OME, the settings of a camera in LIF, the kind of microscope in ND2 or a binning without any line about a laser or a pinhole, MetaMorph). Where a file does not say it, the exposure is
   one of the settings that are left. So it is with every record from before 2026-12-25, none of which says it: images of a camera that were
   imported before with several exposures are compared as they are, and the difference is named.
 - **A scanning microscope has no exposure** (`scanned`). It writes the time of the whole image, and the light of a pixel does
@@ -2101,9 +2105,27 @@ through, one of 15% takes the share from nine in ten studies with 80 and 90%.
 
 1. **A control without the first antibody** (`negative_control`, the name of its group). Its upper end is the least limit of its
    experiment, and of every experiment without one when a brightness means the same in all: `t + 2.326` spreads, and at least
-   the brightness below which 95% of its nuclei lie. `t` is the brightness at the top of the density (smoothed twice as wide), the
+   the brightness below which 95% of its nuclei lie; of a control that itself divides, as above, with most of its nuclei below its
+   own limit, 95% of these, because the others are then positive. `t` is the brightness at the top of the density (smoothed twice as wide), the
    spread is `1.4826 × median(t − x)` over the nuclei below it, on an asinh scale that turns at `t`. Nuclei
    that make one population, or whose own limit is lower, have that end as their limit (`control`). The control is no group of the comparison and is not in the figure.
+   Some nuclei of a control are often positive (EdU, Ki-67, pRb). Real EdU and pRb nuclei put together to known shares (three plates, 150 nuclei of each group and 60 of the
+   control on a plate, 40 studies each; "before": 95% of all nuclei of the control):
+
+   | True shares; positive nuclei in the control | EdU, before | EdU, now | pRb, before | pRb, now |
+   |---|---|---|---|---|
+   | 0 / 0%; 0% | 5% | 13% | 6% | 7% |
+   | 0 / 0%; 5% | 2% | 9% | 2% | 5 / 4% |
+   | 0 / 10%; 5% | 0 / 8% | 0 / 10% | 0 / 9% | 1 / 9% |
+   | 30 / 60%; 5% | 26 / 53% | 29 / 59% | 27 / 53% | 29 / 57% |
+   | 30 / 60%; 20% | 9 / 18% | 29 / 59% | 9 / 18% | 22 / 45% |
+   | 100 / 100%; 5% | 88 / 89% | 100% | 90% | 94% |
+   | 100 / 100%; 20% | 33 / 32% | 100% | 31 / 32% | 76 / 77% |
+   | 100 / 100%; 40% | 16 / 15% | 93% | 16 / 17% | 80% |
+
+   The price is in the first row: the nearer end calls more of the nuclei positive where none is. A pRb control of 60 nuclei does not always divide, and its shares then stay too low; with 300 it does. In the EBOV organoids the cells
+   without virus divide in their own noise, 218 of 400 above: the end from those below it would call 23 and 90% of the nuclei positive that were seen as negative on two infected
+   days, so a control with most of its nuclei above its limit is taken as a whole (none of them).
 2. Otherwise **it is not known whether all nuclei are positive or none, and no share is given** (`measured: false`, `undivided`). The live answer
    (`LiveUndivided`) holds the histogram and the reason `positive_nuclei_not_divided`, on the screen 「陽性と陰性に分かれない。スライダーで境目を決める」; a job refuses
    with the same reason. `found_from: "undivided"` marks the experiments that it is about. The brightness of the same nuclei is measured all the same. Their slider starts

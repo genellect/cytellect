@@ -3240,7 +3240,8 @@ def _nikon_plane(text: str, number: int, count: int) -> dict[str, Any]:
                 "pinhole_um": _positive(said("Pinhole Size(um)")), "exposure_ms": None}
     exposure = re.match(r"([\d.,]+) *(\w+)", said("Exposure"))
     lamps = {float(line): float(power) for line, power in re.findall(r"ExW:(\d+); Power: *(\d+(?:\.\d+)?); On", text)}
-    if scanned is None and (said("Binning") or said("Camera Name")):  # only a camera has these
+    # Only a camera has a binning, but the settings of one can stand beside those of a laser and a pinhole. "Camera Name" can be a scanner.
+    if scanned is None and said("Binning") and not re.search(r"\{(?:Laser|Pinhole)|Pinhole Size", text):
         scanned = False
     return {"scanned": scanned, "gain": _number((said("Multiplier") or said("Gain")).rstrip("x ")), "light_power": light_on(lamps), "binning": _binned(said("Binning")),
             **({"exposure_ms": _positive(exposure[1], TIMES_S[exposure[2]] * 1000)} if exposure and exposure[2] in TIMES_S else {})}

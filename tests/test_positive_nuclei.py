@@ -353,6 +353,25 @@ def test_a_control_without_the_first_antibody_is_the_least_limit_and_is_not_coun
     assert lifted.units[0].found_from == "control" and lifted.units[0].limit > 2 * limits(decided(runs("EdU", "plate 863")))["plate 863"]
 
 
+@pytest.mark.parametrize("marker", ["EdU", "pRb"])
+@pytest.mark.parametrize("among", [0, .05, .2])
+def test_some_positive_nuclei_in_a_control_do_not_lift_the_limit(marker, among):
+    """95% of all its nuclei would reach into the positive ones: of nuclei that are all positive only a third was called so."""
+    values = {"1": {"a": mixed(marker, 1.0, 300, 1), "b": mixed(marker, .3, 300, 2), "no antibody": mixed(marker, among, 300, 3)}}
+    found = decided(values, control="no antibody")
+    limit, = limits(found).values()
+    assert found.measured and np.mean(values["1"]["a"] > limit) > .97 and np.mean(values["1"]["b"] > limit) == pytest.approx(.3, abs=.02)
+
+
+def test_a_control_that_divides_in_its_own_noise_is_taken_as_a_whole():
+    """More than half of the cells without virus lie above such a limit. Nothing that was seen as negative is called positive."""
+    mock = runs("EBOV NP")["Mock Day1 Rep1"]["Mock Day1"]
+    assert np.mean(mock > populations(mock).limit) > .5
+    found = limits(decided(runs("EBOV NP"), control="Mock Day1"))
+    looked = [(value > found[unit], seen) for unit, own in PUBLIC["EBOV NP"]["seen"].items() if unit in found for value, seen, _ in own]
+    assert not any(positive for positive, seen in looked if seen == "N") and all(positive for positive, seen in looked if seen == "P")
+
+
 def test_one_number_moves_every_limit_by_the_same_factor():
     values = {**runs("EdU", "plate 849", "plate 863"), "p21": runs("p21", "plate 863")["plate 863"]}
     still = decided(values, comparable=False)

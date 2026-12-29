@@ -283,8 +283,11 @@ def populations(values: Sequence[float] | Values) -> Populations:
 
 def _end_of_control(values: Values) -> float:
     """How bright the nuclei without the first antibody are: as far as their dark side says, and at least 19 in 20 of them. The few
-    brightest can be debris."""
-    return max(populations(values).end, float(np.quantile(values, KNOWN)))
+    brightest can be debris. A control that divides holds some positive nuclei, too: only those below its limit are counted, when they
+    are most of them. Else the limit lies in the noise of negative nuclei."""
+    found = populations(values)
+    negative = values if found.limit is None else values[values <= found.limit]
+    return max(found.end, float(np.quantile(negative if 2 * negative.size > values.size else values, KNOWN)))
 
 
 @dataclass(frozen=True)

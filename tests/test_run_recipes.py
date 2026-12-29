@@ -126,3 +126,11 @@ def test_a_setting_takes_the_earlier_way_of_sizing_nuclei_back_into_use(tmp_path
     services = re.split(r"(?m)^  (\w+):\n", (Path(__file__).resolve().parents[1] / "compose.yaml").read_text(encoding="utf-8"))
     worker = services[services.index("worker") + 1]
     assert "CYTELLECT_NUCLEAR_SCALE: ${CYTELLECT_NUCLEAR_SCALE:-}" in worker.partition("volumes:")[0]
+
+
+@pytest.mark.parametrize("saved", ["1.1.0", "1.3.0"])
+def test_raw_values_are_measured_as_the_analysis_has_measured_them_so_far_whatever_its_settings_say(saved):
+    """Settings that an earlier version saved, before anything was measured, do not keep the way of that version."""
+    draft = spec(background="raw") | {"measurement": {"version": saved, "mode": "raw_intensity"}}
+    assert build_run_request(draft, "nuclei", "field", {}, ASSIGNMENTS).measurement.version == "1.3.0"
+    assert build_run_request(draft, "nuclei", "field", {}, ASSIGNMENTS, raw_version="1.1.0").measurement.version == "1.1.0"

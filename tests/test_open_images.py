@@ -175,7 +175,12 @@ CHINESE = """ 名称: fitc
     (SILICON, (1, 3), {"scanned": True, "gain": 45, "light_power": 3.1, "pinhole_um": 30, "exposure_ms": None}),
     (SILICON, (2, 3), {"scanned": True, "gain": 93, "light_power": None, "pinhole_um": 30, "exposure_ms": None}),
     (CAMERA, (0, 1), {"scanned": False, "gain": 300, "light_power": 80, "binning": "2x2", "exposure_ms": 300}),
-    (CHINESE, (0, 1), {"scanned": False, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60})])
+    (CHINESE, (0, 1), {"scanned": False, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60}),
+    # Nothing says what it was: "Camera Name" can be a scanner (Nikon A1plus), and a binning stands beside a laser and a pinhole, too.
+    (" Exposure: 3 s\n Camera Name: Nikon A1plus\n", (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": None, "exposure_ms": 3000}),
+    (" Binning: 1x1\n CH1\t{HV}: 100\t{Laser Power}: 5\n Exposure: 3 s\n", (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 3000}),
+    (" Binning: 1x1\n {Pinhole Size(um)}: 30.0\n Exposure: 3 s\n", (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 3000}),
+    (" Modality: Widefield Fluorescence, Spinning Disk Confocal\n Binning: 1x1\n {Laser Power}: 5\n Exposure: 60 ms\n", (0, 1), {"scanned": False, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60})])
 def test_how_a_colour_of_a_nikon_file_was_taken(text, place, said):
     assert reading._nikon_plane(text.replace("\n", "\r\n"), *place) == said
 

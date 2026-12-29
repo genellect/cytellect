@@ -57,7 +57,8 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
                       channel_assignments: dict, nuclear_scale: str | None = None,
                       raw_version: str | None = None) -> RegionAnalysisRequest:
     """Mirror runtimeRecipe; parents are persisted, owned revisions resolved by orchestration. ``raw_version``: how the
-    analysis has measured raw values so far (region_enqueue.raw_version_of); it goes before the one of ``spec``."""
+    analysis has measured raw values so far (region_enqueue.raw_version_of), None while it holds none: then as a new analysis
+    does. The version that ``spec`` was saved with says nothing."""
     spec = AnalysisSpec.model_validate(spec).model_dump(mode="json")
     if target not in ("nuclei", "nucleoli", "nucleoplasm", "cell"):
         raise ValueError("analysis_run_target_invalid")
@@ -180,8 +181,8 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
             recipe["nucleolar_revision_id"] = child["id"]
     measurement = spec["measurement"] or ({"version": "1.2.0", "mode": "automatic_background"}
                   if settings["background"] == "automatic" else {"version": RAW_VERSION, "mode": "raw_intensity"})
-    if raw_version is not None and measurement["mode"] == "raw_intensity":
-        measurement = {**measurement, "version": raw_version}
+    if measurement["mode"] == "raw_intensity":
+        measurement = {**measurement, "version": raw_version or RAW_VERSION}
     backgrounds = {}
     confirmed = []
     if settings["background"] == "confirmed_roi":
