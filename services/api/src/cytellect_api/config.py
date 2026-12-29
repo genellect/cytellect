@@ -231,6 +231,9 @@ class Settings:
     nuclear_scale: str | None = None
     proposal_url: str = ""
     proposal_token: str = ""
+    # The laboratory that a request to the service is for. Never configured: each request of the Web service sets it from the
+    # owner of the analysis (proposals.effective_settings).
+    proposal_lab: str | None = None
     proposal_timeout_seconds: int = 300
     # Part of the key of a saved answer, unchanged since the first release so that saved answers are still found. It does
     # not choose or check the model: the service does, and names it in each response.

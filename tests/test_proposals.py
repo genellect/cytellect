@@ -1,9 +1,12 @@
 """Model-drafted proposals are validated locally and never become executable by themselves."""
 import io
 import json
+import time
 import urllib.error
+from types import SimpleNamespace
 
 import pytest
+import statements
 from cytellect_analysis.proposal_contracts import (
     PROPOSAL_PROMPT_VERSION,
     ProposalContext,
@@ -11,8 +14,13 @@ from cytellect_analysis.proposal_contracts import (
     draft_json_schema,
 )
 from cytellect_analysis.proposal_validation import ProposalRejected, validate_draft
-from cytellect_api import proposals
+from cytellect_api import discussions, proposals
+from cytellect_api.app import create_app
+from cytellect_api.config import Settings
+from cytellect_api.db import digest, jobs, sessions, uid
+from fastapi.testclient import TestClient
 from test_api_worker import HEADERS, authenticated
+from test_cloud_app import NUMBER, service, signed_in
 from test_region_api import make_field
 
 CONTEXT = ProposalContext(goal="核小体と核質のNCL輝度を比較したい", field_count=12, condition_count=2,
@@ -570,3 +578,88 @@ def test_the_browser_may_record_an_effect_from_the_app_origin(tmp_path):
     assert allowed.headers["access-control-allow-origin"] == "http://test"
     other = client.options("/v1/workspaces/w/assistant-messages/m", headers={**preflight, "origin": "http://other.example"})
     assert "access-control-allow-origin" not in other.headers
+
+
+# For whom the service counts a request (docs/drafts/cloud-migration/contracts.md §7.5)
+
+class Answered(FakeResponse):
+    status = 200
+
+
+def sent_requests(monkeypatch, reply):
+    """Every request to the service, with its headers in small letters."""
+    sent = []
+
+    def urlopen(request, timeout):
+        sent.append((request.full_url, {name.lower(): value for name, value in request.header_items()}, json.loads(request.data)))
+        return reply(request)
+
+    monkeypatch.setattr(proposals._OPENER, "open", urlopen)
+    return sent
+
+
+ANSWER = json.dumps({"draft": ACTIN_DRAFT, "model": "m", "prompt_version": PROPOSAL_PROMPT_VERSION}).encode()
+QUESTION = {"goal": "細胞ごとのアクチン輝度", "transmission_confirmed": True}
+SERVICE = {"proposal_url": "https://proposal.example", "proposal_token": "k" * 43}
+
+
+def test_the_web_service_says_for_which_laboratory_it_asks(tmp_path, monkeypatch):
+    """That of the owner of the analysis, whatever a browser sends; in a header alone, and on every route of the service."""
+    app = service(tmp_path, app_origin="http://test", **SERVICE)
+    sent = sent_requests(monkeypatch, lambda request: Answered(ANSWER))
+    for user, lab in ((statements.PERSON, statements.LAB), (statements.COLLEAGUE, statements.LAB), (statements.STRANGER, statements.OTHER_LAB)):
+        client = signed_in(app, user=user, lab=lab)
+        browser = {**HEADERS, "X-Cytellect-Lab": NUMBER}
+        wid = client.post("/v1/workspaces", json={"title": "w"}, headers=browser).json()["id"]
+        assert make_field(client, wid).status_code == 201
+        assert client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=QUESTION, headers=browser).status_code == 200
+        assert client.post("/v1/ai/check", headers=browser).status_code == 200
+        with monkeypatch.context() as patch:
+            patch.setattr(discussions, "_context", lambda *_: SimpleNamespace(protocol="p", model_dump=lambda **_: {}))
+            patch.setattr(discussions, "context_sha256", lambda _: "0" * 64)
+            with app.state.store.transaction() as conn:
+                conn.execute(jobs.insert().values(id=(job := uid()), workspace_id=wid, revision_id="r", kind="statistics", state="succeeded", payload={}, created=1.0))
+            client.post(f"/v1/jobs/{job}/discussion", json={"transmission_confirmed": True}, headers=browser)
+        paths = [url.removeprefix("https://proposal.example") for url, _, _ in sent]
+        assert paths == ["/v1/proposals", "/v1/proposals", "/v1/discussions", "/v1/discussions"]  # A proposal, the check of both routes, a discussion.
+        assert {headers["x-cytellect-lab"] for _, headers, _ in sent} == {lab}
+        assert {headers["authorization"] for _, headers, _ in sent} == {f"Bearer {SERVICE['proposal_token']}"}
+        assert not any(number in json.dumps(body) for _, _, body in sent for number in (lab, user, NUMBER))
+        sent.clear()
+
+
+@pytest.mark.parametrize("account", [False, True])
+def test_a_pc_sends_what_it_sent_before(tmp_path, monkeypatch, account):
+    """Neither its owner nor a browser can name a laboratory there, and the service of today sees no new header."""
+    own = {} if account else SERVICE
+    app = create_app(Settings(tmp_path, app_origin="http://test", secure_cookies=False, **own),
+                     proposal_credentials=(lambda: tuple(SERVICE.values())) if account else None)
+    sent = sent_requests(monkeypatch, lambda request: Answered(ANSWER))
+    with app.state.store.transaction() as conn:  # An owner that looks like a laboratory.
+        conn.execute(sessions.insert().values(digest=digest("s"), owner=f"lab:{statements.LAB}", expires=time.time() + 3600, revoked=False))
+    client = TestClient(app, cookies={app.state.settings.cookie_name: "s"}, headers={**HEADERS, "X-Cytellect-Lab": statements.LAB})
+    wid = client.post("/v1/workspaces", json={"title": "w"}).json()["id"]
+    assert make_field(client, wid).status_code == 201
+    assert client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=QUESTION).status_code == 200
+    assert client.post("/v1/ai/check").status_code == 200
+    usual = {"authorization", "content-type", "user-agent"}
+    assert [set(headers) for _, headers, _ in sent] == [{*usual, "idempotency-key"}, usual, usual]
+    settings = app.state.settings
+    assert proposals.effective_settings(settings, None, f"lab:{statements.LAB}") is settings
+
+
+def test_a_laboratory_that_the_service_does_not_know_is_refused_without_cost_and_is_not_named(tmp_path, monkeypatch, caplog, capfd):
+    def refuse(request):
+        raise urllib.error.HTTPError(request.full_url, 403, "refused", {}, io.BytesIO(b'{"code": "lab_unknown"}'))
+
+    client = signed_in(service(tmp_path, app_origin="http://test", **SERVICE))
+    sent = sent_requests(monkeypatch, refuse)
+    wid = client.post("/v1/workspaces", json={"title": "w"}, headers=HEADERS).json()["id"]
+    caplog.set_level("DEBUG")
+    capfd.readouterr()
+    for _ in range(2):  # Nothing was paid: the same question is sent again without being confirmed.
+        refused = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=QUESTION, headers=HEADERS)
+        assert (refused.status_code, refused.json()) == (503, {"detail": "proposal_service_unauthorized"})
+    assert len(sent) == 2 and client.post("/v1/ai/check", headers=HEADERS).json() == {"state": "unauthorized"}
+    written = "".join(capfd.readouterr()) + "".join(record.getMessage() for record in caplog.records)
+    assert "X-Cytellect-Lab" not in written and SERVICE["proposal_token"] not in written

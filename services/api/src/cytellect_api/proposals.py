@@ -72,6 +72,7 @@ from .db import (
     revisions,
     workspaces,
 )
+from .principal import lab_of
 from .regions import is_region
 from .request_body import Checked
 
@@ -168,20 +169,31 @@ def service_url(settings) -> str | None:
     return url
 
 
-def effective_settings(settings, credentials=None):
+def effective_settings(settings, credentials=None, owner=None):
     """The proposal service to call and its device token.
 
     An operator's explicit configuration (``CYTELLECT_PROPOSAL_URL``) keeps
     precedence. Otherwise a local installation uses its signed-in cloud account:
     ``credentials`` returns that account's base URL and device token, or None.
     ``service_url`` then applies the same https rule to either source.
+
+    In the Web service all laboratories share the operator's key. There the request also says for which one it is:
+    that of ``owner``, whom the entry has named (principal.py), and nothing that a browser sent.
     """
+    if settings.runtime == "cloud":
+        return dataclasses.replace(settings, proposal_lab=lab_of(owner) if owner else None)
     if settings.proposal_url or credentials is None:
         return settings
     account = credentials()
     if not account:
         return settings
     return dataclasses.replace(settings, proposal_url=account[0], proposal_token=account[1])
+
+
+def lab_header(settings) -> dict[str, str]:
+    """For whom the service counts a request of the Web service; nothing on a PC or a laboratory's own server."""
+    lab = getattr(settings, "proposal_lab", None)
+    return {"X-Cytellect-Lab": lab} if lab else {}
 
 
 def request_draft(settings, context: ProposalContext, request_id: str | None = None,
@@ -235,7 +247,7 @@ def post_to_service(settings, path: str, content: dict, request_id: str | None =
     request = urllib.request.Request(f"{url}{path}", data=body, method="POST", headers={
         "authorization": f"Bearer {settings.proposal_token}", "content-type": "application/json",
         "user-agent": "Cytellect/0.1",
-        "Idempotency-Key": request_id or str(uuid.uuid4())})
+        "Idempotency-Key": request_id or str(uuid.uuid4()), **lab_header(settings)})
     try:
         with _OPENER.open(request, timeout=settings.proposal_timeout_seconds) as response:
             data = response.read(MAX_RESPONSE_BYTES + 1)
@@ -854,7 +866,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
         explicit = bool(settings.proposal_url or settings.proposal_token)
         source: Literal["operator", "account", "none"] = "operator" if explicit else "account" if credentials is not None else "none"
         try:
-            configured = service_url(effective_settings(settings, credentials))
+            configured = service_url(effective_settings(settings, credentials, who))
         except (ValueError, OSError):
             return AiStatus(state="misconfigured", source=source)
         if configured:
@@ -868,7 +880,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
         """An explicit, protocol-only check. Never accept a URL/token or send an idempotency key."""
         from .proposal_preflight import check_versions, probe_status
 
-        service = effective_settings(settings, credentials)
+        service = effective_settings(settings, credentials, who)
         try:
             if service_url(service) is None:
                 return AiCompatibility(state="unconfigured")
@@ -876,6 +888,8 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             return AiCompatibility(state="misconfigured")
         responses = []
         def probe(request, timeout):
+            for name, value in lab_header(service).items():
+                request.add_header(name, value)
             response = probe_status(request, timeout=min(timeout, 15))
             responses.append(response)
             return response
@@ -956,7 +970,7 @@ def register_proposal_routes(api, store, settings, owner, workspace, credentials
             close_message(mid, None, state="failed", reasons=[code], stage="context")
             raise HTTPException(status, code) from None
         source_stamp = _source_stamp(store, wid)
-        service = effective_settings(settings, credentials)
+        service = effective_settings(settings, credentials, who)
         identity = {"context": context_sha256(context), "protocol": PROPOSAL_PROTOCOL,
                     "model": settings.proposal_model, "prompt": settings.proposal_prompt_version,
                     "service": service.proposal_url, "channels": [link.model_dump() for link in links], "source": source_stamp,

@@ -152,7 +152,7 @@ def register_discussion_routes(api, store, settings, owner, job_record, credenti
         if body.transmission_confirmed is not True:
             raise HTTPException(428, "proposal_transmission_not_confirmed")
         context = _context(store, job, body.experiment, body.summary, settings.discussion_prompt_version)
-        service = effective_settings(settings, credentials)
+        service = effective_settings(settings, credentials, who)
         try:
             if service_url(service) is None:
                 # Nothing is recorded or sent while the service is off (AC-02 shows how to turn it on).
