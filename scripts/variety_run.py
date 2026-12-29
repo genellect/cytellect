@@ -356,7 +356,7 @@ class Way:
         finally:
             if wid is not None:
                 self.api.client.delete(f"/v1/workspaces/{wid}", headers={"x-cytellect-request": "1", "origin": self.api.origin})
-        return {**self.record, "failures": self.failures, "unchecked": self.unchecked, "seconds": round(time.monotonic() - started)}
+        return {**self.record, "failures": self.failures, "unchecked": [*dict.fromkeys(self.unchecked)], "seconds": round(time.monotonic() - started)}
 
     def through(self, wid: str) -> None:
         from cytellect_showcase import build
