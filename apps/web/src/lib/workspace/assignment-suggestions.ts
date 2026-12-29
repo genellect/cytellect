@@ -26,7 +26,7 @@ function readingOf(fields: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>) {
 /** Where an image stands or would come: the names of the group and the run. */
 export interface Cell {id: string; group: string; run: string}
 const inCell = ({group, run}: Cell) => `cell ${fold(group)}\u0000${fold(run)}`, inGroup = ({group}: Cell) => `group ${fold(group)}`, inRun = ({run}: Cell) => `run ${fold(run)}`;
-const READ = /^(?:group|second)$/, UNIT = /^(?:unit|run|animal|date)\b/, MARK = /^(?:mark|unread)/, WORD = /^word /;
+const READ = /^(?:group|second|lens)$/, UNIT = /^(?:unit|run|animal|date)\b/, MARK = /^(?:mark|unread)/, WORD = /^word /;
 /** What the images of each cell, each group and each run say: at every place of their names the values with the images that have them. Two images
  * agree at a place where they have one value; a word is there or not. */
 interface Mates {size: number; values: Map<string, Map<string, string[]>>}
@@ -54,13 +54,16 @@ export function unusedMarks(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths"
   const labels = (items: ReadonlyArray<{id: string; label: string}>, id: string) => items.find(own => own.id === id)?.label ?? "", stands = design ? held.map((id): Cell => ({id, group: labels(design.groups, design.fields![id].group_id), run: labels(design.runs ?? [], design.fields![id].run_id)})) : [];
   const texts = new Map<string, Map<string, string>>(), known = new Set(reading.unread.flatMap(({why, marks}) => why === "word" ? marks.map(fold) : [])), unitIn = reading.units.kind === "run" ? "run " : "cell ";
   const say = (place: string, id: string, text: string) => {const own = texts.get(place) ?? new Map<string, string>(), before = own.get(id);texts.set(place, own.set(id, before === undefined ? text : `${before} ${text}`));};
-  const runOf = new Map(stands.map(own => [own.id, inRun(own)])), shared = (at: ReadonlyMap<string, string[]>) => {const of = [...at.values()].map(ids => new Set(ids.map(id => runOf.get(id))));return of.some(({size}) => size > 1) && new Set(of.flatMap(own => [...own])).size === of.reduce((sum, {size}) => sum + size, 0);};
+  const runOf = new Map(stands.map(own => [own.id, fold(own.run).replaceAll(" ", "")])), byRun = (at: ReadonlyMap<string, string[]>) => {
+    const runs = [...at].map(([value, ids]) => ({value: value.replaceAll(" ", ""), of: new Set(ids.map(id => runOf.get(id)!))}));
+    return new Set(runs.flatMap(({of}) => [...of])).size === runs.reduce((sum, {of}) => sum + of.size, 0) && !runs.every(({value, of}) => [...of].every(run => run.includes(value)));
+  };
   for (const [key, {size, values}] of matesOf(reading, stands)) for (const [place, at] of values) for (const id of [...at.values()].flat()) {
     const {group = null, second = null, unit = null} = reading.fields.get(id) ?? {};
-    if (key.startsWith("group ") && READ.test(place) && at.size > 1) say(place, id, place === "group" ? reading.groups[group!] : reading.second[second!]);
+    if (key.startsWith("group ") && READ.test(place) && at.size > 1) say(place, id, place === "group" ? reading.groups[group!] : place === "second" ? reading.second[second!] : reading.said.get(id)!.get(place)!);
     else if (key.startsWith(unitIn) && place === "unit" && at.size > 1) say(place, id, unit!.label);
-    // A mark that several runs share, and others do not (mice of SD3, of SD6), parts the runs of a group.
-    else if (key.startsWith("group ") && place.startsWith("mark") && at.size > 1 && shared(at)) say(place, id, reading.said.get(id)!.get(place)!.replaceAll(" ", ""));
+    // A mark that goes with the runs of a group, and is not their name (mice of SD3, mice of SD6), parts them all the same.
+    else if (key.startsWith("group ") && place.startsWith("mark") && at.size > 1 && byRun(at)) say(place, id, reading.said.get(id)!.get(place)!.replaceAll(" ", ""));
     else if (key.startsWith("group ") && WORD.test(place) && at.get("")!.length < size) {const text = reading.said.get(id)!.get(place)!;if (!known.has(fold(text))) say("word", id, text);}
   }
   const used = [...texts].map(([place, of]) => ({why: place === "word" ? "word" as const : "unit" as const, where: "", of, scope: () => ""}));
@@ -107,7 +110,8 @@ export function admitted(among: ReadonlyArray<Pick<FieldPaths, "id" | "paths">>,
   const called = ({run}: Cell, there: Map<string, string[]> | undefined) => !!there && [...there.keys()].some(text => fold(text) === fold(run));
   const agrees = (own: Cell, {size, values}: Mates, of: (place: string) => boolean) => [...new Set([...values.keys(), ...said(own.id).keys()])].filter(place => place.startsWith("place") ? called(own, values.get(place)) : of(place)).every(place => {
     const text = said(own.id).get(place), there = values.get(place), count = there ? [...there.values()].reduce((sum, ids) => sum + ids.length, 0) : 0;
-    return text === undefined ? count < size : there?.has(WORD.test(place) ? "" : text) || count > 0 && (there!.size > 1 || count < size) && !READ.test(place) && place !== "unit";
+    // A name that leaves out its magnification says nothing about it.
+    return place === "lens" && !(text && count) ? true : text === undefined ? count < size : there?.has(WORD.test(place) ? "" : text) || count > 0 && (there!.size > 1 || count < size) && !READ.test(place) && place !== "unit";
   });
   const fits = (own: Cell) => {
     const [here, group, run] = [inCell(own), inGroup(own), inRun(own)].map(key => mates.get(key));

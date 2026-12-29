@@ -655,6 +655,7 @@ function read(all: readonly Named[]): ExperimentReading {
   const itsRun = ({marks}: Column) => !!units.column && marks.every((mark, field) => mark?.name === units.column!.marks[field]?.name && mark?.key === units.column!.marks[field]?.key);
   const grouping = new Set([...groups?.factor.columns ?? [], ...further.flatMap(({factor}) => factor.columns)]);
   for (const says of ["run", "animal", "date"] as const) names.every(says).forEach((told, at) => told.forEach((own, field) => {if (own) said_[field].set(`${says} ${at}`, own.key);}));
+  names.outermost("lens").forEach((own, field) => {if (own) said_[field].set("lens", own.text.toLowerCase());});
   unsaid(names, varied.filter(column => !grouping.has(column) && !itsRun(column)), joint(size), [], all.map(({taken}) => taken), (field, place, key) => said_[field].set(place, key));
   unread.forEach(({why, of}, at) => {if (why === "mark" || why === "word") all.forEach(({id}, field) => {const text = of.get(id);if (text !== undefined) said_[field].set(`unread ${at}`, text);});});
   return {

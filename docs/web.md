@@ -334,9 +334,15 @@ together: a design of the version before can have the runs as its groups, and th
 Images added in steps come where they come all at once, or wait; they never go into a group or a run whose name says something else. As long as the
 design is what the names made of the images before, it is made anew of all of them (`madeAnew` in `automatic-setup.ts`: `N=1/WT` and `N=1/KO`, then
 `N=2/WT`, then `N=2/KO` give two runs, and `WT`, then `KO` two groups), and groups and runs that keep their name keep their id. A design that the
-researcher changed is only added to. In both, an image waits whose names say something that those that stand there do not (`N=2`, `0519`, `P2`, a word;
-`saysMore` in `assignment-suggestions.ts`), but not for a well or a position. What an earlier step read of few names can differ from what all say
-where the design cannot hold it, with more than two groups.
+researcher changed is only added to. When images that stood come elsewhere, one line says so (「群と実験回を作り直しました」).
+
+One condition holds for every design that the names make, all at once, made anew or added to (`admitted` in `assignment-suggestions.ts`): in one
+group and one run all images agree in what the names of all images, also of those that wait, are read to differ in (the group, the further
+difference, the run, an amount, an age, a line), and a group agrees over its runs. Of new images only those that keep it are placed; the others wait,
+and the comparison that is there stays (`Rep1/KO1_DMSO`, `Rep1/KO1_ActD`, then `KO2`: the images of KO2 wait). A well or a position makes no
+image wait, unless the run is called by it. What stands is never undone: where the researcher put images together, or names that came later tell them
+apart, `unusedMarks` says what is not kept apart, from the same table (`matesOf`). What an earlier step read of few names can differ from
+what all say where the design cannot hold it, with more than two groups.
 
 The screens place the images added to a design of two groups by `suggestAssignments`
 (`assignment-suggestions.ts`), and the design is saved without a question; until 2026-12-27 they took the folder above the file for the group and
@@ -357,7 +363,7 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
   often mean something else are left out (`HC`, `basal`, `blank`), and so is `naive` beside primed or memory cells.
 - A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」, 「一回目」), an n that holds the same groups as the next (`N=1`; `n1` where it
   holds several images, as it may count them else; neither within a wild type and a knockout, where it may be an animal), a day on which several groups were taken, or a numbered
-  folder that holds the same groups as the next. An animal is what the names call one (`mouse12`, `donor2`, 「患者A」, 「3 匹目」); it
+  folder that holds the same groups as the next (not `KO1`, `KO2`: there the number belongs to the name). An animal is what the names call one (`mouse12`, `donor2`, 「患者A」, 「3 匹目」); it
   holds several groups only where they are written inside it, and the same number in two groups is two animals.
 - A number at the end of a name counts images. So does a folder whose name is only a position with a number, as
   microscopes make them (`XY01`, `Position001`, `Series003`, `Scene-01`, `Point0001`, `Image_0001`, 「視野1」), wherever it
@@ -378,7 +384,8 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
   the whole (`1,5_uM`, `2.5-h`, `5 wt%`, `6 J/cm2`, `1,000 nM`, `1.5E-6 M`, `1.5x10-6 M`, `10-20 uM`). A single capital is a unit only behind different
   numbers that do not count (`0.1 M`, `1 M`, `5 U`, `50 U`, not `1M`, `2M`, `3F`). Two parts that both count (`1.1`, `1.2`, `2.1`) are two counts.
 - Different numbers beside a word that nobody knows are amounts of it (`5 foo`, `10 foo`), and so are those at one place of which some have a point
-  (`Drug 0.5`, `Drug 5`). Not where the numbers count (1, 2, 3), nor the numbers of samples (`13512_liver`), nor where the words take turns there.
+  (`Drug 0.5`, `Drug 5`). Not where the numbers count (1, 2, 3), nor the numbers of samples: large ones (`13512_liver`), and those that differ within
+  every group and are the same in no two (`WT_3 neuron`, `WT_7 neuron`, `KO_5 neuron`, `KO_9 neuron`). Nor where the words take turns there.
 - A wild type is that of something: `NPM1 WT` and `MYO10WT` are the control of other forms of the same protein or line, for which at least half
   of the other groups have its name (`NPM1 WT`, `NPM1 mut`, `FBL mut`). `EWSR1_WT1` has a gene in it.
 - The rows of a plate (`B - 02`, `C - 02`) are places and no groups.
