@@ -16,6 +16,7 @@ import tifffile
 
 from . import background_level, stain_ring
 from .background_candidate import Occupied, occupied_sha256
+from .compartment_review import recipe_in
 from .exports import environment
 from .exports_csv import write_csv
 from .field_bands import band_rows, in_bands, let_go, save_plane
@@ -285,14 +286,16 @@ def _sized_field(fid, scale):
         wanted = (f"for {look['looked_for_diameter_px']:.1f} px" if look["looked_for_diameter_px"] is not None
                   else COPY_REASONS.get(look.get("reason"), "at another size"))
         apart = f", {look['outsized']} of them too wide for nuclei" if look.get("outsized") else ""
-        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}{apart}, typical diameter {look['typical_diameter_px']:.1f} px"
+        found = (f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}, which do not stand out clearly from the noise of the image and do not count"
+                 if look.get("noise") else
+                 f"{look['nuclei']} object{'s' if look['nuclei'] > 1 else ''}{apart}, typical diameter {look['typical_diameter_px']:.1f} px"
                  + (f", explaining {look['explained_share']:.2f}" if look["explained_share"] is not None else "")
                  if look["nuclei"] else "no objects")
         lines.append(f"Detection {number} {wanted}, copy with a long side of {look['detection_long_side_px']} px: {found}")
     because = scale.get("kept_because")
     if because == "nothing_explained":
         lines.append("What was found explains no more than an uneven background and was discarded"
-                     if any(look["nuclei"] for look in looks) else "No nuclei is the result")
+                     if any(look["nuclei"] - look.get("noise", 0) for look in looks) else "No nuclei is the result")
     else:
         lines.append(f"Detection {scale['kept'] + 1} was kept" + (f": {KEPT_REASONS[because]}" if because in KEPT_REASONS else ""))
     return ". ".join(lines) + "."
@@ -476,6 +479,8 @@ def _region_methods(config, report, provenance):
         lines.append(f"Signal detector protocol 1.0.0; recipe {request.recipe.version}; "
                      f"defining channel {request.recipe.defining_channel_id}; settings "
                      + json.dumps(request.recipe.detector.model_dump(mode="json"), sort_keys=True) + ".")
+    if others := config.get("nuclear_channels"):
+        lines.append("The nuclei have another channel ID in some fields: " + ", ".join(f"{fid} {cid}" for fid, cid in sorted(others.items())) + ".")
     for fid in request.field_ids:
         info = RegionImageInfo.model_validate(config["field_snapshot"][fid]["image_info"])
         labels = "; ".join(f"{channel.channel_id}: {channel.label} (stain: {channel.stain or 'not recorded'})"
@@ -1044,7 +1049,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
                      if (name := f"masks/{fid}/saturated-{cid}.npy") in manifest["files"]}
         table = measure_regions_versioned(channels, labels, backgrounds, scientific_specification(
             field_id=fid, revision_id=report["revision_id"], mask_revision_id=mask_record["mask_revision_id"],
-            recipe=request.recipe, image_info=info, measurement=request.measurement,
+            recipe=recipe_in(request.recipe, (report.get("nuclear_channels") or {}).get(fid)), image_info=info, measurement=request.measurement,
         ), background_exclusion=background_exclusions.get(fid) if finds_background(request.measurement) else None,
            limits=saved_limits(report["field_tables"][fid], info, channels, saturated))
         tables[fid] = table.model_dump(mode="json")

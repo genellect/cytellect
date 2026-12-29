@@ -30,6 +30,18 @@ describe("colour merge", () => {
   });
 });
 
+describe("light through the sample", () => {
+  const how = {colours: [{channel_id: "dapi", transmitted: false}, {channel_id: "td", transmitted: true}, {channel_id: "gfp", transmitted: false}]};
+  const field = {channels: [channel("dapi", "nuclear"), channel("td", "measure"), channel("gfp", "measure")], previews: previews("dapi", "td", "gfp"), read: {lines: [], note: null, how: how as never}};
+  it("is no stain and is not merged", () => {
+    expect(compositeLayers(field).map(layer => layer.channel)).toEqual(["dapi", "gfp"]);
+    expect(overlayChannels(field, null)).toEqual(["dapi", "gfp"]);
+  });
+  it("is shown grey where it is all there is", () => {
+    expect(compositeLayers({...field, channels: [channel("td", null)]})).toEqual([{channel: "td", src: field.previews.td, color: "#ffffff"}]);
+  });
+});
+
 describe("the stains merged for a requested measure (#317 D5)", () => {
   const channels = [channel("hoechst", "nuclear"), channel("npm1", "measure"), channel("eu5", "measure")];
   const field = {channels, previews: previews("hoechst", "npm1", "eu5"), nuclearChannelId: "hoechst"};

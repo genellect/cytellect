@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "2405c60417e426800f9e9be428acede5b06deedbc4bbfbff33f5ee49f24b6055",
+    "sha256": "74c666a1952e12a480ab036b09583227b1baf8497a8d80f0a6bc83dbf1991e6b",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "a8679f24e460cf3d847c2e18b2832177f4d125375218bfbbc340623af8f5603a",
+    "sha256": "ec0825594aefececb7c03a0c7124ac272146f79e11a75c43c3f8c30bcf51edb5",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1770,7 +1770,7 @@
     "license": "PSF-2.0"
   },
   "apps/web/public/showcase/runtime/cytellect-0.1.0-py3-none-any.whl": {
-    "sha256": "e4481a708146b05cdedb31fb0a5b486f74f63f41be07d07e430b57a9083daa5f",
+    "sha256": "38046230bb33b7ba89d405add2e57c916ffeb8781e4c257412d7c3f970794575",
     "source": "Built from this repository by scripts/build_showcase_runtime.py",
     "license": "AGPL-3.0"
   },
@@ -1882,7 +1882,7 @@
     "license": "CC0-1.0"
   },
   "fixtures/public/nuclear-size/detections.npz": {
-    "sha256": "6561fd92749de74883f03127d9c21f98c0fd1050a6af0b113c987d9e22f415a2",
+    "sha256": "fde1b389065966db3c3c42e28d461cf262d40725677f464605a2f41a1878e319",
     "source": "Outlines that Fiji/StarDist found in the adjacent crops, and those that S-BSST265 publishes; adjacent manifest.json (test_crops)",
     "license": "CC-BY-4.0"
   },
@@ -1930,5 +1930,30 @@
     "sha256": "fe6186ea510861582bd43862cc9af07b76d4a56ef52679306d8e917989630f74",
     "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3664 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
     "license": "CC0-1.0"
+  },
+  "tests/saved_exports/02d43b131.zip": {
+    "sha256": "33cc8ac156140563f52ecf2bc65671aef67380b43e2284f9b5170524283f10e1",
+    "source": "Made with the code of commit 02d43b131 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
+    "license": "AGPL-3.0"
+  },
+  "tests/saved_exports/50e916da3.zip": {
+    "sha256": "eda1c1f489b7b580ec70cff2b34688a0d26098635f1a0754acd21758d18dd535",
+    "source": "Made with the code of commit 50e916da3 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
+    "license": "AGPL-3.0"
+  },
+  "tests/saved_exports/dd8677f58.zip": {
+    "sha256": "5461621c32ac40d727a6023bc17ed12d301653d8caf40476e5937d8cd3b08a10",
+    "source": "Made with the code of commit dd8677f58 from six images of 12 x 12 counted numbers (tests/test_saved_exports.py); no biological data",
+    "license": "AGPL-3.0"
+  },
+  "fixtures/public/nuclear-size/jpeg-blocks.tif": {
+    "sha256": "e94b0133201f043de417077d86e2b48ffe8f3bf131253d4b58d77e3799d40d6c",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD3275 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC0-1.0"
+  },
+  "fixtures/public/nuclear-size/counted-photons.tif": {
+    "sha256": "2b4dcb355c0291bc9e9a62b90a8be94b6b8f9f37f0e9f48a37cd9c9b7975cf94",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1610 ; crop, pixel values unchanged; file, planes and window in adjacent manifest.json (test_crops)",
+    "license": "CC-BY-4.0"
   }
 }

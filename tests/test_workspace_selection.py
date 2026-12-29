@@ -308,3 +308,74 @@ def test_target_adoptions_survive_switch_reload_and_nuclear_undo(tmp_path):
     entry = next(e for e in invalid["entries"] if e["field_id"] == fid)
     entry["target_revisions"]["ncl"] = body["sources"][1]["revision_id"]
     assert client.post(path, headers=HEADERS, json=invalid).json()["detail"] == "workspace_selection_invalid_revision"
+
+
+def adopting(tmp_path, recipes):
+    """An analysis whose first field has these finished results: a way to adopt one of them as the screen does, and the row's map."""
+    client, app, _, wid, body, _ = setup_cohort(tmp_path)
+    original = dict(app.state.store.one(revisions, id=body["sources"][0]["revision_id"]))
+    fid = original["config"]["field_ids"][0]
+    with app.state.store.transaction() as conn:
+        for rid, recipe in recipes.items():
+            conn.execute(revisions.insert().values(**{**original, "id": rid, "config": {**original["config"], "recipe": recipe}}))
+    path = f"/v1/workspaces/{wid}/selection"
+
+    def adopt(rid):
+        selection = client.get(path).json()
+        next(entry for entry in selection["entries"] if entry["field_id"] == fid)["revision_id"] = rid
+        saved = next(entry for entry in save(client, wid, selection)["entries"] if entry["field_id"] == fid)
+        assert saved["revision_id"] == rid
+        return saved["target_revisions"]
+
+    return app, wid, fid, adopt
+
+
+NUCLEI = {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "dna"}
+FOUND = {"source": "cellpose_cell", "region_set_id": "cell", "defining_channel_id": "actin",
+         "nuclear_revision_id": "nuclei-a", "nuclear_channel_id": "dna"}
+CELLS = {"nuclei-a": NUCLEI, "nuclei-b": NUCLEI, "cells": FOUND, "cells-corrected": FOUND,
+         "cells-drawn": {"source": "manual", "region_set_id": "cell", "defining_channel_id": "actin"},
+         "nucleoli-b": {"source": "fiji_nuclear_compartment", "compartment": "nucleoli", "nuclear_revision_id": "nuclei-b",
+                        "nuclear_channel_id": "dna", "defining_channel_id": "ncl"}}
+
+
+def test_cells_found_by_cellpose_stay_adopted_as_drawn_ones_do(tmp_path):
+    """They were adopted without a name of their own, so the next nuclei took their place and they were gone."""
+    _, _, _, adopt = adopting(tmp_path, CELLS)
+    adopt("nuclei-a")
+    assert adopt("cells") == {"nuclei": "nuclei-a", "cell": "cells"}
+    # 統計 of the nuclei uses the same nuclei again.
+    assert adopt("nuclei-a") == {"nuclei": "nuclei-a", "cell": "cells"}
+    assert adopt("cells-corrected") == {"nuclei": "nuclei-a", "cell": "cells-corrected"}
+    # Other nuclei leave the outlines of the cells as they are, as with drawn cells; nucleoli too.
+    assert adopt("nuclei-b") == {"nuclei": "nuclei-b", "cell": "cells-corrected"}
+    assert adopt("nucleoli-b") == {"nuclei": "nuclei-b", "nucleoli": "nucleoli-b", "cell": "cells-corrected"}
+    # Undo, of the nuclei and of the correction.
+    assert adopt("nuclei-a") == {"nuclei": "nuclei-a", "cell": "cells-corrected"}
+    assert adopt("cells") == {"nuclei": "nuclei-a", "cell": "cells"}
+    # One set of cells is in use, whichever way it was made.
+    assert adopt("cells-drawn") == {"nuclei": "nuclei-a", "cell": "cells-drawn"}
+    assert adopt("nuclei-b") == {"nuclei": "nuclei-b", "cell": "cells-drawn"}
+
+
+def test_cells_that_an_earlier_version_saved_without_their_name_are_taken_over(tmp_path):
+    from cytellect_api.db import workspace_selections
+    app, wid, fid, adopt = adopting(tmp_path, CELLS)
+    adopt("nuclei-a")
+
+    def as_before(**row):
+        with app.state.store.transaction() as conn:
+            saved = conn.execute(workspace_selections.select().where(workspace_selections.c.workspace_id == wid)).mappings().one()
+            entries = [{key: value for key, value in {**entry, **row}.items() if value is not None or key == "exclusion_reason"}
+                       if entry["field_id"] == fid else entry for entry in saved["entries"]]
+            conn.execute(workspace_selections.update().where(workspace_selections.c.workspace_id == wid).values(entries=entries))
+
+    as_before(revision_id="cells-corrected", target_revisions={"nuclei": "nuclei-a"})
+    assert adopt("nuclei-b") == {"nuclei": "nuclei-b", "cell": "cells-corrected"}
+    # The first result of a field: the row was saved with an empty map or with none.
+    for row in ({"target_revisions": {}}, {"target_revisions": None}):
+        as_before(revision_id="cells", **row)
+        assert adopt("nuclei-a") == {"nuclei": "nuclei-a", "cell": "cells"}
+    # Chosen in their own place: the later cells are used, not both.
+    as_before(revision_id="cells", target_revisions={"nuclei": "nuclei-a"})
+    assert adopt("cells-corrected") == {"nuclei": "nuclei-a", "cell": "cells-corrected"}

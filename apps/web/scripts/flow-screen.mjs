@@ -11,7 +11,7 @@ import {cpSync} from "node:fs";
 import {NeverAtRest} from "./flow-shape.mjs";
 
 /** The words the screen shows while something is still going on. */
-const BUSY = /(検出|測定|登録|保存|読み込み|計算|解析|採用|確認|分類|更新|準備|作成|受付|実行|処理|取得|再開|追加|削除|差し替え|待機|適用|開始)中(?=…|\s|$)|(開始|検出)待ち|図を描いています/;
+const BUSY = /(検出|測定|登録|保存|読み込み|計算|解析|採用|確認|分類|更新|準備|作成|受付|実行|処理|取得|再開|追加|削除|差し替え|待機|適用|開始|取り込み|読み取り)中(?=…|\s|$)|(開始|検出)待ち|図を描いています/;
 const FIGURE = "保存された解析結果のグラフ";
 /** The measures a researcher asks for, as this screen offers them. A measure that is not here is not offered.
  * `metric`: the entry of 指標. `stain`: the stain is chosen beside it. `classify`: nuclei are first divided by a limit. */
@@ -28,7 +28,7 @@ const METRICS = {area_px: "nuclear_area", area_um2: "nuclear_area", mean: "nucle
 /** What a line beside the figure speaks of (ABOUT of flow-shape.mjs), and the number in it: of the images or runs it speaks of. The first that
  * fits counts. A sentence that fits none is reported as unknown: the product has a new one, and it belongs here. */
 const LINES = [
-  ["exposure", /撮影設定が違うため|差が、撮影の設定によるかもしれない|^撮影設定：.*違う|(?:露光|ゲイン|ビニング|カメラ|対物レンズの NA|対物レンズの倍率)が(?: .*（ほかは|違う：)/],
+  ["exposure", /撮影設定が違うため|差が、撮影の設定によるかもしれない|^撮影設定：.*違う|(?:露光|ゲイン|デジタルゲイン|ビニング|検出器|光の強さ|ピンホール|顕微鏡の種類|対物レンズの NA|対物レンズの倍率)が(?: .*（ほかは|違う：)/],
   ["dates", /撮影日が(?:重ならない|違(?:う|い)| 1 日も重なりません)/],
   ["pixels", /画素の大きさが違う/],
   ["saturation", /飽和/],
@@ -48,24 +48,19 @@ export function linesOf(texts, images) {
   const left = {out: [...images.out], open: [...images.open]}, whole = of => all.filter(line => line.of === of).reduce((sum, {count}) => sum + count, 0) === images[of].length;
   return all.map(({of, ...line}) => ({...line, fields: of && line.count && whole(of) ? left[of].splice(0, line.count) : null}));
 }
-/** The rows of 「取り込みの一覧」, and the files that gave no image, under their reasons: 「このままでは使えないファイル」 of the chosen ones, 「登録していない画像」
- * and 「確認する画像」 of those that were added. Files are also found while their reason is folded. It runs in the page, and sees nothing of
- * this file. */
+/** The files that gave no image, under their reasons, as 「取り込んだファイル」 says them: also those whose reason is folded. It runs in the page,
+ * and sees nothing of this file. An image that lacks a stain is an image, and is not among them. */
 export function listIn(root) {
-  const texts = node => [...node.childNodes].map(child => child.textContent.trim()).filter(Boolean);
-  const reasons = [...root.querySelectorAll("section[aria-labelledby] > ul > li > details")].flatMap(group => {
-    const why = group.querySelector("summary strong").textContent.replace(/：\d+ 件$/, "");
-    return [...group.querySelectorAll("ul > li > span:first-child")].map(file => ({names: texts(file)[0], why}));
-  });
-  const doubtful = [...root.querySelectorAll("[aria-label='確認する画像'] > li > span:first-child")].map(line => {
-    const names = line.querySelector("strong").textContent;return {names, why: line.textContent.slice(names.length + 1)};
-  });
-  return {rows: [...root.querySelectorAll("[aria-label='取り込みの一覧'] tbody tr")].map(row => ({name: texts(row.querySelector("th"))[0], state: texts(row.children[3]).join("：")})), refused: [...reasons, ...doubtful]};
+  return [...root.querySelectorAll("section[aria-label='取り込んだファイル'] > details")].filter(part => !part.querySelector("summary").textContent.includes("染色がない画像"))
+    .flatMap(part => [...part.querySelectorAll("ul > li")].map(line => ({names: line.querySelector("small").textContent, why: line.querySelector("p").textContent})));
 }
-/** 「a.tif、b.tif、c.tif ほか 2 件」: one entry for each file, without a name where it is only counted. This screen has one picture of every file. */
+/** 「a.tif、b.tif ほか 2 個」: one entry for each file, without a name where it is only counted. A picture of a file that holds several stands in
+ * brackets behind it: 「a.lif（Series 2）」. */
 export function refusedIn({names, why}) {
-  const [, listed, more] = names.match(/^(.*?)(?: ほか (\d+) 件)?$/);
-  return [.../^名(?:前|称)の記録なし$/.test(listed) ? [null] : listed.split("、"), ...Array(Number(more ?? 0)).fill(null)].map(name => ({name, picture: null, why}));
+  const [, listed, more] = names.match(/^(.*?)(?: ほか (\d+) 個)?$/);
+  return [...listed === "名前の記録なし" ? [null] : listed.split("、"), ...Array(Number(more ?? 0)).fill(null)].map(own => {
+    const [, name, picture] = own?.match(/^(.*?)(?:（(.*)）)?$/) ?? [null, null, null];return {name, picture: picture ?? null, why};
+  });
 }
 /** What the figure stands on, from the result of its job. The API's ledger keeps a run and an image that were left out, marked by their
  * status: neither is in the figure. A result without a ledger of runs, a distribution, shows every image by itself and says nothing of groups,
@@ -111,7 +106,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   const theirs = new Set((await read("/v1/workspaces")).map(item => item.id));  // Never deleted by leave().
   if (workspace()) {await fresh.click();await page.waitForURL(url => !url.searchParams.get("id"));}  // It opens the last one again.
 
-  const list = region("取り込みの一覧"), pictures = region("核の画像"), figure = main.getByRole("img", {name: FIGURE, exact: true});
+  const files = region("取り込んだファイル"), told = main.getByRole("button", {name: /^取込 \d+件$/}), pictures = region("核の画像"), figure = main.getByRole("img", {name: FIGURE, exact: true});
   const place = name => page.getByRole("navigation", {name: "作業の切替"}).getByRole("button", {name, exact: true}), at = async name => await place(name).getAttribute("aria-current") === "page";
   const tab = async name => {if (!await at(name)) await act("press", name, () => place(name).click());await settle();};
   /** A figure of the conditions chosen now, not of earlier ones. */
@@ -119,23 +114,21 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   const setting = label => main.getByRole("combobox", {name: label, exact: true}).first();
   const design = async () => (await read(`/v1/workspaces/${workspace()}/analysis-spec`))?.spec?.experiment ?? null;
 
+  /** The files are chosen: the screen says so within a moment, and is at rest once all of them are looked at. */
+  const arrived = async () => {await page.waitForTimeout(1000);await settle();};
   const screen = {
     /** One choice in the file dialogue: a folder with all it holds, or files. */
     async choose(paths, folder) {
       await act("choose", folder ? "フォルダー" : "画像", () => page.getByTestId(folder ? "folder-input" : "file-input").setInputFiles(folder ?? paths));
-      await list.or(figure).or(main.getByRole("alert")).first().waitFor({timeout: 120_000});
+      await arrived();
     },
 
     /** What the screen shows now, in the order a researcher meets it. */
     async look() {
       await settle();
-      const {rows, refused} = await main.evaluate(listIn), named = refused.flatMap(refusedIn);
-      if (await seen(list) && await seen(list.getByRole("button", {name: "追加", exact: true}))) {
-        const open = rows.filter(({state}) => /^(追加待ち|要確認)/.test(state));
-        return {now: "list", rows: open.map(({name}) => ({name})), left: [...named, ...rows.filter(row => !open.includes(row)).map(({name, state}) => ({name, picture: null, why: state}))]};
-      }
-      // Once the list is closed, the last line of the page only says how many there are.
-      const left = named.length ? named : Array(Number((await main.innerText()).match(/読み取れない：(\d+) 件/)?.[1] ?? 0)).fill({name: null, picture: null, why: "読み取れない"});
+      // The list opens by itself only when nothing came: else the line at the foot says how many files gave no image, and a press shows them.
+      if (await seen(told) && !await seen(files)) await act("press", "取込", () => told.click());
+      const left = (await main.evaluate(listIn)).flatMap(refusedIn);
       if (await seen(pictures)) return {now: "nuclear", left};
       if (await at("統計")) {await figure.waitFor({timeout: 8_000}).catch(() => {});await settle();}  // It draws one by itself.
       if (await current()) return {now: "figure", left};
@@ -143,9 +136,6 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
       return await at("統計") ? {now: "statistics", left, asks: await seen(main.getByText("実験情報に群名を入力してください。"))} : {now: "quiet", left, says: ""};
     },
 
-    async add() {await act("press", "追加", () => list.getByRole("button", {name: "追加", exact: true}).click());await list.getByRole("button", {name: "追加", exact: true}).waitFor({state: "hidden", timeout: Math.max(1_000, Math.min(until - Date.now(), 3_600_000))});},
-    /** Takes an image that is no field of its own (an overlay of the colours) off the list. */
-    leaveOut: (name, nth) => act("press", `× ${name}`, () => list.getByRole("table").getByRole("button", {name: `${name} を一覧から外す`, exact: true}).nth(nth).click()),
     /** 「核が写っている画像を選ぶ」. Null: none of them shows nuclei. */
     nuclear: name => act("press", `核の画像 ${name ?? "なし"}`, () => pictures.getByRole("button").filter({hasText: name ?? "核の画像はない"}).last().click()),
     /** Goes on with the outlines on the image; where nothing leads on, to the statistics. */
@@ -203,14 +193,14 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
     },
     /** Starts a workspace again; the images then go straight into their places. */
     async fresh() {await act("press", "新しいワークスペース", () => fresh.click());await page.waitForURL(url => !url.searchParams.get("id"));await settle();},
-    /** Gives one place of the table its folder. The list of the files is shown as after any choice. */
+    /** Gives one place of the table its folder. The images come in as after any choice. */
     async chooseCell(row, column, folder) {
       const setup = region("実験デザイン"), dialogue = page.waitForEvent("filechooser");
       await setup.getByRole("table", {name: "群と実験回"}).getByRole("button", {name: "フォルダー", exact: true}).nth(2 * row + column).click();await dialogue;
       // The browser's test interface takes no folder with a Japanese name. Every place has a folder of its own beside the chosen one.
       const plain = `${folder.split("/").slice(0, -1).join("/")}/place-${row + 1}-${column + 1}`;cpSync(folder, plain, {recursive: true});
       await act("choose", folder.split("/").slice(-2).join("/"), () => setup.locator("input[webkitdirectory]").setInputFiles(plain));
-      await list.waitFor({timeout: 120_000});
+      await arrived();
     },
 
     offers: want => want in MEASURES,

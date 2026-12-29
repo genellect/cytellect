@@ -62,8 +62,10 @@ def test_another_gain_gets_a_limit_of_its_own_and_hides_no_positive_nucleus():
 
 
 def test_the_classes_are_the_settings_that_the_brightness_leaves():
-    camera = {"A_1": {"exposure_ms": 100.0}, "B_1": {"exposure_ms": 200.0}}
+    camera = {"A_1": {"exposure_ms": 100.0, "scanned": False}, "B_1": {"exposure_ms": 200.0, "scanned": False}}
     assert set(taken_alike(decision(camera)).values()) == {0}  # divided by the exposure: nothing is left
+    unknown = {fid: {"exposure_ms": own["exposure_ms"]} for fid, own in camera.items()}  # no camera, as far as the files say
+    assert set(taken_alike(decision(unknown)).values()) == {0, 1}
     laser = {"A_1": {"gain": 50.0, "scanned": True}, "B_1": {"gain": 50.0, "scanned": True}, "A_2": {"gain": 58.0, "scanned": True, "pinhole_um": 20.0}, "B_2": {"scanned": True, "pinhole_um": 40.0},
              "C_2": {"scanned": True}}
     classes = taken_alike(decision(laser))

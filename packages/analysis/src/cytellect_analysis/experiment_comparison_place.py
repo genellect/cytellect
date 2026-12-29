@@ -29,12 +29,12 @@ class Rings:
     ring: Mapping[Key, tuple[float | None, int]]  # the mean of the ring, and its pixels with a number
 
 
-def rings_of(tables: Mapping[str, Mapping[str, Any]], channel_id: str) -> Rings | None:
-    """None where an image was measured before there were rings (measurement policy 1.4.0)."""
+def rings_of(tables: Mapping[str, Mapping[str, Any]], ids: Mapping[str, str]) -> Rings | None:
+    """``ids``: that of the colour in every image. None where an image was measured before there were rings (measurement policy 1.4.0)."""
     if any(table.get("ring") is None for table in tables.values()):
         return None
-    return Rings(measured_pixels(tables, channel_id), {
-        (fid, row["region_id"]): (row.get("ring_mean"), row["ring_px"]) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channel_id})
+    return Rings(measured_pixels(tables, ids), {
+        (fid, row["region_id"]): (row.get("ring_mean"), row["ring_px"]) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == ids[fid]})
 
 
 def _key(row: Mapping[str, Any]) -> Key:

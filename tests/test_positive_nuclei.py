@@ -147,23 +147,24 @@ def test_a_run_of_another_exposure_or_scale_finds_the_same_nuclei():
 
 def test_a_run_that_does_not_divide_has_its_limit_at_the_place_of_the_others():
     values = runs("EdU", *PLATES)
-    all_positive = {**values, "plate 887": {"Blank Control": only("EdU", True)[:200]}}
     all_negative = {**values, "plate 887": {"CDK4/6 Inhibitor Control": only("EdU", False)[:60]}}
-    for own, share in ((all_positive, 1), (all_negative, 0)):
-        found = decided(own)
-        assert shares(found)["plate 887"] == share and sources(found) == {"plate 849": ("own", True), "plate 863": ("own", True), "plate 887": ("all_units", False)}
-        assert all(limits(found)[name] == limits(decided(values))[name] for name in ("plate 849", "plate 863"))
+    found = decided(all_negative)
+    assert shares(found)["plate 887"] == 0 and sources(found) == {"plate 849": ("own", True), "plate 863": ("own", True), "plate 887": ("all_units", False)}
+    assert all(limits(found)[name] == limits(decided(values))[name] for name in ("plate 849", "plate 863"))
+    # Nuclei that are all bright could be the only ones that there are, below a few outlines on empty places elsewhere.
+    all_positive = decided({**values, "plate 887": {"Blank Control": only("EdU", True)[:200]}})
+    assert not all_positive.measured and sources(all_positive)["plate 887"] == ("undivided", False)
     # Where a brightness means another thing in every run, the others say nothing of it.
     brighter = {**values, "plate 887": {"CDK4/6 Inhibitor Control": only("EdU", False)[:60] * 300}}
-    assert not decided(brighter, comparable=False).measured and shares(decided(brighter))["plate 887"] == 1
+    assert not decided(brighter, comparable=False).measured
 
 
 def test_thirty_nuclei_a_run_show_two_populations_together():
-    rng = np.random.default_rng(3)
-    few = {name: {"a": rng.choice(only("EdU", True), 28), "b": rng.choice(only("EdU", False), 2)} for name in PLATES}
+    rng = np.random.default_rng(17)
+    few = {name: {"a": rng.choice(only("pRb", True), 1), "b": rng.choice(only("pRb", False), 29)} for name in PLATES}
     assert all(populations(np.concatenate(list(own.values()))).limit is None for own in few.values())
     found = decided(few)
-    assert set(shares(found).values()) == {28 / 30} and set(sources(found).values()) == {("all_units", False)}
+    assert set(shares(found).values()) == {1 / 30} and set(sources(found).values()) == {("all_units", False)}
     # Two days that differ tenfold are no two populations: each keeps the end of its own negative nuclei.
     days = {"1": {"a": nuclei("c-Fos", "run 1")}, "2": {"a": nuclei("c-Fos", "run 2") * 10}}
     assert populations(np.concatenate([own["a"] for own in days.values()])).limit is not None
@@ -227,8 +228,44 @@ def test_an_experiment_of_nearly_one_kind_is_known_only_where_its_staining_does_
             assert shares(found)["z"] == pytest.approx(np.mean(last), abs=.06) if found.measured else set(shares(found).values()) == {None}
             unknown += not found.measured and found.units[-1].unit == "z" and found.units[-1].found_from == "undivided"
     assert unknown >= 18
-    for seed in range(10):  # wide apart no staining turns them over
-        assert shares(decided(beside_mixed(seed, 15, last)))["z"] == pytest.approx(np.mean(last), abs=.06)
+    for seed in range(10):  # wide apart no staining turns them over; but with hardly any negative nuclei there is no share
+        assert shares(decided(beside_mixed(seed, 15, last)))["z"] == (pytest.approx(.03, abs=.06) if last[0] < .5 else None)
+
+
+def test_a_run_of_dark_nuclei_does_not_divide_them():
+    """The nuclei of plate 863 below its limit have a gap of their own, at 45 where the other plates have 1,076 and 873."""
+    usual = decided(runs("EdU", *PLATES))
+    values = runs("EdU", *PLATES)
+    values["plate 863"] = {group: own[own <= limits(usual)["plate 863"]] for group, own in values["plate 863"].items()}
+    dark = np.concatenate([*values["plate 863"].values()])
+    assert populations(dark).limit < 100
+    for names in (PLATES, ("plate 849", "plate 863")):
+        found = decided({name: values[name] for name in names})
+        assert not found.measured and sources(found)["plate 863"] == ("undivided", True)
+        if len(names) == 3:  # the slider starts where the others have their limits
+            assert limits(found)["plate 863"] == pytest.approx(np.median([limits(usual)[name] for name in ("plate 849", "plate 887")]), rel=1e-3)
+            assert shares(decided({name: values[name] for name in names}, shift=0))["plate 863"] < .02
+    # Of one experiment alone nothing says it, and where a brightness means another thing in every experiment.
+    assert decided({"plate 863": values["plate 863"]}).measured and decided(values, comparable=False).measured
+    # A control says how bright dark nuclei are: the weakly stained ones lie above it.
+    controlled = decided({name: {**own, "no antibody": np.random.default_rng(9).choice(only("EdU", False), 60)} for name, own in values.items()}, control="no antibody")
+    assert controlled.measured and shares(controlled)["plate 863"] < .2 and sources(controlled)["plate 863"][0] == "control"
+
+
+def test_hardly_any_dark_nuclei_give_no_share_and_hardly_any_bright_ones_do():
+    """Empty outlines below nuclei that are all negative look the same as a few negative nuclei: 97 % positive, or none."""
+    rng = np.random.default_rng(4)
+    dark, bright = only("pRb", False), only("pRb", True)
+    empties = {run: {"a": np.append(rng.choice(dark, 200), rng.normal(0, 4, 6))} for run in "123"}
+    assert not decided(empties).measured and decided(empties, shift=0).measured
+    for positive, known in ((.95, False), (.8, True), (.03, True)):
+        many = round(positive * 200)
+        values = {run: {"a": np.append(rng.choice(bright, many), rng.choice(dark, 200 - many))} for run in "123"}
+        found = decided(values)
+        assert found.measured == known and (not known or all(share == pytest.approx(positive, abs=.03) for share in shares(found).values()))
+        # With a control the same few are known to be negative.
+        with_control = decided({run: {**own, "no antibody": rng.choice(dark, 60)} for run, own in values.items()}, control="no antibody")
+        assert with_control.measured and all(share == pytest.approx(positive, abs=.06) for share in shares(with_control).values())
 
 
 def test_an_experiment_that_divides_keeps_its_own_limit_whatever_the_staining_of_the_others():
@@ -314,6 +351,25 @@ def test_a_control_without_the_first_antibody_is_the_least_limit_and_is_not_coun
     # A bright control lifts a limit that would lie among its nuclei.
     lifted = decided({"1": {**runs("EdU", "plate 863")["plate 863"], "no antibody": only("pRb", False) * 10}}, control="no antibody")
     assert lifted.units[0].found_from == "control" and lifted.units[0].limit > 2 * limits(decided(runs("EdU", "plate 863")))["plate 863"]
+
+
+@pytest.mark.parametrize("marker", ["EdU", "pRb"])
+@pytest.mark.parametrize("among", [0, .05, .2])
+def test_some_positive_nuclei_in_a_control_do_not_lift_the_limit(marker, among):
+    """95% of all its nuclei would reach into the positive ones: of nuclei that are all positive only a third was called so."""
+    values = {"1": {"a": mixed(marker, 1.0, 300, 1), "b": mixed(marker, .3, 300, 2), "no antibody": mixed(marker, among, 300, 3)}}
+    found = decided(values, control="no antibody")
+    limit, = limits(found).values()
+    assert found.measured and np.mean(values["1"]["a"] > limit) > .97 and np.mean(values["1"]["b"] > limit) == pytest.approx(.3, abs=.02)
+
+
+def test_a_control_that_divides_in_its_own_noise_is_taken_as_a_whole():
+    """More than half of the cells without virus lie above such a limit. Nothing that was seen as negative is called positive."""
+    mock = runs("EBOV NP")["Mock Day1 Rep1"]["Mock Day1"]
+    assert np.mean(mock > populations(mock).limit) > .5
+    found = limits(decided(runs("EBOV NP"), control="Mock Day1"))
+    looked = [(value > found[unit], seen) for unit, own in PUBLIC["EBOV NP"]["seen"].items() if unit in found for value, seen, _ in own]
+    assert not any(positive for positive, seen in looked if seen == "N") and all(positive for positive, seen in looked if seen == "P")
 
 
 def test_one_number_moves_every_limit_by_the_same_factor():

@@ -20,7 +20,9 @@ from cytellect_analysis.gfp_gate import (
     control_thresholds,
     exploratory_thresholds,
 )
+from cytellect_analysis.gfp_selection import binding_kind, outlines_cells
 from cytellect_analysis.images import (
+    LIST_RANGE,
     REDUCED_SIDES,
     beside_pixels,
     open_tiff,
@@ -30,9 +32,10 @@ from cytellect_analysis.images import (
 )
 from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
-from cytellect_analysis.pixel_size import field_pixel_size
+from cytellect_analysis.one_colour import known_id
 from cytellect_analysis.plane_pictures import drawn_as_before, reduction
 from cytellect_analysis.region_contracts import (
+    DISPLAY_NAME,
     RegionAnalysisRequest,
     RegionFieldInput,
     RegionFieldMetadata,
@@ -50,24 +53,14 @@ from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
-from sqlalchemy import select, update
 
-from .acquisition import current_report, file_calibration, read_missing_records
-from .capacity import check_room, ended_by_full_disk, require_disk
-from .db import CommitUnanswered, fields, next_position, uid, workspaces
-from .files import STORAGE_FAULTS
+from .acquisition import current_report, read_missing_records
+from .db import fields
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .region_enqueue import enqueue_region, validate_region_request
-from .region_inputs import (
-    GENERIC_IMAGE_CODE,
-    REGION_IMAGE_ERRORS,
-    REGION_LABEL_ERRORS,
-    RegionReadError,
-    read_label_tiff,
-    read_region_channel,
-)
 from .region_ome import register_region_ome_routes
+from .registration import OmeInput, receive_field
 from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json
@@ -97,13 +90,6 @@ def is_region(value):
            value.get("image_info", {}).get("kind")) == "region-2d"
 
 
-def holds_other_workflow(conn, wid, *, region: bool) -> bool:
-    """Whether the workspace holds images of the other workflow (generic regions, or the nuclear recipes). Every
-    registration asks this first, so all images of a workspace are of one kind and any of them answers."""
-    held = conn.execute(select(fields.c.image_info).where(fields.c.workspace_id == wid).limit(1)).scalar()
-    return held is not None and (held.get("kind") == "region-2d") != region
-
-
 def require_compartment_revision(rev):
     """A compartment-summary selection needs nucleoplasm derived from adopted nucleoli."""
     from cytellect_analysis.compartment_observations import require_compartment_source
@@ -123,20 +109,17 @@ def require_gfp_gate_source(rev, selection):
     gate = getattr(selection, "gfp_gate", None)
     if gate is None:
         return
-    from cytellect_analysis.gfp_selection import binding_kind
-
     try:
         binding_kind(rev["config"].get("recipe"))
         recipe = rev["config"].get("recipe", {})
-        if (recipe.get("source") == "manual" and recipe.get("region_set_id") == "cell") != (getattr(gate, "unit", "nucleus") == "cell_roi"):
+        if outlines_cells(recipe) != (getattr(gate, "unit", "nucleus") == "cell_roi"):
             raise ValueError("gfp_gate_nuclear_source_invalid")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     snapshot = rev["config"].get("field_snapshot", {})
     if set(gate.control_field_ids) - set(snapshot):
         raise HTTPException(422, "gfp_gate_unknown_control_field")
-    if any(all(channel.get("channel_id") != gate.gfp_channel_id for channel in field["image_info"].get("channels", []))
-           for field in snapshot.values()):
+    if not any(known_id(gate.gfp_channel_id, field["image_info"].get("channels", [])) for field in snapshot.values()):
         raise HTTPException(422, "gfp_gate_channel_unknown")
 
 
@@ -213,7 +196,18 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision):
     Owner = Annotated[str, Depends(owner)]
     register_contract_schemas(api, RegionPreviewDisplayMetadata)
-    register_region_ome_routes(api, store, settings, owner, workspace, touch, RegionFieldView, is_region, holds_other_workflow)
+    register_region_ome_routes(api, store, owner, workspace, touch, RegionFieldView, is_region)
+
+    @api.post("/v1/workspaces/{wid}/region-fields/ome", status_code=201, response_model=RegionFieldView)
+    def upload_ome(wid: str, who: Owner, ome: UploadFile = File(...), client_upload_id: str | None = Form(None),
+                   display_name: str | None = Form(None)):
+        workspace(wid, who)
+        if display_name is not None:
+            try:
+                DISPLAY_NAME.validate_python(display_name)
+            except ValidationError:
+                raise HTTPException(422, "invalid_region_field_specification") from None
+        return receive_field(store, settings, touch, wid, OmeInput(client_upload_id, display_name), {"ome": ome})
 
     def region_revision(rid, who):
         rev = revision(rid, who)
@@ -231,10 +225,10 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         return [dict(f) for f in store.rows(fields, workspace_id=wid) if is_region(f)]
 
     @api.post("/v1/workspaces/{wid}/region-fields", status_code=201, response_model=RegionFieldView)
-    async def upload_region_field(wid: str, who: Owner, specification: str = Form(...),
-                                  ch0: UploadFile = File(...), ch1: UploadFile | None = File(None),
-                                  ch2: UploadFile | None = File(None), ch3: UploadFile | None = File(None),
-                                  labels: UploadFile | None = File(None)):
+    def upload_region_field(wid: str, who: Owner, specification: str = Form(...),
+                            ch0: UploadFile = File(...), ch1: UploadFile | None = File(None),
+                            ch2: UploadFile | None = File(None), ch3: UploadFile | None = File(None),
+                            labels: UploadFile | None = File(None)):
         workspace(wid, who)
         try:
             spec = RegionFieldInput.model_validate_json(specification)
@@ -244,149 +238,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         if (len(spec.channels) > len(channel_files)
                 or any((file is not None) != (i < len(spec.channels)) for i, file in enumerate(channel_files))):
             raise HTTPException(422, "region_channel_file_count_mismatch")
-        fid = uid()
-        with store.files.draft(wid, "fields", fid) as draft:
-            return await save_region_field(draft, wid, fid, spec, channel_files, labels)
-
-    async def save_region_field(draft, wid, fid, spec, channel_files, labels):
-        """Write what was sent into the draft, read it and add its row. A request sent again gets the field it made."""
-        folder = draft.folder
-        uploads = {f"ch{i}": f for i, f in enumerate(channel_files) if f is not None}
-        if labels is not None:
-            uploads["labels"] = labels
-        total = 0
-        fingerprint = None
-
-        def existing_upload(conn):
-            if spec.client_upload_id is None:
-                return None
-            existing = conn.execute(select(fields).where(
-                fields.c.workspace_id == wid,
-                fields.c.client_upload_id == spec.client_upload_id,
-            )).mappings().first()
-            if existing is not None:
-                if existing["upload_fingerprint"] != fingerprint:
-                    raise HTTPException(409, "region_upload_id_conflict")
-                return dict(existing)
-            # Identical bytes under a new client key are a separate field: two
-            # fields may genuinely share content. The browser shows a duplicate
-            # warning; the researcher decides whether to exclude one.
-            # Selecting a detector role can change only the evidence-source tag.
-            # It must not duplicate unchanged images or rewrite saved provenance.
-            requested_channels = [{key: value for key, value in channel.model_dump(mode="json").items()
-                                   if key != "identity_source"} for channel in spec.channels]
-            same_name = fields.c.display_name.is_not_distinct_from(spec.display_name)
-            for candidate in conn.execute(select(fields).where(
-                    fields.c.workspace_id == wid, same_name).order_by(fields.c.id)).mappings():
-                info = candidate["image_info"]
-                if (not is_region(candidate) or info.get("inputs") != inputs
-                        or info.get("input_mode", "native") != spec.input_mode
-                        or stated(info) != (spec.calibration.model_dump(mode="json") if spec.calibration else None)
-                        or candidate["metadata"] != spec.metadata.model_dump(mode="json")):
-                    continue
-                channels = [{key: value for key, value in channel.items() if key != "identity_source"}
-                             for channel in info["channels"]]
-                sources = [channel.get("identity_source") for channel in info["channels"]]
-                requested_sources = [getattr(channel, "identity_source", None) for channel in spec.channels]
-                # Only a changed role-evidence tag identifies a resend of the same field.
-                if channels == requested_channels and sources != requested_sources:
-                    return dict(candidate)
-            return None
-
-        def stated(info):
-            # The size the files record is the same for the same files.
-            size = info.get("calibration")
-            return None if size and size.get("source") == "file" else size
-
-        reading = REGION_IMAGE_ERRORS
-        try:
-            inputs = {}
-            for slot, file in uploads.items():
-                path = folder / f"{slot}.tif"
-                with path.open("wb") as stream:
-                    while chunk := await file.read(1024 * 1024):
-                        total += len(chunk)
-                        if total > 256 * 1024**2:
-                            raise HTTPException(413, "field_upload_limit")
-                        stream.write(chunk)
-                inputs[slot] = {"sha256": sha256(path), "bytes": path.stat().st_size}
-            if spec.client_upload_id is not None:
-                canonical = json.dumps({
-                    "specification": spec.model_dump(mode="json", exclude={"client_upload_id"}),
-                    "inputs": inputs,
-                }, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-                fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-                # A known key is resolved before decoding and quota checks. A
-                # changed/corrupt resend must not replace the accepted input.
-                with store.transaction() as conn:
-                    touch(conn, wid)
-                    existing = existing_upload(conn)
-                    if existing is not None:
-                        return existing
-            require_disk(store)
-            shape = None
-            arrays = {}
-            for i, channel in enumerate(spec.channels):
-                # The intake inspection reads with the same function, so both name the same cause (#284 W4).
-                pixels = read_region_channel(folder / f"ch{i}.tif", spec.input_mode)
-                if shape is not None and pixels.shape != shape:
-                    raise ValueError("channel_dimensions_mismatch")
-                shape = pixels.shape
-                path = folder / f"channel-{channel.channel_id}.npy"
-                np.save(path, pixels, allow_pickle=False)
-                arrays[channel.channel_id] = {"sha256": sha256(path), "bytes": path.stat().st_size}
-            label_info = None
-            if labels is not None:
-                reading = REGION_LABEL_ERRORS
-                plane = read_label_tiff(folder / "labels.tif", shape)
-                path = folder / "labels.npy"
-                np.save(path, plane, allow_pickle=False)
-                label_info = {"sha256": sha256(path), "bytes": path.stat().st_size}
-            if shape is None:
-                raise ValueError("region_channels_required")
-            recorded = field_pixel_size(folder / f"ch{i}.tif" for i in range(len(spec.channels)))
-            info = RegionImageInfo.model_validate({"shape": list(shape), "channels": spec.channels,
-                                   "inputs": inputs, "channel_arrays": arrays, "labels_array": label_info,
-                                   "calibration": spec.calibration or file_calibration(recorded),
-                                   "calibration_proposal": recorded, "input_mode": spec.input_mode})
-            require_disk(store)
-            storage = draft.publish()
-            with store.transaction() as conn:
-                touch(conn, wid)
-                # Decode outside the write lock, then recheck within the same
-                # transaction as quota accounting and insert for racing sends.
-                existing = existing_upload(conn)
-                if existing is not None:
-                    return existing
-                w = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                check_room(settings, w, total)
-                if holds_other_workflow(conn, wid, region=True):
-                    raise HTTPException(409, "workflow_kind_mismatch")
-                # Channel IDs are local acquisition slots. Newly imported fields retain
-                # their own metadata and receive no existing role assignment implicitly.
-                conn.execute(fields.insert().values(id=fid, workspace_id=wid,
-                             metadata=spec.metadata.model_dump(mode="json"),
-                             image_info=info.model_dump(mode="json"), synthetic=False,
-                             client_upload_id=spec.client_upload_id, upload_fingerprint=fingerprint,
-                             display_name=spec.display_name, position=next_position(conn, wid), storage=storage))
-                conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=w["bytes"] + total))
-                result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
-            draft.keep()
-            return result
-        except (CommitUnanswered, HTTPException, *STORAGE_FAULTS):
-            raise
-        except RegionReadError as exc:
-            raise HTTPException(422, exc.code) from None
-        except ValueError as exc:
-            # Only known reader causes are named; never the exception text, which can carry paths or bytes.
-            raise HTTPException(422, reading.get(str(exc), GENERIC_IMAGE_CODE)) from None
-        except Exception as exc:
-            if ended_by_full_disk(store, exc):
-                raise HTTPException(413, "disk_full") from None
-            raise HTTPException(422, GENERIC_IMAGE_CODE) from None
-        finally:
-            for file in uploads.values():
-                await file.close()
+        uploads = {f"ch{i}": file for i, file in enumerate(channel_files)} | {"labels": labels}
+        return receive_field(store, settings, touch, wid, spec, {slot: file for slot, file in uploads.items() if file is not None})
 
     @api.get("/v1/region-fields/{fid}/preview", response_class=Response, responses=REGION_PREVIEW_PNG_RESPONSE)
     def preview(fid: str, channel_id: str, who: Owner, low: float = 0, high: float = 100, gain: float = 1,
@@ -433,6 +286,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     return Response(png, media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
+        if size == "small" and (low, high) == (0, 100):
+            low, high = LIST_RANGE
         shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
         if not store.files.field_has(f["workspace_id"], fid, f"{shown}-{channel_id}.npy"):
             raise HTTPException(404, "field_not_found")  # read in another way since, and no result was made with it
@@ -479,7 +334,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         for item in body.fields:
             rev = region_revision(item.revision_id, who)
             recipe = rev["config"].get("recipe", {})
-            expected_source = (recipe.get("source") in ("manual", "cellpose_cell") and recipe.get("region_set_id") == "cell") if body.unit == "cell_roi" else recipe.get("source") == "stardist_nuclear"
+            expected_source = outlines_cells(recipe) if body.unit == "cell_roi" else recipe.get("source") == "stardist_nuclear"
             if rev["workspace_id"] != wid or not expected_source or item.field_id not in rev["config"]["field_ids"]:
                 raise HTTPException(409, "gfp_gate_requires_nuclear_revision")
             report = read_json(result_file(store, rev, "measurements.json"))

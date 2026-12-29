@@ -119,6 +119,8 @@ class Channel:
     light_power: float | None = None
     pinhole_um: float | None = None
     scanned: bool | None = None
+    # The exposure and the gain that were read here before 2026-12-25, where that is something else.
+    before: tuple[float | None, float | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -649,12 +651,14 @@ def _delay(plane: Any) -> float | None:
 
 def _ome_channel(node: Any, exposure_s: float | None, models: Mapping[str, str | None]) -> Channel:
     light = "\n".join(node.get(name) or "" for name in ("ContrastMethod", "AcquisitionMode", "IlluminationType", "Name"))
-    taken = channel_settings(node, models)
+    taken, detector = channel_settings(node, models), next(iter(_inside(node, "DetectorSettings")), None)
+    exposure_ms = exposure_s * 1000 if exposure_s is not None else None
     excited, emitted = (_measure(node, f"{name}Wavelength", LENGTHS_UM, "nm") for name in ("Excitation", "Emission"))
     return Channel(
         name=_text(node.get("Name")), dye=_dye(node.get("Fluor")), excitation_nm=_wavelength(excited, 1e3), emission_nm=_wavelength(emitted, 1e3),
         transmitted=bool(TRANSMITTED.search(light)),
-        exposure_ms=exposure_s * 1000 if exposure_s is not None and not taken["scanned"] else None, **taken)
+        exposure_ms=exposure_ms if not taken["scanned"] else None, **taken,
+        before=(exposure_ms, _number(detector.get("Gain") or detector.get("Voltage")) if detector is not None else None))
 
 
 class _Czi(ImageFile):
@@ -805,11 +809,11 @@ class _Czi(ImageFile):
             power = _positive(1 - kept, 100) if kept is not None else _positive(str(light.get("Intensity") or "").rstrip(" %"))
             if power is not None:
                 lines[_positive(light.get("Wavelength")) or float(number)] = power
+        exposure_ms, gain = _positive(setting.get("ExposureTime"), 1e-6), _number(_first(detector, "Voltage", "Gain"))  # it counts in nanoseconds
         scanned = True if setting.get("LaserScanInfo") else scanned_by(str(setting.get("AcquisitionMode")))
         return Channel(name=_text(shown.get("Name") or setting.get("Name") or setting.get("Id")), dye=_dye(shown.get("DyeName")) or _dye(stain), excitation_nm=_wavelength(lit),
                        emission_nm=emitted, transmitted=behind or bool(TRANSMITTED.search(contrast)),
-                       exposure_ms=None if scanned else _positive(setting.get("ExposureTime"), 1e-6),  # it counts in nanoseconds
-                       gain=_number(_first(detector, "Voltage", "Gain")), digital_gain=_positive(_first(detector, "DigitalGain")),
+                       exposure_ms=None if scanned else exposure_ms, before=(exposure_ms, gain), gain=gain, digital_gain=_positive(_first(detector, "DigitalGain")),
                        binning=_binned(_first(detector, "Binning")), detector=devices.get(_first(detector, "Id")), light_power=light_on(lines, emitted),
                        pinhole_um=_positive(setting.get("PinholeSize")) or _positive(pinhole, METRES_TO_UM), scanned=scanned)
 
@@ -873,7 +877,7 @@ class _Lif(ImageFile):
             names = [str(name) for name in coords.get("C", ())] if "C" in sizes else [""] * len(described)
             recorded = self._recorded(image.xml_element)
             if len(recorded) != len(described):  # which detector made which colour is not known
-                recorded = [Channel(scanned=self._scanned(image.xml_element))] * len(described)
+                recorded = [Channel(scanned=self._scanned(image.xml_element), before=(None, None))] * len(described)
             channels = tuple(self._channel(name, node, more) for name, node, more in zip(names, described, recorded, strict=False))
             # The three values of a pixel may be three stains, or red, green and blue: then each says so by a number.
             colours = sizes.get("S", 1) == 3 and {node.get("ChannelTag") for node in described} == {"1", "2", "3"}
@@ -925,7 +929,7 @@ class _Lif(ImageFile):
             if cls._scanned(settings) is False:
                 pixels = next(settings.iter("CameraFormat"), None)
                 found += [Channel(exposure_ms=_positive(node.get("ExposureTime"), 1000), gain=_number(node.get("Gain")), light_power=_positive(node.get("Intensity")),
-                                  binning=_binned(pixels.get("Binning")) if pixels is not None else None, scanned=False) for node in settings.iter("WideFieldChannelInfo")]
+                                  binning=_binned(pixels.get("Binning")) if pixels is not None else None, scanned=False, before=(None, None)) for node in settings.iter("WideFieldChannelInfo")]
                 continue
             every = settings.findall(".//ATLConfocalSettingDefinition")
             steps = settings.findall(".//LDM_Block_Sequential_List/ATLConfocalSettingDefinition") or every[:1]
@@ -949,7 +953,7 @@ class _Lif(ImageFile):
                         dye = None
                     found.append(Channel(dye=dye and dye.removeprefix("Leica/"), excitation_nm=line, gain=_number(gains.get(detector.get("Channel"))),
                                          transmitted=detector.get("Channel") == "100" or "trans" in str(detector.get("Name")).lower(), detector=_text(detector.get("Name")),
-                                         light_power=light_on(powers, _number(windows.get(detector.get("Channel")))), pinhole_um=pinhole, scanned=True))
+                                         light_power=light_on(powers, _number(windows.get(detector.get("Channel")))), pinhole_um=pinhole, scanned=True, before=(None, _number(detector.get("Gain")))))
         return found or cls._recorded_before(image)
 
     @staticmethod
@@ -960,7 +964,7 @@ class _Lif(ImageFile):
             if node.get("ClassName") == "CDetectionUnit":
                 parts.setdefault(str(node.get("ObjectName")), {})[str(node.get("Attribute"))] = node.get("Variant")
         pinhole = next((_positive(node.get("Variant"), METRES_TO_UM) for node in image.iter("ScannerSettingRecord") if node.get("Identifier") == "dblPinhole"), None)
-        return [Channel(gain=_number(part.get("HighVoltage")), detector=_text(name), pinhole_um=pinhole, scanned=True)
+        return [Channel(gain=_number(part.get("HighVoltage")), detector=_text(name), pinhole_um=pinhole, scanned=True, before=(None, None))
                 for name, part in parts.items() if part.get("State") == "Active"]
 
     @staticmethod
@@ -1222,7 +1226,7 @@ class _Oib(ImageFile):
         return Channel(name=name, dye=_dye(more.get("DyeName")), excitation_nm=_wavelength(more.get("ExcitationWavelength")),
                        emission_nm=_wavelength(more.get("EmissionWavelength")), transmitted=bool(name and name.upper().startswith("TD")),
                        gain=_number(voltage), digital_gain=None if counts else _positive(taken.get("AnalogPMTGain")), light_power=_positive(taken.get("ExcitationOutPutLevel")),
-                       pinhole_um=_positive(taken.get("PinholeDiameter"), 1e-3), scanned=True)
+                       pinhole_um=_positive(taken.get("PinholeDiameter"), 1e-3), scanned=True, before=(None, _number(more.get("AnalogPMTVoltage"))))
 
     def _read(self, name: str) -> np.ndarray:
         def unpacked() -> np.ndarray:
@@ -1322,7 +1326,7 @@ class _Oir(ImageFile):
             if key := re.search(r'xsi:type="lsmimage:NormalChannel"[^>]*\bid="([^"]+)"', text[:2000]):
                 said = {name: one[1] for name in ("dyeName", "excitationWavelength", "emissionWavelength") if (one := re.search(rf":{name}>([^<]*)<", text))}
                 found[key[1]] = Channel(dye=_dye(said.get("dyeName")), excitation_nm=_wavelength(said.get("excitationWavelength")),
-                                        emission_nm=_wavelength(said.get("emissionWavelength")), scanned=True, **taken.get(key[1], {}))
+                                        emission_nm=_wavelength(said.get("emissionWavelength")), scanned=True, before=(None, None), **taken.get(key[1], {}))
         return found
 
     @staticmethod
@@ -2265,7 +2269,8 @@ class _Tiff(ImageFile):
         record = self._file.metaseries_metadata or {}
         plane = record.get("PlaneInfo", {}) or {}
         exposure = re.search(r"Exposure:\s*([\d.,]+)\s*(m?s)\b", str(plane.get("Description") or record.get("Description") or ""))
-        channel = Channel(name=_text(plane.get("_IllumSetting_") or plane.get("image-name")), emission_nm=_wavelength(plane.get("wavelength")),
+        # MetaMorph takes its images with cameras.
+        channel = Channel(name=_text(plane.get("_IllumSetting_") or plane.get("image-name")), emission_nm=_wavelength(plane.get("wavelength")), scanned=False if exposure else None,
                           exposure_ms=_positive(exposure[1], 1.0 if exposure[2] == "ms" else 1000.0) if exposure else None)
         return replace(picture, channels=(channel,), magnification=_positive(plane.get("_MagSetting_")) or None,
                        numerical_aperture=_positive(plane.get("_MagNA_")) or None, acquired=_moment(plane.get("acquisition-time-local")),
@@ -2278,7 +2283,7 @@ class _Tiff(ImageFile):
         plane = {one.get("name"): one.get("value") for one in reversed(said)}
         exposure = re.search(r"Exposure:\s*([\d.,]+)\s*(m?s)\b", str(self._file.pages.first.description or ""))
         stage = np.asarray(record.get("StagePosition", []), dtype=np.float64)
-        channel = Channel(name=_text(plane.get("_IllumSetting_")) or _text(record.get("Name")), emission_nm=_wavelength(record.get("wavelength")),
+        channel = Channel(name=_text(plane.get("_IllumSetting_")) or _text(record.get("Name")), emission_nm=_wavelength(record.get("wavelength")), scanned=False if exposure else None,
                           exposure_ms=_positive(exposure[1], 1.0 if exposure[2] == "ms" else 1000.0) if exposure else None)
         return replace(picture, channels=(channel,), magnification=_positive(plane.get("_MagSetting_")), numerical_aperture=_positive(plane.get("_MagNA_")),
                        acquired=_moment(record.get("CreateTime")), place_um=(_below_zero(stage[0, 0]), _below_zero(stage[0, 1])) if stage.shape == (1, 2) else None)
@@ -2295,7 +2300,7 @@ class _Tiff(ImageFile):
                     name = str(one.get("ChannelName") or one.get("Name"))
                     colour = Channel(dye=_text(one.get("DyeName")), excitation_nm=lines[0] if len(lines) == 1 else None, gain=_number(_first(one, "DetectorGainFirst", "DetectorGain")),
                                      digital_gain=_positive(_first(one, "AmplifierGainFirst", "AmplifierGain")), light_power=light_on(powers, _positive(one.get("SpiWavelengthStart"))),
-                                     pinhole_um=_positive(one.get("PinholeDiameter")), scanned=True)
+                                     pinhole_um=_positive(one.get("PinholeDiameter")), scanned=True, before=(None, None))
                     # Two tracks may use one detector: then the names of the colours count the tracks, "Ch2-T1" and "Ch2-T2".
                     colours |= {name: colour, f"{name}-T{number}": colour}
         x, y, z = (_positive(record.get(f"VoxelSize{axis}"), METRES_TO_UM) for axis in "XYZ")
@@ -2987,7 +2992,7 @@ class _General(ImageFile):
                 channels = known.channels if len(known.channels) == sizes["C"] > 1 else ()
             read = _nikon_frames(self._path, kind, sizes["S"], place)
         if len(self._taken) == len(channels):
-            channels = tuple(replace(channel, **own) for channel, own in zip(channels, self._taken, strict=True))
+            channels = tuple(replace(channel, **own, before=(channel.exposure_ms, channel.gain)) for channel, own in zip(channels, self._taken, strict=True))
         # An Olympus file holds the picture on which a line was drawn beside the scan of that line.
         beside = "thumbnail" if one["thumbnail"] and series else "reference" if series and self.format == "Olympus FV1000" else None
         if beside is None and len(self._said["pictures"]) > 1:
@@ -3235,6 +3240,9 @@ def _nikon_plane(text: str, number: int, count: int) -> dict[str, Any]:
                 "pinhole_um": _positive(said("Pinhole Size(um)")), "exposure_ms": None}
     exposure = re.match(r"([\d.,]+) *(\w+)", said("Exposure"))
     lamps = {float(line): float(power) for line, power in re.findall(r"ExW:(\d+); Power: *(\d+(?:\.\d+)?); On", text)}
+    # Only a camera has a binning, but the settings of one can stand beside those of a laser and a pinhole. "Camera Name" can be a scanner.
+    if scanned is None and said("Binning") and not re.search(r"\{(?:Laser|Pinhole)|Pinhole Size", text):
+        scanned = False
     return {"scanned": scanned, "gain": _number((said("Multiplier") or said("Gain")).rstrip("x ")), "light_power": light_on(lamps), "binning": _binned(said("Binning")),
             **({"exposure_ms": _positive(exposure[1], TIMES_S[exposure[2]] * 1000)} if exposure and exposure[2] in TIMES_S else {})}
 

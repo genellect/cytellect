@@ -20,6 +20,7 @@ from pydantic import Field, FiniteFloat
 
 from .import_words import summed
 from .older_results import said_now, types_of_images
+from .one_colour import provenance_of
 from .regions import Id, RegionModel
 
 VERSION: Literal["acquisition-record/1.0.0"] = "acquisition-record/1.0.0"
@@ -40,6 +41,14 @@ def _absent(value: Any) -> bool:
     return value is None
 
 
+class SettingsBefore(RegionModel):
+    """The four settings of a colour as they were read before 2026-12-25."""
+    exposure_ms: Positive | None = None
+    gain: FiniteFloat | None = None
+    binning: Text | None = None
+    detector: Text | None = None
+
+
 class ChannelAcquisition(RegionModel):
     # Of a camera. A scanning microscope has none: what some programs write there is the time that the whole image took.
     exposure_ms: Positive | None = None
@@ -55,6 +64,8 @@ class ChannelAcquisition(RegionModel):
     pinhole_um: Positive | None = Field(default=None, exclude_if=_absent)
     # Whether a laser went over the sample point by point. False: a camera took the image at once.
     scanned: bool | None = Field(default=None, exclude_if=_absent)
+    # What the same file gave before, where that is something else. Comparisons 2.x go by it (``compare_settings``).
+    before: SettingsBefore | None = Field(default=None, exclude_if=_absent)
 
 
 class AcquisitionRecord(RegionModel):
@@ -68,6 +79,7 @@ class AcquisitionRecord(RegionModel):
 
 
 CHANNEL_ITEMS = ("exposure_ms", "gain", "digital_gain", "binning", "detector", "light_power", "pinhole_um", "scanned")
+ITEMS_BEFORE = tuple(SettingsBefore.model_fields)
 FIELD_ITEMS = ("objective_na", "objective_magnification")
 _MS = {"s": 1e3, "ms": 1.0, "µs": 1e-3, "\u03bcs": 1e-3, "us": 1e-3, "ns": 1e-6, "min": 6e4}
 _UM = {"µm": 1.0, "\u03bcm": 1.0, "um": 1.0, "nm": 1e-3, "mm": 1e3}
@@ -132,8 +144,17 @@ def channel_settings(node, detectors: Mapping[str, str | None]) -> dict[str, Any
 
 def channel_record(said: Any) -> ChannelAcquisition:
     """What a reader of image files found about how a colour was taken (open_images.Channel)."""
-    found = {name: getattr(said, name) for name in ChannelAcquisition.model_fields}
-    return ChannelAcquisition.model_validate({**found, "binning": _text(found["binning"]), "detector": _text(found["detector"])})
+    found = {name: getattr(said, name) for name in ChannelAcquisition.model_fields if name != "before"}
+    # Our copy of a file held no more than these two, and the record was read from the copy.
+    exposure_ms, gain = said.before or (said.exposure_ms, said.gain)
+    return ChannelAcquisition.model_validate(_with_before({**found, "binning": _text(found["binning"]), "detector": _text(found["detector"])},
+                                                          {"exposure_ms": exposure_ms, "gain": gain}))
+
+
+def _with_before(found: dict[str, Any], before: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings of a colour, with those that were read before when they are not the same."""
+    earlier = {name: before.get(name) for name in ITEMS_BEFORE}
+    return found if all(found.get(name) == value for name, value in earlier.items()) else {**found, "before": earlier}
 
 
 def record_from_ome(root, channel_ids: list[str]) -> AcquisitionRecord:
@@ -161,11 +182,14 @@ def record_from_ome(root, channel_ids: list[str]) -> AcquisitionRecord:
         elif _name(node) == "Pixels":
             pixels = node
     channels: dict[str, dict[str, Any]] = {cid: {} for cid in channel_ids}
+    before: dict[str, dict[str, Any]] = {cid: {} for cid in channel_ids}
     if pixels is not None:
         described = [n for n in pixels if _name(n) == "Channel"]
         # Settings that are not described for each channel could be another channel's.
         for cid, node in zip(channel_ids, described, strict=True) if len(described) == len(channel_ids) else ():
             channels[cid].update(channel_settings(node, detectors))
+            for setting in (n for n in node if _name(n) in ("DetectorSettings", "DetectorRef")):
+                before[cid].update({name: channels[cid].get(name) for name in ("binning", "detector")}, gain=_number(setting.get("Gain")))
         exposures: dict[int, set[float]] = {}
         for plane in (n for n in pixels if _name(n) == "Plane"):
             index, exposure = _number(plane.get("TheC")), _positive(_number(plane.get("ExposureTime")))
@@ -174,13 +198,15 @@ def record_from_ome(root, channel_ids: list[str]) -> AcquisitionRecord:
                 exposures.setdefault(int(index), set()).add(exposure * unit)
         for index, values in exposures.items():
             # One plane per channel is registered; differing exposures of one channel name no single setting.
-            if 0 <= index < len(channel_ids) and len(values) == 1 and not channels[channel_ids[index]].get("scanned"):
-                channels[channel_ids[index]]["exposure_ms"] = next(iter(values))
+            if 0 <= index < len(channel_ids) and len(values) == 1:
+                before[channel_ids[index]]["exposure_ms"] = next(iter(values))
+                if not channels[channel_ids[index]].get("scanned"):
+                    channels[channel_ids[index]]["exposure_ms"] = next(iter(values))
     return AcquisitionRecord(
         acquired_on=acquired,
         objective_na=_positive(_number(objective.get("LensNA"))) if objective is not None else None,
         objective_magnification=_positive(_number(objective.get("NominalMagnification"))) if objective is not None else None,
-        channels={cid: ChannelAcquisition.model_validate(value) for cid, value in channels.items()})
+        channels={cid: ChannelAcquisition.model_validate(_with_before(value, before[cid])) for cid, value in channels.items()})
 
 
 def tolerance_of(item: str, scanned: bool) -> float:
@@ -208,8 +234,10 @@ def _groups(values: Mapping[str, Any], tolerance: float) -> list[tuple[Any, list
     return groups
 
 
-def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterable[str]) -> dict[str, Any]:
-    """Compare the recorded settings of the fields for these channels.
+def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterable[str], *, before: bool = False) -> dict[str, Any]:
+    """Compare the recorded settings of the fields for these channels. ``before``: by the settings that were read before 2026-12-25,
+    as they were read then. A comparison 2.x has no p value when any setting differs, whatever it means for its groups, so more settings
+    would take p values away that it had; a comparison 3.0.0 weighs them.
 
     ``different``: at least one recorded setting differs, also when other fields record none.
     ``absent``: no field records a setting. ``same``: every field records how much light the values of every channel stand
@@ -219,21 +247,24 @@ def compare_settings(infos: Mapping[str, Mapping[str, Any]], channel_ids: Iterab
     records = {fid: record_of(info) for fid, info in infos.items()}
     channels = sorted(set(channel_ids))
 
-    def told(record: Mapping[str, Any], cid: str) -> bool:
+    def said(record: Mapping[str, Any], cid: str | None) -> Mapping[str, Any]:
         own = (record.get("channels") or {}).get(cid) or {}
+        return {name: (own.get("before") or own).get(name) for name in ITEMS_BEFORE} if before else own
+
+    def told(record: Mapping[str, Any], cid: str) -> bool:
+        own = said(record, cid)
         return any(own.get(name) is not None for name in (("gain", "light_power") if own.get("scanned") else ("exposure_ms",)))
     items: list[tuple[str, str | None, dict[str, Any]]] = []
     for name in FIELD_ITEMS:
         items.append((name, None, {fid: record.get(name) for fid, record in records.items()}))
     for cid in channels:
-        for name in CHANNEL_ITEMS:
-            items.append((name, cid, {fid: ((record.get("channels") or {}).get(cid) or {}).get(name)
-                                      for fid, record in records.items()}))
+        for name in ITEMS_BEFORE if before else CHANNEL_ITEMS:
+            items.append((name, cid, {fid: said(record, cid).get(name) for fid, record in records.items()}))
     differences, complete, anything = [], {fid for fid, record in records.items() if all(told(record, cid) for cid in channels)}, False
     for name, channel, values in items:
         known = {fid: value for fid, value in values.items() if value is not None}
         anything = anything or bool(known)
-        scanned = any(((record.get("channels") or {}).get(channel) or {}).get("scanned") for record in records.values())
+        scanned = any(said(record, channel).get("scanned") for record in records.values())
         groups = _groups(known, tolerance_of(name, scanned))
         if len(groups) > 1:
             differences.append({"item": name, "channel_id": channel,
@@ -330,6 +361,12 @@ def image_type(dtype: str, info: Mapping[str, Any] | None, channel_id: str) -> s
     return number_type(dtype, None if not info or summed(info) else (info.get("recorded_bits") or {}).get(channel_id))
 
 
+def own_type(field: Mapping[str, Any], channel_id: str | None) -> str | None:
+    """The same for the colour that a result reads in one of its images, whatever its ID is there."""
+    read = provenance_of(field, channel_id)
+    return None if read is None else image_type(read["dtype"], field.get("image_info"), read["channel"]["channel_id"])
+
+
 def scales_may_differ(infos: Iterable[Mapping[str, Any]], channel_id: str) -> bool:
     """Whether some of these images hold only values from 0 to 1, as one does that was divided by its largest value, and the background
     of others lies above 1. It is a sign, and no proof: ratio images of one kind can lie on both sides of 1. So it is said, and
@@ -346,8 +383,7 @@ def types_differ(types: Iterable[str]) -> bool:
 
 def value_types(fields: Iterable[Mapping[str, Any]], used: Collection[str], channel_id: str) -> set[str]:
     """The types of the images of this channel in the measured fields that are used."""
-    return {image_type(provenance["dtype"], field.get("image_info"), channel_id) for field in fields if field["field_id"] in used
-            for provenance in field["channel_provenance"] if provenance["channel"]["channel_id"] == channel_id}
+    return {own_type(field, channel_id) or "" for field in fields if field["field_id"] in used}
 
 
 def dates_disjoint(a: Iterable[str | None], b: Iterable[str | None]) -> bool:

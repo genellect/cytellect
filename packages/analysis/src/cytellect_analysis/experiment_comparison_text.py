@@ -16,6 +16,7 @@ from .acquisition_record import SCALES_MAY_DIFFER
 from .descriptive_contracts import RING_RATIO
 from .figure_style import p_stars, p_text, signed
 from .group_comparison_contracts import metric_scale
+from .one_colour import provenance_of
 from .positive_nuclei_contracts import VERSION
 
 # One independent unit, several, and the heading of the colours that tell them apart.
@@ -42,6 +43,7 @@ THRESHOLD = ("images that share a threshold hold different types of numbers, who
              "mean something else in each of them")
 APART = {"threshold_types_differ": THRESHOLD,
          "storage_differs": "the images of some groups hold another type of numbers than those of others, so that their values can lie on different scales",
+         "nuclear_stains_differ": "the nuclei of some groups were stained with another dye than those of others, so that their brightness cannot be compared",
          "settings_differ": "some groups were imaged with other settings of the microscope than others, so that a difference may come from the settings",
          "pixel_sizes_differ": "the images of some groups have another size of a pixel, or show another area, than those of others, so that a difference may come from this"}
 NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
@@ -180,14 +182,14 @@ def brightness_sentences(result: dict[str, Any], *, said: bool = False) -> list[
         borrowed = sum(own["background_from"] == "unit" for own in found["images"].values())
         if borrowed or not said:
             sentences.append("The background of each image was subtracted" + (
-                f"; in {_images(borrowed)}, in which none was found or cells cover more than 60% of the place, that of the images of the same {words(result)[0]} that were taken alike" if borrowed else "") + ".")
+                f"; in {_images(borrowed)}, in which none was found or nuclei and their surroundings leave less than 40% of the place free, that of the images of the same {words(result)[0]} that were taken alike" if borrowed else "") + ".")
         if crowded := len(found.get("crowded") or []):
-            sentences.append(f"In {_images(crowded)} the cells cover more than 60% of the place, and no image that was taken alike shows more: the background that was subtracted there can hold light of the cells.")
+            sentences.append(f"In {_images(crowded)} the nuclei and their surroundings leave less than 40% of the place free, and no image that was taken alike shows more: the background that was subtracted there can hold light of the cells.")
     else:
         sentences.append(f"The background was not subtracted from any image, because it is not known for {len(found['without_background'])} of the {count}.")
     if exposures := found["exposures"]:
         listed = _listed(f"{own['exposure_ms']:g} ms in {_images(len(own['field_ids']))}" for own in exposures)
-        sentences.append(f"The exposure was {listed}; " + (f"the brightness above the background was scaled to {found['exposure_ms']:g} ms." if found["exposure_ms"] is not None
+        sentences.append(f"The {'' if found['exposure_ms'] is not None else 'recorded '}exposure was {listed}; " + (f"the brightness above the background was scaled to {found['exposure_ms']:g} ms." if found["exposure_ms"] is not None
                                                            else "this was not corrected for."))
     if stacks := found["stacks"]:
         above = found["basis"] == "above_background"
@@ -279,7 +281,7 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
     sentences = [f"A {what[0]} was positive when {what[1]} was above a limit {how} ({values}); {sum(own['nuclei'] for own in units):,} nuclei were judged."]
     where = {**({} if sources == {"all_units"} else {
                  "all_units": f"lies between the two populations that the nuclei of all {several}{' taken with the same settings' if ways > 1 else ''} make together"}),
-             "control": "is from the control without the first antibody", "undivided": "is the choice of the researcher"}
+             "undivided": "is the choice of the researcher"}
     for source, told in where.items():
         own = [name for name, unit in zip(called, units, strict=True) if not unit["divided"] and unit["found_from"] == source]
         if own and ways > 1:
@@ -287,6 +289,21 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
             sentences.append(f"The nuclei do not divide into two populations for {which}; {'it' if len(own) == 1 else 'each of them'} {told}.")
         elif own:
             sentences.append(f"The nuclei of {f'every {one}' if len(own) == len(units) > 1 else _listed(own)} do not divide into two populations; the limit {told}.")
+    controlled = [name for name, unit in zip(called, units, strict=True) if unit["found_from"] == "control"]
+    if controlled:
+        sentences.append(f"The limit {'' if len(controlled) == len(units) else f'of {_listed(controlled)} ' if ways == 1 or len(units) <= 4 else f'of {len(controlled)} of these {len(units)} '}is the upper end of the control without the first antibody.")
+    for note in result["notes"]:
+        inside = f"of {_listed(note['units'])} " if note["units"] else ""
+        if note["code"] == "control_without_nuclei":
+            sentences.append(f"The group {_listed(note['conditions'])}, named as the control without the first antibody, holds no nucleus with this stain and was not used.")
+        elif note["code"] == "limit_unconfirmed" and found["version"] != VERSION and len(units) > 1:
+            alone = sum(held == 1 for held in Counter(own["settings"] for own in units).values())
+            sentences.append(f"{'None' if alone == len(units) else alone} of these {len(units)} limits {'is' if alone in (1, len(units)) else 'are'} {'confirmed by another' if alone == len(units) else 'confirmed by no other'} {one} that was taken with the same settings.")
+        elif note["code"] == "limit_unconfirmed":
+            sentences.append(f"No other {one} confirms {'the limit' if len(units) == 1 else 'any of the limits'}: " + (
+                "there is none." if len(units) == 1 else "they were taken with different settings, so that their brightness cannot be compared."))
+        elif note["code"] == "few_positive":
+            sentences.append(f"Only {note['share']:.1%} of the nuclei {inside}were positive." if note["share"] else f"No nucleus {inside}was positive.")
     if found["shift"] and any(own["found_from"] != "undivided" for own in units):
         sentences.append(f"The researcher moved {'the limit' if len(units) == 1 else 'all limits together'}: {_written('times', 2 ** found['shift'])} times as far from the background as they were found.")
     return sentences
@@ -295,9 +312,8 @@ def positive_sentences(result: dict[str, Any]) -> list[str]:
 def _where_from(result: dict[str, Any]) -> str:
     """What the background of an image is, by the way in which its table was measured."""
     stain = (result.get("channel") or {}).get("channel_id")
-    records = [item.get("background") for field in result["source_fields"] if field["field_id"] in result["brightness"]["images"]
-               for item in field["channel_provenance"] if item["channel"]["channel_id"] == stain]
-    if any(record is None for record in records):
+    records: list[Any] = [(provenance_of(field, stain) or {}).get("background") for field in result["source_fields"] if field["field_id"] in result["brightness"]["images"]]
+    if None in records:
         return "the median brightness of the place outside the cells that the researcher outlined"
     if any(record.get("background_source") == "automatic_candidate" for record in records):
         return "the median brightness of its automatic background candidate (cytellect-automatic-background 1.0.0)"
@@ -363,6 +379,7 @@ def _how_taken(result: dict[str, Any], codes: Iterable[str]) -> list[str]:
             clause = {
                 "threshold_types_differ": THRESHOLD,
                 "storage_differs": f"the type of the numbers is not the same in all images of {who} and of {whom}, so that their values can lie on different scales",
+                "nuclear_stains_differ": f"not all nuclei of {who} were stained with the same dye as those of {whom}, so that their brightness cannot be compared",
                 "settings_differ": f"{partly}, so that a difference may come from the settings",
                 "settings_differ_in_units": partly, "settings_differ_in_part": partly,
                 "pixel_sizes_differ": f"{sized}, so that a difference may come from this",
@@ -596,9 +613,12 @@ def acquisition_sentences(result: dict[str, Any]) -> list[str]:
     unsaid = tuple(APART) if result["p_value"]["reason"] in ("one_group", "one_unit", "none_chosen") else ()
     sentences = [f"{_capital(clause)}." for clause in (*_how_taken(result, (*unsaid, *codes)), *_on_average(result), *_without(result))]
     saturated, images = result["selection"].get("saturated_observations", 0), result["selection"].get("saturated_fields", 0)
-    if apart := result["acquisition"].get("without_mean"):
-        sentences.append(f"The type of the numbers is not the same in all images of {_listed(apart)}, so that no mean is drawn for {'it' if len(apart) == 1 else 'them'}"
-                         + (f"; the groups are compared within the {words(result)[1]}." if result["acquisition"].get("types_differ_between_units") else "."))
+    apart, within = result["acquisition"].get("without_mean"), words(result)[1]
+    for name, why in (("types_differ_between_units", "The type of the numbers is not the same in all images of {}"),
+                      ("nuclear_stains_differ_between_units", "The nuclei were not stained with the same dye in all images of {}, and dyes differ in brightness")):
+        if apart and name in result["acquisition"]:
+            sentences.append(why.format(_listed(apart)) + f", so that no mean is drawn for {'it' if len(apart) == 1 else 'them'}"
+                             + (f"; the groups are compared within the {within}." if result["acquisition"][name] else "."))
     if result["acquisition"].get("scales_may_differ"):
         sentences.append(SCALES_MAY_DIFFER)
     # Of results that were saved before this was counted for every group (saturation.methods_lines).

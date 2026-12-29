@@ -11,9 +11,12 @@ The limits are found from all nuclei, those of all groups together, by one rule 
    do not divide by themselves, also where the populations overlap; the others keep their own.
    An experiment that does not show both populations itself (nearly all of its nuclei positive, or nearly none) looks the same
    however it was stained: it keeps this limit only where one half as high and one twice as high say the same.
-3. A control without the first antibody gives a least limit. With it, nuclei that make one population can be called: those
+3. Two limits are not believed: one more than tenfold above or below those of the other experiments, where a brightness means the
+   same in all (it lies inside the dark nuclei of a run that holds no others), and one with at most a tenth of the nuclei below it
+   (a few outlines on empty places below nuclei that are all negative look the same as a few negative nuclei).
+4. A control without the first antibody gives a least limit. With it, nuclei that make one population can be called: those
    above the upper end of the control are positive.
-4. Without all this nothing tells whether all nuclei of an experiment are positive or none, and no share is given
+5. Without all this nothing tells whether all nuclei of an experiment are positive or none, and no share is given
    (``measured`` is false). Its limit then stands where the slider starts; once the researcher has set the slider, also to
    0, the shares are those of the limit that the researcher chose.
 
@@ -63,6 +66,10 @@ EMPTY, EMPTY_CHANCE = math.log(4), 1e-3
 APART, DEPTH = math.log(2.5), .8
 # An experiment shows both populations when its nuclei are this much less dense at the limit than on both sides of it.
 VISIBLE = .85
+# Limits of experiments whose brightness means the same lie no further apart than this. Days differ in their staining by much less.
+ORDER = 10
+# With no more than this part of the nuclei below the limit, it is not known whether these are the negative ones.
+FEW = .1
 # The share of positive nuclei of an experiment is known when half and twice the limit change it by no more than this.
 SAME = .05
 # How strongly an experiment was stained beside the others: factors of up to three are tried, in steps of 4%, and those near 1 are
@@ -225,6 +232,12 @@ def _shows_both(places: Values, cut: float) -> bool:
     return .05 < float((places > cut).mean()) < .95 and density[at] <= VISIBLE * min(density[:at].max(), density[at:].max())
 
 
+def _far_from(limit: float, others: Sequence[float]) -> bool:
+    """Whether a limit is of another order than those of the other experiments."""
+    usual = statistics.median(others) if others else limit
+    return limit != usual and (min(limit, usual) <= 0 or max(limit, usual) > ORDER * min(limit, usual))
+
+
 def _is_certain(values: Values, limit: float) -> bool:
     """Whether the share of positive nuclei stays the same, if an experiment was stained half or twice as strongly as was thought."""
     shares = [float((values > limit * times).mean()) for times in (.5, 1, 2)]
@@ -281,8 +294,11 @@ def populations(values: Sequence[float] | Values) -> Populations:
 
 def _end_of_control(values: Values) -> float:
     """How bright the nuclei without the first antibody are: as far as their dark side says, and at least 19 in 20 of them. The few
-    brightest can be debris."""
-    return max(populations(values).end, float(np.quantile(values, KNOWN)))
+    brightest can be debris. A control that divides holds some positive nuclei, too: only those below its limit are counted, when they
+    are most of them. Else the limit lies in the noise of negative nuclei."""
+    found = populations(values)
+    negative = values if found.limit is None else values[values <= found.limit]
+    return max(found.end, float(np.quantile(negative if 2 * negative.size > values.size else values, KNOWN)))
 
 
 @dataclass(frozen=True)
@@ -315,26 +331,31 @@ def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *,
     every = np.concatenate(list(nuclei.values()))
     if together:
         seen = dict.fromkeys(seen, populations(every))
-    divided = [own.limit for own in seen.values() if own.limit is not None]
+    divided = [own for own in seen.values() if own.limit is not None]
     one_place = (dict(zip(nuclei, limits, strict=True)) if comparable and not together and len(nuclei) > 1 and len(divided) < len(nuclei)
                  and (limits := _at_one_place(list(nuclei.values()), above_background)) else {})
-    known = divided or [limit for limit, sure in one_place.values() if sure]
+    # An experiment that divides by itself has its own limit.
+    own_place = {unit: (own.limit, True) if own.limit is not None else one_place.get(unit, (None, False)) for unit, own in seen.items()}
+    known = {unit: limit for unit, (limit, sure) in own_place.items() if limit is not None and sure}
+    beside = {unit: [controls[unit]] if unit in controls else list(controls.values()) if comparable else [] for unit in seen}
+    if comparable:
+        # A limit of another order than those of the others lies inside one kind of nuclei.
+        known = {unit: limit for unit, limit in known.items() if beside[unit] or not _far_from(limit, [own for other, own in known.items() if other != unit])}
+    # Where nearly all nuclei are positive, the few others can as well be outlines on empty places, and all nuclei negative.
+    believed = {unit: limit for unit, limit in known.items() if beside[unit] or float(((every if together else nuclei[unit]) <= limit).mean()) > FEW}
     found: dict[str, tuple[float, Source]] = {}
     for unit, own in seen.items():
-        beside = [controls[unit]] if unit in controls else list(controls.values()) if comparable else []
-        end = max(beside, default=-math.inf)
-        # An experiment that divides by itself has its own limit.
-        limit, sure = one_place.get(unit, (None, False)) if own.limit is None else (own.limit, True)
-        if limit is not None and sure:
+        end = max(beside[unit], default=-math.inf)
+        if unit in believed:
             source: Source = "own" if own.limit is not None and not together else "all_units"
-            found[unit] = (limit, source) if limit >= end else (end, "control")
-        elif beside:
-            # The control says what the only population is: positive when most of it is brighter than the control, else negative, and
-            # then its own dark side says how far it reaches.
-            found[unit] = (end if own.middle > end else max(end, min(own.end, own.brightest))), "control"
+            found[unit] = (believed[unit], source) if believed[unit] >= end else (end, "control")
+        elif beside[unit]:
+            found[unit] = end, "control"
         else:
-            # The slider starts at the limit of those that are known, or at the upper end of the only population.
-            found[unit] = statistics.median(known) if known and comparable else min(own.end, own.brightest), "undivided"
+            # The slider starts at its own limit, though it is not believed, else at that of the others or at the upper end of the
+            # only population.
+            start = known.get(unit) or (statistics.median(known.values()) if known and comparable else own.limit or min(own.end, own.brightest))
+            found[unit] = start, "undivided"
     # Where the brightness is counted from: the background, or without one the darkest nuclei.
     darkest = {unit: float(np.quantile(every if together else own, DARKEST)) for unit, own in nuclei.items()}
     axis, place = _axis(nuclei, [limit for limit, _ in found.values()])  # it stays where it is while the slider moves

@@ -17,6 +17,7 @@ from .brightness import BrightnessDecision
 from .contracts import PlotSpec
 from .descriptive_contracts import (
     CompartmentMissingSummary,
+    OtherStain,
     RegionSelection,
     _omit_default,
     comparison_3_only,
@@ -211,7 +212,7 @@ class RegionComparisonRequestV3(RegionModel):
 class PValueState(RegionModel):
     """Whether the comparison has a p value, and if not why."""
     shown: bool
-    reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs",
+    reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs", "nuclear_stains_differ",
                     "threshold_types_differ", "pixel_sizes_differ"] | None = None
     # Two experiments per group would give a p value that is not shown now; the researcher can ask for it.
     from_two: bool = False
@@ -222,7 +223,8 @@ class ComparisonNote(RegionModel):
 
     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
     ``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.
-    ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
+    ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``nuclear_stains_differ`` (the brightness of the nuclei is that of
+    different stains), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
     part differs, and they are compared.
@@ -231,19 +233,20 @@ class ComparisonNote(RegionModel):
     them (``compared`` of their unit is false).
     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
     negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it).
-    ``few_of_one_kind``: only this ``share`` of all nuclei is of this ``kind``, and they lie in these ``images``, those with the most
-    first. They can be outlines on empty places or debris. ``exported_pictures``: so many ``fields`` are pictures
+    ``control_without_nuclei``: the group that was named as the control without the first antibody (``conditions``) holds no nucleus
+    with this stain, and says nothing. ``limit_unconfirmed``: the limits between positive and negative nuclei were found in one experiment alone, or in experiments
+    whose brightness cannot be compared: dark nuclei can have been divided among themselves, and the histogram shows it. ``few_positive``: only this ``share`` of the nuclei of the ``units`` (without them: of all, which
+    have one limit) is positive, or none (0); they lie in these ``images``, those with the most first. ``exported_pictures``: so many ``fields`` are pictures
     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
     exposure than the others; what the brightness does about it is in ``BrightnessDecision``."""
     code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
-                  "one_population", "few_of_one_kind", "threshold_types_differ", "storage_differs", "settings_differ", "settings_differ_in_units", "settings_differ_in_part",
+                  "one_population", "control_without_nuclei", "limit_unconfirmed", "few_positive", "threshold_types_differ", "storage_differs", "nuclear_stains_differ", "settings_differ", "settings_differ_in_units", "settings_differ_in_part",
                   "exported_pictures", "exposure_differs", "pixel_sizes_differ", "pixel_sizes_differ_in_part", "days_differ", "not_recorded", "without_pixel_size"]
     conditions: list[str] = Field(default_factory=list)
     units: list[str] = Field(default_factory=list)
     needed: int | None = None
     fields: int | None = None
     limit_from: Literal["control", "undivided"] | None = Field(default=None, exclude_if=_omit_none)
-    kind: Literal["positive", "negative"] | None = Field(default=None, exclude_if=_omit_none)
     share: FiniteFloat | None = Field(default=None, exclude_if=_omit_none)
     images: list[str] = Field(default_factory=list, exclude_if=lambda images: not images)
 
@@ -428,6 +431,8 @@ class RegionAssociationResult(RegionModel):
     counts: list[dict[str, Any]]
     missingness: list[dict[str, Any]]
     warnings: list[str]
+    # Images that hold another stain under the ID of a colour that was read, or no such colour; the result is that of the others.
+    other_stains: list[OtherStain] = Field(default_factory=list, exclude_if=lambda value: not value)
     # Present only for a cohort of one declared stratum (experiment design 1.1.0).
     stratum: StratumRecord | None = Field(default=None, json_schema_extra=_omit_default)
 

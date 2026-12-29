@@ -104,8 +104,12 @@ TAKEN = {
 }
 
 
+# Of these files the voltage was not read before.
+BEFORE = {"retina.lif": [None], "septin.lsm": [None] * 3}
+
+
 def taken(channel):
-    return {name: getattr(channel, name) for name in ChannelAcquisition.model_fields if getattr(channel, name) is not None}
+    return {name: getattr(channel, name) for name in ChannelAcquisition.model_fields if name != "before" and getattr(channel, name) is not None}
 
 
 @pytest.mark.parametrize("name", TAKEN)
@@ -114,6 +118,9 @@ def test_how_the_colours_of_a_scanned_image_were_taken(name):
         for channel, said in zip(file.pictures[0].channels, TAKEN[name], strict=True):
             assert (channel.gain, channel.digital_gain, channel.light_power, channel.pinhole_um) == pytest.approx(said, rel=1e-5, abs=1e-9)
             assert channel.scanned is True and channel.exposure_ms is None  # no camera
+        # What was read before is kept beside it: comparisons 2.x go by it.
+        assert [channel.before or (channel.exposure_ms, channel.gain) for channel in file.pictures[0].channels] == [
+            (None, gain and pytest.approx(gain)) for gain in BEFORE.get(name, [gain for gain, *_ in TAKEN[name]])]
 
 
 @needs_fiji
@@ -168,7 +175,12 @@ CHINESE = """ 名称: fitc
     (SILICON, (1, 3), {"scanned": True, "gain": 45, "light_power": 3.1, "pinhole_um": 30, "exposure_ms": None}),
     (SILICON, (2, 3), {"scanned": True, "gain": 93, "light_power": None, "pinhole_um": 30, "exposure_ms": None}),
     (CAMERA, (0, 1), {"scanned": False, "gain": 300, "light_power": 80, "binning": "2x2", "exposure_ms": 300}),
-    (CHINESE, (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60})])
+    (CHINESE, (0, 1), {"scanned": False, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60}),
+    # Nothing says what it was: "Camera Name" can be a scanner (Nikon A1plus), and a binning stands beside a laser and a pinhole, too.
+    (" Exposure: 3 s\n Camera Name: Nikon A1plus\n", (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": None, "exposure_ms": 3000}),
+    (" Binning: 1x1\n CH1\t{HV}: 100\t{Laser Power}: 5\n Exposure: 3 s\n", (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 3000}),
+    (" Binning: 1x1\n {Pinhole Size(um)}: 30.0\n Exposure: 3 s\n", (0, 1), {"scanned": None, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 3000}),
+    (" Modality: Widefield Fluorescence, Spinning Disk Confocal\n Binning: 1x1\n {Laser Power}: 5\n Exposure: 60 ms\n", (0, 1), {"scanned": False, "gain": None, "light_power": None, "binning": "1x1", "exposure_ms": 60})])
 def test_how_a_colour_of_a_nikon_file_was_taken(text, place, said):
     assert reading._nikon_plane(text.replace("\n", "\r\n"), *place) == said
 

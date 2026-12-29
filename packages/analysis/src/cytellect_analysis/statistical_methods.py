@@ -1,6 +1,7 @@
 """Versioned prose from saved facts; never calculate or change scientific results."""
 from __future__ import annotations
 
+from collections import Counter
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -8,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from .import_words import methods_lines, summed
 from .nuclear_features import SHAPE_METRICS, is_feature, reads_no_stain
 from .nuclear_features import methods_lines as feature_methods_lines
+from .one_colour import of_all, provenance_of
 from .saturation import methods_lines as saturation_lines
 
 
@@ -190,17 +192,20 @@ def _measurement(result, version="1.0.0"):
                      "in original image coordinates defined the measured regions; an object ID does not establish a biological cell.")
         channel_id = result["spec"]["selection"].get("channel_id")
         if channel_id is not None:
-            identities = set()
+            identities = list[dict]()
             for field in fields:
-                channels = [entry["channel"] for entry in field["channel_provenance"]
-                            if entry["channel"]["channel_id"] == channel_id]
-                if len(channels) != 1:
+                read = provenance_of(field, channel_id)
+                if read is None:
                     raise ValueError("statistical_methods_source_invalid")
-                identities.add((channels[0]["label"], channels[0].get("stain")))
-            if len(identities) != 1:
-                raise ValueError("statistical_methods_source_invalid")
-            label, stain = next(iter(identities))
-            lines.append(f"Measured channel: {label}; stain: {stain or 'not recorded'}; recorded channel ID: {channel_id}.")
+                identities.append(read["channel"])
+            named = of_all(identities)
+            label, stain = named["label"], named.get("stain")
+            own = Counter(field["measured_channel_id"] for field in fields if field.get("measured_channel_id"))
+            if len(own) and sum(own.values()) == len(fields):  # asked for by its name
+                channel_id = own.most_common(1)[0][0]
+                del own[channel_id]
+            others = "".join(f", in {count} image{'' if count == 1 else 's'} {cid}" for cid, count in sorted(own.items()))
+            lines.append(f"Measured channel: {label}; stain: {stain or 'not recorded'}; recorded channel ID: {channel_id}{others}.")
         automatic = "automatic_background" in modes
         if automatic:
             lines.extend(_automatic_background(result, metric, fields, channel_id))

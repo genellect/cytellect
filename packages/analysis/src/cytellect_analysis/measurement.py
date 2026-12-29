@@ -26,11 +26,9 @@ def region_values(raw, mask, background, legacy=False):
     if not legacy and (not small or in_bands(pixels.shape)):
         # Large values of both signs: what the subtraction of every pixel would round is not in the sum of the values. And a
         # region that is larger than any field was needs no copies of its pixels in 64 bits.
-        middle, whole, average = median(pixels), total(pixels), mean(pixels)
-        rest = whole - len(pixels) * background
+        average, middle, whole = mean(pixels), median(pixels), total(pixels)
         return {"mean": average, "median": middle, "integrated": whole,
-                "mean_corrected": rest / len(pixels) if small else average - background,
-                "median_corrected": middle - background, "integrated_corrected": rest}
+                **corrected_values(average, middle, whole, len(pixels), background, pixels.dtype)}
     values = pixels.astype(np.float64)
     corrected = values - background
     if legacy:
@@ -40,6 +38,20 @@ def region_values(raw, mask, background, legacy=False):
         "mean_corrected": float(corrected.mean()), "median_corrected": float(np.median(corrected)),
         "integrated_corrected": float(corrected.sum())
     }
+
+
+def corrected_values(average: float | None, middle: float | None, whole: float | None, count: int, background: float | None,
+                     dtype: np.dtype) -> dict[str, float | None]:
+    """The corrected values of a region from the mean, median and sum of its ``count`` pixels with a number. None without such a
+    pixel or a background.
+
+    Of 8- or 16-bit pixels these are the values that subtracting the background from every pixel gives: the background, a median of
+    such pixels, is a number of halves, and nothing is rounded before the mean."""
+    if background is None or average is None or middle is None or whole is None:
+        return {"mean_corrected": None, "median_corrected": None, "integrated_corrected": None}
+    rest = whole - count * background
+    return {"mean_corrected": rest / count if dtype in (np.uint8, np.uint16) else average - background,
+            "median_corrected": middle - background, "integrated_corrected": rest}
 
 
 def limit_fraction(pixels: np.ndarray, limit: int | float) -> float:

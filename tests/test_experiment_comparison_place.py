@@ -221,6 +221,21 @@ def test_every_setting_has_a_limit_of_its_own_and_the_ledger_names_it(tmp_path):
     assert result["p_value"]["shown"] and [code for code, *_ in noted(result) if code.startswith("settings")] == []
 
 
+def test_a_limit_without_another_experiment_of_its_settings_is_said_to_be_unconfirmed(tmp_path):
+    """Three experiments, one of them taken with another gain: the others confirm each other, and not that one. Hardly any positive
+    nucleus in it is named as well."""
+    images = {(group, run): {"values": mixed("EdU", .03 if run == "3" else part, 300, seed), "settings": {"gain": 60.0 if run == "3" else 50.0, "scanned": True}}
+              for seed, run in enumerate("123") for group, part in (("Control", .4), ("Drug", .2))}
+    result = alike(images)
+    assert [(own["unit"], own["settings"]) for own in result["positive"]["units"]] == [("1", 0), ("2", 0), ("3", 1)]
+    assert [note["code"] for note in result["notes"]][:2] == ["limit_unconfirmed", "few_positive"]
+    assert next(note for note in result["notes"] if note["code"] == "few_positive")["units"] == ["3"]
+    legend = told(result, tmp_path)[0]
+    assert "1 of these 3 limits is confirmed by no other experiment that was taken with the same settings." in legend and "Only 3.0% of the nuclei of 3 were positive." in legend
+    same = alike({key: {**image, "settings": {"gain": 50.0, "scanned": True}} for key, image in images.items()})
+    assert "limit_unconfirmed" not in [note["code"] for note in same["notes"]]
+
+
 def test_a_group_whose_settings_are_its_own_has_no_p_value():
     """All of its nuclei are positive, and nothing in them says so: no share is given. Where the researcher leaves the slider at its
     start, they are taken for the negative ones, and no P value is made of it."""

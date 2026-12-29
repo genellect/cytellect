@@ -5,7 +5,7 @@ holds everything that a limit does not change, so moving it means deciding and c
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,11 +16,8 @@ from .brightness import BrightnessDecision, taken_alike
 from .descriptive_contracts import FieldSummarySelection
 from .field_summary import FieldInput
 from .field_summary_source import field_observations
-from .positive_nuclei import Found, find_limits, find_limits_alike, place_limits
+from .positive_nuclei import FEW, Found, find_limits, find_limits_alike, place_limits
 from .positive_nuclei_contracts import VERSION_ALIKE, PositiveDecision, PositiveUnit
-
-# Fewer nuclei of one kind than this are named beside the figure.
-FEW = .05
 
 
 @dataclass(frozen=True)
@@ -119,9 +116,10 @@ def ledger(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
 
 
 def notes(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
-    """That the nuclei of an experiment do not divide into two populations, and where its limit is from; and that hardly any
-    nucleus is of one kind, with the images that hold these: they can be outlines on empty places, or debris. An experiment that was
-    taken in several ways is named where nothing tells the limit of one of them, or where it divides in none."""
+    """That the nuclei of an experiment do not divide into two populations, and where its limit is from; that a control was named that
+    holds no nuclei; that there is no other experiment with which a limit could be compared, so that its histogram has to be looked at; and the experiments in which hardly any nucleus is positive, or none: the staining can have failed there. With
+    these the images that hold the few. An experiment that was taken in several ways is named where nothing tells the limit of one of
+    them, or where it divides in none."""
     decision = judged.decision
     held: dict[int, list[PositiveUnit]] = defaultdict(list)
     for index, one in zip(judged.units, decision.units, strict=True):
@@ -132,11 +130,22 @@ def notes(nuclei: Nuclei, judged: Judged) -> list[dict[str, Any]]:
     for source in dict.fromkeys(own.found_from for own in whole if own.found_from not in ("own", "all_units")):
         units = [own.unit for own in whole if own.found_from == source]
         found.append({"code": "one_population", "limit_from": source, "units": [] if len(units) == len(held) else units})
-    counted = np.array(nuclei.groups)[nuclei.image] != nuclei.control
-    positive = float(judged.positive[counted].mean())
-    if decision.shift is None and 0 < (share := min(positive, 1 - positive)) <= FEW:
-        few = judged.positive == (positive <= .5)
-        images = np.bincount(nuclei.image[counted & few], minlength=len(nuclei.images))
-        found.append({"code": "few_of_one_kind", "kind": "positive" if positive <= .5 else "negative", "share": share,
-                      "images": [nuclei.images[index] for index in np.argsort(-images, kind="stable") if images[index]]})
+    if nuclei.control is not None and nuclei.control not in nuclei.groups:
+        found.append({"code": "control_without_nuclei", "conditions": [nuclei.control]})
+    if decision.shift is not None or not decision.measured:
+        return found
+    # Limits are compared among the images that were taken alike.
+    beside = Counter(getattr(one, "settings", 0) for one in decision.units)
+    if nuclei.control not in nuclei.groups and (1 in beside.values() or nuclei.taken is None and not nuclei.decision.comparable):
+        found.append({"code": "limit_unconfirmed"})
+    # Counted where one limit was found: in each experiment, or in all of them together. The others would hide it.
+    unit, counted = nuclei.unit[nuclei.image], np.array(nuclei.groups)[nuclei.image] != nuclei.control
+    parts = [([], counted)] if decision.one_limit else [([nuclei.units[index][0]], counted & (unit == index)) for index in np.unique(unit[counted])]
+    for none in (True, False):
+        few = [(names, own) for names, own in parts if (count := (own & judged.positive).sum()) <= FEW * own.sum() and (count == 0) == none]
+        if few:
+            own = np.logical_or.reduce([own for _, own in few])
+            images = np.bincount(nuclei.image[own & judged.positive], minlength=len(nuclei.images))
+            found.append({"code": "few_positive", "units": [name for names, _ in few for name in names], "share": float(judged.positive[own].mean()),
+                          "images": [nuclei.images[index] for index in np.argsort(-images, kind="stable") if images[index]]})
     return found
