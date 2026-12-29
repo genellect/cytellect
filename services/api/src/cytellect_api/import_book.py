@@ -130,18 +130,22 @@ class Book:
     def _set_aside(self) -> list[dict[str, Any]]:
         """What the imports of the workspace set aside, with the images that show it: the same bytes are set aside for these again, also in
         another import, and when the plan says something else of their names. (What waits for images of this import, it finds by itself.)"""
-        iid, wid = self.record["id"], self.record["workspace_id"]
-        with self.store.read() as conn:
-            saved = conn.execute(select(imports.c.id, imports.c.found).where(imports.c.workspace_id == wid).order_by(imports.c.id)).all()
+        iid = self.record["id"]
         by_key = {(row["import_id"], picture_key(row)): row for row in self.rows if row["import_id"] is not None}
         by_id, told = {row["id"]: row for row in self.rows}, list[dict[str, Any]]()
-        for own, found in saved:
-            for one in found.get("aside", ()):
+        for own, aside in self._aside():
+            for one in aside:
                 images = [*(by_key.get((own, key)) for key in one["instead"]), *(by_id.get(fid) for fid in one["others"])]
                 there = [{"id": row["id"], "made_of": row["made_of"]} for row in images if row is not None and row["made_of"]]
                 if there and one["content"] and one["why"] not in ("copy", "regions", *(("instead",) if own == iid else ())):
                     told.append({"why": one["why"], "content": one["content"], "images": there})
         return told
+
+    def _aside(self) -> list[tuple[str, Sequence[Mapping[str, Any]]]]:
+        """What each import of the workspace says of the pictures that it set aside."""
+        with self.store.read() as conn:
+            saved = conn.execute(select(imports.c.id, imports.c.found).where(imports.c.workspace_id == self.record["workspace_id"]).order_by(imports.c.id)).all()
+        return [(own, found.get("aside", ())) for own, found in saved]
 
     def _left_for(self, row: Mapping[str, Any]) -> dict[str, Any] | None:
         """The image of another import that has the place of one of this import now, and what this was to that."""
@@ -229,24 +233,39 @@ class Book:
         """What was read takes the place of what was there, in one step, and with the ``last`` reading the job ends. True when more
         was asked for meanwhile: then the import is read once more, and these are the images that are there. ``end`` (Pass.finish): what
         was known when it began, the images that waited for this moment, and what it says of all files."""
-        iid, wid, last, base, came, told = self.record["id"], self.record["workspace_id"], end["last"], end["base"], end["came"], end["told"]
+        return self.exchange(self.planned(end), alive)
+
+    def planned(self, end: Mapping[str, Any]) -> dict[str, Any]:
+        """Which image takes the place of which, and what is said of them now, by their numbers. The database is not asked."""
+        iid, told, came = self.record["id"], end["told"], end["came"]
         ids = {**end["made"], **{found["key"]: found["id"] for found in came}}
         gone = {str(one["id"] or ids[one["key"]]): one for one in told["gone"] if one["id"] or one["key"] in ids}
         heirs = {fid: [ids[key] for key in one["heirs"] if key in ids] for fid, one in gone.items()}
         before, new = {row["id"]: row for row in self.rows}, {found["id"]: self.row(found) for found in came}
-        facts = {one["id"] or ids[one["key"]]: one for told_ in told["sets"].values() for one in told_["fields"] if one["id"] or one["key"] in ids}
-        for fid, row in new.items():
-            new[fid] = {**row, "image_info": with_facts(row["image_info"], facts[fid]["facts"])} if fid in facts else row
-        changed = {fid: one for fid, one in facts.items() if fid in before and fid not in gone and (
+        said = {one["id"] or ids[one["key"]]: one for told_ in told["sets"].values() for one in told_["fields"] if one["id"] or one["key"] in ids}
+        facts = {fid: one["facts"] for fid, one in said.items() if fid in new and with_facts(new[fid]["image_info"], one["facts"]) != new[fid]["image_info"]}
+        changed = {fid: {"name": one["name"], "facts": one["facts"]} for fid, one in said.items() if fid in before and fid not in gone and (
             with_facts(before[fid]["image_info"], one["facts"]) != before[fid]["image_info"] or one["name"] != before[fid]["display_name"])}
-        elsewhere = self._of_other_imports(gone, heirs, new)
         shown = {**{picture_key(row): fid for fid, row in before.items() if row["import_id"] == iid and fid not in gone}, **ids}
-        for found in came:
-            new[found["id"]] |= self.images.put(new[found["id"]])
-            alive()
+        by = {fid: one["instead"] or {"id": None, "key": None} for fid, one in gone.items()}
+        return {
+            **{name: end[name] for name in ("last", "base", "came", "found", "seen", "read")}, "open": told["open"], "heirs": heirs, "facts": facts, "changed": changed,
+            "gone": {fid: {"why": one["why"], "instead": next(iter(heirs[fid]), None) or by[fid]["id"] or shown.get(by[fid]["key"])} for fid, one in gone.items()},
+            # Images of this import now that were of another one before.
+            "returned": [{"of": former["import_id"], "key": picture_key(former), "name": row["display_name"]} for row in (*self.rows, *new.values())
+                         if (former := self.former.get(row["id"])) and row["import_id"] == iid and former["import_id"] != iid]}
+
+    def exchange(self, plan: Mapping[str, Any], alive: Callable[[], object] = lambda: None) -> bool:
+        """What was planned, in one step."""
+        iid, wid, last, base, came, gone, heirs, changed = (self.record["id"], self.record["workspace_id"], *(plan[name] for name in (
+            "last", "base", "came", "gone", "heirs", "changed")))
+        new = self._new(plan, alive)
         with self.store.transaction() as conn:
+            if (answer := self._answered(conn)) is not None:
+                return answer
             self._leased(conn)
-            old = self._full(conn, gone)
+            old = self._leaving(conn, gone)
+            elsewhere = self._of_other_imports(conn, old, gone, heirs, new, plan["returned"])
             left = Moves({fid: heirs[fid] for fid in old}).made_of
             moves, back = self._moves(came, heirs, left, old, new)
             rows = {**old, **new}
@@ -258,32 +277,56 @@ class Book:
             places = order_of(self._standing(conn, old, heirs, new), old, heirs, new)
             rows |= {fid: {**rows[fid], "position": position} for fid, position in places.items() if fid in new}
             written(conn, [{"field": fid, "position": position} for fid, position in places.items() if fid not in new])
-            for some in in_pieces(new):
-                conn.execute(delete(replaced_fields).where(replaced_fields.c.id.in_(some)))
-                conn.execute(fields.insert(), [rows[fid] for fid in some])
+            self._come(conn, {fid: rows[fid] for fid in new}, new, plan["facts"])
             if old:
-                now, by = self.store.now(conn), {fid: gone[fid]["instead"] or {"id": None, "key": None} for fid in old}
-                instead = {fid: next(iter(heirs[fid]), None) or one["id"] or shown.get(one["key"]) for fid, one in by.items()}
-                conn.execute(replaced_fields.insert(), [{**row, "replaced_by": instead[fid], "replaced_at": now, "said": said[fid]} for fid, row in old.items()])
-                for some in in_pieces(old):
-                    conn.execute(delete(fields).where(fields.c.id.in_(some)))
+                self._leave(conn, old, {fid: gone[fid]["instead"] for fid in old}, said)
             if old or back:
                 carry_over(conn, wid, moves, rows, back)
-            written(conn, [{"field": fid, "display_name": changed[fid]["name"], "image_info": with_facts(row["image_info"], changed[fid]["facts"]),
-                            "made_of": {**row["made_of"], "other_size": changed[fid]["facts"]["other_size"] or []}} for fid, row in self._full(conn, changed).items()])
+            for some in in_pieces(changed):
+                written(conn, [{"field": fid, "display_name": changed[fid]["name"], "image_info": with_facts(row["image_info"], changed[fid]["facts"]),
+                                "made_of": {**row["made_of"], "other_size": changed[fid]["facts"]["other_size"] or []}} for fid, row in self._full(conn, some).items()])
             for other, found in elsewhere.items():
                 conn.execute(update(imports).where(imports.c.id == other).values(found=found))
             now_ = conn.execute(select(imports.c.revised, imports.c.choices, imports.c.version).where(imports.c.id == iid)).one()
             more = now_.revised != base["revised"] or self._forms(conn) != base["forms"]
-            choices = self._choices(now_.choices, end, old, new, moves)
+            choices = self._choices(now_.choices, plan, old, new, moves)
             conn.execute(update(imports).where(imports.c.id == iid).values(
-                found=end["found"], seen=end["seen"], progress=self._progress(conn, end["read"], None), choices=choices,
+                found=plan["found"], progress=self._progress(conn, plan["read"], None), choices=choices, **({"seen": plan["seen"]} if "seen" in plan else {}),
                 version=now_.version + (choices.get("use") != now_.choices.get("use"))))
             self.ended(conn, more, last and not more)
-        for found in came:
-            self.images.settled(found["id"])
+        for fid in new:
+            self.images.settled(fid)
         self._without_pixels({*old, *(fid for fid, row in self.former.items() if row["import_id"] == iid and fid not in new and self.images.there(row))}, alive)
         return more
+
+    def _answered(self, conn) -> bool | None:
+        """What this same end was told before, where it may be asked twice."""
+        return None
+
+    def _new(self, plan: Mapping[str, Any], alive: Callable[[], object]) -> dict[str, dict[str, Any]]:
+        """The rows of the images that waited, whose files go to their place."""
+        new = {found["id"]: self.row(found) for found in plan["came"]}
+        for fid, row in new.items():
+            new[fid] = {**row, "image_info": with_facts(row["image_info"], plan["facts"][fid])} if fid in plan["facts"] else row
+            new[fid] |= self.images.put(new[fid])
+            alive()
+        return new
+
+    def _leaving(self, conn, gone: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """The images that leave."""
+        return self._full(conn, gone)
+
+    def _come(self, conn, rows: Mapping[str, Mapping[str, Any]], before: Mapping[str, Mapping[str, Any]], facts: Mapping[str, Mapping[str, Any]]) -> None:
+        """Write the new images. ``before``: as they were read (_new), ``facts``: of those that something else is said of since."""
+        for some in in_pieces(rows):
+            conn.execute(delete(replaced_fields).where(replaced_fields.c.id.in_(some)))
+            conn.execute(fields.insert(), [rows[fid] for fid in some])
+
+    def _leave(self, conn, old: Mapping[str, Mapping[str, Any]], instead: Mapping[str, str | None], said: Mapping[str, Mapping[str, Any]]) -> None:
+        now = self.store.now(conn)
+        conn.execute(replaced_fields.insert(), [{**row, "replaced_by": instead[fid], "replaced_at": now, "said": said[fid]} for fid, row in old.items()])
+        for some in in_pieces(old):
+            conn.execute(delete(fields).where(fields.c.id.in_(some)))
 
     def _standing(self, conn, old: Mapping[str, Mapping[str, Any]], heirs: Mapping[str, list[str]], new: Collection[str]) -> list[tuple[str, int | None]]:
         """The images whose places have to be known: those that leave, when one new one stands for each of them, else all of the workspace."""
@@ -313,22 +356,20 @@ class Book:
                 back[found["id"]] = self._back(found, former, bool(leaves) and all(parts <= parts_of(new[found["id"]]) for parts in leaves))
         return Moves({fid: [name for name in heirs[fid] if name not in back or back[name].same] for fid in old}), back
 
-    def _of_other_imports(self, gone: Mapping[str, Mapping[str, Any]], heirs: Mapping[str, list[str]], new: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    def _of_other_imports(self, conn, old: Mapping[str, Mapping[str, Any]], gone: Mapping[str, Mapping[str, Any]], heirs: Mapping[str, list[str]],
+                          new: Mapping[str, Mapping[str, Any]], returned: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
         """What other imports of the workspace say now of files whose image leaves for one of this import, or came back as one of this
         import. Only one import of a workspace is read at a time: nobody else writes this."""
-        iid = self.record["id"]
-        left = {row["id"]: row for row in self.rows if row["id"] in gone and row["import_id"] not in (None, iid) and heirs.get(row["id"])}
-        back = {fid: row for row in (*self.rows, *new.values()) if (fid := row["id"]) in self.former and row["import_id"] == iid and self.former[fid]["import_id"] != iid}
-        asked = {row["import_id"] for row in left.values()} | {self.former[fid]["import_id"] for fid in back}
+        left = {fid: row for fid, row in old.items() if row["import_id"] not in (None, self.record["id"]) and heirs.get(fid)}
+        asked = {row["import_id"] for row in left.values()} | {one["of"] for one in returned}
         if not asked:
             return {}
-        with self.store.read() as conn:
-            saved = conn.execute(select(imports.c.id, imports.c.files, imports.c.found).where(imports.c.id.in_(asked)).order_by(imports.c.id)).mappings().all()
+        saved = conn.execute(select(imports.c.id, imports.c.files, imports.c.found).where(imports.c.id.in_(asked)).order_by(imports.c.id)).mappings().all()
         now = {frozenset(map(tuple, row["made_of"]["content"])): row["display_name"] for row in new.values()}
         found = {}
         for record in saved:
             numbers = {file["place"]: number for number, file in enumerate(record["files"])}
-            came = {picture_key(self.former[fid]): row["display_name"] for fid, row in back.items() if self.former[fid]["import_id"] == record["id"]}
+            came = {one["key"]: one["name"] for one in returned if one["of"] == record["id"]}
             leave = {picture_key(row): {
                 "id": picture_key(row), "path": row["import_path"], "picture": row["made_of"].get("picture"), "why": gone[fid]["why"], "count": 1,
                 "of": new[heirs[fid][0]]["display_name"], "instead": [], "parts": row["made_of"]["parts"], "set": f"{fid} left",
@@ -339,18 +380,18 @@ class Book:
             found[record["id"]] = {**record["found"], "aside": [*there, *leave.values()]}
         return found
 
-    def _choices(self, choices: Mapping[str, Any], end: Mapping[str, Any], old: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]],
+    def _choices(self, choices: Mapping[str, Any], plan: Mapping[str, Any], old: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]],
                  moves: Moves) -> dict[str, Any]:
         """What was chosen for single pictures, by the pictures that there are now. What was asked for once is done with the last reading,
         except what may be possible another time."""
         keys = {fid: picture_key(row) for fid, row in (*old.items(), *new.items()) if row["import_id"] == self.record["id"]}
-        use, before = set(choices.get("use", ())), end["base"]["choices"].get("fields", {})
+        use, before = set(choices.get("use", ())), plan["base"]["choices"].get("fields", {})
         # A new image was read as it was chosen for those whose place it takes. (Nothing that was chosen meanwhile is lost.)
-        single = {**choices.get("fields", {}), **{found["key"]: found["chosen"] for found in end["came"] if found["chosen"] is not None
+        single = {**choices.get("fields", {}), **{found["key"]: found["chosen"] for found in plan["came"] if found["chosen"] is not None
                                                   and choices.get("fields", {}).get(found["key"]) == before.get(found["key"])}}
         use |= {keys[name] for fid in old if keys.get(fid) in use for name in moves.heirs[fid] if name in keys and parts_of(old[fid]) < parts_of(new[name])}
         asked = {name: [fid for fid in choices.get(name, ()) if fid not in old and (
-            not end["last"] or fid in end["told"]["open"] or fid not in end["base"]["choices"].get(name, ()))] for name in ("change", "back")}
+            not plan["last"] or fid in plan["open"] or fid not in plan["base"]["choices"].get(name, ()))] for name in ("change", "back")}
         found = {**choices, "fields": single, "use": sorted(use), **asked}
         return {name: value for name, value in found.items() if value}
 
