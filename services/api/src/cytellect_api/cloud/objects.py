@@ -13,7 +13,7 @@ import secrets
 import time
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from ..config import Settings
 from ..db import uid
@@ -42,12 +42,20 @@ def _place(value: int) -> int:
     return value
 
 
-def incoming_key(lab: str, receipt: str, sent: str | int) -> str:
+def incoming_prefix(lab: str, import_: str) -> str:
+    """Of all that was sent for an import and is not packed yet."""
+    return f"incoming/{_numbers(lab, import_)}/"
+
+
+def incoming_key(lab: str, receipt: str, sent: str | int, copy: int = 0) -> str:
     """Where a file lies as the browser sent it, until it is packed: an original of one image by its name (`ch0.tif`), a file of
-    an import by its place in the list of the files that were chosen."""
+    an import by its place in the list of the files that were chosen. `copy`: how often that file was sent anew before, for no object is
+    written over."""
     if isinstance(sent, str) and not re.fullmatch(rf"(ch{NUMBER}|ome|labels)\.tif", sent):
         raise ValueError("object_name_invalid")
-    return f"incoming/{_numbers(lab, receipt)}/{sent if isinstance(sent, str) else _place(sent)}"
+    if isinstance(sent, str):
+        return f"incoming/{_numbers(lab, receipt)}/{sent}"
+    return f"{incoming_prefix(lab, receipt)}{_place(sent)}{f'-{copy}' if _place(copy) else ''}"
 
 
 def workspace_prefix(lab: str, workspace: str) -> str:
@@ -114,7 +122,7 @@ def _asked(broken: type[StorageError] = StorageError) -> Iterator[None]:
         # Where objects are kept from being changed for a time, that is looked at first (contracts.md, section 5.1).
         if code in ("PreconditionFailed", "412", "ObjectLockedByBucketPolicy"):
             raise ObjectExists("stored_file_exists") from None
-        if code in ("NoSuchKey", "404"):  # Without a text where the storage was only asked for the head. Not NoSuchBucket.
+        if code in ("NoSuchKey", "NoSuchUpload", "404"):  # Without a text where the storage was only asked for the head. Not NoSuchBucket.
             raise FileNotFoundError("stored_file_missing") from None
         raise StorageError(code if re.fullmatch(r"[A-Za-z0-9]{1,64}", code) else "unknown") from None
     except (BotoCoreError, HTTPError) as error:  # The second is a fault of TLS while an answer is read, which the first leaves as it is.
@@ -185,6 +193,52 @@ class Objects:
                 answer = self._client.delete_objects(Bucket=self._bucket, Delete={"Objects": some, "Quiet": True})
             left += [refused["Key"] for refused in answer.get("Errors", ())]
         return left
+
+    # --- a file that comes in parts ---
+
+    def begin(self, key: str) -> str:
+        """Begins an object that is sent in parts. Returns what the storage calls this sending."""
+        with _asked():
+            return self._client.create_multipart_upload(Bucket=self._bucket, Key=key, ContentType="application/octet-stream")["UploadId"]
+
+    def uploads(self, prefix: str) -> Iterator[tuple[str, str, float]]:
+        """The name, the sending and the time of its beginning of each object that has begun to come and is not put together."""
+        with _asked():
+            for page in self._client.get_paginator("list_multipart_uploads").paginate(Bucket=self._bucket, Prefix=prefix):
+                for found in page.get("Uploads", ()):
+                    yield found["Key"], found["UploadId"], found["Initiated"].timestamp()
+
+    def _parts(self, key: str, upload: str) -> Iterator[dict[str, Any]]:
+        with _asked():
+            for page in self._client.get_paginator("list_parts").paginate(Bucket=self._bucket, Key=key, UploadId=upload):
+                yield from page.get("Parts", ())
+
+    def parts(self, key: str, upload: str) -> list[tuple[int, int]]:
+        """The numbers (from 1) and the sizes of the parts that have come; none of a sending that the storage has thrown away."""
+        try:
+            return [(part["PartNumber"], part["Size"]) for part in self._parts(key, upload)]
+        except FileNotFoundError:
+            return []
+
+    def join(self, key: str, upload: str) -> None:
+        """Puts the parts that are there together. FileNotFoundError when it is done already, or was given up."""
+        parts = [{"PartNumber": part["PartNumber"], "ETag": part["ETag"]} for part in self._parts(key, upload)]
+        with _asked():
+            self._client.complete_multipart_upload(Bucket=self._bucket, Key=key, UploadId=upload, MultipartUpload={"Parts": parts})
+
+    def abort(self, key: str, upload: str) -> None:
+        with contextlib.suppress(FileNotFoundError), _asked():
+            self._client.abort_multipart_upload(Bucket=self._bucket, Key=key, UploadId=upload)
+
+    def part_url(self, key: str, upload: str, number: int) -> str:
+        """An address to which anybody may send this part for LINK_SECONDS. Sent twice, the later one counts."""
+        return self._client.generate_presigned_url("upload_part", ExpiresIn=LINK_SECONDS, Params={
+            "Bucket": self._bucket, "Key": key, "UploadId": upload, "PartNumber": number})
+
+    def delete_quietly(self, keys: Iterable[str]) -> None:
+        """What cannot be deleted now stays, and is swept away later."""
+        with contextlib.suppress(StorageError):
+            self.delete(keys)
 
     def list(self, prefix: str) -> Iterator[tuple[str, int, float]]:
         """The name, the size and the time of writing of each object whose name begins so, in the order of the names."""

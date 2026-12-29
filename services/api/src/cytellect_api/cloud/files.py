@@ -41,6 +41,7 @@ from ..stored_arrays import (
     rebuilding,
     recorded_array,
 )
+from .arrivals import CloudArrivals
 from .cache import AT_ONCE, Cache, Work, give_memory_back
 from .compression import pack, restore, unpacked, unpacking
 from .objects import (
@@ -82,6 +83,7 @@ class CloudFiles:
 
     def __init__(self, store: Store, objects: Objects, cache_bytes: int):
         self._store, self._objects = store, objects
+        self.arrivals = CloudArrivals(store, objects)
         self._local = LocalFiles(store)
         self._cache = Cache(self._local.work("cache"), cache_bytes)
         # Told the workspace and its laboratory when a row names an object of another one (docs/…/contracts.md §9, `lab_mismatch`).
