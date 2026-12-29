@@ -134,6 +134,9 @@ def test_after_a_break_only_what_is_missing_is_sent(lab):
     lab.storage.sending.clear()
     assert [part["offset"] for part in lab.addresses(iid, 0)[0]["parts"]] == [0, PIECE, 2 * PIECE, 3 * PIECE] and put(given[0]["parts"][0], b"late") == 404
     lab.send(iid, 0)
+    # All of it has come, and the page was closed again: whoever asks how much is there still has a reason to go on with this file.
+    assert [one["received"] for one in lab.of(iid, "/files", method="GET")] == [3 * PIECE, 100, 0]
+    assert [(one["received"], one["parts"]) for one in lab.addresses(iid, 0)] == [(3 * PIECE + 1, [])]
     assert lab.arrived(iid, 0, 1, 2) == [*map(len, contents)] and [lab.stored(iid, number) for number in range(3)] == contents
 
 

@@ -53,7 +53,9 @@ class CloudArrivals:
         # Another window sees by it that a large file is on its way.
         for key, sending in self._sending(lab, record["id"]).items() if late else ():
             if (number := late.get(key)) is not None:
-                found[number] = sum(self._parts(key, sending[0], record["files"][number]["bytes"]).values()), False
+                size = record["files"][number]["bytes"]
+                # All parts are not yet the file: whoever sent the last one may have gone before `arrived`, and the next one has to ask for that.
+                found[number] = min(sum(self._parts(key, sending[0], size).values()), size - 1), False
         return found
 
     def expect(self, record: Mapping[str, Any], numbers: Iterable[int]) -> None:
@@ -62,7 +64,7 @@ class CloudArrivals:
     def remove(self, record: Mapping[str, Any], number: int) -> None:
         lab, _ = self._saved(record["workspace_id"], record["id"])
         with self._store.transaction() as conn:
-            storage = conn.execute(select(imports.c.storage).where(imports.c.id == record["id"])).scalar_one_or_none() or {}
+            storage: dict[str, Any] = conn.execute(select(imports.c.storage).where(imports.c.id == record["id"])).scalar_one_or_none() or {}
             if str(number) in storage:
                 conn.execute(update(imports).where(imports.c.id == record["id"]).values(storage={name: entry for name, entry in storage.items() if name != str(number)}))
         own = re.compile(re.escape(incoming_key(lab, record["id"], number)) + r"(-[0-9]+)?")
@@ -70,7 +72,7 @@ class CloudArrivals:
 
     def forget(self, wid: str, iid: str) -> None:
         with self._store.read() as conn:
-            lab = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == wid)).scalar_one()
+            lab: str = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == wid)).scalar_one()
         self._delete(lab, iid, lambda key: True)
 
     # --- the way of the bytes ---
@@ -224,7 +226,7 @@ def connect_arrival_routes(api, store, owner, workspace, touch) -> None:
     def note_arrived(wid: str, iid: str, body: Checked[ArrivedRequest], who: Owner):
         """The browser has sent these files. The answer says how much of each is there: one with less than all is sent on."""
         workspace(wid, who)
+        record = one_import(wid, iid, body.numbers)
         with store.transaction() as conn:
             touch(conn, wid)
-        record = one_import(wid, iid, body.numbers)
         return arrivals().arrived(record, body.numbers)

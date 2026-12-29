@@ -32,6 +32,7 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   service_read_only: "いまは見るだけの状態です。新しい解析と変更は止めています。",
 
   upload_body_limit: "送る内容が大きいため、受け付けられません。",
+  upload_storage_unreachable: "画像の保管先に接続できません。通信の状態を確認してください。",
 
   worker_interrupted: "解析が途中で止まりました。もう一度実行してください。",
   job_time_limit: "解析が制限時間を超えました。",

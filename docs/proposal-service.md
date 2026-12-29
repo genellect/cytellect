@@ -1,6 +1,7 @@
 # Analysis proposal service
 
-Source for the optional LLM proposal described in [workspace redesign](workspace-redesign.md#analysis-proposal-service-llm). It is **disabled by default** and is not deployed by CI.
+Source for the optional LLM proposal described in [workspace redesign](workspace-redesign.md#analysis-proposal-service-llm). It is **disabled by default** and CI does not deploy the production service.
+The staging environment of the Web service has a copy of its own, with every AI and GPU limit at 0, which [`cloud-staging.yml`](../.github/workflows/cloud-staging.yml) places once the owner enables it.
 
 Use the [disabled deployment runbook](proposal-deployment.md) for pinned tooling,
 remote D1 migrations, no-paid-call acceptance and rollback conditions.
