@@ -222,7 +222,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ```
 
 - 研究室、解析、画像、取り込み、表、試行、受付の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。研究者が選んだファイルの名前にも、画像の面の名前（取り込みは、色の番号をファイルの記録から作る。例：`channel-alexa488-tubulin.npy`）にも、結果のファイル名（`background-<染色>.npy`）にも、染色や条件が入るため。
-- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 5 つの列をすべて見る。
+- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。`imports.storage` の `sha256` だけは、台がそのファイルを初めて読むまで `null`（ブラウザーは大きさだけを伝える。W13-3）。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 5 つの列をすべて見る。
 - 画像のファイルのうち、保管するものと、要る時に作り直すもの（`api/stored_arrays.py` の `kept_files`、`original_of`）：
 
   | 画像 | 保管するもの | 作り直すもの |
@@ -282,7 +282,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 |---|---|---|
 | 渡す（`claim`） | `running`、`lease` = 試行の番号、`started` = 空、`attempts` + 1、`dispatches` + 1 | 今 + 280 秒（受付の期限） |
 | 台が始める（`start`） | `started` = 今。`lease` が違う、始まっている、期限切れなら断る | 今 + 240 秒（貸し出しの期限） |
-| 続いている（`heartbeat`、30 秒ごと） | 取り消されていれば `continue: false` を返す | 今 + 240 秒。ただし `started` + 実行の上限 + 60 秒まで |
+| 続いている（`heartbeat`、30 秒ごと。取り込みでは `reading` も） | 取り消されていれば `continue: false` を返す | 今 + 240 秒。ただし `started` + 実行の上限 + 60 秒まで |
 | 終わる（`finish`） | いまの `Store.finish` と同じ条件（`lease` が一致し、期限内）で 1 回だけ確定する | 0 |
 | 期限切れ：`started` が空 | `queued` へ戻し、`attempts` − 1。`dispatches` が 5 以上なら、失敗にせず `waiting = "workers"` を付けて残す | — |
 | 期限切れ：`started` がある | `attempts` が 1 なら `queued` へ戻す。2 なら `failed`（`worker_interrupted`） | — |
@@ -299,7 +299,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
   - 仕事を作るのは `api/db.py` の `add_job` だけ。渡す処理が新しく何かを知る必要ができたら、`job_queue.facts` と列を足す。その時は、前の版が作り、公開の間に待っている仕事（足した列が空）も進むようにする。
 - 1 回の取引で、空いている台の数だけ `claim` し、取引を閉じてから、並行して `spawn` する。`spawn` は、失敗したら 1 秒後に 1 回だけやり直す。それでも失敗した分は、`queued` へ戻し（`attempts` と `dispatches` を 1 ずつ減らす）、`waiting = "workers"` を付ける。
 - 台の数は、`pool` ごとに、`running` と、期限の残る `cancelled`（まだ止まったと知らせてこない台）の数で数える。`cpu` は `CYTELLECT_CPU_CONTAINERS`、`gpu` は `CYTELLECT_GPU_CONTAINERS` まで。
-- 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から（台を使っている仕事を、種類と `pool` を問わずに数える）。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。(3) 元画像の圧縮（`originals-compress`）は、待っているほかの仕事を渡し終えた後にだけ渡す。
+- 取り込み（`import`）は、1 つの解析で同時に 1 件だけ渡す。待っているものが 2 件以上あれば、先に作ったものから。
+- 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し、取り込み）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から（台を使っている仕事を、種類と `pool` を問わずに数える）。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。(3) 元画像の圧縮（`originals-compress`）は、待っているほかの仕事を渡し終えた後にだけ渡す。
 - `service_flags.accept_analysis` が偽なら、`claim` は、種類が `analysis` の仕事を渡さない。ただし `config.cohort_sources` がある `analysis`（比べるために、保存した結果をまとめる仕事）は統計の一部として、停止の間も受け付けて渡す。統計、図、書き出し、元画像の圧縮は渡し続ける。受け付けと表示も続ける。
 - 外の会社の不調では、解析を失敗にせず、待たせる。台が始まらない仕事には `waiting = "workers"`、保管先につながらない仕事には `waiting = "storage"` を付ける。この 2 つが付いた仕事は、ふだんの `claim` では渡さず、定期処理が `pool` ごとに 1 件だけ渡して試す。試すのは、前に渡した時刻（`handed`）がいちばん古いもの。毎回別の仕事になるので、その仕事だけの理由でだめなものが 1 つあっても、ほかの仕事は待ち続けない。`workers` はどれかの `start` が届いた時、`storage` はどれかの `finish` が成功した時に、同じ `pool` の残りからも印を外し、`dispatches` を 0 にする。
 - `jobs.waiting` の値は、`budget`（サービス全体の月の枠）、`paused`（停止中）、`lab_images`（研究室の枠。W07-1）、`workers`、`storage`。渡した時に空にする。
@@ -314,7 +315,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 ### 6.4 台が呼ぶ窓口
 
-住所は `https://<app の住所>/v1/internal/worker/…`。入口は、この 5 つの道だけをログインなしで通し、API が票を確かめる。
+住所は `https://<app の住所>/v1/internal/worker/…`。入口は、この 6 つの道だけをログインなしで通し、API が票を確かめる。
 
 | 窓口 | 依頼 | 応答 |
 |---|---|---|
@@ -322,26 +323,39 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 | `POST claim` | 同上に `"next"` を足す（`pull` だけ） | 同上に `"claim_seconds"`（票の残りの秒数）を足す。仕事がなければ 204 |
 | `POST heartbeat` | `{}` | `{"continue": true}` |
 | `POST outputs` | `{"files": [{"path", "bytes", "sha256", "stored_bytes"}]}` | `{"uploads": [{"path", "url", "headers"}]}` |
-| `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}` | `{"accepted": true}` |
+| `POST reading` | 下（取り込みだけ） | 下 |
+| `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}`。取り込みを途中で返す時は `"carried"` も | `{"accepted": true}` |
+
+- `reading` は、取り込みの台が、読む物を聞き、見つけた画像を伝え、終える窓口（W13-3）。`session` の票を使い、`heartbeat` と同じに期限も延ばす。1 回の依頼に、次のどれか 1 つを入れる。同じ依頼がもう一度届いても、結果は 1 回分のまま。本文は 30 MiB まで。
+
+  | 依頼 | 応答 | すること |
+  |---|---|---|
+  | `{"ask": {"wide", "again", "ready", "made", "lost"}}` | `{"request", "base", "carried"}` | 読む物の一覧。`request` は、ファイルを開くプロセスへの指示（場所のパスは、台が入れる）。`base` は、終わりに返す。`carried` は、前の台が残したもの（なければ `null`） |
+  | `{"addresses": [番号]}` | `{"files": [{"number", "url", "codec", "bytes", "sha256"}]}` | 選んだファイルの住所。100 件まで |
+  | `{"news": {"progress", "found", "seen", "hashes", "field"}}`（どれもなくてよい） | `{"continue", "now": {"revised", "listed", "out"}}` | 進み具合を書く。`field` があれば、その画像を足す |
+  | `{"end": {"last", "base", "came", "made", "told", "found", "seen", "progress", "seconds"}}` | `{"more"}` | 入れ替えを、1 つの取引で行う。`last` が真で `more` が偽なら、仕事も終わっている |
 
 - `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
 - `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。GPU の仕事がうまく終わらなかった時は、サーバーを起こし直すために続けて取らないので、真にしない。`finish` では、API は、その台が取る 1 件を除いた数だけ台を起こす。`claim` では、2 回目からの依頼を表し、印（`waiting`）の付いた仕事を渡さない。
 - `absent_rows` と `absent_files` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
 - `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
+- 取り込みの `outputs` は、画像 1 つごとに呼ぶ：`{"field": {"id", "channels": [色の番号の並び]}, "files": […]}`。`path` は PC 版の名前（`channel-<id>.npy`、`outline-<id>.npy`、`ome.tif`）で、オブジェクトの名前は、`fields/<画像>/<試行>/` の下の、色の並び順の番号（[§5.1](#51-名前)）。前からある画像で、ファイルがもうあるものは、`uploads` が空。合計の上限は、画像 1 つごとに数える。
 - `outcome` は、`revisions.outcome` に入れる。
-- `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
+- `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`import_paused`（取り込みを、時間の前に返す）の時は、回数を数えずに戻し、`carried` を `jobs.payload` に置く。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
 - 断る時：票の署名か期限が違う 401 `ticket_invalid`、別の試行に替わった 409 `ticket_superseded`。台は、どちらでも何も計算せずに終わる。
 
 ### 6.5 束（台に渡す行とファイル）
 
 - `api/cloud/bundle.py` の `job_bundle(store, job)` が、仕事の種類ごとに、必要な行とファイルを決める（一覧は K12-1）。保存した結果を読んで決めるので、取引の外で呼ぶ。台は、渡された行を手元の SQLite に、ファイルを手元の作業フォルダーに置き、PC 版と同じ子プロセスを動かす。
+- 種類 `import` の束は、`jobs` と `workspaces` の行だけ。DB を読み書きする半分は API が行い、台は、読む物を `reading` で聞く。
 - 束に含めない：ログイン、招待、利用者、AI との会話、ほかの解析の行。
 - 束だけで同じ結果になることを、すべての仕事の種類で試験する（[試験](tests.md)の JB-10）。束にない行やファイルを読もうとしたら、`bundle_incomplete` で失敗させる。
 
 ### 6.6 残すファイル
 
 - 後で読むファイルだけを残す。仕事の種類ごとの一覧は K5-2 の表が正本で、`api/cloud/outputs.py` に 1 つだけ置き、台と API の両方が使う。
+- 取り込みの仕事は、結果のフォルダーを残さない。残すのは、画像ごとの `stored_arrays.kept_files`。
 - 残さない：`engine/` の作業ファイル（Cellpose の生のラベルと受領の記録を除く）、ZIP に入れたファイルの、展開したままの写し（この 2 つは、F6 から PC 版でも残さない）。結果のフォルダーの外にある `request.json`（子プロセスに渡す指示の写し）、`status.json`、Java の一時ファイルも送らない。
 - 一覧には、残すものと残さないものの両方を書く。どちらにもないファイルを作った仕事は、失敗する（`output_not_allowed`）。新しいファイルが、Web サービスだけで黙って消えないように。
 - 書き出し、論文用のまとめ、まとめてのダウンロードは、いつでも作り直せるので、14 日で期限切れにする。
