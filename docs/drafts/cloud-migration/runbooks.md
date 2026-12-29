@@ -159,7 +159,7 @@ C. Cloudflare。`services/app-worker` で行う。
     pnpm cf d1 create cytellect-proposal-staging --location apac           # オーナーの許可が要る
     ```
 
-12. 反映のための鍵を、画面で作る。「Account API tokens」で、Workers の編集と D1 の編集だけ。範囲は、このアカウントと `cytellect.app` だけ（[説明](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)）。
+12. 反映のための鍵を、画面で作る。「Account API tokens」で、ひな型の「Edit Cloudflare Workers」をそのまま選び、**D1 の編集を足す**（ひな型には入っていない）。範囲は、このアカウントと `cytellect.app`（[説明](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)）。使うのは Workers と D1 の編集だけで、ひな型のほかの権限（R2、Pages、KV など）は使わない。絞ると手順が増えるので、ひな型のまま使う（2026-12-29、オーナーの判断）。
 
 D. Modal。
 

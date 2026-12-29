@@ -154,7 +154,7 @@ Web アプリの検証環境（[実装計画](docs/drafts/cloud-migration/plan.m
 | 読むもの | 鍵の持ち方 | 範囲 |
 |---|---|---|
 | ログインの記録（D1）、入口と中継サービスの記録 | 上の Cloudflare の API トークン | いまの権限のまま |
-| 画像の保管先（R2） | 同じ API トークンに **Workers R2 Storage** の読み取りを足す | アカウントのすべての保管先に及ぶ。保管先 1 つに絞れる鍵は、S3 の署名に値が要り、この形では使えない。本番の保管先を作る前に外す |
+| 画像の保管先（R2） | 同じ API トークン（ひな型で作れば、R2 の権限が入っている。なければ **Workers R2 Storage** の読み取りを足す） | アカウントのすべての保管先に及ぶ。保管先 1 つに絞れる鍵は、S3 の署名に値が要り、この形では使えない。本番の保管先を作る前に外す |
 | DB（Supabase） | Supabase のコネクタ | 接続の URL に `project_ref=<検証環境の番号>` と `read_only=true` を付け、検証環境だけの読み取りにする（[説明](https://supabase.com/docs/guides/ai-tools/mcp)） |
 | API（Google Cloud）、解析の台（Modal） | GitHub の `cloud-staging` 環境（`main` 限定）。AI は Actions を起動し、結果を読む | 記録は公開されるので、[残してよいもの](docs/drafts/cloud-migration/contracts.md#9-記録w22)だけを出す。調べるための workflow は、要る時に作る |
 
@@ -177,8 +177,8 @@ Web アプリの検証環境（[実装計画](docs/drafts/cloud-migration/plan.m
 
 1. Cloudflare の API トークンを作る。
    1. Cloudflare のダッシュボードで **My Profile** → **API Tokens** を開き、**Create Token** を選ぶ。
-   2. テンプレートの **Edit Cloudflare Workers** を選ぶ。Workers のスクリプト・ルート・ログの権限が入る。
-   3. 解析提案の Worker は D1 を使うため、権限に **D1** の編集を加える。
+   2. テンプレートの **Edit Cloudflare Workers** を選ぶ。Workers のほか、R2、Pages、KV などの編集の権限も入る。そのままでよい。
+   3. 解析提案の Worker は D1 を使うため、権限に **D1** の編集を加える（ひな型には入っていない）。
    4. 対象のアカウントは Cytellect のアカウントだけ、ゾーンは `cytellect.app` だけにする。
    5. **Continue to summary** → **Create Token** を選び、表示されたトークンをコピーする。トークンは一度しか表示されない。
 2. 独自の重みのリポジトリ（非公開）を更新する場合だけ、Hugging Face のトークンを作る。`https://huggingface.co/settings/tokens` で **New token** を選び、**Fine-grained** で `Genellect/Cytellect` への書き込みだけを許可する。
