@@ -150,9 +150,6 @@ D. Modal。
 E. 秘密の値を置く。
 
 14. 身元の書類の鍵の組と、票の鍵を作る。秘密の側（`identity-private.json`）は中継サービスへ、公開の側（`identity-public.json`）は API へ渡す。
-    - `$W` は、端末を閉じると消える。20 を別の日に行うなら、15 で秘密の側も `cytellect-identity` として Secret Manager に置く。20 では、そこから中継サービスへ渡し（`gcloud secrets versions access latest --secret=cytellect-identity | pnpm cf secret put IDENTITY_SIGNING_KEY --config wrangler.generated.json`）、ログインを確かめたら `gcloud secrets delete cytellect-identity` で消す。
-    - やり直す時に、鍵を作り直さない。2 つの側が組にならないと、だれもログインできない。作り直したら、公開の側も置き直す。
-    - Secret Manager の無料は、請求先ごとに 6 版まで。無効にしただけの版も数える。値を直したら、前の版を `gcloud secrets versions destroy` で消し、名前ごとに 1 版だけ残す。
 
     ```sh
     cd "$(git rev-parse --show-toplevel)"
@@ -175,7 +172,7 @@ E. 秘密の値を置く。
 
 F. GitHub。
 
-16. 環境を作り、`main` だけに限る。`cloud-synthetic` を使うのは段階 2 の自動の利用（手順 2-9）からなので、その時に作ってもよい（[説明](https://docs.github.com/en/rest/deployments/environments)）。
+16. 環境を作り、`main` だけに限る（[説明](https://docs.github.com/en/rest/deployments/environments)）。
 
     ```sh
     for name in "cloud-$ENVIRONMENT" cloud-synthetic; do
