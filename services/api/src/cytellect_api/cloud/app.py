@@ -23,6 +23,7 @@ from .identity import IdentityLayer, load_keys
 from .logs import REQUEST_ID, UUID, described, log
 from .maintenance import connect_maintenance
 from .objects import StorageError
+from .worker_routes import connect_worker_routes
 
 RUNS = re.compile(r"/v1/workspaces/([^/]+)/runs")
 
@@ -171,6 +172,7 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
     # What starts the containers (cloud/dispatch.py, Spawner). Nothing does yet: until K12-3 of the plan the jobs wait.
     api.state.spawner = None
     connect_maintenance(api, settings, store)
+    connect_worker_routes(api, settings, store)
     api.add_middleware(HandsOver, api=api, settings=settings, store=store)
     api.add_middleware(IdentityLayer, keys=load_keys(settings.identity_keys), environment=settings.environment)
     logs.attach(api)

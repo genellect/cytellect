@@ -25,3 +25,18 @@ def _encoded(content: bytes) -> str:
 def make(key: str, claims: dict[str, Any]) -> str:
     content = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode()
     return f"v1.{_encoded(content)}.{_encoded(hmac.digest(key_of(key), b'cytellect-ticket.v1.' + content, hashlib.sha256))}"
+
+
+def read(key: str, ticket: str, *, use: str, environment: str, now: float) -> dict[str, Any]:
+    """What a ticket says. ValueError("ticket_invalid") whatever is wrong with it: nobody is told what."""
+    try:
+        version, content, signature = ticket.split(".")
+        said, signed = (base64.b64decode(part + "=" * (-len(part) % 4), altchars=b"-_", validate=True) for part in (content, signature))
+        right = hmac.digest(key_of(key), b"cytellect-ticket.v1." + said, hashlib.sha256)
+        if version == "v1" and hmac.compare_digest(signed, right):
+            claims = json.loads(said)  # Ours, by its signature.
+            if claims["use"] == use and claims["env"] == environment and now <= claims["exp"]:
+                return claims
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise ValueError("ticket_invalid")
