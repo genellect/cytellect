@@ -28,10 +28,9 @@ from .channel_assignments import (
     with_nuclear,
 )
 from .db import (
-    DIRECT_JOBS_WAITING,
     FIELD_ORDER,
     add_job,
-    direct_jobs_waiting,
+    direct_refusal,
     field_snapshot,
     fields,
     revisions,
@@ -51,13 +50,13 @@ _ways: dict[str, tuple[str | None, str | None, tuple[str, ...]]] = {}
 
 
 def enqueue_region_job(conn, settings, wid, rid, run_step=None, config=None):
-    """Queue an analysis job. A direct request is refused while ten other direct jobs wait (`direct_jobs_waiting`); a
+    """Queue an analysis job. A direct request is refused while ten other direct jobs wait (`direct_refusal`); a
     step of a workspace run is not refused and does not count (#317 A1): the cap would otherwise order a run by stage
     instead of by field, and refuse the researcher's own requests while a run is under way. `advance_workspace_runs`
     bounds the queued run steps (`run_step_limits`). `run_step` records the step's position for the claim order, `config` is
     that of the revision."""
-    if run_step is None and direct_jobs_waiting(conn, wid) >= DIRECT_JOBS_WAITING:
-        raise HTTPException(429, "queue_full")
+    if run_step is None and (refused := direct_refusal(conn, wid)):
+        raise HTTPException(429, refused)
     jid = add_job(conn, settings, wid, rid, "analysis", {"run_step": run_step} if run_step is not None else {}, config)
     if settings.workspace_retention_mode == "ttl":
         conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time() + settings.retention_seconds))

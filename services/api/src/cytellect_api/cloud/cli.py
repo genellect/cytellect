@@ -15,7 +15,7 @@ from sqlalchemy import Connection, select
 
 from ..config import Settings, is_cloud_database, require_settings, runtime_from_env
 from ..db import Store, events, meta, migrations, retention_policy, uid
-from . import postgres
+from . import ledger, postgres
 from .app import readiness
 
 DIRECT_URL = "CYTELLECT_DATABASE_DIRECT_URL"
@@ -128,8 +128,37 @@ def main(arguments: list[str]) -> int:
     commands.add_parser("migrate", help=f"Prepare the database at {DIRECT_URL} for this version and {RETENTION_MODE}")
     asked = commands.add_parser("check", help="Whether this version works with the settings of its environment. Nothing stays")
     asked.add_argument("--skip-workers", action="store_true", help="Before the analysis containers of this version are placed")
+    bill = commands.add_parser("ledger", help="What the analysis containers of a month have cost, to be compared with the provider's bill")
+    bill.add_argument("--month", required=True, type=month, help="Such as 2027-01, in UTC")
     chosen = parser.parse_args(arguments)
+    if chosen.command == "ledger":
+        return show_ledger(chosen.month)
     return check(skip_workers=chosen.skip_workers) if chosen.command == "check" else run_migrate()
+
+
+def month(text: str) -> str:
+    if not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", text):
+        raise argparse.ArgumentTypeError("a month is written as 2027-01")
+    return text
+
+
+def show_ledger(chosen: str) -> int:
+    settings = in_service()
+    try:
+        with Store.open(settings).read() as conn:
+            rows = ledger.of_month(conn, chosen)
+    except Exception as error:
+        print(f"cloud_ledger_failed: {described(error)}", file=sys.stderr)
+        return 1
+    print(json.dumps({"month": chosen, "prices_checked": ledger.UNIT_PRICES_CHECKED, "rows": rows}))
+    return 0
+
+
+def in_service() -> Settings:
+    settings = Settings.from_env()  # Refuses what the service cannot start with.
+    if settings.runtime != "cloud":
+        raise ValueError("cloud_setting_invalid: CYTELLECT_RUNTIME")
+    return settings
 
 
 def require_direct_url() -> None:
@@ -140,9 +169,7 @@ def require_direct_url() -> None:
 
 
 def check(*, skip_workers: bool) -> int:
-    settings = Settings.from_env()  # Refuses what the service cannot start with.
-    if settings.runtime != "cloud":
-        raise ValueError("cloud_setting_invalid: CYTELLECT_RUNTIME")
+    settings = in_service()
     require_direct_url()
     passed: dict[str, str] = {}
     for name, ask in CHECKS:

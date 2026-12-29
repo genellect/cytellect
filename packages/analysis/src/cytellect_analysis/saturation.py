@@ -156,6 +156,16 @@ def limits_of(info: RegionImageInfo, channels: Mapping[str, np.ndarray], outline
     return limits
 
 
+def limits_of_unchanged(planes: Mapping[str, Mapping[str, Any]], outlines: Mapping[str, np.ndarray]) -> dict[str, Limit]:
+    """``limits_of`` of planes for which a saved table says it already (region_corrections.Unchanged.planes)."""
+    limits = {}
+    for cid, item in planes.items():
+        record = SaturationRecord.model_validate(item["saturation"]) if item.get("saturation") else None
+        limits[cid] = (Limit(None, item["storage_maximum"]) if record is None
+                       else Limit(record, record.limit, outlines.get(cid) if record.of_added_planes else None))
+    return limits
+
+
 def saved_limits(table: Mapping[str, Any], info: RegionImageInfo, channels: Mapping[str, np.ndarray],
                  saturated: Mapping[str, np.ndarray]) -> dict[str, Limit]:
     """The limits for calculating a saved table again. ``saturated``: of sums along Z, whose planes are no longer there, which pixels

@@ -102,13 +102,16 @@ def run_view(row, conn=None, since=None):
     queued = {step["job_id"]: step for step in view["steps"] if step["state"] == "queued" and step.get("job_id")}
     if conn is None or not queued:
         return view
-    claimed = conn.execute(
-        select(jobs.c.id, attempts.c.created)
-        .join(attempts, attempts.c.id == jobs.c.lease)
-        .where(jobs.c.id.in_(list(queued)), jobs.c.state == "running")
+    found = conn.execute(
+        select(jobs.c.id, jobs.c.state, jobs.c.waiting, attempts.c.created)
+        .outerjoin(attempts, attempts.c.id == jobs.c.lease)
+        .where(jobs.c.id.in_(list(queued)))
     ).all()
-    for job_id, started in claimed:
-        queued[job_id].update(state="running", started=started)
+    for job_id, state, waiting, started in found:
+        if state == "running" and started is not None:
+            queued[job_id].update(state="running", started=started)
+        elif state == "queued" and waiting is not None:  # In the Web service: why it waits for more than its turn (cloud/job_queue.py).
+            queued[job_id]["waiting"] = waiting
     return view
 
 

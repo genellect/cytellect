@@ -1,23 +1,17 @@
 """Generic OME import using the same bounded, complete-plane TIFF decoder."""
-import hashlib
-import json
 from typing import Annotated
 
-import numpy as np
-from cytellect_analysis.images import channel_names, open_tiff, read_tiff, sha256
-from cytellect_analysis.pixel_size import recorded_pixel_size
+from cytellect_analysis.images import channel_names, open_tiff, read_tiff
 from cytellect_analysis.recalibration import same_size
-from cytellect_analysis.region_contracts import DISPLAY_NAME, RegionFieldInput, RegionImageInfo
+from cytellect_analysis.region_contracts import RegionFieldInput, RegionImageInfo
 from defusedxml import ElementTree
-from fastapi import Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select, update
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import update
 
-from .acquisition import file_calibration, ome_record, register_acquisition_routes
-from .capacity import check_room, ended_by_full_disk, require_disk
-from .db import CommitUnanswered, fields, next_position, rows_by_id, uid, workspaces
-from .files import STORAGE_FAULTS
-from .region_inputs import GENERIC_OME_CODE, RegionReadError, refusal
+from .acquisition import register_acquisition_routes
+from .db import fields, rows_by_id
+from .region_inputs import GENERIC_OME_CODE, refusal
 from .request_body import Checked
 
 
@@ -67,7 +61,7 @@ def read_region_ome_channels(path):
     return stack, names
 
 
-def register_region_ome_routes(api, store, settings, owner, workspace, touch, view_model, is_region, holds_other_workflow):
+def register_region_ome_routes(api, store, owner, workspace, touch, view_model, is_region):
     Owner = Annotated[str, Depends(owner)]
 
     register_acquisition_routes(api, store, owner, workspace, is_region)
@@ -104,94 +98,3 @@ def register_region_ome_routes(api, store, settings, owner, workspace, touch, vi
         """The same correction for several fields at once: all of them change, or none."""
         workspace(wid, who)
         return enter_calibration(wid, list(dict.fromkeys(body.field_ids)), body)
-
-    @api.post("/v1/workspaces/{wid}/region-fields/ome", status_code=201, response_model=view_model)
-    async def upload_ome(wid: str, who: Owner, ome: UploadFile = File(...), client_upload_id: str | None = Form(None),
-                         display_name: str | None = Form(None)):
-        workspace(wid, who)
-        if display_name is not None:
-            try:
-                DISPLAY_NAME.validate_python(display_name)
-            except ValidationError:
-                await ome.close()
-                raise HTTPException(422, "invalid_region_field_specification") from None
-        fid = uid()
-        with store.files.draft(wid, "fields", fid) as draft:
-            return await save_ome(draft, wid, fid, ome, client_upload_id, display_name)
-
-    async def save_ome(draft, wid, fid, ome, client_upload_id, display_name):
-        """Write the file into the draft, read it and add its row. A request sent again gets the field it made."""
-        folder = draft.folder
-        total = 0
-        try:
-            path = folder / "ome.tif"
-            with path.open("wb") as stream:
-                while chunk := await ome.read(1024 * 1024):
-                    total += len(chunk)
-                    if total > 256 * 1024**2:
-                        raise HTTPException(413, "field_upload_limit")
-                    stream.write(chunk)
-            digest = sha256(path)
-            inputs = {"ome": {"sha256": digest, "bytes": total}}
-            # A name is part of the accepted upload; unnamed uploads keep their historical fingerprint.
-            identity = inputs if display_name is None else {"display_name": display_name, "inputs": inputs}
-            fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-
-            def existing(conn):
-                if client_upload_id is None:
-                    return None
-                row = conn.execute(select(fields).where(fields.c.workspace_id == wid,
-                    fields.c.client_upload_id == client_upload_id)).mappings().first()
-                if row is not None:
-                    if row["upload_fingerprint"] != fingerprint:
-                        raise HTTPException(409, "region_upload_id_conflict")
-                    return dict(row)
-                return None
-
-            with store.transaction() as conn:
-                touch(conn, wid)
-                prior = existing(conn)
-                if prior is not None:
-                    return prior
-            require_disk(store)
-            stack, names = read_region_ome_channels(path)
-            spec = RegionFieldInput.model_validate({"version": "1.1.0", "client_upload_id": client_upload_id,
-                "display_name": display_name, "channels": ome_channels(names)})
-            arrays = {}
-            for index, channel in enumerate(spec.channels):
-                output = folder / f"channel-{channel.channel_id}.npy"
-                np.save(output, stack[index], allow_pickle=False)
-                arrays[channel.channel_id] = {"sha256": sha256(output), "bytes": output.stat().st_size}
-            pixel_size = recorded_pixel_size(path)
-            info = RegionImageInfo.model_validate({"shape": list(stack.shape[1:]), "channels": spec.channels,
-                "inputs": inputs, "channel_arrays": arrays, "labels_array": None,
-                "calibration": file_calibration(pixel_size), "calibration_proposal": pixel_size, "input_mode": "native",
-                "acquisition": ome_record(path, [channel.channel_id for channel in spec.channels])})
-            require_disk(store)
-            storage = draft.publish()
-            with store.transaction() as conn:
-                touch(conn, wid)
-                prior = existing(conn)
-                if prior is not None:
-                    return prior
-                record = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                check_room(settings, record, total)
-                if holds_other_workflow(conn, wid, region=True):
-                    raise HTTPException(409, "workflow_kind_mismatch")
-                conn.execute(fields.insert().values(id=fid, workspace_id=wid, metadata=spec.metadata.model_dump(mode="json"),
-                    image_info=info.model_dump(mode="json"), synthetic=False, client_upload_id=client_upload_id,
-                    upload_fingerprint=fingerprint, display_name=spec.display_name, position=next_position(conn, wid), storage=storage))
-                conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=record["bytes"] + total))
-                result = dict(conn.execute(select(fields).where(fields.c.id == fid)).mappings().one())
-            draft.keep()
-            return result
-        except (CommitUnanswered, HTTPException, *STORAGE_FAULTS):
-            raise
-        except RegionReadError as exc:
-            raise HTTPException(422, exc.code) from None
-        except Exception as exc:
-            if ended_by_full_disk(store, exc):
-                raise HTTPException(413, "disk_full") from None
-            raise HTTPException(422, GENERIC_OME_CODE) from None
-        finally:
-            await ome.close()
