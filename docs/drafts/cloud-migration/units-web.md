@@ -714,7 +714,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 
 **いまの動き** `PUT …/imports/{iid}/files/{number}?offset=` が、ファイルを 64 MiB ずつ API で受け、`workspaces/<解析>/imports/` に書く（`api/imports.py`）。クラウドでは、入口と Cloud Run を通せる本文が 32 MiB までで、コンテナのディスクも残らない。`POST …/imports` は `REMOVED_ROUTES` にある。
 
-**変えるもの** `api/arrivals.py`（新規。届いたファイルの置き場所。PC 版の分は `api/imports.py` から移す）、`api/imports.py`、`api/cloud/arrivals.py`（新規）、`api/cloud/objects.py`（分けて送る形、`incoming_key`）、`api/cloud/files.py` の `connect_files`、`api/cloud/app.py`、`tests/fake_s3.py`、`tests/test_cloud_arrivals.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（使わない `upload_*` のコードを消す）。移行は足さない。
+**変えるもの** `api/imports.py`（届いたファイルの置き場所を `Arrivals` に分ける。PC 版の分は `LocalArrivals`）、`api/cloud/arrivals.py`（新規）、`api/cloud/objects.py`（分けて送る形、`incoming_key`）、`api/cloud/files.py` の `connect_files`、`api/cloud/app.py`、`tests/fake_s3.py`、`tests/test_cloud_arrivals.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（使わない `upload_*` のコードを消す）。移行は足さない。
 
 **仕様**
 
