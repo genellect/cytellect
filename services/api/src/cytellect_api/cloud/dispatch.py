@@ -76,13 +76,13 @@ def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspac
     containers = {"cpu": settings.cpu_containers, "gpu": settings.gpu_containers}
     if settings.dispatch_mode == "pull":
         with store.transaction() as conn:
-            wanted = job_queue.wanted(conn, store.now(conn), containers=containers, probe=probe)
+            wanted = job_queue.wanted(conn, store.now(conn), containers=containers, probe=probe, budget=settings.budget_usd)
         for pool, count in wanted.items():
             asked(partial(spawner.wake, pool, count))
         return sum(wanted.values())
 
     with store.transaction() as conn:
-        handed = job_queue.claim(conn, store.now(conn), containers=containers, probe=probe)
+        handed = job_queue.claim(conn, store.now(conn), containers=containers, probe=probe, budget=settings.budget_usd)
     if not handed:
         return 0
 

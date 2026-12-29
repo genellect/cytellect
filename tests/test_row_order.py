@@ -184,8 +184,9 @@ def test_a_data_folder_of_each_released_version_gets_the_tables_of_the_imports(t
 
 
 def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tmp_path):
-    """Where the files are (`storage`, `outputs`), which container worked (`worker`), and what the queue knows of a job. A copy with
-    one column more would make another analysis of the same images, and a saved answer of the AI would be asked for and charged again."""
+    """Where the files are (`storage`, `outputs`), which container worked (`worker`), and what the queue knows of a job, but
+    for the reason why it waits, which the screens show. A copy with one column more would make another analysis of the same images,
+    and a saved answer of the AI would be asked for and charged again."""
     client, app, settings = authenticated(tmp_path)
     client.headers.update(HEADERS)
     store, wid = app.state.store, workspace(client)
@@ -205,17 +206,21 @@ def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tm
         for column in WEB_SERVICE:
             assert conn.execute(select(func.count()).where(column.is_(None))).scalar_one() == conn.execute(select(func.count(column.table.c.id))).scalar_one() > 0
 
+    waiting = []
+
     def answers():
-        return [client.get(f"/v1/workspaces/{wid}/{route}").json() for route in ("region-fields", "fields", "tables", "jobs", "selection")]
+        found = [client.get(f"/v1/workspaces/{wid}/{route}").json() for route in ("region-fields", "fields", "tables", "jobs", "selection")]
+        waiting.append({job.pop("waiting") for job in found[3]})
+        return found
 
     before, stamp = answers(), _source_stamp(store, wid)
     assert [set(row) for row in before[2]] == [{"id", "workspace_id", "metadata", "row_count", "created"}]
     with store.transaction() as conn:
         for column in WEB_SERVICE:
-            value = {String: "cpu", Integer: 1, Float: 1.0}.get(type(column.type), {
+            value = {String: "budget", Integer: 1, Float: 1.0}.get(type(column.type), {
                 "ch0.tif": {"key": "labs/…", "codec": "none", "sha256": "0" * 64, "bytes": 1, "stored_bytes": 1}})
             conn.execute(update(column.table).values({column: value}))
-    assert answers() == before and _source_stamp(store, wid) == stamp
+    assert answers() == before and _source_stamp(store, wid) == stamp and waiting == [{None}, {"budget"}]
     assert json.dumps(analysed()) == json.dumps(first)
 
 
@@ -256,7 +261,7 @@ ANY_ORDER = {
     "replacement.py _results": ["a set"],
     "replacement.py _saved": ["the one row that a workspace has in each of these tables"],
     "replacement.py carry_over": ["a set"],
-    "regions.py holds_other_workflow": ["all images of a workspace are of one kind"],
+    "registration.py holds_other_workflow": ["all images of a workspace are of one kind"],
     "workspace_runs.py nuclear_scale_of": ["sets, and the latest time of each"],
     "workspace_runs.py run_view": ["each belongs to its own step"],
     "workspace_runs.py advance_workspace_runs": ["sets"],
@@ -264,6 +269,9 @@ ANY_ORDER = {
     "workspace_selection.py save_selection": ["a set"],
     "workspace_selection.py selection_at": ["whether an image has one alone, or the active one"],
     "build.py example_discussion": ["whether it is the one that is stored"],
+    "job_queue.py start": ["one row, by its key"],
+    "ledger.py settle": ["one row, by its key"],
+    "ledger.py spent_usd": ["one sum"],
     "main.py purge_workspace": ["whether there is one", "folders, each deleted by itself", "a set", "a set"],
     "main.py _returned_after_purge": ["a set", "a set"],
     "main.py cleanup": ["each is purged by itself", "whether there is one"],

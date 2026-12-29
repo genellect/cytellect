@@ -2,6 +2,7 @@
 from typing import Annotated, Literal
 
 from cytellect_analysis.experiment_design import ShortLabel
+from cytellect_analysis.gfp_selection import outlines_cells
 from cytellect_analysis.regions import FIELD_EXCLUSION_REASON_MAX, Id, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
@@ -79,7 +80,7 @@ class WorkspaceSelection(RegionModel):
 
 def revision_target(revision):
     recipe = revision["config"].get("recipe", {})
-    if recipe.get("source") == "manual" and recipe.get("region_set_id") == "cell":
+    if outlines_cells(recipe):
         return "cell"
     if recipe.get("source") == "stardist_nuclear":
         return "nuclei"
@@ -108,10 +109,12 @@ def update_target_adoption(known, wid, entry, before):
     """`known`: the revisions both rows name (`adopted_revisions`)."""
     # Omitted maps from older clients preserve previously adopted targets.
     targets = dict(entry.get("target_revisions", (before or {}).get("target_revisions", {})))
-    if before and "target_revisions" not in before and before.get("revision_id"):
+    # The region in use stays adopted when another one is chosen. Rows of earlier versions do not name it: they had no
+    # map at all, or left out cells that Cellpose found.
+    if before and before.get("revision_id"):
         previous = selected_revision(known, wid, entry["field_id"], before["revision_id"])
         previous_target = revision_target(previous)
-        if previous_target:
+        if previous_target and previous_target not in before.get("target_revisions", {}):
             targets.setdefault(previous_target, previous["id"])
     active = selected_revision(known, wid, entry["field_id"], entry["revision_id"]) if entry["revision_id"] else None
     active_target = revision_target(active) if active else None

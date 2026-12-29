@@ -112,10 +112,18 @@ def test_a_workspace_is_opened_within_the_limits(folder, monkeypatch, most):
     def wait():
         assert all_asked.wait(100)
 
-    def picture(image, colour):
-        asked.append(colour)
+    def hold(*arguments, held=cache.hold):
+        """An image stays from here on for whoever has asked. A thread that has only begun may be the last to come."""
+        kept = held(*arguments)
+        if arguments[0] != cache._folder:  # As a work holds all that it writes.
+            asked.append(str(kept))  # Not `kept`: whoever has that needs the file.
         if len(asked) == 4 * images:
             all_asked.set()
+        return kept
+
+    monkeypatch.setattr(cache, "hold", hold)
+
+    def picture(image, colour):
         path = cache.get(image.arrays[colour], *image.works)
         with cache.memory(60_000):
             assert path.read_bytes() == str(colour).encode() * 10_000
