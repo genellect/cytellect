@@ -16,7 +16,7 @@ The second one places the first version by hand, and runs in a clone of the repo
     python3 scripts/cloud_setup.py release              lets merges be placed, and starts the first one; `--stop` ends that
     python3 scripts/cloud_setup.py place-api            the database and the API, and who may call the API
     python3 scripts/cloud_setup.py place-entry          the relay with its keys, and the entry with its own
-    python3 scripts/cloud_setup.py person               lets a person sign in: puts them in a laboratory
+    python3 scripts/cloud_setup.py person               lets a person sign in: puts them in a laboratory; `--remove` ends that
     python3 scripts/cloud_setup.py tick                 the clock that calls the maintenance every ten minutes
 
 What places is scripts/cloud_place.sh, as in a release. What is complete already is left as it is: a release may have replaced it.
@@ -94,7 +94,7 @@ SCHEDULE = "*/10 * * * *"
 PRODUCTION = {"cytellect.app", *(f"{name}.cytellect.app" for name in ("www", "app", "api", "send"))}
 ORIGIN = r"https://[a-z0-9-]+(\.[a-z0-9-]+)+"  # as a browser sends it: small letters, and no dot at the end
 # An address as `normalizeEmail` of the relay (services/proposal-worker/src/cloud.ts) takes it. With another one it is closed.
-EMAIL = r"(?i:[a-z0-9._%+-]{1,64}@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+)"
+EMAIL = r"(?ai:[a-z0-9._%+-]{1,64}@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+)"
 CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
 
 
@@ -201,9 +201,19 @@ class Notes:
         beside.replace(self.path)
 
 
+def typed(read: Callable[[str], str], words: str) -> str:
+    """What the person types, without the spaces around it."""
+    try:
+        value = read(words).strip()
+        value.encode()  # A terminal can hand over bytes that are no text.
+    except UnicodeError:
+        raise Stop("入力に、読めない文字があります。何も変えていません。もう一度動かしてください") from None
+    return value
+
+
 def ask(words: str, form: str, before: str = "") -> str:
     """A name or a number that the person gives, and that may be shown. `before`: what is there already stays when nothing is typed."""
-    value = input(f"{words}{'（いまの値のままなら Enter だけ）' if before else ''}: ").strip() or before
+    value = typed(input, f"{words}{'（いまの値のままなら Enter だけ）' if before else ''}: ") or before
     if not re.fullmatch(form, value):
         raise Stop(f"{words}の形が違います")
     return value
@@ -211,7 +221,7 @@ def ask(words: str, form: str, before: str = "") -> str:
 
 def ask_hidden(words: str, form: str, before: str = "") -> str:
     """A value that is seen neither now nor later. It stays apart from `ask`: nothing that is printed can come from here."""
-    value = getpass.getpass(f"{words}（貼り付けても表示されません{'。いまの値のままなら Enter だけ' if before else ''}）: ").strip() or before
+    value = typed(getpass.getpass, f"{words}（貼り付けても表示されません{'。いまの値のままなら Enter だけ' if before else ''}）: ") or before
     if not re.fullmatch(form, value):
         raise Stop(f"{words}の形が違います")
     return value
@@ -1233,7 +1243,7 @@ def place_entry(notes: Notes, fresh: bool, replace: str | None) -> None:
 
 
 # Everybody and every laboratory of staging. The values are not in the command, and what D1 answers is not shown.
-PEOPLE = "SELECT u.email, u.state, m.lab_id, m.role FROM users u LEFT JOIN lab_members m ON m.user_id = u.id AND m.removed_at IS NULL"
+PEOPLE = "SELECT u.email, u.state, m.lab_id, m.role, m.joined_at FROM users u LEFT JOIN lab_members m ON m.user_id = u.id AND m.removed_at IS NULL"
 LABORATORIES = "SELECT id, name, state FROM labs"
 
 
@@ -1246,7 +1256,7 @@ def registered(worker: Worker) -> Registered:
     answers = said(list, *worker.command("d1", "execute", RELAY, "--remote", "--json", "--command", f"{PEOPLE}; {LABORATORIES}"), environment=worker.place)
     try:
         people, labs = (answer["results"] for answer in answers if answer["success"] is True)
-        found = Registered({row["email"]: {name: row[name] for name in ("state", "lab_id", "role")} for row in people},
+        found = Registered({row["email"]: {name: row[name] for name in ("state", "lab_id", "role", "joined_at")} for row in people},
                            {row["id"]: {name: row[name] for name in ("name", "state")} for row in labs})
         if len(found.people) != len(people) or any(one["lab_id"] and one["lab_id"] not in found.labs for one in found.people.values()):
             raise ValueError
@@ -1255,14 +1265,20 @@ def registered(worker: Worker) -> Registered:
         raise Stop("ログインの記録（D1）の答えを読めません") from None
 
 
+# What `plainName` of the relay takes out: spaces as JavaScript knows them, and the signs that Unicode calls Default_Ignorable_Code_Point.
+UNSEEN = re.compile("[\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+                    "\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
+                    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+
+
 def plain_name(name: str) -> str:
     """How names of laboratories are compared: `plainName` of the relay."""
-    return "".join(char for char in unicodedata.normalize("NFKC", name) if not char.isspace() and unicodedata.category(char) != "Cf").lower()
+    return UNSEEN.sub("", unicodedata.normalize("NFKC", name)).lower()
 
 
 def lab_name(given: str) -> str:
     """One that the relay takes too (`labName`): a line of at most 80 characters with a letter or a digit, and no address."""
-    if (len(given) > 80 or not any(char.isalnum() for char in plain_name(given)) or re.search(r"://|www\.", given, re.I)
+    if (len(given) > 80 or not any(unicodedata.category(char)[0] in "LN" for char in plain_name(given)) or re.search(r"://|www\.", given, re.I)
             or any(unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") for char in given)):
         raise Stop("研究室の名前の形が違います（80 文字まで。1 行）")
     return given
@@ -1278,10 +1294,26 @@ def filled(statement: str, values: Mapping[str, str | int]) -> str:
     return re.sub(r":([a-z]+)\b", literal, "\n".join(lines)) + "\n"
 
 
-def person(notes: Notes) -> None:
+def import_rows(worker: Worker, name: str, values: Mapping[str, str | int]) -> Stop | None:
+    """Sends a file of services/proposal-worker/scripts with its values, all of it or nothing. What is read afterwards decides, not
+    the answer; that the command failed is returned, without the address."""
+    statement = filled((ROOT / "services/proposal-worker/scripts" / name).read_text(encoding="utf-8"), values)
+    with tempfile.TemporaryDirectory(dir=MEMORY) as memory:
+        path = Path(memory) / "person.sql"
+        path.write_text(statement, encoding="utf-8")
+        try:
+            call(*worker.command("d1", "execute", RELAY, "--remote", "--yes", "--file", str(path)), environment=worker.place)
+        except Stop as reason:
+            return Stop(re.sub(re.escape(str(values["email"])), "…", str(reason), flags=re.I))
+    return None
+
+
+def person(notes: Notes, remove: bool) -> None:
     token = cloudflare_environment()
-    print("Google のアカウントのメールアドレスを、検証環境の研究室に登録します。登録した人だけが、Web アプリにログインできます。\n"
-          "費用：Cloudflare の D1 の、数行の読み書きだけ。契約の中の回数に数えられます")
+    print("検証環境の研究室から、登録した人を外します。その人が開いている画面は、5 分までに使えなくなります。" if remove else
+          "Google のアカウントのメールアドレスを、検証環境の研究室に登録します。登録した人だけが、Web アプリにログインできます。",
+          "費用：Cloudflare の D1 の、数行の読み書きだけ。契約の中の回数に数えられます。\n"
+          "D1 がファイルを取り込む数秒の間は、検証環境のログインの記録が答えられず、使っている人の依頼が失敗することがあります", sep="\n")
     project, origin, _, api = staging(notes)
     checkout()
     tools()
@@ -1297,12 +1329,15 @@ def person(notes: Notes) -> None:
     if Worker(folder, target, token, "--name", RELAY).secrets() is None:
         raise Stop("中継サービスが、まだ置かれていません。先に place-entry を動かしてください")
     before = registered(worker)
-    email = ask_hidden("ログインに使う Google のアカウントのメールアドレス", EMAIL).lower()
+    if remove:
+        take_out(worker, before, ask_hidden("外す人のメールアドレス（登録した時のとおり）", EMAIL).lower())
+        return
+    email = ask_hidden("ログインに使う Google のアカウントのメールアドレス（Google の画面に出るとおり。点 . も）", EMAIL).lower()
     if ask_hidden("確かめのため、同じメールアドレスをもう一度", EMAIL).lower() != email:
         raise Stop("2 回のメールアドレスが違います。何も登録していません")
     if len(email) > 254:
         raise Stop("メールアドレスが長すぎます。何も登録していません")
-    name = lab_name(input("研究室の名前（Enter だけなら「検証」）: ").strip() or "検証")
+    name = lab_name(typed(input, "研究室の名前（Enter だけなら「検証」）: ") or "検証")
     known = before.people.get(email)
     if known and known["state"] == "revoked":
         raise Stop("この人の利用は、前に止められています。この道具では戻しません。何も変えていません")
@@ -1318,26 +1353,35 @@ def person(notes: Notes) -> None:
     if len(same) > 1 or any(before.labs[number]["state"] != "active" for number in same):
         raise Stop(f"研究室「{name}」が 2 つ以上あるか、閉じられています。どれか決められないので、何も登録していません。別の名前にしてください")
     number = same[0] if same else str(uuid.uuid4())
-    statement = filled((ROOT / "services/proposal-worker/scripts/join-lab.sql").read_text(encoding="utf-8"),
-                       {"email": email, "name": name, "lab": number, "now": int(time.time() * 1000)})
-    failed = None
-    with tempfile.TemporaryDirectory(dir=MEMORY) as memory:
-        path = Path(memory) / "person.sql"
-        path.write_text(statement, encoding="utf-8")
-        try:
-            call(*worker.command("d1", "execute", RELAY, "--remote", "--yes", "--file", str(path)), environment=worker.place)
-        except Stop as reason:
-            failed = reason  # What stands there now decides, not the answer.
+    failed = import_rows(worker, "join-lab.sql", {"email": email, "name": name, "lab": number, "now": int(time.time() * 1000)})
     after = registered(worker)
     now = after.people.get(email)
     if not now or not now["lab_id"]:
-        if failed:
-            raise Stop(str(failed).replace(email, "…"))
-        raise Stop("登録したものが見えません。少し待って、もう一度動かしてください")
+        raise failed or Stop("登録したものが見えません。少し待って、もう一度動かしてください")
     lab = after.labs[now["lab_id"]]
     if now["state"] == "revoked" or lab["state"] != "active" or plain_name(lab["name"]) != plain_name(name):
         raise Stop(f"この人は、いま研究室「{lab['name']}」にいますが、頼まれた登録ではありません。もう一度動かして確かめてください")
-    print(f"研究室「{lab['name']}」に登録しました（{ROLES[now['role']]}）。release（21）が終わると、このアカウントでログインできます。")
+    print(f"研究室「{lab['name']}」に登録しました（{ROLES[now['role']]}）。release（21）が終わると、このアカウントでログインできます。\n"
+          "違う人を登録した時は、person --remove で外してから、登録し直してください。")
+
+
+def take_out(worker: Worker, before: Registered, email: str) -> None:
+    known = before.people.get(email)
+    if not known or not known["lab_id"]:
+        print("その人は、どの研究室にも入っていません（アドレスの打ち間違いでなければ、もう外れています）。何も変えていません。")
+        return
+    lab = known["lab_id"]
+    failed = import_rows(worker, "leave-lab.sql", {"email": email, "lab": lab, "joined": known["joined_at"], "now": int(time.time() * 1000)})
+    after = registered(worker)
+    now = after.people.get(email)
+    if now and now["lab_id"]:
+        raise failed or Stop("その人が、まだ研究室に入っています。もう一度動かしてください")
+    print(f"研究室「{before.labs[lab]['name']}」から外しました。もうログインできません。")
+    left = [one["role"] for one in after.people.values() if one["lab_id"] == lab]
+    if not left:
+        print("研究室は残っています。次に、person で同じ名前の研究室に登録した人が、代表になります。")
+    elif "owner" not in left:
+        print(f"研究室には、代表でない人が {len(left)} 人残っています。代表にするには、その人も外してから、最初に登録し直してください。")
 
 
 ROLES = {"owner": "代表", "admin": "管理者", "member": "メンバー"}
@@ -1367,11 +1411,12 @@ def tick(notes: Notes) -> None:
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepares the staging environment of the Web service.")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("google", "modal", "github", "show", "place-api", "person", "tick"):
+    for name in ("google", "modal", "github", "show", "place-api", "tick"):
         commands.add_parser(name)
     entry = commands.add_parser("place-entry")
     entry.add_argument("--new-entry-key", action="store_true", help="Replaces the key with which the entry calls the API")
     entry.add_argument("--replace", choices=TYPED_SECRETS, help="Asks again for this secret of the relay, one that was mistyped for instance")
+    commands.add_parser("person").add_argument("--remove", action="store_true", help="Takes a person out of the laboratory")
     commands.add_parser("release").add_argument("--stop", action="store_true", help="Merges are no longer placed")
     commands.add_parser("keys").add_argument("--new-signing-keys", action="store_true", help="Replaces the signing key and the key of the tickets")
     commands.add_parser("relay").add_argument("folder", nargs="?", type=Path, default=Path())
@@ -1387,6 +1432,8 @@ def main(arguments: list[str] | None = None) -> int:
             keys(notes, given.new_signing_keys)
         elif given.command == "place-entry":
             place_entry(notes, given.new_entry_key, given.replace)
+        elif given.command == "person":
+            person(notes, given.remove)
         elif given.command == "release":
             release(notes, given.stop)
         elif given.command == "relay":
@@ -1394,7 +1441,7 @@ def main(arguments: list[str] | None = None) -> int:
         elif given.command == "forget":
             forget(notes, given.sign_in_works)
         else:
-            {"google": google, "modal": modal, "github": github, "show": show, "place-api": place_api, "person": person, "tick": tick}[given.command](notes)
+            {"google": google, "modal": modal, "github": github, "show": show, "place-api": place_api, "tick": tick}[given.command](notes)
     except Stop as reason:
         print(f"止まりました：{reason}", file=sys.stderr)
         return 1

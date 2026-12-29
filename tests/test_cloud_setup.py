@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -696,7 +697,7 @@ def first(setup, tmp_path):
     root = tmp_path / "clone"
     (root / "scripts").mkdir(parents=True)
     for name in ("scripts/cloud_release.py", "scripts/ci_changes.py", "scripts/cloud_check.py", "scripts/linux_setup.sh", "package.json",
-                 "services/proposal-worker/scripts/join-lab.sql"):
+                 "services/proposal-worker/scripts/join-lab.sql", "services/proposal-worker/scripts/leave-lab.sql"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes((ROOT / name).read_bytes())
     (root / "scripts/cloud_place.sh").write_text(f'exec {sys.executable} -IS "$(dirname "$0")/place.py" "$@"\n')
@@ -722,7 +723,7 @@ def first(setup, tmp_path):
         return [host, port]
 
     setup.patch.setattr(setup.tool.socket, "getaddrinfo", resolved)
-    setup.typed |= {"ログインに使う": " Researcher@Example.AC.jp ", "もう一度": "researcher@example.ac.jp", "Resend": "RESEND-VALUE", "クライアント ID": "1-a.apps.googleusercontent.com", "クライアント シークレット": "LOGIN-VALUE"}
+    setup.typed |= {"外す人": "researcher@example.ac.jp", "ログインに使う": " Researcher@Example.AC.jp ", "もう一度": "researcher@example.ac.jp", "Resend": "RESEND-VALUE", "クライアント ID": "1-a.apps.googleusercontent.com", "クライアント シークレット": "LOGIN-VALUE"}
     assert setup.run("keys") == 0, setup.words
     return setup
 
@@ -1374,7 +1375,7 @@ def placed(first):
 
 
 def as_somebody(setup, email: str, lab: str = "") -> None:
-    setup.typed |= {"ログインに使う": email, "もう一度": email, "研究室の名前": lab}
+    setup.typed |= {"ログインに使う": email, "もう一度": email, "外す人": email, "研究室の名前": lab}
 
 
 def test_a_person_is_registered_once_and_the_next_one_joins_the_same_laboratory(placed):
@@ -1396,10 +1397,10 @@ def test_a_name_with_signs_of_sql_stays_a_name(placed):
 
 
 def test_what_the_relay_would_refuse_is_refused(placed):
-    for name in ("x" * 81, "---", "a\nb", "見て https://example.com", "www.example.com", "a\u202eb"):
+    for name in ("x" * 81, "---", "a\nb", "見て https://example.com", "www.example.com", "a\u202eb", "\u3164\ufe0f"):
         as_somebody(placed, PERSON, name)
         assert placed.run("person") == 1 and "名前の形" in placed.words, name
-    for email in ("", "no address", "a@b", "a'b@example.com", "x@example.com;", "a@example.com b@example.com", "a" * 64 + "@" + "b" * 60 + ("." + "b" * 60) * 3 + ".jp"):
+    for email in ("", "no address", "a@b", "a'b@example.com", "x@example.com;", "a@example.com b@example.com", "\u017fato@example.com", "a" * 64 + "@" + "b" * 60 + ("." + "b" * 60) * 3 + ".jp"):
         as_somebody(placed, email)
         assert placed.run("person") == 1, email
     assert "rows" not in placed.state
@@ -1469,3 +1470,92 @@ def test_the_address_of_the_person_is_shown_nowhere(placed):
     said += placed.words + " ".join(call["said"] for call in placed.state["calls"]) + "".join(
         path.read_text() for path in [*(placed.home / ".cache").rglob("*"), placed.home / ".cytellect-staging.json"] if path.is_file())
     assert "esearcher" not in said and placed.state["file"].startswith("/dev/shm/") and not Path(placed.state["file"]).exists()
+
+
+def test_a_wrong_person_is_taken_out_and_the_right_one_represents_the_same_laboratory(placed):
+    as_somebody(placed, "wrong@example.ac.jp")
+    assert placed.run("person") == 0 and "person --remove" in placed.words
+    change(placed, "INSERT INTO web_sessions SELECT 'h', id, 1, 1, 9e15, NULL FROM users; INSERT INTO user_identities SELECT 'google', 's', id, 1 FROM users;")
+    assert placed.run("person", "--remove") == 0 and "次に" in placed.words and "代表になります" in placed.words
+    assert rows(placed, "SELECT hash FROM web_sessions UNION SELECT subject FROM user_identities") == []
+    since = placed.state["rows"]
+    assert placed.run("person", "--remove") == 0 and "入っていません" in placed.words and placed.state["rows"] == since
+    as_somebody(placed, "right@example.ac.jp")
+    assert placed.run("person") == 0 and "（代表）" in placed.words
+    assert [(email, role) for email, _, _, role, now in rows(placed) if now] == [("right@example.ac.jp", "owner")] and len(rows(placed, "SELECT * FROM labs")) == 1
+
+
+def test_who_stays_without_a_representative_is_said(placed):
+    placed.run("person")
+    as_somebody(placed, "second@example.ac.jp")
+    placed.run("person")
+    as_somebody(placed, PERSON)
+    assert placed.run("person", "--remove") == 0 and "代表でない人が 1 人" in placed.words
+    as_somebody(placed, "second@example.ac.jp")
+    assert placed.run("person", "--remove") == 0 and placed.run("person") == 0 and "（代表）" in placed.words, "as it says"
+
+
+def test_a_lost_answer_to_the_removal_is_found_by_reading_and_a_failure_shows_no_address(placed):
+    placed.run("person")
+    assert placed.run("person", "--remove", FAIL="--file") == 1 and "外しました" not in placed.words
+    assert placed.run("person", "--remove", LOST="--file") == 0 and "外しました" in placed.words
+
+
+def test_a_removal_that_arrives_late_leaves_a_new_registration_alone(placed):
+    placed.run("person")
+    text = Path(ROOT / "services/proposal-worker/scripts/leave-lab.sql").read_text()
+    ((lab, joined),) = rows(placed, "SELECT lab_id, joined_at FROM lab_members")
+    late = placed.tool.filled(text, {"email": PERSON, "lab": lab, "joined": joined, "now": joined + 5})
+    assert placed.run("person", "--remove") == 0
+    placed.later = 60
+    assert placed.run("person") == 0
+    change(placed, late)
+    assert [now for *_, now in rows(placed)] == [1]
+
+
+def test_sessions_from_before_do_not_come_back_with_the_person(placed):
+    placed.run("person")
+    change(placed, "UPDATE lab_members SET removed_at = 5; INSERT INTO web_sessions SELECT 'h', id, 1, 1, 9e15, NULL FROM users;")
+    assert placed.run("person") == 0 and rows(placed, "SELECT hash FROM web_sessions") == []
+
+
+@pytest.mark.parametrize("command", [("person",), ("person", "--remove")])
+def test_an_error_that_names_the_address_does_not_show_it(placed, command):
+    if "--remove" in command:
+        placed.run("person")
+    real = placed.tool.call
+
+    def failing(*words, **given):
+        if "--file" in words:
+            raise placed.tool.Stop(f"wrangler d1 execute が失敗しました：near '{PERSON}' and {PERSON.upper()}")
+        return real(*words, **given)
+
+    placed.patch.setattr(placed.tool, "call", failing)
+    assert placed.run(*command) == 1 and "失敗しました：near '…' and …" in placed.words
+
+
+def test_bytes_that_are_no_text_are_refused_without_a_traceback(placed):
+    placed.typed["研究室の名前"] = "検証\udce3"
+    assert placed.run("person") == 1 and "読めない文字" in placed.words and "rows" not in placed.state
+
+    def unreadable(_):
+        raise UnicodeDecodeError("utf-8", b"\xe3", 0, 1, "unexpected end of data")
+
+    placed.patch.setattr("builtins.input", unreadable)
+    assert placed.run("person") == 1 and "読めない文字" in placed.words
+
+
+def test_names_are_compared_as_the_relay_compares_them(setup):
+    """With the expression of the relay itself, on each character that Python knows and on all that Unicode calls ignorable."""
+    node = shutil.which("node", path=os.pathsep.join(os.environ["PATH"].split(os.pathsep)[1:]))
+    if not node:
+        pytest.skip("node is not installed")
+    line = re.search(r"^const plainName = \(name: string\) => (.*);$", (ROOT / "services/proposal-worker/src/cloud.ts").read_text(), re.M)
+    assert line
+    script = f"const plain = (name) => {line[1]}; const all = []; for (let n = 0; n < 0x110000; n++) if (n < 0xd800 || n > 0xdfff) all.push(plain('a' + String.fromCodePoint(n) + 'b')); console.log(JSON.stringify(all));"
+    theirs = json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+    signs = [chr(number) for number in range(0x110000) if not 0xd800 <= number <= 0xdfff]
+    # Python and Node can know different versions of Unicode: a sign that Python does not know counts only where the relay drops it.
+    other = [f"U+{ord(sign):04X}" for sign, said in zip(signs, theirs, strict=True)
+             if setup.tool.plain_name(f"a{sign}b") != said and (unicodedata.category(sign) != "Cn" or said == "ab")]
+    assert other == []

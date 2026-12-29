@@ -287,7 +287,9 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
 
     Google のアカウントのメールアドレス（画面に出ない。確かめのため 2 回）と、研究室の名前（Enter だけなら「検証」）を尋ねる。その名前の研究室の最初の人は代表、次からはメンバーになる。もう入っている人には何もしない。ほかの研究室にいる人は移さず、利用を止めた人は戻さない。本番では使えない（管理ページで登録する）。
 
-21. 自動の反映を動かす。今度は最後まで通る。
+    違う人を登録した時は、`python3 scripts/cloud_setup.py person --remove` で外してから、正しい人を登録する。研究室は残り、だれもいなくなった研究室に次に登録した人が代表になる。
+
+21. 自動の反映を動かす。今度は最後まで通る。ここで中継サービスも、GitHub に入れた管理者のメールで置き直されるので、2026-12-29 より前の道具で `github`（17）を動かした時は、始める前に、新しい道具の `github` をもう一度動かす（形の違うアドレスが入っていると、だれもログインできなくなる）。
 
     ```sh
     cd ~/cytellect && python3 scripts/cloud_setup.py release
@@ -337,7 +339,7 @@ python3 scripts/cloud_setup.py relay "$CLOUD_FOLDER/$COMMIT/tree/services/propos
   for name in RESEND_API_KEY GOOGLE_LOGIN_CLIENT_ID GOOGLE_LOGIN_CLIENT_SECRET; do
     wrangler secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる
   done
-  # 使う人。値を入れた SQL を /dev/shm に作る（join-lab.sql の :email、:name、:lab、:now。:lab は uuidgen の値、:now はミリ秒の時刻）
+  # 使う人。値を入れた SQL を /dev/shm に作る（join-lab.sql）。:email（小文字）、:name、:lab（uuidgen の値）は ' で囲み、中の ' は 2 つ重ねる：'O''Brien'。:now は、囲まずにミリ秒の時刻（date +%s%3N）
   cp ~/cytellect/services/proposal-worker/scripts/join-lab.sql "$W/person.sql"; "${EDITOR:-vi}" "$W/person.sql"
   wrangler d1 execute cytellect-proposal-staging --remote --file "$W/person.sql"
   rm wrangler.generated.json )
