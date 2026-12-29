@@ -66,7 +66,7 @@ export interface ReviewData {
 function biologicalTarget(recipe: Recipe): ReviewTarget | null {
   if (recipe.source === "stardist_nuclear") return "nuclei";
   if (recipe.source === "fiji_nuclear_compartment" && (recipe.compartment === "nucleoli" || recipe.compartment === "nucleoplasm")) return recipe.compartment;
-  if (recipe.source === "manual" && recipe.region_set_id === "cell") return "cell";
+  if ((recipe.source === "manual" || recipe.source === "cellpose_cell") && recipe.region_set_id === "cell") return "cell";
   // Other named region sets or a
   // bright connected component must never be promoted to a cell/nucleolus.
   return null;
