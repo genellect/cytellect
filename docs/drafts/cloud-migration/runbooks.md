@@ -57,7 +57,25 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 
 **担当** オーナー（契約、上限、鍵）。エージェントは、ファイルの用意と確認。
 
-**始める前に** 0-1 の決定がある。別紙の「検証環境」の行を手元に開く。`gcloud`、`gh`、`pnpm`、`modal`、`jq`、`psql` が動く。
+**始める前に** 0-1 と 0-4 の決定がある。別紙の「検証環境」の行を手元に開く。
+
+**道具** 1 から 17 のうち、命令で行う所は `scripts/cloud_setup.py` が行う。Google の Cloud Shell（ブラウザーの端末）に、この 1 つのファイルを送って動かす。どの命令も、もう一度動かしてよい。読めなかったものを「ない」とは扱わず、そこで止まる。Secret Manager に何があるかは、一覧でなく、版を番号 1 から順に読んで決める。保存の応答が失われても、届いていれば同じ鍵で続き、まだ決まらない時は 10 分止まる。`--new-signing-keys` が途中で止まった時は、もう一度同じ命令を動かす。
+
+| 命令 | 下の番号 | すること |
+|---|---|---|
+| `python3 cloud_setup.py google` | 1 の後半、3、4、5 | 使う機能、サービスアカウント、GitHub からの入り方、記録の設定 |
+| `… modal` | 13 の前半 | Modal の環境。設定は一時的な場所（`MODAL_CONFIG_PATH`）に置き、その人の `~/.modal.toml` には触らない |
+| `… keys` | 14、15 | 鍵を作り、API とジョブの値を Secret Manager に置く。2 回目からは同じ鍵を使う。作り直すのは `--new-signing-keys` を付けた時だけ |
+| `… github` | 16、17 | GitHub の環境 `cloud-staging` と、そのシークレットと変数 |
+| `… show` | — | 置いたものの名前と、Secret Manager の読める版の番号 |
+| `… relay <services/proposal-worker>` | 20 の途中 | 署名の鍵を中継サービスへ渡す。送り先が検証環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
+| `… forget --sign-in-works` | 20 の後 | ログインを確かめた後に、中継サービスへ渡した署名の鍵の版だけを、Secret Manager から消す。渡した記録がなければ消さない。ほかの鍵の版は残し、番号を表示する |
+
+**日を分ける時** 端末を開き直したら、「読み方」の始めの値を、もう一度決める。1 から 8、13 から 17 は、道具と画面だけでできる。9 から 12 と 18 から 22 を命令で行う時は、このリポジトリの写しと `pnpm install --frozen-lockfile`、`gh`、`jq` が要り、GitHub には `gh auth login`、Cloudflare には 12 の鍵で入る（`read -rsp "鍵: " CLOUDFLARE_API_TOKEN; export CLOUDFLARE_API_TOKEN`）。`relay` と `forget` は、`keys` と同じ Cloud Shell で動かす（渡した記録が、その端末のホームにある）。
+
+画面で行うのは、プロジェクトと請求先（1）、費用の上限（2）、Google のログイン（下）、Supabase（6 から 8）、Cloudflare（9 から 12。命令でもよい）、Modal のサービスユーザー（13）。下の命令は、道具が使えない時と、道具が何をするかを確かめる時のために残す。
+
+**Google のログイン** 同じプロジェクトの Google Auth Platform で、対象を External にし、種類が Web application のクライアントを 1 つ作る。戻り先は `<画面の住所>/v1/auth/web/google/callback`。公開の状態は Testing のままでよい。求めるのは `openid email` だけなので、試験の利用者の登録、警告、7 日の期限は当てはまらない（[説明](https://support.google.com/cloud/answer/15549945)）。
 
 **手順**
 
@@ -127,7 +145,7 @@ C. Cloudflare。`services/app-worker` で行う。
 
 10. 保管先の鍵を、画面で作る。種類は「Object Read & Write」、範囲はこの保管先だけ（[説明](https://developers.cloudflare.com/r2/api/tokens/)）。
     保管先の量の知らせも、Cloudflare の画面の通知で作る（本番だけ。量は別紙。画面の名前は、作る時に確かめる）。保管先には、支払いを止める上限がないため。
-11. ログインの記録の DB を作る。番号を、GitHub の環境のシークレット `RELAY_DATABASE_ID` に入れ、この端末でも読む：`read -rp "ログインの記録の DB の番号: " RELAY_DATABASE_ID`。
+11. ログインの記録の DB を作る。番号を控える。道具の `github`（17）と、20 で使う。
 
     ```sh
     pnpm cf d1 create cytellect-proposal-staging --location apac           # オーナーの許可が要る
@@ -137,7 +155,7 @@ C. Cloudflare。`services/app-worker` で行う。
 
 D. Modal。
 
-13. 環境と、2 つのサービスユーザーを作る（[環境](https://modal.com/docs/guide/environments)、[サービスユーザー](https://modal.com/docs/guide/service-users)）。上限は変えない。
+13. 環境と、2 つのサービスユーザーを作る（[環境](https://modal.com/docs/guide/environments)、[サービスユーザー](https://modal.com/docs/guide/service-users)）。上限は変えない。表示された値は、パスワード管理ソフトに保存する。`api` のものは 15、`deploy` のものは 17 で使う。
 
     ```sh
     modal environment create "$ENVIRONMENT"
@@ -149,7 +167,8 @@ D. Modal。
 
 E. 秘密の値を置く。
 
-14. 身元の書類の鍵の組と、票の鍵を作る。秘密の側（`identity-private.json`）は中継サービスへ、公開の側（`identity-public.json`）は API へ渡す。
+14. 身元の書類の鍵の組と、票の鍵を作る。秘密の側（`identity-private.json`）は中継サービスへ、公開の側（`identity-public.json`）は API へ渡す。2 つの側が組でないと、だれもログインできない。
+    `$W` は端末を閉じると消えるので、道具の `keys` は、秘密の側も `cytellect-identity` として Secret Manager に置き、20 で中継サービスへ渡した後に消す。
 
     ```sh
     cd "$(git rev-parse --show-toplevel)"
@@ -157,7 +176,7 @@ E. 秘密の値を置く。
     python3 -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode())' > "$W/ticket"
     ```
 
-15. API とジョブの値を、それぞれ 1 つにまとめて置く。中の名前は、「鍵の一覧と交換」の表と、その下の「鍵ではない値」にあるもの。
+15. API とジョブの値を、それぞれ 1 つにまとめて置く。無料は、請求先ごとに 6 版まで（無効にしただけの版も数える）。値を直した時は、新しい版を番号で読み戻して確かめてから、前の版を `gcloud secrets versions destroy` で消す。一覧と `latest` は、反映に数時間かかることがある（[説明](https://docs.cloud.google.com/secret-manager/docs/consistency)）。中の名前は、「鍵の一覧と交換」の表と、その下の「鍵ではない値」にあるもの。
 
     ```sh
     cp /dev/null "$W/api.json"; "${EDITOR:-vi}" "$W/api.json"      # {"CYTELLECT_DATABASE_URL": "…", …}
@@ -172,10 +191,10 @@ E. 秘密の値を置く。
 
 F. GitHub。
 
-16. 環境を作り、`main` だけに限る（[説明](https://docs.github.com/en/rest/deployments/environments)）。
+16. 環境を作り、`main` だけに限る。`cloud-synthetic` を使うのは段階 2 の自動の利用（手順 2-9、作業 K20-3）からなので、検証環境の用意では作らない（[説明](https://docs.github.com/en/rest/deployments/environments)）。
 
     ```sh
-    for name in "cloud-$ENVIRONMENT" cloud-synthetic; do
+    for name in "cloud-$ENVIRONMENT"; do                                   # 段階 2 の手順 2-9 で、cloud-synthetic も同じに作る
       gh api -X PUT "repos/$REPO/environments/$name" --input - > /dev/null <<'JSON'
     {"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
     JSON
@@ -206,6 +225,9 @@ G. 最初の 1 回だけ、手で置く。
 20. 入口が使う鍵を作り、中継サービスと入口を置く。
 
     ```sh
+    export CLOUD_ENVIRONMENT="$ENVIRONMENT" CLOUD_APP_ORIGIN="$APP_ORIGIN"        # 19 と別の日でもよいように、もう一度決める
+    API_ORIGIN=$(gcloud run services describe cytellect-api --region="$REGION" --format='value(status.url)')
+    read -rp "ログインの記録の DB の番号（11）: " RELAY_DATABASE_ID
     gcloud iam service-accounts keys create "$W/front.json" --iam-account="$(account front)"
     read -rp "管理者のメール（別紙）: " RELAY_OWNER_EMAIL; read -rp "メールの差出人（別紙）: " RELAY_MAIL_FROM
     ( cd services/proposal-worker
@@ -213,7 +235,7 @@ G. 最初の 1 回だけ、手で置く。
         python3 ../../scripts/cloud_release.py render wrangler.staging.json > wrangler.generated.json
       pnpm cf d1 migrations apply DB --remote --config wrangler.generated.json
       pnpm cf deploy --config wrangler.generated.json                       # オーナーの許可が要る
-      pnpm cf secret put IDENTITY_SIGNING_KEY --config wrangler.generated.json < "$W/identity-private.json"
+      python3 ../../scripts/cloud_setup.py relay                            # 署名の鍵を Secret Manager から渡す。道具を使わなかった時は、14 の identity-private.json を渡す
       openssl rand -base64 48 | pnpm cf secret put ADMIN_SIGNING_KEY --config wrangler.generated.json
       for name in RESEND_API_KEY GOOGLE_LOGIN_CLIENT_ID GOOGLE_LOGIN_CLIENT_SECRET; do
         pnpm cf secret put "$name" --config wrangler.generated.json              # 値は、尋ねられた時に入れる。Google の 2 つは W29
@@ -225,8 +247,8 @@ G. 最初の 1 回だけ、手で置く。
       pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY < "$W/front.json" )
     ```
 
-21. もう一度 `gh workflow run cloud-staging.yml` を動かす。今度は最後まで通る。
-22. 定期処理を 2 つ作る。`cytellect-nightly` のほうは、K16-2 が入ってから作る（[説明](https://docs.cloud.google.com/run/docs/triggering/using-scheduler)）。無料の数を超えるので、オーナーの許可が要る。
+21. もう一度 `gh workflow run cloud-staging.yml` を動かす。今度は最後まで通る。Web アプリにログインできることを確かめたら、`python3 scripts/cloud_setup.py forget --sign-in-works` で、Secret Manager に残した署名の鍵を消す。
+22. 定期処理を 2 つ作る。別の日に行う時は、20 の 2 行目で `API_ORIGIN` を決める。`cytellect-nightly` のほうは、K16-2 が入ってから作る（[説明](https://docs.cloud.google.com/run/docs/triggering/using-scheduler)）。無料の数を超えるので、オーナーの許可が要る。
 
     ```sh
     gcloud scheduler jobs create http cytellect-tick --location="$REGION" --schedule="*/10 * * * *" --time-zone=Asia/Tokyo \
