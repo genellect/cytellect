@@ -230,7 +230,7 @@ git -C ~/cytellect sparse-checkout set infra scripts services packages engines
 
 | 番号 | 命令 | 変わるもの | 費用が出るサービス（値は別紙） |
 |---|---|---|---|
-| 18 | `release`、画面でパッケージを公開にする、`release --stop` | GitHub の変数、パッケージ、成果物 | なし（公開のリポジトリの Actions）。イメージが非公開なので、置く所で止まる |
+| 18 | `release`、組み立てが始まったら `release --stop`、終わったら画面でパッケージを公開にする | GitHub の変数、パッケージ、成果物 | なし（公開のリポジトリの Actions）。イメージが非公開なので、置く所で止まる |
 | 19 | `place-api` | DB の表、Cloud Run のジョブ 2 つと API、呼べる相手 2 つ、GitHub の `API_ORIGIN` | Cloud Run |
 | 20 | `place-entry` | D1 の表、中継サービスとそのシークレット 5 つ、入口とその鍵、画面の住所の DNS、GitHub の `RELAY_DATABASE_ID` | Cloudflare の Workers と D1 |
 | 20 の後 | `person` | D1 の、使う人と研究室の行 | Cloudflare の D1（数行の読み書き） |
@@ -247,14 +247,15 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
 
     `release` を途中の段で動かしても、API か入口がまだなら、足りないものを示して始めない（この最初の組み立てを除く）。始める所で失敗した時は、自動の反映が動くようになっていることがある。表示に従い、もう一度動かすか、`release --stop` で止める。
 
-    20 分ほどで、組み立て（`build`）が終わり、置く所（`place`）で止まる。最初はこれでよい。続けて、次の 2 つを行う。
-
-    - GitHub のパッケージの画面で、`cytellect-cloud-api` と `cytellect-cloud-check` の 2 つだけを公開にする（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。**公開にすると、非公開には戻せない。** 名前を確かめてから行う。`cytellect-cloud-worker` は非公開のままにする。
-    - 21 まで、自動の反映を止める。止めないと、次のマージが、手で置く途中のものに重ねて置き、Modal にも台を置く。道具は、動くようになっている間は止まる。
+    Actions の画面で組み立て（`build`）が動き始めたら、すぐに自動の反映を止める。始まった組み立ては、終わりまで続く。止めておくと、次のマージが、手で置く途中のものに重ねて置くことも、Modal に台を置くこともない。21 まで止めたままにする（道具は、動くようになっている間は止まる）。
 
       ```sh
       cd ~/cytellect && python3 scripts/cloud_setup.py release --stop
       ```
+
+    20 分ほどで、組み立てが 4 つとも終わり、置く所（`place`）が失敗と出る。イメージがまだ非公開で、Cloud Run が取れないため。DB も API も変わらないので、最初はこれでよい。
+
+    この実行が終わってから、GitHub のパッケージの画面で、`cytellect-cloud-api` と `cytellect-cloud-check` の 2 つだけを公開にする（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。**公開にすると、非公開には戻せない。** 名前を確かめてから行う。`cytellect-cloud-worker` は非公開のままにする。
 
 19. DB と API を置く。
 
