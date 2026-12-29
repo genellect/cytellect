@@ -27,14 +27,14 @@ Three routine operations:
 
 1. **Add images** (files or a folder). A workspace is created automatically. The empty
    workspace's image stage is where images are added, with samples of what to choose (the
-   measured fluorescence images, another stain of the same field, an outline mask). Chosen
-   files are listed and judged before they are added (role, thumbnail, fields and channels,
-   a breakdown that adds up); 追加 registers them, and 追加して AI に質問 continues in the AI
-   panel ([#284](https://github.com/genellect/cytellect/issues/284) W5, decision 1, amending the
-   2026-10-25 and 2026-10-28 owner decisions). The form of the experiment (1 screen or 2 screens)
+   measured fluorescence images and another stain of the same field). Chosen files are sent at
+   once, whatever their format, and the images in them appear one by one; what gave no image is
+   named beside them with the reason and what helps ([any image opens](drafts/open-any-image/plan.md),
+   owner decision of 2026-12-25, which replaced the list to be judged and confirmed of
+   [#284](https://github.com/genellect/cytellect/issues/284) W5). The form of the experiment (1 screen or 2 screens)
    is chosen in 実験 afterwards; registered fields without a run and group are listed there as a
    table and assigned by a folder suggestion applied with 「案を適用」 or by the researcher's own
-   choice (W6). Images added from a group's cell are listed with that run and group.
+   choice (W6). Images added from a group's cell go to that run and group.
 2. **Review the proposal and press 解析を実行.** The analysis goal is optional
    free text; without it, a proposal is built from images and channel names.
 3. **Review results**, correct where needed and export.

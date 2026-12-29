@@ -87,7 +87,7 @@ def figure_images(store, job, result):
     """The original channel arrays and saved label images of the fields a figure shows as
     representative images (a publication figure of the common statistics, composition images-quantification)."""
     import numpy as np
-    from cytellect_analysis.figure_images import image_channels, representative_fields
+    from cytellect_analysis.figure_images import ids_in, image_channels, representative_fields
     from cytellect_analysis.regions import _array_hash
 
     presentation = (result.get("spec", {}).get("plot") or {}).get("presentation") or {}
@@ -112,9 +112,9 @@ def figure_images(store, job, result):
             continue
         records = (source.get("image_info") or {}).get("channel_arrays") or {}
         channels = {}
-        for channel_id in (measured, counterstain):
-            record = records.get(channel_id) if channel_id else None
-            name = f"channel-{channel_id}.npy"
+        for channel_id, own in zip((measured, counterstain), ids_in(source, measured, counterstain), strict=True):
+            record = records.get(own) if channel_id and own else None
+            name = f"channel-{own}.npy"
             if record and store.files.field_has(job["workspace_id"], field_id, name):
                 path = store.files.field(job["workspace_id"], field_id, name)
                 if path.stat().st_size == record["bytes"] and sha256(path) == record["sha256"]:

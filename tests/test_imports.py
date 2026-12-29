@@ -210,8 +210,12 @@ def test_the_room_on_the_disk_is_the_only_end(lab, monkeypatch):
     client, _, wid = lab
     monkeypatch.setattr(module, "RESERVE_BYTES", 5000)
     monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: SimpleNamespace(total=9000, used=3900, free=5100))
-    assert announce(client, wid, [("a.tif", bytes(101))]).json() == {"detail": "disk_full"}
-    assert announce(client, wid, [("a.tif", bytes(100))]).status_code == 202
+    # A file that does not fit is refused by itself, at its first piece; what fits is taken.
+    iid = announce(client, wid, [("large.tif", bytes(101)), ("small.tif", bytes(100))]).json()["id"]
+    assert send(client, wid, iid, 0, bytes(1)).json() == {"detail": "disk_full"}
+    assert send(client, wid, iid, 1, bytes(100)).json()["received"] == 100
+    monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: SimpleNamespace(total=9000, used=4001, free=4999))
+    assert announce(client, wid, [("c.tif", bytes(1))], client_id="00000000-0000-4000-8000-0000000000ff").json() == {"detail": "disk_full"}
 
 
 # --- names ---
@@ -421,3 +425,18 @@ def test_every_answer_has_words():
     assert axis_note(reading) == "Z 14 枚の合計、0 分"
     assert axis_note({"colours": []}) is None
     assert json.dumps(reading)  # facts only
+
+
+def test_many_files_of_one_reason_are_one_line():
+    """Each file differs in its length, the room that it needs or the folder that belongs to it: with many of them the line speaks of all."""
+    def line(count, **more):
+        found = {"without": [{"path": f"{n}.vsi", "numbers": [n], **{name: value(n) for name, value in more.items()}} for n in range(count)]}
+        return [(one["reason"], one["files"], one["numbers"]) for one in module.without_picture(found)]
+    files = [f"{n}.vsi" for n in range(12)]
+    assert line(12, why=lambda n: "cut_off", bytes=lambda n: 10 + n) == [("途中で切れているファイル", files, [*range(12)])]
+    assert line(2, why=lambda n: "cut_off", bytes=lambda n: 40)[0][0] == "途中で切れているファイル（40 バイトしかない）"
+    assert line(3, why=lambda n: "disk_full", bytes_needed=lambda n: (n + 1) * 1024**3, bytes_free=lambda n: 0) == [
+        ("ディスクの空きが足りず、読めなかった画像（必要 3.0 GB、空き 0 MB）", files[:3], [0, 1, 2])]
+    assert len(line(6, why=lambda n: "companions_missing", needs=lambda n: [f"_{n}_"])) == 6
+    (reason, own, _), = line(12, why=lambda n: "companions_missing", needs=lambda n: [f"_{n}_"])
+    assert own == files and "ほか" in reason and "_0_" in reason

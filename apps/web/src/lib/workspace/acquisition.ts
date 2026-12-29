@@ -43,11 +43,14 @@ const WITHHELD: Record<string, string> = {
   acquisition_dates_disjoint: "群の撮影日が 1 日も重なりません。処理の差と日の差を分けられません",
   acquisition_pair_dates_differ: "同じ実験回の中で、群の撮影日が違います。処理の差と日の差を分けられません",
   acquisition_pixel_sizes_differ: "画素の大きさが違う視野があります。µm² で比べてください",
+  acquisition_value_types_differ: "数値の種類が違う画像（16 ビットと小数など）があります。明るさの目盛りが同じとは限りません",
+  acquisition_nuclear_stains_differ: "核の染色が画像によって違います（DAPI と Hoechst など）。明るさは比べられません",
 };
 
 const NO_P: Record<string, string> = {
   acquisition_settings_differ: "差が、撮影の設定によるかもしれない（p 値なし）", acquisition_dates_disjoint: "群の撮影日が重ならないため、p 値なし",
   acquisition_pair_dates_differ: "同じ実験回で群の撮影日が違うため、p 値なし", acquisition_pixel_sizes_differ: "画素の大きさが違うため、p 値なし",
+  acquisition_value_types_differ: "画像の数値の種類が違うため、p 値なし", acquisition_nuclear_stains_differ: "核の染色が違うため、p 値なし",
 };
 /** Said in place of the choice about the runs when no answer to it could give a p value: a question whose answer changes
  * nothing is not asked. */
@@ -67,6 +70,10 @@ export function resultAcquisition(value: ResultAcquisition | null | undefined, w
         : "露光の記録なし。";
   return {alerts, note};
 }
+
+/** Which images a result does not hold because the colour that it reads is another stain there, a line for each. */
+export const otherStainsText = (others: ReadonlyArray<{stain: string | null; unnamed?: boolean; unpaired?: boolean; field_ids: string[]}> | undefined): string[] =>
+  (others ?? []).map(({stain, unnamed, unpaired, field_ids}) => unpaired ? `${field_ids.length} 枚は、同じ実験回の相手の群にこの染色がないので、この図に入らない。` : stain ? `${field_ids.length} 枚は ${stain} なので、この図に入らない。` : unnamed ? `${field_ids.length} 枚は、どの色がこの染色か分からないので、この図に入らない。` : `${field_ids.length} 枚にはこの染色がないので、この図に入らない。`);
 
 /** The fields by their group: 「ActD の 3 視野」, or 「3 視野」 when they belong to several groups or to none. */
 export function fieldsText(fieldIds: string[], groupOf: (fieldId: string) => string | null | undefined): string {

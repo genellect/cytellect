@@ -8,7 +8,7 @@ The observations being classified are the saved per-nucleus arithmetic GFP means
 
 The filter explicitly records `values: raw | corrected`. Corrected means come from the selected revision's background correction. An absent corrected mean remains missing and never falls back to the raw mean. Changes to masks or channel assignments require a new classification of the resulting revision.
 
-The optional `unit: cell_roi` selects means from explicitly hand-drawn `manual / cell` masks instead. Object IDs then refer to these cell ROIs; neither nuclear boundaries nor generic positive-pixel masks are treated as cell boundaries. Manual and batch Otsu thresholds are supported for this unit. The historical negative-control filter remains nucleus-only. The API returns `objects` and the recorded unit; its compatibility `nuclei` array is empty for cell ROIs.
+The optional `unit: cell_roi` selects means from cell masks instead: drawn by hand (`manual / cell`) or found by Cellpose (`cellpose_cell / cell`). Object IDs then refer to these cell ROIs; neither nuclear boundaries nor generic positive-pixel masks are treated as cell boundaries. Manual and batch Otsu thresholds are supported for this unit. The historical negative-control filter remains nucleus-only. The API returns `objects` and the recorded unit; its compatibility `nuclei` array is empty for cell ROIs.
 
 ## Thresholds
 

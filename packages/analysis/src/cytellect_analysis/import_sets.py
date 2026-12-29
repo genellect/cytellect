@@ -38,6 +38,8 @@ ARCHIVES = ((b"7z\xbc\xaf", ".7z"), (b"Rar!", ".rar"), (b"\x1f\x8b", ".gz"), (b"
 # The endings of images, which are no part of a name.
 ENDING = re.compile(r"(?:\.(?:ome|companion|tiff?|png|jpe?g|bmp|gif|webp|jp2|btf|tf[28]|czi|lif|lof|lsm|zvi|oib|oif|oir|vsi|ets|nd2?|stk|htd|dv|r3d|ims|ics|ids|svs"
                     r"|ndpis?|scn|bif|qptiff|mrxs|flex|xdce|dm[34]|mrc|sld|pic|afi|sif|spe|jpx))+$", re.I)
+# Never the name of an image: an empty one is a note, and no image that was lost on the way.
+WRITING = re.compile(r"\.(?:txt|text|md|csv|tsv|log|json|xml|html?|ya?ml|ini|cfg|conf|rtf|pdf|docx?|xlsx?|pptx?|r|py|ijm|sha256|md5)$", re.I)
 NESTED = 3  # a ZIP in a ZIP in a ZIP
 
 
@@ -257,7 +259,7 @@ def look(chosen: Iterable[File], scratch: Path, room: Callable[[int], bool], ali
                 looked.none(file, "format_not_read_yet", found[1], form=".zarr")
             continue
         if not file.bytes:
-            looked.none(file, "empty")
+            looked.none(file, "not_an_image" if WRITING.search(file.path) and not INDEX.search(file.path) else "empty")
             continue
         if not file.place.exists() and skipped(file) == "":  # an entry of a ZIP that waits, as all that is read with it does
             looked.all.append(file)

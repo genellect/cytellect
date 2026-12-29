@@ -15,6 +15,7 @@ import numpy as np
 from .experiment_comparison_text import over_units
 from .field_bands import label_areas
 from .masks import region_boxes
+from .one_colour import of_all
 from .pixel_values import numbers
 from .plane_pictures import LONGEST_SIDE
 
@@ -107,11 +108,31 @@ def image_channels(canonical) -> tuple[str | None, str | None, dict[str, str]]:
     measured = measured or gate.get("channel_id")
     region = canonical.get("region") or (sources[0].get("region_set") if sources else {}) or {}
     counterstain = region.get("defining_channel_id")
-    if measured == counterstain:
+    if measured is not None and ((sources[0].get("measured_channel_id") if sources else None) or measured) == counterstain:
         counterstain = None
+    elif counterstain is not None and counterstain == measured:  # the ID of the measured stain shows the nuclei in the first image
+        counterstain = f"{counterstain} (nuclei)"
+    if nuclei := _of_the_nuclei(sources):
+        names[counterstain or region["defining_channel_id"]] = nuclei.get("stain") or nuclei.get("label") or nuclei["channel_id"]
+    if read := canonical.get("channel"):
+        names[read["channel_id"]] = read.get("stain") or read.get("label") or read["channel_id"]
     if measured is None:
         measured, counterstain = counterstain, None
     return measured, counterstain, names
+
+
+def _of_the_nuclei(sources) -> dict[str, Any]:
+    """What the images show their nuclei with."""
+    found = [item["channel"] for source in sources if (region := source.get("region_set") or {}).get("source") == "stardist_nuclear"
+             for item in source.get("channel_provenance") or [] if item["channel"]["channel_id"] == region.get("defining_channel_id")]
+    return of_all(found) if found else {}
+
+
+def ids_in(source, measured, counterstain) -> tuple[str | None, str | None]:
+    """The IDs of both stains in one image: that of the nuclei can be another one there (one_colour.py)."""
+    region = source.get("region_set") or {}
+    own = region.get("defining_channel_id") if region.get("source") == "stardist_nuclear" else counterstain
+    return source.get("measured_channel_id") or measured, own if counterstain else None
 
 
 def _regions_of(canonical, field_id) -> list[tuple[int, float]]:

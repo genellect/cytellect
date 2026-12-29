@@ -652,42 +652,46 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **目的** 画像 1 視野を登録する処理を、PC 版の窓口と、保管先から受け取る窓口（W13-3）で共有する。
 
-**いまの動き** 同じ手順が 2 つある。`api/regions.py` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py` の `upload_ome`（1 つの OME-TIFF）。どちらも、`draft` を開き（K4-3）、受信、ハッシュ値、同じ依頼の確認、読み取り、上限の確認、DB への登録を、同じファイルの `save_region_field` と `save_ome` で行う。
+**前の動き** 同じ手順が 2 つあった。`api/regions.py` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py` の `upload_ome`（1 つの OME-TIFF）。どちらも、受信、ハッシュ値、同じ依頼の確認、読み取り、上限の確認、DB への登録を、別々に書いていた。
 
-**変えるもの** `api/registration.py`（新規）、`api/regions.py`、`api/region_ome.py`（受信だけを残す）、`tests/test_region_upload_idempotency.py`（差し替える先の名前を `registration.read_region_channel` と `registration.sha256` に変える）、`tests/test_registration.py`（新規）。
+**登録する所と、まとめる範囲**（2026-12-28 のコードで確かめた）
+
+| 所 | 登録 | 理由 |
+|---|---|---|
+| 染色ごとの TIFF（`upload_region_field`）、OME-TIFF（`upload_ome`） | `register_field` | 受け取るものと読み方のほかは、同じ手順 |
+| 旧形式の 3 染色（`api/app.py` の `upload_field`） | 受信（`receive`）と失敗の答え（`refusing`）だけを共有する | 行の中身と確認の順番が違い、同じ依頼を見分ける番号がない。Web サービスでは登録しない窓口 |
+| 作り物の画像（`api/app.py` の `synthetic`） | 別のまま | 6 枚を 1 つの取引で足す。N4 で外す |
+| 取り込み（`worker/imports.py`。どの形式のファイルも読む） | 別のまま | 解析の台が、読み終えたファイルと行を持っている。容量は受け取る時に数え終わっていて、台が仕事をまだ持っているかを同じ取引で確かめ、前の画像との入れ替えもまとめて行う。共有するのは `next_position` だけ |
+
+**変えるもの** `api/registration.py`（新規）、`api/regions.py`（2 つの窓口。受け取って渡すだけ）、`api/region_ome.py`（読み取りと画素の大きさの窓口が残る）、`api/app.py`（旧形式の画像と CSV の窓口）、`api/upload_guard.py`、`tests/test_registration.py`（新規）、差し替える先の名前が変わる試験。
 
 **仕様**
 
 ```python
-FIELD_LIMIT = 256 * 1024**2          # いまの値。2 か所の数字をここに集める
+FIELD_LIMIT = 256 * 1024**2          # 1 視野のファイルの合計
 
 @dataclass(frozen=True)
-class SentFile:   path: Path; sha256: str; bytes: int      # 手元のファイルから測った値。送り手の申告は入れない
-@dataclass(frozen=True)
-class Submission: kind: Literal["channels", "ome"]; client_upload_id: str | None = None
-                  display_name: str | None = None; specification: RegionFieldInput | None = None
+class OmeInput: client_upload_id: str | None = None; display_name: str | None = None      # 染色ごとの画像では RegionFieldInput
 
-def register_field(store, settings, *, wid, fid, draft, submission, files, touch,
-                   confirm: Callable[[Connection], None] | None = None,
-                   keep_arrays=True) -> tuple[dict, bool]: ...                 # draft は store.files.draft(...)（K4-3）
-async def receive_field(store, settings, wid, submission, uploads, touch) -> dict: ...   # PC 版の 2 つの窓口
+def receive(folder, uploads) -> dict: ...            # <スロット>.tif に書き、書いたファイルから {"sha256", "bytes"} を測る
+def refusing(store, unreadable): ...                 # with で囲む。失敗を、決まった答え（413、422）に替える
+def register_field(store, settings, touch, wid, fid, draft, sent, inputs) -> dict: ...    # draft は store.files.draft(...)（K4-3）
+def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...                # PC 版の 2 つの窓口
 ```
 
-`register_field` の順番は、いまと同じにする：(1) 合計が 256 MiB を超えたら 413 `field_upload_limit`。(2) 取引の中で、同じ `client_upload_id` の行を探す。指紋が同じならその行を返し、違えば 409 `region_upload_id_conflict`。(3) 取引の外で読み取り、`image_info` を作る。(4) `draft.publish()` を 1 回呼び、ファイルを最後の場所に置く。(5) 取引の中で (2) をもう一度確かめ、上限（413 `workspace_limit`）と種類（409 `workflow_kind_mismatch`）を見て、行を足す。`position` は、K2-2 の `next_position(conn, wid)` で決める。`confirm` があれば、行を足す直前に、同じ取引の中で呼ぶ（W13-3 が使う）。(6) 行を足した時だけ `draft.keep()` を呼ぶ。
+順番は、前と同じ：(1) 受け取りながら数え、合計が 256 MiB を超えたら 413 `field_upload_limit`。(2) `client_upload_id` があれば、取引の中で、同じ番号の行を探す。指紋が同じならその行を返し、違えば 409 `region_upload_id_conflict`。(3) 取引の外で読み取り、`image_info` を作る。(4) `draft.publish()` を 1 回呼び、ファイルを最後の場所に置く。(5) 取引の中で (2) をもう一度確かめ、上限（413 `workspace_limit`）と種類（409 `workflow_kind_mismatch`）を見て、行を足す。`position` は、`next_position(conn, wid)`（K2-2）で決める。(6) 行を足した時だけ `draft.keep()` を呼ぶ。
 
-- 指紋の作り方は、`channels` と `ome` で違う。どちらも、いまの文字列のまま変えない（保存済みの行と比べるため）。
-- `workspaces.bytes` は `bytes = bytes + <合計>` と SQL の中で足す。先に読んだ値に足すと、同時の登録で消える（DB-03）。
-- `channels` では、中身と名前が同じで `identity_source` だけが違う画像も、いまと同じく、既存の画像を返す。
-- 答えの 2 つ目は、新しく作ったかどうか。
+- `inputs` は、手元のファイルから測った値。送り手の申告は入れない。
+- 新しく作ったかどうかは、`draft.kept` でわかる。
+- 指紋の作り方は、染色ごとと OME で違う。どちらも、前の文字列のまま変えない（保存済みの行と比べるため）。
+- `workspaces.bytes` は `bytes = bytes + <合計>` と SQL の中で足す（DB-03）。
+- 染色ごとの画像では、中身と名前が同じで `identity_source` だけが違う画像も、前と同じく、既存の画像を返す。
 - 確定の答えが届かず、成否がわからない時（`CommitUnanswered`。K2-2）は、ファイルを消さない。行のないファイルは、夜間の掃除（K16-2）が消す。
-- 受け取る前の確認（`upload_guard.py`、CSV の取り込みを含む）と受け取りの DB の読み書きは、スレッドで行う。いまはイベントループの中で待つので、ロックが空くまで、ほかの依頼も止まる。
-- `draft.publish()` の戻り値を、`fields.storage` に入れる（PC 版では `null`。K5-2 が、いまの 2 つの窓口にも入れた）。
-- 保管先の失敗（`files.STORAGE_FAULTS`）は、読めない画像（422）に替えずに通す（K5-2）。
-- `keep_arrays=False` の時は、`channel-<番号>.npy` と `labels.npy` を書かず、書いた時と同じハッシュ値だけを計算する。値は同じになる（試作で、`image_info` が一致した）。Web サービスでは、配列は、要る時に元画像から作り直す（K5-1）。
+- 受け取る前の確認（`upload_guard.py`）と、受け取った後の読み書き（CSV の取り込みを含む）は、スレッドで行う。前はイベントループの中で待ったので、画像を読む間とロックを待つ間、ほかの依頼も止まった。始めた登録は、依頼が取り消されても終わりまで進む。
+- `draft.publish()` の戻り値を、`fields.storage` に入れる（PC 版では `null`）。保管先の失敗（`files.STORAGE_FAULTS`）は、読めない画像（422）に替えずに通す（K5-2）。
+- 配列を書かない引数 `keep_arrays` と、行を足す直前に呼ぶ `confirm` は、使う所と一緒に W13-3 が足す。
 
-**手順** 1. いまの 2 つの窓口に、答えと DB の行を固定する試験を足す。2. `registration.py` を作り、`regions.py`、`region_ome.py` の順に替える。3. `keep_arrays=False` を足す。4. ブランチで、基準との比較（E1）と Windows の試験を動かす。
-
-**試験** `tests/test_registration.py`：登録済みの公開画像 2 枚で、`keep_arrays` の 2 通りの `image_info` が同じ。DB-03：25 MB 相当の 18 視野を 18 個のスレッドで登録し、`workspaces.bytes` が合計と 1 バイトも違わず、行が 18。既存の `tests/test_region_upload_idempotency.py`、`tests/test_upload_guard.py`、`tests/test_region_ome.py`。コマンド：`uv run pytest tests/test_registration.py tests/test_region_upload_idempotency.py tests/test_upload_guard.py`
+**試験** `tests/test_registration.py`：登録済みの公開画像 7 通り（8・16 ビット、1 色から 4 色、輪郭、OME、大きさ）で、保存したファイル、ハッシュ値、行。窓口を通した時と、手元のファイルから直接登録した時で同じ。各段の失敗で何も残らず、同じ依頼をやり直せる。同じ依頼を 2 つ同時に送ると 1 件。18 件を同時に登録して、`workspaces.bytes` と `position` が合う。画像を読む間も、ほかの依頼に答える。取り消した依頼が、行だけ、ファイルだけを残さない。既存の `tests/test_region_upload_idempotency.py`、`tests/test_upload_guard.py`、`tests/test_region_ome.py`、`tests/test_files.py`、`tests/test_capacity.py`。SQLite と PostgreSQL の両方で行う。コマンド：`uv run pytest tests/test_registration.py tests/test_region_upload_idempotency.py tests/test_upload_guard.py`
 
 **完了の条件** PC 版の答え、保存するファイル、DB の行が変わらない。
 
@@ -701,7 +705,7 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 
 **目的** 画面が、画像を保管先へ直接送れるようにする。受け付け、続きの確認、取り消しの 3 つの窓口を作る。
 
-**いまの動き** 画像は API を通る（`api/regions.py:167`、`api/region_ome.py:146`）。入口と Cloud Run を通せる本文は 32 MiB までなので、クラウドでは使えない。
+**いまの動き** 画像は API を通る（`api/regions.py` の `upload_region_field` と `upload_ome`）。入口と Cloud Run を通せる本文は 32 MiB までなので、クラウドでは使えない。
 
 **変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0021_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
 
@@ -751,9 +755,10 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 |---|---|---|---|---|
 | 1 | 1-12 | 中 | W13-2、K5-2 | なし |
 
-**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。
+**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。 W13 は、画像の取り込みの窓口 `POST /v1/workspaces/{wid}/imports` も Web サービスで開く（選んだファイルは保管先へ直接送り、読み取りは K12 で動く）。
 
 **変えるもの**
+- `api/registration.py`：`register_field` に、`keep_arrays`（既定は `True`）と `confirm: Callable[[Connection], None] | None` を足す。`keep_arrays=False` の時は、`channel-<番号>.npy` と `labels.npy` を書かず、書いた時と同じハッシュ値だけを計算する（試作で、`image_info` が一致した）。Web サービスでは、配列は、要る時に元画像から作り直す（K5-1）。`confirm` は、行を足す直前に、同じ取引の中で呼ぶ。
 - `api/cloud/uploads.py`、`web/lib/cloud-messages.ts`（`upload_incomplete`「届いていない画像があります。もう一度送ってください。」と `upload_hash_mismatch`）、`scripts/measure_upload_memory.py`（新規）。
 - `api/cloud/app.py`：K7 の外す窓口の一覧に、画像を本文で受ける 3 つを足す（`POST` の `/v1/intake/inspect`、`/v1/workspaces/{wid}/region-fields`、`/v1/workspaces/{wid}/region-fields/ome`）。
 - 画像を読む子プロセスの始めに `give_memory_back()`（`api/cloud/cache.py`、K5-1）を呼ぶ。API のプロセスは、起動の時に呼んでいる。
@@ -765,17 +770,18 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 2. 各ファイルを保管先に問い合わせる。ないものがあれば 409 `upload_incomplete`。
 3. `store.files.taking(1.8 × 申告した合計 + 20 MiB)`（K5-1）の中で、4 と 5 を行う。1 つの台の 256 MiB を、縮小画像を描く依頼などと分け合う。これを超える 1 件は、それだけで通る。誰も進まない時間が 120 秒続けば 503 `busy_try_again`。
 4. 1 つずつ読みながら SHA-256 を計算し、`draft` のフォルダーに書く。大きさか値が申告と違えば、保管先のそのファイルを消し、422 `upload_hash_mismatch`。受け付けは残るので、同じ受け付けで送り直せる（同じ名前には上書きできないので、消してから新しい住所を渡す）。
-5. `store.files.draft(wid, "fields", <field_id>, received={"ch0.tif": "<incoming/ の名前>", …})`（K5-2）と `register_field(…, keep_arrays=False)`。`publish()` は何も書かず、送られた場所を指す `storage` を返す。読めない画像は、いまと同じ 422 のコード。この時は受け付けも取り消す。
+5. `store.files.draft(wid, "fields", <field_id>, received={"ch0.tif": "<incoming/ の名前>", …})`（K5-2）と `refusing(…)` の中で、`register_field(…, keep_arrays=False)`。`publish()` は何も書かず、送られた場所を指す `storage` を返す。読めない画像は、いまと同じ 422 のコード。この時は受け付けも取り消す。
 6. 画像の行を足すのと同じ取引で（`register_field` の `confirm`）、受け付けがまだ `reserved` で期限内であることを確かめ、`completed` にする。違えば 410 `upload_expired` で、行を足さない。画像を 201 で返す。`incoming/` のファイルは消さない。
 
 - 5 の画像を読む所は、メモリーと時間に上限のある子プロセスで動かす（`forkserver`。部品を先に読み込み、起こす時間を短くする）。1 つの台で、ほかの研究室の依頼も動いているため。上限を超えたら、読めない画像と同じ 422 にする。上限の値は、下の「メモリー」の試験で測って決める。
 - どこで止まっても、もう一度呼べば続きから終わる。画像は、行が入るまで見えない。6 を 1 つの取引にするのは、登録と取り消しが同時に来た時に、消えたファイルを指す画像を残さないため。
-- 既存の画像が返った時も、受け付けを `completed` にする（同じ取引で。`confirm` は呼ばれないため）。
+- 既存の画像が返った時（`draft.kept` が偽）も、受け付けを `completed` にする。`confirm` は呼ばれないため、続く取引で行う。
 - 同じ受け付けが 2 回同時に終わろうとしても、行は 1 つになる（`register_field` の 2 回目の確認）。保管先に書かないので、置き場所の食い違いは起きない。
 - 取り消しは、取引の中で `reserved` の行だけを `expired` にし、確定した後にファイルを消す。`completed` の受け付けのファイルは消さない。
 - 保管先につながらない時は 503 `busy_try_again`。受け付けは残る。
 
 **試験** `tests/test_cloud_uploads.py`
+- 登録済みの公開画像で、`keep_arrays` の 2 通りの `image_info` が同じ（`tests/test_registration.py` に足す）。
 - OS-03：保管先のファイルの 1 バイトを変えると 422。変えたファイルが消え、送り直すと登録できる。
 - DB-03 を `complete` でもう一度行う：25 MB の視野 18 件を同時に終えて、`workspaces.bytes` が合計と 1 バイトも違わず、行が 18、`position` が 0 から 17 で重ならない。SQLite と PostgreSQL の両方で行う。
 - 同じ `complete` を 4 つ同時に呼ぶと、画像は 1 件。`complete` と取り消しを同時に呼ぶと、画像が開けるか、画像がないかのどちらかになる（50 回くり返す）。
@@ -800,6 +806,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
 | 1 | 1-12 | 中 | W02 | なし。PC 版は、いまの `POST /v1/intake/inspect` を使い続ける |
+
+**2026-12-25：この作業で作ったブラウザーの判定は、[どんな画像も開く設計](../open-any-image/plan.md)の R4 でなくした。** 選んだファイルは、文書など画像ではないと名前で言い切れるものを除き、判定せずに送る。下は、作った時の記録。
 
 **目的** 選んだ画像の種類、大きさ、チャンネル、縮小画像を、送らずにブラウザーの中で調べる。いまは確認のために 1 回、登録のためにもう 1 回送っている。
 
@@ -836,6 +844,8 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
 | 1 | 1-12 | 大 | W13-3、W14-1、W09-1 | なし。PC 版は 1 視野ずつ API へ送る |
+
+**2026-12-25：[どんな画像も開く設計](../open-any-image/plan.md)の R4 で、画面の送り方を「取り込み」（`web/lib/workspace/imports.ts`）に替えた。** 下の「いまの動き」と「変えるもの」は前の形なので、始める前に書き直す。続きから送ること、同時に送る数、届いた画像から出すことは、PC 版ではもうできる。
 
 **目的** 1 視野目を最初に、その後は同時に 4 枚まで、それぞれ 1 回だけ送り、届いた視野から登録する。
 
@@ -884,6 +894,8 @@ sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
 | 1 | 1-12 | 中 | W14-2 | なし |
+
+**2026-12-25：[どんな画像も開く設計](../open-any-image/plan.md)の R4 で、画面の送り方を「取り込み」（`web/lib/workspace/imports.ts`）に替えた。** 下の「いまの動き」と「変えるもの」は前の形なので、始める前に書き直す。続きから送ること、同時に送る数、届いた画像から出すことは、PC 版ではもうできる。
 
 **目的** 画面を開き直しても、届いていない画像だけを送って終えられるようにする。どの画像に核が写っているかを、送る前に決められるようにする。
 
