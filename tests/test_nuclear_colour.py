@@ -1,0 +1,40 @@
+"""Which colour shows the nuclei, on registered public images. How often it is right on many: docs/validation.md."""
+from pathlib import Path
+
+import numpy as np
+import pytest
+import tifffile
+from cytellect_analysis.nuclear_colour import that_shows_nuclei
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def cells(name):
+    return np.asarray(Image.open(ROOT / f"apps/web/public/samples/bbbc007-a9-{name}.webp").convert("L"))
+
+
+def test_nuclei_are_told_from_actin_in_any_order_type_and_size():
+    dna, actin = cells("dna"), cells("actin")
+    assert that_shows_nuclei({"c1": dna, "c2": actin}) == "c1" and that_shows_nuclei({"c1": actin, "c2": dna}) == "c2"
+    brighter = {"c1": actin.astype(np.uint16) * 200, "c2": dna.astype(np.float32) / 1000 - 3}
+    assert that_shows_nuclei(brighter) == "c2"
+    assert that_shows_nuclei({name: np.kron(plane, np.ones((4, 4), plane.dtype)) for name, plane in brighter.items()}) == "c2"
+
+
+def test_nothing_is_said_where_the_pixels_do_not_tell():
+    dna, actin, empty = cells("dna"), cells("actin"), np.zeros((264, 264), np.uint8)
+    # Two colours of the nuclei; none; one colour alone; empty or tiny ones; values that are no numbers.
+    assert that_shows_nuclei({"c1": dna, "c2": dna.T}) is None
+    assert that_shows_nuclei({"c1": actin, "c2": actin.T}) is None
+    assert that_shows_nuclei({"c1": dna}) is None and that_shows_nuclei({}) is None
+    assert that_shows_nuclei({"c1": empty, "c2": empty}) is None and that_shows_nuclei({"c1": empty[:5, :5], "c2": empty[:5, :5]}) is None
+    assert that_shows_nuclei({"c1": np.full((264, 264), np.nan, np.float32), "c2": actin}) is None
+    # Beside an empty colour it still is one.
+    assert that_shows_nuclei({"c1": empty, "c2": dna}) == "c2"
+
+
+@pytest.mark.parametrize("well", ["A01", "A06", "A12"])
+def test_it_is_never_the_other_colour_of_a_plate(well):
+    planes = {name: tifffile.imread(ROOT / f"fixtures/public/bbbc013/{well}-{name}.tif") for name in ("gfp", "dapi")}
+    assert that_shows_nuclei(planes) in ("dapi", None)

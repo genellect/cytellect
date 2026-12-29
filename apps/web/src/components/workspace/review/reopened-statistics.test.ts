@@ -84,6 +84,21 @@ describe("an analysis that is opened again", {timeout: 30_000}, () => {
     await open();
     expect(host.textContent).not.toContain(EARLIER);expect(shown().figure).toBe("saved");
   });
+  it.each([["while its images were still being read", true], ["after its images were read", false]])("shows the saved result of the images that are left, when it came %s", async (_when, loading) => {
+    // The newest result is that of all images; an earlier one is that of the images that are left.
+    const all = comparison("all", "not_stated"), left = {...comparison("left", "not_stated"), source_fields: all.source_fields.filter(field => field.field_id !== "f4")};
+    api.request.mockImplementation(async (path: string) => {
+      if (path === "/v1/workspaces/w/jobs") return ["left", "all"].map((id, index) => ({id, kind: "statistics", state: "succeeded", created: index + 1, calculated_at: index + 1, analysis_mode: "region-experimental-unit", analysis_version: "2.1.0"}));
+      if (path === "/v1/workspaces/w") return {id: "w", active_revision: null};
+      const result = /^\/v1\/jobs\/([^/]+)\/result/.exec(path);if (result) return structuredClone(result[1] === "all" ? all : left);
+      throw new Error(`not in this API: ${path}`);
+    });
+    const without = (items: Item[]) => items.map(item => item.fieldId === "f4" ? {...item, excluded: true} : item);
+    await open(without, {loading});
+    await open(without);
+    expect([...host.querySelectorAll("details")].at(-1)!.textContent).toBe("元の視野（保存時の解析版）F1F2F3");
+    expect(host.textContent).not.toContain(EARLIER);expect(shown().figure).toBe("saved");expect(posts).toEqual([]);
+  });
   it("follows a change of another part that is drawn together with its own save", async () => {
     // Nothing saved yet: leaving the settings saves them.
     api.request.mockImplementation(async (path: string) => {if (path === "/v1/workspaces/w/jobs") return [];throw new Error(`not in this API: ${path}`);});

@@ -379,15 +379,36 @@ def test_images_that_were_detected_with_other_settings_are_named_and_not_compare
     assert together["measured_otherwise"] == [] and len(together["comparisons"][0]["units"]) == 4
 
 
-def test_an_image_whose_colours_were_named_since_is_named_and_not_compared(experiment):
-    """A saved set of results refuses colours of two meanings: what is shown could not be kept."""
+def test_an_image_whose_colours_have_other_roles_is_compared_all_the_same(experiment):
+    """What a colour is said to show is asked where one is read (one_colour.py), as for a saved set of results."""
     _, app, _, _, rid, fids = experiment
     own = app.state.store.one(revisions, id=rid)["config"]
     channel = own["field_snapshot"][fids[0]]["image_info"]["channels"][0]["channel_id"]
     later = copied(experiment, "named-since", channel_assignments={"version": 1, "assignments": [{"channel_id": channel, "role": "nuclei"}]})
     answer = live(experiment, results=[*images(rid, fids)[:3], *images(later, fids)[3:]])
-    assert answer["measured_otherwise"] == [fids[3]] and len(answer["comparisons"][0]["units"]) == 3
-    assert live(experiment, results=images(later, fids))["measured_otherwise"] == []
+    assert answer["measured_otherwise"] == [] and answer["comparisons"][0]["other_stains"] == [] and len(answer["comparisons"][0]["units"]) == 4
+
+
+def test_an_image_that_shows_another_stain_in_this_channel_is_named_and_not_in_the_figure(experiment):
+    _, app, _, _, _, fids = experiment
+    store = app.state.store
+    kept = {fid: store.one(fields, id=fid)["image_info"] for fid in fids}
+
+    def as_named(stains):
+        with store.transaction() as conn:
+            for fid, stain in stains.items():
+                own = kept[fid]["channels"][0]
+                conn.execute(update(fields).where(fields.c.id == fid).values(
+                    image_info={**kept[fid], "channels": [{**own, "stain": stain, "label": stain} if stain else own]}))
+    as_named(dict(zip(fids, ("NPM1", "NPM1", "NPM1", "FBL"), strict=True)))
+    try:
+        named = measured_anew(experiment, fids, "raw_intensity", "1.1.0")
+        mean, size = live(experiment, measure(selection={**SELECTION, "metric": "mean"}), measure(selection={**SELECTION, "metric": "area_px", "channel_id": None}),
+                          results=images(named, fids))["comparisons"]
+    finally:
+        as_named(dict.fromkeys(fids))
+    assert [(row["stain"], row["field_ids"]) for row in mean["other_stains"]] == [("FBL", [fids[3]])] and fids[3] not in mean["images"]
+    assert size["other_stains"] == [] and len(size["images"]) == 4  # a size reads no stain
 
 
 def test_nucleoli_are_left_to_the_statistics_job(experiment):

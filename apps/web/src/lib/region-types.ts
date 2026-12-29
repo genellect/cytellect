@@ -22,6 +22,9 @@ export type RegionReport=Schema["RegionReport"]|Schema["RegionReportV2"];
 export type RegionMeasurementPolicy=Schema["RegionMeasurementPolicy"]|Schema["RawIntensityPolicy"]|Schema["AutomaticBackgroundPolicy"];
 export const regionRecipe:Required<Schema["RegionRecipe"]>={id:"region-2d",version:"1.0.0",region_set_id:"regions",label:"測定領域",source:"manual",defining_channel_id:null};
 export const regionMetricLabels={area_px:"面積 / px²",area_um2:"面積 / µm²",mean:"平均（原値）",median:"中央値（原値）",integrated:"積算（原値）",mean_corrected:"平均（背景補正）",median_corrected:"中央値（背景補正）",integrated_corrected:"積算（背景補正）"};
+const counted:Record<string,string>={nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞",cells:"細胞"};
+/** What a measured field without any region shows: a number like those beside it. An empty field is a result, not a failure. */
+export const noRegionsLabel=(regionSetId?:string|null)=>counted[regionSetId??""]?`${counted[regionSetId??""]} 0`:"領域なし";
 export type RegionMetric=keyof typeof regionMetricLabels;
 export type RegionComparisonRequest=Schema["RegionComparisonRequest"];
 

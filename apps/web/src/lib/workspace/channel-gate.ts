@@ -21,6 +21,13 @@ export function recordedChannelGate(result:ChannelGateResult):ChannelGateFilter 
   return {...result.filter,reference_sha256:digest};
 }
 
+/** What becomes of a saved filter when its decision is made again for the present nuclei. `new`: it had none, because the service put the
+ * threshold back to automatic after an image was read in another way (`threshold_note`): this is its decision now. `same`: it holds.
+ * `other`: the nuclei or the images have changed since, and the researcher decides. */
+export function decisionAgain(filter:Pick<ChannelGateFilter,"reference_sha256">,result:Pick<ChannelGateResult,"record">):"new"|"same"|"other" {
+  return !filter.reference_sha256?"new":result.record.decision_sha256===filter.reference_sha256?"same":"other";
+}
+
 /** Changing inputs invalidates a classification. The returned digest itself is not an input choice. */
 export function channelGateChoices(filter:ChannelGateFilter){const {reference_sha256:_,...choices}=filter;void _;return choices;}
 export function channelGateInputSignature(workspace:string,target:string,sources:Array<{field:string;revision:string}>,metadata:unknown,filter:ChannelGateFilter|null){

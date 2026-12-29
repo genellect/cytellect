@@ -1,4 +1,5 @@
 """Raster labels are canonical; polygons are edit inputs/display derivatives."""
+from collections.abc import Collection
 from pathlib import Path
 
 import numpy as np
@@ -63,8 +64,8 @@ def validate_label_array(labels):
         let_go(labels)
 
 
-def region_boxes(labels: np.ndarray) -> dict[int, tuple[slice, slice]]:
-    """The bounding box of every nonzero label, in label order.
+def region_boxes(labels: np.ndarray, only: Collection[int] | None = None) -> dict[int, tuple[slice, slice]]:
+    """The bounding box of every nonzero label, or of those of ``only``, in label order.
 
     ``labels[box] == label`` selects the same pixels in the same (row) order as ``labels == label``, so every value read
     through it is the same, without reading the whole field once per region.
@@ -73,12 +74,19 @@ def region_boxes(labels: np.ndarray) -> dict[int, tuple[slice, slice]]:
     for rows in band_rows(labels.shape):
         # Saved labels can be large and sparse, so they are compacted for find_objects.
         band = labels[rows]
-        inside = band > 0
+        inside = band > 0 if only is None else np.isin(band, list(only))
+        top = left = 0
+        if only is not None:  # a few regions: what follows looks at the part of the field that they lie in
+            high, wide = (np.flatnonzero(inside.any(axis=axis)) for axis in (1, 0))
+            if not len(high):
+                continue
+            top, left = int(high[0]), int(wide[0])
+            band, inside = (part[top:high[-1] + 1, left:wide[-1] + 1] for part in (band, inside))
         present = np.unique(band[inside])
         compact = np.zeros(band.shape, np.int64)
         compact[inside] = np.searchsorted(present, band[inside]) + 1
         for label, (ys, xs) in zip(present.tolist(), ndi.find_objects(compact), strict=True):
-            ys = slice(ys.start + rows.start, ys.stop + rows.start)
+            ys, xs = slice(ys.start + top + rows.start, ys.stop + top + rows.start), slice(xs.start + left, xs.stop + left)
             if label in boxes:  # begun in an earlier band
                 above, beside = boxes[label]
                 ys, xs = slice(above.start, ys.stop), slice(min(beside.start, xs.start), max(beside.stop, xs.stop))
@@ -144,12 +152,12 @@ def detect_nucleoli(nuclei, ncl, dapi, recipe: Recipe):
         states[int(nucleus)] = "candidate" if (labels[region] > 0).any() else "none"
     return labels, states
 
-def contours(labels, every: int = 1):
-    """The outline of every region. Of its corners, about one for each pixel along the line, every second, third ... can be
-    kept, but not fewer than eight: the outline then stays within half as many pixels."""
+def contours(labels, every: int = 1, only: Collection[int] | None = None):
+    """The outline of every region, or of those of ``only``. Of its corners, about one for each pixel along the line, every second,
+    third ... can be kept, but not fewer than eight: the outline then stays within half as many pixels."""
     result = []
     validate_label_array(labels)
-    for label, box in region_boxes(labels).items():
+    for label, box in region_boxes(labels, only).items():
         inside = labels[box] == label
         local = np.zeros((inside.shape[0] + 2, inside.shape[1] + 2))
         local[1:-1, 1:-1] = inside
