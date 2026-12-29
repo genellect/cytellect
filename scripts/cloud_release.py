@@ -46,6 +46,7 @@ SECRETS = {
 # The names of staging in the example of the entry's settings: the Worker's, and that of the relay it is bound to.
 ENTRY_NAMES = ('name = "cytellect-app-staging"', 'service = "cytellect-proposal-staging"')
 COMMIT = re.compile(r"[0-9a-f]{40}")
+STAGING = ".github/workflows/cloud-staging.yml"  # the only workflow whose artifacts are placed
 # The number that Cloudflare gives a version of a Worker.
 WORKER_VERSION = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # Of `Verify`, what has to have passed on a commit. A failure on Windows alone does not hold the Web service back.
@@ -115,6 +116,21 @@ def git(*arguments: str, root: Path = ROOT) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True, encoding="utf-8", check=False)
 
 
+def main_history(root: Path = ROOT) -> set[str]:
+    """The commits that main itself had. Whoever may push can give a tag the name main, but cannot put a commit in here."""
+    listed = git("rev-list", "--first-parent", "refs/remotes/origin/main", root=root)
+    if listed.returncode:
+        raise ReleaseError("cloud_release_history_unreadable")
+    return set(listed.stdout.split())
+
+
+def screens_version(origin: str) -> str | None:
+    """The commit of the screens that people get now. After a release that was cancelled it is not that of the API."""
+    answer = cloud_check.ask(origin, "/version.json")
+    commit = answer.field("commit") if answer and answer.status == 200 else ""
+    return commit if COMMIT.fullmatch(commit) else None
+
+
 def live_version(origin: str) -> str | None:
     """The commit of the API that people use now, or None where it does not say so: it was never placed, or is broken."""
     if not cloud_check.ADDRESS.fullmatch(origin):
@@ -128,28 +144,34 @@ def live_version(origin: str) -> str | None:
     return None
 
 
-def decide(commit: str, live: str | None, asked: bool, root: Path = ROOT) -> dict[str, str]:
-    """What to do with a commit of main, and the version to put back when it fails: `release`; `same`, which is placed again, for
+def decide(commit: str, live: str | None, asked: bool, root: Path = ROOT, screens: str | None = None) -> dict[str, str]:
+    """What to do with a commit of main, the version that is live (`found`), and the one to put back when it fails (`before`): `release`; `same`, which is placed again, for
     instance after a key was changed; `nothing`, only documents differ; `older`, the version that is live came later. A commit that
     a person asked for by its number is placed in each case."""
     def contains(later: str, earlier: str) -> bool:
         return git("merge-base", "--is-ancestor", earlier, later, root=root).returncode == 0
 
-    if not COMMIT.fullmatch(commit) or not contains("refs/remotes/origin/main", commit):
+    def known(version: str | None) -> bool:
+        return version is not None and git("cat-file", "-e", f"{version}^{{commit}}", root=root).returncode == 0
+
+    if commit not in main_history(root):
         raise ReleaseError("cloud_release_commit_not_on_main")
-    if live is None or git("cat-file", "-e", f"{live}^{{commit}}", root=root).returncode:
-        return {"answer": "release", "commit": commit, "before": ""}
+    if live is None or not known(live):
+        return {"answer": "release", "commit": commit, "before": "", "found": live or ""}
     if live == commit:  # There is no other version to go back to.
-        return {"answer": "same", "commit": commit, "before": ""}
+        return {"answer": "same", "commit": commit, "before": "", "found": live}
     answer = "release"
     if not asked and contains(live, commit):
         answer = "older"
     elif not asked:
-        changed = git("diff", "--name-only", "--no-renames", "-z", live, commit, root=root)
-        if changed.returncode:
-            raise ReleaseError("cloud_release_changes_unreadable")
-        answer = "release" if any(areas_for(path) for path in changed.stdout.split("\0") if path) else "nothing"
-    return {"answer": answer, "commit": commit, "before": live}
+        paths: list[str] = []
+        for version in {live, screens} if known(screens) else {live}:
+            changed = git("diff", "--name-only", "--no-renames", "-z", version, commit, root=root)
+            if changed.returncode:
+                raise ReleaseError("cloud_release_changes_unreadable")
+            paths += [path for path in changed.stdout.split("\0") if path]
+        answer = "release" if any(map(areas_for, paths)) else "nothing"
+    return {"answer": answer, "commit": commit, "before": live, "found": live}
 
 
 # What the tools of the makers and GitHub say
@@ -166,16 +188,26 @@ def checks(jobs: str, _: str) -> str:
     return "passed"
 
 
-def artifact(found: str, name: str) -> str:
-    """The number of the newest artifact of this name that a run on main left, from a line of JSON for each one of the name. A pull
-    request can leave one of the same name, also from a fork whose branch is called main: its run has the number of another
-    repository."""
+def github(path: str, fields: str) -> list[Any]:
+    """What GitHub answers, by `gh`: the `fields`, a line of JSON for each."""
+    asked = subprocess.run(["gh", "api", "--paginate", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/{path}", "--jq", fields],
+                           capture_output=True, text=True, encoding="utf-8", check=False)
+    if asked.returncode:
+        raise ReleaseError("cloud_release_github_unreachable")
+    return [json.loads(line) for line in asked.stdout.splitlines()]
+
+
+def artifact(name: str, history: set[str]) -> str:
+    """The number of the newest artifact of this name that cloud-staging.yml left when it ran on main. A pull request can leave one
+    of the same name, also from a fork whose branch is called main: its run has the number of another repository. A run that somebody
+    starts from a tag called main names the same branch, but does what the commit of the tag says: it has to be one of main's."""
     def on_main(one: dict[str, Any]) -> bool:
         run = one.get("workflow_run") or {}
-        return (one["name"] == name and one["expired"] is False and run.get("head_branch") == "main"
-                and isinstance(run.get("repository_id"), int) and run.get("head_repository_id") == run["repository_id"])
+        return (one["name"] == name and one["expired"] is False and run.get("head_branch") == "main" and run.get("head_sha") in history
+                and isinstance(run.get("repository_id"), int) and run.get("head_repository_id") == run["repository_id"]
+                and github(f"runs/{run['id']}", "{path}") == [{"path": STAGING}])
 
-    usable = [one for one in map(json.loads, found.splitlines()) if on_main(one)]
+    usable = [one for one in github(f"artifacts?name={name}&per_page=100", ".artifacts[]") if on_main(one)]
     if not usable:
         raise ReleaseError(f"cloud_release_artifact_missing: {name}")
     return str(max(usable, key=lambda one: (one["created_at"], one["id"]))["id"])
@@ -215,6 +247,13 @@ def entry_live(deployment: str, _: str) -> str:
     raise ReleaseError("cloud_release_entry_unknown")
 
 
+def entry_commit(deployment: str, _: str) -> str:
+    """The commit of that version, or `unknown`: cloud_place.sh gives each deployment of the entry the number of the commit that
+    people get. Another one, such as Wrangler's own after a key was changed, has none."""
+    message = (json.loads(deployment).get("annotations") or {}).get("workers/message") or ""
+    return message if COMMIT.fullmatch(message) else "unknown"
+
+
 def entry_new(written: str, _: str) -> str:
     """The version that Wrangler has just uploaded, from the file that it writes for programs (WRANGLER_OUTPUT_FILE_PATH)."""
     for line in map(json.loads, written.splitlines()):
@@ -226,10 +265,10 @@ def entry_new(written: str, _: str) -> str:
 # Each gets the text and the one argument of the command.
 READERS: dict[str, tuple[Callable[[str, str], str], str]] = {
     "checks": (checks, "Whether the checks of a commit passed"),
-    "artifact": (artifact, "The number of the artifact of this name"),
     "serving": (serving, "The version of the API that people use"),
     "kept": (kept, "The version of the API that was kept of this commit"),
     "entry-live": (entry_live, "The version of the entry that people use"),
+    "entry-commit": (entry_commit, "The commit of the entry that people use"),
     "entry-new": (entry_new, "The version of the entry that was just uploaded"),
 }
 
@@ -254,6 +293,9 @@ def main() -> int:
     deciding = commands.add_parser("decide", help="Whether to place a commit, as lines for GITHUB_OUTPUT")
     deciding.add_argument("--commit", required=True)
     deciding.add_argument("--asked", action="store_true", help="A person gave the number of the commit")
+    again = commands.add_parser("unchanged", help="Whether the version that `decide` found is still the live one")
+    again.add_argument("found", help="Empty where it was not known")
+    commands.add_parser("artifact", help="The number of the artifact of this name").add_argument("name")
     whole = commands.add_parser("fetched", help="Whether the files of a version are whole")
     whole.add_argument("folder", type=Path)
     whole.add_argument("--commit", required=True)
@@ -265,8 +307,14 @@ def main() -> int:
             document = json.loads(arguments.file.read_text(encoding="utf-8"))
             print(json.dumps(render(document, os.environ), ensure_ascii=False, indent=2))
         elif arguments.command == "decide":
-            decided = decide(arguments.commit, live_version(value("APP_ORIGIN", os.environ)), arguments.asked)
+            origin = value("APP_ORIGIN", os.environ)
+            decided = decide(arguments.commit, live_version(origin), arguments.asked, screens=screens_version(origin))
             print("\n".join(f"{name}={text}" for name, text in decided.items()))
+        elif arguments.command == "unchanged":
+            if (live_version(value("APP_ORIGIN", os.environ)) or "") != arguments.found:
+                raise ReleaseError("cloud_release_live_version_changed: start a new run")
+        elif arguments.command == "artifact":
+            print(artifact(arguments.name, main_history()))
         elif arguments.command == "fetched":
             fetched(arguments.folder, arguments.commit, os.environ["GITHUB_REPOSITORY"].split("/")[0])
         elif arguments.command in READERS:
@@ -277,7 +325,7 @@ def main() -> int:
     except ReleaseError as error:
         print(error, file=sys.stderr)
         return 1
-    except (KeyError, TypeError, ValueError):  # Not what the tool has said so far. Its text is not shown.
+    except (AttributeError, LookupError, OSError, TypeError, ValueError):  # Not what the tool has said so far. Its text is not shown.
         print(f"cloud_release_answer_unreadable: {arguments.command}", file=sys.stderr)
         return 1
     return 0

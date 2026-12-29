@@ -10,7 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: "Full 40-character SHA of a main commit to place, also an older one; empty takes the head of main"
+        description: >-
+          Full 40-character SHA of a main commit to place; empty takes the head of main. An older one works too, but not one from before a
+          migration of the database: that stops at the database
         required: false
         type: string
         default: ""
@@ -50,6 +52,7 @@ jobs:
       answer: ${{ steps.decide.outputs.answer }}
       commit: ${{ steps.decide.outputs.commit }}
       before: ${{ steps.decide.outputs.before }}
+      found: ${{ steps.decide.outputs.found }}
     env:
       COMMIT: ${{ inputs.commit || github.event.workflow_run.head_sha || github.sha }}
       ASKED: ${{ inputs.commit }}
@@ -104,7 +107,7 @@ jobs:
       PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with: {path: tools, sparse-checkout: scripts, persist-credentials: false}
+        with: {path: tools, sparse-checkout: scripts, fetch-depth: 0, persist-credentials: false} # the history says which runs were on main
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: {path: source, ref: "${{ needs.decide.outputs.commit }}", persist-credentials: false}
       - name: Whether this part is to be made
@@ -114,10 +117,9 @@ jobs:
         shell: bash
         run: |
           name="cloud-$COMMIT-$PART"
-          found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" --jq '.artifacts[]')
           if [ "$PART" != screen ] && ! grep -q " AS cloud-$PART\$" source/infra/Dockerfile.python; then
             echo "This version has no image $PART."
-          elif printf '%s' "$found" | python3 tools/scripts/cloud_release.py artifact "$name"; then
+          elif python3 tools/scripts/cloud_release.py artifact "$name"; then
             echo "It is there already."
           else
             echo "kind=$([ "$PART" = screen ] && echo screen || echo image)" >> "$GITHUB_OUTPUT"
@@ -140,20 +142,18 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cytellect-cloud-$PART"
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          digest=$(docker buildx imagetools inspect "$image:$COMMIT" --format '{{.Manifest.Digest}}' 2> /dev/null || true)
-          if [ -z "$digest" ]; then
-            context=()
-            if [ "$PART" = worker ]; then
-              mkdir -p "$RUNNER_TEMP/fiji-downloads"
-              context=(--build-context "fiji-downloads=$RUNNER_TEMP/fiji-downloads")
-            fi
-            docker buildx create --use --driver docker-container \
-              --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-            docker buildx build source --target "cloud-$PART" -f source/infra/Dockerfile.python "${context[@]}" --provenance=false \
-              --build-arg "CYTELLECT_CODE_REVISION=$COMMIT" --build-arg "SOURCE_DATE_EPOCH=$(git -C source log -1 --format=%ct)" \
-              --output "type=image,name=$image:$COMMIT,push=true,rewrite-timestamp=true" --metadata-file "$RUNNER_TEMP/image.json"
-            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")
+          context=()
+          if [ "$PART" = worker ]; then
+            mkdir -p "$RUNNER_TEMP/fiji-downloads"
+            context=(--build-context "fiji-downloads=$RUNNER_TEMP/fiji-downloads")
           fi
+          # What the registry has under this name is not used: whoever may push can have put it there.
+          docker buildx create --use --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          docker buildx build source --target "cloud-$PART" -f source/infra/Dockerfile.python "${context[@]}" --provenance=false \
+            --build-arg "CYTELLECT_CODE_REVISION=$COMMIT" --build-arg "SOURCE_DATE_EPOCH=$(git -C source log -1 --format=%ct)" \
+            --output "type=image,name=$image:$COMMIT,push=true,rewrite-timestamp=true" --metadata-file "$RUNNER_TEMP/image.json"
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")
           echo "$image@$digest" | tee "$RUNNER_TEMP/part/$PART.txt"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: steps.part.outputs.kind == 'screen'
@@ -189,6 +189,7 @@ jobs:
       environment: staging
       commit: ${{ needs.decide.outputs.commit }}
       before: ${{ needs.decide.outputs.before }}
+      found: ${{ needs.decide.outputs.found }}
       live: ${{ inputs.live == 'none' && 'none' || '' }}
     # Those of the environment that the called workflow names. The repository itself has none (docs/ci.md).
     secrets: inherit
@@ -209,4 +210,5 @@ jobs:
       environment: staging
       commit: ${{ needs.decide.outputs.before }}
       back: true
+      containers-reached: ${{ needs.place.outputs.containers-reached }}
     secrets: inherit

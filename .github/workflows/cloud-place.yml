@@ -1,7 +1,7 @@
 name: Cloud place
 # Places one version of the Web service in one environment, or puts an earlier one back: the parts of scripts/cloud_place.sh in their
-# order, each with the values that it needs and no others (docs/drafts/cloud-migration/units-operations.md, W20-2). Only other
-# workflows call it. The environment `cloud-<name>` holds the values, and gives them to runs on main alone.
+# order (docs/drafts/cloud-migration/units-operations.md, W20-2). Each step names the values that it needs; the short sign-in to
+# Google stays for all steps after it. Only other workflows call it. The environment `cloud-<name>` holds the values, and gives them to runs on main alone.
 on:
   workflow_call:
     inputs:
@@ -16,10 +16,18 @@ on:
         description: "The version that was live, for the record"
         type: string
         default: ""
+      found:
+        description: "The version that `decide` found live, empty where it was not known. Another one by now stops the release"
+        type: string
+        default: ""
       back:
         description: "Put this version back: the entry, the analysis containers, the API that was kept, the jobs"
         type: boolean
         default: false
+      containers-reached:
+        description: "With `back`. false: the release stopped before the analysis containers, which then stay as they are"
+        type: string
+        default: ""
       live:
         description: "none: take no files over from the version that is live"
         type: string
@@ -28,6 +36,9 @@ on:
       untouched:
         description: "true where it ended before anything that people use was changed"
         value: ${{ jobs.place.outputs.untouched }}
+      containers-reached:
+        description: "false where it ended before the analysis containers"
+        value: ${{ jobs.place.outputs.containers-reached }}
 permissions:
   contents: read
 jobs:
@@ -44,10 +55,12 @@ jobs:
       id-token: write # for Google, which then needs no key
     outputs:
       untouched: ${{ steps.api.outcome == 'skipped' && steps.back.outcome == 'skipped' }}
+      containers-reached: ${{ steps.containers.outcome != 'skipped' }}
     env:
       COMMIT: ${{ inputs.commit }}
       CLOUD_ENVIRONMENT: ${{ inputs.environment }}
       CLOUD_LIVE: ${{ inputs.live }}
+      CLOUD_CONTAINERS_REACHED: ${{ inputs.containers-reached }}
       CLOUD_CHECK_LEVEL: ${{ vars.CHECK_LEVEL }}
       CLOUD_DISPATCH_MODE: ${{ vars.DISPATCH_MODE }}
       CLOUD_CPU_CONTAINERS: ${{ vars.CPU_CONTAINERS }}
@@ -55,6 +68,13 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: {fetch-depth: 0, persist-credentials: false}
+      # "Re-run failed jobs" takes the answer of `decide` from the first attempt: another release may have come since.
+      - name: The live version is still the one that was compared
+        if: "!inputs.back"
+        env:
+          CLOUD_APP_ORIGIN: ${{ secrets.APP_ORIGIN }}
+          FOUND: ${{ inputs.found }}
+        run: python3 scripts/cloud_release.py unchanged "$FOUND"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with: {node-version: "24"}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -84,6 +104,7 @@ jobs:
           CLOUD_API_ACCOUNT: ${{ secrets.API_ACCOUNT }}
         run: scripts/cloud_place.sh api "$COMMIT"
       - name: The analysis containers
+        id: containers
         if: "!inputs.back"
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}

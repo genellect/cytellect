@@ -472,8 +472,11 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 3. GitHub が使えない時は、手元で同じことをする。本番の鍵を持つ端末だけで行える。W20-2 の表の値を、環境変数に入れてから動かす（名前は `scripts/cloud_place.sh` と `cloud-place.yml` にある。足りない値は、`cloud_place_value_missing: <名前>` で分かる。プロジェクトは `CLOUDSDK_CORE_PROJECT`）。成果物は GitHub にあるので、本番に置くたびに、置いた版と 1 つ前の版を、手元の、checkout の外のフォルダーに `fetch` しておく。`containers` には、GitHub の名前と、パッケージを読むだけの短い期限のトークンを `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` に入れる。上の `live=none` は、`CLOUD_LIVE=none` で渡す。
 
    ```sh
+   git fetch origin main                                    # 成果物が main のものかを、手元の履歴で確かめる
    scripts/cloud_place.sh fetch "$COMMIT" && scripts/cloud_place.sh back "$COMMIT"
    ```
+
+   途中で落ちた部分があっても、残りは続く。最後の行 `left to do by hand, in this order: …` にある部分を、その順に動かす（`scripts/cloud_place.sh <部分> "$COMMIT"`。`job …` は `back` をもう一度）。画面（`front`）が戻らないと、API は新しい版のまま残る。
 
 4. API だけを急いで戻す時は、`scripts/cloud_place.sh api-kept "$COMMIT"`（数秒）。その後 30 分以内に、台も戻すか、直した版を置く。新しい台と古い API の組み合わせを、長く残さない。
 5. GPU の結果が変わった時は、戻した後に、影響した解析に印を付け、計算し直しを案内する。使ったコンテナの版は、結果に残っている。

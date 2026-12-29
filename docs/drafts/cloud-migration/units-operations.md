@@ -274,7 +274,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 - `.github/workflows/cloud-staging.yml`（新規）：選ぶ、組み立てる、置く、失敗したら戻す。
 - `.github/workflows/cloud-place.yml`（新規。ほかの workflow から呼ぶ）：1 つの環境に 1 つの版を置く手順。向き（`back`）を受け取り、戻す時も同じ手順を使う。手動の実行の入力 `live`（空か `none`）は、`CLOUD_LIVE` として `front` に渡す。
 - `scripts/cloud_place.sh`（新規）：手順の中身。GitHub が使えない時に、手でも動かせる。部分は次だけ：`fetch`（成果物と、そのコミットのファイルを取り、イメージの名前と digest の形、画面の版を確かめる。取ってあれば取りに行かない）、`database`、`api`、`containers`、`relay`、`front-settings`（入口の設定のファイルを書くだけ）、`front`、`check`、`api-kept`、`back`（`front`、`containers`、`api-kept`、ジョブの設定）。API の版にはラベル `commit` を付ける。`api-kept` は、`commit` が同じで、名前に `-off-` を含まない、最も新しい版を選ぶ（鍵の交換と、全部を止める操作は、同じコミットの版を増やすため）。
-- `scripts/cloud_release.py`：`decide`、`checks`（4 つの検査が通ったか）、`artifact`、`fetched`、`serving`（いま通信を受けている API の版）、`kept`（残してある API の版）、`entry-live` と `entry-new`（入口の版の番号）を足す。各社の道具の出力は、標準入力で受け、要る値 1 つだけを出す。
+- `scripts/cloud_release.py`：`decide`、`unchanged`（`decide` が見た版が、まだ動いているか）、`checks`（4 つの検査が通ったか）、`artifact`、`fetched`、`serving`（いま通信を受けている API の版）、`kept`（残してある API の版）、`entry-live`、`entry-new`、`entry-commit`（入口の版の番号と、そのコミット）を足す。各社の道具の出力は、標準入力で受け、要る値 1 つだけを出す。
 - `scripts/cloud_check.py page` に `--screens`（画面だけを確かめ、`/v1/ready` はたずねない）を足す。
 - `infra/cloud/run/*.json`：`CYTELLECT_DISPATCH_MODE`、`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`、`MODAL_ENVIRONMENT`（環境の名前）と、API の版の名前 `${REVISION}`。
 - `scripts/ci_changes.py`：`scripts/cloud_*` を `python`（`scripts/*` より前。`cloud_stack.py` は、いまのまま `web` も選ぶ）、`infra/cloud/*` を `python`（`infra/*` より前）にする。`services/app-worker/*` は W03-1 が足す。
@@ -285,7 +285,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 
 起動の条件。`workflow_run`（`Verify`、`main`、`completed`）と手動。次をすべて満たす時だけ動く：`github.ref` が `refs/heads/main`、変数 `CLOUD_STAGING_ENABLED` が `true`、`Verify` の実行が push で、`head_branch` が `main`、`head_repository.id` がこのリポジトリ。置くコミットは `workflow_run.head_sha`（手動では入力、空なら先頭）。`Verify` 全体の合否は見ず、そのコミットの、`main` への push の `Verify` で、`python`、`web`、`fiji-browser`、`browser-e2e` の 4 つが成功していることを API で確かめる。Windows だけの失敗で、Web アプリの検証を止めないため。4 つがそろわなければ置かず、Summary に書く（手動の実行は失敗にする）。何も置かない実行は `cloud-staging` の列に入れない。列は `queue: max`（[GitHub の説明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)）で、待っている実行を捨てずに順に動かす。既定では、後から来た実行が、待っている実行と入れ替わる。CI の終わる順番はマージの順番と違うことがあり、古いコミットの実行が、新しいコミットの実行を押し出しうる。`cancel-in-progress` は `false`。
 
-古い版で上書きしない。`cloud_release.py decide` が、いま置いてある版と比べて決める。版は、応答のヘッダー `X-Cytellect-Version` から読む（API が答えた 503 にも付く）。20 秒あけて 3 回たずね、読めない時（初めて置く時、API が壊れている時）は `release` とし、Summary に「前の版：不明」と書く。この時と、同じコミットを置き直した時は、失敗しても自動では戻さない（戻す先がない）。手動でコミットを入れた時は、`older` でも `nothing` でも置く。`main` にないコミットは、手動でも `cloud_release_commit_not_on_main` で止める。
+古い版で上書きしない。`cloud_release.py decide` が、いま置いてある版と比べて決める。版は、応答のヘッダー `X-Cytellect-Version` から読む（API が答えた 503 にも付く）。20 秒あけて 3 回たずね、読めない時（初めて置く時、API が壊れている時）は `release` とし、Summary に「前の版：不明」と書く。この時と、同じコミットを置き直した時は、失敗しても自動では戻さない（戻す先がない）。画面の版（`/version.json`）が API の版と違う時（公開の途中で取り消した後など）は、その版からの違いも見るので、文書だけのマージでも置き直す。置く仕事は、始めに、動いている版が `decide` の見た版のままかを `unchanged` で確かめ、違えば止まる（古い実行の「失敗した仕事だけをやり直す」で、後から置いた版を上書きしないため）。DB の移行より前のコミットは、`database` で止まるので置けない。手動でコミットを入れた時は、`older` でも `nothing` でも置く。`main` にないコミットは、手動でも `cloud_release_commit_not_on_main` で止める。
 
 | 答え | 条件 | すること |
 |---|---|---|
@@ -295,8 +295,8 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | `older` | いま置いてある版のほうが新しい | 置かない。CI の終わる順番は、マージの順番と違うことがある |
 
 組み立て。1 つのコミットで 1 回だけ。段 `cloud-api`、`cloud-check`（W20-1）、`cloud-worker`（K12-3）を、`ghcr.io/<所有者>/cytellect-cloud-api`、`-worker`、`-check` に、コミットの番号のタグで置く。どの段にも `--build-arg CYTELLECT_CODE_REVISION=<コミット>` を渡す。同じコミットから同じ digest になるように、`--build-arg SOURCE_DATE_EPOCH=<コミットの時刻>`、`--provenance=false`、出力の `rewrite-timestamp=true` も付ける（W20-1 が、`docker build … --output type=oci,…` の 2 回の組み立てで確かめた。GHCR へ直接送る形では、まだ試していない）。GitHub の実行環境の Docker の版によらず同じに動くように、digest で固定した BuildKit を使う。タグがあれば作り直さない。以後は digest だけを使う。画面は、`CYTELLECT_BUILD_ID=<コミット>` で `apps/web/scripts/build-cloud.mjs`（W02）を動かして書き出す。成果物 `cloud-<コミット>-api`、`-worker`、`-check`、`-screen` を残す（90 日）。イメージの 3 つは、名前と digest を 1 行書いたファイル（`api.txt` など）。置き終わった時の成果物 `cloud-<コミット>-<環境>` は、`placed.json`（`{"commit", "before", "images", "at"}`。`before` は 1 つ前の版）。`cloud-worker` には、Fiji の確かめた写しを `ci.yml` の `fiji-browser` と同じキャッシュから渡す。
-- 4 つを並べて作る。前の実行が残した成果物があれば、その部品は作らない。
-- 成果物は、名前だけで選ばない。PR の実行も、同じ名前の成果物を残せるため。`cloud_release.py artifact` が、このリポジトリの `main` で動いた実行（`workflow_run` の `head_branch` が `main` で、`head_repository_id` と `repository_id` が同じ）の、期限の内で最も新しいものだけを選ぶ。イメージの名前と digest の形も確かめる。
+- 4 つを並べて作る。前の実行が残した成果物があれば、その部品は作らない。GHCR に同じタグのイメージがあっても、使わずに作り直す（書き込める人なら、だれでも置けるため）。
+- 成果物は、名前だけで選ばない。PR の実行も、同じ名前の成果物を残せるため。`cloud_release.py artifact` が、このリポジトリの `main` で動いた実行（`workflow_run` の `head_branch` が `main` で、`head_repository_id` と `repository_id` が同じ。`head_sha` が `main` 自身の履歴にあり、実行した workflow が `cloud-staging.yml`）の、期限の内で最も新しいものだけを選ぶ。イメージの名前と digest の形も確かめる。
 - `cytellect-cloud-api` と `cytellect-cloud-check` は公開のパッケージにする（オーナーが 1 回だけ設定する）。Cloud Run は、公開の GHCR のイメージを直接読める。
 - `cytellect-cloud-worker` は非公開のままにする。Fiji を含み、公開すると GPL の部品のソースを添える義務が生じる（[docs/oss.md](../../oss.md#配布物ごとの構成)）。追加学習した重みは、どのイメージにも入れない。Modal には、その実行だけで使える `GITHUB_TOKEN`（`packages: read`）を渡し、長く使う鍵を増やさない。
 
@@ -304,7 +304,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 
 | 順 | 部分 | すること | 落ちた時に残るもの |
 |---|---|---|---|
-| 1 | `database` | `cytellect-migrate` の設定を新しいイメージに替え、`cloud migrate`、続けて `cloud check --skip-workers`。通ったら `cytellect-nightly` の設定も替える | 前の版が動いたまま。`cytellect-migrate` の設定は、替える前のものに戻す（解析を止める操作が、このジョブを使うため）。足した列は残る |
+| 1 | `database` | `cytellect-migrate` の設定を新しいイメージに替え、`cloud migrate`、続けて `cloud check --skip-workers`。通ったら `cytellect-nightly` の設定も替える | 前の版が動いたまま。2 つのジョブの設定は、替える前のものに戻す（解析を止める操作が、`cytellect-migrate` を使うため）。足した列は残る |
 | 2 | `api` | 新しい版を、名前を付けて通信なしで置き、動いたら、その名前に全部の通信を向ける。いま通信を受けている版を読めなければ、置かずに止まる | 戻す |
 | 3 | `containers` | `modal deploy --env <環境> --tag <コミット> infra/modal_analysis.py`。イメージの digest（`CYTELLECT_WORKER_IMAGE`）と、台の数の上限（`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`）、仕事の渡し方（`CYTELLECT_DISPATCH_MODE`）を渡す。台の数と渡し方は、API と同じ値。続けて `cloud check`（台の関数があるかまで） | 戻す |
 | 4 | `relay` | 検証環境だけ。ログインの記録の移行を先に当て、中継サービスを置く | 前の版の入口でも動くので、そのまま残す |
@@ -315,8 +315,9 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 - まだない部品は飛ばす。解析の台（`infra/modal_analysis.py`、段 `cloud-worker`）は、K12-3 が入った時から組み立てて置く。
 - API の切り替えを台より前にする。Modal には、版ごとに通信を分けるしくみがない。新しい台が古い API に話しかける組み合わせを作らないため。1 つ前の台と画面が新しい API で動くことは、[契約 §10](contracts.md#10-版と互換)が決めている。
 - 戻す時は、`front`、`containers`、`api-kept`（残してある API の版へ通信を向ける）の順にする。理由は同じ。続けて、`cytellect-nightly` と `cytellect-migrate` の設定も、前のコミットのイメージに替える（毎晩の処理を、取り下げた版で動かさないため）。どのジョブも動かさず、DB は戻さない（RB-4）。
-- 戻す時の `front` は、画面だけを確かめる（`--screens`）。壊れているのが API のことがあり、API はこの後に戻るため。入口がまだ前の版のまま（公開が `front` より前で止まった）なら、置き直さない。`containers` の後の `cloud check` も動かさない。すべて戻した後に、確認（表の 6）を動かす。
+- 戻す時の `front` は、画面だけを確かめる（`--screens`）。壊れているのが API のことがあり、API はこの後に戻るため。入口がまだ前の版のまま（公開が `front` より前で止まった）なら、置き直さない。入口の公開には、毎回、使われる版のコミットを書き添え、`wrangler deployments status` の答えで見分ける（1 回の依頼では、まだ古い画面を返す場所に当たることがあるため）。公開が届かなかった `containers` も置き直さない。`containers` の後の `cloud check` も動かさない。すべて戻した後に、確認（表の 6）を動かす。
 - 入口は、前の版の番号へ戻すのではなく、前のコミットのファイルから新しい版を作る。Workers の版は秘密の値も含むので、番号で戻すと、交換する前の鍵に戻ってしまう。
+- 戻す途中で 1 つが落ちても、残りを続け、最後に失敗で終わり、手で行うことを順に出す。台が落ちても API は戻す（新しい台と古い API は、短い間だけ許す。[手順書](runbooks.md#6-切り戻す)の 4）。画面が落ちた時は、API を戻さない。新しい画面が古い API で動くことは、[契約 §10](contracts.md#10-版と互換)が決めていないため。画面を戻してから `api-kept` を行うか、オーナーの判断で API だけを急いで戻す。
 - 検証環境は、落ちたら自動で戻す。戻す仕事 `back` は別の実行環境で動くので、置く仕事が途中で消えても戻る。`database` までで止まった時は、何も替わっていないので、戻さない。人が実行を取り消した時も戻さない（その人が決める）。
 
 `CHECK_LEVEL` は、作業が進むごとに上げる：W20-2 では `page`。W06、W13、K12 が入ったら `cpu`（公開画像 1 枚を送って解析し、消す。W23 が作る。それまでは、`page` のほかの値では、何も置かずに止まる）。
@@ -339,7 +340,7 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 4. マージの後、変数を `true` にして手動で 1 回動かす。次のマージで、自動で動くことを確かめる。
 
 **試験**
-- `tests/test_cloud_release.py`：`decide` の 4 つの答え（小さな Git のリポジトリを作って試す）。`artifact` が、フォークの `main` という名前のブランチも断る。
+- `tests/test_cloud_release.py`：`decide` の 4 つの答え（小さな Git のリポジトリを作って試す）。`artifact` が、フォークの `main` という名前のブランチと、`main` という名前のタグからの実行、ほかの workflow も断る。2 つの workflow の部分の順番、`back` の条件、`queue: max`。
 - `tests/test_cloud_place.py`：新しい API は、切り替えまで通信を受けない。`cloud check` が落ちたら API に触らない。PR やフォークの実行が残した成果物、別の名前のイメージを使わない。入口は 0% で確かめ、落ちたら 100% にしない。戻す時は、API の後にジョブの設定だけを前のイメージに替え、どのジョブも動かさず、DB に触らない。どの部分も、標準出力に何も出さない。
 - `tests/test_ci_changes.py`：足した 2 つの規則と、`api/cloud/` がすべての区分を選ぶこと。
 - `tests/test_cellpose_modal.py` の既存の 2 つの試験が、新しい workflow にも通る（action はコミットで固定、checkout はトークンを残さない）。

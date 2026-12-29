@@ -44,7 +44,6 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルを変えた `main` への push と、手動実行だけ |
 | `CodeQL`（`codeql.yml`） | GitHub Actions、JavaScript・TypeScript、Python の静的解析。結果は Security タブの Code scanning に出る。週 1 回の定期実行もある | 常に |
 | `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `security-scans` ジョブが行う。同じ実行で、外す日を過ぎた待機期間の例外があれば失敗する。Web サービスだけが使う部品（任意の依存 `cloud`）の脆弱性の監査も、ここで行う。`python-checks` の監査に入れると、PC 版の配布まで止まるため | PR では実行しない（定期実行と手動実行だけ） |
-
 | `Cloud staging`（`cloud-staging.yml`） | `main` に入った変更を、Web サービスの検証環境に置く（[下記](#web-サービスの検証環境への反映)）。変数 `CLOUD_STAGING_ENABLED` が `true` になるまで、何もしない | 実行しない（`main` の `Verify` の後と、手動実行だけ） |
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。2026-12-27 に、記録になかったモジュールと、Windows での所要と大きくずれていた 113 モジュールを、Linux で測り直した（ほかの作業で混んでいたので、前からの記録に合わせて 1.3 で割った）。その前は、記録にない `test_live_comparison.py` が 1 テストあたりの平均で見積もられ、1 つの分割が Windows で 40 分の上限に達した。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
@@ -109,9 +108,9 @@ Windows 版は、配布する `main` のコミットで次の 9 つのジョブ�
 1. `decide`：そのコミットの `python`、`web`、`fiji-browser`、`browser-e2e` が成功しているかを確かめ、いま置いてある版と比べる。文書だけの変更と、古いコミットは置かない。
 2. `build`：API のイメージ、画面のファイルなどを、コミットごとに 1 回だけ作り、成果物に 90 日残す。
 3. `place`（`cloud-place.yml`）：[`scripts/cloud_place.sh`](../scripts/cloud_place.sh) の部分を、DB、API、解析の台、中継サービス、入口と画面、確認の順に動かす。API と入口は、だれにも届かない状態で確かめてから切り替える。
-4. `back`：`place` が途中で落ちたら、前の版に戻す。DB は戻さない。
+4. `back`：`place` が途中で落ちたら、前の版に戻す。DB は戻さない。戻せなかった部分があれば、残りを続けたうえで失敗で終わり、手で行うことを Summary に書く。
 
-実行の Summary に、答え、置いた版、前の版が出る。落ちた時は、その段の最後の行 `cloud_place_failed: <部分>: <していたこと>` を見る。各社の道具の出力は、アカウントや人の名前を含むので、記録に出さない。くわしくは、各社の画面で見る。鍵の値は、`main` だけに限った GitHub の環境 `cloud-staging` に置き、使う段だけに渡す。PR とフォークの実行は、この環境に入れず、同じ名前の成果物を残しても使われない。Windows 版の配布には影響しない。
+実行の Summary に、答え、置いた版、前の版が出る。落ちた時は、その段の最後の行 `cloud_place_failed: <部分>: <していたこと>` を見る。各社の道具の出力は、アカウントや人の名前を含むので、記録に出さない。くわしくは、各社の画面で見る。鍵の値は、`main` だけに限った GitHub の環境 `cloud-staging` に置き、使う段だけに渡す。PR とフォークの実行は、この環境に入れず、同じ名前の成果物を残しても使われない。使うのは、`main` 自身の履歴にあるコミットで動いた `cloud-staging.yml` の成果物だけ。Windows 版の配布には影響しない。
 
 ## Smart App Control の監査
 

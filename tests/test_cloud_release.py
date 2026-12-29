@@ -312,7 +312,7 @@ def test_a_commit_is_placed_when_more_than_documents_changed_since_the_live_vers
     # The live version is far behind: a merge of documents places what came before it.
     assert decide("text", "document") == "release"
     assert cloud_release.decide(commits["code"], commits["first"], False, root) == {
-        "answer": "release", "commit": commits["code"], "before": commits["first"]}
+        "answer": "release", "commit": commits["code"], "before": commits["first"], "found": commits["first"]}
 
 
 def test_a_commit_that_a_person_asks_for_is_placed_also_when_it_is_older(history):
@@ -324,8 +324,31 @@ def test_a_commit_that_a_person_asks_for_is_placed_also_when_it_is_older(history
 def test_without_a_known_live_version_there_is_none_to_go_back_to(history):
     decide, commits, root = history
     for live in (None, "0" * 40):
-        assert cloud_release.decide(commits["document"], live, False, root) == {"answer": "release", "commit": commits["document"], "before": ""}
-    assert cloud_release.decide(commits["code"], commits["code"], False, root)["before"] == ""
+        assert cloud_release.decide(commits["document"], live, False, root) == {
+            "answer": "release", "commit": commits["document"], "before": "", "found": live or ""}
+    assert cloud_release.decide(commits["code"], commits["code"], False, root) == {
+        "answer": "same", "commit": commits["code"], "before": "", "found": commits["code"]}
+
+
+def test_screens_that_a_cancelled_release_left_behind_are_placed_with_the_next_merge(history):
+    decide, commits, root = history
+    git = ["git", "-C", str(root)]
+    subprocess.run([*git, "update-ref", "refs/remotes/origin/main", commits["unmerged"]], check=True)
+    (root / "docs/b.md").write_text("b", encoding="utf-8")
+    subprocess.run([*git, "add", "--all"], check=True)
+    subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "--quiet", "--message", "text"], check=True)
+    subprocess.run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    for screens, answer in ((commits["unmerged"], "nothing"), (None, "nothing"), ("0" * 40, "nothing"), (commits["code"], "release")):
+        assert cloud_release.decide(head, commits["unmerged"], False, root, screens)["answer"] == answer
+
+
+@pytest.mark.parametrize(("found", "live", "code"), [(COMMIT, COMMIT, 0), ("", None, 0), (COMMIT, "f" * 40, 1), ("", COMMIT, 1), (COMMIT, None, 1)])
+def test_a_release_that_is_run_again_stops_where_another_one_came_since(monkeypatch, capsys, found, live, code):
+    monkeypatch.setattr(cloud_release, "live_version", lambda origin: live)
+    monkeypatch.setenv("CLOUD_APP_ORIGIN", "https://app.example")
+    monkeypatch.setattr("sys.argv", ["cloud_release.py", "unchanged", found])
+    assert cloud_release.main() == code and capsys.readouterr().err == "cloud_release_live_version_changed: start a new run\n" * code
 
 
 @pytest.mark.parametrize("commit", ["unmerged", "main", "0" * 40, "--help"])
@@ -369,18 +392,23 @@ def test_the_checks_are_those_of_the_last_attempt_and_windows_does_not_count():
     assert set(cloud_release.CHECKS) <= names
 
 
-def test_an_artifact_of_a_fork_whose_branch_is_called_main_is_refused():
-    def left(number, created, branch="main", repository=1, own=1, expired=False, name="cloud-x-api"):
+def test_an_artifact_of_a_fork_or_a_tag_called_main_or_of_another_workflow_is_refused(monkeypatch):
+    paths = {9: ".github/workflows/ci.yml"}
+
+    def left(number, created, branch="main", repository=1, own=1, expired=False, name="cloud-x-api", commit=COMMIT):
         return {"id": number, "name": name, "expired": expired, "created_at": created,
-                "workflow_run": {"repository_id": own, "head_repository_id": repository, "head_branch": branch}}
+                "workflow_run": {"id": number, "repository_id": own, "head_repository_id": repository, "head_branch": branch, "head_sha": commit}}
 
     def asked(*found):
-        return cloud_release.artifact("\n".join(map(json.dumps, found)), "cloud-x-api")
+        monkeypatch.setattr(cloud_release, "github", lambda path, fields: list(found) if path.startswith("artifacts?name=cloud-x-api&") else [
+            {"path": paths.get(int(path.removeprefix("runs/")), cloud_release.STAGING)}])
+        return cloud_release.artifact("cloud-x-api", {COMMIT})
 
     good = left(1, "2027-01-01T00:00:00Z")
     later = "2027-01-02T00:00:00Z"
     bad = [left(2, later, repository=2), left(3, later, branch="feature"), left(4, later, repository=None, own=None),
-           left(5, later, expired=True), left(6, later, name="cloud-x-api-2"), {**left(7, later), "workflow_run": None}]
+           left(5, later, expired=True), left(6, later, name="cloud-x-api-2"), {**left(7, later), "workflow_run": None},
+           left(9, later), left(10, later, commit="f" * 40)]  # Of another workflow; from a tag called main, on a commit that main never had.
     assert asked(*bad, good) == "1" and asked(good, left(8, later)) == "8"
     for one in bad:
         with pytest.raises(cloud_release.ReleaseError, match="^cloud_release_artifact_missing: cloud-x-api$"):
@@ -388,8 +416,11 @@ def test_an_artifact_of_a_fork_whose_branch_is_called_main_is_refused():
 
 
 def test_what_a_tool_says_is_not_shown_where_it_cannot_be_read():
+    assert cloud_release.entry_commit('{"annotations": {"workers/message": "Secret changed"}}', "") == cloud_release.entry_commit("{}", "") == "unknown"
     for command in cloud_release.READERS:
-        ended = subprocess.run([sys.executable, str(ROOT / "scripts/cloud_release.py"), command], input='{"author_email": "a@people.example"}',
+        if command == "entry-commit":
+            continue
+        ended = subprocess.run([sys.executable, str(ROOT / "scripts/cloud_release.py"), command], input='["a@people.example"]',
                                capture_output=True, text=True, check=False)
         assert (ended.returncode, ended.stdout) == (1, "") and "people" not in ended.stderr and ended.stderr.count("\n") == 1
 
@@ -408,3 +439,23 @@ def test_only_what_was_merged_to_main_starts_a_release_and_reaches_its_values():
     assert "secrets." not in place.split("\n    steps:\n")[0]
     # What is built has no environment, and what places it cannot write an image.
     assert "environment:" not in staging.split("\n  build:\n")[1].split("\n  place:\n")[0] and "packages: write" not in place
+
+
+def test_the_parts_of_a_release_are_run_in_their_order_and_a_failed_one_goes_back():
+    staging, place = ((ROOT / f".github/workflows/cloud-{name}.yml").read_text(encoding="utf-8") for name in ("staging", "place"))
+    parts = re.findall(r"run: scripts/cloud_place\.sh (\S+) \"\$COMMIT\"\n", place)
+    assert parts == ["fetch", "database", "api", "containers", "relay", "front", "back", "check"]
+    assert place.index("cloud_release.py unchanged") < place.index("cloud_place.sh fetch")
+    steps = {part: place.split(f"cloud_place.sh {part} ")[0].rsplit("- name:", 1)[1] for part in parts}
+    for part, step in steps.items():
+        condition = re.findall(r"^        if: (.*)$", step, re.MULTILINE)
+        assert condition == ({"fetch": [], "check": [], "back": ["inputs.back"]}.get(part, ['"!inputs.back"'])), part
+    header = staging.split("\njobs:\n")[0]
+    assert "\n  queue: max\n" in header
+    back = staging.split("\n  back:\n")[1]
+    assert " ".join(re.search(r"    if: >-\n(.*?)\n    permissions:", back, re.DOTALL)[1].split()) == (
+        """!cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.place.result) && """
+        "needs.place.outputs.untouched != 'true' && needs.decide.outputs.before != ''")
+    assert "needs: [decide, place]" in back and "commit: ${{ needs.decide.outputs.before }}\n      back: true\n" in back
+    # Nothing that a registry has under a name is taken for ours.
+    assert "imagetools" not in staging

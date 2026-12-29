@@ -67,10 +67,11 @@ def revision(name, commit, created, ready="True"):
             "status": {"conditions": [{"type": "Active", "status": "False"}, {"type": "Ready", "status": ready}]}}
 
 
-def left_by(number, name, *, branch="main", repository=1, expired=False, created="2027-01-01T00:00:00Z"):
+def left_by(number, name, commit, *, branch="main", repository=1, expired=False, created="2027-01-01T00:00:00Z"):
     """An artifact as GitHub lists it. The runs of a pull request have the numbers of the repository that it comes from."""
     return {"id": number, "name": name, "expired": expired, "created_at": created,
-            "workflow_run": {"id": number, "repository_id": 1, "head_repository_id": repository, "head_branch": branch}}
+            "workflow_run": {"id": number, "repository_id": 1, "head_repository_id": repository, "head_branch": branch,
+                             "head_sha": commit}}
 
 
 class Release:
@@ -103,6 +104,7 @@ class Release:
     def save(self, message):
         self.git("add", "--all")
         self.git("commit", "--quiet", "--message", message)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         return self.git("rev-parse", "HEAD")
 
     def answer_with(self, commit, images=("api",)):
@@ -111,18 +113,24 @@ class Release:
             "gcloud run services list": service(), "gcloud run jobs list": "cytellect-migrate\ncytellect-nightly\n",
             "gcloud run jobs describe cytellect-migrate": "the job as it was",
             "gcloud run revisions list": json.dumps([revision("cytellect-api-kept", commit, "2027-01-01T00:00:00Z")]),
-            "node node_modules/wrangler/bin/wrangler.js deployments status": json.dumps({
-                "author_email": PERSON, "versions": [{"version_id": OLD, "percentage": 100}, {"version_id": NEW, "percentage": 0}]}),
+            "node node_modules/wrangler/bin/wrangler.js deployments status": self.entry("0" * 40),
+            "gh api --paginate repos/Someone/service/actions/runs/": '{"path": ".github/workflows/cloud-staging.yml"}\n',
+            "gcloud run jobs describe cytellect-nightly": "the job as it was",
             "node scripts/assets.mjs": '{"assets":{"files":1,"kept":0,"first":true}}\n', "cloud_check.py": '{"ok": true}\n'}
         for number, part in enumerate((*images, "screen"), 1):
             text = json.dumps({"commit": commit}) if part == "screen" else f"ghcr.io/someone/cytellect-cloud-{part}@{DIGEST}\n"
             self.artifact(number, f"cloud-{commit}-{part}", "version.json" if part == "screen" else f"{part}.txt", text)
 
+    def entry(self, commit):
+        """What Wrangler says of the entry that people use."""
+        return json.dumps({"author_email": PERSON, "annotations": {"workers/message": commit},
+                           "versions": [{"version_id": OLD, "percentage": 100}, {"version_id": NEW, "percentage": 0}]})
+
     def artifact(self, number, name, file, text, others=()):
         with zipfile.ZipFile(self.stand_ins / f"{number}.zip", "w") as packed:
             packed.writestr(file, text)
         self.answers[f"gh api --paginate repos/Someone/service/actions/artifacts?name={name}&"] = "".join(
-            json.dumps(one) + "\n" for one in (*others, left_by(number, name)))
+            json.dumps(one) + "\n" for one in (*others, left_by(number, name, self.commit)))
         self.answers[f"gh api repos/Someone/service/actions/artifacts/{number}/zip"] = f"@{self.stand_ins}/{number}.zip"
 
     def run(self, part, *, commit=None, **changes):
@@ -152,7 +160,7 @@ class Release:
 
 def short(call):
     """A call without what is the same in each, or differs from run to run."""
-    call = re.sub(r" (\S*/)(api|migrate|nightly)\.json.*| (\S*/)(before)\.yaml.*", lambda name: f" {name[2] or name[4]}", call, flags=re.DOTALL)
+    call = re.sub(r" \S*/(api|migrate|nightly|migrate-before|nightly-before)\.(json|yaml).*", lambda name: f" {name[1]}", call, flags=re.DOTALL)
     call = call.replace("node node_modules/wrangler/bin/wrangler.js", "wrangler").replace(" --region=asia-northeast1", "")
     call = re.sub(r"cytellect-api-[0-9a-f]{8}-\d{10}", "NEW-API", call).replace("--to-revisions=cytellect-api-", "to ").replace(OLD, "OLD").replace(NEW, "NEW")
     return re.sub(r"^cloud_check.py (\w+).*", lambda name: "outside " + name[1] + "".join(
@@ -179,7 +187,7 @@ def with_containers(tmp_path):
 def test_a_version_is_fetched_once(release):
     code, calls = release.run("fetch")
     assert code == 0, release.log
-    assert [call.split(" ")[0] for call in calls] == ["gh"] * 4 + ["pnpm"]
+    assert [call.split(" ")[0] for call in calls] == ["gh"] * 6 + ["pnpm"]
     assert "GH_TOKEN" in SHOWN and release.said[-1]["env"]["GH_TOKEN"] is None  # Other people's code gets no token.
     assert release.run("fetch") == (0, [])
 
@@ -195,8 +203,9 @@ def test_the_files_are_those_of_the_commit_that_is_placed(release):
 def test_an_artifact_of_a_pull_request_is_never_used(release):
     """Its run is newer, and its branch can be called main where it comes from a fork."""
     name = f"cloud-{release.commit}-api"
-    others = [left_by(90, name, repository=2, created="2027-02-01T00:00:00Z"), left_by(91, name, branch="feature", created="2027-02-01T00:00:00Z"),
-              left_by(92, name, expired=True, created="2027-02-01T00:00:00Z")]
+    later = {"created": "2027-02-01T00:00:00Z"}
+    others = [left_by(90, name, release.commit, repository=2, **later), left_by(91, name, release.commit, branch="feature", **later),
+              left_by(92, name, release.commit, expired=True, **later), left_by(93, name, "0" * 40, **later)]
     release.artifact(1, name, "api.txt", f"ghcr.io/someone/cytellect-cloud-api@{DIGEST}\n", others)
     code, calls = release.run("fetch")
     assert code == 0 and "gh api repos/Someone/service/actions/artifacts/1/zip" in calls
@@ -228,6 +237,7 @@ def test_the_database_is_prepared_and_tried_before_the_nightly_job_changes(relea
     assert code == 0, release.log
     assert calls == [
         "gcloud run jobs list --format=value(metadata.name)", "gcloud run jobs describe cytellect-migrate --format=export",
+        "gcloud run jobs describe cytellect-nightly --format=export",
         "gcloud run jobs replace migrate",
         "gcloud run jobs execute cytellect-migrate --args=cytellect,cloud,migrate --wait",
         "gcloud run jobs execute cytellect-migrate --args=cytellect,cloud,check,--skip-workers --wait", "gcloud run jobs replace nightly"]
@@ -236,12 +246,12 @@ def test_the_database_is_prepared_and_tried_before_the_nightly_job_changes(relea
         assert container["image"] == f"ghcr.io/someone/cytellect-cloud-api@{DIGEST}"
 
 
-@pytest.mark.parametrize("fails", ["cloud,migrate", "cloud,check"])
-def test_a_database_that_fails_leaves_the_api_alone_and_the_job_as_it_was(release, fails):
+@pytest.mark.parametrize("fails", ["cloud,migrate", "cloud,check", "/nightly.json"])
+def test_a_database_that_fails_leaves_the_api_alone_and_the_jobs_as_they_were(release, fails):
     release.fetched().fails = [fails]
     code, calls = release.run("database")
-    assert code == 1 and "cloud_place_failed: database: cytellect cloud migrate, or check" in release.log
-    assert calls[-1] == "gcloud run jobs replace before" and "gcloud run jobs replace nightly" not in calls
+    assert code == 1 and release.log.count("cloud_place_failed: database: ") == 2
+    assert calls[-2:] == ["gcloud run jobs replace migrate-before", "gcloud run jobs replace nightly-before"]
     assert not [call for call in calls if "services" in call]
 
 
@@ -307,26 +317,29 @@ def test_the_relay_gets_its_tables_first_and_only_in_staging(release):
     assert release.run("relay", CLOUD_ENVIRONMENT="production") == (0, [])
 
 
-FRONT = ["node scripts/assets.mjs", "wrangler deployments status --json", "wrangler versions upload", "wrangler versions deploy OLD@100 NEW@0 --yes",
-         "outside page --worker-version", "wrangler versions deploy NEW@100 --yes", "outside page"]
+FRONT = ["wrangler deployments status --json", "node scripts/assets.mjs", "wrangler versions upload", "wrangler versions deploy OLD@100 NEW@0",
+         "outside page --worker-version", "wrangler versions deploy NEW@100", "outside page"]
+FRONT_BACK = [call + " --screens" if call == "outside page" else call.replace("page ", "page --screens ") for call in FRONT]
 
 
 def begins(calls):
-    return [next((call[:len(known)] for known in FRONT[:3] if call.startswith(known)), call) for call in calls]
+    return [next((known for known in FRONT if known.startswith(("node", "wrangler")) and call.startswith(known)), call) for call in calls]
 
 
 def test_the_entry_is_tried_while_nobody_gets_it_and_then_given_to_everyone(release):
     code, calls = release.fetched().run("front")
     assert code == 0, release.log
     assert begins(calls) == FRONT
-    assert "--live https://app.private.example" in calls[0] and calls[2].endswith("--var API_ORIGIN:https://api.private.example")
+    assert "--live https://app.private.example" in calls[1] and calls[2].endswith("--var API_ORIGIN:https://api.private.example")
+    # Each deployment names the commit that people get with it: while the new one is tried, the earlier.
+    assert calls[3].endswith(f"--message {'0' * 40} --yes") and calls[5].endswith(f"--message {release.commit} --yes")
     assert '"first":true' in release.log
-    assert "--live none" in release.run("front", CLOUD_LIVE="none")[1][0]
+    assert "--live none" in release.run("front", CLOUD_LIVE="none")[1][1]
     assert release.run("front", CLOUD_LIVE="https://elsewhere.example")[1] == []
 
 
 @pytest.mark.parametrize(("fails", "last"), [
-    ("assets.mjs", 0), ("deployments status", 1), ("versions upload", 2), (f"{NEW}@0", 3), ("--worker-version", 4)])
+    ("deployments status", 0), ("assets.mjs", 1), ("versions upload", 2), (f"{NEW}@0", 3), ("--worker-version", 4)])
 def test_an_entry_that_fails_never_gets_a_request(release, fails, last):
     release.fetched().fails = [fails]
     code, calls = release.run("front")
@@ -349,13 +362,11 @@ def test_the_last_check_asks_both_questions(release, fails):
 # Back
 
 def test_an_earlier_version_goes_back_in_the_opposite_order_and_the_database_stays(with_containers):
-    with_containers.fetched().fails = ["--tries 1"]  # Another version of the entry is live.
-    code, calls = with_containers.run("back")
+    code, calls = with_containers.fetched().run("back")
     assert code == 0, with_containers.log
     # The API may be what is broken: until it is back, only the screens are asked.
-    asked = [call + " --screens" if call == "outside page" else call.replace("page ", "page --screens ") for call in FRONT]
     assert begins(calls) == [
-        "outside page --screens", *asked, f"modal deploy --env staging --tag {with_containers.commit} infra/modal_analysis.py",
+        *FRONT_BACK, f"modal deploy --env staging --tag {with_containers.commit} infra/modal_analysis.py",
         "gcloud run revisions list --service=cytellect-api --format=json",
         "gcloud run services update-traffic cytellect-api to kept=100",
         "gcloud run jobs replace migrate", "gcloud run jobs replace nightly"]
@@ -363,11 +374,34 @@ def test_an_earlier_version_goes_back_in_the_opposite_order_and_the_database_sta
 
 
 def test_an_entry_that_was_never_changed_is_left_alone(release):
-    code, calls = release.fetched().run("back")
-    assert code == 0 and [call for call in calls if call.startswith(("wrangler", "node"))] == []
+    release.fetched().answers["node node_modules/wrangler/bin/wrangler.js deployments status"] = release.entry(release.commit)
+    code, calls = release.run("back")
+    assert code == 0 and [call for call in calls if call.startswith(("wrangler", "node", "outside"))] == ["wrangler deployments status --json"]
     # Someone who asks for `none` says that the files that are there are broken.
-    assert begins(release.run("back", CLOUD_LIVE="none")[1])[:7] == [
-        call + " --screens" if call == "outside page" else call.replace("page ", "page --screens ") for call in FRONT]
+    assert begins(release.run("back", CLOUD_LIVE="none")[1])[:7] == FRONT_BACK
+
+
+KEPT, JOBS = "gcloud run services update-traffic cytellect-api to kept=100", ["gcloud run jobs replace migrate", "gcloud run jobs replace nightly"]
+
+
+def test_containers_that_fail_do_not_keep_the_api_from_going_back(with_containers):
+    with_containers.fetched().fails = ["modal deploy"]
+    code, calls = with_containers.run("back")
+    assert code == 1 and calls[-3:] == [KEPT, *JOBS] and "in this order: containers\n" in with_containers.log
+
+
+@pytest.mark.parametrize("fails", ["versions upload", "deployments status", f"{NEW}@100"])
+def test_the_api_stays_where_the_screens_do_not_go_back(with_containers, fails):
+    """Newer screens are not promised to work with an older API (contracts.md, 10). The rest is done, and the person told."""
+    with_containers.fetched().fails = [fails]
+    code, calls = with_containers.run("back")
+    assert code == 1 and KEPT not in calls and calls[-2:] == JOBS and [call for call in calls if call.startswith("modal")]
+    assert "in this order: front,api-kept\n" in with_containers.log
+
+
+def test_containers_that_the_release_did_not_reach_stay(with_containers):
+    code, calls = with_containers.fetched().run("back", CLOUD_CONTAINERS_REACHED="false")
+    assert code == 0 and KEPT in calls and not [call for call in calls if call.startswith("modal")]
 
 
 def test_the_kept_api_is_the_newest_of_the_commit_that_started_and_not_one_that_stops_everything(release):
@@ -388,7 +422,7 @@ def test_the_kept_api_is_the_newest_of_the_commit_that_started_and_not_one_that_
 def test_a_missing_value_is_named_before_anything_changes(with_containers, part, name):
     code, calls = with_containers.fetched().run(part, **{name: ""})
     assert code == 1 and f"cloud_place_value_missing: {name}\n" in with_containers.log
-    assert not [call for call in calls if "list" not in call and "describe" not in call]
+    assert not [call for call in calls if "list" not in call and "describe" not in call and "before" not in call]
 
 
 def test_a_wrong_part_commit_or_level_does_nothing(release):

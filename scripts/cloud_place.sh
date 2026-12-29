@@ -11,7 +11,8 @@
 #   front           the entry and the screens: tried while nobody gets them, then given to everyone
 #   check           from outside: the screens and the API answer, and nobody reaches the API directly
 #   api-kept        gives all requests to the API of this commit that is still there
-#   back            front, containers, api-kept, and the two jobs. No job runs, and the database stays as it is
+#   back            front, containers, api-kept, and the two jobs. No job runs, and the database stays as it is. It goes on after a
+#                   part that fails, and names what is left. The API waits for the screens: new ones may not work with an older API
 #
 # .github/workflows/cloud-place.yml runs the parts in this order and names the values that each needs. By hand they come from the
 # environment as well. The log of a release is public: nothing that a maker's tool says is shown, because it can name accounts,
@@ -45,9 +46,24 @@ release() { python3 "$ROOT/scripts/cloud_release.py" "$@" 2>&3; }
 outside() { python3 "$ROOT/scripts/cloud_check.py" "$@" >&3 2>&3; }
 wrangler() { WRANGLER_SEND_METRICS=false node node_modules/wrangler/bin/wrangler.js "$@"; }
 image() { cat "$folder/$1/$1.txt"; }
+left=()
+attempt() { # attempt <name> <command…>: where it fails, says so, adds the name to `left`, and goes on.
+  local name=$1 failed
+  shift
+  # Not in a condition: there, bash would let the command go on after its first error.
+  set +e
+  (
+    set -e
+    trap '[ "$?" = 0 ] || echo "cloud_place_failed: $part: $step" >&3' EXIT
+    "$@"
+  )
+  failed=$?
+  set -e
+  if [ "$failed" != 0 ]; then left+=("$name"); fi
+}
 
 fetch() {
-  local name found id
+  local name id
   if [ -e "$folder/complete" ]; then return; fi
   need GITHUB_REPOSITORY
   rm -rf "$folder"
@@ -59,8 +75,7 @@ fetch() {
   for name in api screen worker; do
     if [ "$name" = worker ] && [ ! -e "$tree/infra/modal_analysis.py" ]; then continue; fi
     step="the artifact cloud-$commit-$name"
-    found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=cloud-$commit-$name&per_page=100" --jq '.artifacts[]')
-    id=$(release artifact "cloud-$commit-$name" <<< "$found")
+    id=$(release artifact "cloud-$commit-$name")
     gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$made/$name.zip"
     python3 -m zipfile -e "$made/$name.zip" "$folder/$name"
   done
@@ -78,23 +93,36 @@ job() { # job <migrate or nightly>: its settings, with the image of this version
 }
 execute() { gcloud run jobs execute cytellect-migrate --region="$REGION" --args="$1" --wait; }
 
-database() {
-  local jobs
-  step="the job cytellect-migrate as it is now"
-  jobs=$(gcloud run jobs list --region="$REGION" --format='value(metadata.name)')
-  if grep -qx cytellect-migrate <<< "$jobs"; then
-    gcloud run jobs describe cytellect-migrate --region="$REGION" --format=export > "$made/before.yaml"
-  fi
+prepare() {
   step="the job cytellect-migrate gets the new image"
   job migrate
   step="cytellect cloud migrate, or check: the log of the job cytellect-migrate says why"
-  if ! execute cytellect,cloud,migrate || ! execute cytellect,cloud,check,--skip-workers; then
-    # A person who stops the analysis (runbooks.md, 9) runs this job: it goes on with the version that people use.
-    if [ -e "$made/before.yaml" ]; then gcloud run jobs replace "$made/before.yaml" --region="$REGION"; fi
-    exit 1
-  fi
+  execute cytellect,cloud,migrate
+  execute cytellect,cloud,check,--skip-workers
   step="the job cytellect-nightly gets the new image"
   job nightly
+}
+
+database() {
+  local jobs name
+  step="the two jobs as they are now"
+  jobs=$(gcloud run jobs list --region="$REGION" --format='value(metadata.name)')
+  for name in migrate nightly; do
+    if grep -qx "cytellect-$name" <<< "$jobs"; then
+      gcloud run jobs describe "cytellect-$name" --region="$REGION" --format=export > "$made/$name-before.yaml"
+    fi
+  done
+  attempt database prepare
+  if [ "${#left[@]}" = 0 ]; then return; fi
+  # A person who stops the analysis (runbooks.md, 9) runs cytellect-migrate: both go on with the version that people use.
+  for name in migrate nightly; do
+    if [ -e "$made/$name-before.yaml" ]; then
+      step="the job cytellect-$name gets its earlier image back"
+      attempt "$name" gcloud run jobs replace "$made/$name-before.yaml" --region="$REGION"
+    fi
+  done
+  step="people still use the version from before"
+  exit 1
 }
 
 to_api() { gcloud run services update-traffic cytellect-api --region="$REGION" --to-revisions="$1=100"; }
@@ -124,6 +152,7 @@ api_kept() {
 }
 
 containers() {
+  if [ "$part" = back ] && [ "${CLOUD_CONTAINERS_REACHED:-}" = false ]; then say "containers: the release did not reach them"; return; fi
   if [ ! -e "$tree/infra/modal_analysis.py" ]; then say "containers: this version has none"; return; fi
   need CLOUD_ENVIRONMENT CLOUD_DISPATCH_MODE CLOUD_CPU_CONTAINERS CLOUD_GPU_CONTAINERS MODAL_TOKEN_ID MODAL_TOKEN_SECRET \
     REGISTRY_USERNAME REGISTRY_PASSWORD
@@ -157,35 +186,33 @@ front_settings() {
 }
 
 front() {
-  local live=${CLOUD_LIVE:-} before new said asked=()
+  local live=${CLOUD_LIVE:-} before there new said asked=()
   need CLOUD_ENVIRONMENT CLOUD_APP_ORIGIN CLOUD_API_ORIGIN CLOUD_OBJECT_ORIGIN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
   step="cloud_place_value_invalid: CLOUD_LIVE"
   [ -z "$live" ] || [ "$live" = none ]
-  if [ "$part" = back ]; then
-    # The API may be what is broken, and comes after the entry. Where the release stopped before the entry, there is nothing to do.
-    asked=(--screens)
-    if [ -z "$live" ] && outside page --screens --origin "$CLOUD_APP_ORIGIN" --commit "$commit" --tries 1; then
-      say "front: this version is there already"
-      return
-    fi
-  fi
   front_settings
   cd "$tree/services/app-worker"
-  step="the files of the screens"
-  said=$(node scripts/assets.mjs --out "$folder/screen" --dist dist --object-origin "$CLOUD_OBJECT_ORIGIN" --live "${live:-$CLOUD_APP_ORIGIN}" 2>&3)
-  say "front: $said"
   step="the entry that people use now"
   said=$(wrangler deployments status --json)
   before=$(release entry-live <<< "$said")
+  there=$(release entry-commit <<< "$said")
+  if [ "$part" = back ]; then
+    # The API may be what is broken, and comes after the entry. Where the release stopped before the entry, there is nothing to do.
+    asked=(--screens)
+    if [ -z "$live" ] && [ "$there" = "$commit" ]; then say "front: this version is there already"; return; fi
+  fi
+  step="the files of the screens"
+  said=$(node scripts/assets.mjs --out "$folder/screen" --dist dist --object-origin "$CLOUD_OBJECT_ORIGIN" --live "${live:-$CLOUD_APP_ORIGIN}" 2>&3)
+  say "front: $said"
   step="the new entry is uploaded"
   WRANGLER_OUTPUT_FILE_PATH="$made/upload" wrangler versions upload --message "$commit" --var "API_ORIGIN:$CLOUD_API_ORIGIN"
   new=$(release entry-new < "$made/upload")
   step="the new entry gets no requests"
-  wrangler versions deploy "$before@100" "$new@0" --yes
+  wrangler versions deploy "$before@100" "$new@0" --message "$there" --yes
   step="the new entry is asked by its number"
   outside page "${asked[@]}" --origin "$CLOUD_APP_ORIGIN" --commit "$commit" --worker-version "$new"
   step="the new entry gets all requests"
-  wrangler versions deploy "$new@100" --yes
+  wrangler versions deploy "$new@100" --message "$commit" --yes
   # What comes next, and the next release, is to find this version without asking for it.
   step="the new entry answers everyone"
   outside page "${asked[@]}" --origin "$CLOUD_APP_ORIGIN" --commit "$commit" --tries 6
@@ -200,12 +227,18 @@ check() {
 }
 
 back() {
-  front
-  containers
-  api_kept
+  attempt front front
+  attempt containers containers
+  # An older API with newer screens is not promised to work (contracts.md, 10). With newer containers it is borne for a short time
+  # (runbooks.md, 6).
+  if [[ " ${left[*]} " == *" front "* ]]; then left+=(api-kept); else attempt api-kept api_kept; fi
   step="the jobs get the image of this version"
-  job migrate
-  job nightly
+  attempt "job cytellect-migrate" job migrate
+  attempt "job cytellect-nightly" job nightly
+  if [ "${#left[@]}" = 0 ]; then return; fi
+  step="left to do by hand, in this order: $(IFS=,; echo "${left[*]}")"
+  say "back: $step"
+  exit 1
 }
 
 # W23 adds `cpu`. A level that this script does not know would let each release fail at its end, and go back.
