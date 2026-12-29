@@ -382,6 +382,20 @@ def settings_of(store: Store, name: str) -> dict[str, str]:
     return found
 
 
+def private_halves(store: Store) -> list[tuple[dict[str, str], int]]:
+    """The signing keys that can be read, from the newest to the oldest, with the numbers of their versions. A version that holds
+    anything else is passed over: it cannot be handed over, and `forget` names it."""
+    found = []
+    for version in reversed(store.versions("cytellect-identity")[0]):
+        try:
+            half = json.loads(version.text)
+        except ValueError:
+            continue
+        if isinstance(half, dict) and all(isinstance(half.get(name), str) and half[name] for name in (*PUBLIC, "d")):
+            found.append((half, version.number))
+    return found
+
+
 def known_to_api(api: Mapping[str, str], private: Mapping[str, str]) -> bool:
     return public_half(private) in json.loads(api.get("CYTELLECT_IDENTITY_KEYS") or '{"keys": []}')["keys"]
 
@@ -392,12 +406,21 @@ def public_half(private: Mapping[str, str]) -> dict[str, str]:
 
 def keys(notes: Notes, fresh: bool) -> None:
     project, bucket, _ = names(notes)
-    if "cytellect-api" in listed("Cloud Run のサービス", ("metadata", "name"), "gcloud", "run", "services", "list", f"--region={REGION}", "--format=json"):
-        raise Stop("API がもう置かれています。鍵を替える時は、手順書の「鍵の一覧と交換」を使ってください")
+    placed = "cytellect-api" in listed("Cloud Run のサービス", ("metadata", "name"), "gcloud", "run", "services", "list", f"--region={REGION}", "--format=json")
     print("Secret Manager にあるものを、版の番号で確かめています")
     store = Store(notes)
-    api, jobs, private = settings_of(store, "cytellect-api"), settings_of(store, "cytellect-jobs"), settings_of(store, "cytellect-identity")
-    if not fresh and not private and (api.get("CYTELLECT_IDENTITY_KEYS") or notes["relay"] or store.versions("cytellect-identity")[1]):
+    if placed:
+        there = bool(store.newest("cytellect-api") and store.newest("cytellect-jobs"))
+        if there:
+            readers(project)
+        raise Stop(f"API がもう置かれているので、鍵も値も変えていません。{'読む権限だけを、もう一度付けました。' if there else ''}"
+                   "鍵や値を替える時は、手順書の「鍵の一覧と交換」を使ってください")
+    api, jobs, halves = settings_of(store, "cytellect-api"), settings_of(store, "cytellect-jobs"), private_halves(store)
+    # The newest, also if the API does not know it yet. If the newest version of all is gone or no key, the one that fits the API.
+    highest = store.versions("cytellect-identity")[1]
+    fitting = [half for half, number in halves if number == highest or known_to_api(api, half)]
+    private = fitting[0] if fitting else {}
+    if not fresh and not private and (api.get("CYTELLECT_IDENTITY_KEYS") or notes["relay"] or highest):
         raise Stop("署名の鍵の秘密の側が見つかりません。作り直してよければ、keys --new-signing-keys を動かしてください")
     typed: list[str] = []
 
@@ -424,6 +447,7 @@ def keys(notes: Notes, fresh: bool) -> None:
     else:
         print("署名の鍵：いまのものを使い続けます")
     ticket = "" if fresh else api.get("CYTELLECT_TICKET_KEY", "")
+    print("送受信の券の鍵：", "いまのものを使い続けます" if ticket else "新しく作りました", sep="")
     # The signing key first: wherever the rest stops, the next run goes on with the same key.
     store.write("cytellect-identity", json.dumps(private))
     store.write("cytellect-api", json.dumps({
@@ -438,12 +462,17 @@ def keys(notes: Notes, fresh: bool) -> None:
     store.write("cytellect-jobs", json.dumps({"CYTELLECT_DATABASE_DIRECT_URL": direct}))
     for name in ("api", "jobs", "identity"):  # Only now: until all three are there, the earlier ones still fit together.
         store.tidy(f"cytellect-{name}")
-    for name, reader in (("api", "jobs"), ("jobs", "jobs"), ("api", "api")):
-        patiently("gcloud", "secrets", "add-iam-policy-binding", f"cytellect-{name}", f"--member=serviceAccount:{account(project, reader)}",
-                  "--role=roles/secretmanager.secretAccessor")
+    readers(project)
     print("鍵と接続先は、Secret Manager だけにあります（3 つの名前に、1 版ずつ）。")
     if notes["relay"] and notes["relay"] != private["x"]:
         print("中継サービスにあるのは、前の署名の鍵です。relay をもう一度動かしてください。")
+
+
+def readers(project: str) -> None:
+    """Who may read what. The signing key has no reader but the person who runs this."""
+    for name, reader in (("api", "jobs"), ("jobs", "jobs"), ("api", "api")):
+        patiently("gcloud", "secrets", "add-iam-policy-binding", f"cytellect-{name}", f"--member=serviceAccount:{account(project, reader)}",
+                  "--role=roles/secretmanager.secretAccessor")
 
 
 def cloudflare_account(api: Mapping[str, str]) -> str:
@@ -504,14 +533,10 @@ def show(notes: Notes) -> None:
     print("署名の鍵：", "中継サービスに渡した" if notes["relay"] else "中継サービスに、まだ渡していない", sep="")
 
 
-def signing_key(store: Store, api: Mapping[str, str]) -> tuple[dict[str, str], int]:
-    """The private half of the key that the API knows, with the number of its version. A renewal that stopped half way has left a
-    newer key that the API does not know: that one is not it."""
-    for version in reversed(store.versions("cytellect-identity")[0]):
-        private = json.loads(version.text)
-        if known_to_api(api, private):
-            return private, version.number
-    raise Stop("Secret Manager に、API の知っている鍵と組になる署名の鍵がありません")
+def signing_key(store: Store, api: Mapping[str, str]) -> dict[str, str] | None:
+    """The private half of the key that the API knows. A renewal that stopped half way has left a newer key that the API does not
+    know: that one is not it."""
+    return next((half for half, _ in private_halves(store) if known_to_api(api, half)), None)
 
 
 def relay(notes: Notes, folder: Path) -> None:
@@ -527,7 +552,10 @@ def relay(notes: Notes, folder: Path) -> None:
         raise Stop(f"wrangler.generated.json の送り先が、検証環境の中継サービス（{RELAY}）ではありません。何も送っていません")
     store = Store(notes)
     api = settings_of(store, "cytellect-api")
-    private, _ = signing_key(store, api)
+    private = signing_key(store, api)
+    if not private:
+        raise Stop("Secret Manager に、API の知っている鍵と組になる署名の鍵がありません。何も送っていません。"
+                   "もう forget を動かした後なら、鍵は中継サービスにあり、することはありません")
     target = cloudflare_account(api)
     if not target or {settings.get("account_id", target), os.environ.get("CLOUDFLARE_ACCOUNT_ID") or target} != {target}:
         raise Stop("Cloudflare のアカウントが、検証環境の保管先のものと違います。何も送っていません")
@@ -544,23 +572,26 @@ def relay(notes: Notes, folder: Path) -> None:
 
 
 def forget(notes: Notes, works: bool) -> None:
-    """After this the relay alone has the signing key, and nobody can read it there. Exactly one version goes: the one that was handed
-    over and that the API knows. Any other key stays, whoever made it and however it came there."""
+    """After this the relay alone has the signing key, and nobody can read it there. Exactly the key goes that was handed over and that
+    the API knows, in every version that holds it. Any other key stays, whoever made it and however it came there."""
     names(notes)
     store = Store(notes)
-    if not store.versions("cytellect-identity")[0]:
-        print("Secret Manager に、読める署名の鍵はありません。")
-        return
-    private, number = signing_key(store, settings_of(store, "cytellect-api"))
-    if notes["relay"] != private["x"]:
+    api = settings_of(store, "cytellect-api")
+    private = signing_key(store, api)
+    known = {key["x"] for key in json.loads(api.get("CYTELLECT_IDENTITY_KEYS") or '{"keys": []}')["keys"]}
+    if private and notes["relay"] != private["x"]:
         raise Stop("いまの署名の鍵を中継サービスに渡した記録がありません。先に relay を動かしてください。何も消していません")
-    if not works:
+    if private and not works:
         raise Stop("Web アプリにログインできることを確かめてから、forget --sign-in-works を動かしてください。何も消していません")
-    store.destroy("cytellect-identity", number)
-    print(f"中継サービスに渡した署名の鍵（版 {number}）を、Secret Manager から消しました。")
-    left = [str(version.number) for version in store.versions("cytellect-identity")[0] if version.number != number]
+    gone = [number for half, number in private_halves(store) if private and half["x"] == private["x"]]
+    left = [str(version.number) for version in store.versions("cytellect-identity")[0] if version.number not in gone]
+    if not gone and notes["relay"] not in known and left:
+        raise Stop("API の知っている署名の鍵が、Secret Manager にも、渡した記録にもありません。先に keys を動かしてください。何も消していません")
+    for number in gone:
+        store.destroy("cytellect-identity", number)
+    print("中継サービスに渡した署名の鍵を、Secret Manager から消しました。" if gone else "中継サービスに渡した署名の鍵は、もう Secret Manager にありません。")
     if left:
-        print(f"渡していない鍵の版 {'、'.join(left)} は残しています。使わないと分かったら、Secret Manager の画面で破棄してください。")
+        print(f"渡していない版 {'、'.join(left)} は残しています。Web アプリは使っていません。要らないと分かったら、Secret Manager の画面で破棄できます。")
 
 
 def main(arguments: list[str] | None = None) -> int:

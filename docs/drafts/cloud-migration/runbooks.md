@@ -71,6 +71,8 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 | `… relay <services/proposal-worker>` | 20 の途中 | 署名の鍵を中継サービスへ渡す。送り先が検証環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
 | `… forget --sign-in-works` | 20 の後 | ログインを確かめた後に、中継サービスへ渡した署名の鍵の版だけを、Secret Manager から消す。渡した記録がなければ消さない。ほかの鍵の版は残し、番号を表示する |
 
+**日を分ける時** 端末を開き直したら、「読み方」の始めの値を、もう一度決める。1 から 8、13 から 17 は、道具と画面だけでできる。9 から 12 と 18 から 22 を命令で行う時は、このリポジトリの写しと `pnpm install --frozen-lockfile`、`gh`、`jq` が要り、GitHub には `gh auth login`、Cloudflare には 12 の鍵で入る（`read -rsp "鍵: " CLOUDFLARE_API_TOKEN; export CLOUDFLARE_API_TOKEN`）。`relay` と `forget` は、`keys` と同じ Cloud Shell で動かす（渡した記録が、その端末のホームにある）。
+
 画面で行うのは、プロジェクトと請求先（1）、費用の上限（2）、Google のログイン（下）、Supabase（6 から 8）、Cloudflare（9 から 12。命令でもよい）、Modal のサービスユーザー（13）。下の命令は、道具が使えない時と、道具が何をするかを確かめる時のために残す。
 
 **Google のログイン** 同じプロジェクトの Google Auth Platform で、対象を External にし、種類が Web application のクライアントを 1 つ作る。戻り先は `<画面の住所>/v1/auth/web/google/callback`。公開の状態は Testing のままでよい。求めるのは `openid email` だけなので、試験の利用者の登録、警告、7 日の期限は当てはまらない（[説明](https://support.google.com/cloud/answer/15549945)）。
@@ -143,7 +145,7 @@ C. Cloudflare。`services/app-worker` で行う。
 
 10. 保管先の鍵を、画面で作る。種類は「Object Read & Write」、範囲はこの保管先だけ（[説明](https://developers.cloudflare.com/r2/api/tokens/)）。
     保管先の量の知らせも、Cloudflare の画面の通知で作る（本番だけ。量は別紙。画面の名前は、作る時に確かめる）。保管先には、支払いを止める上限がないため。
-11. ログインの記録の DB を作る。番号を、GitHub の環境のシークレット `RELAY_DATABASE_ID` に入れ、この端末でも読む：`read -rp "ログインの記録の DB の番号: " RELAY_DATABASE_ID`。
+11. ログインの記録の DB を作る。番号を控える。道具の `github`（17）と、20 で使う。
 
     ```sh
     pnpm cf d1 create cytellect-proposal-staging --location apac           # オーナーの許可が要る
@@ -153,7 +155,7 @@ C. Cloudflare。`services/app-worker` で行う。
 
 D. Modal。
 
-13. 環境と、2 つのサービスユーザーを作る（[環境](https://modal.com/docs/guide/environments)、[サービスユーザー](https://modal.com/docs/guide/service-users)）。上限は変えない。
+13. 環境と、2 つのサービスユーザーを作る（[環境](https://modal.com/docs/guide/environments)、[サービスユーザー](https://modal.com/docs/guide/service-users)）。上限は変えない。表示された値は、パスワード管理ソフトに保存する。`api` のものは 15、`deploy` のものは 17 で使う。
 
     ```sh
     modal environment create "$ENVIRONMENT"
@@ -223,6 +225,9 @@ G. 最初の 1 回だけ、手で置く。
 20. 入口が使う鍵を作り、中継サービスと入口を置く。
 
     ```sh
+    export CLOUD_ENVIRONMENT="$ENVIRONMENT" CLOUD_APP_ORIGIN="$APP_ORIGIN"        # 19 と別の日でもよいように、もう一度決める
+    API_ORIGIN=$(gcloud run services describe cytellect-api --region="$REGION" --format='value(status.url)')
+    read -rp "ログインの記録の DB の番号（11）: " RELAY_DATABASE_ID
     gcloud iam service-accounts keys create "$W/front.json" --iam-account="$(account front)"
     read -rp "管理者のメール（別紙）: " RELAY_OWNER_EMAIL; read -rp "メールの差出人（別紙）: " RELAY_MAIL_FROM
     ( cd services/proposal-worker
@@ -243,7 +248,7 @@ G. 最初の 1 回だけ、手で置く。
     ```
 
 21. もう一度 `gh workflow run cloud-staging.yml` を動かす。今度は最後まで通る。Web アプリにログインできることを確かめたら、`python3 scripts/cloud_setup.py forget --sign-in-works` で、Secret Manager に残した署名の鍵を消す。
-22. 定期処理を 2 つ作る。`cytellect-nightly` のほうは、K16-2 が入ってから作る（[説明](https://docs.cloud.google.com/run/docs/triggering/using-scheduler)）。無料の数を超えるので、オーナーの許可が要る。
+22. 定期処理を 2 つ作る。別の日に行う時は、20 の 2 行目で `API_ORIGIN` を決める。`cytellect-nightly` のほうは、K16-2 が入ってから作る（[説明](https://docs.cloud.google.com/run/docs/triggering/using-scheduler)）。無料の数を超えるので、オーナーの許可が要る。
 
     ```sh
     gcloud scheduler jobs create http cytellect-tick --location="$REGION" --schedule="*/10 * * * *" --time-zone=Asia/Tokyo \

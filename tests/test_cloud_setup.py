@@ -60,6 +60,7 @@ elif said.startswith("gcloud secrets versions access"):
     if not secrets.get(where): no(f"NOT_FOUND: Secret [{resource}{where}] not found or has no versions.")
     if args[3] not in secrets[where]: no(f"NOT_FOUND: Secret Version [{resource}{where}/versions/{args[3]}] not found.")
     out = secrets[where][args[3]]
+    if out == "DISABLED": no(f"FAILED_PRECONDITION: Secret Version [{resource}{where}/versions/{args[3]}] is in DISABLED state.")
     if out is None: no(f"FAILED_PRECONDITION: Secret Version [{resource}{where}/versions/{args[3]}] is in DESTROYED state.")
 elif said.startswith("gcloud secrets versions destroy"):
     secrets[option["secret"]][args[3]] = None
@@ -140,6 +141,13 @@ class Setup:
         said = self.capsys.readouterr()
         self.words = said.out + said.err
         return code
+
+    def put(self, name: str, **versions: str | None) -> None:
+        """What somebody has done by hand: v1="…" puts a version there, v1=None destroys it."""
+        state = self.state
+        for number, text in versions.items():
+            state["secrets"].setdefault(name, {})[number[1:]] = text
+        (self.home / "state.json").write_text(json.dumps(state))
 
     @property
     def state(self) -> dict:
@@ -388,6 +396,56 @@ def test_a_renewal_that_stopped_half_way_leaves_a_pair_that_can_be_handed_over(s
     setup.later = 601
     assert setup.run("keys", PLACED="yes") == 1
     assert setup.run("relay", setup.relay_folder()) == 0 and json.loads(setup.state["relay"])["x"] == known
+
+
+def test_what_is_sent_is_noted_before_it_is_sent(setup):
+    real = setup.tool.call
+
+    def gone(*command, **given):
+        if command[:5] == ("gcloud", "secrets", "versions", "add", IDENTITY):
+            raise KeyboardInterrupt  # on its way, and nobody knows whether it arrives
+        return real(*command, **given)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(setup.tool, "call", gone)
+        assert setup.run("keys") == 1
+    assert setup.run("keys") == 1 and "まだ決まりません" in setup.words and not setup.alive(IDENTITY)
+
+
+@pytest.mark.parametrize("name", [IDENTITY, API, JOBS])
+def test_a_newest_version_that_is_switched_off_is_not_taken_for_none(setup, name):
+    setup.run("keys")
+    setup.put(name, v2="DISABLED")
+    before = setup.state["secrets"]
+    for command in (("keys",), ("keys", "--new-signing-keys"), ("show",)):
+        assert setup.run(*command) == 1 and "有効にして" in setup.words
+    assert setup.state["secrets"] == before
+
+
+@pytest.mark.parametrize("text", ["no JSON", "[]", '{"a": 1}', '{"x": "x", "kid": 1}', None])
+def test_a_newest_version_without_a_key_gives_way_to_the_one_that_fits(setup, text):
+    setup.run("keys")
+    keys = setup.signing()
+    setup.put(IDENTITY, v2=text)
+    assert setup.run("relay", setup.relay_folder()) == 0 and json.loads(setup.state["relay"])["x"] == keys[0]
+    assert setup.run("keys") == 0, setup.words
+    assert setup.signing() == keys and [json.loads(one)["x"] for one in setup.alive(IDENTITY).values()] == [keys[0]]
+
+
+def test_the_same_key_twice_is_forgotten_twice_and_the_end_is_said(setup):
+    setup.run("keys")
+    setup.run("relay", setup.relay_folder())
+    setup.put(IDENTITY, v2=setup.alive(IDENTITY)["1"], v3=json.dumps({**setup.value(IDENTITY), "x": "N" * 43}), v4="no JSON")
+    assert setup.run("forget", "--sign-in-works") == 0 and set(setup.alive(IDENTITY)) == {"3", "4"} and "版 3、4 は残して" in setup.words
+    assert setup.run("forget") == 0 and "もう Secret Manager にありません" in setup.words and set(setup.alive(IDENTITY)) == {"3", "4"}
+    assert setup.run("relay", setup.relay_folder()) == 1 and "することはありません" in setup.words
+
+
+def test_after_the_api_is_placed_the_readers_can_still_be_set(setup):
+    assert setup.run("keys", FAIL="secrets add-iam-policy-binding") == 1
+    before, calls = setup.state["secrets"], len(setup.state["calls"])
+    assert setup.run("keys", PLACED="yes") == 1 and "権限だけ" in setup.words
+    assert setup.state["secrets"] == before and sum("add-iam-policy-binding" in call["said"] for call in setup.state["calls"][calls:]) == 3
 
 
 def test_a_half_that_is_missing_or_does_not_fit_is_said_and_not_made_anew(setup):
