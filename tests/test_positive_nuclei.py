@@ -372,6 +372,20 @@ def test_a_control_that_divides_in_its_own_noise_is_taken_as_a_whole():
     assert not any(positive for positive, seen in looked if seen == "N") and all(positive for positive, seen in looked if seen == "P")
 
 
+@pytest.mark.parametrize("marker", ["p21", "c-Fos"])
+@pytest.mark.parametrize("depth", [100, 300])
+def test_the_slider_reaches_every_nucleus_also_beside_outlines_on_dark_places(marker, depth):
+    """A few outlines on places darker than the background made a population of their own, and the limit above them lay below the
+    background: moved up, it became more negative, and all nuclei stayed positive wherever the slider was."""
+    rng, values = np.random.default_rng(1), {}
+    for run, own in runs(marker).items():
+        measured = np.concatenate(list(own.values()))
+        values[run] = {"a": measured if values else np.r_[measured, rng.normal(-depth, depth / 6, max(3, measured.size // 50))]}
+    low, start, high = (decided(values, shift=shift) for shift in (-10, 0, 10))
+    assert all(own.limit > 0 for own in start.units) and set(shares(high).values()) == {0} and min(shares(low).values()) > .9
+    assert max(shares(start).values()) < .5  # it starts at the upper end of the only population
+
+
 def test_one_number_moves_every_limit_by_the_same_factor():
     values = {**runs("EdU", "plate 849", "plate 863"), "p21": runs("p21", "plate 863")["plate 863"]}
     still = decided(values, comparable=False)
