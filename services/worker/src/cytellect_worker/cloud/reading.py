@@ -18,6 +18,7 @@ from typing import Any
 
 from cytellect_api.capacity import RESERVE_BYTES, ended_by_full_disk
 from cytellect_api.cloud.compression import pack
+from cytellect_api.cloud.logs import described
 from cytellect_api.cloud.reading import MOST_ADDRESSES
 from cytellect_api.db import Store
 from cytellect_api.files import StorageError
@@ -248,10 +249,17 @@ def _carried(left: Mapping[str, Any] | None) -> tuple[Carried, int]:
     return Carried(**{**known, "request": tuple(known["request"])}), left["unfetched"]
 
 
+@dataclasses.dataclass(frozen=True)
+class Read:
+    """How it ended: a code, or None; what the next container needs to go on; and what is known of the error, for the log (logs.described)."""
+    error: str | None
+    carried: dict[str, Any] | None = None
+    trouble: dict[str, Any] | None = None
+
+
 def read_import(service: Any, work: Mapping[str, Any], attempt: str, folder: Path, cancel: threading.Event, end: float, begun: float, waits: Sequence[float],
-                memory_mb: int) -> tuple[str | None, dict[str, Any] | None]:
-    """Read the import of this job, until `end` (time.monotonic()) at most. The code of what stopped it, or None, and what the next
-    container needs to go on. What the service refuses goes to the caller."""
+                memory_mb: int) -> Read:
+    """Read the import of this job, until `end` (time.monotonic()) at most. That another container has the job by now goes to the caller."""
     from .runner import Refused
 
     shutil.rmtree(folder, ignore_errors=True)
@@ -263,23 +271,26 @@ def read_import(service: Any, work: Mapping[str, Any], attempt: str, folder: Pat
         book.base()
         carried, unfetched = _carried(book.carried)
         read_all(store, settings, {"id": work["job"]}, folder / "attempt", cancel.is_set, None, carried, book)
-        return None, None
+        return Read(None)
     except TimeOver:
         unfetched = unfetched + 1 if book.fetching else 0
-        return ("job_time_limit", None) if unfetched >= FETCHES else ("import_paused", _left(carried, unfetched))
+        return Read("job_time_limit") if unfetched >= FETCHES else Read("import_paused", _left(carried, unfetched))
     except GivenBack:
-        return "job_cancelled", _left(carried, unfetched)
-    except DiskFull:
-        return "disk_full", None
+        return Read("job_cancelled", _left(carried, unfetched))
+    except DiskFull as problem:
+        return Read("disk_full", trouble=described(problem))
     except Refused as refused:
+        trouble = {**described(refused), "status": refused.status}
         if refused.status in (413, 422):
-            return "import_failed", None
+            return Read("import_failed", trouble=trouble)
+        if refused.status == 404 and not cancel.is_set():  # The entry does not know this way yet, for some minutes of a release: later.
+            return Read("storage_unavailable", trouble=trouble)
         raise
-    except StorageError:
-        return "storage_unavailable", None
+    except StorageError as problem:
+        return Read("storage_unavailable", trouble=described(problem))
     except Exception as problem:  # its message may hold names of files
         if str(problem) == "bundle_file_damaged":
-            return "stored_file_damaged", None
-        return "disk_full" if ended_by_full_disk(store, problem) else "import_failed", None
+            return Read("stored_file_damaged", trouble=described(problem))
+        return Read("disk_full" if ended_by_full_disk(store, problem) else "import_failed", trouble=described(problem))
     finally:
         shutil.rmtree(folder, ignore_errors=True)

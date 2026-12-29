@@ -421,7 +421,7 @@ describe("a request to the API", () => {
 describe("the ways without a session", () => {
   it("let an analysis worker through with its ticket, and nothing else of the caller", async () => {
     const t = await entry();
-    for (const name of ["start", "claim", "heartbeat", "outputs", "finish"]) {
+    for (const name of ["start", "claim", "heartbeat", "outputs", "reading", "finish"]) {
       const path = `/v1/internal/worker/${name}`, authorization = "Bearer v1.e30.c2ln";
       expect((await t.post(path, { files: [] }, A, { authorization, "x-cytellect-identity": "forged" })).status).toBe(200);
       const { url, headers, body } = t.sent.at(-1)!;
@@ -727,8 +727,8 @@ describe("route", () => {
     }
   });
 
-  it("opens the five routes of the analysis workers to a POST with a ticket, and no other internal one", () => {
-    for (const name of ["start", "claim", "heartbeat", "outputs", "finish"]) {
+  it("opens the six routes of the analysis workers to a POST with a ticket, and no other internal one", () => {
+    for (const name of ["start", "claim", "heartbeat", "outputs", "reading", "finish"]) {
       const path = `/v1/internal/worker/${name}`;
       expect(route("POST", path, ticket)).toEqual({ to: "worker", ticket: "Bearer v1.e30.c2ln" });
       expect(route("GET", path, ticket)).toEqual(NOT_FOUND);

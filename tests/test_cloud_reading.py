@@ -5,19 +5,24 @@ of the database nor a key.
 What holds for an import on a PC holds here: tests of test_import_worker.py are done once more, with a container in the place of the
 worker. The files of the makers are the registered public ones (fixtures/public/formats), the planes made here synthetic (合成) numbers."""
 
+import json
+import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
 
 import numpy as np
+import psutil
 import pytest
 import uvicorn
 
 pytest.importorskip("boto3")
 
 import test_import_worker as on_a_pc
-from cytellect_api.cloud import job_queue
+from cytellect_api.cloud import job_queue, tickets, worker_routes
 from cytellect_api.cloud import reading as asked
+from cytellect_api.cloud.dispatch import dispatch
 from cytellect_api.db import attempts, fields, imports, jobs, replaced_fields, uid, usage_ledger
 from cytellect_worker import imports as worker
 from cytellect_worker.cloud import reading, runner
@@ -85,7 +90,6 @@ class CloudLab(on_a_pc.Lab):
 
     def hand_over(self):
         """As the maintenance does."""
-        from cytellect_api.cloud.dispatch import dispatch
         dispatch(self.store, self.client.app.state.settings, self.tickets)
 
     def array(self, row, name):
@@ -307,7 +311,7 @@ def test_a_hash_is_noted_once_and_only_for_the_copy_that_was_read(web):
     """The file is sent anew, as nothing could be read of it, while a container still has the copy before."""
     view = web.choose([("a.tif", b"II*\0" + bytes(40))])
     service = runner.Service(web.base, web.tickets.asked.pop(), QUICK)
-    service.ticket = service.ask("start", {"worker": {"nonce": "n"}})["session"]
+    service.ticket = service.ask("start", {"worker": {"nonce": "n", "reading": asked.VERSION}})["session"]
     [file] = service.ask("reading", {"addresses": [0]})["files"]
     assert (file["copy"], file["sha256"], file["codec"]) == (0, None, "none")
     record = web.store.one(imports, id=view["id"])
@@ -425,7 +429,7 @@ def test_a_container_changes_no_image_of_another_workspace(web, monkeypatch):
 def test_a_request_that_is_none_is_refused(web, body):
     web.choose([("a.tif", tiff(16, 16)[0])])
     service = runner.Service(web.base, web.tickets.asked.pop(), QUICK)
-    service.ticket = service.ask("start", {"worker": {"nonce": "n"}})["session"]
+    service.ticket = service.ask("start", {"worker": {"nonce": "n", "reading": asked.VERSION}})["session"]
     with pytest.raises(runner.Refused) as refused:
         service.ask("reading", body)
     assert refused.value.status == 422
@@ -449,10 +453,120 @@ def test_one_import_of_a_workspace_is_read_at_a_time_and_each_has_its_own_time(w
 def test_an_import_that_is_paused_too_often_ends(web, monkeypatch):
     monkeypatch.setattr(job_queue, "PAUSES", 2)
     view = web.choose([("a.tif", tiff(16, 16)[0])])
-    monkeypatch.setattr(runner, "read_import", lambda *_arguments: ("import_paused", {"unfetched": 0}))
+    monkeypatch.setattr(runner, "read_import", lambda *_arguments: reading.Read("import_paused", {"unfetched": 0}))
     for state in ("running", "running", "failed"):  # by the next container already
         assert web.container() == "failed" and web.job(view["id"])["state"] == state
     assert web.job(view["id"])["error"] == "job_time_limit" and not web.tickets.asked
+
+
+# A release, and what the log says
+
+@pytest.mark.parametrize("mode", ["push", "pull"])
+@pytest.mark.parametrize("other", [None, 2])
+def test_a_container_of_another_version_gets_no_import(web, other, mode):
+    """The API is placed before the containers. The import waits, does not fail, and is read when a container of this version comes."""
+    settings = web.client.app.state.settings
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    old = runner.Runner(web.folder / "old", waits=QUICK, warm=False)
+    old.worker = {name: value for name, value in old.worker.items() if name != "reading"} | ({"reading": other} if other else {})
+    if mode == "push":
+        assert old.do(web.tickets.asked.pop(), web.base) == "refused"
+    else:
+        web.tickets.asked.clear()
+        with web.store.transaction() as conn:  # as if nobody had asked for a container yet
+            conn.execute(update(jobs).values(state="queued", lease=None, lease_until=0, attempts=0))
+        ticket = tickets.make(settings.ticket_key, {"use": "claim", "env": settings.environment, "pool": "cpu", "probe": True, "exp": int(time.time()) + 900})
+        assert old.pull(ticket, web.base) == "ok"
+    job = web.job(view["id"])
+    assert (job["state"], job["waiting"], job["attempts"], job["error"]) == ("queued", "workers", 0, None) and not web.tickets.asked
+    assert web.view(view["id"])["state"] == "queued"
+    dispatch(web.store, settings, web.tickets, probe=True)
+    assert web.read(view["id"])["state"] == "done" and web.whole() == 1
+
+
+def test_a_release_in_the_middle_of_a_reading_gives_the_import_back(web, monkeypatch):
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    while_it_reads(monkeypatch, lambda: monkeypatch.setattr(asked, "VERSION", 2))
+    assert web.container() == "refused"
+    job = web.job(view["id"])
+    assert (job["state"], job["waiting"], job["attempts"]) == ("queued", "workers", 0)
+
+
+def test_an_entry_that_does_not_know_the_route_yet_leaves_the_import_waiting(web):
+    view = web.choose([("a.tif", tiff(16, 16)[0])])
+    web.front.refuse = {"reading": 404}
+    assert web.container() == "failed"
+    job = web.job(view["id"])
+    assert (job["state"], job["waiting"], job["attempts"]) == ("queued", "storage", 0)
+
+
+def written(capsys):
+    """What the service has written since, and the lines of it."""
+    text = capsys.readouterr().out
+    return text, [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+
+
+def test_the_log_says_why_an_import_failed_and_names_no_file(web, monkeypatch, capsys):
+    view = web.choose([("secret-condition.tif", tiff(16, 16)[0])])
+
+    def broken(*_arguments):
+        raise ValueError("secret-condition.tif is broken")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(reading, "pack", broken)
+        assert web.container() == "failed"
+    text, lines = written(capsys)
+    [failed] = [line for line in lines if line["event"] == "job_failed"]
+    assert (failed["code"], failed["error"]) == ("import_failed", "ValueError") and failed["where"].startswith("cytellect_worker/cloud/reading.py:")
+    assert failed["job_id"] == web.job(view["id"])["id"] and "secret" not in text
+    # What the service itself refuses says so with its own line.
+    web.start(view["id"])
+    monkeypatch.setattr(reading.RemoteBook, "add", lambda book, found, read, now: book._ask(news={"field": {**found, "files": []}, "progress": {"read": read}}))
+    assert web.container() == "failed"
+    text, lines = written(capsys)
+    said = {line["event"]: line for line in lines}
+    assert said["reading_refused"]["where"].startswith("cytellect_api/cloud/reading.py:") and said["job_failed"]["status"] == 422 and "secret" not in text
+
+
+def test_the_log_counts_what_became_of_an_import(web, capsys):
+    web.read(web.choose([("a.tif", tiff(16, 16)[0]), ("b.tif", tiff(16, 18)[0]), ("notes.txt", b"a day"), ("empty.nd2", b"")])["id"])
+    said = [line for line in written(capsys)[1] if line["event"] in ("import_read", "import_left")]
+    assert said[0]["count"] == 2 and said[0]["bytes"] > 0 and {line["code"]: line["count"] for line in said[1:]} == {"empty": 1, "not_an_image": 1}
+
+
+@pytest.mark.parametrize("trouble", ["text", {"error": "KO day 1.czi", "where": "/data/KO.czi:3", "status": "422"}, {"error": 5, "where": None}])
+def test_what_a_container_says_of_an_error_is_written_only_in_its_form(trouble):
+    assert worker_routes._trouble_of(trouble) == {}
+
+
+def test_a_job_that_does_not_stop_ends_its_container():
+    """With what it has started. The time after which it does so is over at once here."""
+    program = """
+import subprocess, sys
+from cytellect_worker.cloud import runner
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL)
+print(child.pid, flush=True)
+runner.threading.Timer(0.1, runner.give_up).start()
+runner.time.sleep(60)
+"""
+    done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=40)
+    assert done.returncode == 1, done.stderr
+    child = int(done.stdout)
+    assert not psutil.pid_exists(child) or psutil.Process(child).status() == psutil.STATUS_ZOMBIE
+
+
+def test_each_job_has_the_time_after_which_its_container_gives_up(web, monkeypatch):
+    """And none has it any more once it has ended."""
+    begun, real = [], threading.Timer
+
+    def timer(seconds, what):
+        begun.append((seconds, what, real(seconds, what)))
+        return begun[-1][2]
+
+    monkeypatch.setattr(runner.threading, "Timer", timer)
+    web.read(web.choose([("a.tif", tiff(16, 16)[0])])["id"])
+    [(seconds, one)] = [(seconds, one) for seconds, what, one in begun if what is runner.give_up]
+    assert seconds == 542 + runner.OVER_SECONDS and one.finished.is_set()
 
 
 def test_the_words_are_those_of_the_web_service(web, monkeypatch):

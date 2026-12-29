@@ -249,7 +249,10 @@ def test_no_name_leads_out_of_the_folder(tmp_path, parts):
 def test_a_job_that_no_container_does_has_no_bundle(plasm):
     store, job = plasm
     with pytest.raises(ValueError, match="job_kind_not_allowlisted"):
-        job_bundle(store, {**job, "kind": "import"})
+        job_bundle(store, {**job, "kind": "another"})
+    # That of an import has no more than the job itself: its container asks for the files (cloud/reading.py).
+    found = job_bundle(store, {**job, "kind": "import", "payload": {"carried": {"ready": {}}}})
+    assert found.rows.keys() == {"jobs", "workspaces"} and found.rows["jobs"][0]["payload"] == {} and not found.files
     assert set(KINDS) == {"analysis", "statistics", "table-statistics", "figure-render", "publication-package", "export"}
 
 

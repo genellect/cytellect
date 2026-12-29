@@ -280,10 +280,10 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 |---|---|---|
 | 渡す（`claim`） | `running`、`lease` = 試行の番号、`started` = 空、`attempts` + 1、`dispatches` + 1 | 今 + 280 秒（受付の期限） |
 | 台が始める（`start`） | `started` = 今。`lease` が違う、始まっている、期限切れなら断る | 今 + 240 秒（貸し出しの期限） |
-| 続いている（`heartbeat`、30 秒ごと。取り込みでは `reading` も） | 取り消されていれば `continue: false` を返す | 今 + 240 秒。ただし `started` + 実行の上限 + 60 秒まで |
+| 続いている（`heartbeat`、30 秒ごと） | 取り消されていれば `continue: false` を返す | 今 + 240 秒。ただし `started` + 実行の上限 + 60 秒まで |
 | 終わる（`finish`） | いまの `Store.finish` と同じ条件（`lease` が一致し、期限内）で 1 回だけ確定する | 0 |
 | 期限切れ：`started` が空 | `queued` へ戻し、`attempts` − 1。`dispatches` が 5 以上なら、失敗にせず `waiting = "workers"` を付けて残す | — |
-| 期限切れ：`started` がある | `attempts` が 1 なら `queued` へ戻す。2 なら `failed`（`worker_interrupted`） | — |
+| 期限切れ：`started` がある | `attempts` が 1 なら `queued` へ戻す。2 なら `failed`（`worker_interrupted`）。取り込みは、足した画像から続けるので、PC 版と同じ 10 回まで | — |
 
 - 1 回の実行の上限（`run_seconds`）：画像 1 枚の解析と GPU の工程は 180 秒。複数の画像をまとめる解析、統計、図、書き出し、元画像の圧縮は 540 秒。取り込みは、大きさとファイルの数から決め、`jobs.run_seconds` に入れる（540 秒から 4 時間。W13-3）。台のプログラムは、どの仕事でも、上限を 60 秒過ぎたら自分で終わる。提供元の時間切れは、最長の仕事より長くする。
 - 1 件の実行は 2 回まで（GPU の工程と CPU の工程は、別に数える）。提供元の自動のやり直しは使わない（`retries=0`）。台が落ちて同じ入力がもう一度届いても、使い終わった票は `start` が断る。
@@ -317,28 +317,31 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 | 窓口 | 依頼 | 応答 |
 |---|---|---|
-| `POST start` | `{"worker": {"image", "version", "cpu", "gpu", "nonce"}}` | `{"session", "heartbeat_seconds", "run_seconds", "job", "rows", "files", "absent_rows", "absent_files"}` |
+| `POST start` | `{"worker": {"image", "version", "cpu", "gpu", "nonce", "reading"}}` | `{"session", "heartbeat_seconds", "run_seconds", "job", "rows", "files", "absent_rows", "absent_files"}` |
 | `POST claim` | 同上に `"next"` を足す（`pull` だけ） | 同上に `"claim_seconds"`（票の残りの秒数）を足す。仕事がなければ 204 |
 | `POST heartbeat` | `{}` | `{"continue": true}` |
 | `POST outputs` | `{"files": [{"path", "bytes", "sha256", "stored_bytes"}]}` | `{"uploads": [{"path", "url", "headers"}]}` |
 | `POST reading` | 下（取り込みだけ） | 下 |
-| `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}`。取り込みを途中で返す時は `"carried"` も | `{"accepted": true}` |
+| `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}`。取り込みを途中で返す時は `"carried"`、取り込みが止まった時は、記録のための `"trouble": {"error", "where", "status"}` も | `{"accepted": true}` |
 
-- `reading` は、取り込みの台が、読む物を聞き、見つけた画像を伝え、終える窓口（W13-3）。`session` の票を使い、`heartbeat` と同じに期限も延ばす。1 回の依頼に、次のどれか 1 つを入れる。同じ依頼がもう一度届いても、結果は 1 回分のまま。本文は 30 MiB まで。
+- `reading` は、取り込みの台が、読む物を聞き、見つけた画像を伝え、終える窓口（W13-3）。`session` の票を使う。期限は延ばさない（延ばすのは `heartbeat`）。1 回の依頼に、次のどれか 1 つを入れる。同じ依頼がもう一度届いても、結果は 1 回分のまま。本文は 30 MiB まで。どの応答にも `continue` があり、偽なら、だれももう望んでいない（取り消した、解析を消した）。
 
   | 依頼 | 応答 | すること |
   |---|---|---|
-  | `{"ask": {"wide", "again", "ready", "made", "lost"}}` | `{"request", "base", "carried"}` | 読む物の一覧。`request` は、ファイルを開くプロセスへの指示（場所のパスは、台が入れる）。`base` は、終わりに返す。`carried` は、前の台が残したもの（なければ `null`） |
-  | `{"addresses": [番号]}` | `{"files": [{"number", "url", "codec", "bytes", "sha256"}]}` | 選んだファイルの住所。100 件まで |
-  | `{"news": {"progress", "found", "seen", "hashes", "field"}}`（どれもなくてよい） | `{"continue", "now": {"revised", "listed", "out"}}` | 進み具合を書く。`field` があれば、その画像を足す |
-  | `{"end": {"last", "base", "came", "made", "told", "found", "seen", "progress", "seconds"}}` | `{"more"}` | 入れ替えを、1 つの取引で行う。`last` が真で `more` が偽なら、仕事も終わっている |
+  | `{"ask": {}}` | `{"base", "carried"}` | 読み取りの始めに分かっていること。`base` は、終わりに返す。`carried` は、前の台が残したもの（なければ `null`） |
+  | `{"ask": {"ready", "made"}}` | 上に `"request"` を足す | 読む物の一覧。`request` は、ファイルを開くプロセスへの指示（場所のパスは、台が入れる）。`ready` は、読み終えて終わりを待つ画像、`made` は、前の終わりの後に足した画像 |
+  | `{"addresses": [番号]}` | `{"files": [{"number", "copy", "url", "codec", "bytes", "sha256"}]}` | 選んだファイルの住所。100 件まで。外されたか、送り直されたものは入らない |
+  | `{"news": {"progress": {"read", "now"}, "found", "seen", "hashes": [{"number", "copy", "sha256"}], "field"}}`（どれもなくてよい） | `{"now": {"revised", "listed", "out"}}` | 進み具合を書く。`field` があれば、その画像を足す。`hashes` は、`copy` がいまのものと同じで、まだ空の時だけ入れる |
+  | `{"end": {"number", "last", "base", "came", "made", "told", "found", "seen", "read", "seconds"}}` | `{"more"}` | 入れ替えを、1 つの取引で行う。`last` が真で `more` が偽なら、仕事も終わっている。`number` は、その試行の何回目の終わりか。答えは `job_attempts.worker` に残し、同じ番号には同じ答えを返す |
 
+  - 伝える画像（`field`、`came`）には、ファイルを送った試行 `attempt` と、`outputs` に伝えたのと同じ `files` を入れる。API は、試行がその仕事のものか、名前とハッシュ値が画像の記録と合うか、保管先にあるかを確かめてから、行を足す。
+  - 版：`start` と `claim` の `worker` に、台が話す `reading` の版（整数）を入れる。API の版と違う台には、取り込みを渡さない。その仕事は、回数を数えずに待ち行列へ戻り、`waiting = "workers"` で、定期処理の試しを待つ。公開の途中の数分だけ起きる。ほかの仕事は、いつもどおり渡す。
 - `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
 - `next` は、続けて次の仕事を取る台（`pull`）だけが真にする。GPU の仕事がうまく終わらなかった時は、サーバーを起こし直すために続けて取らないので、真にしない。`finish` では、API は、その台が取る 1 件を除いた数だけ台を起こす。`claim` では、2 回目からの依頼を表し、印（`waiting`）の付いた仕事を渡さない。
 - `absent_rows` と `absent_files` は、PC 版でも見つからない行とファイル。台は、見つからなかった時と同じように扱う。
 - `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
-- 取り込みの `outputs` は、画像 1 つごとに呼ぶ：`{"field": {"id", "channels": [色の番号の並び]}, "files": […]}`。`path` は PC 版の名前（`channel-<id>.npy`、`outline-<id>.npy`、`ome.tif`）で、オブジェクトの名前は、`fields/<画像>/<試行>/` の下の、色の並び順の番号（[§5.1](#51-名前)）。前からある画像で、ファイルがもうあるものは、`uploads` が空。合計の上限は、画像 1 つごとに数える。
+- 取り込みの `outputs` は、画像 1 つごとに呼ぶ：`{"field": {"id", "channels": [色の番号の並び]}, "files": […]}`。`path` は PC 版の名前（`channel-<id>.npy`、`outline-<id>.npy`、`ome.tif`）で、オブジェクトの名前は、`fields/<画像>/<試行>/` の下の、色の並び順の番号（[§5.1](#51-名前)）。前からある画像で、ファイルがもうあるものは、`uploads` が空。合計の上限は、画像 1 つごとに 4 GiB。
 - `outcome` は、`revisions.outcome` に入れる。
 - `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`import_paused`（取り込みを、時間の前に返す）の時は、回数を数えずに戻し、`carried` を `jobs.payload` に置く。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
 - 断る時：票の署名か期限が違う 401 `ticket_invalid`、別の試行に替わった 409 `ticket_superseded`。台は、どちらでも何も計算せずに終わる。
@@ -414,7 +417,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 |---|---|---|
 | `GET /v1/ready` | K7 | 公開の手順、監視 |
 | `POST /v1/internal/maintenance/tick` | K23 | 定期処理（Cloud Scheduler） |
-| `POST /v1/internal/worker/{start,claim,heartbeat,outputs,finish}` | K12 | 解析の台 |
+| `POST /v1/internal/worker/{start,claim,heartbeat,outputs,reading,finish}` | K12、W13-3 | 解析の台 |
 | `POST /v1/workspaces/{wid}/imports/{iid}/addresses`、`POST /v1/workspaces/{wid}/imports/{iid}/arrived` | W13-2 | 画面（選んだファイルを保管先へ送る。`local` では登録しない） |
 | `POST /v1/revisions/{rid}/region-corrections` | K13-2 | 画面。応答は 200（仕事を待ち行列に入れない） |
 | `PATCH /v1/workspaces/{wid}`、`GET /v1/workspaces?state=trash`、`POST /v1/workspaces/{wid}/restore` | W10 | 画面 |
@@ -439,7 +442,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | 道 | すること |
 |---|---|
 | `/v1/auth/web/*` | 中継サービスの `WebSessions` へ |
-| `/v1/internal/worker/{start,claim,heartbeat,outputs,finish}` | `Authorization: Bearer v1.` で始まる POST だけを、身元の書類なしで API へ |
+| `/v1/internal/worker/{start,claim,heartbeat,outputs,reading,finish}` | `Authorization: Bearer v1.` で始まる POST だけを、身元の書類なしで API へ |
 | `/v1/internal/*`（そのほか） | 404 |
 | `GET /v1/ready` | ログインなしで API へ。答えは 10 秒だけ使い回す |
 | `/v1/*` | Cookie を確かめ、身元の書類を付けて API へ。Cookie がなければ 401 `session_required` |
@@ -498,6 +501,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 |---|---|---|
 | `request`、`library`、`process_error`、`log_field_dropped` | W22 | — |
 | `job_started`、`job_finished`、`job_failed` | K12 | — |
+| `import_read`（取り込みを読み終えた時。`count` に画像の数、`bytes` に選ばれた大きさ）、`import_left`（画像にならなかった理由ごと。`code` に理由、`count` に件数）、`job_paused`（時間が来て、次の台が続ける時）、`reading_refused`（台の知らせを断った時。例外の型と場所だけ） | W13-3 | — |
 | `tick` | K23 | 停止（30 分出ない時） |
 | `queue_wait` | K20-2 | 待ち |
 | `db_lock_wait`（100 ミリ秒以上待った時。`ms`） | K2-2（`Store.on_lock_wait`）が渡し、W22 が記録する | 待ち（5 秒以上の時だけ） |

@@ -247,6 +247,18 @@ def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str 
     return job
 
 
+def put_off(conn: Connection, job_id: str, attempt: str, now: float) -> bool:
+    """An import that got a container which cannot read it: of another version, for some minutes of a release. It waits for the next sign
+    of life of the containers, and this was no attempt. Whether it was one."""
+    job = conn.execute(select(jobs).where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.kind == "import", jobs.c.state == "running",
+                                          jobs.c.lease_until > now)).mappings().first()
+    if job is None:
+        return False
+    ledger.settle(conn, attempt, job["stage"], now, now - job["handed"])
+    _wait(conn, job, attempts=job["attempts"] - 1, waiting=WORKERS)
+    return True
+
+
 def heartbeat(conn: Connection, job_id: str, attempt: str, now: float) -> bool:
     """Whether the attempt goes on. It does not once the job is cancelled, or was taken back."""
     job = conn.execute(select(jobs.c.stage, jobs.c.images, jobs.c.run_seconds, jobs.c.started)

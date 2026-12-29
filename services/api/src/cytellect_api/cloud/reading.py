@@ -8,10 +8,11 @@ An image has its files in the storage before its row is written. Whatever ends b
 """
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from ..db import Store, attempts, fields, imports, jobs, replaced_fields, workspaces
 from ..files import StoredFileDamaged
@@ -21,6 +22,9 @@ from . import job_queue
 from .objects import UUID, belongs, field_key
 from .outputs import missing
 
+# What this service and its containers say to each other here. With every change that one of the two would not understand it is another
+# number: for some minutes of a release one of them is older. A container with another one gets no import (job_queue.put_off).
+VERSION = 1
 LARGEST_READING = 30 * 1024**2  # bytes of a request: Cloud Run takes 32 MiB
 MOST_ADDRESSES = 100  # in one answer
 MOST_IMAGE_BYTES = 4 * 1024**3  # of the files of one image as they are kept. The reading has less memory than that
@@ -241,3 +245,12 @@ def _addresses(store: Store, job: Mapping[str, Any], numbers: Sequence[Any]) -> 
         found.append({"number": number, "copy": entry.get("copy", 0), "url": store.files.objects.url("GET", entry["key"]),  # type: ignore[attr-defined]
                       **{name: entry[name] for name in ("codec", "bytes", "sha256")}})
     return found
+
+
+def summary(store: Store, job: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
+    """An import that was read, in numbers for the log: its images, the bytes that were chosen, and how often each reason stands there for
+    which files gave no image."""
+    with store.read() as conn:
+        images = conn.execute(select(func.count()).where(fields.c.import_id == job["revision_id"])).scalar_one()
+        record = conn.execute(select(imports.c.progress, imports.c.found).where(imports.c.id == job["revision_id"])).one()
+    return {"count": images, "bytes": record.progress.get("bytes")}, dict(sorted(Counter(one["why"] for one in record.found.get("without", ())).items()))

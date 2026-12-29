@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 import psutil
 from cytellect_api.cloud.outputs import LARGEST_BODY, packed_files
+from cytellect_api.cloud.reading import VERSION as READING
 from cytellect_api.db import Store, uid
 from cytellect_api.files import StorageError
 
@@ -133,7 +134,8 @@ class Runner:
 
     def __init__(self, folder: Path, *, waits: tuple[float, ...] = WAITS, memory_mb: int = 4096, warm: bool = True):
         self.folder, self.waits, self.memory_mb = folder, waits, memory_mb
-        self.worker = {"image": os.environ.get("CYTELLECT_WORKER_IMAGE"), "version": os.environ.get("CYTELLECT_CODE_REVISION"), "cpu": None, "gpu": None}
+        self.worker = {"image": os.environ.get("CYTELLECT_WORKER_IMAGE"), "version": os.environ.get("CYTELLECT_CODE_REVISION"), "cpu": None, "gpu": None,
+                       "reading": READING}
         self._session = AnalysisSession(short_engine=True) if warm else None
         self._workspace: str | None = None
         self._emptied = False  # Whether what is in the folder is of this runner.
@@ -290,13 +292,15 @@ class Runner:
         hanging.start()
         ended: Ended | None = None
         carried: dict[str, Any] | None = None
+        trouble: dict[str, Any] | None = None
         job, on_gpu = _job_of(work), _on_gpu(work)
         try:
             self._warmed(job["kind"] == "analysis")
             self._begin(work["rows"]["workspaces"][0]["id"])
             if job["kind"] == "import":  # It has sent its images one by one.
-                error, carried = read_import(service, work, job["lease"], self.folder / "import", cancel, begun + work["run_seconds"] - IMPORT_SPARE,
-                                             begun - boot_seconds, self.waits, self.memory_mb)
+                read = read_import(service, work, job["lease"], self.folder / "import", cancel, begun + work["run_seconds"] - IMPORT_SPARE,
+                                   begun - boot_seconds, self.waits, self.memory_mb)
+                error, carried, trouble = read.error, read.carried, read.trouble
             else:
                 ended = run_bundle(self.folder, work, self._session, cancel, self.memory_mb)
                 error = "job_cancelled" if cancel.is_set() else ended.error
@@ -322,7 +326,7 @@ class Runner:
         seconds = boot_seconds + time.monotonic() - begun
         said = {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
                 "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": not (on_gpu and error) and goes_on(),
-                **({"carried": carried} if error == "import_paused" else {})}
+                **({"carried": carried} if error == "import_paused" else {}), **({"trouble": trouble} if trouble else {})}
         if len(json.dumps(said)) > LARGEST_BODY:
             said["outcome"] = None  # The service reads it from the report when somebody needs it.
             if "carried" in said:

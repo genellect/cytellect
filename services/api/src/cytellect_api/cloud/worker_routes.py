@@ -5,6 +5,7 @@ An answer can be lost, and then the same is asked again. Each of them gives the 
 """
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from typing import Annotated, Any
 
@@ -73,6 +74,15 @@ def _outcome_of(said: Any, revision: Mapping[str, Any] | None) -> dict[str, Any]
     return said if all(isinstance(image, str) and image in images for one in named for image in one) else None
 
 
+def _trouble_of(said: Any) -> dict[str, Any]:
+    """What a container says of the error that stopped it, for the log: its type, the line of our code, and what the service answered.
+    Nothing that has another form (logs.described)."""
+    said = said if isinstance(said, dict) else {}
+    forms = {"error": r"[A-Za-z_][A-Za-z0-9_]{0,60}", "where": r"cytellect_[a-z]+/[a-z0-9_/]+\.py:[0-9]{1,6}"}
+    return {**{name: said[name] for name, form in forms.items() if isinstance(said.get(name), str) and re.fullmatch(form, said[name])},
+            **({"status": said["status"]} if type(said.get("status")) is int else {})}
+
+
 def _seconds_of(usage: Any) -> float | None:
     seconds = usage.get("seconds") if isinstance(usage, dict) else None
     return float(seconds) if isinstance(seconds, int | float) and not isinstance(seconds, bool) and 0 <= seconds < 86400 else None
@@ -115,6 +125,8 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         """The job, for the first container that shows its ticket, and for the same one again. And when it started."""
         with store.transaction() as conn:
             now = store.now(conn)
+            if worker["reading"] != reading.VERSION and job_queue.put_off(conn, claims["job"], claims["attempt"], now):
+                return None
             job = job_queue.start(conn, claims["job"], claims["attempt"], claims["stage"], worker["version"], now)
             if job is not None:
                 conn.execute(update(attempts).where(attempts.c.id == claims["attempt"]).values(worker=dict(worker)))
@@ -136,10 +148,14 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
                 if (one["worker"] or {}).get("nonce") == worker["nonce"]:
                     return {name: value for name, value in one.items() if name != "worker"}, one["started"]
             # Without containers of this pool nothing is handed over: what waits for them is given up in dispatch(), which lets the runs go on.
-            handed = [] if settings.dispatch_mode == "off" or not room[pool] else job_queue.claim(
-                conn, now, containers={pool: room[pool]}, limit=1, probe=probe, budget=settings.budget_usd)
-            if not handed:
-                return None
+            while True:
+                handed = [] if settings.dispatch_mode == "off" or not room[pool] else job_queue.claim(
+                    conn, now, containers={pool: room[pool]}, limit=1, probe=probe, budget=settings.budget_usd)
+                if not handed:
+                    return None
+                if worker["reading"] == reading.VERSION or not job_queue.put_off(conn, handed[0].job, handed[0].attempt, now):
+                    break
+                probe = False  # That would give the same one again.
             job = job_queue.start(conn, handed[0].job, handed[0].attempt, handed[0].stage, worker["version"], now)
             assert job is not None  # It was handed over in this transaction.
             conn.execute(update(attempts).where(attempts.c.id == handed[0].attempt).values(worker=dict(worker)))
@@ -151,7 +167,8 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         worker = {name: said.get(name) for name in ("image", "version", "cpu", "gpu", "nonce")} if isinstance(said, dict) else {}
         if not isinstance(worker.get("nonce"), str) or not all(value is None or isinstance(value, str) and len(value) <= 200 for value in worker.values()):
             raise HTTPException(422, "invalid_request_parameters")
-        return worker
+        number = said.get("reading") if isinstance(said, dict) else None
+        return {**worker, "reading": number if type(number) is int else None}
 
     def started(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
         found = begun(claims, container(body))
@@ -203,10 +220,16 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         raise HTTPException(409, "ticket_superseded")
 
     def mine(claims: Mapping[str, Any]) -> dict[str, Any]:
-        """The job, as long as it is that of this attempt."""
+        """The job, as long as it is that of this attempt. An import that a container of another version has goes back to the queue."""
         job = store.one(jobs, id=claims["job"])
         if job is None or job["lease"] != claims["attempt"]:
             raise HTTPException(409, "ticket_superseded")
+        if job["kind"] == "import":
+            row = store.one(attempts, id=claims["attempt"])
+            if row is None or (row["worker"] or {}).get("reading") != reading.VERSION:
+                with store.transaction() as conn:
+                    job_queue.put_off(conn, claims["job"], claims["attempt"], store.now(conn))
+                raise HTTPException(409, "ticket_superseded")
         return dict(job)
 
     def declared(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any]:
@@ -234,7 +257,13 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         if job["kind"] != "import":
             raise HTTPException(422, "invalid_request_parameters")
         try:
-            return {"continue": True, **reading.read(store, job, body)}
+            answer = {"continue": True, **reading.read(store, job, body)}
+            if answer.get("more") is False and body["end"]["last"]:
+                read, left = reading.summary(store, job)
+                noted("import_read", job, claims["attempt"], **read)
+                for why, count in left.items():
+                    noted("import_left", job, claims["attempt"], code=why, count=count)
+            return answer
         except GivenBack:
             if mine(claims)["state"] in ("running", "cancelled"):
                 return {"continue": False}
@@ -243,6 +272,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             raise
         except (KeyError, TypeError, ValueError) as refused:
             code = str(refused) if str(refused) in ("output_missing", "output_not_allowed") else "invalid_request_parameters"
+            noted("reading_refused", job, claims["attempt"], "ERROR", code=code, **described(refused))
             raise HTTPException(422, code) from None
 
     def finished(claims: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, bool]:
@@ -268,7 +298,9 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             taken = job_queue.finish(store, conn, job["id"], attempt, stage, result_dir=None if error else place, error=error,
                                      outcome=_outcome_of(body.get("outcome"), revision), seconds=seconds, now=store.now(conn),
                                      carried=body["carried"] if isinstance(body.get("carried"), dict) else None)
-        noted("job_failed" if error else "job_finished", job, attempt, "WARNING" if error else "INFO", code=error, seconds=seconds)
+        paused = error == "import_paused"  # it goes on in another container
+        noted("job_paused" if paused else "job_failed" if error else "job_finished", job, attempt, "WARNING" if error and not paused else "INFO", code=error,
+              seconds=seconds, **_trouble_of(body.get("trouble")))
         hand_over(job["workspace_id"], staying)
         if not taken and job["state"] != "cancelled":
             raise HTTPException(409, "ticket_superseded")
