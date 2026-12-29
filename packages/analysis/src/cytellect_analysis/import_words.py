@@ -317,6 +317,8 @@ def problem_words(code: str, web: bool = False) -> tuple[str, str]:
     """What stopped a whole import, and what to do next. ``web`` as above."""
     if code == "job_time_limit":
         return "ファイルが多く、時間内に読み終わらなかった", "残りのファイルを、分けて選ぶ。読めた画像は、そのまま使える。"
+    if code == "storage_unavailable":
+        return "保管先につながらず、読み取りが途中で止まった", "しばらく待って、もう一度読む。読めた画像は、そのまま使える。"
     if code == "disk_full" and not web:
         return "ディスクの空きが足りない", "空きを作って、もう一度読む。読めた画像は、そのまま使える。"
     return "読み取りが途中で止まった", "もう一度読む。読めた画像は、そのまま使える。"

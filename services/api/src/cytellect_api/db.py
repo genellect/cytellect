@@ -166,6 +166,19 @@ replaced_fields = Table(
     Column("said", JSON),
     Index("ix_replaced_fields_workspace_id", "workspace_id"),
 )
+# Of the Web service, empty on a PC: images that a container has read, and that take the place of others at the end of the reading
+# (cloud/reading.py). Their files are stored, so that whoever goes on with the reading has them. `request`: what was asked for when they
+# were read, `picture`: which one of the import each is, `found`: what else the end has to know of it.
+waiting_fields = Table(
+    "waiting_fields",
+    meta,
+    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns),
+    Column("request", String, nullable=False),
+    Column("picture", String, nullable=False),
+    Column("found", JSON, nullable=False),
+    Index("ix_waiting_fields_workspace_id", "workspace_id"),
+    Index("uq_waiting_fields_picture", "import_id", "picture", unique=True),
+)
 # The files that a researcher chose together, and what was read from them. A job of kind "import" does the reading; its
 # `revision_id` is the import. `revised` counts what was asked for (the first reading, more files, another way to read): a
 # reading that ends finds there whether more was asked meanwhile. `listed` counts the changes of the list of files, `version`

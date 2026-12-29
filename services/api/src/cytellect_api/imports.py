@@ -34,6 +34,7 @@ from .db import (
     jobs,
     replaced_fields,
     uid,
+    waiting_fields,
     workspaces,
 )
 from .registration import holds_other_workflow
@@ -733,6 +734,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             if conn.execute(select(jobs.c.id).where(jobs.c.revision_id == iid, jobs.c.lease_until > store.now(conn))).first() is not None:
                 raise HTTPException(409, "import_is_being_read")
             conn.execute(update(jobs).where(jobs.c.revision_id == iid, jobs.c.state == "queued").values(state="cancelled"))
+            conn.execute(delete(waiting_fields).where(waiting_fields.c.import_id == iid))
             conn.execute(delete(imports).where(imports.c.id == iid))
             conn.execute(update(workspaces).where(workspaces.c.id == wid).values(bytes=workspaces.c.bytes - record["progress"]["bytes"]))
         lists.pop((wid, iid), None)

@@ -43,12 +43,16 @@ REPORT_SECONDS = 240.0  # for one that has started to report again
 SPARE_SECONDS = 60.0  # after the longest time that a stage may take, when nothing more is waited for
 TRIES = 2  # of a stage that starts and does not end
 IMPORT_TRIES = 10  # as on a PC (Store._recover_leases): an import goes on from the images that it has
-PAUSES = 20  # of an import whose time was over, one after the other. Each one has come further, so this is never reached unless something is wrong
+PAUSES = 20  # of an import whose time was over, one after the other: each one has come further, so this is reached only when something is wrong
+RETURNS = 20  # of an import that did not reach the storage, one after the other: some hours, in which the maintenance has tried it each time
 # How long one run of an import may take. Its files are fetched and read, and the planes sent: that goes with their size. A slow line and
 # a slow reader still manage so many bytes in a second (to be measured, docs/drafts/cloud-migration/units-web.md, W13-3).
 IMPORT_BYTES_PER_SECOND = 10_000_000
 IMPORT_SECONDS_PER_FILE = 2
 LONGEST_IMPORT = 4 * 3600
+# And for any of them, however small: a file gets as long without a word as on a PC (cytellect_worker.imports, Limits), 1,200 seconds the
+# second time, beside what the container needs for its start and its last words.
+IMPORT_SECONDS = 1500
 UNSTARTED = 5  # hand-overs without a start, after which the job waits for a sign that containers start at all
 # Why a job waits for more than its turn: no container started, or none reached the storage. Only a probe hands one over.
 WORKERS, STORAGE = "workers", "storage"
@@ -105,7 +109,7 @@ def import_seconds(conn: Connection, import_id: str) -> int:
     row = conn.execute(select(imports.c.files, imports.c.choices).where(imports.c.id == import_id)).one()
     out = set(row.choices.get("out", ()))
     sizes = [file["bytes"] for number, file in enumerate(row.files) if number not in out]
-    return min(LONGEST_IMPORT, run_seconds("main", None) + sum(sizes) // IMPORT_BYTES_PER_SECOND + IMPORT_SECONDS_PER_FILE * len(sizes))
+    return min(LONGEST_IMPORT, IMPORT_SECONDS + sum(sizes) // IMPORT_BYTES_PER_SECOND + IMPORT_SECONDS_PER_FILE * len(sizes))
 
 
 def seconds_of(job: Mapping[Any, Any]) -> int:
@@ -228,8 +232,9 @@ def give_back(conn: Connection, handed: Sequence[Handed]) -> None:
             _release(conn, one.job, one.attempt)
 
 
-def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str | None, now: float) -> Mapping[Any, Any] | None:
-    """The job, for the first container that shows its ticket in time. None for every other: it ends without calculating."""
+def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str | None, now: float, imports_too: bool = True) -> Mapping[Any, Any] | None:
+    """The job, for the first container that shows its ticket in time. None for every other: it ends without calculating. `imports_too`:
+    whether containers as this one read imports: if not, those that wait for one go on waiting."""
     mine = and_(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.started.is_(None))
     begun = conn.execute(update(jobs).where(mine, jobs.c.stage == stage, jobs.c.state == "running", jobs.c.lease_until > now).values(
         started=now, lease_until=now + REPORT_SECONDS, version=version, dispatches=0))
@@ -243,7 +248,7 @@ def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str 
     job = conn.execute(select(jobs).where(jobs.c.id == job_id)).mappings().one()
     # The screens show a step as running once its attempt has a row (workspace_runs.run_view).
     conn.execute(attempts.insert().values(id=attempt, workspace_id=job["workspace_id"], job_id=job_id, created=now))
-    _unmark(conn, job["pool"], WORKERS)
+    _unmark(conn, job["pool"], WORKERS, imports_too)
     return job
 
 
@@ -275,8 +280,8 @@ def finish(store: Store, conn: Connection, job_id: str, attempt: str, stage: str
            outcome: dict | None, seconds: float | None, now: float, carried: Mapping[str, Any] | None = None) -> bool:
     """The end of an attempt, taken once and only while its lease is live: whether it was. After the GPU the job waits for a CPU. An
     attempt that was cut short, or that did not reach the storage, is no failure of the analysis: the job waits again. `seconds`, for
-    which the container worked, is for the ledger, which also takes those of an attempt that is late or cancelled. `carried`: what an import whose time was over (`import_paused`)
-    leaves for the next container."""
+    which the container worked, is for the ledger, which also takes those of an attempt that is late or cancelled. `carried`: what an import that stopped on its way
+    leaves for the next container, where its time was over (`import_paused`) or the storage was not reached. Neither goes on for ever."""
     job = conn.execute(select(jobs).where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.stage == stage)).mappings().first()
     if job is None:
         return False
@@ -284,16 +289,19 @@ def finish(store: Store, conn: Connection, job_id: str, attempt: str, stage: str
     live = job["state"] == "running" and job["lease_until"] > now
     if live and error == "worker_interrupted":
         _interrupted(conn, job)
+    elif live and job["kind"] == "import" and error in ("import_paused", "storage_unavailable"):
+        name, most, waiting = ("pauses", PAUSES, None) if error == "import_paused" else ("returns", RETURNS, STORAGE)
+        payload = {**job["payload"], name: job["payload"].get(name, 0) + 1, **({"carried": carried} if carried else {})}
+        if payload[name] > most:
+            live = store.finish_in(conn, job, None, "job_time_limit" if error == "import_paused" else error, None, now)
+            _release(conn, job_id, attempt)
+        else:  # It may have more files by now.
+            _wait(conn, job, attempts=job["attempts"] - 1, waiting=waiting, run_seconds=import_seconds(conn, job["revision_id"]), payload=payload)
     elif live and error == "storage_unavailable":
         _wait(conn, job, attempts=job["attempts"] - 1, waiting=STORAGE)
-    elif live and error == "import_paused" and job["kind"] == "import" and job["payload"].get("pauses", 0) < PAUSES:
-        # It may have more files by now.
-        _wait(conn, job, attempts=job["attempts"] - 1, run_seconds=import_seconds(conn, job["revision_id"]),
-              payload={**job["payload"], "carried": carried, "pauses": job["payload"].get("pauses", 0) + 1})
     elif live and not error and stage == "gpu":
         _wait(conn, job, attempts=0, stage="main", pool="cpu", payload={**job["payload"], "gpu_result_dir": result_dir})
     else:
-        error = "job_time_limit" if error == "import_paused" else error
         live = store.finish_in(conn, job, result_dir, error, outcome, now)
         _release(conn, job_id, attempt)
     if live and not error:
@@ -356,6 +364,6 @@ def _release(conn: Connection, job_id: str, attempt: str) -> None:
     conn.execute(update(jobs).where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.state != "running").values(lease_until=0))
 
 
-def _unmark(conn: Connection, pool: str, waiting: str) -> None:
+def _unmark(conn: Connection, pool: str, waiting: str, imports_too: bool = True) -> None:
     """What kept these jobs back is over: they have their turn again."""
-    conn.execute(update(jobs).where(jobs.c.state == "queued", jobs.c.pool == pool, jobs.c.waiting == waiting).values(waiting=None, dispatches=0))
+    conn.execute(update(jobs).where(jobs.c.state == "queued", jobs.c.pool == pool, jobs.c.waiting == waiting, *(() if imports_too else (jobs.c.kind != "import",))).values(waiting=None, dispatches=0))

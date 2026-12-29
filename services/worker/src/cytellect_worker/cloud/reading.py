@@ -8,6 +8,7 @@ reading stops, and says what the next container needs to go on.
 
 import dataclasses
 import hashlib
+import json
 import shutil
 import threading
 import time
@@ -17,12 +18,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from cytellect_api.capacity import RESERVE_BYTES, ended_by_full_disk
+from cytellect_api.channel_assignments import entries_of
 from cytellect_api.cloud.compression import pack
 from cytellect_api.cloud.logs import described
-from cytellect_api.cloud.reading import MOST_ADDRESSES
+from cytellect_api.cloud.reading import MOST_ADDRESSES, OF_THE_PIXELS, OF_THE_READING, told_info
 from cytellect_api.db import Store
 from cytellect_api.files import StorageError
-from cytellect_api.import_book import GivenBack
+from cytellect_api.import_book import Book, GivenBack, with_facts
 from cytellect_api.stored_arrays import kept_files
 
 from ..imports import AskedMeanwhile, Carried, DiskFull, TimeOver, read_all
@@ -33,26 +35,61 @@ AT_ONCE = 8  # files
 ASKED_BYTES = 1024**3  # addresses are asked for so much at a time: they are good for some minutes only
 NEWS_SECONDS = 2.0  # between two words of the progress: each takes its turn among all that is written in the service
 LOOK_SECONDS = 5.0  # after which it is asked whether something else is wanted by now, when there was nothing to tell
+NEARLY = 0.9  # of the time of a container: a file that alone has had so much takes the next one too
+IDLE = 3  # containers, one after the other, of whose time nothing came
+LIST_BYTES_PER_SECOND = 100_000  # that a list of the progress may cost in all, however long it is
+END_SECONDS = 600.0  # for the exchange of tens of thousands of images
+END_WAITS = (5.0, 10.0, 20.0, 40.0)
 FETCHES = 2  # that may end for want of time before a single file was opened
 # Of the disk that is free, what the chosen files may take. The rest is for what is unpacked, and for the planes until they are sent.
 FOR_FILES = 2 / 3
 
 
+class FarBook(Book):
+    """The import as the service has told it. It decides what the reading does as on a PC, and writes nothing."""
+
+    def __init__(self, told: Mapping[str, Any], rows: list[dict[str, Any]], former: Sequence[dict[str, Any]]):
+        self.images, self.record = self, told["record"]  # type: ignore[assignment]  # see arrived() and there()
+        self.rows, self.former = rows, {row["id"]: {"metadata": None, **row} for row in former}
+        self.forms, self.given, self._started = told["forms"], entries_of(told["assignments"]), told["started"]
+        self._used, self._set_aside_by, self._arrived = {(iid, key) for iid, key in told["used"]}, told["aside"], set(told["arrived"])
+
+    def arrived(self, record: Mapping[str, Any]) -> set[int]:
+        return self._arrived
+
+    def there(self, row: Mapping[str, Any]) -> bool:
+        return bool(row["there"])
+
+    def _aside(self) -> list[tuple[str, Sequence[Mapping[str, Any]]]]:
+        return [(iid, aside) for iid, aside in self._set_aside_by]
+
+    def row(self, found: Mapping[str, Any]) -> dict[str, Any]:
+        return found["row"] if "row" in found else super().row(found)
+
+
+def slim(row: Mapping[str, Any], names: Sequence[str] = OF_THE_READING) -> dict[str, Any]:
+    """An image as the service would tell it."""
+    return {**{name: row[name] for name in ("id", "display_name", "import_id", "import_key", "made_of")}, "image_info": told_info(row["image_info"], names)}
+
+
 class RemoteBook:
-    """What Pass asks (import_book.Book), asked of the service."""
-    pause = NEWS_SECONDS
+    """What Pass asks (import_book.Book): decided here with what the service has told, and written there."""
 
     def __init__(self, service: Any, folder: Path, attempt: str, cancel: threading.Event, end: float, waits: Sequence[float], begun: float):
         self.service, self.folder, self.attempt, self.cancel, self.end, self.waits, self.begun = service, folder, attempt, cancel, end, waits, begun
-        self.carried: dict[str, Any] | None = None
-        self.fetching = False
+        self.pauses = {"progress": NEWS_SECONDS}
+        self.fetching = True  # until all chosen files are here for the first time
+        self._whole: float | None = None  # seconds for the reading itself, once the files are here
+        self._told: dict[str, Any] | None = None  # what the first question was answered, until it is used
+        self._seen: dict[str, Any] | None = None  # as it stands in the database
+        self._infos: dict[tuple[str, str], dict[str, Any]] = {}  # of the images that were told: that part of an image does not change but here
         self._here: dict[str, tuple[int, int]] = {}  # The files that are there: which, and which copy, by their places.
         self._now: tuple[float, dict[str, Any]] = (0.0, {})
         self._hashes: list[dict[str, Any]] = []
         self._ends = 0
 
-    def _ask(self, **asked: Any) -> dict[str, Any]:
-        answer = self.service.ask("reading", asked)
+    def _ask(self, seconds: float | None = None, waits: Sequence[float] | None = None, **asked: Any) -> dict[str, Any]:
+        answer = self.service.ask("reading", asked, seconds, waits)
         if not answer["continue"]:
             raise GivenBack
         if "now" in answer:
@@ -61,24 +98,66 @@ class RemoteBook:
 
     # --- what is to be read ---
 
+    def begin(self) -> tuple[Carried, int]:
+        """What the container before has left: what is known of files that take too much, and whether it had them all."""
+        self._told = self._record()
+        left, unfetched = _carried(self._told["carried"])
+        wanted = self._told["record"]["revised"], self._told["forms"]
+        if left.request != wanted:
+            left.read = 0
+        left.request, left.came = wanted, False
+        return left, unfetched
+
+    def take_over(self, carried: Carried) -> None:
+        """The images that wait for the end, whoever read them: their files are stored."""
+        assert self._told is not None
+        for row in self._pages("waiting", self._told["record"]):
+            found = row.pop("found")
+            carried.ready[found["key"]] = {**found, "row": row}
+
+    def _record(self) -> dict[str, Any]:
+        told = self._ask(ask={"part": "record", "seen": self._seen is None})
+        self._seen = told["record"].setdefault("seen", self._seen)
+        return told
+
+    def _pages(self, part: str, record: Mapping[str, Any], info: bool = True) -> list[dict[str, Any]]:
+        found, after = list[dict[str, Any]](), 0
+        while after is not None:
+            if not self.goes_on():
+                raise GivenBack
+            page = self._ask(ask={"part": part, "after": after, "info": info})
+            if (page["revised"], page["listed"]) != (record["revised"], record["listed"]):
+                raise AskedMeanwhile
+            found, after = [*found, *page["rows"]], page["next"]
+        return found
+
+    def _images(self, part: str, record: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """All images of a kind. What does not change of them is told once to a container."""
+        rows = self._pages(part, record, info=not self._infos)
+        if any("image_info" not in row and (part, row["id"]) not in self._infos for row in rows):
+            rows = self._pages(part, record)
+        for row in rows:
+            row["image_info"] = self._infos.setdefault((part, row["id"]), row.get("image_info") or {})
+        return rows
+
     def load(self) -> None:
-        """It is asked each time."""
+        """It is asked each time (base)."""
 
     def base(self) -> dict[str, Any]:
-        answer = self._ask(ask={})
-        self._base, self.carried = answer["base"], answer["carried"]
-        self._now = time.monotonic(), {"revised": self._base["revised"], "listed": self._base["listed"], "out": self._base["choices"].get("out", [])}
+        told, self._told = self._told or self._record(), None
+        record, self._request = told["record"], told["request"]
+        self._far = FarBook(told, self._images("rows", record), self._images("former", record))
+        self._base = self._far.base()
+        self._now = time.monotonic(), {"revised": record["revised"], "listed": record["listed"], "out": record["choices"].get("out", [])}
         return self._base
 
     def request(self, ready: Mapping[str, Any], made: Mapping[str, str]) -> dict[str, Any]:
         """With the files in their places."""
-        answer = self._ask(ask={"ready": ready, "made": made})
-        if any(answer["base"][name] != self._base[name] for name in ("revised", "listed", "forms")):
-            raise AskedMeanwhile
-        request = answer["request"]
+        request = self._far.request(ready, made)
         request["files"], left = self._that_fit(request["files"])
         request["outside"] += [{"why": "too_much_at_once", "path": file["path"], "marks": [file["mark"]], "numbers": [file["number"]]} for file in left]
         self._fetch(request["files"])
+        self._whole = self._whole or max(1.0, self.end - time.monotonic())
         return request
 
     def _that_fit(self, files: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -114,12 +193,12 @@ class RemoteBook:
             self._place(file["mark"]).touch()
             self._here[file["mark"]] = file["number"], file["copy"]
             del missing[file["number"]]
-        self.fetching, stopped = bool(missing), threading.Event()
+        self.fetching, stopped = self.fetching or bool(missing), threading.Event()
         with ThreadPoolExecutor(AT_ONCE) as threads:
             try:
                 for some in _portions(missing.values()):
-                    addresses = {one["number"]: one for one in self._ask(addresses=[file["number"] for file in some])["files"]}
-                    if any(number not in addresses or addresses[number]["copy"] != missing[number]["copy"] for number in (file["number"] for file in some)):
+                    addresses = {one["number"]: one for one in self._ask(addresses=[[file["number"], file["copy"]] for file in some])["files"]}
+                    if addresses.keys() != {file["number"] for file in some}:
                         raise AskedMeanwhile  # taken out, or sent anew
                     left = {threads.submit(self._fetch_one, missing[number], address, stopped) for number, address in addresses.items()}
                     while left:
@@ -128,7 +207,7 @@ class RemoteBook:
                             one.result()
                         if not self.goes_on():
                             raise GivenBack
-                    self._tell_hashes()
+                self._tell_hashes()
             except BaseException:
                 stopped.set()
                 threads.shutdown(wait=True, cancel_futures=True)
@@ -143,8 +222,8 @@ class RemoteBook:
         try:
             digest = self._written(address, target, stopped)
         except bundle_store.AddressRefused:
-            [address] = self._ask(addresses=[file["number"]])["files"] or [None]
-            if address is None or address["copy"] != file["copy"]:
+            [address] = self._ask(addresses=[[file["number"], file["copy"]]])["files"] or [None]
+            if address is None:
                 raise AskedMeanwhile from None
             digest = self._written(address, target, stopped)
         if address["sha256"] is None:
@@ -192,7 +271,15 @@ class RemoteBook:
             self._ask(news={})
         return self._now[1]
 
+    def nearly_all(self, seconds: float) -> bool:
+        """Whether that is as much as any container has for a single file."""
+        return self._whole is not None and seconds >= NEARLY * self._whole
+
     def save(self, read: int | None, now: str | None = None, **values: Any) -> None:
+        """A long list is told less often: it is written anew as a whole."""
+        for name, value in values.items():
+            self.pauses[name] = len(json.dumps(value)) / LIST_BYTES_PER_SECOND
+        self._seen = values.get("seen", self._seen)
         self._ask(news={**values, **({} if read is None else {"progress": {"read": read, "now": now}})})
 
     def bring(self, found: dict[str, Any], folder: Path | None) -> None:
@@ -214,16 +301,39 @@ class RemoteBook:
                 task.result()
         shutil.rmtree(packed)
 
+    def wait(self, found: dict[str, Any]) -> None:
+        """An image that takes the place of another at the end is told now, and nothing of it is needed here but what decides about others."""
+        row = self._far.row(found)
+        self._ask(news={"field": found, "request": self._request})
+        found["row"] = slim(row, (*OF_THE_READING, *OF_THE_PIXELS))
+        for name in ("image_info", "files", "made_of"):
+            found.pop(name, None)
+
     def forget(self, found: Mapping[str, Any]) -> None:
         """Nothing of it lies here."""
 
     def add(self, found: Mapping[str, Any], read: int, now: str | None) -> None:
         self._ask(news={"field": found, "progress": {"read": read, "now": now}})
+        row = slim(self._far.row(found))
+        self._infos["rows", row["id"]] = row["image_info"]
+        self._far.rows.append(row)
 
     def finish(self, end: Mapping[str, Any], alive: Callable[[], object]) -> bool:
-        """The number says which end it is, when the answer is lost and it is asked again."""
+        """What was seen goes ahead, for it can be as long as all the rest. The number says which end it is, when the answer is lost and it
+        is asked again. The exchange of many images takes its time: a try that comes meanwhile is told to come later."""
+        if end["seen"] != self._seen:
+            self.save(None, seen=end["seen"])
+        plan = {name: value for name, value in self._far.planned(end).items() if name != "seen"}
         self._ends += 1
-        return self._ask(end={**end, "number": self._ends, "seconds": round(time.monotonic() - self.begun, 1)})["more"]
+        more = self._ask(END_SECONDS, END_WAITS, end={
+            **plan, "base": {**plan["base"], "choices": {name: value for name, value in plan["base"]["choices"].items() if name in ("fields", "change", "back")}},
+            "came": [found["id"] for found in plan["came"]], "number": self._ends, "seconds": round(time.monotonic() - self.begun, 1)})["more"]
+        for found in plan["came"]:
+            self._infos["rows", found["id"]] = self._far.row(found)["image_info"]
+        for fid, facts in (*plan["facts"].items(), *((fid, one["facts"]) for fid, one in plan["changed"].items())):
+            if known := self._infos.get(("rows", fid)):
+                self._infos["rows", fid] = with_facts(known, facts)
+        return more
 
 
 def _portions(files: Iterable[Mapping[str, Any]]) -> Iterator[list[Mapping[str, Any]]]:
@@ -238,11 +348,11 @@ def _portions(files: Iterable[Mapping[str, Any]]) -> Iterator[list[Mapping[str, 
 
 
 def _left(carried: Carried, unfetched: int) -> dict[str, Any]:
-    return {**dataclasses.asdict(carried), "unfetched": unfetched}
+    """Without the images: those that wait are in the database (RemoteBook.wait), and those that were added are images that are there."""
+    return {**{name: value for name, value in vars(carried).items() if name not in ("ready", "made", "came")}, "unfetched": unfetched}
 
 
 def _carried(left: Mapping[str, Any] | None) -> tuple[Carried, int]:
-    """What the container before has left."""
     if not left:
         return Carried(), 0
     known = {name: value for name, value in left.items() if name != "unfetched"}
@@ -268,13 +378,14 @@ def read_import(service: Any, work: Mapping[str, Any], attempt: str, folder: Pat
     store = Store(folder, database_url=settings.database_url)  # Only asked for the room on the disk.
     book, carried, unfetched = RemoteBook(service, folder, attempt, cancel, end, waits, begun), Carried(), 0
     try:
-        book.base()
-        carried, unfetched = _carried(book.carried)
+        carried, unfetched = book.begin()
+        book.take_over(carried)
         read_all(store, settings, {"id": work["job"]}, folder / "attempt", cancel.is_set, None, carried, book)
         return Read(None)
     except TimeOver:
         unfetched = unfetched + 1 if book.fetching else 0
-        return Read("job_time_limit") if unfetched >= FETCHES else Read("import_paused", _left(carried, unfetched))
+        # Neither one that cannot be fetched in time nor one of which nothing comes goes on for ever.
+        return Read("job_time_limit") if unfetched >= FETCHES or carried.idle >= IDLE else Read("import_paused", _left(carried, unfetched))
     except GivenBack:
         return Read("job_cancelled", _left(carried, unfetched))
     except DiskFull as problem:
@@ -284,10 +395,10 @@ def read_import(service: Any, work: Mapping[str, Any], attempt: str, folder: Pat
         if refused.status in (413, 422):
             return Read("import_failed", trouble=trouble)
         if refused.status == 404 and not cancel.is_set():  # The entry does not know this way yet, for some minutes of a release: later.
-            return Read("storage_unavailable", trouble=trouble)
+            return Read("storage_unavailable", _left(carried, unfetched), trouble)
         raise
     except StorageError as problem:
-        return Read("storage_unavailable", trouble=described(problem))
+        return Read("storage_unavailable", _left(carried, unfetched), described(problem))
     except Exception as problem:  # its message may hold names of files
         if str(problem) == "bundle_file_damaged":
             return Read("stored_file_damaged", trouble=described(problem))

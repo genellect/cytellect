@@ -127,7 +127,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             now = store.now(conn)
             if worker.get("reading") != reading.VERSION and job_queue.put_off(conn, claims["job"], claims["attempt"], now):
                 return None
-            job = job_queue.start(conn, claims["job"], claims["attempt"], claims["stage"], worker["version"], now)
+            job = job_queue.start(conn, claims["job"], claims["attempt"], claims["stage"], worker["version"], now, worker.get("reading") == reading.VERSION)
             if job is not None:
                 conn.execute(update(attempts).where(attempts.c.id == claims["attempt"]).values(worker=dict(worker)))
                 return dict(job), now
@@ -156,7 +156,7 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
                 if worker.get("reading") == reading.VERSION or not job_queue.put_off(conn, handed[0].job, handed[0].attempt, now):
                     break
                 probe = False  # That would give the same one again.
-            job = job_queue.start(conn, handed[0].job, handed[0].attempt, handed[0].stage, worker["version"], now)
+            job = job_queue.start(conn, handed[0].job, handed[0].attempt, handed[0].stage, worker["version"], now, worker.get("reading") == reading.VERSION)
             assert job is not None  # It was handed over in this transaction.
             conn.execute(update(attempts).where(attempts.c.id == handed[0].attempt).values(worker=dict(worker)))
             return dict(job), now

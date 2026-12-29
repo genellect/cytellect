@@ -48,6 +48,7 @@ GIVEN = frozenset("""PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE 
     JAVA_HOME OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS CYTELLECT_ENGINE_ASSETS CYTELLECT_FIJI_EXECUTABLE""".split())
 PROGRESS_SECONDS, FOUND_SECONDS, SEEN_SECONDS = 0.5, 2.0, 15.0  # how often the database hears of the progress, and of the longer lists
 LONGEST_PAUSE = 60.0  # seconds before a process that waits ahead is started again; one that lived so long was a good one
+WIDE_SECONDS = 1200.0  # without a word from the process, for files that needed more than usual
 START_SECONDS = 300.0  # for the process to load its libraries: on a busy computer that takes longer than any file
 
 
@@ -78,7 +79,7 @@ class Limits:
     def wide(cls, settings) -> "Limits":
         """For files that needed more: most of what the computer has free now."""
         memory = max(settings.worker_memory_mb, int(psutil.virtual_memory().available * 0.75) // 1024**2)
-        return cls(memory, int(memory * 0.6), 1200)
+        return cls(memory, int(memory * 0.6), WIDE_SECONDS)
 
 
 def given(environment: Mapping[str, str]) -> dict[str, str]:
@@ -142,6 +143,8 @@ class Carried:
     read: int = 0  # files that it is done with
     started: int = 0  # how often the researcher has started the import
     tried: int = 0  # and for which of these starts all that had failed was tried again
+    came: bool = False  # whether anything came of the time of this container
+    idle: int = 0  # containers, one after the other, whose time was over before anything did
 
 
 class OnDisk:
@@ -183,7 +186,7 @@ class OnDisk:
 class OwnBook(Book):
     """That of the database of this computer, with the files on its disk."""
     images: OnDisk
-    pause = 0.0  # seconds between two words of the progress, where that is longer than for the screen
+    pauses: Mapping[str, float] = {}  # seconds between two words of the progress, of what was found and what was seen, where longer than for the screen
 
     def within(self) -> Path:
         """Where the chosen files lie, each at its place."""
@@ -197,6 +200,9 @@ class OwnBook(Book):
         if folder is not None:
             (self.images.attempt / "ready").mkdir(exist_ok=True)
             moved(folder, self.images.attempt / "ready" / found["id"])
+
+    def wait(self, found: Mapping[str, Any]) -> None:
+        """It takes the place of another, at the end. Until then it is known here alone."""
 
     def forget(self, found: Mapping[str, Any]) -> None:
         """What was read is not needed, or has its place."""
@@ -223,6 +229,7 @@ class Pass:
     _now: dict[str, Any] = field(default_factory=dict)
     _counted: int = 0
     _brought: int = 0  # images
+    _holding: tuple[str, float] = ("", 0.0)  # the file or picture that is open now, and since when
     _unsaved: bool = False
     _passing: bool = False  # whether an image lacks something for a reason that may have gone
 
@@ -268,6 +275,7 @@ class Pass:
                 self._stopped_by_the_time(wide)
                 raise
             reader = None
+            self._look_back()
             if stopped is None:
                 return
             at, why = stopped
@@ -277,6 +285,7 @@ class Pass:
                 self.carried.lost[at] = why
             else:
                 self.carried.stopped, self.slow = True, {**self.slow, at: why}
+            self.carried.came = True
             self.book.save(None, found={**self._found(), "slow": self.slow}, seen=self._seen())  # images that were read before the process ended are not read again
             self.book.load()
             self._begin()
@@ -285,22 +294,30 @@ class Pass:
         if not wide:
             return Limits.usual(self.settings)
         # A container sees the memory of the whole computer that it runs on, and has only its own.
-        return Limits.wide(self.settings) if isinstance(self.book, OwnBook) else dataclasses.replace(Limits.usual(self.settings), silence_s=1200)
+        return Limits.wide(self.settings) if isinstance(self.book, OwnBook) else dataclasses.replace(Limits.usual(self.settings), silence_s=WIDE_SECONDS)
 
     def _stopped_by_the_time(self, wide: bool) -> None:
-        """What was seen is kept for the next container. When nothing at all came of a whole run, the file that was open has taken it, and
-        would take the next one: it is left for later, and then for lost, as one that does not answer."""
-        seen, at = self._seen(), str(self._now.get("at") or "")
-        if at and not self._brought and seen == self.base["seen"]:
-            if wide or at in self.slow:
-                self.carried.lost[at] = "time"
+        """What was seen is kept for the next container, which comes to what is left early. A file, or a picture of many, that alone has had
+        nearly the whole time would take the next one as well: it is left for later, and then for lost, as one that does not answer. Nothing
+        else is said to be slow: it had not the time that it has on a PC."""
+        self._look_back()
+        what = self._holding[0]
+        if what and self.book.nearly_all(time.monotonic() - self._holding[1]):
+            self.carried.came = True
+            if wide or what in self.slow:
+                self.carried.lost[what] = "time"
             else:
-                self.carried.stopped, self.slow = True, {**self.slow, at: "time"}
-        self.book.save(None, found={**self._found(), "slow": self.slow}, seen=seen)
+                self.carried.stopped, self.slow = True, {**self.slow, what: "time"}
+        self.carried.idle = 0 if self.carried.came else self.carried.idle + 1
+        self.book.save(None, found={**self._found(), "slow": self.slow}, seen=self._seen())
+
+    def _look_back(self) -> None:
+        """Whether anything came of this reading: an image, or something that was seen in a set."""
+        self.carried.came = self.carried.came or bool(self._brought) or self._seen() != self.base["seen"]
 
     def _read(self, reader: Reader, limits: Limits, wide: bool, again: str) -> tuple[str, str] | None:
         """Read what is not there. None at the end; else what the process had open when it had to be stopped, and why."""
-        self.sets, self.told, self._now, self._counted, self._brought = {}, {}, {}, 0, 0
+        self.sets, self.told, self._now, self._counted, self._brought, self._holding = {}, {}, {}, 0, 0, ("", 0.0)
         begun, heard, looked, self._beat = False, time.monotonic(), 0.0, 0.0
 
         def stopped(why: str) -> tuple[str, str]:
@@ -335,6 +352,8 @@ class Pass:
                     continue
                 if "now" in event:
                     self._now = event
+                    if (what := str(event.get("of") or event.get("at") or "")) != self._holding[0]:
+                        self._holding = what, time.monotonic()
                 elif "field" in event:
                     self._field(event["field"])
                 elif "stopped" in event:
@@ -421,12 +440,12 @@ class Pass:
 
     def _save(self) -> None:
         now, (progress, found, seen) = time.monotonic(), self._said
-        if now - progress < max(PROGRESS_SECONDS, self.book.pause):
+        if now - progress < max(PROGRESS_SECONDS, self.book.pauses.get("progress", 0)):
             return
         values = dict[str, Any]()
-        if now - found >= FOUND_SECONDS:
+        if now - found >= max(FOUND_SECONDS, self.book.pauses.get("found", 0)):
             values["found"], found = self._found(), now
-        if now - seen >= SEEN_SECONDS:
+        if now - seen >= max(SEEN_SECONDS, self.book.pauses.get("seen", 0)):
             values["seen"], seen = self._seen(), now
         self.book.save(self.carried.read, self._name(), **values)
         self._said, self._unsaved = (now, found, seen), False
@@ -445,6 +464,7 @@ class Pass:
             self.book.forget(before)
         if found["waits"]:
             self.carried.ready[found["key"]] = found
+            self.book.wait(found)
             return
         self.book.add(found, self.carried.read, self._name())
         self.carried.made[found["key"]] = found["id"]

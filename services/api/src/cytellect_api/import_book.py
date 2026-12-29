@@ -339,9 +339,11 @@ class Book:
         rows = conn.execute(select(fields.c.id, fields.c.position).where(fields.c.workspace_id == self.record["workspace_id"]).order_by(*FIELD_ORDER))
         return [(row.id, row.position) for row in rows]
 
-    def _full(self, conn, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-        """Images as they are now, in their order: the researcher may have said something of them since the reading began."""
-        rows = [dict(row) for some in in_pieces(ids) for row in conn.execute(select(fields).where(fields.c.id.in_(some), fields.c.workspace_id == self.record["workspace_id"]).order_by(*FIELD_ORDER)).mappings()]
+    def _full(self, conn, ids: Iterable[str], columns: Sequence[str] = ()) -> dict[str, dict[str, Any]]:
+        """Images as they are now, in their order: the researcher may have said something of them since the reading began. ``columns``: no
+        others are needed."""
+        rows = [dict(row) for some in in_pieces(ids) for row in conn.execute(select(*(fields.c[name] for name in columns or fields.c.keys())).where(
+            fields.c.id.in_(some), fields.c.workspace_id == self.record["workspace_id"]).order_by(*FIELD_ORDER)).mappings()]
         return {row["id"]: row for row in sorted(rows, key=lambda row: (row["position"] is None, row["position"] or 0, row["id"]))}
 
     def _moves(self, came: Iterable[Mapping[str, Any]], heirs: Mapping[str, list[str]], left: Mapping[str, list[str]], old: Mapping[str, Mapping[str, Any]],
@@ -411,10 +413,10 @@ class Book:
                 alive()
 
 
-def written(conn, changes: Sequence[Mapping[str, Any]]) -> None:
+def written(conn, changes: Sequence[Mapping[str, Any]], table=fields) -> None:
     """The same columns of many images, each with its own values: one statement for all of them."""
     if changes:
-        conn.execute(update(fields).where(fields.c.id == bindparam("field")).values({name: bindparam(name) for name in changes[0] if name != "field"}), [*changes])
+        conn.execute(update(table).where(table.c.id == bindparam("field")).values({name: bindparam(name) for name in changes[0] if name != "field"}), [*changes])
 
 
 def order_of(there: Sequence[tuple[str, int | None]], gone: Collection[str], heirs: Mapping[str, Sequence[str]], new: Collection[str]) -> dict[str, int]:

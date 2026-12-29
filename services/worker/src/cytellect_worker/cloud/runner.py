@@ -20,7 +20,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
@@ -75,14 +75,14 @@ class Service:
     def __init__(self, base: str, ticket: str, waits: tuple[float, ...] = WAITS):
         self.base, self.ticket, self.waits = base.rstrip("/"), ticket, waits
 
-    def ask(self, route: str, body: Mapping[str, Any]) -> dict[str, Any]:
-        """Refused as above. StorageError where the service gives no answer after all."""
+    def ask(self, route: str, body: Mapping[str, Any], seconds: float | None = None, waits: Sequence[float] | None = None) -> dict[str, Any]:
+        """Refused as above. StorageError where the service gives no answer after all, each time within so many `seconds`."""
         data = json.dumps(body).encode()
-        for wait in (*self.waits, None):
+        for wait in (*(self.waits if waits is None else waits), None):
             request = urllib.request.Request(f"{self.base}/v1/internal/worker/{route}", data, method="POST", headers={
                 "content-type": "application/json", "authorization": f"Bearer {self.ticket}", "user-agent": AGENT})
             try:
-                with urllib.request.urlopen(request, timeout=ANSWER_SECONDS) as answer:
+                with urllib.request.urlopen(request, timeout=seconds or ANSWER_SECONDS) as answer:
                     return json.loads(answer.read() or b"{}")  # 204: nothing to do
             except urllib.error.HTTPError as error:
                 error.close()
@@ -326,11 +326,9 @@ class Runner:
         seconds = boot_seconds + time.monotonic() - begun
         said = {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
                 "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": not (on_gpu and error) and goes_on(),
-                **({"carried": carried} if error == "import_paused" else {}), **({"trouble": trouble} if trouble else {})}
+                **({"carried": carried} if carried is not None and error in ("import_paused", "storage_unavailable") else {}), **({"trouble": trouble} if trouble else {})}
         if len(json.dumps(said)) > LARGEST_BODY:
             said["outcome"] = None  # The service reads it from the report when somebody needs it.
-            if "carried" in said:
-                said["carried"] = {**(carried or {}), "ready": {}}  # These images are read again.
         try:
             service.ask("finish", said)
         except Refused:

@@ -23,7 +23,16 @@ import test_import_worker as on_a_pc
 from cytellect_api.cloud import job_queue, tickets, worker_routes
 from cytellect_api.cloud import reading as asked
 from cytellect_api.cloud.dispatch import dispatch
-from cytellect_api.db import attempts, fields, imports, jobs, replaced_fields, uid, usage_ledger
+from cytellect_api.db import (
+    attempts,
+    fields,
+    imports,
+    jobs,
+    replaced_fields,
+    uid,
+    usage_ledger,
+    waiting_fields,
+)
 from cytellect_worker import imports as worker
 from cytellect_worker.cloud import reading, runner
 from fake_containers import KEY
@@ -112,6 +121,7 @@ lab, without_the_general_reader = on_a_pc.lab, on_a_pc.without_the_general_reade
 def web(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "RESERVE_BYTES", 0)
     monkeypatch.setattr(reading, "RESERVE_BYTES", 0)
+    monkeypatch.setattr(reading, "END_WAITS", QUICK)
     with FakeS3() as storage:
         app = service(tmp_path / "web", dispatch_mode="push", ticket_key=KEY, **storage.settings)
         app.state.spawner = Tickets()
@@ -197,12 +207,12 @@ def test_an_answer_that_is_lost_changes_nothing(web, monkeypatch, lost):
     view = web.choose([("a.tif", tiff(16, 16)[0]), ("b.tif", tiff(16, 18)[0])])
     real, before = runner.Service.ask, []
 
-    def ask(service, route, body):
+    def ask(service, route, body, *how):
         what = (route, *body) if route == "reading" else (route,)
         if route == lost and what not in before:
             before.append(what)
             web.front.lose = {route}
-        return real(service, route, body)
+        return real(service, route, body, *how)
 
     monkeypatch.setattr(runner.Service, "ask", ask)
     view = web.read(view["id"])
@@ -312,7 +322,7 @@ def test_a_hash_is_noted_once_and_only_for_the_copy_that_was_read(web):
     view = web.choose([("a.tif", b"II*\0" + bytes(40))])
     service = runner.Service(web.base, web.tickets.asked.pop(), QUICK)
     service.ticket = service.ask("start", {"worker": {"nonce": "n", "reading": asked.VERSION}})["session"]
-    [file] = service.ask("reading", {"addresses": [0]})["files"]
+    [file] = service.ask("reading", {"addresses": [[0, 0]]})["files"]
     assert (file["copy"], file["sha256"], file["codec"]) == (0, None, "none")
     record = web.store.one(imports, id=view["id"])
     with web.store.transaction() as conn:
@@ -350,13 +360,14 @@ def short(monkeypatch, seconds):
     """So long a container may read before it has to say that another one goes on."""
     monkeypatch.setattr(runner, "IMPORT_SPARE", 540.0 - seconds)
     monkeypatch.setattr(job_queue, "import_seconds", lambda conn, iid: 540)
+    monkeypatch.setattr(worker, "WIDE_SECONDS", 6.0)
 
 
 def test_an_import_whose_time_is_over_goes_on_in_another_container(web, monkeypatch):
     """With the images that it has, and without the file that has taken the whole time. That one is read once more with all others done, and
     then given up: no container begins at zero for ever."""
     on_a_pc.slow_reader(monkeypatch)
-    short(monkeypatch, 6)
+    short(monkeypatch, 12)
     view = web.choose([("a.tif", tiff(16, 16)[0]), ("hangs.tif", tiff(16, 18)[0]), ("z.tif", tiff(16, 20)[0])])
     ends = []
     while web.tickets.asked:  # each end hands over what is next
@@ -367,6 +378,140 @@ def test_an_import_whose_time_is_over_goes_on_in_another_container(web, monkeypa
     assert view["state"] == "done" and sorted(one["name"] for one in view["fields"]) == ["a", "z"] and web.whole() == 2
     assert [one["why"] for one in view["without_picture"]] == ["time"] and ends[-1] == "ok" and set(ends[:-1]) == {"failed"}
     assert "carried" not in web.job(view["id"])["payload"]
+
+
+def program(monkeypatch, line):
+    """The process that opens the files, where `line` comes first for each."""
+    monkeypatch.setattr(worker.Reader, "PROGRAM", ("-c", on_a_pc.READER.replace("    return whole(path, within)", f"    {line}\n    return whole(path, within)")))
+
+
+def to_the_end(web, view, most=8):
+    ends = []
+    while web.tickets.asked:
+        ends.append(web.container())
+        assert len(ends) < most
+    return ends, web.view(view["id"])
+
+
+def test_a_file_that_was_opened_shortly_before_the_end_is_read_by_the_next_container(web, monkeypatch):
+    """It needs more than usual, and has had no time yet: nothing is said of it."""
+    on_a_pc.slow_reader(monkeypatch)
+    short(monkeypatch, 30)
+    program(monkeypatch, "path.name.startswith('large') and time.sleep(2)")
+    view, real, done = web.choose([("a.tif", tiff(16, 16)[0]), ("large.tif", tiff(16, 18)[0])]), worker.Pass.run, []
+
+    def run(self, reader, wide=False, again=""):
+        if wide and not done:
+            done.append(self)
+            heard = self._read
+
+            def read(*given):
+                self.book.end = time.monotonic() + 2.5  # a process has its libraries, and has just opened the file
+                return heard(*given)
+            self._read = read
+        return real(self, reader, wide, again)
+
+    monkeypatch.setattr(worker.Pass, "run", run)
+    ends, view = to_the_end(web, view)
+    assert ends == ["failed", "ok"] and sorted(one["name"] for one in view["fields"]) == ["a", "large"] and not view["without_picture"] and web.whole() == 2
+
+
+def test_a_file_that_takes_all_the_time_of_a_container_is_given_up_though_it_goes_on(web, monkeypatch):
+    """It is not silent. The next container would come no further with it."""
+    short(monkeypatch, 8)
+    monkeypatch.setattr(reading, "NEARLY", 0.4)
+    alive = """[(time.sleep(0.2), print('{"alive": true}', flush=True)) for _ in range(300 if path.name.startswith('long') else 0)]"""
+    program(monkeypatch, alive)
+    ends, view = to_the_end(web, web.choose([("a.tif", tiff(16, 16)[0]), ("long.tif", tiff(16, 18)[0])]))
+    assert view["state"] == "done" and [one["name"] for one in view["fields"]] == ["a"] and [one["why"] for one in view["without_picture"]] == ["time"]
+    assert len(ends) <= 4
+
+
+def test_containers_of_whose_time_nothing_comes_are_not_followed_by_others_for_ever(web, monkeypatch):
+    on_a_pc.slow_reader(monkeypatch)
+    short(monkeypatch, 3)
+    monkeypatch.setattr(reading, "NEARLY", 2)
+    ends, view = to_the_end(web, web.choose([("hangs.tif", tiff(16, 18)[0])]))
+    assert len(ends) <= reading.IDLE + 1 and (view["state"], view["problem"]["code"]) == ("failed", "job_time_limit")
+
+
+def another_height(web, count=3):
+    """Images that are there, and the import that reads them all in another way."""
+    view = web.read(web.choose([(f"s{number}.tif", stack()[0]) for number in range(count)])["id"])
+    before = {row["id"] for row in web.store.rows(fields)}
+    assert web.change({"field_id": min(before), "reading": {"heights": {"mode": "plane", "first": 1}}}).status_code < 300
+    return view, before
+
+
+def test_the_end_of_a_reading_that_does_not_come_through_is_no_reason_to_read_again(web, monkeypatch):
+    """The images wait in the database: the next container reads nothing and sends nothing. The import does not go on so for ever, and says
+    what to do; when it is started again, nothing is read or sent either."""
+    monkeypatch.setattr(job_queue, "RETURNS", 2)
+    view, before = another_height(web)
+    real, brought, bring = reading.RemoteBook.finish, [], reading.RemoteBook.bring
+    monkeypatch.setattr(reading.RemoteBook, "bring", lambda book, found, folder: brought.append(found["key"]) or bring(book, found, folder))
+    with monkeypatch.context() as patched:
+        patched.setattr(reading.RemoteBook, "finish", lambda *_arguments: (_ for _ in ()).throw(runner.StorageError("no_answer")))
+        states = []
+        for _ in range(3):
+            assert web.container() == "failed"
+            states.append((web.job(view["id"])["state"], web.job(view["id"])["waiting"], len(web.storage.objects), {row["id"] for row in web.store.rows(fields)} == before))
+            dispatch(web.store, web.client.app.state.settings, web.tickets, probe=True)
+    assert states[0][:2] == states[1][:2] == ("queued", "storage") and states[2][0] == "failed" and {state[2:] for state in states} == {(states[0][2], True)}
+    failed = web.view(view["id"])
+    assert failed["problem"]["code"] == "storage_unavailable" and "もう一度読む" in failed["problem"]["next"] and len(brought) == 3 and real is reading.RemoteBook.finish
+    web.client.post(f"/v1/workspaces/{web.wid}/imports/{view['id']}/start")
+    view = web.read(view["id"])
+    assert len(brought) == 3 and len(web.storage.objects) == states[0][2]
+    assert view["state"] == "done" and before.isdisjoint(row["id"] for row in web.store.rows(fields)) and web.whole() == 6 and not web.store.rows(waiting_fields)
+
+
+def test_an_exchange_whose_answers_are_all_lost_was_done_once(web, monkeypatch):
+    view, before = another_height(web)
+    real = runner.Service.ask
+
+    def ask(service, route, body, *how):
+        if "end" in body:
+            web.front.lose = {"reading"}
+        return real(service, route, body, *how)
+
+    front = web.front.__class__.__call__
+
+    async def always(self, scope, receive, send):
+        lose = "reading" in self.lose
+        await front(self, scope, receive, send)
+        if lose:
+            self.lose.add("reading")
+
+    monkeypatch.setattr(web.front.__class__, "__call__", always)
+    monkeypatch.setattr(runner.Service, "ask", ask)
+    assert web.container() == "failed"  # it has heard nothing
+    web.front.lose = set()
+    view = web.view(view["id"])
+    assert (view["state"], len(view["fields"]), web.whole()) == ("done", 3, 6) and before.isdisjoint(row["id"] for row in web.store.rows(fields))
+    assert web.job(view["id"])["state"] == "succeeded" and not web.tickets.asked
+
+
+@pytest.mark.parametrize("waits", [False, True])
+@pytest.mark.parametrize("fault", ["gone", "another"])
+def test_an_image_has_a_row_only_when_its_files_are_there_and_are_its_own(web, monkeypatch, fault, waits):
+    if waits:
+        view, before = another_height(web, 1)
+    else:
+        view, before = web.choose([("a.tif", tiff(16, 16)[0])]), set()
+    real, there = reading.RemoteBook.bring, {*web.storage.objects}
+
+    def bring(book, found, folder):
+        real(book, found, folder)
+        if fault == "gone":
+            del web.storage.objects[min(web.storage.objects.keys() - there)]
+        else:
+            [array, *_] = found["image_info"]["channel_arrays"].values()
+            array["sha256"] = "0" * 64
+
+    monkeypatch.setattr(reading.RemoteBook, "bring", bring)
+    assert web.container() == "failed" and web.job(view["id"])["error"] == "import_failed"
+    assert {row["id"] for row in web.store.rows(fields)} == before and not web.store.rows(waiting_fields)
 
 
 def test_images_that_wait_for_the_end_go_from_one_container_to_the_next(web, monkeypatch):
@@ -384,7 +529,7 @@ def test_images_that_wait_for_the_end_go_from_one_container_to_the_next(web, mon
         return real(book, end, alive)
 
     monkeypatch.setattr(reading.RemoteBook, "finish", finish)
-    assert web.container() == "failed" and web.job(view["id"])["payload"]["carried"]["ready"]
+    assert web.container() == "failed" and [row["picture"] for row in web.store.rows(waiting_fields)]
     sent = len(web.storage.objects)
     view = web.read(view["id"])
     [now] = web.store.rows(fields)
@@ -424,8 +569,8 @@ def test_a_container_changes_no_image_of_another_workspace(web, monkeypatch):
     assert not web.store.rows(fields, workspace_id=web.wid)
 
 
-@pytest.mark.parametrize("body", [{}, {"ask": {}, "news": {}}, {"ask": []}, {"end": {}}, {"addresses": [-1]}, {"addresses": [*range(101)]}, {"other": {}},
-                                  {"news": {"hashes": [{"number": 9, "copy": 0, "sha256": "0" * 64}]}}, {"news": {"field": {"id": "x", "back": None}}}])
+@pytest.mark.parametrize("body", [{}, {"ask": {}, "news": {}}, {"ask": []}, {"ask": {"part": "other", "after": 0}}, {"end": {}}, {"addresses": [[-1, 0]]}, {"addresses": [[number, 0] for number in range(101)]}, {"other": {}},
+                                  {"news": {"hashes": [{"number": 0, "copy": 0, "sha256": "none"}]}}, {"news": {"field": {"id": "x", "back": None}}}])
 def test_a_request_that_is_none_is_refused(web, body):
     web.choose([("a.tif", tiff(16, 16)[0])])
     service = runner.Service(web.base, web.tickets.asked.pop(), QUICK)
@@ -446,8 +591,30 @@ def test_one_import_of_a_workspace_is_read_at_a_time_and_each_has_its_own_time(w
         def seconds(*sizes, out=()):
             conn.execute(update(imports).where(imports.c.id == first["id"]).values(files=[{"bytes": size} for size in sizes], choices={"out": [*out]}))
             return job_queue.import_seconds(conn, first["id"])
-        assert seconds(1) == 542 and seconds(*[1] * 100) == 740 and seconds(20 * 10**9) == 2542 and seconds(20 * 10**9, 1, out=[0]) == 542
+        assert seconds(1) == 1502 and seconds(*[1] * 100) == 1700 and seconds(20 * 10**9) == 3502 and seconds(20 * 10**9, 1, out=[0]) == 1502
         assert seconds(10**12) == job_queue.LONGEST_IMPORT
+
+
+def test_files_that_are_added_give_a_waiting_import_more_time(web):
+    first, second = (web.choose([(name, tiff(16, 16)[0])]) for name in ("a.tif", "b.tif"))
+    assert web.job(second["id"])["state"] == "queued" and web.job(second["id"])["run_seconds"] == 1502
+    path = f"/v1/workspaces/{web.wid}/imports/{second['id']}/files"
+    [more] = web.client.post(path, json={"files": [{"path": "c.tif", "bytes": 10**9}]}).json()
+    assert more["number"] == 1
+    web.start(second["id"])
+    assert web.job(second["id"])["run_seconds"] == 1604 and web.job(first["id"])["run_seconds"] == 1502
+
+
+def test_images_are_told_in_pages_and_only_once_to_a_container(web, monkeypatch):
+    monkeypatch.setattr(asked, "PAGE", 2)
+    real, questions = asked.read, []
+    monkeypatch.setattr(asked, "read", lambda store, job, given: questions.append(given.get("ask")) or real(store, job, given))
+    view, before = another_height(web, 5)
+    questions.clear()
+    view = web.read(view["id"])
+    assert view["state"] == "done" and len(view["fields"]) == 5 and web.whole() == 10
+    rows = [one for one in questions if one and one["part"] == "rows"]
+    assert [one["after"] for one in rows[:3]] == [0, 2, 4] and [one["after"] for one in rows if one["info"]] == [0, 2, 4]
 
 
 def test_an_import_that_is_paused_too_often_ends(web, monkeypatch):
@@ -576,7 +743,7 @@ def test_each_job_has_the_time_after_which_its_container_gives_up(web, monkeypat
     monkeypatch.setattr(runner.threading, "Timer", timer)
     web.read(web.choose([("a.tif", tiff(16, 16)[0])])["id"])
     [(seconds, one)] = [(seconds, one) for seconds, what, one in begun if what is runner.give_up]
-    assert seconds == 542 + runner.OVER_SECONDS and one.finished.is_set()
+    assert seconds == 1502 + runner.OVER_SECONDS and one.finished.is_set()
 
 
 def test_the_words_are_those_of_the_web_service(web, monkeypatch):
