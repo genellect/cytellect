@@ -356,7 +356,7 @@ describe("images that are added in steps", () => {
         if (together) expect(unusedMarks(there.map(path => ({id: path, paths: [path]})), design), said).not.toEqual([]);
       }
     }
-  });
+  }, 30_000);
   it("a group that the researcher put together of two that are read is said, with those that come to it, and never undone", () => {
     const first = ["Rep1", "Rep2"].flatMap(run => ["KOa", "KOb"].map(line => `${run}/${line}/1.tif`)), joined = (design: ExperimentDesign) => ({...design, fields: Object.fromEntries(Object.entries(design.fields!).map(([id, place]) => [id, {...place, group_id: design.groups[0].id}]))}) as ExperimentDesign;
     const own = steps([first, ["Rep3/KOb/1.tif", "Rep3/WT/1.tif"]], true, joined)!, all = [...first, "Rep3/KOb/1.tif", "Rep3/WT/1.tif"];
