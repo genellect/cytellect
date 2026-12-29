@@ -138,7 +138,7 @@
 | `0018_field_storage` | K5-1 | `fields.storage`、`numerical_tables.storage`（JSON。ファイルの名前から置き場所を引く。[§5.1](#51-名前)）、`job_attempts.outputs`（JSON。残したファイルの名前と置き場所）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
 | `0019_job_queue` | K6-1 | `jobs` に、仕事を作る時に書く `lab_id`、`pool`、`stage`、`images`、`run_created`、`run_field`、`run_step` と、渡す間に書く `dispatches`、`handed`、`started`、`call_id`、`version`、`waiting`（[§6.2](#62-渡す順番と台数)）。表 `usage_ledger`、`service_flags` |
 | `0020_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`、変更を数える `revised`・`listed`・`version`）と `replaced_fields`（置き換わった視野と、それについて決めてあったこと `said`）。どちらも `storage` を持つ（`replaced_fields` は `fields` と同じ。`imports` は、選んだファイルの番号から引く。K5-1）。`fields` に `import_id`、`import_key`、`import_form`、`import_path` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
-| `0021_job_seconds` | W13-3 | `jobs` に `run_seconds`（取り込みの 1 回の上限。ほかの仕事では空） |
+| `0021_cloud_imports` | W13-3 | `jobs` に `run_seconds`（取り込みの 1 回の上限。ほかの仕事では空）。表 `waiting_fields`（台が読み、終わりの入れ替えを待つ画像。`fields` と同じ列に、`request`、`picture`、`found` を足す。PC 版では空） |
 | `0022_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
 | `0023_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
 | `0024_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
@@ -220,7 +220,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ```
 
 - 研究室、解析、画像、取り込み、表、試行の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。研究者が選んだファイルの名前にも、画像の面の名前（取り込みは、色の番号をファイルの記録から作る。例：`channel-alexa488-tubulin.npy`）にも、結果のファイル名（`background-<染色>.npy`）にも、染色や条件が入るため。
-- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。取り込みで選ばれたファイルの `sha256` は、読むまで `null`（W13-2。送る時は大きさだけを確かめ、W13-3 の読み取りが値を入れる）。もう一度送ったものには `copy`（何回目か）を足す。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 5 つの列をすべて見る。
+- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。取り込みで選ばれたファイルの `sha256` は、読むまで `null`（W13-2。送る時は大きさだけを確かめ、W13-3 の読み取りが値を入れる）。もう一度送ったものには `copy`（何回目か）を足す。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 6 つの列をすべて見る。
 - 画像のファイルのうち、保管するものと、要る時に作り直すもの（`api/stored_arrays.py` の `kept_files`、`original_of`）：
 
   | 画像 | 保管するもの | 作り直すもの |
@@ -285,7 +285,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 | 期限切れ：`started` が空 | `queued` へ戻し、`attempts` − 1。`dispatches` が 5 以上なら、失敗にせず `waiting = "workers"` を付けて残す | — |
 | 期限切れ：`started` がある | `attempts` が 1 なら `queued` へ戻す。2 なら `failed`（`worker_interrupted`）。取り込みは、足した画像から続けるので、PC 版と同じ 10 回まで | — |
 
-- 1 回の実行の上限（`run_seconds`）：画像 1 枚の解析と GPU の工程は 180 秒。複数の画像をまとめる解析、統計、図、書き出し、元画像の圧縮は 540 秒。取り込みは、大きさとファイルの数から決め、`jobs.run_seconds` に入れる（540 秒から 4 時間。W13-3）。台のプログラムは、どの仕事でも、上限を 60 秒過ぎたら自分で終わる。提供元の時間切れは、最長の仕事より長くする。
+- 1 回の実行の上限（`run_seconds`）：画像 1 枚の解析と GPU の工程は 180 秒。複数の画像をまとめる解析、統計、図、書き出し、元画像の圧縮は 540 秒。取り込みは、大きさとファイルの数から決め、`jobs.run_seconds` に入れる（1,500 秒から 4 時間。W13-3）。台のプログラムは、どの仕事でも、上限を 60 秒過ぎたら自分で終わる。提供元の時間切れは、最長の仕事より長くする。
 - 1 件の実行は 2 回まで（GPU の工程と CPU の工程は、別に数える）。提供元の自動のやり直しは使わない（`retries=0`）。台が落ちて同じ入力がもう一度届いても、使い終わった票は `start` が断る。
 - 期限切れの処理は、`claim` のたびと、10 分ごとの定期処理で行う。最も遅い場合で、台が消えてから 240 秒 + 10 分 = 14 分、渡しただけで始まっていない仕事は 280 秒 + 10 分 = 14 分 40 秒で待ち行列へ戻る。
 
@@ -322,19 +322,20 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 | `POST heartbeat` | `{}` | `{"continue": true}` |
 | `POST outputs` | `{"files": [{"path", "bytes", "sha256", "stored_bytes"}]}` | `{"uploads": [{"path", "url", "headers"}]}` |
 | `POST reading` | 下（取り込みだけ） | 下 |
-| `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}`。取り込みを途中で返す時は `"carried"`、取り込みが止まった時は、記録のための `"trouble": {"error", "where", "status"}` も | `{"accepted": true}` |
+| `POST finish` | `{"error", "outcome", "usage": {"seconds", "peak_rss_mb"}, "next"}`。取り込みを途中で返す時（`import_paused`、`storage_unavailable`）は `"carried"`、取り込みが止まった時は、記録のための `"trouble": {"error", "where", "status"}` も | `{"accepted": true}` |
 
 - `reading` は、取り込みの台が、読む物を聞き、見つけた画像を伝え、終える窓口（W13-3）。`session` の票を使う。期限は延ばさない（延ばすのは `heartbeat`）。1 回の依頼に、次のどれか 1 つを入れる。同じ依頼がもう一度届いても、結果は 1 回分のまま。本文は 30 MiB まで。どの応答にも `continue` があり、偽なら、だれももう望んでいない（取り消した、解析を消した）。
 
   | 依頼 | 応答 | すること |
   |---|---|---|
-  | `{"ask": {}}` | `{"base", "carried"}` | 読み取りの始めに分かっていること。`base` は、終わりに返す。`carried` は、前の台が残したもの（なければ `null`） |
-  | `{"ask": {"ready", "made"}}` | 上に `"request"` を足す | 読む物の一覧。`request` は、ファイルを開くプロセスへの指示（場所のパスは、台が入れる）。`ready` は、読み終えて終わりを待つ画像、`made` は、前の終わりの後に足した画像 |
-  | `{"addresses": [番号]}` | `{"files": [{"number", "copy", "url", "codec", "bytes", "sha256"}]}` | 選んだファイルの住所。100 件まで。外されたか、送り直されたものは入らない |
-  | `{"news": {"progress": {"read", "now"}, "found", "seen", "hashes": [{"number", "copy", "sha256"}], "field"}}`（どれもなくてよい） | `{"now": {"revised", "listed", "out"}}` | 進み具合を書く。`field` があれば、その画像を足す。`hashes` は、`copy` がいまのものと同じで、まだ空の時だけ入れる |
-  | `{"end": {"number", "last", "base", "came", "made", "told", "found", "seen", "read", "seconds"}}` | `{"more"}` | 入れ替えを、1 つの取引で行う。`last` が真で `more` が偽なら、仕事も終わっている。`number` は、その試行の何回目の終わりか。答えは `job_attempts.worker` に残し、同じ番号には同じ答えを返す |
+  | `{"ask": {"part": "record", "seen"}}` | `{"record", "request", "arrived", "forms", "assignments", "aside", "used", "started", "carried"}` | 取り込みの行と、解析の中の、画像のほかの決まり。`request` は、何を頼まれているかの指紋（読み方、組み合わせ、選んだファイル）。`carried` は、前の台が残したもの。`seen` が偽なら、台がもう持っている `seen` を省く |
+  | `{"ask": {"part": "rows"｜"former"｜"waiting", "after", "info"}}` | `{"rows", "next", "revised", "listed"}` | いまの画像、入れ替わって外れた画像、終わりを待つ画像を、500 枚ずつ。読み取りを決めるのに要る項目だけ。`info` が偽なら、台がもう持っている `image_info` を省く |
+  | `{"addresses": [[番号, 何回目か]]}` | `{"files": [{"number", "copy", "url", "codec", "bytes", "sha256"}]}` | 選んだファイルの住所。100 件まで。外されたか、送り直されたものは入らない |
+  | `{"news": {"progress": {"read", "now"}, "found", "seen", "hashes": [{"number", "copy", "sha256"}], "field", "request"}}`（どれもなくてよい） | `{"now": {"revised", "listed", "out"}}` | 進み具合を書く。`field` があれば、その画像を足す。ほかの画像と入れ替わるもの（`waits`）は、`waiting_fields` で待つ。`hashes` は、`copy` がいまのものと同じで、まだ空の時だけ入れる |
+  | `{"end": {"number", "last", "base", "came", "gone", "heirs", "facts", "changed", "returned", "open", "found", "read", "seconds"}}` | `{"more"}` | 決まった入れ替えを、1 つの取引で行う。どれも画像の番号で書く。`last` が真で `more` が偽なら、仕事も終わっている。`number` は、その試行の何回目の終わりか。答えは `job_attempts.worker` に残し、同じ番号には同じ答えを返す |
 
-  - 伝える画像（`field`、`came`）には、ファイルを送った試行 `attempt` と、`outputs` に伝えたのと同じ `files` を入れる。API は、試行がその仕事のものか、名前とハッシュ値が画像の記録と合うか、保管先にあるかを確かめてから、行を足す。
+  - 何を読み、どの画像がどれと入れ替わるかは、台が、PC 版と同じコード（`import_book.Book`）で決める。API は、行を足す前に確かめ、書く。
+  - 伝える画像（`field`）には、`outputs` に伝えたのと同じ `files` を入れる。API は、名前とハッシュ値が画像の記録と合うか、保管先にあるかを確かめてから、行を足す。`end` の取引の中では、保管先に聞かない。
   - 版：`start` と `claim` の `worker` に、台が話す `reading` の版（整数）を入れる。API の版と違う台には、取り込みを渡さない。その仕事は、回数を数えずに待ち行列へ戻り、`waiting = "workers"` で、定期処理の試しを待つ。公開の途中の数分だけ起きる。ほかの仕事は、いつもどおり渡す。
 - `files` は `{"path", "url", "codec", "sha256", "bytes"}` の並び。`path` は DB に記録した相対の場所。
 - `nonce` は、台が 1 回の実行ごとに作る乱数。応答だけが失われて `start` を呼び直した時に、同じ台だと分かるようにする。
@@ -343,7 +344,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - `outputs` は、§6.6 の一覧にない名前、40,000 件を超えるもの（1 回の依頼と答えに収まる数）、`.zip` を除く `stored_bytes`（圧縮した後の大きさ）の合計が 512 MiB を超えるもの、1 つが 4 GiB を超える `.zip` を断る（`output_not_allowed`）。その種類の結果に要るファイルがなければ `output_missing`。
 - 取り込みの `outputs` は、画像 1 つごとに呼ぶ：`{"field": {"id", "channels": [色の番号の並び]}, "files": […]}`。`path` は PC 版の名前（`channel-<id>.npy`、`outline-<id>.npy`、`ome.tif`）で、オブジェクトの名前は、`fields/<画像>/<試行>/` の下の、色の並び順の番号（[§5.1](#51-名前)）。前からある画像で、ファイルがもうあるものは、`uploads` が空。合計の上限は、画像 1 つごとに 4 GiB。
 - `outcome` は、`revisions.outcome` に入れる。
-- `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`import_paused`（取り込みを、時間の前に返す）の時は、回数を数えずに戻し、`carried` を `jobs.payload` に置く。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
+- `finish` は、宣言したすべての出力を保管先に問い合わせ、大きさが一致してから、1 つの取引で確定する。足りなければ `output_missing` で失敗にする。`error` が `worker_interrupted` の時は、期限を待たずに、その場で待ち行列へ戻す（回数は数える）。`import_paused`（取り込みを、時間の前に返す）の時は、回数を数えずに戻し、`carried` を `jobs.payload` に置く。取り込みの `storage_unavailable` も同じ。どちらも、続けて 20 回までで、その後は失敗にし、次にすることを文で出す。`storage_unavailable`（保管先の 5xx か通信の失敗が、4 回のやり直しの後も続いた）の時は、回数を数えずに戻し、`waiting = "storage"` を付ける。
 - 断る時：票の署名か期限が違う 401 `ticket_invalid`、別の試行に替わった 409 `ticket_superseded`。台は、どちらでも何も計算せずに終わる。
 
 ### 6.5 束（台に渡す行とファイル）

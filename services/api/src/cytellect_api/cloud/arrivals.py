@@ -78,7 +78,7 @@ def entries_of(conn: Connection, iid: str, numbers: Iterable[int]) -> dict[int, 
     return {int(name): entry for name, entry in rows}
 
 
-def _all_copies(conn: Connection, iid: str) -> dict[int, int]:
+def all_copies(conn: Connection, iid: str) -> dict[int, int]:
     """Which copy is noted of each file, in one short text."""
     _, query = _of_storage(lambda each: func.aggregate_strings(
         each.c.key + ":" + func.coalesce(each.c.value["copy"].as_string(), "0"), ","))
@@ -114,7 +114,7 @@ class CloudArrivals:
 
     def there(self, record: Mapping[str, Any]) -> dict[int, tuple[int, bool]]:
         with self._store.read() as conn:
-            lab, copies = self._lab(conn, record["workspace_id"]), _all_copies(conn, record["id"])
+            lab, copies = self._lab(conn, record["workspace_id"]), all_copies(conn, record["id"])
         found = {number: (file["bytes"], True) for number, file in enumerate(record["files"]) if copies.get(number) == file.get("copy", 0)}
         late = {self._key(lab, record, number): number for number, file in enumerate(record["files"]) if number not in found and file["bytes"] > PIECE}
         sending = self._sending(lab, record["id"]) if late else {}

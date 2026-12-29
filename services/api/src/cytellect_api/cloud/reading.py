@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import batched
 from typing import Any
 
-from sqlalchemy import JSON, column, delete, func, select, text, true, update
+from sqlalchemy import delete, func, select, update
 
 from ..channel_assignments import assignments_at
 from ..db import (
@@ -36,6 +36,7 @@ from ..files import StoredFileDamaged
 from ..import_book import Book, GivenBack, with_facts, written
 from ..stored_arrays import kept_files
 from . import job_queue
+from .arrivals import all_copies, entries_of, note
 from .objects import UUID, belongs, field_key
 from .outputs import missing
 
@@ -121,30 +122,6 @@ class SentFiles:
         """They stay until the workspace is deleted: what is kept cannot be deleted for some days, and the image may be wanted again."""
 
 
-# --- the list of what came (`imports.storage`), as in arrivals.py: only what a request is about travels ---
-
-def _entries(conn, iid: str, numbers: Iterable[int]) -> dict[int, dict[str, Any]]:
-    each = func.json_each(imports.c.storage).table_valued("key", column("value", JSON)).alias("each_entry")
-    rows: Iterable[Any] = conn.execute(select(each.c.key, each.c.value).select_from(imports.join(each, true())).where(
-        imports.c.id == iid, each.c.key.in_([str(number) for number in numbers])))
-    return {int(name): entry for name, entry in rows}
-
-
-def _all_copies(conn, iid: str) -> dict[int, int]:
-    each = func.json_each(imports.c.storage).table_valued("key", column("value", JSON)).alias("each_entry")
-    said = conn.execute(select(func.aggregate_strings(each.c.key + ":" + func.coalesce(each.c.value["copy"].as_string(), "0"), ",")).select_from(
-        imports.join(each, true())).where(imports.c.id == iid)).scalar()
-    return {int(number): int(copy) for number, copy in (one.split(":") for one in said.split(","))} if said else {}
-
-
-def note(conn, iid: str, entries: Mapping[int, Mapping[str, Any]]) -> None:
-    merged = "(coalesce(storage::jsonb, '{}'::jsonb) || cast(:entries as jsonb))::json" if conn.dialect.name == "postgresql" else (
-        "(select json_group_object(key, json(value)) from (select key, value from json_each(storage) where key not in (select key from json_each(:entries))"
-        " union all select key, value from json_each(:entries)))")
-    conn.execute(update(imports).where(imports.c.id == iid).values(
-        storage=text(merged).bindparams(entries=json.dumps({str(number): entry for number, entry in entries.items()}))))
-
-
 def request_of(record: Mapping[str, Any], forms: Mapping[str, Any]) -> str:
     """What was asked for when an image was read: for another request it is not what is wanted. An import that is only started again asks
     for the same."""
@@ -190,7 +167,7 @@ class CloudBook(Book):
             said = {one["number"]: one for one in hashes}
             if not all(type(number) is int and SHA256.fullmatch(one["sha256"]) for number, one in said.items()):
                 raise ValueError("invalid_request_parameters")
-            found = {number: {**entry, "sha256": said[number]["sha256"]} for some in batched(said, PAGE) for number, entry in _entries(conn, self.record["id"], some).items()
+            found = {number: {**entry, "sha256": said[number]["sha256"]} for some in batched(said, PAGE) for number, entry in entries_of(conn, self.record["id"], some).items()
                      if entry["sha256"] is None and entry.get("copy", 0) == said[number]["copy"]}
             if found:
                 note(conn, self.record["id"], found)
@@ -339,7 +316,7 @@ def _record(store: Store, job: Mapping[str, Any], seen: bool) -> dict[str, Any]:
         record = conn.execute(select(*(imports.c[name] for name in names)).where(imports.c.id == iid)).mappings().first()
         if record is None:
             raise GivenBack
-        copies = _all_copies(conn, iid)
+        copies = all_copies(conn, iid)
         others = conn.execute(select(imports.c.id, imports.c.found, imports.c.choices).where(imports.c.workspace_id == wid).order_by(imports.c.id)).all()
         forms = conn.execute(select(workspaces.c.readings).where(workspaces.c.id == wid)).scalar() or {}
         request = request_of(dict(record), forms)
@@ -426,7 +403,7 @@ def _addresses(store: Store, job: Mapping[str, Any], asked: Sequence[Any]) -> li
         raise ValueError("invalid_request_parameters")
     with store.read() as conn:
         choices = conn.execute(select(imports.c.choices).where(imports.c.id == job["revision_id"])).scalar_one_or_none()
-        entries = _entries(conn, job["revision_id"], [number for number, _ in asked])
+        entries = entries_of(conn, job["revision_id"], [number for number, _ in asked])
     if choices is None:
         raise GivenBack
     found = []
