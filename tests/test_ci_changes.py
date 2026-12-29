@@ -37,6 +37,8 @@ def test_each_area_follows_what_its_jobs_build_or_run():
     assert areas_for("infra/Dockerfile.python") == {"python", "fiji"}
     assert areas_for("tests/test_statistics.py") == {"python", "fiji", "windows"}
     assert areas_for("services/proposal-worker/migrations/0006_web_access.sql") == {"python", "web"}
+    for name in ("join", "leave"):
+        assert areas_for(f"services/proposal-worker/scripts/{name}-lab.sql") == {"python", "web"}
     assert areas_for("services/app-worker/src/index.ts") == {"web"}
 
 
@@ -58,6 +60,13 @@ def test_the_web_services_browser_tests_run_when_they_or_what_they_run_on_change
     for path in ["scripts/cloud_stack.py", "apps/web/playwright.cloud.config.ts", "services/app-worker/src/index.ts",
                  "services/proposal-worker/src/web-sessions.ts", "services/api/src/cytellect_api/principal.py"]:
         assert "web" in areas_for(path), path
+
+
+def test_what_places_the_web_service_selects_the_python_suite_alone():
+    for path in ["scripts/cloud_place.sh", "scripts/cloud_release.py", "infra/cloud/run/api.json"]:
+        assert areas_for(path) == {"python"}, path
+    # The API of the Web service is the code of the API: it can change every version.
+    assert areas_for("services/api/src/cytellect_api/cloud/app.py") == ALL
 
 
 def test_landing_page_changes_select_only_the_landing_page_checks():

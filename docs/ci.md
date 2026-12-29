@@ -45,6 +45,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルを変えた `main` への push と、手動実行だけ |
 | `CodeQL`（`codeql.yml`） | GitHub Actions、JavaScript・TypeScript、Python の静的解析。結果は Security タブの Code scanning に出る。週 1 回の定期実行もある | 常に |
 | `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `security-scans` ジョブが行う。同じ実行で、外す日を過ぎた待機期間の例外があれば失敗する。Web サービスだけが使う部品（任意の依存 `cloud`）の脆弱性の監査も、ここで行う。`python-checks` の監査に入れると、PC 版の配布まで止まるため | PR では実行しない（定期実行と手動実行だけ） |
+| `Cloud staging`（`cloud-staging.yml`） | `main` に入った変更を、Web サービスの検証環境に置く（[下記](#web-サービスの検証環境への反映)）。変数 `CLOUD_STAGING_ENABLED` が `true` になるまで、何もしない | 実行しない（`main` の `Verify` の後と、手動実行だけ） |
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。2026-12-27 に、記録になかったモジュールと、Windows での所要と大きくずれていた 113 モジュールを、Linux で測り直した（ほかの作業で混んでいたので、前からの記録に合わせて 1.3 で割った）。その前は、記録にない `test_live_comparison.py` が 1 テストあたりの平均で見積もられ、1 つの分割が Windows で 40 分の上限に達した。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
 
@@ -61,6 +62,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 - 公開ファイルの登録簿（`fixtures/public/allowlist.json`）の変更は、変わった項目のパスが選ぶジョブを選ぶ。文書の画像の登録は何も選ばず、書体の登録は `lp` だけを選ぶ。それ以外の公開ファイル（公開デモの場面、サンプル、試験の画像など）は Python の試験も読むため、`python` も選ぶ。
 - シークレット走査と悪性パッケージの照合のツールの固定、確認済みの値（`scripts/security-tools.lock.json`）は、走査・照合とその試験がどの変更でも実行されるため、ほかのジョブを選ばない。
 - Windows の区分（`windows`）は、`main` と手動実行で動くジョブを選ぶ。PR では選んでも Windows のジョブを実行しない。`windows-msix`（`windows-msix.yml`）は、関連ファイルを変えた `main` への push で必ず実行する。
+- Web サービスを置く手順（`scripts/cloud_*`）と、その設定（`infra/cloud/`）は `python` だけを選ぶ。ほかの版には入らないため。`services/app-worker/` の変更では、`windows-msix` も実行しない。
 - 読み込みの関係は、PR の head のファイル（CI の checkout は `main` との合成なので、その中身ではない）から作る。ES の `import`・`export ... from` だけを読むため、`apps/web/src` を `require()`、テンプレートの `import()`、CSS の `@import`、`.js` の指定、設定ファイルから読み込むと、`tests/test_ci_changes.py` が失敗する。
 - workflow、lockfile、パッケージの定義、規則にないパスでは、すべての区分を選ぶ（PR では、`main` だけのジョブを除く）。トップレベルのディレクトリを追加するときは、規則と試験も更新する。
 
@@ -100,6 +102,17 @@ Windows 版は、配布する `main` のコミットで次の 9 つのジョブ�
 `draft` は、手動配布ではオーナーの承認を待つ `release`、自動配布では `windows-exe-publish` で動く。アプリ内更新の manifest に secret `UPDATE_SIGNING_KEY` で署名し、アプリに組み込んだ公開鍵で検証してから下書きを作る。自動配布では、添付物の照合を通過した下書きを公開する（[リリースの署名](release-signing.md)）。
 
 リリースの本文は研究者向けの文で、`scripts/release_notes.py` が [`packaging/windows/release-notes.ja.md`](../packaging/windows/release-notes.ja.md) から作る。その版で何ができるようになったかは、`packaging/windows/release-highlights/<版>.ja.md` に利用者の言葉で書き、配布の前に `main` に入れる。このファイルがない場合、本文には前の版からのコミットの一覧へのリンクが入るので、公開する前に下書きで書き直す。自動配布では版番号が実行時に決まり、下書きを同じ実行で公開するため、本文はこのリンクのまま公開される。変更点を研究者の言葉で伝える場合は、公開後にオーナーがリリースの本文を書き直す。試験の記録は本文に入れず、実行の Summary に出す。
+
+## Web サービスの検証環境への反映
+
+`Verify` が `main` で終わると、`cloud-staging.yml` が、そのコミットを検証環境に置く。準備中で、オーナーが環境を作り、変数 `CLOUD_STAGING_ENABLED` を `true` にするまでは動かない。仕様は[クラウド移行の W20-2](drafts/cloud-migration/units-operations.md#w20-2-検証環境への自動の反映)、環境の用意と戻し方は[手順書](drafts/cloud-migration/runbooks.md)にある。
+
+1. `decide`：そのコミットの `python`、`web`、`fiji-browser`、`browser-e2e` が成功しているかを確かめ、いま置いてある版と比べる。文書だけの変更と、古いコミットは置かない。
+2. `build`：API のイメージ、画面のファイルなどを、コミットごとに 1 回だけ作り、成果物に 90 日残す。
+3. `place`（`cloud-place.yml`）：[`scripts/cloud_place.sh`](../scripts/cloud_place.sh) の部分を、DB、API、解析の台、中継サービス、入口と画面、確認の順に動かす。API と入口は、だれにも届かない状態で確かめてから切り替える。
+4. `back`：`place` が途中で落ちたら、前の版に戻す。DB は戻さない。戻せなかった部分があれば、残りを続けたうえで失敗で終わり、できなかった部分を Summary に書く（[直し方](drafts/cloud-migration/runbooks.md#6-切り戻す)）。
+
+実行の Summary に、答え、置いた版、前の版が出る。落ちた時は、その段の最後の行 `cloud_place_failed: <部分>: <していたこと>` を見る。各社の道具の出力は、アカウントや人の名前を含むので、記録に出さない。くわしくは、各社の画面で見る。鍵の値は、`main` だけに限った GitHub の環境 `cloud-staging` に置き、使う段だけに渡す。PR とフォークの実行は、この環境に入れず、同じ名前の成果物を残しても使われない。使うのは、`main` 自身の履歴にあるコミットで動いた `cloud-staging.yml` の成果物だけ。Windows 版の配布には影響しない。
 
 ## Smart App Control の監査
 

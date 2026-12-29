@@ -63,6 +63,8 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("packages/contracts/*", frozenset({"web", "fiji"})),
     # `dev.py costs` reads the tables these make; its Python test applies all of them.
     ("services/proposal-worker/migrations/*", frozenset({"python", "web"})),
+    # The tests of scripts/cloud_setup.py run them.
+    ("services/proposal-worker/scripts/*-lab.sql", frozenset({"python", "web"})),
     ("services/proposal-worker/*", frozenset({"web"})),
     ("services/app-worker/*", frozenset({"web"})),
     ("packages/analysis/*", PY_STACK),
@@ -84,11 +86,14 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("scripts/check_web_container_context.py", PY_STACK),
     # The web job runs the browser tests of the Web service on it.
     ("scripts/cloud_stack.py", frozenset({"python", "web"})),
+    # What places the Web service, and what its environments are made of: no other version has them.
+    ("scripts/cloud_*", frozenset({"python"})),
     ("scripts/*", frozenset({"python", "fiji", "windows"})),
     ("tests/*", frozenset({"python", "fiji", "windows"})),
     ("validation/*", frozenset({"python"})),
     ("fixtures/public/allowlist.json", frozenset({"python", "lp"})),
     ("infra/Dockerfile.web", frozenset({"python", "web", "fiji"})),
+    ("infra/cloud/*", frozenset({"python"})),
     ("infra/*", frozenset({"python", "fiji"})),
     ("compose.yaml", frozenset({"python", "fiji"})),
 )
