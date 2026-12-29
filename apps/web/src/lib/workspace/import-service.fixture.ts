@@ -43,6 +43,7 @@ const STATES = {queued: "queued", running: "reading", succeeded: "done", failed:
 /** What the service refuses, as it says it. */
 export class Refused extends Error {constructor(readonly code: string, readonly status: number) {super(code);}}
 export const baseName = (path: string) => path.split("/").at(-1)!.replace(/(\.ome)?\.[^.]+$/, "");
+const sumOf = (values: number[]) => values.reduce((sum, value) => sum + value, 0);
 const joined = (one: Uint8Array, other: Uint8Array) => {const all = new Uint8Array(one.length + other.length);all.set(one);all.set(other, one.length);return all;};
 
 export interface ServiceOptions<T> {
@@ -93,7 +94,20 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     const taken = new Set<number>(), numberOf = (path: string) => own.files.findIndex((file, number) => !file.out && file.path === path && !taken.has(number));
     return (plan?.fields ?? []).map(({name, sure = true, files}) => ({name, sure, files: files.flatMap(({path, colour}) => {const number = numberOf(path);if (number < 0) return [];taken.add(number);return [{number, colour}];})})).filter(({files}) => files.length);
   }
-  const listed = (own: Stored, number: number) => {const {path, bytes, modified, content} = own.files[number];return {number, path, bytes, modified, received: content.length};};
+  const listed = (own: Stored, number: number) => {const {path, bytes, modified} = own.files[number];return {number, path, bytes, modified, received: received(own.files[number])};};
+  /** The storage of the Web service (services/api/src/cytellect_api/cloud/arrivals.py): the parts of the files that have come there, by where
+   * they begin, and the addresses that were given. Of a file in one piece the service knows nothing until it is told. */
+  const parts = new Map<StoredFile, Map<number, Uint8Array>>(), addresses = new Map<string, {file: StoredFile; offset: number}>();
+  const come = (file: StoredFile) => sumOf([...parts.get(file)?.values() ?? []].map(({length}) => length)), received = (file: StoredFile) => file.content.length || (file.bytes > pieceBytes ? Math.min(come(file), file.bytes - 1) : 0);
+  const ofStorage = (own: Stored, numbers: number[]) => numbers.map(number => {const file = own.files[number];if (!file || file.out) throw new Refused("import_file_not_found", 404);return {number, file};});
+  function toStorage(url: string, content: Uint8Array): number | null {
+    const at = addresses.get(url), there = at && (parts.get(at.file) ?? new Map<number, Uint8Array>());
+    // The answer to an address that is too old is one that the browser cannot read.
+    if (!at || !there) return null;
+    if (at.file.bytes <= pieceBytes && there.size) return 412;
+    parts.set(at.file, there.set(at.offset, content));
+    return 200;
+  }
 
   type Announced = {path: string; bytes: number; modified?: number | null};
   /** Answers a request to a workspace: `path` begins behind it ("/imports/i1/start"), or is that of a job. */
@@ -147,6 +161,16 @@ export function createImportService<T>({find, named = count => `field-${count}`,
       file.content = joined(joined(file.content.slice(0, offset), content), file.content.slice(offset + content.length));
       return {number: Number(piece[1]), received: file.content.length, bytes: file.bytes};
     }
+    if (rest === "/addresses") return ofStorage(own, (body as {numbers: number[]}).numbers).map(({number, file}) => {
+      const there = file.content.length === file.bytes && file.bytes || come(file), missing = there === file.bytes && (parts.has(file) || file.bytes) ? [] : Array.from({length: Math.max(1, Math.ceil(file.bytes / pieceBytes))}, (_, at) => at * pieceBytes).filter(offset => !parts.get(file)?.has(offset)).slice(0, 3);
+      return {number, received: there, url_expires: 0, parts: missing.map(offset => {
+        const url = `https://objects.example.com/${id}/files/${number}?offset=${offset}&address=${addresses.size}`;addresses.set(url, {file, offset});
+        return {offset, bytes: Math.min(pieceBytes, file.bytes - offset), url, headers: {}};})};
+    });
+    if (rest === "/arrived") return ofStorage(own, (body as {numbers: number[]}).numbers).map(({number, file}) => {
+      if (come(file) === file.bytes) file.content = [...parts.get(file) ?? []].sort(([one], [other]) => one - other).reduce((all, [, part]) => joined(all, part), new Uint8Array());
+      return {number, received: file.content.length || come(file), bytes: file.bytes};
+    });
     if (rest === "/files" && method === "GET") return own.files.flatMap(({out}, number) => out ? [] : [listed(own, number)]);
     if (rest === "/files") {
       const numbers = (body as {files: Announced[]}).files.map(file => {
@@ -297,7 +321,11 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     return true;
   }
   return {
-    answer, work,
+    answer, work, toStorage,
+    /** The addresses that were given are good no more. */
+    expire: () => addresses.clear(),
+    /** The storage throws away what nobody has finished. */
+    forget: () => parts.clear(),
     /** Ends the reading that runs, as when the disk is full. */
     fail(code: "disk_full" | "import_failed") {if (pass) {pass.job.state = "failed";pass.job.error = code;pass.job.lease = false;pass = null;}},
     imports: () => imports, view: (id: string) => view(stored(id)), fields: () => fields, readings: () => readings,
