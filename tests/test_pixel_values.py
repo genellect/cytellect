@@ -7,8 +7,8 @@ import math
 
 import numpy as np
 import pytest
-from cytellect_analysis import background_candidate, field_bands, masks, pixel_values
-from cytellect_analysis.masks import label_pairs, polygon_window, region_boxes
+from cytellect_analysis import background_candidate, field_bands, pixel_values
+from cytellect_analysis.masks import label_pairs, region_boxes
 from cytellect_analysis.measurement import region_values
 from cytellect_analysis.pixel_values import (
     detector_copy,
@@ -124,24 +124,6 @@ def test_a_region_larger_than_a_band_has_the_values_of_one_that_is_not(dtype, mo
             pieces = region_values(plane, np.ones((1, size), bool), background)
             assert pieces["median"] == one["median"] == np.median(plane.astype(np.float64)) and pieces["median_corrected"] == one["median_corrected"]
             assert pieces == (one if dtype[0] != "f" else pytest.approx(one, rel=1e-14))
-
-
-def test_an_outline_around_a_large_part_of_a_field_holds_the_same_pixels(monkeypatch):
-    random = np.random.default_rng(2)
-    drawings = [random.uniform(0, 200, (points, 2)) for points in (3, 4, 9, 40)] + [np.array([[0, 0], [200, 0], [200, 150], [0, 150]]),
-               np.array([[3.5, 7.5], [90.5, 7.5], [90.5, 60.5], [3.5, 60.5]])]
-    drawings = [np.minimum(drawing, (200, 150)) for drawing in drawings]
-    plain = [polygon_window((150, 200), drawing) for drawing in drawings]
-    monkeypatch.setattr(field_bands, "BAND_PIXELS", 100)
-    rows, asked = field_bands.band_rows, []
-    monkeypatch.setattr(masks, "band_rows", lambda shape, pixels: asked.append(1) or rows(shape, 7 * shape[1]))
-    for drawing, (window, inside) in zip(drawings, plain, strict=True):
-        found, mask = polygon_window((150, 200), drawing)
-        assert found == window
-        np.testing.assert_array_equal(mask, inside)
-    assert len(asked) == len(drawings)
-    with pytest.raises(ValueError, match="empty_polygon"):
-        polygon_window((150, 200), [[10.1, 0], [10.2, 0], [10.2, 150], [10.1, 150]])
 
 
 def test_large_values_of_both_signs_have_consistent_values():

@@ -298,6 +298,14 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info, folder: Path
         "effective_mask_sha256": _array_hash(labels, "<u4")}
 
 
+def nuclei_with_nucleoplasm(store, recipe: dict, workspace_id, fid, image_info: dict) -> set[int]:
+    """The nuclei of which this recipe leaves nucleoplasm: the numbers of its regions."""
+    chosen, info = RegionCompartmentRecipe.model_validate(recipe), RegionImageInfo.model_validate(image_info)
+    nuclei, _, _ = _compartment_nuclei(store, chosen, workspace_id, fid, info)
+    nucleoli, states, _ = _adopted_nucleoli(store, chosen, workspace_id, fid, info)
+    return set(label_areas(nucleoplasm_from_adopted_nucleoli(nuclei, nucleoli, states)[0]))
+
+
 def _sized_nuclei(image, recipe, destination, executable, scratch_root):
     """The detections of one field, one after another in the running engine; the folder of the kept one stays."""
     looks: list[Path] = []

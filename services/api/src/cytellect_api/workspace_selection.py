@@ -183,6 +183,13 @@ def selection_at(conn, wid):
     return {"version": 0, "entries": entries}
 
 
+def write_selection(conn, wid, selection) -> None:
+    if conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
+        conn.execute(workspace_selections.update().where(workspace_selections.c.workspace_id == wid).values(**selection))
+    else:
+        conn.execute(workspace_selections.insert().values(workspace_id=wid, **selection))
+
+
 def registered_intake(intake):
     """The intake record of a row whose field now exists: the failure it may have had is resolved."""
     return {key: value for key, value in intake.items() if key not in ("stage", "code")} | {"state": "registered"}
@@ -239,8 +246,5 @@ def register_workspace_selection_routes(api, store, owner, workspace, touch):
             for entry, before in changed:
                 update_target_adoption(known, wid, entry, before)
             updated = {"version": body.version + 1, "entries": entries}
-            if conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
-                conn.execute(workspace_selections.update().where(workspace_selections.c.workspace_id == wid).values(**updated))
-            else:
-                conn.execute(workspace_selections.insert().values(workspace_id=wid, **updated))
+            write_selection(conn, wid, updated)
             return updated

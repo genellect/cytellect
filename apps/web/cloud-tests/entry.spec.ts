@@ -208,7 +208,7 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   await signIn(page, SUZUKI);
   const analyses = async () => (await (await context.request.get("/v1/workspaces")).json() as unknown[]).length;
   const before = await analyses();
-  const answer = asleep.waitForResponse(response => /\/imports$/.test(response.url()));
+  const answer = asleep.waitForResponse(response => /\/imports$/.test(response.url()) && response.request().method() === "POST");
   // Brought to the front, the tab would hear of it before.
   await drop(asleep, SECOND_FIELD);
   expect((await answer).status()).toBe(409);

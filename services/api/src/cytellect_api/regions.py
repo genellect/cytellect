@@ -182,14 +182,27 @@ def drawing_original(series):
 
 
 @closing_files()
-def outlines(store, path):
-    """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
+def outlines(store, path, only=None):
+    """The outlines of a saved label image for the screen, or of the regions `only`. Where the picture of a large field shows several pixels as one,
     they have about as many corners as can be seen there; the regions themselves are the label image. How much memory they take
     depends on how long they are, which nobody knows before."""
     with store.files.taking(None):
         labels = np.load(path, allow_pickle=False, mmap_mode="r")
         by = reduction(labels.shape)
-        return contours(labels, int(1.4 * by) if by > 1 else 1)
+        return contours(labels, int(1.4 * by) if by > 1 else 1, only)
+
+
+def field_result(store, rev, field_id):
+    """One field of a saved result as the screen gets it: its validated report, with the field's current pixel size, and the
+    measurement settings that the revision recorded. Plain JSON."""
+    report = current_report(store, rev, read_json(store.files.get(rev["result_dir"], "measurements.json")), field_id)
+    typed = region_report_from_json(json.dumps(report))
+    config = rev["config"]
+    validate_region_report_policy(typed, config)
+    return {"report": json.loads(typed.model_dump_json()),
+            "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
+                       "backgrounds": config.get("backgrounds", {}),
+                       "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}}
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,
@@ -411,19 +424,14 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         rev = region_revision(rid, who)
         if field_id not in rev["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
-        report = current_report(store, rev, read_json(result_file(store, rev, "measurements.json")), field_id)
-        typed = region_report_from_json(json.dumps(report))
-        validate_region_report_policy(typed, rev["config"])
+        require_result(store, rev)
+        result = field_result(store, rev, field_id)
         masks = None
         if store.files.has(rev["result_dir"], field_id, "labels.npy"):
             masks = {"regions": outlines(store, result_file(store, rev, field_id, "labels.npy")),
-                     "metadata": report.get("field_masks", {}).get(field_id)}
-        config = rev["config"]
+                     "metadata": result["report"].get("field_masks", {}).get(field_id)}
         # Plain JSON already: FastAPI's own walk over every row and outline takes longer than all of the above.
-        return JSONResponse({"report": json.loads(typed.model_dump_json()), "masks": masks,
-                             "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
-                                        "backgrounds": config.get("backgrounds", {}),
-                                        "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}})
+        return JSONResponse({**result, "masks": masks})
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
     def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner):
