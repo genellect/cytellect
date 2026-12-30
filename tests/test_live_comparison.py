@@ -436,6 +436,17 @@ def test_a_control_without_the_first_antibody_is_named_by_its_group(experiment):
     assert live(experiment, measure(selection={**judged, "positivity": {**judged["positivity"], "negative_control": "nobody"}}))["comparisons"][0]["reason"] == "positive_nuclei_not_divided"
 
 
+@pytest.mark.parametrize("region", [1, None])
+def test_a_control_with_nuclei_and_no_others_leaves_the_other_measures_their_answers(experiment, region):
+    """Every nucleus of the compared group, or its images, were taken out: that one figure has no values, and the others are there."""
+    fids = experiment[-1]
+    left = measured_anew(experiment, fids, "raw_intensity", "1.1.0", exclusions=[{"field_id": fid, "region_id": region, "reason": "Debris"} for fid in fids[2:]])
+    judged = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "negative_control": "A"}}
+    own, moved, light = live(experiment, measure(selection=judged), measure(selection={**judged, "positivity": {**judged["positivity"], "shift": 0}}),
+                             measure(selection={**SELECTION, "metric": "mean"}), results=images(left, fids))["comparisons"]
+    assert own == moved == "no_valid_selected_measurements" and [row["value"] for row in light["units"]] == [12, 14]
+
+
 def test_two_answers_that_ask_at_once_get_the_same_record():
     """How the values came about is worked out once, and nobody gets an answer without it."""
     begun, go, asked = threading.Event(), threading.Event(), []
