@@ -165,6 +165,8 @@ interface Own {
   walk: Promise<void> | null; stop: AbortController; ending: Promise<void> | null;
   /** How often its reading was looked at, and how many looks it may still seem that nobody sends its files. */
   looks: number; patience: number;
+  /** This page began to send its files before it was loaded again: what it sent last may still come. */
+  remains: boolean;
   named?: (key: string) => void;
 }
 
@@ -200,7 +202,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   const listeners = new Set<() => void>();
   const here = () => owns.filter(own => own.workspace === opened), find = (key: string) => owns.find(own => own.key === key || own.view?.id === key);
   const make = (key: string, workspaceId: string | null, view: ImportView | null = null): Own => ({key, workspace: workspaceId, stage: "done", error: "", view, theirs: false, files: new Map(), known: new Map(), there: new Map(), given: [], todo: new Set(),
-    again: false, read: false, plan: null, replan: false, asked: !!view, finished: view?.state === "done", failed: new Map(), left: [], arrived: [], images: [], unopened: [], change: null, walk: null, stop: new AbortController(), ending: null, looks: 0, patience: 1});
+    again: false, read: false, plan: null, replan: false, asked: !!view, finished: view?.state === "done", failed: new Map(), left: [], arrived: [], images: [], unopened: [], change: null, walk: null, stop: new AbortController(), ending: null, remains: !!view && claims.before(view.id), looks: 0, patience: 1});
 
   function progressOf(own: Own): UnderWay {
     const {view, files, known, there} = own;
@@ -471,7 +473,10 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   async function watch(own: Own, signal: AbortSignal): Promise<boolean> {
     const before = own.there.size ? sum(own.there.values()) : Infinity;
     await filesOf(own, signal);
-    const claimed = (await within(claims.others(), signal)).has(own.view!.id), grows = sum(own.there.values()) > before;
+    const claimed = (await within(claims.others(), signal)).has(own.view!.id);
+    let grows = sum(own.there.values()) > before;
+    // What this page sent before it was loaded again may come only now. It is no other window: that one would go on sending.
+    if (grows && own.remains && !claimed) {own.remains = grows = false;own.patience = 1;}
     if (claimed || grows) {own.patience = claimed ? 1 : 10;own.theirs = true;enter(own, "elsewhere");}
     else if (own.patience-- <= 0) {
       own.theirs = false;

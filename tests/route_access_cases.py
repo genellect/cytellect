@@ -157,6 +157,9 @@ CASES: dict[tuple[str, str], Case] = {
     ("POST", "/v1/revisions/{rid}/region-edits"): Case({"field_id": "{field}", "region_set_id": "nuclei", "operation": "delete", "ids": [1]}),
     ("POST", "/v1/revisions/{rid}/region-reconfigure"): Case({**ANALYSIS, "field_ids": "{fields}"}),
     ("POST", "/v1/revisions/{rid}/region-metadata"): Case({"fields": {"{field}": {"condition": "C"}}}),
+    ("POST", "/v1/revisions/{rid}/region-corrections"): Case({
+        "field_id": "{field}", "region_set_id": "nuclei", "operation": "delete", "ids": [1], "expected_mask_revision_id": "{single}",
+        "selection_version": 0, "channel_assignment_version": 0}, of={"rid": "single"}),
     ("GET", "/v1/revisions/{rid}/nucleus-table"): Case(params={"field_id": "{field}"}),
     ("GET", "/v1/revisions/{rid}/nucleus-table.zip"): Case(params={"field_id": "{field}"}),
     **{("GET", f"/v1/revisions/{{rid}}/{table}"): Case(params={
@@ -316,6 +319,8 @@ FOREIGN: dict[tuple[str, str], dict[str, At]] = {
     **{("GET", f"/v1/revisions/{{rid}}/{part}"): {"field_id": At({"field_id": HERE})} for part in ("compartment-summary", "region-masks", "region-result")},
     ("POST", "/v1/revisions/{rid}/region-edits"): {
         "field_id": At({"field_id": HERE}), "expected_mask_revision_id": At({"expected_mask_revision_id": HERE}, "revision")},
+    ("POST", "/v1/revisions/{rid}/region-corrections"): {
+        "field_id": At({"field_id": HERE}), "expected_mask_revision_id": At({"expected_mask_revision_id": HERE}, "single")},
     ("POST", "/v1/revisions/{rid}/region-reconfigure"): {
         "field_ids": At({"field_ids": [HERE]}, "field", of={"rid": "single"}), "exclusions.field_id": At(_exclusion()),
         "reuse_revision": At({"reuse_revision": HERE}, "single", unread=_PATH_COUNTS),
@@ -337,7 +342,7 @@ NO_NUMBERS: dict[str, str] = {
     **dict.fromkeys(("channel_id", "gfp_channel_id", "nuclear_channel_id", "defining_channel_id", "x_channel_id", "confirmed_channel_ids",
                      *(f"spec.{name}.channel" for name in ("metrics", "figure_proposals", "processing.nuclei", "processing.nucleoli", "processing.cells", "processing.signal",
                                                            "additional_analyses.x", "additional_analyses.y", "statistics.method.x", "statistics.method.y"))), "a colour of an image"),
-    **dict.fromkeys(("region_id", "nucleus_id", *(f"/v1/revisions/{{rid}}/{name}" for name in ("edits ids", "edits parent_id", "region-edits ids"))), "a region of an outline"),
+    **dict.fromkeys(("region_id", "nucleus_id", *(f"/v1/revisions/{{rid}}/{name}" for name in ("edits ids", "edits parent_id", "region-edits ids", "region-corrections ids"))), "a region of an outline"),
     **dict.fromkeys(("region_set_id", "recipe.id", "candidate_id", "plan_candidate_id", "family_id"), "a name in the request, or one that this code knows"),
     **dict.fromkeys(("group_id", "control_group_id", "level_id", "stratum_id", "unit_id", "spec.experiment.strata.levels"), _IN_THE_REQUEST),
     **dict.fromkeys((*(f"experiment.{name}.id" for name in ("groups", "second.levels", "units")),

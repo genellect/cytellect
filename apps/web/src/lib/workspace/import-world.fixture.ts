@@ -27,7 +27,7 @@ export const planByName = (paths: readonly string[]): ImportPlan => {
 /** What stands still: a request that has not arrived, an answer, a file that is opened, a wait. */
 export interface Pending {what: string; window: number; kind: "request" | "answer" | "file"; go: () => void}
 interface Timer {at: number; window: number; go: () => void}
-export interface Window {number: number; imports: ReturnType<typeof createImports>; state: () => ImportsState; open: boolean;
+export interface Window {number: number; /** What the tab remembers of it. */ taken: Set<string>; imports: ReturnType<typeof createImports>; state: () => ImportsState; open: boolean;
   /** The images that the screen has read: after each word that they are others now. */
   seen: Set<string>}
 
@@ -80,11 +80,13 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
       return await world.pass() || read;
     },
     /** `workspace`: the one that the images are added to. */
-    window(workspace: () => string | Promise<string> = () => "w"): Window {
+    window(workspace: () => string | Promise<string> = () => "w", taken = new Set<string>()): Window {
       const number = windows.length + 1;
+      const before = new Set(taken);
       const claims: Claims = {
-        take: async id => {const by = holders.get(id);if (by !== undefined && by !== number) return false;holders.set(id, number);return true;},
-        leave: id => {if (holders.get(id) === number) holders.delete(id);},
+        before: id => before.has(id),
+        take: async id => {taken.add(id);const by = holders.get(id);if (by !== undefined && by !== number) return false;holders.set(id, number);return true;},
+        leave: id => {if (holders.get(id) === number) holders.delete(id);taken.delete(id);before.delete(id);},
         others: async () => new Set([...holders].filter(([, by]) => by !== number).map(([id]) => id)),
       };
       const send = <T,>(path: string, options: RequestInit = {}) => new Promise<T>((resolve, reject) => {
@@ -126,7 +128,7 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
         });
       });
       const wait = (ms: number) => new Promise<void>(go => {timers.push({at: now + ms, window: number, go});});
-      const made: Window = {number, open: true, seen: new Set(service.fields().map(({id}) => id)), state: () => made.imports.getSnapshot(),
+      const made: Window = {number, open: true, taken, seen: new Set(service.fields().map(({id}) => id)), state: () => made.imports.getSnapshot(),
         imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan, send, wait, claims, way: sending.by === "storage" ? toStorage(put, () => now) : toApi})};
       windows.push(made);
       return made;
@@ -137,6 +139,8 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
       for (const [id, by] of holders) if (by === window.number) holders.delete(id);
       pending = pending.filter(one => one.window !== window.number);timers = timers.filter(one => one.window !== window.number);
     },
+    /** The page is loaded again, in the same tab. */
+    reload(window: Window): Window {const taken = new Set(window.taken);world.close(window);return world.window(undefined, taken);},
     /** A file to choose. */
     file(path: string, content: string, modified = 1): File {
       const own = new File([content], path.split("/").at(-1)!, {lastModified: modified}), slice = own.slice.bind(own);

@@ -908,6 +908,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/revisions/{rid}/region-corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct Regions
+         * @description Correct the adopted regions of one image, measure what that touches and adopt the result, all in this request. The same
+         *     request sent again, as when the answer was lost, changes nothing more and is answered as the first one was.
+         */
+        post: operations["correct_regions_v1_revisions__rid__region_corrections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/revisions/{rid}/descriptive-preview": {
         parameters: {
             query?: never;
@@ -3428,6 +3449,34 @@ export interface components {
                 number
             ][];
         };
+        /** CorrectedOutlines */
+        CorrectedOutlines: {
+            /**
+             * Changed
+             * @description The outlines of the regions that are new or have other pixels
+             */
+            changed: components["schemas"]["ContourView"][];
+            /** Removed Ids */
+            removed_ids: number[];
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+        };
+        /** CorrectedRegions */
+        CorrectedRegions: {
+            /** Target */
+            target: ("nuclei" | "gfp" | "ncl" | "nucleoli" | "nucleoplasm" | "cell") | null;
+            /** Revision Id */
+            revision_id: string;
+            /** Report */
+            report: components["schemas"]["RegionReport"] | components["schemas"]["RegionReportV2"] | components["schemas"]["RegionReportV3"] | components["schemas"]["RegionReportV4"];
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            masks: components["schemas"]["CorrectedOutlines"];
+        };
         /** DescriptiveFigurePolicy */
         DescriptiveFigurePolicy: {
             /**
@@ -3786,6 +3835,16 @@ export interface components {
             association: ("pearson" | "spearman") | null;
             x?: components["schemas"]["DraftMetric"] | null;
             y?: components["schemas"]["DraftMetric"] | null;
+        };
+        /** DroppedResult */
+        DroppedResult: {
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "nuclei" | "gfp" | "ncl" | "nucleoli" | "nucleoplasm" | "cell";
+            /** Revision Id */
+            revision_id: string;
         };
         /** EstimateInterval */
         EstimateInterval: {
@@ -7428,6 +7487,53 @@ export interface components {
             detector?: components["schemas"]["NucleolarDetectorSpec"] | components["schemas"]["NucleolarDetectorV11"] | components["schemas"]["NucleolarDetectorV20"] | components["schemas"]["NucleolarDetectorV21"] | components["schemas"]["NucleolarDetectorV22"] | components["schemas"]["NclObjectDetector"] | components["schemas"]["CellposeDetectorSpec"] | components["schemas"]["NclCellposeDetectorSpec"] | components["schemas"]["NclParentCellposeDetectorSpec"];
             /** Nucleolar Revision Id */
             nucleolar_revision_id?: string | null;
+        };
+        /**
+         * RegionCorrection
+         * @description The change, and what the page showed when it was drawn.
+         */
+        RegionCorrection: {
+            /** Field Id */
+            field_id: string;
+            /** Region Set Id */
+            region_set_id: string;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "add" | "replace" | "split" | "merge" | "delete" | "exclude";
+            /** Ids */
+            ids?: number[];
+            /** Polygon */
+            polygon?: number[][];
+            /**
+             * Reason
+             * @description Why the regions are left out (`exclude` only)
+             */
+            reason?: string | null;
+            /** Expected Mask Revision Id */
+            expected_mask_revision_id: string;
+            /** Selection Version */
+            selection_version: number;
+            /** Channel Assignment Version */
+            channel_assignment_version: number;
+        };
+        /**
+         * RegionCorrectionView
+         * @description What the page needs to show the correction without reading anything again.
+         */
+        RegionCorrectionView: {
+            /**
+             * Results
+             * @description The corrected regions, then the nucleoplasm that was made again from them
+             */
+            results: components["schemas"]["CorrectedRegions"][];
+            selection: components["schemas"]["WorkspaceSelection"];
+            /**
+             * Dropped
+             * @description Results that were adopted and belong to the earlier outlines
+             */
+            dropped: components["schemas"]["DroppedResult"][];
         };
         /** RegionExcludedFailure */
         RegionExcludedFailure: {
@@ -11602,6 +11708,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    correct_regions_v1_revisions__rid__region_corrections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegionCorrection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionCorrectionView"];
                 };
             };
             /** @description Validation Error */

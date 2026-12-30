@@ -92,6 +92,15 @@ describe("an import whose reading is held back", () => {
     expect(line()).toBe("");expect(window.state().items).toMatchObject([{stage: "done", view: {aside: [{used: false}], fields: [{field_id: "field-1"}]}}]);
     expect(world.service.readings().size).toBe(0);expect(world.service.busy()).toBe(false);
   });
+  it("says the same after the page was loaded again, and is read and shown there", async () => {
+    const {world, window, until} = await opened("cloud"), {heldImport} = await import("./imports");
+    world.service.hold("budget");void window.imports.add([world.file("a.tif", "image 1"), world.file("b.tif", "image 2")]);await until(() => !!window.state().under?.waiting);
+    const again = world.reload(window), stages = new Set<string>();again.imports.subscribe(() => {for (const {stage} of again.state().items) stages.add(stage);});
+    void again.imports.open("w");await until(() => !!again.state().under?.waiting);
+    expect(heldImport(again.state().under, {whole: true})).toBe("待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも 1月1日）。画像の読み取り：0 / 2");
+    world.service.hold(null);await world.rest();
+    expect(again.state().views[0].fields).toHaveLength(2);expect([...stages].filter(stage => stage === "elsewhere" || stage === "waiting")).toEqual([]);
+  });
   it("is none that runs already: that one goes on to its end", async () => {
     const {world, window, until, line} = await opened("cloud");
     void window.imports.add([world.file("a.tif", "image 1"), world.file("b.tif", "image 2")]);await until(() => window.state().under?.phase === "reading" && world.service.next() === "read");

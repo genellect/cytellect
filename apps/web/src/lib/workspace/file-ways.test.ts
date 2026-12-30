@@ -9,7 +9,7 @@ describe("the PC edition", () => {
   it("asks for what it always asked for: the same requests in the same order, with the same headers and the same bytes", async () => {
     const service = createImportService<string>({find: files => ({image: files[0].path}), pieceBytes: 4}), sent: string[] = [];
     let lost = true;
-    const imports = createImports({workspace: async () => "w", onFields: () => {}, claims: {take: async () => true, leave: () => {}, others: async () => new Set()}, wait: async ms => {sent.push(`(${ms} ms)`);service.work();},
+    const imports = createImports({workspace: async () => "w", onFields: () => {}, claims: {take: async () => true, leave: () => {}, others: async () => new Set(), before: () => false}, wait: async ms => {sent.push(`(${ms} ms)`);service.work();},
       send: async <T,>(path: string, options: RequestInit = {}) => {
         const {method = "GET", body, headers} = options;
         sent.push([method, path, ...Object.entries(headers ?? {}).flat(), ...(body instanceof ArrayBuffer ? [new TextDecoder().decode(body)] : [])].join(" "));

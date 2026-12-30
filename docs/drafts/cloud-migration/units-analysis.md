@@ -593,7 +593,7 @@
 - 核を直すと、その核から作った核小体と核質は、採用から外れる（`update_target_adoption`、`api/workspace_selection.py:100`）。検出し直すのは、研究者が実行した時だけ。核小体を直すと、核質が外れる。
 - 計算に失敗しても、2 と 3 の後なので、失敗した版が「いまの版」に残る。
 
-**変えるもの** 新規 `api/region_corrections.py`、`tests/test_region_corrections_api.py`。変更 `api/app.py`（登録）、`api/regions.py`（`field_result`）、`api/views.py`（応答の型）、`tests/route_access_cases.py`（W06-2 が先に入っていれば、その表に 1 行）。型は `python3 scripts/dev.py contracts` で作り直す。
+**変えるもの** 新規 `api/region_corrections.py`（窓口と、依頼と応答の型）、`tests/test_region_corrections_api.py`。変更 `api/app.py`（登録）、`api/regions.py`（`field_result`、`outlines` の `only`）、`api/db.py`（`add_job` の `finished`）、`api/workspace_selection.py`（`write_selection`）、`worker/regions.py`（`nuclei_with_nucleoplasm`）、`worker/leftovers.py`、`web/lib/api.ts`（文を 1 つ）、`tests/route_access_cases.py`（W06-2 の表に 1 行）。型は `python3 scripts/dev.py contracts` で作り直す。
 
 **仕様**
 1. `POST /v1/revisions/{rid}/region-corrections`。`{rid}` は、採用中の、画像 1 枚の版。依頼：
@@ -616,10 +616,11 @@
    ```
 
    - `results` は、作った版の順。1 つ目が直した領域。核小体を直した時は、採用中の核質を同じ依頼で作り直し、2 つ目に入れる。
-   - `report` と `config` は、いまの `region-result` と同じ値。`api/regions.py:483-501` から `field_result(store, rev, root, field_id)` を分け、2 つの窓口で使う。画素の大きさを後から変えた時の、面積の直し（`current_report`）も同じになる。
+   - `report` と `config` は、いまの `region-result` と同じ値。`region_result` から `field_result(store, rev, field_id)` を分け、2 つの窓口で使う。画素の大きさを後から変えた時の、面積の直し（`current_report`）も同じになる。
    - `masks.changed` は、変わった番号の輪郭だけ。1 つの番号に輪郭が 2 つ以上あることがある。`removed_ids` は、なくなった番号。`metadata` は `field_masks` の値。前の輪郭の一覧から `changed` と `removed_ids` の番号を除き、`changed` を足して番号順に並べると、`region-result` の `masks.regions` と同じになる（試作の 15 通りで、すべて一致した）。
    - `selection` は、いまの `GET …/selection` と同じ形。`dropped` は、採用から外れた領域。
-3. 確かめることと、失敗のコード。ファイルを読む前と、最後の取引の中の、2 回確かめる。
+   - 応答が届かず、同じ依頼がもう一度来た時は、何も増やさず、1 回目と同じ応答を返す。採用中の版の親が `{rid}` で、設定が同じ修正の設定と一致し、採用の版がちょうど 1 つ進んだだけの時に限る。その後に別の画面が何かを保存していれば、409 `workspace_selection_changed`（画面が知らない変更を、応答の `selection` で上書きしないため）。
+3. 確かめることと、失敗のコード。変わることがあるもの（採用と染色設定）は、計算の前と、最後の取引の中の、2 回確かめる。ほかは、終わった版の内容で、後から変わらないので、始めに 1 回確かめる。
 
    | 確かめること | 失敗 |
    |---|---|
@@ -631,35 +632,40 @@
    | `selection_version` が同じで、`{rid}` がまだ採用されている | 409 `workspace_selection_changed` |
    | `channel_assignment_version` が同じ | 409 `channel_assignments_changed` |
    | `exclude` に番号と理由があり、`polygon` がない | 422 `region_exclusion_requires_ids_and_reason`（新しいコード。文は「除外する領域と理由を指定してください。」を `web/lib/api.ts` に足す） |
+   | 画像が、この版の画像 | 404 `field_not_found` |
+   | ディスクに、DB のための空きが残る | 413 `disk_full` |
    | 計算の失敗 | 422 と、いまの理由のコード（`unknown_label`、`polygon_outside_image` など） |
 
 4. 順番。取引の中で、ファイルに触らない（[契約 §3.2](contracts.md#32-取引の規則)）。
-   1. `ensure_outcomes(store, [<解析>])`（K2-1）を呼び、前の公開で作った結果の `outcome` を埋める（取引の中の確認は、この列だけを読むため）。続けて `store.read()` で 3 の確認をする。
-   2. 取引 1：もう一度確認し、作る版の数だけ `job_attempts` の行を足す。途中で止まっても、夜間の掃除か `cleanup` がフォルダーを見つけられる。
-   3. 取引の外：`store.files.work("runs", <試行>, "output")` に `run_region_analysis(…, revision=…, correction=…)` で計算する。核小体を直した時は、続けて核質を計算する。核質には `Correction(replaced=<前の核質の版>)` を渡す。2 つ目の計算は、まだ DB にない 1 つ目の版を読むので、その行とフォルダーだけを差し込んだ `Store` の代わり（`_WithPending`）を渡す。
+   1. 変わらないものを確かめる。輪郭の版は `outcome_of`（前の公開で作った結果では、報告を読む）で見る。
+   2. 取引 1：採用と染色設定を確かめ、`job_attempts` の行を足す。途中で止まっても、この行でフォルダーを見つけられる。
+   3. 取引の外：`store.files.work("runs", <試行>, "output")` に `run_region_analysis(…, revision=…, correction=…)` で計算する。核小体を直した時は、続けて核質を計算する。2 つ目の計算は、まだ DB にない 1 つ目の版を読むので、その行とフォルダーだけを差し込んだ `Store` の代わり（`_Unsaved`）を渡す。核質には `Correction(replaced=<前の核質の版>)` を渡す。応答も、ここで作る。
    4. 取引の外：`store.files.publish_run(job, output)`。クラウドでは、ここで保管先に書く。版が 2 つなら、並行して書く。
-   5. 取引 2：3 の確認をもう一度行い、次をまとめて書く。`jobs`（`kind = "analysis"`、`state = "succeeded"`、`payload = {"correction": true}`）、`revisions`（`parent_id` = 直す前の版、`outcome` = `outcomes.analysis_outcome(report)`、K2-1）、`events`、`workspace_selections`（版 + 1。`update_target_adoption` を通す）、`workspaces.active_revision`。`jobs.lab_id` がある時（K6-1 の後）は、解析の値を入れる。`active_revision` と採用の記録の `revision_id` は、直した領域の版にする。
-      新しい版の `config` は、直す前の版の `config` から `region_edit`、`region_metadata_edit`、`channel_annotation_edit`、`calibration_edit` を除き（いまの `regions.py:517` と同じ）、`reuse_revision` = `{rid}` を入れる。輪郭を変える時は `region_edit`、`exclude` の時は `exclusions` への追加だけを足す。作り直す核質は、前の核質の `config` の `recipe.nucleolar_revision_id` だけを替え、`reuse_revision` を付けない。
-   6. どこで失敗しても、作ったフォルダーを消し、DB には何も残さない。失敗した修正が、いまの版になることはなくなる。
+   5. 取引 2：採用と染色設定をもう一度確かめ、次をまとめて書く。`jobs`（`add_job` の `finished`。`kind = "analysis"`、`state = "succeeded"`、`payload = {"correction": true, "dropped": […]}`。待ち行列には一度も入らない。Web サービスの列は、ほかの解析と同じ値）、`revisions`（`parent_id` = 直す前の版、核質では置き換える前の核質の版。`outcome` = `outcomes.analysis_outcome(report)`）、`events`、`workspace_selections`（版 + 1。`update_target_adoption` を通す）、`workspaces.active_revision`。`active_revision` と採用の記録の `revision_id` は、直した領域の版にする。
+      新しい版の `config` は、直す前の版の `config` から `region_edit`、`region_metadata_edit`、`channel_annotation_edit`、`calibration_edit` を除き、`reuse_revision` = `{rid}` を入れる。輪郭を変える時は `region_edit`、`exclude` の時は `exclusions` への追加だけを足す（すでに除外した番号は、理由を置き換える）。作り直す核質は、前の核質の `config` の `recipe.nucleolar_revision_id` だけを替え、`reuse_revision` を付けない。
+   6. どこで失敗しても、作ったフォルダーと `job_attempts` の行を消し、DB には何も残さない。失敗した修正が、いまの版になることはなくなる。`COMMIT` の答えが届かない時（503 `busy_try_again`）だけは、行があるかもしれないのでファイルを残す。同じ依頼をもう一度送れば、保存できていれば 1 回目の応答が、できていなければ新しい計算の応答が返る。
+   7. API ごと止まった時のフォルダーは、PC 版では `forget_stopped_runs`（`worker/leftovers.py`）が、仕事の行がないまま 1 時間たった試行として消す。計算の途中で PC が眠った時に、まだ動いている修正のファイルを消さないよう、始めてから 30 分を過ぎた修正は、保存せずに 503 を返す。Web サービスでは台と一緒になくなり、保管先に書いた分は、どの行も指さないので K16-2 の掃除が消す。
+   8. 計算の間に解析が削除された時は、404 `workspace_not_found`。
 5. 核を直した時、核小体と核質は作り直さない。採用から外し、`dropped` で知らせる。検出し直した核小体を、研究者の確認なしに採用しないため（要件 U05）。
-6. 核小体を直した時、採用中の核質がその核小体から作られていれば、同じ定義で作り直して採用する。引き算だけで決まり、検出を含まないため。前の核質の除外は、番号が残っているものだけを引き継ぐ。
+6. 核小体を直した時、採用中の核質がその核小体から作られていれば、同じ定義で作り直して採用する。核質の画像が測れない時は、核小体の修正だけを保存し、核質は `dropped` に入れる（修正を失わせないため）。引き算だけで決まり、検出を含まないため。前の核質の除外は、番号が残っているものだけを引き継ぐ。
 7. 保存済みの統計は消さない。採用の版に結び付いていて、画面はいまの決まりで「古い」と示す。計算中の統計は、いまの `Store.finish` が `workspace_selection_changed` で止める。
-8. 同時の数。1 つのプロセスで、画素の数の合計が 1,200 万までの修正を同時に計算する。1 つで超える画像は、単独で計算する。10 秒待っても空かなければ 503 `busy_try_again`。530 万画素の 3 染色で、依頼の間のメモリーの増え方は最大 160 MB だった。
+8. 同時の数。1 つのプロセスで、画素の数の合計が 1,200 万までの修正を同時に計算する。1 つで超える画像は、単独で計算する。同時に計算するのは 4 件まで、順番を待つのも 4 件までで、10 秒待っても空かない時と、待つ所が埋まっている時は 503 `busy_try_again`。計算する依頼も待つ依頼も、すべての依頼に答える 40 本の処理の 1 本を使うため（待ちに限りがない時は、44 件が待つ間、`/v1/health` の答えに 8.3 秒かかった）。`store.files.taking` は使わない（中でファイルを頼めないため）。530 万画素の 3 染色で、依頼の間のメモリーの増え方は最大 160 MB だった。
 9. `accept_analysis` が偽の間も動く（止めるのは、新しい解析だけ）。
+   - 描いた輪郭の中の画素は、`analysis/outline_pixels.py` が、辺と行ごとに求める。前に使っていた `skimage.draw.polygon` は、頂点の数 × 囲みの画素の数だけ時間がかかり、その間はほかの依頼にも答えられなかった（10,000 頂点、2304 画素の幅で 208 秒）。画素は、`skimage` と 1 つも違わない。背景の領域と、作業プロセスでも同じものを使う。
 10. `corrections` の切り替えが切れていても、窓口は動く。その時は `correction=None` で画像全体を測り直し、結果は同じになる。画面が使うかどうかは、K13-3 が `GET /v1/session` の `corrections` で決める。
 
-**画面（K13-3）が呼ぶこと** この 1 つの依頼だけ。応答の `selection` で手元の採用状態を置き換え、`results` の `report` と `config` で領域の値を置き換え、`changed` と `removed_ids` で輪郭を直し、`dropped` の領域を未測定にする。開いている表（`nucleus-table`、`region-partition`、`compartment-summary`）だけ、新しい版の番号で読み直す。元に戻す時は、いまのとおり `POST …/selection`。応答が届かなかった時は、採用中の版の `parent_id` と `region_edit` が送ったものと同じかで、保存できたかが分かる（`exclude` の時は、`config.exclusions` に送った番号があるかで見る）。
+**画面（K13-3）が呼ぶこと** この 1 つの依頼だけ。応答の `selection` で手元の採用状態を置き換え、`results` の `report` と `config` で領域の値を置き換え、`changed` と `removed_ids` で輪郭を直し、`dropped` の領域を未測定にする。開いている表（`nucleus-table`、`region-partition`、`compartment-summary`）だけ、新しい版の番号で読み直す。元に戻す時は、いまのとおり `POST …/selection`。応答が届かなかった時は、同じ依頼をそのまま、もう一度送る。
 
 **手順** (1) 依頼と応答の型、確認の表と試験。(2) 核だけの修正。(3) 核小体と核質。(4) 失敗と、同時の修正。(5) 保管先を `fake_s3` にした試験。
 
 **試験** `tests/test_region_corrections_api.py`
-- `test_one_request_equals_todays_requests`：同じ公開画像の 2 つの解析の片方に、いまの 6 つの依頼（核小体では、続けて核質の実行）、もう片方に 1 つの依頼を行い、採用中のすべての領域のファイルが、番号と時刻のほかは 1 バイトも違わない。手元の試作で、原値と自動、640 × 640 画素と 2304 × 2304 画素の 12 通りが、757d2f60 の上で一致した。
-- `test_every_refusal_leaves_nothing_behind`：3 の表の行ごとに、版、仕事、フォルダーが増えない。
-- `test_two_corrections_at_once_keep_one`：同じ `selection_version` の 2 つの依頼は、1 つだけが成功し、もう 1 つは 409。
-- `test_a_correction_queues_nothing`：応答が 200 で、待っている仕事がない。
+- `test_one_request_equals_todays_requests`：同じ公開画像の 2 つの解析の片方に、いまの 6 つの依頼（核小体では、続けて核質の実行）、もう片方に 1 つの依頼を行い、採用中のすべての領域のファイルが、番号と時刻のほかは 1 バイトも違わない。2 つの切り替えの両方で動かす。
+- `test_every_refusal_leaves_nothing_behind`、`test_a_fault_on_the_way_leaves_nothing_behind`：3 の表の行と、計算、応答、保存、採用の途中の失敗ごとに、版、仕事、試行、フォルダーが増えず、同じ依頼をもう一度送れる。
+- `test_two_corrections_at_once_keep_one`：同じ `selection_version` の 2 つの依頼は、1 つだけが成功し、もう 1 つは 409。同じ依頼が 2 つなら、修正は 1 つで、応答は 2 つとも同じ（`test_the_same_request_twice_at_once_is_one_correction`）。
+- `test_a_correction_queues_nothing_and_waits_for_nothing`：待ち行列がいっぱいの間も、新しい解析を止めている間も、応答が 200 で、仕事を待たない。
 - `test_results_of_an_earlier_release_can_be_corrected`：`outcome` を空にした解析でも 200 になる。
 - `test_an_exclusion_after_a_correction_keeps_the_outline`：輪郭を直した版に、続けて `exclude` ができ、前の修正がもう一度かからない。
-- PF-05：K13-3 と W24-1 が、検証環境で 20 回測る。手元（2.1 GHz の 1 コア）では、640 × 640 画素で 0.06 から 0.4 秒、2304 × 2304 画素で、核の原値 0.3 秒、自動 0.75 から 1.0 秒、核小体と核質 0.9 から 1.3 秒（計算機の混み具合で変わる）。ここに保管先への書き込みは入っていない。
+- PF-05：K13-3 と W24-1 が、検証環境で 20 回測る。2026-12-28 に手元で、公開の 2304 × 2304 画素、3 染色の画像を 3 回ずつ直した時の、依頼 1 つの CPU の時間（中央値、3 つの切り替えを入れた値。切った値は → の前）：核は原値 0.41 → 0.24 秒、自動 3.9 → 0.86 秒、核小体と核質は原値 1.25 → 0.82 秒、自動 7.0 → 1.08 秒。混んだ計算機では、実際の時間はこの 1.5 から 2 倍だった。保管先への書き込みは入っていない。
 
 **完了の条件** 結果が、いまの道と値まで同じ。数字の更新が 1 秒以内（18 視野の組で）。
 

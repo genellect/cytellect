@@ -1168,7 +1168,7 @@ def test_an_address_that_a_browser_would_write_in_another_way_is_refused(setup, 
 
 def test_release_waits_for_the_first_ones_that_are_placed_by_hand(first):
     first.public = False
-    assert first.run("release") == 0 and first.state["runs"] == 1, "the first build"
+    assert first.run("release") == 0 and first.state["runs"] == 1 and "入口で赤く止まります" in first.words, "the first build"
     assert first.run("release", "--stop") == 0
     first.public = True
     assert first.run("release") == 1 and "先に place-api" in first.words
@@ -1192,7 +1192,7 @@ def test_a_release_that_did_not_start_says_what_stays_on(first, fails):
     first.public = False
     assert first.run("release", FAIL=fails) == 1
     assert bool(first.state.get("enabled")) == (fails == "gh workflow run")
-    assert ("release --stop" in first.words) == (fails != "gh run list")
+    assert ("かもしれません" in first.words) == (fails != "gh run list")
 
 
 def test_release_starts_one_run_and_stops_what_follows(first):
