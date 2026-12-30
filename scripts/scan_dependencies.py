@@ -28,6 +28,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from tool_download import FAILURES, patiently, whole
+
 LOCK = Path(__file__).with_name("security-tools.lock.json")
 LOCKFILES = (("uv.lock", "uv.lock"), ("pnpm-lock.yaml", "pnpm-lock.yaml"),
              ("infra/modal-requirements.txt", "requirements.txt:infra/modal-requirements.txt"))
@@ -70,8 +72,11 @@ class _RegistryRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _open(request: urllib.request.Request, limit: int) -> bytes:
-    with urllib.request.build_opener(_RegistryRedirect).open(request, timeout=120) as response:
-        body = response.read(limit + 1)
+    def fetch() -> bytes:
+        with urllib.request.build_opener(_RegistryRedirect).open(request, timeout=120) as response:
+            return whole(response, limit)
+
+    body = patiently(fetch)
     if len(body) > limit:
         raise ScanError("tool_download_too_large")
     return body
@@ -121,7 +126,7 @@ def get_tool(cache_dir: Path) -> tuple[Path, dict[str, Any]]:
             # Validate before writing a reusable cache or executing anything.
             executable_bytes(layer, entry)
             layer_path.write_bytes(layer)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (*FAILURES, ValueError, KeyError, TypeError):
             raise ScanError("tool_download_failed") from None
     if layer_path.stat().st_size > MAX_LAYER:
         raise ScanError("tool_download_too_large")
