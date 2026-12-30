@@ -13,15 +13,6 @@
     {
       "shows": "The emission of DAPI and Cy5 on the sign-in screen",
       "source": "Drawn for Cytellect. The peaks are at 461 and 670 nm; the shapes are not measured."
-    },
-    {
-      "file": "example-figure.svg",
-      "sha256": "de1fb7bfee21c287385d52a01e25d58b84a296067c490bb6a1d85af8229a8b4f",
-      "shows": "Nuclei per image in 60 images of cells treated with paclitaxel",
-      "source": "https://doi.org/10.5281/zenodo.11237850",
-      "attribution": "Calistri, N.; Heiser, L., Impact of paclitaxel treatment on the Triple Negative Breast Cancer Cell line HCC1143",
-      "license": "CC-BY-4.0",
-      "processing": "One 640 x 640 px region of each of the 60 wells of plate 230622 (fixtures/public/flow/experiments.json, F18), nuclei counted by Cytellect, and its exported plot-data.csv drawn for this screen."
     }
   ]
 }

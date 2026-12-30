@@ -155,7 +155,7 @@ Cytellect は、未発表の顕微鏡画像を研究者の PC 上で解析する
 | 更新の署名鍵（Ed25519） | 管理者のパスワードマネージャーと、`main` からの実行に限定した GitHub Actions の署名環境にのみ保管する。リポジトリ全体のシークレットには置かない。 | EXE 版の更新のマニフェストへの署名。署名のジョブだけが使用する。 | 交換と失効の手順を定めている（[更新の署名](docs/release-signing.md)）。 |
 | 更新の公開鍵 | アプリに組み込む。 | マニフェストの署名の検証 | 鍵の交換の手順でのみ変更する。 |
 | Microsoft Store への提出の認証情報 | `main` に限定した GitHub Actions の環境に保管する。 | Microsoft Store への提出 | 提出のジョブだけが使用する。 |
-| Cloudflare の API トークン | 管理者の運用環境と、`main` からの実行に限定した GitHub Actions の環境（Web アプリの検証環境への反映。準備中）にのみ置く。リポジトリ全体のシークレットには置かない。 | Cytellect のアカウントと `cytellect.app` のゾーンに限定した、Workers と D1 の編集 | Cloudflare での無効化で失効する。 |
+| Cloudflare の API トークン | 管理者の運用環境と、`main` からの実行に限定した GitHub Actions の環境（Web アプリのテスト環境への反映。準備中）にのみ置く。リポジトリ全体のシークレットには置かない。 | Cytellect のアカウントと `cytellect.app` のゾーンに限定した、Workers と D1 の編集 | Cloudflare での無効化で失効する。 |
 | ワークフローのトークン（`GITHUB_TOKEN`） | GitHub Actions が実行ごとに発行する。 | 既定は読み取り専用。書き込みは、それを要するジョブにだけ与える。 | 実行の終了で無効になる。 |
 
 実装と試験：[`cloud.ts`](services/proposal-worker/src/cloud.ts) [`auth-store.ts`](services/proposal-worker/src/auth-store.ts) [`http.ts`](services/proposal-worker/src/http.ts) [`cloud_account.py`](services/api/src/cytellect_api/cloud_account.py) [`local.py`](services/api/src/cytellect_api/local.py) [`update_signature.py`](services/api/src/cytellect_api/update_signature.py) [`wrangler.toml.example`](services/proposal-worker/wrangler.toml.example) [`local-release.yml`](.github/workflows/local-release.yml) [`windows-store-release.yml`](.github/workflows/windows-store-release.yml) [`cloud.test.ts`](services/proposal-worker/src/cloud.test.ts) [`test_cloud_account.py`](tests/test_cloud_account.py) [`deployment.test.mjs`](services/proposal-worker/scripts/deployment.test.mjs)

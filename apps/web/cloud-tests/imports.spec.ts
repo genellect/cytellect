@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import axe from "axe-core";
 import { expect, test, type Page } from "@playwright/test";
 import { storageOf, type Storage } from "./imports";
+import { start } from "./screens";
 
 /** Three public fields of BBBC013 in two stains, three times each. A byte behind the end of a TIFF makes it another file with the same image.
  * They lie on the disk, as those of a researcher: chosen again they have the same time of their last change. */
@@ -29,7 +30,7 @@ test.beforeEach(async ({ context, page }) => {
   await page.goto("/login/?next=%2Fworkspace%2F");
   await page.getByRole("link", { name: "Google でログイン" }).click();
   await page.getByRole("link", { name: "suzuki@example.ac.jp" }).click();
-  await expect(page.getByRole("heading", { name: "画像をここに入れる" }).or(page.getByRole("heading", { name: "画像を追加" }))).toBeVisible();
+  await expect(start(page).or(page.getByRole("heading", { name: "画像を追加" }))).toBeVisible();
 });
 const images = (page: Page) => page.getByRole("complementary", { name: "視野一覧" }).getByRole("img");
 const add = (page: Page, files = FILES) => page.locator("input[type=file]:not([webkitdirectory]):not([accept*=csv])").first().setInputFiles(files);
@@ -120,12 +121,29 @@ test("images whose reading waits for the budget say so and until when, at the st
   named = holdNext();
   await add(page, FILES.slice(2, 4)); await named;
   await looked();
-  // Nobody has to wait for it: once the detection has let go of the image that is there, all can be done with it.
-  const stop = page.getByRole("button", { name: "実行を中止" });
-  if (await stop.isVisible()) await stop.click();
+  // Nobody has to wait for it: once the detection has let go of the image that is there, all can be done with it. Nothing runs
+  // the detection here (scripts/cloud_stack.py), so it goes on until it is stopped. What is saved before it can be stopped, too, and does not end it.
+  await expect(page.getByText(/核(?:を検出中|の検出を開始中)/).first()).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "実行を中止" }).click();
   await expect(page.getByRole("button", { name: "入力" }).first()).toBeEnabled();
   await expect(page.getByText(why)).toBeVisible();
   held = "";
   await expect(images(page)).toHaveCount(2, { timeout: 60_000 });
   await expect(page.getByText(why)).toHaveCount(0);
+});
+
+test("a detection that is stopped before the service has made it ends", async ({ page }) => {
+  let make = () => {}, asked = () => {};
+  const making = new Promise<void>(resolve => { make = resolve; }), request = new Promise<void>(resolve => { asked = resolve; });
+  await page.route(/\/v1\/workspaces\/[^/]+\/runs$/, async route => {
+    if (route.request().method() === "POST") { asked(); await making; }
+    await route.continue();
+  });
+  await add(page, FILES.slice(0, 2));
+  await request;
+  const stop = page.getByRole("button", { name: "実行を中止" });
+  await stop.click();
+  make();
+  await expect(stop).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "入力" }).first()).toBeEnabled();
 });

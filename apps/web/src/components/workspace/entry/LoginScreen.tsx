@@ -4,7 +4,7 @@ import {useEffect, useState} from "react";
 import {CONTACT_URL} from "@/lib/contact";
 import {accountKey, currentPath, readReturn, requestedPath, SIGNED_IN, SignInError, signInAddress, signInMessage, webAccount, type SignInReturn} from "@/lib/web-account";
 import {lastOpened, openFor} from "@/lib/web-session";
-import {DYES, EMISSION_BOX} from "./emission";
+import {across, DYES, EMISSION_BOX} from "./emission";
 import {useNoDrop} from "./dropped";
 import google from "./google-g.svg";
 import {Bar} from "./Parts";
@@ -25,13 +25,14 @@ function GoogleButton() {
 }
 const Contact = ({children}: {children: string}) => <p className={styles.under}>{children}<a href={CONTACT_URL}>お問い合わせ</a></p>;
 
-/** Emission from 395 to 770 nm across the window. An ornament with its names: a screen reader has nothing to do here. */
+/** Emission from 395 to 770 nm across the window. An ornament with its names and its scale: a screen reader has nothing to do here. */
 function Light() {
   return <div className={styles.light} aria-hidden="true">
     <svg viewBox={`0 0 ${EMISSION_BOX.width} ${EMISSION_BOX.height}`} preserveAspectRatio="none">
       {DYES.map(({name, path, color}) => <path key={name} d={path} fill={color}/>)}
     </svg>
-    {DYES.map(({name, peak, left}) => <b key={name} data-dye={name} style={{left: `${left}%`}}>{name}<span>{peak} nm</span></b>)}
+    {DYES.map(({name, peak, ink}) => <b key={name} data-dye={name} style={{left: `${across(peak)}%`, color: ink}}>{name}<span>{peak} nm</span></b>)}
+    <div className={styles.axis}>{[400, 450, 500, 550, 600, 650, 700, 750].map(wavelength => <i key={wavelength} style={{left: `${across(wavelength)}%`}}>{wavelength}</i>)}</div>
   </div>;
 }
 
