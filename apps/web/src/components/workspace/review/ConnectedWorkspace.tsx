@@ -59,7 +59,7 @@ import {shortFieldNames} from "@/lib/workspace/field-names";
 import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/context-pick";
 import {EmptyStart,NotOpened} from "./EmptyStart";
 import {ImportReport,reported} from "../imports/ImportReport";
-import {heldImport,underWay} from "@/lib/workspace/imports";
+import {heldImport,imagesUnderWay,underWay} from "@/lib/workspace/imports";
 import {planOf} from "@/lib/workspace/import-plan";
 import {useImports} from "@/lib/workspace/use-imports";
 import {putAway,savedTold,saveTold,type Told} from "@/lib/workspace/import-report";
@@ -101,8 +101,10 @@ function Icon({name}:{name:keyof typeof paths}){return <svg width="20" height="2
 /** What a new analysis begins with when its images were chosen before the workspace opened (the start of the Web service). */
 export interface FirstImages {/** Grows while more are dropped before the workspace takes them. */ files:File[];/** What the browser could not open of them. */ unopened?:string[];title?:string;/** Why the last drop gave none. */ problem?:string}
 /** `showcase`: the public demo (/demo) — the same workspace on the serverless transport (docs/showcase.md). */
-/** Where the Web service holds several analyses in one page: which one this is, whether it is the one that is shown, and the way to say its number. */
-export interface Place {id?:string;shown:boolean;onId:(id:string)=>void}
+/** Where the Web service may hold several analyses in one page: which one this is, and whether it is the one that is shown. */
+export interface Place {id?:string;shown:boolean;/** Its number is known. */onId:(id:string)=>void;
+  /** `sends`: this page has files of it that the service lacks. `images`: how far they are. The list says it while this is hidden. */
+  onSending:(sends:boolean,images:ReturnType<typeof imagesUnderWay>)=>void;/** To the list, and there to a new analysis. */onNew:()=>void}
 export default function ConnectedWorkspace({showcase=false,first,place}:{showcase?:boolean;first?:FirstImages;place?:Place}={}){
   const route=<Suspense fallback={<p>読み込み中…</p>}><WorkspaceRoute first={first} place={place}/></Suspense>;
   // The provider reads the scene from the query, so it renders inside the same boundary.
@@ -143,10 +145,10 @@ function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
   const name=!showcase.enabled&&runtime.data?.workspaceId&&place?.shown!==false?runtime.data.title:"";
   useEffect(()=>{if(!name)return;const before=document.title;document.title=`${name} | Cytellect`;return()=>{document.title=before;};},[name]);
   return <AiProvider demo={showcase.enabled} accountState={cloud?.checking?"checking":cloud?.account?.state}
-    onLogin={cloud?.openLogin} onRefresh={cloud?.refresh}><Workspace runtime={runtime} initialMode={step} first={first}/></AiProvider>;
+    onLogin={cloud?.openLogin} onRefresh={cloud?.refresh}><Workspace runtime={runtime} initialMode={step} first={first} place={place}/></AiProvider>;
 }
 
-function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:DemoStep;first?:FirstImages}){
+function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialMode?:DemoStep;first?:FirstImages;place?:Place}){
   const aiAccess=useAi(),cloud=useCloudAccount(),signedIn=useContext(SignedIn);
   // Experiment design (requirements E-01–E-08): saving never runs or changes analyses.
   const experiment=r.experiment();
@@ -462,7 +464,9 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const [handed,setHanded]=useState({files:0,unopened:0}),untaken=(first?.files.length??0)-handed.files,received=untaken>0&&!!fields.length?`受け取り：${untaken}`:"",addFirst=useEffectEvent((files:File[],unopened:string[])=>add(Promise.resolve({files,unopened})));
   useEffect(()=>{if(!first||first.files.length<=handed.files&&(first.unopened?.length??0)<=handed.unopened||intakeDisabled)return;setHanded({files:first.files.length,unopened:first.unopened?.length??0});addFirst(first.files.slice(handed.files),(first.unopened??[]).slice(handed.unopened));},[first,handed,intakeDisabled]);
   useEffect(()=>{if(first?.problem)setLocalError(first.problem);},[first?.problem]);
-  function newWorkspace(){if(CLOUD_MODE){window.location.assign("/workspace/?new");return;}++sourceRequest.current;sourceReturn.current=null;r.newWorkspace();setDetectQueue([]);setAdded(new Set());chosenLast.current=null;setInstruction("");setAppliedMessage(null);setRetryPending(null);setScopePending(null);setDemoReply("");const url=new URL(window.location.href);url.searchParams.delete("id");window.history.replaceState(window.history.state,"",url);setHistorical(null);setSelected("");setStain(null);setPicked([]);setRegion(undefined);setGfpSaved(null);setViewport({});setPreviewRequest(null);setMode("image");setReturnMode(null);setLocalError("");}
+  const sendsHere=untaken>0||imports.items.some(item=>item.stage==="sending"||item.holds&&(item.stage!=="stopped"||!!item.error)),{step:sentStep,done:sentDone,of:sentOf}=imagesUnderWay(imports)??{step:"",done:0,of:0},onSending=place?.onSending;
+  useEffect(()=>{onSending?.(sendsHere,sentStep?{step:sentStep,done:sentDone,of:sentOf}:null);},[onSending,sendsHere,sentStep,sentDone,sentOf]);
+  function newWorkspace(){if(CLOUD_MODE){place?.onNew();return;}++sourceRequest.current;sourceReturn.current=null;r.newWorkspace();setDetectQueue([]);setAdded(new Set());chosenLast.current=null;setInstruction("");setAppliedMessage(null);setRetryPending(null);setScopePending(null);setDemoReply("");const url=new URL(window.location.href);url.searchParams.delete("id");window.history.replaceState(window.history.state,"",url);setHistorical(null);setSelected("");setStain(null);setPicked([]);setRegion(undefined);setGfpSaved(null);setViewport({});setPreviewRequest(null);setMode("image");setReturnMode(null);setLocalError("");}
   function changeMode(value:Mode){if(editing)return;dispatchPanel("work");if(returnMode===value){returnToResult();return;}++sourceRequest.current;sourceReturn.current=null;setPreviewRequest(null);if(value==="statistics"||value==="figure")setLastResultMode(value);setMode(value);setReturnMode(null);setAssignments(false);setPicker(false);if(value!=="image"&&!data?.workspaceId&&!r.busy)void act(()=>r.ensureWorkspace());}
   // From a settings change the field shows 準備中 until its preview starts (#284 W8: the 650 ms wait is not silent).
   function queuePreview(nextTarget:ReviewTarget=target){if(field){setPreviewRequest({field:field.id,target:nextTarget,sequence:Date.now()});r.markPreparing([field.id]);}}

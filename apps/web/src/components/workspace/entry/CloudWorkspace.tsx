@@ -3,8 +3,8 @@
  * What the Web service opens for someone who is signed in. `/` and `/workspace/`: the analyses of the laboratory, and a new one.
  * `/workspace/?id=…`: that analysis.
  */
-import {useCallback, useEffect, useLayoutEffect, useState, type ComponentType, type MouseEvent} from "react";
-import {listAnalyses, newTitle, type Analysis} from "@/lib/analyses";
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type MouseEvent} from "react";
+import {listAnalyses, newTitle, type Analysis, type Progress} from "@/lib/analyses";
 import {errorMessage} from "@/lib/api";
 import {lookAt} from "@/lib/seen-figures";
 import type {FirstImages, Place} from "../review/ConnectedWorkspace";
@@ -14,8 +14,10 @@ import {Waiting} from "./Parts";
 import styles from "./entry.module.css";
 
 type ScreenProps = {first?: FirstImages; place: Place};
-/** An analysis that is open in this page, with the images that were dropped or chosen here for it. `title`: it began with them. */
-interface Open {key: string; id?: string; title?: string; files: File[]; unopened: string[]}
+/** An analysis that is open in this page, with the images that were dropped or chosen here for it. `title`: it began with them. `sends`: the
+ * service lacks some of them, and they are nowhere else: such an analysis stays open behind the list until it has sent them. */
+interface Open {key: string; id?: string; title?: string; files: File[]; unopened: string[]; sends: boolean; images: Progress | null}
+const opening = (key: string, id?: string): Open => ({key, id, files: [], unopened: [], sends: false, images: null});
 /** The entry of the browser's history that belongs to an analysis without a number yet. */
 const ENTRY = "cytellectOpen";
 const entryKey = () => (window.history.state as Record<string, unknown> | null)?.[ENTRY];
@@ -34,32 +36,39 @@ function useAnalysisScreen(wanted: string) {
   return {Screen, failed: failed === wanted};
 }
 
-/** One of them. Those that are not shown go on: their images are still on the way. */
-function OpenAnalysis({Screen, item: {key, id}, shown, first, onId}: {Screen: ComponentType<ScreenProps>; item: Open; shown: boolean; first?: FirstImages; onId: (key: string, id: string) => void}) {
+type Says = {onId: (key: string, id: string) => void; onSending: (key: string, sends: boolean, images: Progress | null) => void; onNew: () => void};
+function OpenAnalysis({Screen, item: {key, id}, shown, first, onId, onSending, onNew}: Says & {Screen: ComponentType<ScreenProps>; item: Open; shown: boolean; first?: FirstImages}) {
   const named = useCallback((id: string) => onId(key, id), [onId, key]);
-  return <div className={styles.open} hidden={!shown}><Screen first={first} place={{id, shown, onId: named}}/></div>;
+  const sending = useCallback<Place["onSending"]>((sends, images) => onSending(key, sends, images), [onSending, key]);
+  return <div className={styles.open} hidden={!shown}><Screen first={first} place={{id, shown, onId: named, onSending: sending, onNew}}/></div>;
 }
 
 export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; onFiles: (files: File[]) => void}) {
-  const [opened, setOpened] = useState<Open[]>(() => asked().any ? [{key: "address", id: asked().id, files: [], unopened: []}] : []);
+  const [opened, setOpened] = useState<Open[]>(() => asked().any ? [opening("address", asked().id)] : []);
   // The one that is shown; null: the list.
   const [shown, setShown] = useState<string | null>(() => asked().any ? "address" : null);
   const [analyses, setAnalyses] = useState<Analysis[] | null>(null), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
   const retry = () => {setError(""); setAttempt(value => value + 1);};
-  const {files, unopened, problem} = dropped;
+  const {files, unopened} = dropped;
   // Images begin a new analysis where the list is, also before it has come; an analysis that is shown takes them.
   const [taken, setTaken] = useState({files: 0, unopened: 0});
   if (files.length !== taken.files || unopened.length !== taken.unopened) {
     setTaken({files: files.length, unopened: unopened.length});
-    const come = files.slice(taken.files), closed = unopened.slice(taken.unopened);
-    if (shown !== null) setOpened(opened.map(item => item.key === shown ? {...item, files: [...item.files, ...come], unopened: [...item.unopened, ...closed]} : item));
-    else if (come.length) {
+    const come = {files: files.slice(taken.files), unopened: unopened.slice(taken.unopened)};
+    if (shown !== null) setOpened(opened.map(item => item.key === shown ? {...item, files: [...item.files, ...come.files], unopened: [...item.unopened, ...come.unopened], sends: true} : item));
+    else if (come.files.length) {
       const key = crypto.randomUUID();
-      setOpened([...opened, {key, title: newTitle(come), files: come, unopened: closed}]);
+      setOpened([...opened, {...opening(key), ...come, title: newTitle(come.files), sends: true}]);
       setShown(key);
     }
-  }
+  } else if (opened.some(({key, sends}) => key !== shown && !sends)) setOpened(opened.filter(({key, sends}) => key === shown || sends));
+  // What was said of a drop goes with the screen that said it.
+  const [before, setBefore] = useState({shown, problem: ""});
+  if (before.shown !== shown || before.problem && !dropped.problem) setBefore({shown, problem: before.shown === shown ? "" : dropped.problem});
+  const problem = dropped.problem === before.problem ? "" : dropped.problem;
   const atList = shown === null;
+  // An analysis that has just got its number belongs to the list.
+  const numbers = opened.map(({id}) => id).join();
   useEffect(() => {
     if (!atList) return;
     let current = true;
@@ -69,43 +78,53 @@ export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; on
     void read();
     document.addEventListener("visibilitychange", back);
     return () => {current = false; document.removeEventListener("visibilitychange", back);};
-  }, [atList, attempt]);
+  }, [atList, attempt, numbers]);
   const {Screen, failed} = useAnalysisScreen(shown !== null ? `now ${attempt}` : analyses ? "soon" : "");
   const isNew = opened.some(item => item.key === shown && item.title);
   // A new analysis has an entry of its own, with the address of one before the workspace looks at it; its number completes it.
   useLayoutEffect(() => {
-    if (isNew && entryKey() !== shown && !asked().any) window.history.pushState({...window.history.state, [ENTRY]: shown}, "", "/workspace/");
+    if (isNew && entryKey() !== shown && !asked().any) window.history.pushState({...window.history.state, [ENTRY]: shown, [PLACE]: undefined}, "", "/workspace/");
   }, [isNew, shown]);
+  /** The numbers of those that began here, also after they were closed. */
+  const known = useRef(new Map<unknown, string>());
   const onId = useCallback((key: string, id: string) => {
+    known.current.set(key, id);
     setOpened(items => items.map(item => item.key === key ? {...item, id} : item));
     if (entryKey() === key) window.history.replaceState(window.history.state, "", `/workspace/?id=${id}`);
     lookAt();
   }, []);
+  const onSending = useCallback((key: string, sends: boolean, images: Progress | null) => setOpened(items => items.map(item => item.key === key ? {...item, sends, images} : item)), []);
   // The address says what is shown: after 「戻る」 and 「進む」, and after a step of this page itself.
   const follow = useCallback(() => {
-    const {id, any} = asked(), key = entryKey();
-    const item = opened.find(value => value.key === key) ?? opened.find(value => any && value.id === id);
+    const key = entryKey(), id = asked().id ?? known.current.get(key), any = asked().any || !!id;
     // Its number came while another was shown.
-    if (item?.id && !id) window.history.replaceState(window.history.state, "", `/workspace/?id=${item.id}`);
+    if (id && !asked().id) window.history.replaceState(window.history.state, "", `/workspace/?id=${id}`);
+    const item = opened.find(value => value.key === key) ?? opened.find(value => any && value.id === id);
     if (item || !any) return setShown(item?.key ?? null);
     const added = crypto.randomUUID();
-    setOpened(items => [...items, {key: added, id, files: [], unopened: []}]);
+    setOpened(items => [...items, opening(added, id)]);
     setShown(added);
   }, [opened]);
   useEffect(() => {
     window.addEventListener("popstate", follow);
     return () => window.removeEventListener("popstate", follow);
   }, [follow]);
-  // Images live in this page alone until the service has them. With any, a way to the list or to an analysis does not leave the page.
+  // While images are on their way, a step to the list or to an analysis does not leave the page.
+  const sends = opened.some(item => item.sends);
+  const go = useCallback((address: string) => {
+    if (!sends) return window.location.assign(address);
+    window.history.pushState({...window.history.state, [ENTRY]: undefined, [PLACE]: undefined}, "", address);
+    follow();
+  }, [sends, follow]);
   function stay(event: MouseEvent) {
     const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
-    if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target || !opened.some(item => item.files.length)) return;
+    if (!sends || !link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target) return;
     const {origin, pathname, search} = new URL(link.href);
     if (origin !== window.location.origin || !["/", "/workspace/"].includes(pathname)) return;
     event.preventDefault();
-    window.history.pushState({...window.history.state, [ENTRY]: undefined, [PLACE]: undefined}, "", pathname + search);
-    follow();
+    go(pathname + search);
   }
+  const onNew = useCallback(() => go("/workspace/?new"), [go]);
   useEffect(() => {
     lookAt();
     const look = () => lookAt();
@@ -117,8 +136,8 @@ export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; on
     return files.length || own ? {files, unopened, title, problem: own} : undefined;
   };
   return <div className={styles.open} onClick={stay}>
-    {Screen && opened.map(item => <OpenAnalysis key={item.key} Screen={Screen} item={item} shown={item.key === shown} first={firstOf(item)} onId={onId}/>)}
-    {atList ? analyses ? <HomeScreen analyses={analyses} dropped={dropped} onFiles={onFiles}/> : <Waiting error={error} problem={problem} onRetry={retry}/>
+    {Screen && opened.map(item => <OpenAnalysis key={item.key} Screen={Screen} item={item} shown={item.key === shown} first={firstOf(item)} onId={onId} onSending={onSending} onNew={onNew}/>)}
+    {atList ? analyses ? <HomeScreen analyses={analyses} sending={new Map(opened.flatMap(({id, images}) => id && images ? [[id, images]] : []))} dropped={{...dropped, problem}} onFiles={onFiles}/> : <Waiting error={error} problem={problem} onRetry={retry}/>
       : !Screen && <Waiting error={failed ? errorMessage(null) : ""} held={opened.find(item => item.key === shown)?.files.length} problem={problem} onRetry={retry}/>}
   </div>;
 }

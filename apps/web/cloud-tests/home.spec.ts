@@ -119,6 +119,13 @@ test("a search and the place in the list are found again after 「戻る」 and 
   await page.reload();
   await expect(card(page, "analysis 45").locator("img")).toBeVisible();
   expect(await top()).toBe(place);
+  // Another search begins at the top.
+  await search.fill("analysis");
+  expect(await top()).toBe(0);
+  await search.fill("");
+  await page.evaluate(place => scrollTo(0, place), place);
+  await expect(card(page, "analysis 45").locator("img")).toBeVisible();
+  await page.waitForTimeout(400);
   // What was read is not read again for a search, and cards that only pass by are not read at all.
   const before = asked.length;
   await search.fill("analysis 45");

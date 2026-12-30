@@ -315,6 +315,56 @@ test("「戻る」 after a drop shows the list while the images go on, and nothi
   await expect(added(page)).toHaveCount(1);
 });
 
+test("the list follows the images that this page sends, and a new analysis inside another one ends no sending", async ({ page, context }) => {
+  await signIn(page, SUZUKI);
+  await expect(start(page)).toBeVisible();
+  let go!: () => void;
+  const free = new Promise<void>(done => { go = done; });
+  await context.route(/\/incoming\//, async route => { await free; await route.continue(); });
+  await drop(page);
+  await expect(page).toHaveURL(/\?id=[\w-]+$/);
+  const { pathname, search } = new URL(page.url()), link = page.locator(`a[href="${pathname}${search}"]`);
+  // The + of the analysis leads to the list with the menu open, inside the page.
+  await page.getByRole("button", { name: "新しいワークスペース" }).click();
+  await expect(page.getByRole("menuitem", { name: "フォルダーを選ぶ" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(link).toHaveAccessibleDescription(/^ファイルを取り込み中 ?0 \/ 2 /);
+  await expect(link).not.toContainText("画像 0 枚");
+  // What was said of a drop on the list stays there.
+  const said = page.getByText("画像が見つかりません", { exact: false });
+  await drop(page, []);
+  await expect(said).toBeVisible();
+  await link.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(said).toHaveCount(0);
+  await page.goBack();
+  await expect(said).toHaveCount(0);
+  // They arrive, and are read; nothing is loaded again. Then no analysis is left behind the list.
+  go();
+  await expect(link).toContainText("画像 1 枚", { timeout: 60_000 });
+  await expect(link).toHaveAccessibleDescription(/^核の検出：未実行/);
+  expect(await page.locator("main").count()).toBe(1);
+});
+
+test("what one person searched is not there for the next one in the same tab", async ({ page }) => {
+  await signIn(page, SUZUKI);
+  const search = page.getByRole("searchbox");
+  await search.fill("EdU");
+  await expect(page.getByRole("status")).toHaveText(/件$/);
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain("EdU");
+  await page.reload();
+  await expect(search).toHaveValue("EdU");
+  await signOut(page);
+  await signIn(page, SATO);
+  await expect(start(page)).toBeVisible();
+  for (let back = 0; back < 3; back++) {
+    await page.goBack();
+    await page.waitForTimeout(700);
+    expect(await search.count() ? await search.inputValue() : "").toBe("");
+    expect(await keptNames(page)).not.toContain("EdU");
+  }
+});
+
 test("an analysis takes images while it is opened, and also while its detection is under way", async ({ page }) => {
   await signIn(page, SUZUKI, "/workspace/");
   const runs = /\/v1\/workspaces\/[^/]+\/runs$/, asked = page.waitForRequest(request => runs.test(request.url()) && request.method() === "POST");

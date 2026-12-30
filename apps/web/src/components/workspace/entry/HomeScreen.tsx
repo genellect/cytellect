@@ -1,20 +1,32 @@
 "use client";
 /** The everyday entrance: the analyses of the laboratory, the last used first, and a new one. The whole page takes images. */
 import {useEffect, useLayoutEffect, useReducer, useRef, useState} from "react";
-import {byTime, searched, type Analysis} from "@/lib/analyses";
+import {byTime, searched, type Analysis, type Progress} from "@/lib/analyses";
+import {openedFor, personal} from "@/lib/web-session";
 import AnalysisCard, {Kept} from "./AnalysisCard";
 import type {Dropped} from "./dropped";
 import {FirstAnalysis, NewAnalysisMenu} from "./NewAnalysis";
 import {AccountLink, Bar, Problem} from "./Parts";
 import styles from "./entry.module.css";
 
-/** What was searched and how far the list was moved: in the entry of the browser's history, so that 「戻る」 and a reload find it again. */
+/** What was searched and how far the list was moved, for 「戻る」 and a reload. The entry of the browser's history has a number alone: the words
+ * are the person's, and go with their sign-out and before somebody else's screens (web-session.ts). */
 export const PLACE = "cytellectList";
 type ListPlace = {search: string; top: number};
-const placeNow = (): ListPlace => (window.history.state as Record<string, ListPlace> | null)?.[PLACE] ?? {search: "", top: 0};
+const placeNumber = () => (window.history.state as Record<string, string> | null)?.[PLACE];
+function places(): Record<string, ListPlace> {
+  try {return JSON.parse(window.sessionStorage.getItem(personal(PLACES)) ?? "{}") as Record<string, ListPlace>;} catch {return {};}
+}
+const PLACES = "cytellect.list", placeNow = (): ListPlace => places()[placeNumber() ?? ""] ?? {search: "", top: 0};
+function keepPlace(place: ListPlace) {
+  if (!openedFor()) return;
+  const number = placeNumber() ?? crypto.randomUUID();
+  if (!placeNumber()) window.history.replaceState({...window.history.state, [PLACE]: number}, "");
+  try {window.sessionStorage.setItem(personal(PLACES), JSON.stringify({...places(), [number]: place}));} catch {}
+}
 function useListPlace() {
   const [search, setSearch] = useState(() => placeNow().search);
-  const keep = () => window.history.replaceState({...window.history.state, [PLACE]: {search, top: window.scrollY}}, "");
+  const keep = () => keepPlace({search, top: window.scrollY});
   const latest = useRef(keep);
   useEffect(() => {latest.current = keep;});
   // The list stands as high as it will be before any figure has come.
@@ -27,10 +39,10 @@ function useListPlace() {
     window.addEventListener("scroll", moved, {passive: true}); document.addEventListener("click", leaves, true);
     return () => {clearTimeout(timer); window.removeEventListener("scroll", moved); document.removeEventListener("click", leaves, true); window.history.scrollRestoration = "auto";};
   }, []);
-  return [search, (text: string) => {setSearch(text); window.history.replaceState({...window.history.state, [PLACE]: {search: text, top: 0}}, "");}] as const;
+  return [search, (text: string) => {setSearch(text); window.scrollTo(0, 0); keepPlace({search: text, top: 0});}] as const;
 }
 
-export default function HomeScreen({analyses, dropped: {over, problem}, onFiles}: {analyses: Analysis[]; dropped: Dropped; onFiles: (files: File[]) => void}) {
+export default function HomeScreen({analyses, sending, dropped: {over, problem}, onFiles}: {analyses: Analysis[]; /** The images that this page sends meanwhile, by analysis. */ sending: ReadonlyMap<string, Progress>; dropped: Dropped; onFiles: (files: File[]) => void}) {
   const [search, setSearch] = useListPlace(), [asksNew] = useState(() => new URLSearchParams(window.location.search).has("new"));
   // What the cards have read stays while the list is there, also of those that a search leaves out.
   const [kept] = useState(() => new Kept());
@@ -55,7 +67,7 @@ export default function HomeScreen({analyses, dropped: {over, problem}, onFiles}
         <p role="status" className={found.length ? styles.unseen : styles.none}>{search.trim() && (found.length ? `${found.length} 件` : "一致する解析：なし")}</p>
         {byTime(found).map(({heading, analyses}) => <section key={heading} aria-label={heading}>
           <h2>{heading}</h2>
-          <ul>{analyses.map(analysis => <li key={analysis.id}><AnalysisCard analysis={analysis} kept={kept}/></li>)}</ul>
+          <ul>{analyses.map(analysis => <li key={analysis.id}><AnalysisCard analysis={analysis} kept={kept} sending={sending.get(analysis.id)}/></li>)}</ul>
         </section>)}
       </> : <FirstAnalysis onFiles={onFiles}/>}
     </main>

@@ -68,8 +68,9 @@
 .running{position:absolute;left:50%;display:grid;gap:8px;width:190px;transform:translate(-44%,-50%);font-size:13px;font-weight:500}
 .running>span{display:flex;justify-content:space-between;gap:28px}
 /* Where the words of a progress stand, above the line. */
-.running[data-quiet]{padding-bottom:12px;color:var(--quiet);font-weight:400}
-.running[data-quiet]>span{justify-content:center}
+.running[data-alone]{padding-bottom:12px}
+.running[data-alone]>span{justify-content:center}
+.running[data-quiet]{color:var(--quiet);font-weight:400}
 .running span span{flex:none}
 .running i{forced-color-adjust:none;height:4px;border-radius:2px;background:#e2e6eb linear-gradient(var(--blue),var(--blue)) no-repeat}
 .card strong{display:flex;align-items:center;gap:8px;margin-top:11px;font-size:15px;font-weight:600;line-height:22px}

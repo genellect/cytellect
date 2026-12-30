@@ -32,8 +32,8 @@ it("finds a name by a part of it, in capitals or not and in full or half width",
   expect([found(" edu "), found("ＦＩＧＵＲＥ"), found("ファイル"), found("x"), found("").length]).toEqual([["阻害剤_EdU"], ["FigureS1"], ["ﾌｧｲﾙ"], [], 3]);
 });
 
-function answers({jobs = [], images = 1, spec = null, run = null}: {jobs?: object[]; images?: number; spec?: object | null; run?: object | null}) {
-  const given: Record<string, unknown> = {"region-fields": Array(images).fill({}), jobs, "analysis-spec": {version: 1, spec}, "runs/current": run};
+function answers({jobs = [], images = 1, spec = null, run = null, imports = []}: {jobs?: object[]; images?: number; spec?: object | null; run?: object | null; imports?: object[]}) {
+  const given: Record<string, unknown> = {"region-fields": Array(images).fill({}), jobs, "analysis-spec": {version: 1, spec}, "runs/current": run, imports};
   api.request.mockImplementation(async (path: string) => given[path.replace("/v1/workspaces/w/", "")]);
   api.fetchBlob.mockImplementation(async (path: string) => path);
 }
@@ -80,13 +80,13 @@ it("says how far the stage is that a run is at, in the words of the analysis scr
   answers({jobs: running, run: {state: "running", steps: [step("f", "nuclei", "succeeded"), step("g", "nuclei", "running"), step("h", "nuclei", "queued")]}});
   expect((await readFacts("w")).running).toEqual({step: "核を検出中", done: 1, of: 3});
   answers({jobs: running, run: {state: "running", steps: [step("f", "nuclei", "reused"), step("g", "nuclei", "succeeded"), step("f", "nucleoli", "succeeded"), step("g", "nucleoli", "running")]}});
-  expect(await readProgress("w")).toEqual({step: "核小体を検出中", done: 1, of: 2});
+  expect(await readProgress("w", 1)).toEqual({step: "核小体を検出中", done: 1, of: 2});
   answers({jobs: running, run: {state: "queued", steps: [step("f", "nuclei", "pending")]}});
-  expect(await readProgress("w")).toEqual({step: "核の検出を開始中", done: 0, of: 1});
+  expect(await readProgress("w", 1)).toEqual({step: "核の検出を開始中", done: 0, of: 1});
   answers({jobs: running, run: {state: "cancelled", steps: []}});
-  expect(await readProgress("w")).toBeNull();
+  expect(await readProgress("w", 1)).toBeNull();
   answers({jobs: [job("a", "import", "queued", 1)]});
-  expect(await readProgress("w")).toEqual({step: "画像を読み取り中"});
+  expect(await readProgress("w", 1)).toEqual({step: "画像を読み取り中"});
 });
 
 it("says why there is no figure, as far as the service knows it", async () => {
@@ -98,6 +98,7 @@ it("says why there is no figure, as far as the service knows it", async () => {
   expect(await state({jobs: [done, job("b", "analysis", "failed", 1)], run: {state: "failed", steps: [step("f", "nuclei", "succeeded"), step("g", "nuclei", "failed"), step("g", "nucleoli", "blocked")]}})).toBe("核の検出：失敗 1 / 2 視野");
   expect(await state({jobs: [job("b", "analysis", "failed", 1)], run: {state: "failed", steps: [step("g", "nuclei", "failed")]}})).toBe("核の検出：失敗");
   expect(await state({jobs: [job("b", "analysis", "cancelled", 1)], run: {state: "cancelled", steps: [step("g", "nuclei", "queued")]}})).toBe("核の検出：中止");
+  expect(await state({jobs: [done], run: {state: "succeeded", steps: [step("f", "nuclei", "reused")]}})).toBe("核：未採用");
   // A detection that belongs to no run of the settings as they are now.
   expect([await state({jobs: [done]}), await state({jobs: [job("b", "analysis", "failed", 1)]}), await state({jobs: [job("b", "analysis", "cancelled", 1)]})]).toEqual(["図：未作成", "検出：失敗", "検出：中止"]);
   expect(await state({jobs: [done, job("c", "statistics", "failed", 2)]})).toBe("図の作成：失敗");
@@ -105,6 +106,14 @@ it("says why there is no figure, as far as the service knows it", async () => {
   expect(await state({jobs: [done, job("c", "statistics", "failed", 0)]})).toBe("図：未作成");
   answers({jobs: [done, job("c", "statistics", "running", 2)]});
   expect(await readFacts("w")).toMatchObject({running: {step: "図を作成中"}, state: ""});
+  // Files that are still to come; whether anybody sends them now is not known.
+  answers({images: 0, imports: [{state: "done"}, {state: "receiving"}]});
+  expect(await readFacts("w")).toMatchObject({running: {step: "画像の取り込み：途中"}, state: ""});
+  // A detection that failed after the figure is said beside it; one before, or that was stopped, is not.
+  const half = {state: "failed", steps: [step("f", "nuclei", "succeeded"), step("g", "nuclei", "failed")]}, figure = job("c", "statistics", "succeeded", 2);
+  expect(await state({jobs: [figure, job("b", "analysis", "failed", 3)], run: half})).toBe("核の検出：失敗 1 / 2 視野");
+  expect(await state({jobs: [figure, job("b", "analysis", "failed", 1)], run: half})).toBe("");
+  expect(await state({jobs: [figure, job("b", "analysis", "cancelled", 3)], run: {...half, state: "cancelled"}})).toBe("");
   // Once there was one.
   answers({jobs: [done, job("c", "statistics", "succeeded", 2)]});
   api.fetchBlob.mockRejectedValue({status: 404});
@@ -116,8 +125,8 @@ it("says why there is no figure, as far as the service knows it", async () => {
 it("writes what an analysis holds, a single run without its number", () => {
   const groups = (count: number) => Array<string>(count).fill("");
   expect([factsText({groups: groups(4), runs: 3, animals: false, images: 24}), factsText({groups: groups(2), runs: 6, animals: true, images: 12}),
-    factsText({groups: groups(10), runs: 1, animals: false, images: 60}), factsText({groups: [], runs: 0, animals: false, images: 1})])
-    .toEqual(["4 群・実験 3 回・画像 24 枚", "2 群・6 匹・画像 12 枚", "10 群・画像 60 枚", "画像 1 枚"]);
+    factsText({groups: groups(10), runs: 1, animals: false, images: 60}), factsText({groups: [], runs: 0, animals: false, images: 1}), factsText({groups: [], runs: 0, animals: false, images: 0})])
+    .toEqual(["4 群・実験 3 回・画像 24 枚", "2 群・6 匹・画像 12 枚", "10 群・画像 60 枚", "画像 1 枚", ""]);
 });
 
 it("sets the names of the groups under the axis side by side, else slanted and short, and none over another", () => {

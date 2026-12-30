@@ -49,7 +49,7 @@ export function byTime(analyses: Analysis[], now = new Date()): {heading: string
 export interface Progress {step: string; done?: number; of?: number}
 /** What a card shows of an analysis beside its name. `groups`: the names of those that hold images. `runs`: how
  * many runs, or `animals`. `figure`: the newest one.
- * `state`: why there is none, while nothing runs. `unread`: something did not come, so that it is asked for again. */
+ * `state`: why there is none, or that a later detection failed, while nothing runs. `unread`: something did not come, so that it is asked for again. */
 export interface AnalysisFacts {groups: string[]; runs: number; animals: boolean; images: number; running: Progress | null; state: string; figure: {url: string; id: string; created: number} | null; unread: boolean}
 /** The service has no such figure. An ended session, too many requests and a service or a connection that is down pass. */
 export const gone = (failure: unknown) => {const status = (failure as {status?: number} | null)?.status ?? 0; return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);};
@@ -75,20 +75,29 @@ async function detection(id: string, jobs: ListedJob[]): Promise<{running: Progr
     const of = run.steps.filter(step => step.target === first.target).length, count = failed.filter(step => step.target === first.target).length;
     return ended(`${named(first.target)}の検出：失敗${count < of ? ` ${count} / ${of} 視野` : ""}`);
   }
-  return ended(run.state === "cancelled" && open.length ? `${named(open[0].target)}の検出：中止` : "");
+  if (run.state === "cancelled" && open.length) return ended(`${named(open[0].target)}の検出：中止`);
+  return ended(run.state === "succeeded" && run.steps.length ? `${named(run.steps[0].target)}：未採用` : "");
 }
-/** What is under way, or `state`: why there is no figure. `drawn`: there is one, and it is not asked why. */
-async function standing(id: string, jobs: ListedJob[], images: number, drawn: boolean): Promise<{running: Progress | null; state: string}> {
+/** Files are still to come, from this browser or another: whether anybody sends them now, the service does not know. */
+const receiving = async (id: string) => (await request<{state: string}[]>(`/v1/workspaces/${id}/imports`)).some(({state}) => state === "receiving");
+/** What is under way, or `state`: why there is no figure. Where one is `drawn`, it says only that a later detection failed. */
+async function standing(id: string, jobs: ListedJob[], images: number, drawn: ListedJob | undefined): Promise<{running: Progress | null; state: string}> {
   const detections = jobs.filter(job => job.kind === "analysis"), drawing = newestOf(jobs.filter(drawsFigure));
-  const found = detections.some(active) || detections.length && !drawn ? await detection(id, detections) : null;
+  const later = !!drawn && detections.some(job => job.state === "failed" && job.created > drawn.created);
+  const found = detections.some(active) || detections.length && !drawn || later ? await detection(id, detections) : null;
   if (found?.running) return found;
   if (jobs.some(job => job.kind === "import" && active(job))) return {running: {step: "画像を読み取り中"}, state: ""};
   if (drawing && active(drawing)) return {running: {step: "図を作成中"}, state: ""};
+  if (!images && await receiving(id)) return {running: {step: "画像の取り込み：途中"}, state: ""};
   const last = newestOf(detections);
-  return {running: null, state: drawn ? "" : !images ? "画像：なし" : !last ? "核の検出：未実行" : found?.state || (drawing?.state === "failed" && drawing.created >= last.created ? "図の作成：失敗" : "図：未作成")};
+  return {running: null, state: drawn ? later && found?.state.includes("失敗") ? found.state : "" : !images ? "画像：なし" : !last ? "核の検出：未実行" : found?.state || (drawing?.state === "failed" && drawing.created >= last.created ? "図の作成：失敗" : "図：未作成")};
 }
 const readJobs = (id: string) => request<ListedJob[]>(`/v1/workspaces/${id}/jobs`);
-export const readProgress = async (id: string) => (await standing(id, await readJobs(id), 1, true)).running;
+/** `images`: how many there were. */
+export async function readProgress(id: string, images: number): Promise<Progress | null> {
+  const jobs = await readJobs(id);
+  return (await standing(id, jobs, images, newestFigure(jobs))).running;
+}
 
 /** Asks for the images, the jobs and the saved settings, then for the figure, and for the run while one is under way or there is no figure. */
 export async function readFacts(id: string): Promise<AnalysisFacts> {
@@ -100,7 +109,7 @@ export async function readFacts(id: string): Promise<AnalysisFacts> {
   const draw = async ({id: job, created}: ListedJob) => {
     try {return {url: URL.createObjectURL(await fetchBlob(`/v1/jobs/${job}/files/figure.svg`)), id: job, created};} catch (failure) {lost(failure); return null;}
   };
-  const [{running, state}, figure] = await Promise.all([standing(id, jobs, fields.length, !!drawing).catch(failure => {lost(failure); return {running: null, state: ""};}), drawing ? draw(drawing) : null]);
+  const [{running, state}, figure] = await Promise.all([standing(id, jobs, fields.length, drawing).catch(failure => {lost(failure); return {running: null, state: ""};}), drawing ? draw(drawing) : null]);
   return {...arrangement(saved.spec), images: fields.length, running, state: drawing && !figure && !unread && !running ? "図：なし" : state, figure, unread};
 }
 /** The names of the groups that hold images, in their order, and the number of runs. */
@@ -117,7 +126,7 @@ function arrangement(spec: Saved["spec"]): Pick<AnalysisFacts, "groups" | "runs"
   return {groups: [...units.keys()].sort((a, b) => at(a) - at(b)), runs: Math.max(0, ...[...units.values()].map(own => own.size)), animals: false};
 }
 export const factsText = ({groups, runs, animals, images}: Pick<AnalysisFacts, "groups" | "runs" | "animals" | "images">) =>
-  [...(groups.length ? [`${groups.length} 群`] : []), ...(runs > 1 ? [animals ? `${runs} 匹` : `実験 ${runs} 回`] : []), `画像 ${images} 枚`].join("・");
+  !images ? "" : [...(groups.length ? [`${groups.length} 群`] : []), ...(runs > 1 ? [animals ? `${runs} 匹` : `実験 ${runs} 回`] : []), `画像 ${images} 枚`].join("・");
 
 /** The plot is 340 × 200, its letters are 11.5 px. About how wide one is: a Japanese one, a narrow, a broad and a usual one. */
 const LETTER = 11.5, SPAN = 300, SLANTED = 82;
