@@ -1,3 +1,4 @@
+import {emptyDesign} from "./experiment-design";
 import {describe, expect, it, vi} from "vitest";
 import {ApiError} from "../api";
 import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe, sameRuntimeRecipe} from "./use-workspace-runtime";
@@ -897,6 +898,48 @@ describe("the kind of request (#284 W7)",()=>{
     // An image that is not there any more is refused before anything is saved.
     await expect(runtime.applySetup({stains:[{fieldIds:["gone"],assignments:settled}],design:null})).rejects.toThrow();
     expect(saved).toHaveLength(1);
+  });
+  describe("actions that wait for the automatic saving of what new images settle",()=>{
+    const stains=(stain:string)=>[{channel_id:"c4",stain,role:"nuclear" as const}],setup=(stain:string)=>({stains:[{fieldIds:["f1"],assignments:stains(stain)}],design:null});
+    /** `A` is held until `open`; `FAIL` is refused by the service. */
+    async function saving(){
+      const context=fixture(false),puts:string[]=[];let open:()=>void=()=>undefined;const held=new Promise<void>(resolve=>{open=resolve;});
+      Object.assign(context.adapter,{currentRun:vi.fn(async()=>undefined),saveChannelAssignments:vi.fn(async(workspace:string,{assignments:[{stain}]}:{assignments:Array<{stain:string}>})=>{puts.push(`${workspace} ${stain}`);if(stain==="A"||stain==="FAIL")await held;if(stain==="FAIL")throw new Error("保存できませんでした。");})});
+      await context.runtime.load("w");return {...context,puts,open};
+    }
+    const within=(action:Promise<unknown>)=>Promise.race([action.then(()=>"done",(error:Error)=>error.message),new Promise(resolve=>setTimeout(()=>resolve("never"),300))]);
+    it("begin also when the next such saving starts at any moment between",async()=>{
+      // How many times the runtime tells of itself while it is free, and how many turns later the next saving starts.
+      for(let turns=0;turns<6;turns++)for(let told=1;told<=4;told++){
+        const {runtime,open}=await saving();let seen=0,next=false;
+        const first=runtime.applySetup(setup("A"));
+        runtime.subscribe(()=>{if(next||runtime.getSnapshot().busy||++seen!==told)return;
+          void (async()=>{for(let turn=0;turn<turns;turn++)await undefined;if(next||runtime.getSnapshot().busy)return;next=true;await runtime.applySetup(setup("B")).catch(()=>undefined);})();});
+        const actions=[runtime.saveAssignments(stains("OWN"),["f1"]),runtime.saveExperiment(emptyDesign("single")),runtime.saveSettings("nuclei")];
+        open();await first;
+        for(const action of actions)expect(await within(action),`${turns} ${told}`).not.toBe("never");
+      }
+    },30000);
+    it("do not start in another workspace that was opened meanwhile",async()=>{
+      const {runtime,loadPreview,puts,open}=await saving(),first=runtime.applySetup(setup("A")).catch(()=>undefined);
+      const own=runtime.saveAssignments(stains("OWN"),["f1"]).then(()=>"done",(error:Error)=>error.message);
+      const there=await loadPreview();loadPreview.mockResolvedValue({...there,workspaceId:"other"});
+      const opening=runtime.load("other");await vi.waitFor(()=>expect(runtime.getSnapshot().data?.workspaceId).toBe("other"));
+      open();await first;await opening;
+      expect(await own).toBe("ワークスペースが切り替わったため、操作を中止しました。");expect(puts).toEqual(["w A"]);
+    });
+    it("leave the error of a saving that failed on screen",async()=>{
+      const {runtime,open}=await saving(),first=runtime.applySetup(setup("FAIL")).catch(()=>undefined),own=[runtime.saveSettings("nuclei"),runtime.saveSettings("nuclei")];
+      open();await first;await Promise.all(own);expect(runtime.getSnapshot().error).toBe("保存できませんでした。");
+      // Read, or followed by an action of its own, it is gone.
+      await runtime.saveSettings("nuclei");expect(runtime.getSnapshot().error).toBe("");
+    });
+    it("are given up with 実行を中止 when they are an analysis, and are still saved when not",async()=>{
+      const {runtime,adapter,puts,open}=await saving(),first=runtime.applySetup(setup("A"));
+      const measuring=runtime.run("nuclei","f1").then(()=>"done",(error:Error)=>error.message),own=runtime.saveAssignments(stains("OWN"),["f1"]);
+      runtime.stop();open();await first;await own;
+      expect(await measuring).toBe("処理を中止しました。採用済みの領域は保持されています。");expect(adapter.run).not.toHaveBeenCalled();expect(puts).toEqual(["w A","w OWN"]);
+    });
   });
   it("shows the results as soon as the images are read, also while a run of before goes on",async()=>{
     const {runtime,adapter,recipe}=fixture();let end:()=>void=()=>undefined;const ended=new Promise<void>(resolve=>{end=resolve;});

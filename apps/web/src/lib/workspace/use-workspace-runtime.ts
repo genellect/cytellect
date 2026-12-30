@@ -407,13 +407,20 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // What new images settle (stains, groups and runs) is being saved, by the screen and not by the researcher: an action waits for it, and
   // is neither refused nor lost. "stains": the experiment is not touched.
   let settingUp:{run:Promise<unknown>;saves:"stains"|"design"}|null=null;
-  let line:Promise<unknown>=Promise.resolve();
-  /** Runs the actions that came meanwhile once it is saved, one after the other. */
-  async function settled(){while(settingUp)await settingUp.run.catch(()=>undefined);}
-  function afterSetUp<T>(action:()=>Promise<T>){const before=line,own=(async()=>{await before;await settled();return action();})();
+  let line:Promise<unknown>=Promise.resolve(),setupFailed="";
+  /** Whether it is that saving itself, or an action whose turn has come: neither goes to the end of the line again, where it would wait
+   * for itself. */
+  type Way="setup"|"turn";
+  /** Runs the actions that came meanwhile once it is saved, one after the other. What was pressed for one workspace does not start in
+   * another one, nor an analysis after 実行を中止. Between the last look and the action nothing is awaited: another saving could begin. */
+  function afterSetUp<T>(action:()=>Promise<T>,analyses=false){const before=line,place=state.data?.workspaceId,pressed=stops,own=(async()=>{await before;while(settingUp)await settingUp.run.catch(()=>undefined);
+      if(state.data?.workspaceId!==place)throw new Error(SWITCHED);if(analyses&&stops!==pressed)throw new Error(RUN_STOPPED);return action();})();
     line=own.catch(()=>undefined);return own;}
+  /** The error line as an action begins: empty, but for the saving it waited for, which failed and has not been read yet. */
+  const errorAt=(way?:Way)=>way==="turn"?setupFailed:"";
   const arranged=async()=>{while(arranging)await arranging.catch(()=>undefined);};
-  const BUSY="現在の処理が終わるまでお待ちください。",RUN_STOPPED="処理を中止しました。採用済みの領域は保持されています。";
+  const BUSY="現在の処理が終わるまでお待ちください。",RUN_STOPPED="処理を中止しました。採用済みの領域は保持されています。",SWITCHED="ワークスペースが切り替わったため、操作を中止しました。";
+  const analyses=(operation:string)=>/(解析|試行|実行|プレビュー)中$/.test(operation);
   // The measure on screen is saved behind the researcher's work: no operation is shown, no button closes, and what they
   // start meanwhile begins once it is written. Both write the same settings, so they never run side by side. A save that
   // gets no answer in MEASURE_WAIT_MS is given up: it writes nothing more, takes no answer, and is repeated after the next action.
@@ -424,7 +431,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function measureSaved(){
     const place=state.data?.workspaceId,told=setTimeout(()=>{if(savingMeasure&&!state.operation)publish({operation:SAVING_MEASURE});},300);
     try{while(savingMeasure)await savingMeasure;}finally{clearTimeout(told);if(state.operation===SAVING_MEASURE)publish({operation:""});}
-    if(state.data?.workspaceId!==place)throw new Error("ワークスペースが切り替わったため、操作を中止しました。");
+    if(state.data?.workspaceId!==place)throw new Error(SWITCHED);
   }
   async function readAgain(){
     const id=state.data?.workspaceId;
@@ -434,9 +441,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     unsure=false;
     if(read.version>specification.version){specification=read;specificationDirty=false;}
   }
-  /** `setup`: it is that saving itself. */
-  async function exclusive<T>(operation:string,task:()=>Promise<T>,setup=false):Promise<T>{
-    if(settingUp&&!setup)return afterSetUp(()=>exclusive(operation,task));
+  async function exclusive<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
+    if(settingUp&&!way)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
+    const place=state.data?.workspaceId;
     const detects=operation===BACKGROUND_DETECTION;
     if(savingMeasure)await measureSaved();
     if(arranging)await arranged();
@@ -446,36 +453,36 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       while(background||asking||arranging){const running:Promise<unknown>|null=background??asking??arranging;await running?.catch(()=>undefined);if(background===running)background=null;}
       publish({waiting:""});
       // 実行を中止 while an analysis waited ends that analysis too; what was to be saved is still saved.
-      if(stops!==before&&/(解析|試行|実行|プレビュー)中$/.test(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
+      if(stops!==before&&analyses(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
     }
     // New images can settle something again while this waited, such as their places in a design that was just made.
-    if(settingUp&&!setup)await settled();
+    if(settingUp&&way!=="setup"){while(settingUp)await settingUp.run.catch(()=>undefined);if(state.data?.workspaceId!==place)throw new Error(SWITCHED);}
     if(state.busy)throw new Error(BUSY);
     if(detects){detectionRunning=true;detectionStart=new Promise(resolve=>{detectionStarted=resolve;});}
-    publish({busy:true,error:"",operation});
+    publish({busy:true,error:errorAt(way),operation});
     // New images that are being read are read first: what is saved next is saved over what they were read with.
     try{await fetching;if(unsure)await readAgain();return await task();}catch(error){publish({error:message(error)});throw error;}
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
   }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
-  async function arrange(operation:string,task:()=>Promise<void>,setup=false):Promise<void>{
-    if(settingUp&&!setup)return afterSetUp(()=>arrange(operation,task));
+  async function arrange(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
+    if(settingUp&&!way)return afterSetUp(()=>arrange(operation,task,"turn"));
     if(savingMeasure)await measureSaved();
     // Both save the conditions, and the run is bound to the version it starts from.
     if(detectionStart)await detectionStart;
     if(arranging)await arranged();
-    if(!detectionRunning||asking)return exclusive(operation,task,setup);
-    const saving=(async()=>{await fetching;if(unsure)await readAgain();await task();})();arranging=saving;publish({error:""});
+    if(!detectionRunning||asking)return exclusive(operation,task,way);
+    const saving=(async()=>{await fetching;if(unsure)await readAgain();await task();})();arranging=saving;publish({error:errorAt(way)});
     try{await saving;}catch(error){publish({error:message(error)});throw error;}
     finally{arranging=null;publish({});saveDeferredRequest();}
   }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
-  async function ask<T>(task:()=>Promise<T>):Promise<T>{
-    if(settingUp)return afterSetUp(()=>ask(task));
+  async function ask<T>(task:()=>Promise<T>,way?:Way):Promise<T>{
+    if(settingUp&&!way)return afterSetUp(()=>ask(task,"turn"));
     if(savingMeasure)await measureSaved();
     if(arranging)await arranged();
     if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
-    publish({busy:true,error:"",...(detectionRunning?{}:{operation:ASKING})});
+    publish({busy:true,error:errorAt(way),...(detectionRunning?{}:{operation:ASKING})});
     const answer=(async()=>{await fetching;if(unsure)await readAgain();return task();})();asking=answer;
     try{return await answer;}catch(error){publish({error:message(error)});throw error;}
     finally{asking=null;publish({busy:detectionRunning,...(detectionRunning?{}:{operation:""})});saveDeferredRequest();}
@@ -1144,7 +1151,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       return exclusive("保存結果を再読み込み中",reloadSaved);
     },
     /** Hide the last message (used for demo notices, which need no reload). */
-    dismissError(){if(state.error)publish({error:""});},
+    dismissError(){setupFailed="";if(state.error)publish({error:""});},
     newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;beforeFigure=null;runRequests.clear();warmedAt=0;histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();displayed=new Set();cards=new Set();seen=[];unread.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null});answers.clear();resultCache.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;replaceData(emptyData());},
     dispose(){closed=true;++epoch;if(state.data)releasePreview(state.data);},
     nclDetector(field:string){
@@ -1442,9 +1449,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         const next={...proposal,needs_confirmation:left};answers.set(id,next);if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:next};}
       if(choice.design)await writeDesign(choice.design);
       publish({});
-    },true);
+    },"setup");
       const own={run,saves:choice.design?"design" as const:"stains" as const},ended=()=>{if(settingUp===own){settingUp=null;publish({});}};
-      settingUp=own;publish({});run.then(ended,ended);return run;},
+      // Refused while another action runs, it is saved later (saveSetup): that is no error to read.
+      settingUp=own;setupFailed="";publish({});run.then(ended,error=>{const said=message(error);setupFailed=said===BUSY?"":said;ended();});return run;},
     /** Another pixel size for the fields (M-02, genellect/cytellect#337), before or after they are measured. Outlines and
      * intensities stay; the areas in µm² are read again from the API, candidates included. */
     setPixelSize(ids:readonly string[],x:number,y:number){return exclusive("画素の大きさを保存中",async()=>{
