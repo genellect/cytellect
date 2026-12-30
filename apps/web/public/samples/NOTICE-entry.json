@@ -22,6 +22,15 @@
       "attribution": "Calistri, N.; Heiser, L., Impact of paclitaxel treatment on the Triple Negative Breast Cancer Cell line HCC1143",
       "license": "CC-BY-4.0",
       "processing": "One 640 x 640 px region of each of the 60 wells of plate 230622 (fixtures/public/flow/experiments.json, F18), nuclei counted by Cytellect, and its exported plot-data.csv drawn for this screen."
+    },
+    {
+      "file": "example-wells.webp",
+      "sha256": "270fc59054deca009fbb6dc57b46ab67fab2bad7adc04fb255db41a7221202b5",
+      "shows": "The nuclei (DAPI) of ten of those wells: D02, C11, B10, E09, F08, C07, B06, C05, F04, E03, which are DMSO, then 0.012 to 81 nM",
+      "source": "https://doi.org/10.5281/zenodo.11237850",
+      "attribution": "Calistri, N.; Heiser, L., Impact of paclitaxel treatment on the Triple Negative Breast Cancer Cell line HCC1143",
+      "license": "CC-BY-4.0",
+      "processing": "Of each dose the well whose count is nearest the mean of its six, the first row where two are equally near. The same 640 x 640 px regions, one range of brightness for all ten (from the 20th to the 99.8th percentile of their pixels), each made 256 px wide, side by side with 12 px of white."
     }
   ]
 }
