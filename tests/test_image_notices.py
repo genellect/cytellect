@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import corresponding_source  # noqa: E402
 import image_notices  # noqa: E402
 import image_sources  # noqa: E402
+import prepare_engine  # noqa: E402
 
 COMMIT = "a" * 40
 SOURCES = {(name, "1.0"): {"url": f"https://files.example/{name}-1.0.tar.gz", "sha256": "b" * 64} for name in ("with-archive", "scipy")}
@@ -178,11 +179,11 @@ def test_every_license_text_is_used():
 # The Fiji of the image of the analysis containers
 
 
-def jar(*files):
+def jar(*files, **texts):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
         for name in files:
-            archive.writestr(name, "words")
+            archive.writestr(name, texts.get("said", "words"))
     return data.getvalue()
 
 
@@ -197,7 +198,7 @@ def fiji(tmp_path):
     (runtime / "java/linux64/some-21").mkdir(parents=True)
     (runtime / "java/linux64/some-21/release").write_bytes(JAVA)
     (runtime / "jars").mkdir()
-    (runtime / "luts.txt").write_text("words")
+    (runtime / "README.md").write_text("words")
     locks.mkdir()
     windows, own = [], {"schema": image_notices.IMAGE_SOURCES, "parts": [], "java": [
         {"name": "Some Java 21", "release_sha256": hashlib.sha256(JAVA).hexdigest(), "license": "GPL-2.0-only WITH Classpath-exception-2.0", "source": PLACE}]}
@@ -236,6 +237,22 @@ def test_a_part_of_fiji_that_asks_for_a_source_and_has_none_ends_the_build(fiji,
         fiji.parts()
 
 
+@pytest.mark.parametrize(("file", "said"), [
+    ("META-INF/COPYING", "It is released under a tri EPL/GPL/LGPL license."), ("org/native/THIRD_PARTY_LICENSES", "x" * 9000 + "\nMozilla Public License Version 2.0"),
+    ("LEGAL", "GNU Lesser General Public License"),
+    ("META-INF/maven/a/b/pom.xml", "<licenses><license><name>Eclipse Public License 1.0</name></license></licenses>")])
+def test_a_wrong_license_in_the_lock_is_noticed_by_what_the_jar_itself_says(fiji, file, said):
+    """As that of JRuby, which has the licenses of two libraries inside it there."""
+    fiji.put("fat.jar", ["The Apache Software License, Version 2.0"], data=jar(file, said=said))
+    with pytest.raises(image_notices.NoticeError, match=f"^image_source_unknown: jars/fat.jar: {file}$"):
+        fiji.parts()
+    fiji.own["parts"].append({"path": "jars/fat.jar", "text_only": [file]})
+    assert len(fiji.parts()[1]) == 1, "somebody has looked at this very file"
+    fiji.own["parts"][0] = {"path": "jars/fat.jar", "licenses": ["EPL-2.0 OR GPL-2.0-only"], "source": PLACE, "further": [{**PLACE, "url": "https://files.example/a.patch"}]}
+    lines, published = fiji.parts()
+    assert [entry["url"] for entry in published[1]["files"]] == [PLACE["url"], "https://files.example/a.patch"] and "  Source: https://files.example/a.patch" in lines
+
+
 def test_a_newer_part_of_fiji_or_another_java_ends_the_build(fiji):
     fiji.put("gpl.jar", ["GPL-3.0-only"], PLACE)
     path = fiji.runtime / "jars/gpl.jar"
@@ -244,10 +261,11 @@ def test_a_newer_part_of_fiji_or_another_java_ends_the_build(fiji):
     with pytest.raises(image_notices.NoticeError, match="^image_license_unknown: jars/gpl.jar$"):
         fiji.parts()
     path.write_bytes(before)
-    (fiji.runtime / "jars/native.so.1").write_bytes(b"\x7fELF and more")
-    with pytest.raises(image_notices.NoticeError, match="^image_license_unknown: jars/native.so.1$"):
-        fiji.parts()
-    (fiji.runtime / "jars/native.so.1").unlink()
+    for name in ("jars/native.so.1", "fiji.bat"):  # what the engine does not read has nothing to do there
+        (fiji.runtime / name).write_text("words")
+        with pytest.raises(image_notices.NoticeError, match=f"^image_license_unknown: {name}$"):
+            fiji.parts()
+        (fiji.runtime / name).unlink()
     (fiji.runtime / "java/linux64/some-21/release").write_bytes(b"another")
     with pytest.raises(image_notices.NoticeError, match="^image_source_unknown: some-21$"):
         fiji.parts()
@@ -272,7 +290,7 @@ def test_each_jar_that_the_engine_reads_has_a_known_license_and_source():
     """The locks of the repository: what an image takes of Fiji, without the image."""
     locks = image_notices.FIJI_LOCKS
     read = {name: json.loads((locks / f"{name}.lock.json").read_text()) for name in ("classpath", "images", "runtime")}
-    jars = {*read["classpath"]["jars"], *read["images"]["jars"], *(entry["path"] for entry in read["runtime"]["plugins"])}
+    jars = {*read["classpath"]["jars"], *read["images"]["jars"], *(entry["path"] for entry in read["runtime"]["plugins"])} - prepare_engine.WITHOUT_USE
     windows = {entry["path"].removeprefix("plugin:").removeprefix("Fiji/"): entry for entry in corresponding_source.load_lock()["files"]}
     own = {part["path"]: part for part in json.loads((locks / "image-sources.json").read_text())["parts"]}
     assert set(own) <= jars <= set(windows)
@@ -280,6 +298,8 @@ def test_each_jar_that_the_engine_reads_has_a_known_license_and_source():
         entry, more = windows[name], own.get(name, {})
         assert more.get("sha256", entry["sha256"]) == entry["sha256"], name
         source = more.get("source") or entry["source"]
+        for one in more.get("further", []):
+            assert re.fullmatch("[0-9a-f]{64}", one["sha256"]) and one["url"].startswith("https://"), name
         assert source or corresponding_source.classify(more.get("licenses") or entry["licenses"]) == corresponding_source.NONE, name
         assert not source or re.fullmatch("[0-9a-f]{64}", source["sha256"]) and source["url"].startswith("https://"), name
 
@@ -294,14 +314,14 @@ def debian(name="tool", version="1:1.0-1"):
     files["tool_1.0-1.dsc"] = dsc.encode()
     sums = {hashlib.sha1(data).hexdigest(): (file, data) for file, data in files.items()}  # noqa: S324
     place = f"https://snapshot.debian.org/mr/package/{name}/{version.replace(':', '%3A')}/srcfiles?fileinfo=1"
-    return {place: json.dumps({"fileinfo": {sum_: [{"name": file}] for sum_, (file, _) in sums.items()}}).encode(),
+    return {place: json.dumps({"fileinfo": {sum_: [{"name": file, "archive_name": "debian-debug", "path": ""}] for sum_, (file, _) in sums.items()}}).encode(),
             **{f"https://snapshot.debian.org/file/{sum_}": data for sum_, (_, data) in sums.items()}}
 
 
 def listed_sources():
     sources = image_notices.Sources()
     sources.debian("tool", "1:1.0-1")
-    sources.file("jars/a.jar", "GPL-3.0-only", "https://codeload.github.com/a/b/tar.gz/refs/tags/v1", hashlib.sha256(b"archive").hexdigest())
+    sources.file("jars/a.jar", "GPL-3.0-only", ("https://codeload.github.com/a/b/tar.gz/refs/tags/v1", hashlib.sha256(b"archive").hexdigest()))
     return sources
 
 
@@ -356,3 +376,24 @@ def test_a_debian_package_with_a_gpl_part_has_its_source_published(tmp_path):
     sources = image_notices.Sources()
     image_notices.debian_packages("".join(f"{name}\t1\t{name}\t1\n" for name in ("tool", "free", "fonts-noto-cjk")), tmp_path, sources)
     assert list(sources.parts) == ["debian tool 1"]
+
+
+def test_debians_mirrors_are_asked_before_the_archive_of_all_versions(tmp_path):
+    """The archive refuses who asks for much. A mirror that has another file, or none, is passed over."""
+    [place] = [url for url in ANSWERS if "/mr/" in url]
+    answer = json.loads(ANSWERS[place])
+    contents = {sha1: ANSWERS[f"https://snapshot.debian.org/file/{sha1}"] for sha1 in answer["fileinfo"]}
+    for sha1, seen in answer["fileinfo"].items():
+        seen[0] |= {"archive_name": "debian-security", "path": "/pool/t"}
+    mirror = {f"https://security.debian.org/debian-security/pool/t/{seen[0]['name']}": contents[sha1] for sha1, seen in answer["fileinfo"].items()}
+    asked: list[str] = []
+
+    def get(answers):
+        return lambda url: asked.append(url) or answers.get(url)
+
+    rest = {url: data for url, data in ANSWERS.items() if "snapshot" not in url} | {place: json.dumps(answer).encode()}
+    image_sources.fetch(listed_sources().text(), tmp_path / "out", get({**rest, **mirror}))
+    assert not [url for url in asked if "snapshot.debian.org/file" in url]
+    [orig] = [url for url in mirror if "orig" in url]
+    image_sources.fetch(listed_sources().text(), tmp_path / "again", get({**ANSWERS, **rest, **mirror, orig: b"newer"}))
+    assert len([url for url in asked if "snapshot.debian.org/file" in url]) == 1

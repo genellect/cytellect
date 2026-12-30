@@ -6,12 +6,14 @@
     python image_sources.py fetch THIRD_PARTY_SOURCES.json --output DIR
 
 .github/workflows/cloud-staging.yml runs it before it publishes the image. Every file is checked: by the SHA-256 of the list, and
-a source package of Debian by the checksums of its .dsc, which snapshot.debian.org names by its SHA-1. One file that cannot be had
-ends the command, and the image is not published.
+a source package of Debian by the checksums of its .dsc, which snapshot.debian.org names by its SHA-1. That host answers which files
+there are; the files themselves come from Debian's mirrors as long as these have them, as it refuses who asks too much. One file
+that cannot be had ends the command, and the image is not published.
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import re
@@ -25,6 +27,7 @@ import corresponding_source as cs  # noqa: E402
 import image_notices  # noqa: E402
 
 SNAPSHOT = "https://snapshot.debian.org"
+MIRRORS = {"debian": "https://deb.debian.org/debian", "debian-security": "https://security.debian.org/debian-security"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~%-]*")
 README = """The source of the parts of an image of Cytellect whose licenses ask for it (GPL, LGPL, MPL, EPL and others), of exactly the versions in
 the image, each file as its publisher released it. THIRD_PARTY_SOURCES.json names the parts, their licenses and where each file is from.
@@ -49,11 +52,15 @@ def debian(source: str, version: str, get: Callable[[str], bytes | None]) -> dic
     if answer is None:
         raise FetchError(f"image_source_missing: {what}")
     files: dict[str, bytes] = {}
-    for sha1, places in json.loads(answer)["fileinfo"].items():
-        data = get(f"{SNAPSHOT}/file/{sha1}")
-        if data is None or hashlib.sha1(data).hexdigest() != sha1:  # noqa: S324
+    for sha1, seen in json.loads(answer)["fileinfo"].items():
+        urls = [f"{MIRRORS[one['archive_name']]}{one['path']}/{urllib.parse.quote(one['name'])}" for one in seen if one["archive_name"] in MIRRORS]
+        for url in (*urls, f"{SNAPSHOT}/file/{sha1}"):
+            data = get(url)
+            if data is not None and hashlib.sha1(data).hexdigest() == sha1:  # noqa: S324
+                files[seen[0]["name"]] = data
+                break
+        else:
             raise FetchError(f"image_source_missing: {what}")
-        files[places[0]["name"]] = data
     descriptions = [name for name in files if name.endswith(".dsc")]
     if len(descriptions) != 1:
         raise FetchError(f"image_source_invalid: {what}")
@@ -112,7 +119,8 @@ def main() -> int:
         if arguments.command == "tag":
             print(image_notices.tag(text))
         else:
-            total = fetch(text, arguments.output)
+            # Six tries take three minutes. A host that does not answer then ends the build before its time is over.
+            total = fetch(text, arguments.output, functools.partial(cs.http_get, attempts=6))
             print(f"{len(json.loads(text)['parts'])} parts, {total / 1e6:.0f} MB")
     except (FetchError, cs.SourceError) as error:
         print(error, file=sys.stderr)

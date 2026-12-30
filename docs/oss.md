@@ -16,7 +16,7 @@ Cytellect 独自のコードと、自作の画像・図・動画・3D 素材は�
 | Docker 版 | 利用者の環境でビルドする。計算ワーカーのイメージには、ビルド時に取得した Fiji、Cellpose の実行環境、`cpsam_v2` の重みが入る |
 | GPU イメージ（GHCR） | Cellpose の実行環境、`cpsam_v2` の重み、`engines/cellpose`（`LICENSE.cellpose.txt` を含む） |
 | Web サービスの API のイメージ（`cytellect-cloud-api` と、試験を足した `cytellect-cloud-check`。GHCR で公開） | Debian 12、Python 3.12、lock の依存パッケージと、任意の依存 `cloud`（PostgreSQL のドライバー `psycopg`、LGPL-3.0）の公式の配布物を、改変せずに含む。Fiji、Cellpose、学習済みの重みは含めない。`/app/THIRD_PARTY_NOTICES.txt` に、すべての部品の版、ライセンス、その版ちょうどのソースの場所を書く（[下の節](#web-サービスの-api-のイメージ)）。提供が要るソースは、[同じパッケージに公開する](#イメージの横に公開するソース) |
-| Web サービスの解析のイメージ（`cytellect-cloud-worker`。GHCR で公開） | API のイメージと同じ Python と依存パッケージに、公式の配布元から取得した Fiji のうち、解析と画像の読み取りが使う 148 個の JAR と、Java 21 を足す。JAR は改変しない。StarDist のモデル（BSD-3-Clause）を含み、Cellpose の実行環境と重みは含めない。一覧とソースは API のイメージと同じ形（[下の節](#イメージの横に公開するソース)） |
+| Web サービスの解析のイメージ（`cytellect-cloud-worker`。GHCR で公開） | API のイメージと同じ Python と依存パッケージに、公式の配布元から取得した Fiji のうち、解析と画像の読み取りが使う 146 個の JAR と、Java 21 を足す。JAR は改変しない。StarDist のモデル（BSD-3-Clause）を含み、Cellpose の実行環境と重みは含めない。一覧とソースは API のイメージと同じ形（[下の節](#イメージの横に公開するソース)） |
 
 イメージや配布物を配る場合は、実際に組み立てた内容に対して著作権・ライセンスの表示を保持する。GPL・LGPL のコンポーネントを含む場合は、それらが求める対応するソースと再リンクの手段を用意する（Windows 版のインストーラーは次の節、Web サービスのイメージはその後の節のとおり）。
 
@@ -99,15 +99,19 @@ GPL、LGPL、MPL、EPL などの部品は、イメージに入れた版ちょう
 |---|---|
 | 場所 | イメージと同じ GHCR のパッケージの、タグ `sources-…`。サインインなしで取れる。イメージの `/app/THIRD_PARTY_NOTICES.txt` に、タグと取り出す命令がある。公開のパッケージなので費用は出ない |
 | 中身 | `/app/THIRD_PARTY_SOURCES.json` にある部品のソース。配布元が出したままのファイルと、その SHA-256。Debian の部品は、ソースのパッケージ一式 |
-| 大きさ | API のイメージで約 500 MB（Debian 約 300、Python の部品 約 200）、解析の台で約 750 MB（Fiji と Java の約 250 MB が加わる）。部品が変わらない間は、作り直さない |
-| 順番 | `cloud-staging.yml` が、ソースをすべて取って確かめ、置いてから、イメージを置く。1 つでも取れなければ、イメージも置かない |
+| 大きさ | API のイメージで約 500 MB（Debian 約 300、Python の部品 約 200）、解析の台で約 750 MB（Fiji と Java の約 250 MB が加わる） |
+| 順番 | `cloud-staging.yml` が、ソースをすべて取って確かめ、置いてから、イメージを置く。前に置いたものは信用せず、毎回取り直す。1 つでも取れなければ、イメージも置かない |
 | 期間 | イメージを置いている間は、そのタグを消さない |
 
-Fiji のうち、イメージに入れるのは、エンジンと画像の読み取りが読む JAR（[`classpath.lock.json`](../engines/fiji/classpath.lock.json)、[`images.lock.json`](../engines/fiji/images.lock.json)、[`runtime.lock.json`](../engines/fiji/runtime.lock.json)）だけ。残りの JAR、起動用の実行ファイル、ネイティブのライブラリ（527 個）は、`scripts/prepare_engine.py --only-read` が除く。[ソースを添付しない部品](#ソースを添付しない部品)のうち、残るのは `fiji-2.18.1-SNAPSHOT.jar`、`jhotdraw-7.6.0.jar`、`scala3-compiler_3-3.3.0.jar` の 3 つで、前の 2 つはソースを取得でき、3 つ目は Apache-2.0 だった。
+Fiji のうち、イメージに入れるのは、エンジンと画像の読み取りが読む JAR（[`classpath.lock.json`](../engines/fiji/classpath.lock.json)、[`images.lock.json`](../engines/fiji/images.lock.json)、[`runtime.lock.json`](../engines/fiji/runtime.lock.json)）だけ。Java、ライセンスの本文、説明書のほかは、`scripts/prepare_engine.py --only-read` がすべて除く（JAR、起動用のファイル、マクロ、見本のスクリプトなど 679 個）。[ソースを添付しない部品](#ソースを添付しない部品)のうち、残るのは `fiji-2.18.1-SNAPSHOT.jar`、`jhotdraw-7.6.0.jar`、`scala3-compiler_3-3.3.0.jar` の 3 つで、前の 2 つはソースを取得でき、3 つ目は Apache-2.0 だった。
 
 Java は、Fiji が同梱する Azul Zulu 21.0.7+6 を、同じ版の Eclipse Temurin 21.0.7+6 に替える。Zulu の、この組み立てちょうどのソースは公開されていない。Temurin は、組み立てたソースの書庫を公開している。公開画像での核、核小体、陽性領域、以前の手順の検出は、出力の画像がバイト単位で同じだった（結果の記録の `java_executable_sha256` だけが違う）。PC 版と Docker 版の Java は替えない。
 
-JAR のソースは、Windows 版の lock と、それが固定していない分の [`engines/fiji/image-sources.json`](../engines/fiji/image-sources.json) が決める。ライセンスの本文を中に持たない JAR（BSD など）も、本文を含むソースを一緒に公開する。Fiji を更新して、どちらの一覧にもない JAR が入ると、組み立てが `image_license_unknown` か `image_source_unknown` で止まる。
+JAR のソースは、Windows 版の lock と、それが固定していない分の [`engines/fiji/image-sources.json`](../engines/fiji/image-sources.json) が決める。ライセンスの本文を中に持たない JAR（BSD など）も、本文を含むソースを一緒に公開する。Fiji を更新して、どちらの一覧にもない JAR が入ると、組み立てが `image_license_unknown` か `image_source_unknown` で止まる。一覧にソースがない JAR は、中の POM とライセンスのファイルも調べる。GPL などの名前があれば止まるので、lock の間違いにも気づく。JRuby（EPL-2.0、GPL-2.0、LGPL-2.1 のどれか）と、TensorFlow の中の Eigen（MPL-2.0）は、これで見つかった。
+
+`images.lock.json` のうち、Sun の Java Advanced Imaging（`jai-core-1.1.3.jar`、`jai-codec-1.1.3.jar`）は入れない。配ってよい条件を、配布元の表示から確かめられないため。Bio-Formats は、自分で開けない TIFF の時だけこれを呼ぶが、あっても画像は出ない。TIFF 730 件（圧縮の種類を変え、途中で切り、タグを壊したもの）で、入れた時と入れない時の画像はすべて同じで、違ったのは、開けない 39 件のエラーの文だけだった。
+
+GitHub がコミットやタグから作る書庫（`codeload.github.com`）は、作り直されて SHA-256 が変わることがある。リリースの資産か Maven のソースがある部品は、そちらを使う。変わった時は組み立てが `image_source_invalid` で止まるので、中身が同じことを確かめて、SHA-256 を替える。
 
 #### パッケージが中に持つライブラリ
 
@@ -245,7 +249,7 @@ Cytellect's own code and our own images, figures, videos and 3D assets are licen
 | Docker release | Built on the user's machine. The worker image contains Fiji, the Cellpose runtime and the `cpsam_v2` weights obtained at build time |
 | GPU image (GHCR) | The Cellpose runtime, the `cpsam_v2` weights and `engines/cellpose` (including `LICENSE.cellpose.txt`) |
 | Images of the Web service's API (`cytellect-cloud-api`, and `cytellect-cloud-check` with the tests added; public on GHCR) | Unmodified official distributions of Debian 12, Python 3.12, the locked Python packages and the optional extra `cloud` (the PostgreSQL driver `psycopg`, LGPL-3.0). No Fiji, Cellpose or pretrained weights. `/app/THIRD_PARTY_NOTICES.txt` lists every component with its version, license and the place of the source of exactly that version ([below](#images-of-the-web-services-api)). The sources that a license asks for are [published in the same package](#sources-published-beside-the-images) |
-| Image of the Web service's analysis containers (`cytellect-cloud-worker`; public on GHCR) | The Python and packages of the API image, and of Fiji from its official sources the 148 JARs that the analysis and the reading of images use, unmodified, with a Java 21. The StarDist model (BSD-3-Clause) is in it; no Cellpose runtime or weights. Its list and its sources are as those of the API image ([below](#sources-published-beside-the-images)) |
+| Image of the Web service's analysis containers (`cytellect-cloud-worker`; public on GHCR) | The Python and packages of the API image, and of Fiji from its official sources the 146 JARs that the analysis and the reading of images use, unmodified, with a Java 21. The StarDist model (BSD-3-Clause) is in it; no Cellpose runtime or weights. Its list and its sources are as those of the API image ([below](#sources-published-beside-the-images)) |
 
 When distributing an image or package, retain the copyright and license notices of what was actually assembled, and provide corresponding source and relinking materials where included GPL/LGPL components require them (for the Windows installer, as in the next section; for the images of the Web service, as in the one after it).
 
@@ -328,15 +332,19 @@ For components under the GPL, LGPL, MPL, EPL and similar licenses we publish the
 |---|---|
 | Place | The tag `sources-…` in the GHCR package of the image itself, without a sign-in. `/app/THIRD_PARTY_NOTICES.txt` in the image names the tag and the commands to get it. A public package costs nothing |
 | Content | The source of each component in `/app/THIRD_PARTY_SOURCES.json`: the files as their publishers released them, with their SHA-256; for Debian, the whole source package |
-| Size | About 500 MB for the API image (Debian 300, Python packages 200) and 750 MB for the analysis containers (250 more for Fiji and Java). It is made anew only when a component changes |
-| Order | `cloud-staging.yml` fetches and checks all sources and publishes them, and only then the image. If one cannot be had, no image is published |
+| Size | About 500 MB for the API image (Debian 300, Python packages 200) and 750 MB for the analysis containers (250 more for Fiji and Java) |
+| Order | `cloud-staging.yml` fetches and checks all sources each time, without trusting what is there already, and publishes them, and only then the image. If one cannot be had, no image is published |
 | Duration | The tag stays as long as the image is there |
 
-Of Fiji the image has only the JARs that the engine and the reader of images load ([`classpath.lock.json`](../engines/fiji/classpath.lock.json), [`images.lock.json`](../engines/fiji/images.lock.json), [`runtime.lock.json`](../engines/fiji/runtime.lock.json)). `scripts/prepare_engine.py --only-read` takes out the other JARs, the launchers and the native libraries, 527 files. Of the [components without attached source](#components-without-attached-source) three are left: `fiji-2.18.1-SNAPSHOT.jar` and `jhotdraw-7.6.0.jar`, whose sources could be had, and `scala3-compiler_3-3.3.0.jar`, which is under Apache-2.0.
+Of Fiji the image has only the JARs that the engine and the reader of images load ([`classpath.lock.json`](../engines/fiji/classpath.lock.json), [`images.lock.json`](../engines/fiji/images.lock.json), [`runtime.lock.json`](../engines/fiji/runtime.lock.json)). `scripts/prepare_engine.py --only-read` takes out all else but Java, the license texts and the README: 679 files, such as the other JARs, the launchers, the macros and the example scripts. Of the [components without attached source](#components-without-attached-source) three are left: `fiji-2.18.1-SNAPSHOT.jar` and `jhotdraw-7.6.0.jar`, whose sources could be had, and `scala3-compiler_3-3.3.0.jar`, which is under Apache-2.0.
 
 The Java that Fiji brings, Azul Zulu 21.0.7+6, is replaced by Eclipse Temurin 21.0.7+6 of the same version: the source of exactly this build of Zulu is not published, and Temurin publishes the archive it was built from. On public images the detections of nuclei, nucleoli and positive regions and the former procedure gave the same output images byte for byte (only `java_executable_sha256` in the record differs). The Windows edition and the Docker version keep their Java.
 
-The sources of the JARs are pinned by the lock of the Windows edition and, for what that leaves open, by [`engines/fiji/image-sources.json`](../engines/fiji/image-sources.json). For a JAR that brings no license text (BSD and similar) the source, which has it, is published as well. After an update of Fiji the build stops with `image_license_unknown` or `image_source_unknown` at each JAR that neither list knows.
+The sources of the JARs are pinned by the lock of the Windows edition and, for what that leaves open, by [`engines/fiji/image-sources.json`](../engines/fiji/image-sources.json). For a JAR that brings no license text (BSD and similar) the source, which has it, is published as well. After an update of Fiji the build stops with `image_license_unknown` or `image_source_unknown` at each JAR that neither list knows. Of a JAR without a source in the lists it also reads the POMs and license files inside, and stops where these name the GPL or a similar license, so a mistake in the lock is noticed. This found JRuby (EPL-2.0, GPL-2.0 or LGPL-2.1) and Eigen (MPL-2.0) inside TensorFlow.
+
+Of `images.lock.json` Sun's Java Advanced Imaging (`jai-core-1.1.3.jar`, `jai-codec-1.1.3.jar`) is left out: what its publishers say does not settle the terms under which it may be passed on. Bio-Formats asks it only for a TIFF that its own reader cannot open, and no picture comes out then either. Of 730 TIFF files (several compressions, cut off, with damaged tags) all pictures were the same with and without it. Only the error text of 39 that cannot be opened differed.
+
+An archive that GitHub makes of a commit or tag (`codeload.github.com`) can be packed anew and then has another SHA-256. Components with a release asset or a Maven source use that instead. When it changes, the build stops with `image_source_invalid`: check that the content is the same, and replace the SHA-256.
 
 #### Libraries inside the packages
 

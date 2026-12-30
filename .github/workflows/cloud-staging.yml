@@ -153,16 +153,13 @@ jobs:
           build=(docker buildx build source -f source/infra/Dockerfile.python "${context[@]}" --provenance=false
             --build-arg "CYTELLECT_CODE_REVISION=$COMMIT" --build-arg "SOURCE_DATE_EPOCH=$(git -C source log -1 --format=%ct)")
           # The package is public. The sources that the licenses of its parts ask for (docs/oss.md) stand in it before the image does,
-          # under a tag that the image names. They are the same until a part changes.
+          # under a tag that the image names. They are fetched and checked each time: whoever may push can have put another list there.
           "${build[@]}" --target cloud-list --build-arg "CLOUD_PART=$PART" --output "type=local,dest=$RUNNER_TEMP/list"
           sources=$(python3 tools/scripts/image_sources.py tag "$RUNNER_TEMP/list/THIRD_PARTY_SOURCES.json")
-          if docker buildx imagetools inspect "$image:$sources" > /dev/null 2>&1; then
-            echo "The sources are there already: $sources"
-          else
-            python3 tools/scripts/image_sources.py fetch "$RUNNER_TEMP/list/THIRD_PARTY_SOURCES.json" --output "$RUNNER_TEMP/sources"
-            printf 'FROM scratch\nLABEL org.opencontainers.image.source=https://github.com/genellect/cytellect\nCOPY . /\n' |
-              docker buildx build "$RUNNER_TEMP/sources" -f - --provenance=false --output "type=image,name=$image:$sources,push=true"
-          fi
+          python3 tools/scripts/image_sources.py fetch "$RUNNER_TEMP/list/THIRD_PARTY_SOURCES.json" --output "$RUNNER_TEMP/sources"
+          printf 'FROM scratch\nLABEL org.opencontainers.image.source=https://github.com/genellect/cytellect\nCOPY . /\n' |
+            docker buildx build "$RUNNER_TEMP/sources" -f - --provenance=false --build-arg SOURCE_DATE_EPOCH=0 \
+              --output "type=image,name=$image:$sources,push=true,rewrite-timestamp=true"
           "${build[@]}" --target "cloud-$PART" \
             --output "type=image,name=$image:$COMMIT,push=true,rewrite-timestamp=true" --metadata-file "$RUNNER_TEMP/image.json"
           digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")

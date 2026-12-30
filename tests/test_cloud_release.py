@@ -482,7 +482,7 @@ def test_the_parts_of_a_release_are_run_in_their_order_and_a_failed_one_goes_bac
         assert f"value: ${{{{ jobs.place.outputs.{part}-reached }}}}\n" in place
         assert f"      {part}-reached: ${{{{ needs.place.outputs.{part}-reached }}}}\n" in back
         assert f"      CLOUD_{part.upper()}_REACHED: ${{{{ inputs.{part}-reached }}}}\n" in place
-    # No image that a registry has under a name is taken for ours. It is only asked whether the sources are there, which come before the image.
-    assert re.findall(r"imagetools.*", staging) == ['imagetools inspect "$image:$sources" > /dev/null 2>&1; then']
+    # Nothing that a registry has under a name is taken for ours. The sources come before the image.
+    assert "imagetools" not in staging
     order = [staging.index(words) for words in ("--target cloud-list", "image_sources.py fetch", 'name=$image:$sources,push=true', 'name=$image:$COMMIT,push=true')]
     assert order == sorted(order) and staging.count("push=true") == 2

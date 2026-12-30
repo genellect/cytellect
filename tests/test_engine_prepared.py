@@ -704,15 +704,16 @@ def test_of_fiji_only_what_the_engine_reads_stays_in_a_public_image(tmp_path, mo
     assets, runtime = tmp_path / "assets", tmp_path / "fiji"
     monkeypatch.setenv("CYTELLECT_ENGINE_ASSETS", str(assets))
     files = {"jars/a.jar": b"PK", "jars/b.jar": b"PK", "plugins/c.jar": b"PK", "jars/linux64/d.jar": b"PK", "lib/linux64/e.so.1": b"\x7fELF", "fiji-linux-x64": b"\x7fELF",
-             "luts/f.lut": b"words", "java/linux64/jdk/bin/java": b"\x7fELF", "java/linux64/jdk/lib/g.jar": b"PK", "cytellect-prepared/engine/natives/h.so": b"\x7fELF"}
+             "macros/f.ijm": b"words", "fiji.bat": b"words", "licenses/a.txt": b"words", "README.md": b"words", "java/linux64/jdk/bin/java": b"\x7fELF", "java/linux64/jdk/lib/g.jar": b"PK", "cytellect-prepared/engine/natives/h.so": b"\x7fELF"}
     for name, data in files.items():
         (runtime / name).parent.mkdir(parents=True, exist_ok=True)
         (runtime / name).write_bytes(data)
     assets.mkdir()
-    for name, content in {"classpath": {"jars": ["jars/a.jar"]}, "images": {"jars": ["jars/a.jar", "jars/b.jar"]}, "runtime": {"plugins": [{"path": "plugins/c.jar"}]}}.items():
+    for name, content in {"classpath": {"jars": ["jars/a.jar"]}, "images": {"jars": ["jars/a.jar", "jars/b.jar", "jars/jai-core-1.1.3.jar"]}, "runtime": {"plugins": [{"path": "plugins/c.jar"}]}}.items():
         (assets / f"{name}.lock.json").write_text(json.dumps(content))
-    assert script().keep_what_is_read(str(runtime)) == {"jars": 3, "removed": 3}
-    assert set(listing(runtime)) == set(files) - {"jars/linux64/d.jar", "lib/linux64/e.so.1", "fiji-linux-x64"}
+    assert script().keep_what_is_read(str(runtime)) == {"jars": 3, "removed": 5}
+    assert set(listing(runtime)) == set(files) - {"jars/linux64/d.jar", "lib/linux64/e.so.1", "fiji-linux-x64", "macros/f.ijm", "fiji.bat"}
+    assert not (runtime / "macros").exists() and not (runtime / "jars/linux64").exists()
     (runtime / "jars/b.jar").unlink()
     with pytest.raises(SystemExit, match="jars/b.jar"):
         script().keep_what_is_read(str(runtime))

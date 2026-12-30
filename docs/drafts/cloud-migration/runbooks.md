@@ -253,7 +253,7 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
       cd ~/cytellect && python3 scripts/cloud_setup.py release --stop
       ```
 
-    パッケージ `cytellect-cloud-api`、`-check`、`-worker` は、初めて置かれた時から公開になる（ワークフローが作るパッケージは、リポジトリの公開の範囲を受け継ぐ。[説明](https://docs.github.com/en/packages/managing-github-packages-using-github-actions-workflows/publishing-and-installing-a-package-with-github-actions)）。画面ですることはない。**公開のパッケージは、非公開に戻せない**（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。GPL などの部品のソースは、組み立てが、イメージより先に同じパッケージに置く（[docs/oss.md](../../oss.md#イメージの横に公開するソース)）。
+    パッケージ `cytellect-cloud-api`、`-check`、`-worker` は、初めて置かれた時から公開になる（ワークフローが作るパッケージは、リポジトリの公開の範囲を受け継ぐ。[説明](https://docs.github.com/en/packages/managing-github-packages-using-github-actions-workflows/publishing-and-installing-a-package-with-github-actions)）。画面ですることはない。**公開のパッケージは、非公開に戻せない**（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。GPL などの部品のソースは、組み立てが、イメージより先に同じパッケージに置く（[docs/oss.md](../../oss.md#イメージの横に公開するソース)）。段 `cloud-list` がない古いコミットは、ソースを置けないので、新しくは組み立てられない（組み立て済みの版に戻すことはできる）。
 
     組み立てが終わると、同じ実行の `place` が、DB、API、解析の台、中継サービスの順に置く。入口の所で、API の住所（`API_ORIGIN`）がまだないので、失敗と出る。最初はこれでよい。途中の段で止まっても、直してから 19 を動かせばよい。残りは次の 2 つで行う：19 が API を呼べる相手と API の住所を、20 が中継サービスのシークレットと入口を置く。
 

@@ -79,7 +79,7 @@ FIJI_LOCKS = Path(__file__).resolve().parents[1] / "engines/fiji"
 IMAGE_SOURCES = "cytellect-image-sources/1"
 # The licenses whose text every image has in /usr/share/common-licenses, and the one that asks for no text with a program.
 COMMON = re.compile(r"(?i)apache|\bgpl|\blgpl|gnu (?:lesser |library )?general public|\bmpl\b|bsl-1\.0")
-LICENSE_FILES = re.compile(r"(?i)(?:licen[cs]e|notice|copying|copyright)|^about\.html$")
+LICENSE_FILES = re.compile(r"(?i)(?:licen[cs]e|notice|copying|copyright)|^about\.html$|^legal(?:\.\w+)?$")
 
 TEXTS = Path(__file__).resolve().parent / "image_licenses"
 DEBIAN_NOTICES = Path("/usr/share/doc")
@@ -107,8 +107,8 @@ __pycache__ beside it as well: Python goes on with what it compiled before.
 SCHEMA = "cytellect-published-sources/1"
 
 
-FIJI = """{place} holds the parts of Fiji (https://fiji.sc, GPL-3.0) that the analysis reads, each as it was released. The other JARs, the
-launchers and the native libraries of the distribution are taken out (scripts/prepare_engine.py). cytellect-prepared has the compiled
+FIJI = """{place} holds the parts of Fiji (https://fiji.sc, GPL-3.0) that the analysis reads, each as it was released. All else
+of the distribution, such as the other JARs, the launchers, the macros and the example scripts, is taken out (scripts/prepare_engine.py). cytellect-prepared has the compiled
 classes of our own engines/fiji and, taken out of jars/libtensorflow_jni-1.15.0.jar, the library of TensorFlow (Apache-2.0). The text of a
 license that a JAR does not bring is among the common licenses, or in the source of the JAR."""
 
@@ -123,8 +123,9 @@ class Sources:
     def __init__(self) -> None:
         self.parts: dict[str, dict] = {}
 
-    def file(self, name: str, license: str, url: str, sha256: str) -> None:
-        self.parts[name] = {"name": name, "license": license, "files": [{"url": url, "sha256": sha256}]}
+    def file(self, name: str, license: str, *places: tuple[str, str]) -> None:
+        """`places`: the address and the SHA-256 of each file."""
+        self.parts[name] = {"name": name, "license": license, "files": [{"url": url, "sha256": sha256} for url, sha256 in places]}
 
     def debian(self, source: str, version: str) -> None:
         self.parts[f"debian {source} {version}"] = {"name": f"debian {source} {version}", "debian": [source, version]}
@@ -168,7 +169,7 @@ def libraries(package: importlib.metadata.Distribution, texts: Path, sources: So
             if original not in SOURCES:
                 raise NoticeError(f"image_source_unknown: {name}: {library}")
             url, digest = SOURCES[original]
-            sources.file(original, "LGPL-2.1-or-later", url, digest)
+            sources.file(original, "LGPL-2.1-or-later", (url, digest))
             lines.append(f"      Source: {url}\n        SHA-256 {digest}")
     return ["  Libraries inside:", *lines] if lines else []
 
@@ -205,7 +206,7 @@ def python_packages(distributions: Iterable[importlib.metadata.Distribution], ar
         elif place:
             source = f"{place[0]}\n    SHA-256 {place[1]}"
             if cs.classify(licenses) != cs.NONE:
-                sources.file(f"{name} {version}", "; ".join(dict.fromkeys(licenses)), *place)
+                sources.file(f"{name} {version}", "; ".join(dict.fromkeys(licenses)), place)
         elif cs.classify(licenses) != cs.NONE:
             raise NoticeError(f"image_source_unknown: {name}")
         else:
@@ -230,6 +231,22 @@ def debian_packages(listing: str, notices: Path = DEBIAN_NOTICES, sources: Sourc
     return lines
 
 
+def copyleft_inside(jar: zipfile.ZipFile, passed: Iterable[str]) -> str:
+    """The first file of a JAR that names a license which asks for the source: its POMs, by the licenses that they declare, and its
+    license files, by their whole text. The lock can be wrong: it takes the licenses of libraries packed inside for those of the JAR."""
+    for name in sorted(set(jar.namelist()) - set(passed)):
+        file = name.rsplit("/", 1)[-1]
+        if file == "pom.xml":
+            said = "\n".join(cs.pom_licenses(jar.read(name).decode("utf-8", "replace")))
+        elif LICENSE_FILES.search(file) and not name.endswith(".class"):
+            said = jar.read(name).decode("utf-8", "replace")
+        else:
+            continue
+        if cs.COPYLEFT.search(said):
+            return name
+    return ""
+
+
 def fiji_parts(runtime: Path, locks: Path = FIJI_LOCKS, texts: Path = TEXTS, sources: Sources | None = None) -> list[str]:
     """The Java and the JARs of the Fiji in the image. Each is one that a lock knows by its SHA-256: a newer Fiji ends the build
     until somebody has looked where its sources are."""
@@ -244,7 +261,7 @@ def fiji_parts(runtime: Path, locks: Path = FIJI_LOCKS, texts: Path = TEXTS, sou
         java = javas.get(hashlib.sha256(release.read_bytes()).hexdigest())
         if not java:
             raise NoticeError(f"image_source_unknown: {release.parent.name}")
-        sources.file(java["name"], java["license"], java["source"]["url"], java["source"]["sha256"])
+        sources.file(java["name"], java["license"], (java["source"]["url"], java["source"]["sha256"]))
         lines += [f"- {java['name']}", f"  License: {java['license']}; its texts: {release.parent / 'legal'}", f"  Source: {java['source']['url']}",
                   f"    SHA-256 {java['source']['sha256']}"]
     for path in sorted(runtime.rglob("*")):
@@ -253,7 +270,7 @@ def fiji_parts(runtime: Path, locks: Path = FIJI_LOCKS, texts: Path = TEXTS, sou
             continue
         data = path.read_bytes()
         if path.suffix != ".jar":
-            if data[:4] == b"\x7fELF":
+            if not inside.startswith("licenses/") and inside != "README.md":
                 raise NoticeError(f"image_license_unknown: {inside}")
             continue
         digest, entry, added = hashlib.sha256(data).hexdigest(), known.get(inside, {}), more.get(inside, {})
@@ -263,14 +280,17 @@ def fiji_parts(runtime: Path, locks: Path = FIJI_LOCKS, texts: Path = TEXTS, sou
         if not source and cs.classify(licenses) != cs.NONE:
             raise NoticeError(f"image_source_unknown: {inside}")
         with zipfile.ZipFile(path) as jar:
+            if not source and (named := copyleft_inside(jar, added.get("text_only", []))):
+                raise NoticeError(f"image_source_unknown: {inside}: {named}")
             brings = any(LICENSE_FILES.search(name.rsplit("/", 1)[-1]) and not name.endswith((".class", "/")) for name in jar.namelist())
         text = added.get("text", "")
         if text and not (texts / text).is_file() or not (brings or text or source or all(map(COMMON.search, licenses))):
             raise NoticeError(f"image_license_text_missing: {inside}")
         lines += [f"- {inside}", f"  License: {'; '.join(licenses) or 'see its source'}{f'; its text: {text} at the end of this list' if text else ''}"]
         if source:
-            sources.file(inside, "; ".join(licenses) or "see its files", source["url"], source["sha256"])
-            lines += [f"  Source: {source['url']}", f"    SHA-256 {source['sha256']}"]
+            places = [(file["url"], file["sha256"]) for file in (source, *added.get("further", []))]
+            sources.file(inside, "; ".join(licenses) or "see its files", *places)
+            lines += [text for url, sha256 in places for text in (f"  Source: {url}", f"    SHA-256 {sha256}")]
     return lines
 
 

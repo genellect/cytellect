@@ -114,7 +114,9 @@ CMD ["cytellect-worker"]
 # The analysis containers of the Web service (infra/modal_analysis.py): the packages of its API, and Fiji. Neither Torch nor a model of
 # Cellpose: detection on a GPU has an image of its own. The image is public, with the sources of its GPL parts beside it (docs/oss.md).
 FROM cloud-python AS cloud-worker-base
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+# By their versions, so that a commit gives the same files whenever it is built. When Debian takes one away, the build stops here.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk=1:20220127+repack1-1 libgomp1=12.2.0-14+deb12u1 \
+    && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log /var/cache/ldconfig/aux-cache
 RUN useradd --uid 10001 --create-home app && install -d -o 10001 -g 10001 /work /work/tmp /work/matplotlib
 WORKDIR /app
 COPY --from=cloud-packages /opt/venv /opt/venv
