@@ -29,5 +29,12 @@ binding = "RELAY"
 service = "cytellect-proposal-staging"
 entrypoint = "WebSessions"
 
+# What src/log.ts writes, and nothing by itself: a line of the platform's own for each request would hold its address.
 [observability]
-enabled = false
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = false

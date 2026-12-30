@@ -1,6 +1,6 @@
 """The Web service reads the images of an import from object storage as they are on a PC (cytellect_api/cloud/files.py,
 stored_arrays.py): those that are there now, one that another took the place of, and the files that were chosen. It analyses, shows
-and exports such an image like any other, but reads no import itself: the chosen files would have to be in the storage first.
+and exports such an image like any other. The chosen files are read by a worker, not by the service itself.
 
 One file is a registered public one (spleen.oib), the others are stacks of synthetic (合成) numbers."""
 
@@ -23,6 +23,7 @@ from cytellect_api.db import (
     revisions,
     tables,
     uid,
+    waiting_fields,
 )
 from cytellect_api.files import StorageError
 from cytellect_api.storage import read_json
@@ -141,7 +142,7 @@ def test_a_fault_of_the_storage_says_nothing_about_an_imported_image(service, mo
 
 def test_an_import_goes_with_its_workspace(service):
     """Its files and those of its images, also what still lies where the browser sent it."""
-    assert {*STORED} == {fields, replaced_fields, imports, tables}
+    assert {*STORED} == {fields, replaced_fields, waiting_fields, imports, tables}
     store, objects = service.store, service.storage.objects
     [row] = store.rows(imports)
     sent = incoming_key(service.lab, row["id"], 0)
@@ -151,7 +152,9 @@ def test_an_import_goes_with_its_workspace(service):
         [image] = conn.execute(select(fields)).mappings()
         old = {**image, "id": uid(), "storage": {name: {**entry, "key": incoming_key(service.lab, uid(), "ome.tif")} for name, entry in image["storage"].items()}}
         conn.execute(replaced_fields.insert().values(**old))
-    for entry in old["storage"].values():
+        waits = {**old, "id": uid(), "storage": {name: {**entry, "key": incoming_key(service.lab, uid(), "ome.tif")} for name, entry in image["storage"].items()}}
+        conn.execute(waiting_fields.insert().values(**waits, request="r", picture="k", found={}))
+    for entry in (*old["storage"].values(), *waits["storage"].values()):
         store.files._objects.put(entry["key"], b"sent")
     for kept in objects.values():
         kept.written -= 15 * 86400  # The bucket keeps for 14 days what lies under labs/.
@@ -160,18 +163,20 @@ def test_an_import_goes_with_its_workspace(service):
     assert not objects
 
 
-def test_the_web_service_reads_no_import_yet(service):
-    """Nobody can begin one there (REMOVED_ROUTES), and without one the other routes find nothing: no job waits, and no file is written."""
+def test_the_web_service_reads_no_import_itself(service):
+    """It takes the list of the files that were chosen. Their bytes go to the storage (test_cloud_arrivals.py), and nothing is written or
+    waits for a worker until they are to be read. Without an import the other routes find nothing."""
     empty = service.client.post("/v1/workspaces", json={"title": "empty"}).json()["id"]
     announced = {"client_import_id": uid(), "files": [{"path": "a.tif", "bytes": 1}]}
     at = f"/v1/workspaces/{empty}/imports"
     jobs_before = len(service.store.rows(jobs))
     for method, url, request, status in (
-        ("POST", at, {"json": announced}, 405), ("POST", f"{at}/{uid()}/start", {}, 404), ("PUT", f"{at}/{uid()}/files/0", {"content": b"1"}, 404),
+        ("POST", at, {"json": announced}, 202), ("POST", f"{at}/{uid()}/start", {}, 404), ("PUT", f"{at}/{uid()}/files/0", {"content": b"1"}, 405),
         ("POST", f"{at}/{uid()}/files", {"json": {"files": announced["files"]}}, 404), ("GET", f"{at}/{uid()}/files", {}, 404),
         ("DELETE", f"{at}/{uid()}/files/0", {}, 404), ("PUT", f"{at}/{uid()}/arrangement", {"json": {"version": 0}}, 404), ("DELETE", f"{at}/{uid()}", {}, 404),
         ("PUT", f"/v1/workspaces/{empty}/reading", {"json": {"field_id": service.store.rows(fields)[0]["id"], "reading": None}}, 404),
     ):
         assert service.client.request(method, url, **request).status_code == status, (method, url)
-    assert service.client.get(at).json() == [] and len(service.store.rows(jobs)) == jobs_before
+    [begun] = service.client.get(at).json()
+    assert begun["state"] == "receiving" and len(service.store.rows(jobs)) == jobs_before
     assert not (service.store.root / "workspaces").exists()

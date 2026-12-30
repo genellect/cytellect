@@ -3,10 +3,13 @@
 import functools
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
 import sys
+import threading
+import warnings
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +21,7 @@ import pytest
 # well: the image of the Web service names its own.
 DEVELOPER_SERVICES = re.compile(
     r"CYTELLECT_(CELLPOSE_REMOTE_\w+|MODAL_PROXY_\w+|PROPOSAL_URL|PROPOSAL_TOKEN|CLOUD_ACCOUNT_FILE|DATABASE_(DIRECT_)?URL"
-    r"|OBJECT_\w+"
+    r"|OBJECT_\w+|ERROR_DSN"
     r"|RUNTIME|ENVIRONMENT)")
 
 
@@ -32,6 +35,20 @@ def _without_developer_services(monkeypatch):
 def _a_disk_with_room(monkeypatch):
     """The tests do not depend on what is free on this computer; those of a full disk make one (test_capacity.py)."""
     monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(total=2**40, used=0, free=2**40))
+
+
+@pytest.fixture(autouse=True)
+def _the_log_of_the_service_ends_with_its_test(monkeypatch):
+    """A command of the Web service that runs in the process of the tests takes over the log and the errors of it (cloud/logs.py)."""
+    root = logging.getLogger()
+    level = root.level
+    for place, name in ((sys, "excepthook"), (sys, "unraisablehook"), (threading, "excepthook"), (warnings, "showwarning")):
+        monkeypatch.setattr(place, name, getattr(place, name))
+    yield
+    if taken := [handler for handler in root.handlers if type(handler).__module__ == "cytellect_api.cloud.logs"]:
+        root.setLevel(level)
+        for handler in taken:
+            root.removeHandler(handler)
 
 
 # Every other writer waits for an open write transaction, so it touches the database only (docs/architecture.md, Database

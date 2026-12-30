@@ -359,6 +359,27 @@ def test_planes_that_could_not_be_read_for_a_moment_come_with_the_next_start(ben
     assert not view["without_picture"] and pixels(bench, now)[0] == right and now["metadata"]["condition"] == "treated" and left_out(bench) == {"a": "dust"}
 
 
+def test_a_new_image_that_lacks_planes_for_a_moment_is_whole_when_the_reading_ends(bench, monkeypatch):
+    """The same job tries it once more, when everything else is there: nobody has to start the import again."""
+    content, planes = stack()
+    whole, broken, finish = importing.plane_of, [True], worker.Pass.finish
+
+    def plane_of(opened, picture, c, z, t):
+        if z == 2 and broken[0]:
+            raise OSError(5, "Input/output error")
+        return whole(opened, picture, c, z, t)
+
+    def finished(reading, last):
+        broken[0] = False
+        return finish(reading, last)
+
+    monkeypatch.setattr("cytellect_analysis.import_sets.WAITS", (0.0,))
+    monkeypatch.setattr(importing, "plane_of", plane_of)
+    monkeypatch.setattr(worker.Pass, "finish", finished)
+    view = chosen(bench, [("a.tif", content)])
+    assert not view["without_picture"] and pixels(bench, bench.fields()["a"])[0] == planes.sum(axis=0).astype(np.uint32).tobytes()
+
+
 def refusing(monkeypatch, **reasons):
     """A reading that gives no image for these names, and says why. The names it was asked for, in their order."""
     calls, whole = [], importing.Reading._read
@@ -1155,7 +1176,7 @@ def test_every_file_of_an_import_lies_in_its_folder(bench, way):
         WATCHED.clear()
     assert all(view["state"] == "done" for view in views) and rows(bench)
     homes = [store / "workspaces" / bench.wid / "imports" / view["id"][:8] for view in views] + [store / "workspaces" / bench.wid / "fields", store / "runs"]
-    written = [name for name in WRITTEN if not Path(name).name.startswith("cytellect.") and "sqlite" not in name]
+    written = [name for name in WRITTEN if not Path(name).name.startswith("cytellect.") and "sqlite" not in Path(name).name]
     assert len(written) > len(ELSEWHERE)
     for name in written:
         place = Path(os.path.normpath(name))
