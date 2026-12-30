@@ -133,7 +133,15 @@ LATE = ("matplotlib", "scipy", "skimage", "pandas", "statsmodels", "boto3", "sen
 START = f"""
 import sys, uvicorn
 from cytellect_api import cli
-uvicorn.run = lambda application, **options: uvicorn.Config(application, factory=options["factory"]).load()
+
+def run(application, **options):
+    from fastapi.testclient import TestClient
+    config = uvicorn.Config(application, factory=options["factory"])
+    config.load()
+    with TestClient(config.loaded_app) as client:  # With what it does once it has started.
+        assert client.get("/v1/health").status_code == 200
+
+uvicorn.run = run
 sys.argv = ["cytellect", "serve"]
 cli.main()
 print(*sorted({{*{LATE}}} & {{*sys.modules}}))
@@ -146,7 +154,7 @@ def test_the_start_takes_along_nothing_that_the_first_answer_does_not_need(tmp_p
     reporter = "https://key@errors.invalid/1"  # of nobody
     values = {**configured("staging", tmp_path), "CYTELLECT_ERROR_DSN": reporter, "MODAL_TOKEN_ID": "a", "MODAL_TOKEN_SECRET": "b"}
     ended = subprocess.run([sys.executable, "-c", START], capture_output=True, text=True, cwd=ROOT, env={**without_ours(), **values})
-    assert (ended.returncode, ended.stdout) == (0, "\n"), ended.stderr
+    assert (ended.returncode, ended.stdout.splitlines()[-1:]) == (0, [""]), (ended.stdout, ended.stderr)
 
 
 def connected(pool):

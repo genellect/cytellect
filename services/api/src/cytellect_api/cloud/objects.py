@@ -162,6 +162,10 @@ class Objects:
                                   request_checksum_calculation="when_required", response_checksum_validation="when_required"))
             return self._made
 
+    def prepare(self) -> None:
+        """So that the first who asks for a file does not wait for the library."""
+        _ = self._client
+
     @classmethod
     def open(cls, settings: Settings) -> "Objects":
         return cls(settings.object_endpoint, settings.object_bucket, settings.object_access_key_id,

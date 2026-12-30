@@ -6,11 +6,13 @@ What is left of an error is its type and the line of our code where it arose.
 """
 
 import atexit
+import contextlib
 import functools
 import json
 import logging
 import math
 import os
+import queue
 import re
 import secrets
 import sys
@@ -19,7 +21,7 @@ import time
 import traceback
 import warnings
 from collections.abc import Mapping
-from contextvars import ContextVar
+from contextvars import Context, ContextVar, copy_context
 from datetime import UTC, datetime
 from typing import Any
 
@@ -153,22 +155,37 @@ def install() -> None:
 
 def connect() -> None:
     """Begins to tell the service for errors, where CYTELLECT_ERROR_DSN has its address. After read_secrets(), which brings it. Its library
-    is loaded for the first error: at the start it would keep everyone waiting for a third of a second."""
+    is loaded for the first error, for which no start waits, and in a thread, for which no request waits: not that of the error, nor one
+    that fails while the library is loaded, which can be this thread's own (`__del__`)."""
     global report
-    address, before, loading = os.environ.get("CYTELLECT_ERROR_DSN"), report, threading.Lock()
+    address, before = os.environ.get("CYTELLECT_ERROR_DSN"), report
     if not address:
         return
+    # Its put() may be interrupted by another one of the same thread. Never released, the lock lets one thread through.
+    noted: queue.SimpleQueue[tuple[Context, BaseException]] = queue.SimpleQueue()
+    once = threading.Lock()
 
-    def first(error: BaseException) -> object:
+    def pass_on() -> None:
+        with contextlib.suppress(queue.Empty):
+            while True:
+                context, error = noted.get_nowait()
+                context.run(report, error)
+
+    def load() -> None:
         global report
-        with loading:  # The second of two errors at the same moment waits, and is told too.
-            if report is first:
-                try:
-                    report_to(address)
-                except Exception as failed:  # Of an address that is none: the service works without.
-                    report = before
-                    log("process_error", "ERROR", **described(failed))
-        return report(error)
+        try:
+            report_to(address)
+        except Exception as failed:  # Of an address that is none: the service works without.
+            report = before
+            log("process_error", "ERROR", **described(failed))
+        pass_on()
+
+    def first(error: BaseException) -> None:
+        noted.put((copy_context(), error))  # With the number of the request.
+        if once.acquire(blocking=False):
+            threading.Thread(target=load).start()  # The end of the process waits for it.
+        elif report is not first:  # It was loaded a moment ago.
+            pass_on()
 
     report = first
 
