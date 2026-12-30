@@ -42,6 +42,8 @@ export interface Unread {
   /** Where the marks stand, in the name or the folder of one image, with □ in their place (WT_□_2): two counts of one name are told apart by it. */
   where?: string;
 }
+/** What a name says at a place: `key` is the same for all that say the same, `text` is how it is written. */
+export interface Said {key: string; text: string}
 export interface Proposal {
   /** What each mark would be: a run, an animal, or a group where the names tell no groups. */
   kind: "run" | "animal" | "group";
@@ -63,7 +65,7 @@ export interface ExperimentReading {
   unread: Unread[];
   /** Whatever the names of each field say but the count of the image, used or not: what stands at each place where they can differ (its `group`,
    * `second` and `unit` as they are read, a day, a mark, a word, and the `place` that the image lies in). */
-  said: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  said: ReadonlyMap<string, ReadonlyMap<string, Said>>;
   /** At most one, where the names tell no runs and no animals, or one run for all the images. */
   proposal: Proposal | null;
 }
@@ -341,12 +343,17 @@ function individuals(marks: ReadonlyArray<Told | null>, {groups, group, beside, 
   const one = opposite === "sides" || !several || !born(groups?.values ?? []) && marks.every((mark, field) => !mark || inside(mark, field));
   return marks.map((_, field) => one ? "" : beside(field));
 }
+/** Words with a number written on to them that count repeats, samples or people, as the names of folders. BR1/WT, BR1/KO, BR2/WT, BR2/KO and KO1/DMSO,
+ * KO1/drug, KO2/DMSO, KO2/drug have the same form: that the first are repeats and the others two lines, only the word can tell. A word that is
+ * not here is taken for a name: its images stay one run, and the number is said. */
+const COUNTS_REPEATS = /^(?:br|tr|ex|tests?|if|ip|chip|bio|biol|pt|pat|hd|ms|tx|stain(?:ing)?|\u691c\u4f53|\u57f9\u990a|\u8a66\u884c|\u56de|\u6a19\u672c|\u8a66\u6599|\u30b5\u30f3\u30d7\u30eb)$/i;
 /** A numbered folder that holds the same groups as the next is a run (1/WT, 1/KO, 2/WT, 2/KO; Dataset I, Dataset II), but
- * not one in the folder of a group (WT/1, KO/1), nor a number that is written on to a word (KO1/DMSO, KO2/DMSO). Letters are the panels of a figure (Fig 4/C, 2A). `groups`: the places
+ * not one in the folder of a group (WT/1, KO/1), nor one whose number belongs to its name (KO1/DMSO, KO2/DMSO). Letters are the panels of a figure (Fig 4/C, 2A). `groups`: the places
  * that tell the groups; `cells`: what they say. */
-function numberedFolder(columns: readonly Column[], groups: readonly Column[], cells: Values): Column | undefined {
+function numberedFolder(columns: readonly Column[], groups: readonly Column[], cells: Values, names: Names): Column | undefined {
+  const inName = (level: number, field: number, {start}: Mark) => {const name = names.at(level, field), word = /(\p{L}+)[ _.-]?$/u.exec(name.slice(0, start));return !!word && (/[ _.-]$/.test(word[0]) ? BORN.test(word[1].toLowerCase()) : !COUNTS_REPEATS.test(word[1]));};
   return groups.length ? columns.find(column => {
-    const {level, kind, marks, ids} = column, told = marks.every(mark => mark?.says === "mark" && REPEATED.test(mark.name)), plain = marks.every(mark => mark?.says === "number" && /^\d+$/.test(mark.key)) && !marks.some(mark => mark!.glued) && counting(marks.map(mark => mark!.value));
+    const {level, kind, marks, ids} = column, told = marks.every(mark => mark?.says === "mark" && REPEATED.test(mark.name)), plain = marks.every(mark => mark?.says === "number" && /^\d+$/.test(mark.key)) && !marks.some((mark, field) => inName(level, field, mark!)) && counting(marks.map(mark => mark!.value));
     return level !== STEM && kind === "number" && (told || plain) && groups.every(own => own.level > level) && !columns.some(other => other !== column && other.level === level) && crossed(ids, cells);
   }) : undefined;
 }
@@ -395,7 +402,7 @@ function unitsOf(known: Known): Units {
   // A day is a run when at least two groups were taken on it, the same ones on several days.
   const days = date && [...holders(keysOf(date))].filter(([id]) => id).map(([, fields]) => new Set(fields.map(field => group[field])).size);
   if (date && crossed(keysOf(date), group) && days!.filter(count => count > 1).length > days!.length / 2) return made("run", date);
-  const folder = numberedFolder(columns, groups?.factor.columns ?? [], joint(size, group, second));
+  const folder = numberedFolder(columns, groups?.factor.columns ?? [], joint(size, group, second), names);
   if (folder) return {...made(opposite === "sides" ? "animal" : "run", folder.marks.map((mark, field): Told => ({key: mark!.key, text: names.at(folder.level, field), level: folder.level, start: mark!.start}))), column: folder};
   const sample = numberedSample(known);
   if (sample) return {...made("run", sample.marks.map((mark): Told | null => mark && {key: mark.key, text: mark.text, level: sample.level, start: mark.start})), column: sample};
@@ -485,18 +492,18 @@ function whereOf(names: Names, at: ReadonlyArray<{level: number; start: number; 
  * a word. Only the count of the images goes without saying: the number at the end of a name, and what names call one
  * (Pos0, field 3). `cells`: what is taken for the same group and the same run or animal; 0 where there is no group.
  * `tell`: is given all that a field says there instead, also where something else says it already. */
-function unsaid(names: Names, columns: readonly Column[], cells: Values, named: readonly Values[], taken: ReadonlyArray<string | null>, tell?: (field: number, place: string, key: string) => void): Rest[] {
+function unsaid(names: Names, columns: readonly Column[], cells: Values, named: readonly Values[], taken: ReadonlyArray<string | null>, tell?: (field: number, place: string, key: string, text: string) => void): Rest[] {
   const {size} = names, found: Rest[] = [];
   let known = joint(size, cells, ...named), turn = 0;
   const look = (why: Unread["why"], keys: ReadonlyArray<string | null>, of: ReadonlyArray<string | null>, marks: Rest["marks"] = null, at: Parameters<typeof whereOf>[1] = []) => {
     turn++;
-    if (tell) return keys.forEach((key, field) => {if (key !== null) tell(field, `${why === "place" ? "place" : "mark"} ${turn}`, why === "place" ? of[field]! : key);});
+    if (tell) return keys.forEach((key, field) => {if (key !== null) tell(field, `${why === "place" ? "place" : "mark"} ${turn}`, why === "place" ? of[field]! : key, of[field] ?? key);});
     const ids = numbered(keys.map((key, field) => cells[field] ? key : null));
     if (!follows(ids, known) && !follows(numbered(of), known)) {found.push({why, of, marks, where: whereOf(names, at)});known = joint(size, known, numbered(of));}
   };
   /** Of several things that a path says, those that not all images put together have. */
   const lookAll = (why: Unread["why"], said: ReadonlyArray<ReadonlyMap<string, string>>) => {
-    if (tell) return said.forEach((all, field) => {for (const [key, text] of all) tell(field, `word ${key}`, text);});
+    if (tell) return said.forEach((all, field) => {for (const [key, text] of all) tell(field, `word ${key}`, "", text);});
     const shared = new Map([...holders(cells)].map(([cell, fields]) => [cell, new Set([...said[fields[0]].keys()].filter(key => fields.every(field => said[field].has(key))))])), own = said.map((all, field) => [...all].filter(([key]) => !shared.get(cells[field])!.has(key)));
     look(why, own.map(all => all.map(([key]) => key).sort().join("|") || null), own.map(all => all.map(([, text]) => text).join(" ") || null));
   };
@@ -573,7 +580,7 @@ export function sharedPlace(fields: readonly NamedField[]): {run: string | null;
 /** The reading of the fields without the odd ones: these have no group, and the words that only they have are said. */
 function beside(all: readonly Named[], odd: Odd): ExperimentReading {
   const reading = read(all.filter((_, field) => !odd.has(field))), alone = [...odd].map(([field, text]) => [all[field].id, text] as const), marks = [...new Set(alone.map(([, text]) => text))].filter(Boolean);
-  return {...reading, fields: new Map([...reading.fields, ...alone.map(([id]) => [id, {group: null, second: null, unit: null}] as const)]), said: new Map([...reading.said, ...alone.map(([id, text]) => [id, new Map([["alone", text]])] as const)]), unread: marks.length ? [...reading.unread, {why: "word", marks, of: new Map(alone)}] : reading.unread};
+  return {...reading, fields: new Map([...reading.fields, ...alone.map(([id]) => [id, {group: null, second: null, unit: null}] as const)]), said: new Map([...reading.said, ...alone.map(([id, text]) => [id, new Map([["alone", {key: text, text}]])] as const)]), unread: marks.length ? [...reading.unread, {why: "word", marks, of: new Map(alone)}] : reading.unread};
 }
 function read(all: readonly Named[]): ExperimentReading {
   const names = new Names(all.map(({path}) => path)), {size} = names, again = copies(names);
@@ -582,7 +589,7 @@ function read(all: readonly Named[]): ExperimentReading {
   if (foreign.size) return beside(all, foreign);
   const varied = columns.filter(column => varies(column.ids) && !repeated(column, names)), said = varied.filter(({kind}) => kind === "word" || kind === "amount");
   // Where folders name the groups, words of the files that only go with one run are how it was written then.
-  const outer = said.filter(({level}) => level !== STEM), folders = joint(size, ...outer.map(({ids}) => ids)), run = joint(size, keysOf(names.outermost("run")), numberedFolder(varied, outer, folders)?.ids ?? joint(size)), habits = varies(folders) ? said.filter(({level, ids}) => level === STEM && follows(ids, run)) : [];
+  const outer = said.filter(({level}) => level !== STEM), folders = joint(size, ...outer.map(({ids}) => ids)), run = joint(size, keysOf(names.outermost("run")), numberedFolder(varied, outer, folders, names)?.ids ?? joint(size)), habits = varies(folders) ? said.filter(({level, ids}) => level === STEM && follows(ids, run)) : [];
   const words = said.filter(column => !habits.includes(column)), chosen = telling(words, size), odd = new Map([...strangers(words, joint(size, ...chosen.map(({ids}) => ids))), ...remarks(words, folders)]);
   if (odd.size) return beside(all, odd);
 
@@ -650,14 +657,14 @@ function read(all: readonly Named[]): ExperimentReading {
   const put = shown ? shown.at.map((at, field) => at < 0 ? null : `${at} ${second[field]} ${units.ids[field]}`) : all.map(() => "");
   const rest = unsaid(names, columns, numbered(put), unread.map(({of}) => numbered(all.map(({id}) => of.get(id)))), all.map(({taken}) => taken)).slice(0, notes || many ? 1 : undefined);
   const fields = new Map(all.map(({id}, field) => [id, {group: shown && shown.at[field] >= 0 ? shown.at[field] : null, second: two ? order.get(second[field]) ?? null : null, unit: units.told[field] && unit(units.told[field])}]));
-  const said_ = all.map(({id}) => {const {group, second, unit} = fields.get(id)!;return new Map([["group", group], ["second", second], ["unit", unit?.id]].flatMap(([place, own]) => own == null ? [] : [[`${place}`, `${own}`] as const]));});
+  const said_ = all.map(({id}) => {const {group, second, unit} = fields.get(id)!;return new Map([["group", group], ["second", second], ["unit", unit?.id]].flatMap(([place, own]) => own == null ? [] : [[`${place}`, {key: `${own}`, text: `${own}`}] as const]));});
   // The run by which the images are told is said once, also where the name of the file says it again (N=1/WT_N=1_1).
   const itsRun = ({marks}: Column) => !!units.column && marks.every((mark, field) => mark?.name === units.column!.marks[field]?.name && mark?.key === units.column!.marks[field]?.key);
   const grouping = new Set([...groups?.factor.columns ?? [], ...further.flatMap(({factor}) => factor.columns)]);
-  for (const says of ["run", "animal", "date"] as const) names.every(says).forEach((told, at) => told.forEach((own, field) => {if (own) said_[field].set(`${says} ${at}`, own.key);}));
-  names.outermost("lens").forEach((own, field) => {if (own) said_[field].set("lens", own.text.toLowerCase());});
-  unsaid(names, varied.filter(column => !grouping.has(column) && !itsRun(column)), joint(size), [], all.map(({taken}) => taken), (field, place, key) => said_[field].set(place, key));
-  unread.forEach(({why, of}, at) => {if (why === "mark" || why === "word") all.forEach(({id}, field) => {const text = of.get(id);if (text !== undefined) said_[field].set(`unread ${at}`, text);});});
+  for (const says of ["run", "animal", "date"] as const) names.every(says).forEach((told, at) => told.forEach((own, field) => {if (own) said_[field].set(`${says} ${at}`, {key: own.key, text: own.text});}));
+  names.outermost("lens").forEach((own, field) => {if (own) said_[field].set("lens", {key: own.text.toLowerCase(), text: own.text});});
+  unsaid(names, varied.filter(column => !grouping.has(column) && !itsRun(column)), joint(size), [], all.map(({taken}) => taken), (field, place, key, text) => said_[field].set(place, {key, text}));
+  unread.forEach(({why, of}, at) => {if (why === "mark" || why === "word") all.forEach(({id}, field) => {const text = of.get(id);if (text !== undefined) said_[field].set(`unread ${at}`, {key: text, text});});});
   return {
     groups: shown?.values ?? [], control: shown && controlOf(shown.values),
     second: two ? fitted(levels.map(([, [field]]) => further_(field))) : [],

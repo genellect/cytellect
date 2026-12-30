@@ -60,7 +60,7 @@ import {underWay} from "@/lib/workspace/imports";
 import {planOf} from "@/lib/workspace/import-plan";
 import {useImports} from "@/lib/workspace/use-imports";
 import {putAway,savedTold,saveTold,type Told} from "@/lib/workspace/import-report";
-import {addedTo,byNames,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
+import {addedTo,byNames,firstShown,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
 import {axisNote,choiceOf,type ReadingChoice} from "@/lib/flow/image-reading";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
@@ -907,7 +907,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
     setAdded(previous=>new Set([...previous,...byNames(fresh.filter(id=>imports.arrived.includes(id)||waited.arrange.includes(id)),brought,previous)]));queueDetection(fresh);
     // The image on screen stays, and the first one that came is the first one shown.
-    const shown=fields.find(value=>!fresh.includes(value.id))?.id??fresh[0];setSelected(previous=>{if(!previous)byItself.current=shown;return previous||shown;});});
+    const shown=firstShown(fields,fresh,taken.current);setSelected(previous=>{if(!previous)byItself.current=shown;return previous||shown;});});
   useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));},[arrived]);
   /** The fields without a result whose nuclei were detected, or wait to be: a change of the stain detects them again. */
   const undetected=()=>fields.filter(value=>!r.hasAnalysis(value.id)&&(detectQueue.includes(value.id)||!!r.progress[value.id]||!!r.candidateResult(value.id,"nuclei"))).map(value=>value.id);

@@ -58,6 +58,9 @@ describe("run and group suggestions for unassigned fields (#284 W6)", () => {
     const many = ["WT", "KO"].flatMap(group => [1, 2].flatMap(mouse => ["x3", "x8"].flatMap(dose => [1, 2].flatMap(slice => [1, 2].map(at => `Rep1/${group}/${mouse}/${dose}_s${slice}_${at}.tif`))))), places = unusedMarks(many.map(path => ({id: path, paths: [path]})));
     expect(places.map(({where, marks}) => `${where} ${marks.map(({mark, ids}) => `${mark}:${ids.length}`).join(" ")}`)).toEqual(["□_s1_1 x3:16 x8:16", "x3_□_1 s1:16 s2:16", "□/ 1:16 2:16"]);
     expect(unusedText(places)).toBe("名前にあり、群に使っていない印：x3、x8 / s1、s2 / 1、2");expect(marksText({where: "", marks: Array.from({length: 24}, (_, at) => ({mark: `${at + 1}`, ids: []}))})).toBe("1〜24");
+    // Marks are named as they are written, and so are two days of which each has one group.
+    const said = (...paths: string[]) => {const all = paths.map(path => ({id: path, paths: [path]})), made = suggestAssignments(pair, all.map(own => ({...own, label: own.id}))), design = applySuggestions({...pair, runs: [{...pair.runs![0]}]}, made, made[0].groupLabel).design;return unusedText(unusedMarks(all, design));};
+    expect(said("20250310/WT/stack/1.tif", "20250310/WT/stack/2.tif", "20250317/KO/stack/1.tif", "20250317/KO/stack/2.tif")).toContain("20250310、20250317");
     // A day that was not used gives a new run its name, and what is not the same for all gives none.
     const days = ["240512/WT_1.tif", "240512/WT_2.tif", "240512/KO_1.tif", "240519/WT_1.tif", "240519/WT_2.tif"].map(path => ({id: path, paths: [path]}));
     expect(sharedName(days, ["240519/WT_1.tif", "240519/WT_2.tif"])).toEqual({run: "240519", group: "WT"});expect(sharedName(days, ["240512/WT_1.tif", "240519/WT_1.tif"]).run).toBeNull();

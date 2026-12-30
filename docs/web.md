@@ -366,7 +366,7 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
   often mean something else are left out (`HC`, `basal`, `blank`), and so is `naive` beside primed or memory cells.
 - A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」, 「一回目」), an n that holds the same groups as the next (`N=1`; `n1` where it
   holds several images, as it may count them else; neither within a wild type and a knockout, where it may be an animal), a day on which several groups were taken, or a numbered
-  folder that holds the same groups as the next (not `KO1`, `KO2`: there the number belongs to the name). An animal is what the names call one (`mouse12`, `donor2`, 「患者A」, 「3 匹目」); it
+  folder that holds the same groups as the next (`BR1`, `Pt1`, 「検体1」 by a list of such words; not `KO1`, `KO2`: there the number belongs to the name. Both have the same form, so an unknown word is taken for a name, its images stay one run, and the numbers are said). An animal is what the names call one (`mouse12`, `donor2`, 「患者A」, 「3 匹目」); it
   holds several groups only where they are written inside it, and the same number in two groups is two animals.
 - A number at the end of a name counts images. So does a folder whose name is only a position with a number, as
   microscopes make them (`XY01`, `Position001`, `Series003`, `Scene-01`, `Point0001`, `Image_0001`, 「視野1」), wherever it

@@ -98,6 +98,15 @@ describe("the studies evaluated first, on which the rules were corrected since",
     ["S-BIAD1444, two sets of one mutant", "{WT/WT|c8-1_set1/c8-1_set1|c8-1_set2/c8-1_set2}-00{1|2|3}.tif", "WT* | c8-1; one run; unread mark: set1 set2"],
     ["zenodo.25298682, one coating with a blank and with a hyphen", "{ZnO PEEK|TiO2-PEEK|UV ZnO-PEEK|UV TiO2-PEEK} ({1|2}).png", "TiO2 | ZnO × PEEK | UV PEEK; one run"],
   ]));
+  it.each(["BR", "TR", "Ex", "Test", "IF", "IP", "Chip", "Bio", "Biol", "Pt", "Pat", "HD", "ms", "Tx", "Stain", "\u691c\u4f53", "\u57f9\u990a", "\u8a66\u884c", "\u56de"])("%s with a number counts the folders that hold the same groups; a number that belongs to a name does not", word => {
+    for (const names of [`${word}{1|2|3}/{WT|KO}/{1|2}.tif`, `Fig1/${word}{1|2|3}/{WT|KO}/{1|2}.tif`, `${word}{1|2|3}/20250310/{WT|KO}/{1|2}.tif`]) {
+      const {groups, units: {count, matched}} = read(names);
+      expect([groups, count, matched], names).toEqual([["WT", "KO"], 3, true]);
+    }
+  });
+  it("the number of a line, a guide or a clone makes no run", () => {
+    for (const word of ["KO", "KO_", "sg", "sh", "NCL", "MKL"]) expect(read(`${word}{1|2|3}/{DMSO|ActD}/{1|2}.tif`).units.count, word).toBe(1);
+  });
   // What the study holds stands before the names.
   it("what is left unread there", () => check([
     ["zenodo.7005090: C is the control, P the compression", "{24hr|48hr}_{C1|C2|P1|P2}_{72|73|74}_MIP_ACB.tif", "no groups; one run; unread mark: C1 C2 P1 P2; unread word: 24hr 48hr; offered as 2 groups: C P"],
