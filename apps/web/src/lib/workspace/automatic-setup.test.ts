@@ -199,6 +199,28 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     // Images that are measured keep the colour that they were measured with; the later ones have what their own pixels say.
     expect(inSteps([[like], told], {a: {measured: true}})).toEqual({a: "c1", b: "c2", c: "c2", d: "c2", e: "c2"});
   });
+  it("follows a person who set a wrong name right, for the later images whose files say the same", () => {
+    const wrong = (id: string): SetupField => named(id, ["DAPI", "GFP", null]);
+    const said = (id: string, nuclei: string, decided?: "name", stains: Array<string | null> = ["DAPI", "GFP", null]): SetupField => {const file = wrong(id).channels as never;
+      return {...wrong(id), ...rolesSaved({decided, fileChannels: file, channels: wrong(id).channels.map((channel, at) => ({...channel, stain: stains[at], label: stains[at] ?? channel.label, role: channel.id === nuclei ? "nuclear" : "measure", stainSource: "assignment"})) as never}, false)};};
+    const nuclei = (...before: SetupField[]) => nuclearItems([...before, wrong("later")]).map(({fieldIds, proposed, decided, channels}) => [fieldIds, proposed, decided, channels.map(({stain}) => stain)]);
+    // Nobody has said anything against it: the name.
+    expect(nuclei(said("a", "c1", "name"), said("b", "c1", "name"))).toEqual([[["later"], "c1", "name", ["DAPI", "GFP", null]]]);
+    expect(nuclei(said("a", "c2"), said("b", "c2"))).toEqual([[["later"], "c2", "image", ["DAPI", "GFP", null]]]);
+    // Also when the person called them otherwise: the same names mean the same.
+    expect(nuclei(said("a", "c2", undefined, ["GFP", "DAPI", null]))).toEqual([[["later"], "c2", "image", ["GFP", "DAPI", null]]]);
+    // None of the colours shows nuclei, whatever they are called.
+    expect(nuclei(said("a", ""))).toEqual([]);
+    // One image of several was set right for itself; the others stand as they are called.
+    expect(nuclei(said("a", "c2"), said("b", "c1", "name"), said("c", "c1", "name"))).toEqual([[["later"], "c1", "name", ["DAPI", "GFP", null]]]);
+    // Other names: nothing was said of them.
+    expect(nuclearItems([said("a", "c2"), named("later", ["Hoechst", "NPM1", null])])).toMatchObject([{proposed: "c1", decided: "name"}]);
+  });
+  it("says nothing of a measured image whose results could not be read", () => {
+    const image = {...named("a", ["DAPI", null]), measured: true};
+    expect(nuclearItems([image])).toHaveLength(1);
+    expect(nuclearItems([{...image, unread: true}])).toEqual([]);
+  });
   it("takes back the only colour when images of another one come, in any order", () => {
     const image = (path: string, stain: string | null = null): SetupField => ({id: path, label: path, paths: [path], taken: "x", channels: [{id: stain ? "dapi" : "c1", label: stain ?? "c1", stain, role: null, stainSource: stain ? "filename" : "unresolved"}],
       ...takenAs({read: undefined, width: 1, height: 1, channels: [{id: "c1"}] as never, paths: [path]})});

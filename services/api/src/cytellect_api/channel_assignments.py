@@ -166,7 +166,8 @@ def with_nuclear(effective, channel):
     if channel is None:
         return effective
     others = [entry for entry in effective["assignments"] if entry["channel_id"] != channel]
-    return {**effective, "assignments": [*others, {"channel_id": channel, "stain": None, "role": "nuclear"}]}
+    # The page proposes it: nobody has said it yet.
+    return {**effective, "decided": "image", "assignments": [*others, {"channel_id": channel, "stain": None, "role": "nuclear"}]}
 
 
 def validate_assigned_roles(recipe, snapshot):

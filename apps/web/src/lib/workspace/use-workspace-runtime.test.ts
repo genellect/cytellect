@@ -3,7 +3,7 @@ import {describe, expect, it, vi} from "vitest";
 import {ApiError} from "../api";
 import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe, sameRuntimeRecipe} from "./use-workspace-runtime";
 import type {AssistantMessage, createApiAdapter, ImportedField, Recipe, SavedResult, SelectionEntry, ValidatedProposal} from "./api-adapter";
-import type {ReviewData, ReviewTarget} from "./review-preview";
+import {ROLES_UNREAD, type ReviewData, type ReviewTarget} from "./review-preview";
 import type {ChannelDefinition} from "./grouping";
 const nuclear:ChannelDefinition={token:"c4",stain:"DAPI",role:"nuclear",evidence:"user"};
 function result(id:string,field="f1"):SavedResult{return {revision:id,field,rows:[],masks:{regions:[{id:17,points:[[1,1],[3,1],[3,3]]}],metadata:{mask_revision_id:id}},exclusions:[]};}
@@ -256,6 +256,16 @@ describe("functional workspace runtime",()=>{
       const measured=runtime.run("nuclei").catch(()=>undefined);await Promise.all(saved);
       expect(written().slice(0,2)).toEqual(["A","B"]);expect(runtime.experiment()?.groups[0].label).toBe("B");await measured;
       expect(most).toBe(1);expect(startWorkspaceRun.mock.calls.length).toBeLessThanOrEqual(2);expect(runtime.getSnapshot().busy).toBe(false);
+    });
+    it("lets two actions that were chosen meanwhile run one after the other",async()=>{
+      const {runtime,adapter,writeSpecification,detection,begin,finish}=await detecting();begin();
+      const write=writeSpecification.getMockImplementation()!,saving=Promise.withResolvers<void>();
+      writeSpecification.mockImplementationOnce(async(...value)=>{await saving.promise;return write(...value);});
+      const saved=runtime.saveExperiment(design("A"));await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(2));
+      const setPixelSize=vi.fn(async(_workspace:string,_ids:readonly string[],x:number)=>{await new Promise(resolve=>setTimeout(resolve,x*5));});Object.assign(adapter,{setPixelSize});
+      const both=[2,1].map(size=>runtime.setPixelSize(["f1"],size,size));
+      saving.resolve();finish();await Promise.all([saved,detection.catch(()=>undefined),...both]);
+      expect(setPixelSize.mock.calls.map(call=>call[2])).toEqual([2,1]);expect(runtime.getSnapshot().busy).toBe(false);
     });
     it("says why it could not be saved, and the detection goes on",async()=>{
       const {runtime,writeSpecification,detection,begin,finish}=await detecting();begin();
@@ -578,6 +588,23 @@ describe("functional workspace runtime",()=>{
     const writes=writeSpecification.mock.calls.length;
     await runtime.requestMetric({...request});expect(writeSpecification).toHaveBeenCalledTimes(writes);
     await runtime.reload();expect(runtime.requestedMetric()).toEqual(request);
+  });
+  it("takes several actions one after the other that were chosen while the measure is saved",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture();await runtime.load("w");
+    let release:()=>void=()=>undefined;const write=writeSpecification.getMockImplementation()!,order:string[]=[];
+    writeSpecification.mockImplementationOnce(async(...value)=>{await new Promise<void>(resolve=>{release=resolve;});return write(...value);});
+    const measure=runtime.requestMetric({version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null});await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalledTimes(1));
+    const edit=adapter.editMask.getMockImplementation()!;adapter.editMask.mockImplementation(async(...value)=>{await new Promise(resolve=>setTimeout(resolve,10));return edit(...value);});
+    Object.assign(adapter,{setPixelSize:vi.fn(async()=>undefined)});
+    const edited=runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]).then(()=>order.push("edited")),sized=runtime.setPixelSize(["f1"],1,1).then(()=>order.push("sized"));
+    release();await Promise.all([measure,edited,sized]);
+    expect(order).toEqual(["edited","sized"]);expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
+  });
+  it("gives the images the roles that could not be read with them, and does not take them for none",async()=>{
+    const {runtime,loadPreview}=fixture(),read=loadPreview.getMockImplementation()!;
+    loadPreview.mockImplementation(async()=>{const data=await read();return {...data,rolesUnread:true,warnings:["other",ROLES_UNREAD],fields:data.fields.map(field=>({...field,channels:field.channels.map(channel=>({...channel,role:null}))}))};});
+    await runtime.load("w");
+    const {data}=runtime.getSnapshot();expect(data!.fields[0].channels[0].role).toBe("nuclear");expect(data!.rolesUnread).toBe(false);expect(data!.warnings).toEqual(["other"]);
   });
   it("never refuses what the researcher does while the chosen measure is saved by itself",async()=>{
     const {runtime,adapter,writeSpecification}=fixture();await runtime.load("w");

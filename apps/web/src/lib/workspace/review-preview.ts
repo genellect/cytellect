@@ -28,8 +28,10 @@ export interface ReviewField {
   label: string;
   /** Defining channel of the loaded, adopted nucleus revision; never a stain inference. */
   nuclearChannelId?: string;
-  /** How its stain roles were found, when no person chose them; `fileChannels`: then its channels as its own file has them. */
+  /** How its stain roles were found, when no person chose them; `fileChannels`: where it has roles, its channels as its own file has them. */
   decided?: Decided; fileChannels?: ReviewChannel[];
+  /** It has adopted results, as the record of the selection says, also when they could not be read now. */
+  adopted?: boolean;
   metadata?: Record<string,string|number|null>;
   kind?:"analysis"|"reference";referenceFor?:string|null;
   width: number;
@@ -63,6 +65,8 @@ export interface ReviewData {
   warnings?: string[];
   /** What the fields were read from, so that the runtime does not read it again. */
   source?: {saved: SavedWorkspace; assignments: ChannelAssignments};
+  /** The roles of the colours could not be read: the fields show those of their files. That is no word of a person having said nothing. */
+  rolesUnread?: boolean;
 }
 
 function biologicalTarget(recipe: Recipe): ReviewTarget | null {
@@ -104,9 +108,20 @@ export async function newestWorkspaceId(): Promise<string | undefined> {
     .sort((left, right) => right.created - left.created)[0]?.id;
 }
 
+export const ROLES_UNREAD = "保存した染色設定を取得できません。登録時の名称を表示しています。";
 /** A registered image as the workspace lists it: its name, its channels and its pixel size. Its pixels and its results are
  * read apart. `position`: its place in the order of registration, which names a field without a name. */
 export function reviewField(input: ImportedField, position: number, assignments: ChannelAssignments, link?: FieldLinks["entries"][number]): ReviewField {
+  const displayName = input.display_name;
+  return {id: input.id, label: typeof displayName === "string" && displayName.trim() ? displayName : `視野 ${position + 1}`,
+    metadata: input.metadata, kind: link?.kind ?? "analysis", referenceFor: link?.reference_for_field_id ?? null, width: input.image_info.shape[1], height: input.image_info.shape[0],
+    pixelSizeUm: input.image_info.calibration ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
+    pixelSizeSource: input.image_info.calibration?.source === "file" ? "file" : "entered", acquiredOn: input.image_info.acquisition?.acquired_on ?? null,
+    ...(input.image_info.reading ? {paths: input.image_info.reading.sources.map(({path}) => path), read: {lines: input.reading_lines ?? [], note: input.axis_note ?? null, how: input.image_info.reading}} : {}),
+    ...rolesRead(input, assignments), previews: {}, previewDisplay: {}, results: {}};
+}
+/** What is saved of the colours of a field, and who said it. */
+export function rolesRead(input: ImportedField, assignments: ChannelAssignments): Pick<ReviewField, "channels" | "decided" | "fileChannels"> {
   const assigned = new Map(effectiveChannelAssignments(assignments, input.id).map(value => [value.channel_id, value]));
   const matched = new Map(input.image_info.reading?.colours.map(colour => [colour.channel_id, colour.matched]));
   const channels = input.image_info.channels.map(channel => {
@@ -116,14 +131,9 @@ export function reviewField(input: ImportedField, position: number, assignments:
       stain: assignment ? assignment.stain : channel.stain, role: assignment?.role ?? null,
       stainSource: assignment ? "assignment" as const : channel.identity_source, ...(matched.has(channel.channel_id) ? {matched: matched.get(channel.channel_id)} : {})};
   });
-  const displayName = input.display_name, decided = decidedBy(assignments, input.id);
-  const fileChannels = decided === "image" ? input.image_info.channels.map((channel, at): ReviewChannel => ({...channels[at], label: channel.label, stain: channel.stain, role: null, stainSource: channel.identity_source})) : undefined;
-  return {id: input.id, label: typeof displayName === "string" && displayName.trim() ? displayName : `視野 ${position + 1}`,
-    metadata: input.metadata, kind: link?.kind ?? "analysis", referenceFor: link?.reference_for_field_id ?? null, width: input.image_info.shape[1], height: input.image_info.shape[0],
-    pixelSizeUm: input.image_info.calibration ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
-    pixelSizeSource: input.image_info.calibration?.source === "file" ? "file" : "entered", acquiredOn: input.image_info.acquisition?.acquired_on ?? null,
-    ...(input.image_info.reading ? {paths: input.image_info.reading.sources.map(({path}) => path), read: {lines: input.reading_lines ?? [], note: input.axis_note ?? null, how: input.image_info.reading}} : {}),
-    channels, ...(decided ? {decided} : {}), ...(fileChannels ? {fileChannels} : {}), previews: {}, previewDisplay: {}, results: {}};
+  const decided = decidedBy(assignments, input.id);
+  const fileChannels = assigned.size ? input.image_info.channels.map((channel, at): ReviewChannel => ({...channels[at], label: channel.label, stain: channel.stain, role: null, stainSource: channel.identity_source})) : undefined;
+  return {channels, ...(decided ? {decided} : {}), ...(fileChannels ? {fileChannels} : {})};
 }
 /** Reads the images of a field's channels that `field` does not hold yet (all of them, or `only` those), into the maps it
  * is given. Whether every one could be read. */
@@ -192,7 +202,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
   const data: ReviewData = {workspaceId, title: saved.record.title, fields: [], channels: [], warnings: []};
   let assignments: ChannelAssignments = {version: 0, assignments: []};
   try {assignments = await adapter.getChannelAssignments(workspaceId); data.source = {saved, assignments};}
-  catch {data.warnings!.push("保存した染色設定を取得できません。登録時の名称を表示しています。");}
+  catch {data.rolesUnread = true;data.warnings!.push(ROLES_UNREAD);}
   let links: FieldLinks = {version: 0, entries: []};
   try {links = await adapter.getFieldLinks(workspaceId);} catch {data.warnings!.push("補助画像の対応を取得できません。");}
   const linkOf = new Map(links.entries.map(value => [value.field_id, value])), entryOf = new Map(saved.selection.entries.map(value => [value.field_id, value]));
@@ -210,6 +220,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       if (entry?.exclusion_reason) field.exclusionReason = entry.exclusion_reason;
       const selectedIds = new Set(Object.values(entry?.target_revisions ?? {}));
       if (entry?.revision_id) selectedIds.add(entry.revision_id);
+      if (selectedIds.size) field.adopted = true;
       const recipes: Partial<Record<ReviewTarget, Recipe>> = {};
       const results = [...selectedIds].map(async id => {
         const summary = summaries?.get(`${id}\u0000${field.id}`), revision = revisions.get(id);

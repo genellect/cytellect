@@ -218,6 +218,8 @@ export function assertWorkspaceConnection(host: string, origin: string) {
   if (origin && loopback(new URL(origin, `https://${host}`).hostname) && !loopback(host)) throw new Error("公開サイトからはローカルの解析サーバーに接続できません。デスクトップの「Cytellect」から開いてください。");
 }
 
+/** Whether a recorded stain is one of those that show nuclei and nothing else (records_nuclei of the service). */
+export const recordsNuclei = (stain: string | null): boolean => /^(?:dapi|hoechst(?:33258|33342)?|draq[57]?)$/.test((stain ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""));
 export function nuclearRecipe(channel: ChannelDefinition, detectionMaxSide?: number | null): Recipe {
   if (channel.role !== "nuclear") throw new Error("核検出に使うチャンネルを選択してください。");
   if (detectionMaxSide != null && (!Number.isInteger(detectionMaxSide) || detectionMaxSide < 64 || detectionMaxSide > 2048)) throw new Error("検出用画像の長辺は64〜2048pxで指定してください。");

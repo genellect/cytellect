@@ -148,6 +148,33 @@ test("an image is shown at once, also where its nuclei are not known",async({pag
   await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();
 });
 
+test("測定 that waits for the colour of the nuclei goes on once it is picked",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))})}),runs:Array<{purpose:string;target:string;field_ids:string[]}>=[];
+  page.on("request",request=>{if(request.method()==="POST"&&request.url().endsWith("/v1/workspaces/w/runs"))runs.push(request.postDataJSON());});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["A.czi","B.czi"].map(name=>chosenFile(name)));
+  const question=page.getByRole("region",{name:"核の画像",exact:true});await expect(question).toBeVisible();
+  await page.getByRole("button",{name:"測定",exact:true}).click();await expect(question).toBeVisible();expect(runs).toEqual([]);
+  await question.getByRole("button",{name:"c2",exact:true}).click();
+  await expect.poll(()=>runs.filter(({purpose})=>purpose==="measurement").map(({field_ids})=>[...field_ids].sort())).toEqual([["field-1"]]);
+  // The other image has the same colour, and its nuclei are found as after any addition.
+  await expect.poll(()=>runs.some(({purpose,field_ids})=>purpose==="preview"&&field_ids.includes("field-2"))).toBe(true);
+  await expect(question).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("the colour of an image that is measured stays, also when its result cannot be read",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null})),...(path==="a.czi"?{likely:"c1"}:{nuclei:"c2"})})});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);
+  const nuclear=(id:string)=>(state.roles.groups.find(group=>group.field_ids.includes(id))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(value=>value.role==="nuclear")?.channel_id;
+  await expect.poll(()=>nuclear("field-1")).toBe("c1");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);
+  state.entries=[{id:"field-1",field_id:"field-1",revision_id:"r-field-1",exclusion_reason:null}];state.version++;
+  const recipe={id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"automatic_role"};
+  await page.route("**/adopted-results",route=>route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify([{field_id:"field-1",revision_id:"r-field-1",recipe,measurement:null,protocol_version:"3.0.0",exclusions:[],backgrounds:{},confirmed_channel_ids:[],mask_revision_id:"m",regions:0,channels:[],saturated:[],channel_provenance:[],stains:{},failure:"result_unavailable"}])}));
+  await page.reload();await expect(cards(page)).toHaveCount(1);
+  await page.getByTestId("file-input").setInputFiles(["b.czi","c.czi","d.czi","e.czi"].map(name=>chosenFile(name)));
+  await expect.poll(()=>["field-2","field-3","field-4","field-5"].map(nuclear)).toEqual(["c2","c2","c2","c2"]);await page.waitForTimeout(500);
+  expect(nuclear("field-1")).toBe("c1");
+});
+
 test("one colour is asked about never, and a guess is changed in one step beside the image",async({page,context})=>{
   const unnamed=(...ids:string[])=>ids.map(id=>({channel_id:id,label:id,stain:null}));
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="one.czi"?{channels:unnamed("c1")}:{channels:unnamed("c1","c2"),likely:"c2"}});

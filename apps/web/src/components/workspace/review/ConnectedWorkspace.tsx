@@ -48,7 +48,7 @@ import {CandidateAdoptionActions,type AdoptionAction} from "./CandidateAdoption"
 import {ImageFacts} from "./ImageFacts";
 import {NuclearPicker} from "./NuclearPicker";
 import {unusedMarks,unusedText} from "@/lib/workspace/assignment-suggestions";
-import {automaticSetup,placedBy,rearranged,rolesOf,rolesSaved,takenAs,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
+import {automaticSetup,placedBy,rearranged,rolesOf,rolesSaved,takenAs,undecidedNuclei,type NuclearItem,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
 import {Elapsed} from "./Elapsed";
 import {waitingInFull} from "@/lib/cloud-messages";
@@ -545,13 +545,24 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
     void r.lookAgain().then(changed=>{if(changed)setReread(value=>value+1);}).catch(()=>{/* 接続 says when the service does not answer */});});
   useEffect(()=>{const back=()=>lookAgain();window.addEventListener("focus",back);document.addEventListener("visibilitychange",back);
     return()=>{window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};},[]);
+  /** 測定 that waits for the colour that shows the nuclei: it goes on with the answer. */
+  const [measureNext,setMeasureNext]=useState<{wanted:string[];target:ReviewTarget;only?:string}|null>(null);
+  async function chooseNuclei(item:NuclearItem,channel:string){
+    await saveStains(rolesOf(item,channel),item.fieldIds);
+    if(!measureNext||!channel||!measureNext.wanted.some(id=>item.fieldIds.includes(id)))return;
+    const {wanted,target:next,only}=measureNext;setMeasureNext(null);
+    // The measurement finds the nuclei itself.
+    setDetectQueue(previous=>previous.filter(id=>!wanted.includes(id)));
+    await replacingQueuedPreview(()=>r.run(next,only));
+  }
   async function measure(){setMeasured(value=>value+1);
     // Statistics then shows the measured region (DM-04 is for the first look only): an opening metric bound to another
     // region (such as the nucleolar eccentricity) gives way to the default metric of the measured one.
     if(!explicitMetric.current&&openedMetric.current&&metric===openedMetric.current&&metricTarget(metric,target)!==target){setMetric("mean");openedMetric.current=null;}
     // Nuclei that nobody has pointed out are asked for now, above the image, and are detected with the answer.
     const wanted=range==="selected"?field?[field.id]:[]:fields.filter(value=>value.kind!=="reference"&&!value.exclusionReason).map(({id})=>id);
-    if(runTarget!=="cell"&&wanted.length>0&&wanted.every(id=>undecidedIds.has(id))){queueDetection(wanted);return;}
+    if(runTarget!=="cell"&&wanted.length>0&&wanted.every(id=>undecidedIds.has(id))){queueDetection(wanted);setMeasureNext({wanted,target:runTarget,only:range==="selected"?field?.id:undefined});return;}
+    setMeasureNext(null);
     await act(()=>replacingQueuedPreview(()=>r.run(runTarget,range==="selected"?field?.id:undefined)));}
   function showSettings(){if(ai)setMode("image");dispatchPanel("settings");}
   async function send(){if(!instruction.trim())return;setHeld(null);await sendInstruction(instruction);}
@@ -904,16 +915,18 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   useEffect(()=>{const placed=new Set(JSON.parse(placedIds) as string[]);setAdded(previous=>[...previous].some(id=>placed.has(id))?new Set([...previous].filter(id=>!placed.has(id))):previous);},[placedIds]);
   // What another window brings is prepared by that one: two would save over each other.
   const theirs=new Set(imports.items.flatMap(item=>item.theirs?item.view?.fields.map(value=>value.field_id)??[]:[]));
-  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,...rolesSaved(value,r.hasAnalysis(value.id)),paths:addedNames.get(value.id)??[],...takenAs(value),
-    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.has(value.id),measured:r.hasAnalysis(value.id)}));
-  const named=demo||r.loading||!data?.workspaceId?null:automaticSetup(setupFields,arranged),pendingSetup=named||cells.length?{stains:named?.stains??[],design:named?.design??(cells.length?arranged:null)}:null;
+  // Whether an image is measured is what the record of the selection says, also when its result could not be read now.
+  const isMeasured=(value:ReviewField)=>!!value.adopted||r.hasAnalysis(value.id);
+  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,...rolesSaved(value,isMeasured(value)),paths:addedNames.get(value.id)??[],...takenAs(value),
+    nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.has(value.id),measured:isMeasured(value),unread:!!value.adopted&&!r.hasAnalysis(value.id)}));
+  const named=demo||r.loading||!data?.workspaceId||data.rolesUnread?null:automaticSetup(setupFields,arranged),pendingSetup=named||cells.length?{stains:named?.stains??[],design:named?.design??(cells.length?arranged:null)}:null;
   const setupKey=pendingSetup?JSON.stringify([data?.workspaceId,pendingSetup]):"";
   // One attempt per content: a setup that could not be saved is reported, and nothing waits for it any more.
   const [setupTried,setSetupTried]=useState(""),[placesTried,setPlacesTried]=useState("");
   const setupWaits=!!setupKey&&setupTried!==setupKey;
   // Which colour shows the nuclei is known, or guessed, and changed beside the image (核の色). Where nothing gives a guess, the choice
   // stands above the image, never in its place, and only once its detection waits for it; the list says which images do.
-  const undecidedKinds=demo||r.loading?[]:undecidedNuclei(setupFields),undecided=undecidedKinds.find(({fieldIds})=>!!field&&fieldIds.includes(field.id));
+  const undecidedKinds=demo||r.loading||data?.rolesUnread?[]:undecidedNuclei(setupFields),undecided=undecidedKinds.find(({fieldIds})=>!!field&&fieldIds.includes(field.id));
   const undecidedIds=new Set(undecidedKinds.flatMap(({fieldIds})=>fieldIds));
   // What is on screen is chosen, by the page until somebody chooses: an image that comes, also one that stands before it in the list,
   // does not take its place.
@@ -1080,7 +1093,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
               <span className={styles.stains} role="group" aria-label="染色"><span aria-hidden="true">染色</span>{mergeable&&<button data-composite disabled={editing} aria-pressed={shownMerged} onClick={()=>{if(pairActive)setPairComposite(true);else setComposite(true);setCompare(false);}}>重ねて表示</button>}{mergeable&&shownMerged&&!demo&&<details className={styles.overlayPick} data-dismissible><summary title="重ねる染色を選びます（表示だけで、測定は変わりません）" aria-label="重ねる染色">{overlayShown.length}/{compositeLayers(field).length}</summary><fieldset disabled={editing}><legend>重ねる染色</legend>{compositeLayers(field).map(layer=>{const ch=field.channels.find(value=>value.id===layer.channel)!;return <label key={layer.channel}><input type="checkbox" checked={overlayShown.includes(layer.channel)} disabled={overlayShown.length===1&&overlayShown.includes(layer.channel)} onChange={event=>chooseOverlay(layer.channel,event.target.checked)}/><span className={styles.overlaySwatch} style={{background:layer.color}} aria-hidden="true"/>{channelLabel(ch,field.channels)}</label>;})}<small>表示だけで、測定値は変わりません。</small></fieldset></details>}{field.channels.map(ch=><button disabled={editing} aria-pressed={actualChannel===ch.id&&!compare&&!shownMerged} key={ch.id} title={ch.id} aria-label={channelChoice(ch)} data-channel={ch.id} onClick={()=>{setStain({channel:ch.id,field:field.id});setCompare(false);setComposite(false);setPairComposite(false);}}>{channelLabel(ch,field.channels)}</button>)}</span>
               {/* Side by side the bar is full: there it stands as long as the outlines are not used yet. */}
               {!demo&&!(pairActive&&r.hasAnalysis(field.id))&&field.kind!=="reference"&&!field.read?.how.bright_ground&&!asking&&(undecided||shows.length>1)&&<label className={styles.inline}>核の色<select disabled={actionBusy} value={undecided?"?":nuclearHere} onChange={event=>{const channel=event.target.value;
-                void act(()=>undecided?saveStains(rolesOf(undecided,channel),undecided.fieldIds):saveStains(nuclearRoles(channel)));}}>{undecided&&<option value="?" disabled>選ぶ</option>}{shows.map(ch=><option key={ch.id} value={ch.id}>{channelLabel(ch,field.channels)}</option>)}<option value="">なし</option></select></label>}
+                void act(()=>undecided?chooseNuclei(undecided,channel):saveStains(nuclearRoles(channel)));}}>{undecided&&<option value="?" disabled>選ぶ</option>}{shows.map(ch=><option key={ch.id} value={ch.id}>{channelLabel(ch,field.channels)}</option>)}<option value="">なし</option></select></label>}
               <label className={styles.inline}>色分け<select disabled={editing} value={colorShown} onChange={e=>chooseColorBy(e.target.value as ColorBy)}>{colorChoices.map(choice=><option key={choice.id} value={choice.id} disabled={choice.reason!==null} title={choice.reason??undefined}>{choice.label}{choice.reason?`（${choice.reason}）`:""}</option>)}</select></label></div>
             <div className={styles.barGroup} data-arrange role="group" aria-label="並べ方">
               {pairActive&&runsShown.length>0&&<label className={styles.inline}>実験回<select disabled={editing} value={pairRunId} onChange={e=>choosePairRun(e.target.value)}>{runsShown.map(run=><option key={run.id} value={run.id}>{run.label}</option>)}</select></label>}
@@ -1093,7 +1106,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
                 {/* Channel names and roles are set once per image set; they are kept here, out of the way of the work above (MV-08). */}
                 <button className={styles.menuButton} disabled={actionBusy} onClick={event=>{(event.currentTarget.closest("details") as HTMLDetailsElement|null)?.removeAttribute("open");setAssignments(!assignments);}}>染色対応</button></div></details></div>
           </div>
-          {asking&&<NuclearPicker field={field} others={asking.fields-1} disabled={actionBusy} onChoose={channel=>{asked.current=true;void act(()=>saveStains(rolesOf(asking,channel),asking.fieldIds));}}/>}
+          {asking&&<NuclearPicker field={field} others={asking.fields-1} disabled={actionBusy} onChoose={channel=>{asked.current=true;void act(()=>chooseNuclei(asking,channel));}}/>}
           {assignments&&<AssignmentEditor key={field.id} field={field} found={found} runtime={r} onSave={(values,alone)=>saveStains(values,field.id,alone)} onDone={()=>setAssignments(false)} onError={setLocalError}/>}
           {picker&&<div className={styles.comparisonPicker}>{planes.map(value=><label key={value.key}><input type="checkbox" checked={picked.includes(value.key)} onChange={e=>setPicked(previous=>e.target.checked?[...previous,value.key]:previous.filter(key=>key!==value.key))}/>{value.field.label} · {channelName(value.channel)}</label>)}<button className={styles.icon} aria-label="比較対象を閉じる" onClick={()=>setPicker(false)}><Icon name="close"/></button></div>}
           {!pairActive&&<WaitingEditLine key={`edit:${field.id}`} runtime={r} field={field.id} target={target} onTarget={changeTarget}/>}

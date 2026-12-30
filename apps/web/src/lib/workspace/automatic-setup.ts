@@ -14,6 +14,7 @@ import type {ChannelAssignment, Decided} from "./api-adapter";
 import {controlGroup} from "./channel-words";
 import {emptyDesign, newId, type ExperimentDesign, type FieldPlace} from "./experiment-design";
 import {isAntibody, isNuclei, wordKind} from "./channel-words";
+import {standsBehind} from "./channel-assignments";
 import {stainOf} from "./grouping";
 import {throughTheSample, type ReviewField} from "./review-preview";
 
@@ -42,15 +43,19 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
   added?: boolean;
   /** It has saved results: a guess would change under which stains they were made. */
   measured?: boolean;
+  /** These could not be read now, so that nobody knows here what they were made with: without roles of its own nothing is said of it. */
+  unread?: boolean;
   /** Its roles were not chosen by a person: by the names in its own file, or by what its pixels and the other images say. */
   decided?: Decided;
   /** What is saved of the latter, as long as it is not measured. It is no evidence: `channels` are then those of the file, and it is
    * decided anew with every image that comes, so that neither the order nor the number of additions matters. */
-  standing?: readonly ChannelAssignment[]}
+  standing?: readonly ChannelAssignment[];
+  /** Where it has roles: its channels as its own file has them. A person may have called them otherwise. */
+  file?: readonly SetupChannel[]}
 
 /** `channels` and what is saved of them, for the choice of the nuclear colour. */
-export function rolesSaved({channels, decided, fileChannels}: Pick<ReviewField, "channels" | "decided" | "fileChannels">, measured: boolean): Pick<SetupField, "channels" | "decided" | "standing"> {
-  if (decided !== "image" || measured || !fileChannels) return {channels, ...(decided ? {decided} : {})};
+export function rolesSaved({channels, decided, fileChannels}: Pick<ReviewField, "channels" | "decided" | "fileChannels">, measured: boolean): Pick<SetupField, "channels" | "decided" | "standing" | "file"> {
+  if (decided !== "image" || measured || !fileChannels) return {channels, ...(decided ? {decided} : {}), ...(fileChannels ? {file: fileChannels} : {})};
   return {channels: fileChannels, decided, standing: channels.map(({id, stain, role}) => ({channel_id: id, stain, role: role ?? "measure"}))};
 }
 
@@ -128,7 +133,7 @@ export function nuclearStain(channel: SetupChannel): boolean {
 const calledSo = ({id, label, stainSource}: SetupChannel) => (stainSource === "filename" || label !== id && stainSource !== "unresolved") && !/^(?:c|chs?|cam|channel|track)?[\s_-]*\d+$/i.test(label) && !/^(?:red|green|blue|gr[ae]y|透過光)$/i.test(label);
 const nameOf = (channel: SetupChannel | undefined) => channel && channel.stainSource !== "unresolved" ? channel.stain || (calledSo(channel) ? channel.label : null) : null;
 const folded = (name: string) => name.normalize("NFKC").replace(/[\s_-]/g, "").toLowerCase();
-const settled = (field: SetupField) => field.channels.some(channel => channel.role) || !!field.nuclearChannelId;
+const settled = (field: SetupField) => standsBehind(field) !== null;
 const nuclearOf = (field: SetupField | undefined) => field?.nuclearChannelId ?? field?.channels.find(channel => channel.role === "nuclear")?.id;
 
 const table = (name: string) => stainOf(name.replace(/[\s_-]/g, ""))?.stain;
@@ -151,10 +156,10 @@ function mostly<T>(all: readonly T[]): T | undefined {
  * the next one (`standing`).
  * Every image keeps the names of its own file: DAPI, dapi and Hoechst are compared by what they show. */
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
-  const usable = fields.filter(field => !field.excluded && !field.reference && !field.bright && lit(field).length);
+  const usable = fields.filter(field => !field.excluded && !field.reference && !field.bright && !(field.unread && !settled(field)) && lit(field).length);
   const ready = new Map<string, SetupField[]>(), kinds = new Map<string, {item: NuclearItem; images: SetupField[]}>(), known = new Map<string, NuclearItem | null>();
   const said = patterns(usable), patternOfField = (field: SetupField) => said.get(field.id) ?? "";
-  for (const field of usable) if (settled(field) && field.decided !== "image") {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
+  for (const field of usable) if (settled(field) && standsBehind(field) !== "guess") {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
   for (const field of usable) if (!settled(field)) {
     const like = JSON.stringify([field.taken, field.frame, patternOfField(field), field.channels.map(channel => [channel.id, nameOf(channel), channel.matched]).sort()]);
     if (!known.has(like)) known.set(like, nuclearItem(field, (ready.get(configuration(field)) ?? []).filter(before => nameOf(field.channels[0]) || patternOfField(before) === patternOfField(field))));
@@ -234,13 +239,28 @@ function nuclearItem(field: SetupField, ready: readonly SetupField[]): NuclearIt
   if (chosen === "" && known.every(same)) return null;
   /** What the images before say of a colour without a name, as far as it is known to be the same one. */
   const lentTo = (channel: SetupChannel) => nameOf(channel) ? null : theirs(channel.id, alike.length ? alike : channel.matched === "wavelength" || channel.matched === "shade" ? ready : []);
+  const against = known.length === 1 ? contradicted(field, known[0], ready, alike) : undefined;
+  // None of these colours shows nuclei, whatever they are called.
+  if (against === "") return null;
   const own = field.channels.find(channel => channel.id === chosen), taken = own && (nameOf(own) ? same(own) || known.includes(own) : lentTo(own)?.role === "nuclear" || alike.some(before => before.nuclearChannelId === own.id)) ? own : undefined;
-  const proposed = known.length === 1 ? known[0] : taken && (!known.length || known.includes(taken)) ? taken : undefined;
+  const proposed = against !== undefined ? field.channels.find(channel => channel.id === against) : known.length === 1 ? known[0] : taken && (!known.length || known.includes(taken)) ? taken : undefined;
   const channels = field.channels.map(channel => {
-    const other = lentTo(channel), lent = other && !(other.role === "nuclear" && channel !== proposed) ? other.stain ?? null : null, stain = channel.stainSource === "unresolved" ? lent : channel.stain ?? lent;
+    const other = lentTo(channel), lent = other && !(other.role === "nuclear" && channel !== proposed) ? other.stain ?? null : null, own = channel.stainSource === "unresolved" ? lent : channel.stain ?? lent;
+    // Where a person has set the names right, the same names mean the same here.
+    const stain = against !== undefined && nameOf(channel) ? theirs(channel.id).stain ?? null : own;
     return {id: channel.id, label: stain || channelLabel(channel), stain, unused: nameOf(channel) ? same(channel) && theirs(channel.id).role === "unused" : other?.role === "unused"};
   });
-  return {fieldId: field.id, fieldIds: [], fields: 0, channels, proposed: proposed?.id ?? "", basis: !proposed ? "" : known.includes(proposed) ? basisOf(proposed) : "前の画像", decided: known.length === 1 ? "name" : "image"};
+  return {fieldId: field.id, fieldIds: [], fields: 0, channels, proposed: proposed?.id ?? "", basis: !proposed ? "" : known.includes(proposed) ? basisOf(proposed) : "前の画像", decided: known.length === 1 && against === undefined ? "name" : "image"};
+}
+/** The colour that a person chose for images before it although their files call `name` the nuclei, as this one does: "" for none of them. Undefined:
+ * nobody did, or for one of several images only, while the others stand as they are called. */
+function contradicted(field: SetupField, name: SetupChannel, ready: readonly SetupField[], alike: readonly SetupField[]): string | undefined {
+  const called = (before: SetupField, channel: SetupChannel) => {const other = (before.file ?? before.channels).find(({id}) => id === channel.id);return nameOf(channel) ? sameStain(channel, other) : !nameOf(other);};
+  const own = (alike.length ? alike : ready).filter(before => called(before, name));
+  if (!own.some(before => standsBehind(before) === "person")) return undefined;
+  const said = mostly(own.map(before => nuclearOf(before) ?? "")), chosen = field.channels.find(({id}) => id === said);
+  if (said === undefined || said === name.id || said && !(chosen && own.some(before => nuclearOf(before) === said && called(before, chosen)))) return undefined;
+  return said;
 }
 /** What is saved for the images of an item once their nuclear channel is known; "": none shows nuclei. */
 export const rolesOf = ({channels}: Pick<NuclearItem, "channels">, nuclear: string): ChannelAssignment[] =>

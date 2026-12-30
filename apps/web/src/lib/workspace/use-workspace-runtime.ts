@@ -5,15 +5,15 @@ import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
+import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, recordsNuclei, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
-import {effectiveChannelAssignments} from "./channel-assignments";
+import {effectiveChannelAssignments,standsBehind} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
 import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type NucleolarDefinition} from "./nucleolar-definition";
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
 import {patternOf} from "./automatic-setup";
-import {PREVIEW_FAILED, RESULTS_FAILED, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
+import {PREVIEW_FAILED, RESULTS_FAILED, ROLES_UNREAD, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, rolesRead, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
@@ -114,8 +114,9 @@ const emptyData = (): ReviewData => ({workspaceId:"",title:"画像解析",fields
 const labels = {nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞ROI"};
 const message = (error:unknown) => error instanceof ApiError ? errorMessage(error) : error instanceof Error ? errorCodeMessage(error.message) : "処理できませんでした。";
 const fingerprint = (value:unknown):string => JSON.stringify(value,(_,item) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
-// The API stores an absent nucleolar parent and an absent nucleus diameter as null; the client omits them.
-const comparableRecipe = (recipe:Recipe) => Object.fromEntries(Object.entries(recipe).filter(([key,value])=>value!==null||!["nucleolar_revision_id","nucleus_diameter_px"].includes(key)));
+// The API stores an absent nucleolar parent and an absent nucleus diameter as null; the client omits them. Who said which colour shows the
+// nuclei is recorded with a result and changes no outline (found_alike of the service).
+const comparableRecipe = (recipe:Recipe) => Object.fromEntries(Object.entries(recipe).filter(([key,value])=>key!=="nuclear_role_source"&&(value!==null||!["nucleolar_revision_id","nucleus_diameter_px"].includes(key))));
 /** Raw values are the same in every version of their measurement, and the API measures an analysis in the version that it holds
  * (region_enqueue.raw_version_of). So settings that differ in the version alone are the same, as for the API (same_detection_spec). */
 const unversioned = (spec:Record<string,unknown>|null|undefined) => spec && {...spec,measurement:(spec.measurement as {mode?:string}|null|undefined)?.mode ?? null};
@@ -146,7 +147,7 @@ export function runtimeRecipe(target:ReviewTarget,channel:ChannelDefinition,sett
   if(target === "nuclei") {
     const base=nuclearRecipe(channel,settings.nuclearMaxSide);
     const saved=targets.nuclei?.recipe;
-    if(saved?.defining_channel_id===channel.token && saved.nuclear_role_source)base.nuclear_role_source=saved.nuclear_role_source;
+    if(saved?.defining_channel_id===channel.token && saved.nuclear_role_source && saved.nuclear_role_source!=="automatic_role")base.nuclear_role_source=saved.nuclear_role_source;
     // Saved automatically scaled nuclei keep their scale protocol and a given nucleus diameter (as run_recipes.py).
     if(saved?.defining_channel_id===channel.token && saved.detection_scale && base.detection_scale)Object.assign(base,{version:saved.version,detection_scale:saved.detection_scale,...(saved.nucleus_diameter_px!=null?{nucleus_diameter_px:saved.nucleus_diameter_px}:{})});
     const recipe=withProcessingSettings(base,processing);
@@ -320,7 +321,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let indexed:{fields:readonly ReviewField[];byId:Map<string,ReviewField>;short?:Map<string,string>}|null=null;
   const index=()=>{const fields=state.data?.fields??[];if(indexed?.fields!==fields)indexed={fields,byId:new Map(fields.map(field=>[field.id,field]))};return indexed!;};
   const fieldOf=(id:string)=>index().byId.get(id);
-  const definitions=(fieldId?:string):ChannelDefinition[]=>(fieldId?fieldOf(fieldId)?.channels??[]:state.data?.channels??[]).map(value=>({token:value.id,stain:value.stain,role:value.role === "unused" ? null:value.role,evidence:fieldId&&fieldOf(fieldId)?.decided?"automatic":"user"}));
+  const evidenceOf=(stain:string|null,field?:ReviewField):ChannelDefinition["evidence"]=>{const stands=field?standsBehind(field):null;return stands==="guess"||stands==="name"&&!recordsNuclei(stain)?"automatic":stands==="name"?"registered_source":"user";};
+  const definitions=(fieldId?:string):ChannelDefinition[]=>(fieldId?fieldOf(fieldId)?.channels??[]:state.data?.channels??[]).map(value=>({token:value.id,stain:value.stain,role:value.role === "unused" ? null:value.role,evidence:evidenceOf(value.stain,fieldId?fieldOf(fieldId):undefined)}));
   function nuclearChannel(fieldId?:string){let choices=definitions(fieldId).filter(value=>value.role === "nuclear");if(!choices.length && !state.assignments.version){const adopted=new Set((fieldId?[fieldOf(fieldId)]:state.data?.fields??[]).map(field=>field?.nuclearChannelId).filter(Boolean));if(adopted.size===1)choices=definitions(fieldId).filter(value=>adopted.has(value.token)).map(value=>({...value,role:"nuclear"}));}if(choices.length!==1)throw new Error("核検出に使うチャンネルを1つ指定してください。");return choices[0];}
   function bound(field:string,target:ReviewTarget,revision?:string){const result=currentTargets.get(field)?.[target];if(!result || (revision && result.result.revision!==revision))throw new Error("操作対象の解析版が変更されています。再読み込みしてください。");return result;}
   const answering=new Map<string,{of:unknown[];result:SavedResult|undefined}>();
@@ -345,6 +347,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(closed || ticket!==epoch){releasePreview(next,state.data);return;}
     try{
       const {saved,assignments}=next.source??{saved:await adapter.restore(next.workspaceId),assignments:await adapter.getChannelAssignments(next.workspaceId)};
+      // They could not be read with the fields, and can be now: the fields are given them, before anything is found out or saved of them.
+      if(next.rolesUnread){const inputs=new Map(saved.fields.map(value=>[value.id,value]));
+        for(const field of next.fields){const input=inputs.get(field.id);if(input)Object.assign(field,rolesRead(input,assignments));}
+        next.rolesUnread=false;next.warnings=next.warnings?.filter(text=>text!==ROLES_UNREAD);}
       const recordedSpecification=await readSpecification(next.workspaceId);
       if(closed || ticket!==epoch){releasePreview(next,state.data);return;}
       const revisions=new Map(saved.revisions.map(value=>[value.id,value])),summaries=new Map(saved.results?.map(value=>[`${value.revision_id}\u0000${value.field_id}`,value]));
@@ -445,7 +451,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(read.version>specification.version){specification=read;specificationDirty=false;}
   }
   async function exclusive<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
-    if(settingUp&&!way)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
+    // What the page itself is saving is waited for by all that are pressed meanwhile, one after the other: without a turn of its own the
+    // second one would find the first one running, and be lost.
+    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
     // So it is with several that wait for the detection: the second one would be refused while the first one runs.
     if(detectionRunning&&operation!==BACKGROUND_DETECTION&&!way){
       if(state.waiting)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
@@ -475,7 +483,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
   async function arrange(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
-    if(settingUp&&!way)return afterSetUp(()=>arrange(operation,task,"turn"));
+    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>arrange(operation,task,"turn"));
     if(savingMeasure)await measureSaved();
     // Both save the conditions, and the run is bound to the version it starts from.
     if(detectionStart)await detectionStart;
@@ -487,7 +495,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
   async function ask<T>(task:()=>Promise<T>,way?:Way):Promise<T>{
-    if(settingUp&&!way)return afterSetUp(()=>ask(task,"turn"));
+    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>ask(task,"turn"));
     if(savingMeasure)await measureSaved();
     if(arranging)await arranged();
     if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
