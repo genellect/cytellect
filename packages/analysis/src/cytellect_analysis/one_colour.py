@@ -141,11 +141,17 @@ def _nuclear(image: Image) -> str | None:
     return stained[0] if len(stained) == 1 else None
 
 
+def _told_apart_by(channel: Mapping[str, Any]) -> str | None:
+    """Its name, or else the stain in the name of its file, which has several colours: it names none of them, and still another file whose
+    name has another stain holds other colours (colour_identity.py)."""
+    return (None if channel.get("stain") else channel.get("of_file")) or name_in(channel)
+
+
 def colours_of(images: Sequence[Image]) -> list[Colour]:
     """The colours of an analysis, in the order in which the screen shows them first."""
     shown = {image.id: _nuclear(image) for image in images}
     names = {image.id: {channel["channel_id"]: name_of(said) for channel in image.channels
-                        if channel["channel_id"] != shown[image.id] and (said := name_in(channel)) is not None} for image in images}
+                        if channel["channel_id"] != shown[image.id] and (said := _told_apart_by(channel)) is not None} for image in images}
     kept = [image for image in images if not image.left_out] or [*images]
     classes = _Names(names[image.id].values() for image in kept)
 

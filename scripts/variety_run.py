@@ -517,8 +517,9 @@ class Way:
             elif told and told[1:] != (first + 1, last + 1):
                 self.fails("lines", f"{axis} の {first + 1}〜{last + 1} を使うはずが、画面の文では {told[1]}〜{told[2]}")
         # A value in the resolution of a TIFF that may be the size of a pixel, or not (`resolution_um`): it is told, and not used.
-        beside, listed = [found[1] for line in field["reading_lines"] if (found := re.search(r"解像度の欄：1 画素 ([\d.]+) µm", line))], self.image.get("resolution_um")
-        if len(beside) != (listed is not None) or beside and listed and not math.isclose(float(beside[0]), listed, rel_tol=5e-3):
+        beside, listed = [line for line in field["reading_lines"] if "解像度の欄" in line], self.image.get("resolution_um")
+        value = re.search(r"1 画素 ([\d.]+) µm", beside[0]) if beside else None
+        if len(beside) != (listed is not None) or listed and not (value and math.isclose(float(value[1]), listed, rel_tol=5e-3)):
             self.fails("size", f"解像度の欄の値：一覧は {listed or 'なし'}、画面の文では {'、'.join(beside) or 'なし'}（µm）")
         first, last = used["Z"]
         if last > first and f"Z {last - first + 1} 枚の合計" not in note:
@@ -638,7 +639,7 @@ class Way:
             part = own_part(one["path"], [name for name in files if name != one["path"]]) if len(files) > 1 else ""
             recorded = [name for name in one["names"] if spoken(name)]
             shades = one["samples"] and one["kind"] != "equal"
-            if listed and not recorded and [*map(folded, said)] == [f"c{one['c'] + 1}"]:
+            if listed and self.image.get("colours_not_in_file") and [*map(folded, said)] == [f"c{one['c'] + 1}"]:
                 # The list knows it from elsewhere. That the product only counts it is nothing false, and it is said.
                 expected, right = listed, True
                 self.unchecked.append(f"色の名前：{one['c'] + 1} 色目は{listed}。ファイルに記録がなく、製品では番号だけ")

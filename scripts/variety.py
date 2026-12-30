@@ -80,6 +80,8 @@ def problems(catalog: dict) -> list[str]:
         colours = image.get("colours")
         if colours is not None and not (len(colours) == image["channels"] and image.get("colours_why")) or "exception" in image and not image["exception"].get("why"):
             found.append(f"{name}: what is right for this image alone has no reason")
+        if "colours_not_in_file" in image and colours is None:
+            found.append(f"{name}: names that are not in the file, and none is listed")
         if "resolution_um" in image and image["pixel_size_um"] is not None:
             found.append(f"{name}: a resolution beside the recorded size of a pixel")
         if any("part_of" in file and file["part_of"] not in [other["name"] for other in image["files"]] for file in image["files"]):

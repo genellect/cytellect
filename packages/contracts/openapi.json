@@ -8744,6 +8744,19 @@
             "type": "boolean",
             "title": "Acquisition Saturation Confirmed",
             "default": false
+          },
+          "of_file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of File"
           }
         },
         "additionalProperties": false,
@@ -8883,6 +8896,7 @@
             "type": "string",
             "enum": [
               "new",
+              "apart",
               "name",
               "nuclear",
               "shade",
@@ -17780,6 +17794,19 @@
             "type": "boolean",
             "title": "Acquisition Saturation Confirmed",
             "default": false
+          },
+          "of_file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of File"
           },
           "identity_source": {
             "type": "string",

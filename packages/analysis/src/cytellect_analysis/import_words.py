@@ -108,6 +108,8 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
         lines.append("色の名前の記録がない画像：名前の記録がないほかの 1 色の画像と、同じ色として扱う")
     elif any(one.get("matched") == "number" for one in colours):
         lines.append("染色の名前の記録がないため、ほかの画像と、色の番号でそろえた")
+    if any(one.get("matched") == "apart" for one in colours):
+        lines.append("ファイルの名前にある染色がほかの画像と違うため、色の並びの順や番号ではそろえず、別の色にした")
     if reading.get("how") == "undecided":
         lines.append("名前でも画素でも、同じ場所の別の色か、別の場所の画像かが決まらないため、別々の画像にした")
     elif reading.get("how"):

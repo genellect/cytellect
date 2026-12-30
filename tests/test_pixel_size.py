@@ -76,6 +76,9 @@ def test_a_resolution_that_may_be_the_size_is_told_with_its_unit(tmp_path):
     assert beside((50, 13)) == beside((50, 13), "pixel") == (pytest.approx(.26), None) and beside((50, 13), "mil") == (pytest.approx(.26), "mil")
     for dpi in (72, 96, 300, 700, 2400):
         assert beside((dpi, 1), "inch", 2) is None and beside(((dpi * 100, 254),) * 2, resolutionunit=3, text=False) is None
+    for dots in (118, 236, 472):  # 300, 600 and 1200 per inch, rounded
+        assert beside(((dots, 1),) * 2, resolutionunit=3, text=False) is None
+    assert beside(((50, 13),) * 2, resolutionunit=5, text=False) == (pytest.approx(.26), "µm") and beside((50, 13), "a\x01b") == (pytest.approx(.26), None)
     assert beside((1, 1)) is None and beside((0, 1000), resolutionunit=3) is None and beside((72, 1)) is None
     assert beside(((500000, 13), (400000, 13)), resolutionunit=3, text=False) is None
     assert beside((6153846, 1000000), "um") is False

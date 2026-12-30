@@ -27,6 +27,14 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     expect(nuclearStain({id: "c", label: "DAPI", stain: "DAPI", role: null, stainSource: "unresolved"})).toBe(false);
     expect(nuclearStain({id: "c1", label: "c1", stain: null, role: null})).toBe(false);
   });
+  it("an image added to an analysis read earlier takes the role of the colours that were called after the file (GFP, GFP (2))", () => {
+    const image = (id: string, role: boolean, labels: string[], matched?: SetupChannel["matched"]): SetupField => ({id, label: id, paths: [`${id}.tif`], ...takenAs({width: 9, height: 9, pixelSizeUm: null, paths: [`${id}.tif`]}),
+      channels: labels.map((label, at) => ({id: at ? "gfp-2" : "gfp", label, stain: null, role: role ? at ? "nuclear" : "measure" : null, stainSource: matched ? "unresolved" : "filename", matched}))});
+    const [item, ...others] = nuclearItems([image("A_GFP", true, ["GFP", "GFP (2)"]), image("B_GFP", false, ["c1", "c2"], "position")]);
+    expect([item.fieldIds, item.proposed, others]).toEqual([["B_GFP"], "gfp-2", []]);
+    // Of a file with another name the role is not taken: the service gives its colours other IDs.
+    expect(nuclearItems([image("A_GFP", true, ["GFP", "GFP (2)"]), {...image("B_RFP", false, ["c1", "c2"], "apart"), channels: ["c1", "c2"].map(id => ({id, label: id, stain: null, role: null, stainSource: "unresolved", matched: "apart"}))}])[0].proposed).toBe("");
+  });
   it("proposes nothing when no name or two names say nuclear stain: the researcher chooses", () => {
     const unnamed = fields().map(field => ({...field, channels: field.channels.map(channel => ({...channel, stain: null, stainSource: "unresolved"}))}));
     expect(nuclearItems(unnamed)[0]).toMatchObject({proposed: "", basis: ""});

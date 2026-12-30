@@ -24,7 +24,8 @@ PRINT_DPI = (72, 96, 100, 150, 200, 300, 400, 600, 1200, 2400)
 # ImageJ writes µ as an escape in its own text.
 UNITS_UM = {"µm": 1.0, "\u03bcm": 1.0, "\\u00b5m": 1.0, "um": 1.0, "micron": 1.0, "microns": 1.0, "micrometer": 1.0,
             "nm": 1e-3, "mm": 1e3}
-INCH, CENTIMETRE = 2, 3  # ResolutionUnit of TIFF
+CENTIMETRE = 3  # ResolutionUnit of TIFF
+PER_UM = {2: 25400, CENTIMETRE: 10000, 4: 1000, 5: 1}  # what each of them counts on
 
 
 def plausible_size(x_um: float | None, y_um: float | None) -> tuple[float, float] | None:
@@ -111,15 +112,15 @@ def beside_the_size(tif: tifffile.TiffFile) -> tuple[float, str | None] | None:
         if not math.isclose(x * below_y, y * below_x, rel_tol=PIXEL_SIZE_TOLERANCE):
             return None
         size = below_x / x
-        if per in (INCH, CENTIMETRE):
-            size *= 25400 if per == INCH else 10000
-            dots = 25400 / size  # per inch: a whole number of them, as 700, is that of a print, too
-            print_ = dots <= max(PRINT_DPI) and math.isclose(dots, round(dots), rel_tol=1e-4)
+        if per in PER_UM:
+            size *= PER_UM[per]
+            # A whole number of dots per inch or per centimetre, as 700 and 236 (which is 600 per inch), is that of a print, too.
+            print_ = 25400 / size <= max(PRINT_DPI) and any(math.isclose(whole / size, round(whole / size), rel_tol=1e-4) for whole in (25400, 10000))
             return (size, "µm") if plausible_size(size, size) and not print_ else None
         unit = str(record.get("unit") or "").strip()
         if not math.isfinite(size) or size <= 0 or size == 1 or any(math.isclose(1 / size, dpi, rel_tol=1e-4) for dpi in PRINT_DPI) or unit.lower() in UNITS_UM:
             return None  # with a unit that is known here it was looked at, and is no size of a microscope
-        return size, unit[:20] if unit and unit.lower() not in ("pixel", "pixels") else None
+        return size, unit[:20] if unit and unit.isprintable() and unit.lower() not in ("pixel", "pixels") else None
     except Exception:
         return None
 

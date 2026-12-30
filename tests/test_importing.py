@@ -384,6 +384,18 @@ def test_the_name_of_a_file_says_nothing_of_its_colours_when_it_has_several(root
         "three.png": [("Red", None), ("Green", None), ("Blue", None)], "one.tif": [(name, name)]}
 
 
+def test_files_whose_names_have_different_stains_are_not_joined_by_place_or_number(root):
+    planes = numbers(4, 30, 30)
+    for number, name in enumerate(("a_GFP", "b_GFP", "c_RFP")):
+        tifffile.imwrite(root / f"{name}.tif", planes[:2] + number, imagej=True, metadata={"axes": "CYX"})
+    read = Import(root, {"fields": [{"files": [{"path": f"{name}.tif", "colour": name[2:], "stain": name[2:]}]} for name in ("a_GFP", "b_GFP", "c_RFP")]})
+    found = {name: [(one["channel_id"], one["label"]) for one in field["image_info"]["channels"]] for name, field in read.fields.items()}
+    assert found["a_GFP"] == found["b_GFP"] == [("c1", "c1"), ("c2", "c2")] and found["c_RFP"] == [("c1-2", "c1"), ("c2-2", "c2")]
+    assert {name: reading_lines(field["image_info"]["reading"]) for name, field in read.fields.items()} == {
+        "a_GFP": [], "b_GFP": ["色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた"],
+        "c_RFP": ["ファイルの名前にある染色がほかの画像と違うため、色の並びの順や番号ではそろえず、別の色にした"]}
+
+
 def test_among_several_files_a_name_tells_whose_red_and_green_it_is(root):
     planes = (numbers(6, 30, 30) >> 5).astype(np.uint8)
     for path, part in (("1_DAPI.png", planes[:3]), ("1_EdU.png", planes[3:])):

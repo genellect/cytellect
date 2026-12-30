@@ -28,6 +28,7 @@ from cytellect_api import live_comparison
 from cytellect_api.cloud.outputs import kept_files
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.storage import read_json
+from cytellect_worker import imports as worker_imports
 from cytellect_worker.cloud.run import run_bundle
 from fastapi.testclient import TestClient
 from kept_child import kept_child, process_one  # noqa: F401
@@ -218,6 +219,69 @@ def test_a_comparison_saved_before_the_type_of_the_planes_was_recorded_is_export
     path.write_text(json.dumps({**saved, **{key: value for key, value in before.items() if key in saved}}), encoding="utf-8")
     done = store.one(jobs, id=queued(f"revisions/{result}/export?include_raw=false", None)["job_id"])
     assert done["state"] == "succeeded", done["error"]
+
+
+BEFORE = """
+import dataclasses
+from cytellect_analysis import importing
+whole = importing.evidence_of
+def before(colour):
+    own, source = whole(colour)
+    return (dataclasses.replace(own, name=own.called, called=None), "filename") if own.called else (own, source)
+importing.evidence_of = before
+importing.main()
+"""
+
+
+def test_an_image_that_is_added_to_an_analysis_read_earlier_is_compared_with_those_that_are_there(bench, monkeypatch):  # noqa: F811
+    """Until 2026-12-30 the stain in the name of a file was the name of each of its colours: GFP and GFP (2)."""
+    client, store, wid = bench.client, bench.store, bench.wid
+    settings, whole = client.app.state.settings, worker_imports.Reader.PROGRAM
+
+    def chosen(*places):
+        files = []
+        for place in places:
+            planes, file = np.full((2, 12, 12), 10, np.uint16), io.BytesIO()
+            planes[1, 4:6, 4:6] = (200, 230, 185, 260, 280, 235)[place]
+            tifffile.imwrite(file, planes, imagej=True, metadata={"axes": "CYX"})
+            files.append((f"{place}_GFP.tif", file.getvalue()))
+        plan = {"fields": [{"files": [{"path": name, "colour": "GFP", "stain": "GFP"}]} for name, _ in files]}
+        assert bench.read(bench.choose(files, plan=plan)["id"])["state"] == "done"
+        return [bench.fields()[f"{place}_GFP"] for place in places]
+
+    monkeypatch.setattr(worker_imports.Reader, "PROGRAM", ("-c", BEFORE))
+    before = chosen(0, 1, 3, 4)
+    assert [(one["channel_id"], one["label"]) for one in before[0]["image_info"]["channels"]] == [("gfp", "GFP"), ("gfp-2", "GFP (2)")]
+    assert "of_file" not in before[0]["image_info"]["channels"][0]
+    roles = [{"channel_id": "gfp", "stain": None, "role": "nuclear"}, {"channel_id": "gfp-2", "stain": "GFP", "role": "measure"}]
+    assert client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": 0, "assignments": roles}).status_code == 200
+    monkeypatch.setattr(worker_imports.Reader, "PROGRAM", whole)
+    added = chosen(2, 5)
+    assert [(one["channel_id"], one["label"]) for one in added[0]["image_info"]["channels"]] == [("gfp", "c1"), ("gfp-2", "c2")]
+    assert all("色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた" in row["reading_lines"] for row in added)
+    assert [bench.fields()[row["display_name"]]["image_info"] for row in before] == [row["image_info"] for row in before]
+    assert [{key: one[key] for key in roles[0]} for one in client.get(f"/v1/workspaces/{wid}/channel-assignments").json()["assignments"]] == roles
+
+    # The screen finds the role of the added images by these IDs (nuclearItems) and saves it.
+    assert client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": 1, "assignments": roles}).status_code == 200
+
+    fids = [row["id"] for row in (*before, *added)]
+    design = layout(fids, "AABBAB", "121233")
+    with store.transaction() as conn:
+        for fid, place in field_metadata(ExperimentLayout.model_validate(design), fids).items():
+            conn.execute(update(fields).where(fields.c.id == fid).values(metadata=place.model_dump(mode="json")))
+
+    def queued(url, body):
+        response = client.post(f"/v1/{url}", headers=HEADERS, json=body)
+        assert response.status_code == 202, response.text
+        assert process_one(store, settings)
+        return response.json()["revision_id"]
+    result = queued(f"workspaces/{wid}/region-analyses", {"field_ids": fids, "backgrounds": {}, "measurement": {"version": "1.1.0", "mode": "raw_intensity"},
+                    "recipe": {"region_set_id": "objects", "label": "Drawn regions", "source": "manual"}})
+    for fid in fids:
+        result = queued(f"revisions/{result}/region-edits", {"field_id": fid, "region_set_id": "objects", "operation": "add", "polygon": [[4, 4], [6, 4], [6, 6], [4, 6]]})
+    answer = live((client, client.app, settings, wid, result, fids), measure(selection={**SELECTION, "channel_id": "gfp-2"}, p_from=3), design=design)["comparisons"][0]
+    assert answer["p_value"]["shown"] and sorted(answer["points"]["value"]) == sorted((200, 230, 185, 260, 280, 235))
 
 
 def recorded(app, name, rid, fids, metadata, exposures):

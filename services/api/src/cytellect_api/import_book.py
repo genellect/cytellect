@@ -497,5 +497,6 @@ def brief(info, given=()) -> dict[str, Any] | None:
     if info.get("kind") != "region-2d":
         return None
     reading = info.get("reading") or {}
-    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground"))},
+    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground")),
+                                                         "files": len(reading.get("sources", ()))},
             "given": {one["channel_id"]: {"stain": one["stain"], "role": one["role"]} for one in given}}
