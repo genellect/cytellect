@@ -28305,6 +28305,17 @@
                 "type": "null"
               }
             ]
+          },
+          "updated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated"
           }
         },
         "type": "object",
